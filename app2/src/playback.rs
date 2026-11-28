@@ -61,7 +61,6 @@ impl QueueEntry {
         can_resolve(&self.playlist, &self.track)
     }
 
-    #[cfg(windows)]
     pub(crate) fn same_recording(&self, other: &Self) -> bool {
         self.playlist.connected_source() == other.playlist.connected_source()
             && self.track.id == other.track.id

@@ -1,6 +1,73 @@
 use super::*;
 use crate::providers::{Home, HomeItem};
 
+#[test]
+fn profile_override_takes_priority_and_persists_guest_startup() {
+    let directory = tempfile::tempdir().unwrap();
+    let override_dir = directory.path().join("override");
+    let fallback = directory.path().join("fallback");
+    let profile = Store::profile_directory_with(|name| {
+        let path = if name == PROFILE_OVERRIDE {
+            &override_dir
+        } else {
+            &fallback
+        };
+        Some(path.as_os_str().to_owned())
+    })
+    .unwrap();
+    assert_eq!(profile, override_dir);
+
+    let store = Store::open(&profile).unwrap();
+    assert!(matches!(store.startup().unwrap(), Startup::Welcome));
+    assert!(store.use_guest(|| Some(())).unwrap());
+    assert!(override_dir.join(DATABASE).is_file());
+    assert!(!fallback.exists());
+    let reopened = Store::open(&profile).unwrap();
+    assert!(matches!(reopened.startup().unwrap(), Startup::Guest));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_profile_uses_absolute_xdg_data_home_or_home_fallback() {
+    let directory = tempfile::tempdir().unwrap();
+    let xdg = directory.path().join("xdg");
+    let home = directory.path().join("home");
+    for (value, expected) in [
+        (Some(xdg.as_os_str()), xdg.join("Mediadeka/app2")),
+        (
+            Some("relative".as_ref()),
+            home.join(".local/share/Mediadeka/app2"),
+        ),
+        (Some("".as_ref()), home.join(".local/share/Mediadeka/app2")),
+        (None, home.join(".local/share/Mediadeka/app2")),
+    ] {
+        let profile = Store::profile_directory_with(|name| match name {
+            "XDG_DATA_HOME" => value.map(ToOwned::to_owned),
+            "HOME" => Some(home.as_os_str().to_owned()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(profile, expected);
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn profile_uses_platform_data_folder_when_override_is_empty() {
+    let directory = tempfile::tempdir().unwrap();
+    #[cfg(windows)]
+    let (name, suffix) = ("LOCALAPPDATA", "Mediadeka/app2");
+    #[cfg(target_os = "macos")]
+    let (name, suffix) = ("HOME", "Library/Application Support/Mediadeka/app2");
+    let profile = Store::profile_directory_with(|key| match key {
+        PROFILE_OVERRIDE => Some(OsString::new()),
+        key if key == name => Some(directory.path().as_os_str().to_owned()),
+        _ => None,
+    })
+    .unwrap();
+    assert_eq!(profile, directory.path().join(suffix));
+}
+
 fn snapshot(title: &str, received_at_ms: i64) -> Snapshot {
     Snapshot {
         home: Home {

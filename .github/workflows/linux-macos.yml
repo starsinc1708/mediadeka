@@ -1,0 +1,82 @@
+name: Linux x64 and macOS Apple Silicon
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUST_VERSION: '1.100.0'
+  CARGO_INCREMENTAL: '0'
+
+defaults:
+  run:
+    shell: bash
+    working-directory: app2
+
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install GPUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig-dev libxkbcommon-x11-dev
+      - name: Install Rust and verify native host
+        run: |
+          uname -sm
+          test "$(uname -m)" = x86_64
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup override set "$RUST_VERSION"
+          rustc -vV
+          test "$(rustc --print host-tuple)" = x86_64-unknown-linux-gnu
+      - name: Build Linux app and verify target
+        run: |
+          cargo build --locked --bin mediadeka --features fluid-glass-default
+          binary=$(file target/debug/mediadeka)
+          echo "$binary"
+          [[ "$binary" == *'ELF 64-bit'*'x86-64'* ]]
+      - name: Library tests with capture
+        run: MEDIADEKA_PROFILE_DIR="$(mktemp -d)" cargo test --locked --features capture --lib
+
+  macos-arm64:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify Xcode and Metal tools
+        run: |
+          xcode-select -p
+          xcodebuild -version
+          if ! xcrun --sdk macosx metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+            xcrun --sdk macosx metal --version
+          fi
+          xcrun --sdk macosx --find metallib
+      - name: Install Rust and verify native host
+        run: |
+          uname -sm
+          test "$(uname -m)" = arm64
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup override set "$RUST_VERSION"
+          rustc -vV
+          test "$(rustc --print host-tuple)" = aarch64-apple-darwin
+      - name: Build macOS app and verify target
+        run: |
+          cargo build --locked --bin mediadeka --features fluid-glass-default
+          binary=$(file target/debug/mediadeka)
+          echo "$binary"
+          [[ "$binary" == *'Mach-O 64-bit executable arm64'* ]]
+      - name: Library tests with capture
+        run: MEDIADEKA_PROFILE_DIR="$(mktemp -d)" cargo test --locked --features capture --lib

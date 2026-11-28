@@ -20,7 +20,9 @@ mod vault;
 mod workspace;
 
 use std::{
-    env, fmt, fs, io,
+    env,
+    ffi::OsString,
+    fmt, fs, io,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -188,7 +190,7 @@ impl fmt::Display for StoreError {
             Self::InvalidData => formatter.write_str("Повреждены данные профиля Mediadeka."),
             Self::PlaylistInput(message) => formatter.write_str(message),
             Self::ImportCancelled => formatter.write_str("Импорт отменён."),
-            Self::NoProfileFolder => formatter.write_str("Недоступна папка профиля Windows."),
+            Self::NoProfileFolder => formatter.write_str("Недоступна папка профиля Mediadeka."),
             Self::NewerVersion(version) => {
                 write!(
                     formatter,
@@ -250,14 +252,36 @@ impl Store {
     }
 
     pub(crate) fn profile_directory() -> Result<PathBuf> {
-        env::var_os(PROFILE_OVERRIDE)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
+        Self::profile_directory_with(|name| env::var_os(name))
+    }
+
+    fn profile_directory_with(read_var: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf> {
+        let path = |name| {
+            read_var(name)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        };
+        if let Some(directory) = path(PROFILE_OVERRIDE) {
+            return Ok(directory);
+        }
+
+        #[cfg(target_os = "linux")]
+        let data_root = path("XDG_DATA_HOME")
+            .filter(|root| root.is_absolute())
             .or_else(|| {
-                env::var_os("LOCALAPPDATA")
-                    .filter(|root| !root.is_empty())
-                    .map(|root| PathBuf::from(root).join("Mediadeka/app2"))
-            })
+                path("HOME")
+                    .filter(|home| home.is_absolute())
+                    .map(|home| home.join(".local/share"))
+            });
+        #[cfg(target_os = "macos")]
+        let data_root = path("HOME")
+            .filter(|home| home.is_absolute())
+            .map(|home| home.join("Library/Application Support"));
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let data_root = path("LOCALAPPDATA");
+
+        data_root
+            .map(|root| root.join("Mediadeka/app2"))
             .ok_or(StoreError::NoProfileFolder)
     }
 
