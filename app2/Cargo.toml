@@ -10,7 +10,7 @@ base64 = "0.22"
 chrono = { version = "0.4", default-features = false }
 getrandom = "0.3"
 gpui = { git = "https://github.com/sonorahq/gpui", rev = "17c64aee9228a133d05914487a487676364b299e", default-features = false, features = ["profiler"] }
-gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "17c64aee9228a133d05914487a487676364b299e", default-features = false }
+gpui_platform.workspace = true
 guise = { package = "guise-ui", path = "vendor/guise", default-features = false }
 hmac = "0.12"
 http-body-util = "0.1"
@@ -35,6 +35,9 @@ tokio = { version = "1", features = ["io-util", "net", "rt", "sync", "time"] }
 tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 ureq = { version = "3.5.2", features = ["json"] }
 url = "2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.27.0"
@@ -63,3 +66,6 @@ debug = 0
 [workspace]
 members = [".", "vendor/guise"]
 default-members = ["."]
+
+[workspace.dependencies]
+gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "17c64aee9228a133d05914487a487676364b299e", default-features = false }

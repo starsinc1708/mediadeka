@@ -42,6 +42,33 @@ Pop-Location
 
 Профиль по умолчанию хранится в `%LOCALAPPDATA%/Mediadeka/app2/`. Для проверки на новом профиле задайте `MEDIADEKA_PROFILE_DIR` в текущем процессе.
 
+## Сборка на Linux x64 и macOS Apple Silicon
+
+На Ubuntu 24.04 установите зависимости сборки GPUI для Wayland и X11.
+
+```sh
+sudo apt-get update
+sudo apt-get install --no-install-recommends build-essential pkg-config libxkbcommon-x11-dev
+```
+
+На macOS 15 выберите полный Xcode и проверьте компилятор Metal. Если Xcode сообщает об отсутствующем компоненте, установите его командой `xcodebuild -downloadComponent MetalToolchain`.
+
+```sh
+xcodebuild -version
+xcrun --sdk macosx metal --version
+```
+
+Команды сборки и библиотечных тестов для обеих платформ.
+
+```sh
+rustup toolchain install 1.100.0 --profile minimal
+cd app2
+cargo +1.100.0 build --locked --bin mediadeka --features fluid-glass-default
+MEDIADEKA_PROFILE_DIR="$(mktemp -d)" cargo +1.100.0 test --locked --features capture --lib
+```
+
+В графической сессии запустите `MEDIADEKA_PROFILE_DIR="$(mktemp -d)" ./target/debug/mediadeka` и выберите «Гостевой вход». Обычный профиль Linux хранится в `$XDG_DATA_HOME/Mediadeka/app2/` или `~/.local/share/Mediadeka/app2/` при пустом, незаданном либо относительном `XDG_DATA_HOME`. На macOS профиль хранится в `~/Library/Application Support/Mediadeka/app2/`.
+
 ## Пакет сборки
 
 ```powershell
