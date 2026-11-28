@@ -48,7 +48,7 @@ Pop-Location
 
 ```sh
 sudo apt-get update
-sudo apt-get install --no-install-recommends build-essential pkg-config libxkbcommon-x11-dev
+sudo apt-get install --no-install-recommends build-essential pkg-config libfontconfig-dev libxkbcommon-x11-dev
 ```
 
 На macOS 15 выберите полный Xcode и проверьте компилятор Metal. Если Xcode сообщает об отсутствующем компоненте, установите его командой `xcodebuild -downloadComponent MetalToolchain`.
