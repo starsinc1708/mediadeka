@@ -7,7 +7,7 @@ use crate::{
     ui::{
         MainView,
         components::{
-            Activate, entity_link,
+            Activate,
             music::control,
             scrollbar::{ScrollSurface, scroll_offset},
         },
@@ -22,10 +22,15 @@ use crate::{
 
 use super::super::{PlaybackAction, detail_style};
 use super::{
+    artist_artwork, artist_banner,
     hero_motion::{HERO_ARTWORK_SPAN, cover_span, shared_artwork},
     playlist_key,
     sticky_hero::{CollapsingMediaHero, HeroHeader, blend_hero_artwork, scroll_to_hero_top},
 };
+
+pub(super) fn artist_sources_fit(hero: CollapsingMediaHero) -> bool {
+    hero.expanded_height() >= px(212.)
+}
 
 impl MainView {
     pub(in crate::ui) fn object_hero_scroll(
@@ -49,21 +54,33 @@ impl MainView {
             return None;
         }
         let size = match page.reference.kind {
-            ObjectKind::Album => detail_style::HeroSize::release(
-                width,
-                compact,
-                detail_style::ReleasePresentation::for_page(Some(page)),
-            ),
+            ObjectKind::Album => {
+                detail_style::HeroSize::release(width, compact, detail.release_presentation())
+            }
             kind => detail_style::HeroSize::fluid(width, compact, kind == ObjectKind::Artist),
         };
         let cover = size.cover.min(340.);
-        Some(CollapsingMediaHero::new(
-            cover + size.vertical_inset * 2. + if compact { 8. } else { 0. },
-            cover,
-            size.title.min(64.),
-            scroll_offset(&self.scroll),
-            self.reduced_motion || self.fluid_high_contrast(cx),
-        ))
+        let height = cover + size.vertical_inset * 2. + if compact { 8. } else { 0. };
+        let offset = scroll_offset(&self.scroll);
+        let reduced = self.reduced_motion || self.fluid_high_contrast(cx);
+        let title = size.title.min(64.);
+        Some(if page.reference.kind == ObjectKind::Album {
+            let headroom = if compact || self.has_selected_release() {
+                0.
+            } else {
+                28.
+            };
+            CollapsingMediaHero::for_release(
+                height + headroom,
+                cover,
+                title,
+                offset,
+                self.scroll.max_offset().y,
+                reduced,
+            )
+        } else {
+            CollapsingMediaHero::new(height, cover, title, offset, reduced)
+        })
     }
 
     pub(in crate::ui) fn object_collapsing_header(
@@ -79,17 +96,24 @@ impl MainView {
         let target = &detail.target;
         let kind = page.reference.kind;
         let artist = kind == ObjectKind::Artist;
+        let profile = detail.artist.as_ref();
         let title = if page.title.is_empty() {
             target.title.as_str()
         } else {
             &page.title
         };
-        let kind_label = self.displayed_kind_label(kind, Some(page));
+        let standalone_release = kind == ObjectKind::Album && !self.has_selected_release();
+        let kind_label = if standalone_release {
+            detail.release_kind_label()
+        } else {
+            self.displayed_kind_label(kind, Some(page))
+        };
         let key = playlist_key(data);
-        let byline = entity_link::page_artists(div(), page, &key, cx);
+        let byline = self.object_header_credits(div(), page, &key, cx);
         let audience = page
             .artist_details
             .as_ref()
+            .filter(|_| profile.is_none())
             .and_then(detail_style::monthly_audience)
             .map(|label| {
                 div()
@@ -110,9 +134,19 @@ impl MainView {
             .when_some(byline, |row, links| {
                 row.child(links).child(div().child("·"))
             })
-            .child(
-                audience.unwrap_or_else(|| div().flex_none().child(kind_label).into_any_element()),
-            )
+            .child(audience.unwrap_or_else(|| {
+                let label = div().flex_none().child(kind_label);
+                if standalone_release {
+                    label
+                        .id("music-object-release-kind")
+                        .accessibility_id("music-object-release-kind")
+                        .role(Role::Label)
+                        .aria_label(kind_label)
+                        .into_any_element()
+                } else {
+                    label.into_any_element()
+                }
+            }))
             .into_any_element();
         let playable = page.tracks.iter().any(|track| can_resolve(&key, track));
         let status = (self.player_snapshot.key.as_ref() == Some(&key))
@@ -130,12 +164,20 @@ impl MainView {
         let radius = hero.artwork_radius();
         let edge = hero.artwork_size();
         let high_contrast = self.fluid_high_contrast(cx);
-        let image = page.artwork.as_deref().or(target.artwork.as_deref());
-        let panorama = page
-            .artist_details
-            .as_ref()
-            .and_then(|details| details.banner.as_deref());
-        let seed = Seed::object(&target.object);
+        let image = profile
+            .and_then(artist_artwork)
+            .or(page.artwork.as_deref())
+            .or_else(|| detail.release_artwork())
+            .or_else(|| {
+                detail
+                    .source_hints_visible()
+                    .then_some(target.artwork.as_deref())
+                    .flatten()
+            });
+        let panorama = profile
+            .and_then(artist_banner)
+            .or_else(|| page.artist_details.as_ref()?.banner.as_deref());
+        let seed = Seed::object(&page.reference);
         let artwork = div().relative().size(px(edge)).child(blend_hero_artwork(
             cover_span(("object-hero", &target.object)),
             (image.map(str::to_owned), panorama.map(str::to_owned)),
@@ -259,6 +301,7 @@ impl MainView {
         let ink = detail_style::Ink::new(true, high_contrast);
         let facts = page
             .year
+            .or_else(|| detail.release_year())
             .map(|year| year.to_string())
             .into_iter()
             .chain(
@@ -276,11 +319,31 @@ impl MainView {
             .collect::<Vec<_>>()
             .join(" · ");
         let station = crate::ui::station::yandex_radio_target(
-            &target.object,
+            &page.reference,
             data.profile.as_deref(),
             title,
             image,
         );
+        let release_links = (standalone_release && hero.release_has_room_for_links())
+            .then(|| self.music_link_actions(detail, title, cx))
+            .flatten();
+        let hero = if standalone_release {
+            let facts_height = if facts.is_empty() { 0. } else { 23. };
+            let station_height = if station.is_some() { 32. } else { 0. };
+            let links_height = if release_links.is_none() {
+                0.
+            } else {
+                let lines = if width < 1000. && detail.links.len() > 2 {
+                    2.
+                } else {
+                    1.
+                };
+                lines * 26. + if detail.search_open { 62. } else { 0. }
+            };
+            hero.with_extras_height(facts_height + station_height + links_height)
+        } else {
+            hero
+        };
         let extras = div()
             .flex()
             .flex_col()
@@ -301,9 +364,17 @@ impl MainView {
                         view.open_and_start_station(target.clone(), window, cx)
                     }))
             }))
-            .when(!self.has_selected_release(), |extras| {
-                extras.children(self.music_link_actions(detail, title, cx))
-            });
+            .children(release_links)
+            .when(
+                !standalone_release && !self.has_selected_release(),
+                |extras| match profile {
+                    Some(profile) if artist_sources_fit(hero) => {
+                        extras.child(self.artist_sources(profile, detail, cx))
+                    }
+                    Some(_) => extras,
+                    None => extras.children(self.music_link_actions(detail, title, cx)),
+                },
+            );
         let surface = ScrollSurface::Area(self.scroll.clone());
         Some(hero.render(
             HeroHeader {

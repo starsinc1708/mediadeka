@@ -4,7 +4,10 @@ use serde_json::{Value, json};
 use ureq::Agent;
 
 use crate::{
-    music::{ArtistDetails, MusicPage, ObjectKind, ObjectRef},
+    music::{
+        ArtistDetails, ArtistReleaseMetadata, MusicPage, ObjectKind, ObjectRef, ReleaseDetails,
+        ReleaseKind, musicbrainz_artist_from_url,
+    },
     playlist::PlaylistTrack,
     providers::{Credentials, ErrorKind, HomeItem, ProviderError, catalog, transport::*},
 };
@@ -143,8 +146,9 @@ fn read_album(
     page.artists = artist_names(&page.artist_credits);
     let artists = complete_artist_names(&page.artist_credits).unwrap_or_default();
     page.artwork = playlist::artwork(header);
-    page.year = year(&header["subtitle"]);
-    page.single = has_single_label(&header["subtitle"]);
+    let mut details = release_subtitle(&header["subtitle"]);
+    page.year = details.date.as_deref().and_then(|year| year.parse().ok());
+    page.single = details.kind == Some(ReleaseKind::Single);
     let visitor = field(&data["responseContext"], "visitorData");
     page.tracks = playlist::load_tracks(data, cancelled, |token| {
         client.request(
@@ -165,6 +169,8 @@ fn read_album(
         track.album = Some(page.title.clone());
         track.album_ref = Some(page.reference.clone());
     }
+    details.track_count = (!page.tracks.is_empty()).then_some(page.tracks.len());
+    page.release_details = Some(details);
     Ok(page)
 }
 
@@ -187,14 +193,35 @@ fn read_artist(
     page.artwork = playlist::artwork(header);
     let mut shelves = Vec::new();
     named(&data, "musicCarouselShelfRenderer", &mut shelves);
-    page.artist_details = Some(artist_details(header, &shelves, reference));
+    let mut details = artist_details(header, &shelves, reference);
     let mut seen = HashSet::new();
     page.releases = shelves
         .iter()
-        .flat_map(|shelf| shelf["contents"].as_array().into_iter().flatten())
-        .filter_map(|row| feed::home_item(row, "Релиз"))
-        .filter(|card| card.id.starts_with("browse:MPRE") && seen.insert(card.id.clone()))
+        .flat_map(|shelf| {
+            let label = text(&shelf["header"]["musicCarouselShelfBasicHeaderRenderer"]["title"]);
+            let kind = label.as_deref().and_then(release_label);
+            shelf["contents"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(move |row| (row, kind))
+        })
+        .filter_map(|(row, shelf_kind)| {
+            let card = feed::home_item(row, "Релиз")?;
+            if !card.id.starts_with("browse:MPRE") || !seen.insert(card.id.clone()) {
+                return None;
+            }
+            let metadata = release_metadata(&card.subtitle, shelf_kind);
+            if let Some(kind) = metadata.kind {
+                details
+                    .release_is_single
+                    .insert(card.id.clone(), kind == ReleaseKind::Single);
+            }
+            details.release_metadata.insert(card.id.clone(), metadata);
+            Some(card)
+        })
         .collect();
+    page.artist_details = Some(details);
     let mut songs = Vec::new();
     named(&data, "musicShelfRenderer", &mut songs);
     if let Some(shelf) = songs.first() {
@@ -229,10 +256,62 @@ fn artist_details(header: &Value, shelves: &[&Value], reference: &ObjectRef) -> 
             artist_endpoint(&renderer["navigationEndpoint"]["browseEndpoint"])?;
             feed::home_item(row, "Исполнитель")
         });
+    let mut endpoints = Vec::new();
+    named(&header["links"], "urlEndpoint", &mut endpoints);
+    named(&header["externalLinks"], "urlEndpoint", &mut endpoints);
+    let urls = endpoints.into_iter().filter_map(|row| row["url"].as_str());
     ArtistDetails {
         biography: text(&header["description"]),
         monthly_listeners_caption: text(&header["monthlyListenerCount"]),
+        identity_ids: urls
+            .clone()
+            .filter_map(musicbrainz_artist_from_url)
+            .collect(),
+        profile_links: urls
+            .filter_map(ObjectRef::from_url)
+            .filter(|reference| {
+                reference.kind == ObjectKind::Artist && reference.provider != PROVIDER
+            })
+            .collect(),
         related: ArtistDetails::related_preview(reference, related),
+        ..Default::default()
+    }
+}
+
+fn release_label(label: &str) -> Option<ReleaseKind> {
+    match label.trim().to_lowercase().as_str() {
+        "album" | "albums" | "альбом" | "альбомы" => Some(ReleaseKind::Album),
+        "single" | "singles" | "сингл" | "синглы" => Some(ReleaseKind::Single),
+        "ep" | "eps" | "мини-альбом" | "мини-альбомы" => Some(ReleaseKind::Ep),
+        _ => None,
+    }
+}
+
+fn release_metadata(subtitle: &str, shelf_kind: Option<ReleaseKind>) -> ArtistReleaseMetadata {
+    let labels = subtitle.split(['·', '•', '‧']).map(str::trim);
+    ArtistReleaseMetadata {
+        kind: labels.clone().find_map(release_label).or(shelf_kind),
+        date: labels
+            .filter_map(|label| label.parse::<u32>().ok())
+            .find(|year| (1800..=2100).contains(year))
+            .map(|year| year.to_string()),
+        ..Default::default()
+    }
+}
+
+fn release_subtitle(value: &Value) -> ReleaseDetails {
+    let label = if value["runs"].is_array() {
+        runs(value)
+            .filter(|run| run["navigationEndpoint"].is_null())
+            .filter_map(|run| run["text"].as_str())
+            .collect()
+    } else {
+        text(value).unwrap_or_default()
+    };
+    let metadata = release_metadata(&label, None);
+    ReleaseDetails {
+        kind: metadata.kind,
+        date: metadata.date,
         ..Default::default()
     }
 }
@@ -338,6 +417,17 @@ fn search_entry(entry: &Value, kind: ObjectKind) -> Option<MusicPage> {
         page.artists = artist_names(&page.artist_credits);
         page.year = fields.clone().find_map(year);
         page.single = fields.clone().any(has_single_label);
+        if kind == ObjectKind::Album {
+            let mut metadata = ReleaseDetails::default();
+            for field in fields.clone() {
+                let subtitle = release_subtitle(field);
+                metadata.kind = metadata.kind.or(subtitle.kind);
+                metadata.date = metadata.date.or(subtitle.date);
+            }
+            page.single = metadata.kind == Some(ReleaseKind::Single);
+            page.year = metadata.date.as_deref().and_then(|year| year.parse().ok());
+            page.release_details = Some(metadata);
+        }
         let album = fields.clone().find_map(album_run);
         page.album = album.and_then(|run| field(run, "text"));
         page.album_ref = album.and_then(album_ref);
@@ -381,6 +471,31 @@ fn has_single_label(value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn artist_release_type_and_year_follow_catalog_labels() {
+        let metadata = release_metadata("EP • 2025", Some(ReleaseKind::Single));
+        assert_eq!(metadata.kind, Some(ReleaseKind::Ep));
+        assert_eq!(metadata.date.as_deref(), Some("2025"));
+        let unknown = release_metadata("An artist • 2024", release_label("Singles & EPs"));
+        assert_eq!(unknown.kind, None);
+        assert_eq!(unknown.date.as_deref(), Some("2024"));
+    }
+
+    #[test]
+    fn release_subtitle_uses_type_and_year_and_ignores_linked_artist_text() {
+        let details = release_subtitle(&json!({"runs": [
+            {"text":"EP"}, {"text":" • "},
+            {"text":"1989", "navigationEndpoint":{"browseEndpoint":{"browseId":"UCArtist"}}},
+            {"text":" • "}, {"text":"2026"}
+        ]}));
+        assert_eq!(details.kind, Some(ReleaseKind::Ep));
+        assert_eq!(details.date.as_deref(), Some("2026"));
+        assert_eq!(
+            release_subtitle(&json!({"simpleText":"Сингл • 2025"})).kind,
+            Some(ReleaseKind::Single)
+        );
+    }
 
     #[test]
     fn reads_only_typed_artists_in_the_explicit_similar_shelf() {
@@ -450,6 +565,16 @@ mod tests {
             .unwrap();
         let page = read(&first.reference, None, &cancelled).unwrap();
         assert_eq!(page.title, "Random Access Memories");
+        let details = page.release_details.as_ref().unwrap();
+        assert_eq!(details.kind, Some(ReleaseKind::Album));
+        assert_eq!(details.date.as_deref(), Some("2013"));
+        assert_eq!(details.track_count, Some(page.tracks.len()));
+        println!(
+            "YouTube Music: {}, {} tracks, date {:?}",
+            page.title,
+            page.tracks.len(),
+            details.date
+        );
         assert!(
             page.tracks
                 .iter()

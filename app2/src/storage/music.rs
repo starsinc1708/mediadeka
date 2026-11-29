@@ -1,5 +1,6 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
 
 use crate::{
     music::{ConfirmedLink, ObjectKind, ObjectRef, links::PublicLink},
@@ -69,6 +70,10 @@ const CATALOG_DETAIL_SLOTS: &str =
 const CATALOG_PLAYLIST_SLOTS: &str = "slot GLOB 'playlist:*'";
 const CATALOG_PLAYLIST_LIMIT: i64 = 256;
 const CATALOG_PLAYLIST_DISK_BYTES: i64 = 128 * 1_024 * 1_024;
+const CATALOG_DISCOVERY_SLOTS: &str = "slot GLOB 'catalog-discovery:*'";
+const CATALOG_DISCOVERY_LIMIT: i64 = 256;
+const CATALOG_DISCOVERY_DISK_BYTES: i64 = 64 * 1_024;
+const CATALOG_DISCOVERY_INTERVAL_MS: i64 = 60_000;
 
 pub(crate) enum CatalogSave {
     Stored {
@@ -87,6 +92,12 @@ pub(crate) enum MusicSnapshot<T> {
         encoded_bytes: usize,
         generation: i64,
     },
+}
+
+impl Account {
+    pub(crate) fn catalog_access_digest(&self) -> [u8; 32] {
+        Sha256::digest(self.credential_ref.as_bytes()).into()
+    }
 }
 
 impl Store {
@@ -212,7 +223,7 @@ impl Store {
         )?;
         let removed = tx.execute(
             &format!(
-                "DELETE FROM music_snapshot WHERE {CATALOG_DETAIL_SLOTS} OR {CATALOG_PLAYLIST_SLOTS}"
+                "DELETE FROM music_snapshot WHERE {CATALOG_DETAIL_SLOTS} OR {CATALOG_PLAYLIST_SLOTS} OR {CATALOG_DISCOVERY_SLOTS}"
             ),
             [],
         )?;
@@ -255,6 +266,71 @@ impl Store {
             },
             None => CatalogSave::AccountChanged,
         })
+    }
+
+    pub(crate) fn remove_catalog_snapshot_if(
+        &self,
+        account: &Account,
+        region: &str,
+        slot: &str,
+        expected: &impl Serialize,
+        generation: i64,
+    ) -> Result<bool> {
+        let payload = serde_json::to_string(expected)?;
+        Ok(self.connect()?.execute(
+            "DELETE FROM music_snapshot WHERE provider=?1 AND profile_id=?2
+             AND region=?3 AND slot=?4 AND payload=?5
+             AND EXISTS (SELECT 1 FROM catalog_cache_generation WHERE singleton=1 AND generation=?6)
+             AND EXISTS (SELECT 1 FROM account_source JOIN account USING(provider, profile_id)
+                         WHERE provider=?1 AND profile_id=?2 AND credential_ref=?7)",
+            params![
+                account.provider.as_str(),
+                account.profile.id,
+                region,
+                slot,
+                payload,
+                generation,
+                account.credential_ref
+            ],
+        )? != 0)
+    }
+
+    pub(crate) fn claim_catalog_discovery(
+        &self,
+        account: &Account,
+        region: &str,
+        slot: &str,
+        attempt: &[u8; 16],
+        generation: i64,
+    ) -> Result<bool> {
+        let payload = serde_json::to_string(attempt)?;
+        let encoded_bytes = i64::try_from(payload.len()).unwrap_or(i64::MAX);
+        let mut connection = self.connect()?;
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let written = tx.execute(
+            "INSERT INTO music_snapshot (provider, profile_id, region, slot, payload, saved_at_ms, encoded_bytes)
+             SELECT ?1, ?2, ?3, ?4, ?5, CAST(unixepoch('subsec') * 1000 AS INTEGER), ?6
+             WHERE EXISTS (SELECT 1 FROM catalog_cache_generation WHERE singleton=1 AND generation=?7)
+               AND EXISTS (SELECT 1 FROM account_source JOIN account USING(provider, profile_id)
+                           WHERE provider=?1 AND profile_id=?2 AND credential_ref=?8 AND NOT EXISTS (
+                               SELECT 1 FROM music_revoked WHERE provider=?1 AND profile_id=?2 AND credential_ref=?8))
+             ON CONFLICT(provider, profile_id, region, slot) DO UPDATE SET
+                 saved_at_ms=excluded.saved_at_ms, payload=excluded.payload, encoded_bytes=excluded.encoded_bytes
+             WHERE music_snapshot.saved_at_ms <= excluded.saved_at_ms - ?9
+                OR music_snapshot.saved_at_ms > excluded.saved_at_ms",
+            params![account.provider.as_str(), account.profile.id, region, slot, payload,
+                    encoded_bytes, generation, account.credential_ref, CATALOG_DISCOVERY_INTERVAL_MS],
+        )? != 0;
+        if written {
+            trim_catalog_snapshots(
+                &tx,
+                CATALOG_DISCOVERY_SLOTS,
+                CATALOG_DISCOVERY_LIMIT,
+                CATALOG_DISCOVERY_DISK_BYTES,
+            )?;
+        }
+        tx.commit()?;
+        Ok(written)
     }
 
     fn write_music_snapshot(
@@ -510,7 +586,7 @@ fn timestamp(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
 
-fn catalog_generation(connection: &Connection) -> Result<i64> {
+pub(super) fn catalog_generation(connection: &Connection) -> Result<i64> {
     Ok(connection.query_row(
         "SELECT generation FROM catalog_cache_generation WHERE singleton=1",
         [],

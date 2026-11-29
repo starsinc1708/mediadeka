@@ -29,6 +29,7 @@ pub(in crate::ui) struct CollapsingMediaHero {
     height: f32,
     progress: f32,
     reduced: bool,
+    extras_height: f32,
 }
 
 pub(in crate::ui) struct HeroHeader<'a> {
@@ -66,7 +67,40 @@ impl CollapsingMediaHero {
             height: expanded_height - offset,
             progress,
             reduced,
+            extras_height: 28.,
         }
+    }
+
+    pub(super) fn for_release(
+        expanded_height: f32,
+        expanded_cover: f32,
+        expanded_title: f32,
+        offset: Pixels,
+        extent: Pixels,
+        reduced: bool,
+    ) -> Self {
+        let distance = (expanded_height - COMPACT_HEIGHT).max(1.);
+        let offset = if extent < px(distance) {
+            Pixels::ZERO
+        } else {
+            offset
+        };
+        Self::new(
+            expanded_height,
+            expanded_cover,
+            expanded_title,
+            offset,
+            reduced,
+        )
+    }
+
+    pub(super) fn with_extras_height(mut self, height: f32) -> Self {
+        self.extras_height = height;
+        self
+    }
+
+    pub(super) fn release_has_room_for_links(self) -> bool {
+        self.expanded_cover >= 120.
     }
 
     pub(in crate::ui) fn height(self) -> Pixels {
@@ -175,7 +209,7 @@ impl CollapsingMediaHero {
         let extras_top = actions_y + play + 5.;
         let extras_alpha = 1. - smoothstep((t - 0.19) / 0.38);
         let show_extras = extras_alpha > 0.
-            && extras_top + 28. < height
+            && extras_top + self.extras_height <= height
             && (!self.reduced || self.progress() == 0.);
 
         div()
@@ -414,6 +448,21 @@ fn return_to_top(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_release_scroll_keeps_the_expanded_header() {
+        for reduced in [false, true] {
+            let short =
+                CollapsingMediaHero::for_release(248., 200., 44., px(24.), px(24.), reduced);
+            assert_eq!(short.height(), short.expanded_height());
+            assert_eq!(short.artwork_size(), 200.);
+            assert_eq!(short.progress(), 0.);
+            let long =
+                CollapsingMediaHero::for_release(248., 200., 44., px(180.), px(280.), reduced);
+            assert_eq!(long.height(), CollapsingMediaHero::collapsed_height());
+            assert_eq!(long.progress(), 1.);
+        }
+    }
 
     #[test]
     fn scroll_pose_keeps_a_constant_spacer_and_reverses_at_the_same_offset() {

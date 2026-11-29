@@ -8,15 +8,19 @@ mod related_acceptance;
 pub(in crate::ui) mod sticky_hero;
 pub(super) mod track_release;
 
-use std::{cell::Cell, sync::Arc};
+use std::{borrow::Cow, sync::Arc};
 
 use gpui::{Context, FontWeight, IntoElement, Role, accesskit::Toggled, div, prelude::*, px, rgb};
 use guise::{Button, Icon, IconName, Size, Variant};
 
 use crate::{
-    music::{ConfirmedLink, ObjectKind, PageUpdate, ScopedPage, load_page},
+    music::{
+        ArtistProfile, ConfirmedLink, ObjectKind, PageUpdate, ScopedPage, load_catalog_page,
+        load_page,
+    },
     playback::{CollectionPlan, QueueEntry, can_resolve},
     playlist::{PlaylistKey, PlaylistTrack},
+    storage::Store,
     ui::{
         MainView,
         components::{
@@ -31,11 +35,17 @@ use crate::{
         fluid_glass::{PageAtmosphere, tokens},
         playlist::{navigation, popup::MenuKind},
         theme::{DIVIDER, ELEVATED, WINDOW, primary, secondary, surface_border},
-        workspace::{MusicTarget, Route, pins::pin_of_object},
+        workspace::{MusicTarget, PageState, Route, pins::pin_of_object},
     },
 };
 
-use super::{PlaybackAction, detail_style, heading, run_job, status};
+use super::{
+    PlaybackAction,
+    artist_profile::{FocusRestore, ReleaseFilters, ReleaseFocus},
+    catalog_route, detail_style, heading,
+    release_profile::ReleaseView,
+    run_job, status,
+};
 use hero::{Hero, HeroArtwork};
 use sticky_hero::CollapsingMediaHero;
 
@@ -49,6 +59,11 @@ pub(super) struct Detail {
     pub(super) search_open: bool,
     pub(super) show_all_tracks: bool,
     pub(super) singles_filter: Option<bool>,
+    pub(super) artist: Option<ArtistProfile>,
+    pub(super) release_filters: ReleaseFilters,
+    pub(super) artist_return: Option<ReleaseFocus>,
+    pub(super) artist_restore: Option<FocusRestore>,
+    pub(super) release: ReleaseView,
 }
 
 impl Detail {
@@ -63,6 +78,11 @@ impl Detail {
             search_open: false,
             show_all_tracks: false,
             singles_filter: None,
+            artist: None,
+            release_filters: ReleaseFilters::default(),
+            artist_return: None,
+            artist_restore: None,
+            release: ReleaseView::default(),
         }
     }
 
@@ -73,8 +93,79 @@ impl Detail {
     }
 
     fn source_hints_visible(&self) -> bool {
-        !self.hidden && !self.has_cross_provider_data()
+        !self.hidden
+            && !self.has_cross_provider_data()
+            && (self.data.is_some()
+                || (self.target.profile.is_none()
+                    && self.target.object.provider != crate::providers::ProviderId::Jellyfin))
     }
+
+    pub(super) fn display_target(&self) -> Cow<'_, MusicTarget> {
+        if let Some(data) = self
+            .data
+            .as_ref()
+            .filter(|_| self.target.object.kind == ObjectKind::Album)
+        {
+            Cow::Owned(MusicTarget {
+                object: data.page.reference.clone(),
+                profile: data.profile.clone(),
+                title: data.page.title.clone(),
+                artwork: data.page.artwork.clone(),
+            })
+        } else {
+            Cow::Borrowed(&self.target)
+        }
+    }
+
+    pub(super) fn release_presentation(&self) -> detail_style::ReleasePresentation {
+        self.release.release_kind(self.data.as_ref()).map_or_else(
+            || {
+                detail_style::ReleasePresentation::for_page(
+                    self.data.as_ref().map(|data| data.page.as_ref()),
+                )
+            },
+            detail_style::ReleasePresentation::from_kind,
+        )
+    }
+
+    pub(super) fn confirmed_release_presentation(
+        &self,
+    ) -> Option<detail_style::ReleasePresentation> {
+        self.release
+            .release_kind(self.data.as_ref())
+            .map(detail_style::ReleasePresentation::from_kind)
+    }
+
+    fn release_kind_label(&self) -> &'static str {
+        self.confirmed_release_presentation()
+            .map_or("Релиз", detail_style::ReleasePresentation::label)
+    }
+
+    fn release_artwork(&self) -> Option<&str> {
+        (self.target.object.kind == ObjectKind::Album)
+            .then(|| self.release.alternate_artwork(self.data.as_ref()))
+            .flatten()
+    }
+
+    fn release_year(&self) -> Option<u32> {
+        (self.target.object.kind == ObjectKind::Album)
+            .then(|| self.release.alternate_year(self.data.as_ref()))
+            .flatten()
+    }
+}
+
+fn artist_artwork(profile: &ArtistProfile) -> Option<&str> {
+    profile
+        .sources
+        .iter()
+        .find_map(|source| source.page.artwork.as_deref())
+}
+
+fn artist_banner(profile: &ArtistProfile) -> Option<&str> {
+    profile
+        .sources
+        .iter()
+        .find_map(|source| source.page.artist_details.as_ref()?.banner.as_deref())
 }
 
 pub(super) fn playlist_key(data: &ScopedPage) -> PlaylistKey {
@@ -101,18 +192,22 @@ impl MainView {
         let detail = self.displayed_music_object();
         let target = match self.workspace.routes.current() {
             _ if self.has_selected_release() => &detail?.target,
-            Route::Object(target) => target,
-            _ => return None,
+            route => route.music_target()?,
         };
         let detail = detail.filter(|detail| &detail.target == target);
         let page = detail.and_then(|detail| detail.data.as_ref());
-        let artwork = page
-            .and_then(|data| {
-                data.page
-                    .artwork
-                    .as_deref()
-                    .or_else(|| data.page.artist_details.as_ref()?.banner.as_deref())
+        let artwork = detail
+            .and_then(|detail| detail.artist.as_ref())
+            .and_then(artist_artwork)
+            .or_else(|| {
+                page.and_then(|data| {
+                    data.page
+                        .artwork
+                        .as_deref()
+                        .or_else(|| data.page.artist_details.as_ref()?.banner.as_deref())
+                })
             })
+            .or_else(|| detail.and_then(Detail::release_artwork))
             .or_else(|| {
                 (detail.is_none_or(Detail::source_hints_visible))
                     .then_some(target.artwork.as_deref())
@@ -135,43 +230,121 @@ impl MainView {
         if self.music.request.is_some() {
             return;
         }
+        let catalog = self.workspace.routes.current().catalog_id().cloned();
         match self.music.object.as_mut() {
             Some(detail) if detail.target == target => detail.error = None,
-            _ => self.music.object = Some(Detail::new(target.clone())),
+            _ => {
+                let mut detail = Detail::new(target.clone());
+                if let PageState::Artist(location) = self.workspace.routes.state() {
+                    detail.release_filters = location.filters.clone();
+                    detail.artist_return = location.focus.clone();
+                    detail.artist_restore = location
+                        .focus
+                        .clone()
+                        .map(|focus| FocusRestore::new(focus, cx));
+                } else if let PageState::Release(location) = self.workspace.routes.state() {
+                    detail.release = ReleaseView::restored(location, cx);
+                }
+                self.music.object = Some(detail);
+            }
         }
-        let cross_provider_loaded = Cell::new(false);
+        let expected_target = target.clone();
+        let route_selection = self.workspace.routes.selection().0;
         self.music.request = Some(run_job(
             cx,
             move |cancelled, tx| {
-                load_page(
-                    &target.object,
-                    target.profile.as_deref(),
-                    cancelled,
-                    |update| {
-                        let _ = tx.try_send(update);
-                    },
-                );
+                let emit = |update| {
+                    let _ = tx.try_send(update);
+                };
+                let id = catalog.or_else(|| {
+                    let binding = catalog_route::binding(&target)?;
+                    Store::open_default()
+                        .ok()?
+                        .resolve_catalog_binding(&binding)
+                        .ok()
+                });
+                if let Some(id) = id {
+                    load_catalog_page(&id, cancelled, emit);
+                } else if catalog_route::is_catalogue_kind(target.object.kind)
+                    && target.object.provider == crate::providers::ProviderId::Jellyfin
+                {
+                    emit(PageUpdate::Error {
+                        message: "Для этой страницы нужен исходный профиль Jellyfin.".into(),
+                        hide: true,
+                        needs_sign_in: true,
+                    });
+                } else {
+                    load_page(&target.object, target.profile.as_deref(), cancelled, emit);
+                }
                 Ok(())
             },
             move |view, update, cx| {
-                let Some(detail) = &mut view.music.object else {
+                let route = view.workspace.routes.current();
+                if view.workspace.routes.selection().0 != route_selection
+                    || route.music_target() != Some(&expected_target)
+                {
+                    return;
+                }
+                let catalog_route = route.catalog_id().is_some();
+                let Some(detail) = view
+                    .music
+                    .object
+                    .as_mut()
+                    .filter(|detail| detail.target == expected_target)
+                else {
                     return;
                 };
                 match update {
+                    PageUpdate::Catalog(id) => view.promote_catalog_route(id, cx),
                     PageUpdate::Data(page) => {
-                        if page.page.reference.kind == ObjectKind::Artist
-                            && !page.page.releases.is_empty()
-                        {
-                            view.music.artist_discography = Some(page.clone());
+                        if page.page.reference.kind == ObjectKind::Artist {
+                            if !page.page.releases.is_empty() {
+                                view.music.artist_discography = Some(page.clone());
+                            }
+                            if detail.artist.is_none() {
+                                detail.artist = Some(ArtistProfile::from_source(page.clone()));
+                            }
                         }
                         detail.hidden = false;
                         detail.error = None;
-                        detail.data = Some(page.clone());
-                        cross_provider_loaded.set(detail.has_cross_provider_data());
+                        if !detail
+                            .release
+                            .keep_active_on_origin_update(detail.data.as_ref(), &page)
+                        {
+                            detail.data = Some(page.clone());
+                        }
                         view.refresh_genius_credits(cx);
                         view.observe_prefetched_page(&page);
                         view.prefetch_music_relations(&page, cx);
                         view.refresh_track_release(cx);
+                    }
+                    PageUpdate::Artist(profile) => {
+                        detail.data = profile.sources.first().cloned();
+                        if detail.data.is_some() {
+                            detail.hidden = false;
+                            detail.artist = Some(profile);
+                        } else {
+                            detail.artist = None;
+                        }
+                    }
+                    PageUpdate::Release(profile) => {
+                        let armed = view.music.artist_play.as_ref() == Some(&expected_target);
+                        detail.data = detail.release.update(profile);
+                        let mut playable = false;
+                        if let Some(active) = detail.data.clone() {
+                            playable = active
+                                .page
+                                .tracks
+                                .iter()
+                                .any(|track| can_resolve(&playlist_key(&active), track));
+                            detail.hidden = false;
+                            view.refresh_genius_credits(cx);
+                            view.prefetch_music_relations(&active, cx);
+                        }
+                        if armed && playable {
+                            view.music.artist_play.take();
+                            view.play_object(None, PlaybackAction::Play, cx);
+                        }
                     }
                     PageUpdate::Links(links) => detail.links = links,
                     PageUpdate::Error {
@@ -183,9 +356,12 @@ impl MainView {
                             message,
                             needs_sign_in,
                         });
-                        if hide {
+                        if hide && catalog_route && detail.data.is_none() {
+                            detail.hidden = true;
+                        }
+                        if hide && !catalog_route {
                             let provider = detail.target.object.provider;
-                            if cross_provider_loaded.get() {
+                            if detail.has_cross_provider_data() {
                                 detail
                                     .links
                                     .retain(|link| link.platform != provider.as_str());
@@ -195,6 +371,7 @@ impl MainView {
                             } else {
                                 detail.hidden = true;
                                 detail.data = None;
+                                detail.artist = None;
                                 detail.links.clear();
                             }
                             view.forget_account_playlists(provider, None, cx);
@@ -206,7 +383,9 @@ impl MainView {
                 }
                 cx.notify();
             },
-            |_, _, _| {},
+            |view, _, _| {
+                view.music.artist_play.take();
+            },
         ));
         cx.notify();
     }
@@ -263,7 +442,7 @@ impl MainView {
                                 .as_ref()
                                 .and_then(|data| data.profile.as_deref())
                 });
-        let release = detail_style::ReleasePresentation::for_page(page);
+        let release = detail.release_presentation();
         let key = detail.data.as_ref().map(playlist_key);
         let title = page
             .map(|page| page.title.as_str())
@@ -273,15 +452,21 @@ impl MainView {
                     .then_some(target.title.as_str())
             })
             .unwrap_or(kind.label());
-        let artwork = page.and_then(|page| page.artwork.as_deref()).or_else(|| {
-            detail
-                .source_hints_visible()
-                .then_some(target.artwork.as_deref())
-                .flatten()
+        let artist = detail.artist.as_ref();
+        let artwork = artist
+            .and_then(artist_artwork)
+            .or_else(|| page.and_then(|page| page.artwork.as_deref()))
+            .or_else(|| detail.release_artwork())
+            .or_else(|| {
+                detail
+                    .source_hints_visible()
+                    .then_some(target.artwork.as_deref())
+                    .flatten()
+            });
+        let banner = artist.and_then(artist_banner).or_else(|| {
+            page.and_then(|page| page.artist_details.as_ref())
+                .and_then(|details| details.banner.as_deref())
         });
-        let banner = page
-            .and_then(|page| page.artist_details.as_ref())
-            .and_then(|details| details.banner.as_deref());
         let hero = Hero::new(
             kind,
             content_width,
@@ -295,11 +480,19 @@ impl MainView {
         content = content.when(feature, |content| content.gap(px(22.)));
         let kind_label = match kind {
             ObjectKind::Artist if glass => "Исполнитель",
+            ObjectKind::Album if !in_release => detail.release_kind_label(),
             _ => self.displayed_kind_label(kind, page),
         };
         if let Some(collapsing) = collapsing {
             let columns = self.object_hero_columns_height();
             content = content.child(div().h(collapsing.expanded_height() + columns).flex_none());
+            if let Some(profile) = artist.filter(|_| !collapse::artist_sources_fit(collapsing)) {
+                content = content.child(self.artist_sources(profile, detail, cx));
+            }
+            if kind == ObjectKind::Album && !in_release && !collapsing.release_has_room_for_links()
+            {
+                content = content.children(self.music_link_actions(detail, title, cx));
+            }
         } else {
             let mut station = detail
                 .data
@@ -414,7 +607,7 @@ impl MainView {
                 }
                 ObjectKind::Station | ObjectKind::Track => IconName::AudioLines,
             };
-            let pin_control = pin_of_object(target).map(|pin| {
+            let pin_control = pin_of_object(&detail.display_target()).map(|pin| {
                 let pin =
                     pin.with_title(page.map_or(target.title.as_str(), |page| page.title.as_str()));
                 let pinned = self.is_pinned(&pin.id);
@@ -513,7 +706,7 @@ impl MainView {
                 .map(|page| page.tracks.len())
                 .filter(|count| *count > 0);
             let byline = page.zip(key.as_ref()).and_then(|(page, key)| {
-                entity_link::page_artists(
+                self.object_header_credits(
                     div()
                         .text_size(px(if stage && !compact { 16. } else { 12. }))
                         .line_height(px(if stage && !compact { 22. } else { 16. }))
@@ -580,10 +773,14 @@ impl MainView {
                 detail_style::catalogue(rows, ink)
             });
             let artist_details = page.and_then(|page| page.artist_details.as_ref());
-            let listeners = artist_details.and_then(|details| details.monthly_listeners);
+            let listeners = artist_details
+                .filter(|_| artist.is_none())
+                .and_then(|details| details.monthly_listeners);
             let audience = artist_details
                 .and_then(|details| details.monthly_listeners_caption.as_ref())
-                .filter(|_| listeners.is_none() && stage && kind == ObjectKind::Artist);
+                .filter(|_| {
+                    artist.is_none() && listeners.is_none() && stage && kind == ObjectKind::Artist
+                });
             let hero_body = hero
                 .body()
                 .when(stage, |body| {
@@ -913,7 +1110,11 @@ impl MainView {
                     },
                 )
                 .when(glass && !detail.hidden && !in_release, |body| {
-                    body.children(self.music_link_actions(detail, title, cx))
+                    if let Some(profile) = artist {
+                        body.child(self.artist_sources(profile, detail, cx))
+                    } else {
+                        body.children(self.music_link_actions(detail, title, cx))
+                    }
                 });
             let hero_frame = hero.frame(
                 HeroArtwork {
@@ -946,7 +1147,7 @@ impl MainView {
         let error = detail
             .error
             .as_ref()
-            .filter(|error| !glass || detail.hidden || !error.needs_sign_in)
+            .filter(|error| !glass || detail.hidden || artist.is_some() || !error.needs_sign_in)
             .map(|error| {
                 let message = status("music-object-error", error.message.clone());
                 let action = if error.needs_sign_in {
@@ -1012,6 +1213,10 @@ impl MainView {
         if detail.hidden {
             return content;
         }
+        let standalone_release = kind == ObjectKind::Album && !in_release;
+        let clearance = collapsing.map_or(gpui::Pixels::ZERO, |_| {
+            CollapsingMediaHero::collapsed_height()
+        });
         if !glass && !show_tracks_first && !in_release {
             content = content.children(self.music_link_actions(detail, title, cx));
         }
@@ -1035,18 +1240,24 @@ impl MainView {
                     tracks: tracks.map(IntoElement::into_any_element),
                     related: related.map(IntoElement::into_any_element),
                     releases: self
-                        .object_releases(detail, data, compact, cx)
+                        .artist_releases(detail, compact, clearance, cx)
+                        .or_else(|| self.object_releases(detail, data, compact, cx))
                         .map(IntoElement::into_any_element),
-                    biography: self
-                        .artist_biography(&data.page, cx)
-                        .map(IntoElement::into_any_element),
+                    biography: artist.map_or_else(
+                        || {
+                            self.artist_biography(&data.page, cx)
+                                .map(IntoElement::into_any_element)
+                        },
+                        |profile| {
+                            self.artist_information(profile)
+                                .map(IntoElement::into_any_element)
+                        },
+                    ),
                     notice: status.take(),
                     compact,
                     section_gap: px(if feature { 28. } else { 13. }),
                     scroll: self.scroll.clone(),
-                    clearance: collapsing.map_or(gpui::Pixels::ZERO, |_| {
-                        CollapsingMediaHero::collapsed_height()
-                    }),
+                    clearance,
                     material,
                 });
             }
@@ -1070,10 +1281,18 @@ impl MainView {
                         .children(related),
                 )
                 .children(status.take())
-                .children(self.object_releases(detail, data, compact, cx))
-                .children(self.artist_biography(&data.page, cx));
+                .children(self.artist_releases(detail, compact, clearance, cx).or_else(|| self.object_releases(detail, data, compact, cx)))
+                .children(artist.map_or_else(
+                    || self.artist_biography(&data.page, cx).map(IntoElement::into_any_element),
+                    |profile| self.artist_information(profile).map(IntoElement::into_any_element),
+                ));
         }
         content
+            .children(
+                standalone_release
+                    .then(|| self.release_information(detail))
+                    .flatten(),
+            )
             .children(recording.and_then(|page| self.track_credits_block(page.tracks.first()?, cx)))
     }
 

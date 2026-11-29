@@ -14,6 +14,18 @@ pub(in crate::music) struct DetailsLink {
 }
 
 impl DetailsLink {
+    pub(in crate::music) fn scoped_address(self, server: &Url) -> Option<String> {
+        (self.web_root == server.join("web/").ok()?).then(|| {
+            let item = crate::music::catalog_identity::jellyfin_item_key(&self.item_id);
+            Self::canonical_address(self.web_root, &item)
+        })
+    }
+
+    pub(in crate::music) fn canonical_address(mut web_root: Url, id: &str) -> String {
+        web_root.set_fragment(Some(&format!("/details?id={id}")));
+        web_root.into()
+    }
+
     pub(in crate::music) fn parse(value: &str) -> Option<Self> {
         let value = value.trim();
         if value.contains('\\') || value.bytes().any(|byte| byte.is_ascii_control()) {
@@ -89,9 +101,8 @@ impl DetailsLink {
             return Err("Подключение Jellyfin изменилось во время открытия ссылки.".into());
         }
 
-        let mut canonical = self.web_root;
-        canonical.set_fragment(Some(&format!("/details?id={}", object.id)));
-        Ok((object, canonical.into()))
+        let canonical = Self::canonical_address(self.web_root, &object.id);
+        Ok((object, canonical))
     }
 }
 

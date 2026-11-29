@@ -161,7 +161,8 @@ impl MainView {
                     .with_hero_light(self.playlist_hero_light(window, cx)),
                 );
             }
-            Route::Object(target) => match target.object.kind {
+            Route::Object(target) | Route::Catalog { hint: target, .. } => match target.object.kind
+            {
                 ObjectKind::Station => Ambient::Home,
                 _ => {
                     let content = self.adaptive_content(window);
@@ -194,7 +195,7 @@ fn exposure(route: &Route, local_group: Option<f32>) -> f32 {
         Route::Search { .. } => atmosphere::SEARCH,
         Route::Settings => atmosphere::SETTINGS,
         Route::Playlist(_) => atmosphere::PLAYLIST,
-        Route::Object(target) => match target.object.kind {
+        Route::Object(target) | Route::Catalog { hint: target, .. } => match target.object.kind {
             ObjectKind::Artist => atmosphere::ARTIST,
             ObjectKind::Album => atmosphere::ALBUM,
             ObjectKind::Playlist | ObjectKind::Collection => atmosphere::PLAYLIST,

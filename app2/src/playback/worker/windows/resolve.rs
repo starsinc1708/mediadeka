@@ -1,3 +1,4 @@
+mod album;
 mod download;
 mod prefetch;
 #[cfg(test)]
@@ -19,12 +20,12 @@ use librespot_core::SpotifyUri;
 use crate::{
     music::sound::{self, AlternateStream},
     playback::{
-        QueueEntry, SoundSource,
+        AudioQuality, QueueEntry, SoundSource,
         soloist::{Preparation, SoloistAudio},
     },
     playlist::Media,
     providers::{self, ProviderId, StreamOffer},
-    storage::Store,
+    storage::{Store, StoreError},
 };
 
 use super::{Failure, Message};
@@ -43,6 +44,11 @@ pub(super) enum Candidate {
     Cached(PathBuf),
     Link,
     Download(ProviderId),
+    AlbumDownload {
+        provider: ProviderId,
+        profile: String,
+        id: String,
+    },
     Provider {
         provider: ProviderId,
         profile: String,
@@ -57,6 +63,7 @@ pub(in crate::playback::worker) struct Resolved {
     pub(super) candidate: Candidate,
     pub(super) reason: String,
     pub(super) lease: Option<Arc<tempfile::TempPath>>,
+    quality: Option<AudioQuality>,
 }
 
 pub(super) struct Resolve {
@@ -81,8 +88,24 @@ impl Resolver {
                     if request.cancelled.load(Ordering::Acquire) {
                         continue;
                     }
-                    let input = match resolve(&request) {
-                        Ok(Route::Ready(input)) => Ok(*input),
+                    let input = match resolve(&request, || {
+                        let _ = sender.send(Message::Downloading {
+                            generation: request.generation,
+                        });
+                    }) {
+                        Ok(Route::Ready(input)) => Ok(input),
+                        Ok(Route::AlbumReady(input, cache)) => {
+                            if let Some((store, file)) = cache {
+                                album::publish(
+                                    store,
+                                    request.entry.clone(),
+                                    Arc::clone(&request.cancelled),
+                                    file,
+                                    sender.clone(),
+                                );
+                            }
+                            Ok(input)
+                        }
                         Ok(Route::Download(plan)) => {
                             if sender
                                 .send(Message::Downloading {
@@ -134,6 +157,7 @@ pub(super) fn local_file(entry: &QueueEntry) -> Result<Option<Resolved>, String>
         candidate: Candidate::File,
         reason: "Файл пользователя".into(),
         lease: None,
+        quality: None,
     }))
 }
 
@@ -146,10 +170,11 @@ fn file_input(path: &std::path::Path) -> Result<String, String> {
 
 enum Route {
     Ready(Box<Resolved>),
+    AlbumReady(Box<Resolved>, Option<(Store, download::Verified)>),
     Download(Box<download::Plan>),
 }
 
-fn resolve(request: &Resolve) -> Result<Route, Failure> {
+fn resolve(request: &Resolve, download_started: impl FnOnce()) -> Result<Route, Failure> {
     let mut decision = Decision::new(
         &request.cancelled,
         &request.rejected,
@@ -161,31 +186,30 @@ fn resolve(request: &Resolve) -> Result<Route, Failure> {
     }
     decision.check_cancelled()?;
     let store = Store::open_default();
-    if let Ok(store) = &store {
-        match store.cached_audio(&request.entry) {
-            Ok(Some(cached)) => {
-                let candidate = Candidate::Cached(cached.path.clone());
-                if !decision.rejected(&candidate)
-                    && let Ok(input) = file_input(&cached.path)
-                {
-                    return Ok(Route::Ready(Box::new(decision.accept(Resolved {
-                        input: Input::Mpv(input),
-                        source: SoundSource::Cached,
-                        candidate,
-                        reason: format!("Проверенный файл профиля · {}", cached.quality.label()),
-                        lease: None,
-                    }))));
-                }
-            }
-            Ok(None) => {}
-            Err(error) => decision.note(format!("Кэш: {error}")),
-        }
+    if let Ok(store) = &store
+        && album::is_entry(&request.entry)
+    {
+        return album::resolve(store, request, decision, download_started);
+    }
+    if let Ok(store) = &store
+        && let Some(cached) = cached_selection(store, &request.entry, &mut decision)
+    {
+        return Ok(Route::Ready(Box::new(decision.accept(cached))));
     }
 
     let prefetched = request.prefetched.as_ref().and_then(Ticket::ready);
     if let Some(link) = decision.link(&request.entry) {
         return Ok(Route::Ready(Box::new(decision.accept(link))));
     }
+    provider_route(request, decision, store, prefetched)
+}
+
+fn provider_route(
+    request: &Resolve,
+    mut decision: Decision<'_>,
+    store: Result<Store, StoreError>,
+    prefetched: Option<Resolved>,
+) -> Result<Route, Failure> {
     if let Ok(store) = &store
         && let Some(stream) = decision.streams(store, &request.entry, prefetched)?
     {
@@ -207,6 +231,34 @@ fn resolve(request: &Resolve) -> Result<Route, Failure> {
         Err(error) => decision.note(format!("Профиль: {error}")),
     }
     decision.no_source()
+}
+
+fn cached_selection(
+    store: &Store,
+    entry: &QueueEntry,
+    decision: &mut Decision<'_>,
+) -> Option<Resolved> {
+    let cached = match store.cached_audio(entry) {
+        Ok(Some(cached)) => cached,
+        Ok(None) => return None,
+        Err(error) => {
+            decision.note(format!("Кэш: {error}"));
+            return None;
+        }
+    };
+    let candidate = Candidate::Cached(cached.path.clone());
+    if decision.rejected(&candidate) {
+        return None;
+    }
+    let input = file_input(&cached.path).ok()?;
+    Some(Resolved {
+        input: Input::Mpv(input),
+        source: SoundSource::Cached,
+        candidate,
+        reason: format!("Проверенный файл профиля · {}", cached.quality.label()),
+        lease: None,
+        quality: Some(cached.quality),
+    })
 }
 
 fn speculative(entry: &QueueEntry, cancelled: &AtomicBool) -> Option<Resolved> {
@@ -299,6 +351,7 @@ impl<'a> Decision<'a> {
                 candidate: Candidate::Link,
                 reason: "Аудиопоток по ссылке".into(),
                 lease: None,
+                quality: None,
             }),
             Err(error) => {
                 self.note(error);
@@ -433,6 +486,11 @@ impl<'a> Decision<'a> {
         if providers::downloads::PROVIDERS.contains(provider)
             && !self.downloads.contains(&candidate)
             && !self.rejected(&Candidate::Download(*provider))
+            && !self.rejected(&Candidate::AlbumDownload {
+                provider: *provider,
+                profile: profile.clone(),
+                id: id.clone(),
+            })
         {
             self.downloads.push(candidate.clone());
         }
@@ -449,7 +507,7 @@ impl<'a> Decision<'a> {
                 .map_err(|error| error.to_string())?
                 .ok_or("Вход в профиль нужно подтвердить заново.")?;
             if let Some(stream) = prefetched.take_if(|stream| stream.candidate == candidate) {
-                return Ok((stream.input, None));
+                return Ok((stream.input, None, stream.quality));
             }
             if *provider == ProviderId::Spotify {
                 let uri = SpotifyUri::from_uri(&format!("spotify:track:{id}"))
@@ -464,13 +522,15 @@ impl<'a> Decision<'a> {
                     self.cancelled,
                     self.preparation,
                 )
-                .map(|audio| (Input::Soloist(audio), None));
+                .map(|audio| (Input::Soloist(audio), None, None));
             }
             match providers::direct_stream(*provider, Some(&credentials), id, self.cancelled)
                 .map_err(|error| error.to_string())?
             {
                 StreamOffer::Full(stream) => {
                     valid_url(&stream.url)?;
+                    let quality =
+                        declared_stream_quality(stream.codec.as_deref(), stream.bitrate_kbps);
                     let mut format = stream.codec;
                     if let Some(kbps) = stream.bitrate_kbps {
                         let bitrate = format!("{kbps} кбит/с");
@@ -478,18 +538,18 @@ impl<'a> Decision<'a> {
                             format.map_or(bitrate.clone(), |codec| format!("{codec}, {bitrate}")),
                         );
                     }
-                    Ok((Input::Mpv(stream.url), format))
+                    Ok((Input::Mpv(stream.url), format, quality))
                 }
                 StreamOffer::Preview => Err("Площадка предложила только отрывок.".into()),
             }
         })();
         self.check_cancelled()?;
         let source = match &result {
-            Ok((Input::Soloist(_), _)) => SoundSource::Soloist,
+            Ok((Input::Soloist(_), _, _)) => SoundSource::Soloist,
             _ => SoundSource::Stream(*provider),
         };
         match result {
-            Ok((input, declared_format)) => Ok(Some(Resolved {
+            Ok((input, declared_format, quality)) => Ok(Some(Resolved {
                 input,
                 source,
                 candidate,
@@ -498,6 +558,7 @@ impl<'a> Decision<'a> {
                     |format| format!("{reason} · Площадка сообщает {format}"),
                 ),
                 lease: None,
+                quality,
             })),
             Err(error) => {
                 self.setup_failure |= matches!(error, Failure::SoloistSetup(_));
@@ -511,6 +572,24 @@ impl<'a> Decision<'a> {
             }
         }
     }
+}
+
+fn declared_stream_quality(codec: Option<&str>, bitrate_kbps: Option<u32>) -> Option<AudioQuality> {
+    let codec = codec
+        .map(|codec| codec.trim().to_ascii_lowercase())
+        .filter(|codec| {
+            matches!(
+                codec.as_str(),
+                "aac" | "aac_latm" | "alac" | "flac" | "mp3" | "opus" | "vorbis" | "wavpack"
+            )
+        });
+    let bitrate = bitrate_kbps
+        .filter(|bitrate| *bitrate > 0)
+        .and_then(|bitrate| bitrate.checked_mul(1000));
+    if codec.is_none() && bitrate.is_none() {
+        return None;
+    }
+    Some(AudioQuality::new(codec.unwrap_or_default(), bitrate, 0))
 }
 
 fn valid_url(value: &str) -> Result<(), String> {

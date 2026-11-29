@@ -19,7 +19,7 @@ fn live_odyssee_prefers_the_spotify_ep() {
         .unwrap()
         .unwrap();
     let credentials = store.credentials(&account).unwrap().unwrap();
-    let hits = catalog::search(
+    let hits = provider_catalog::search(
         ProviderId::Spotify,
         &credentials,
         ObjectKind::Track,
@@ -51,7 +51,10 @@ fn live_odyssee_prefers_the_spotify_ep() {
             *links.borrow_mut() = found;
         }
         PageUpdate::Error { message, .. } => panic!("could not open source: {message}"),
-        PageUpdate::Data(_) => {}
+        PageUpdate::Catalog(_)
+        | PageUpdate::Data(_)
+        | PageUpdate::Artist(_)
+        | PageUpdate::Release(_) => {}
     });
     let links = links.into_inner();
     let spotify = links.iter().find(|link| link.platform == "spotify");

@@ -120,7 +120,7 @@ fn run_driver(
                     && generation == driver.frame.generation
                     && driver.opening.is_some() =>
             {
-                let result = input.and_then(|input| driver.load(input).map_err(Failure::from));
+                let result = input.and_then(|input| driver.load(*input).map_err(Failure::from));
                 if let Err(error) = result {
                     driver.start_failed(error);
                 }

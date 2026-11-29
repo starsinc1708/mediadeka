@@ -253,7 +253,9 @@ impl MainView {
     fn current_pin_id(&self) -> Option<PinId> {
         match self.workspace.routes.current() {
             Route::Playlist(target) => Some(pin_id_of_target(target)),
-            Route::Object(target) | Route::Station(target) => pin_id_of_object(target),
+            Route::Object(target)
+            | Route::Catalog { hint: target, .. }
+            | Route::Station(target) => pin_id_of_object(target),
             _ => None,
         }
     }

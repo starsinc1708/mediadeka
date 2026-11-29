@@ -141,10 +141,14 @@ async fn verify(mode: &str, artist: &ObjectRef, cx: &mut AsyncApp) -> gpui::Resu
     key(window, "enter", cx)?;
     let deadline = Instant::now() + Duration::from_secs(4);
     loop {
-        if window.update(cx, |view, _, _|
-            matches!(view.workspace.routes.current(), Route::Object(target) if &target.object == artist)
+        if window.update(cx, |view, _, _| {
+            view.workspace
+                .routes
+                .current()
+                .music_target()
+                .is_some_and(|target| &target.object == artist)
                 && view.music_semantics_for_capture()["details"]["title"] == NAME
-        )? {
+        })? {
             break;
         }
         check(

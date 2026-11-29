@@ -567,8 +567,8 @@ impl MainView {
                 .collect(),
             (MenuKind::ObjectHero { playable }, _) => {
                 let pin = self
-                    .displayed_music_target()
-                    .and_then(crate::ui::workspace::pins::pin_of_object);
+                    .object_action_target()
+                    .and_then(|target| crate::ui::workspace::pins::pin_of_object(&target));
                 playable
                     .then(|| {
                         Item::new(
@@ -601,20 +601,34 @@ impl MainView {
                             Command::PinObject(pin),
                         )
                     }))
-                    .chain(self.music_link_copy_entries().filter(|_| {
-                        self.displayed_music_target().is_some_and(|target| {
-                            matches!(self.workspace.routes.current(), crate::ui::workspace::Route::Object(route) if route == target)
-                        })
-                    }).map(|(title, link)| {
+                    .chain(self.catalog_permalink().map(|url| {
                         Item::new(
-                            title,
+                            "Скопировать ссылку Mediadeka",
                             IconName::Copy,
                             Command::CopyMusicLink {
-                                platform: link.platform.clone(),
-                                url: link.url.clone(),
+                                platform: "mediadeka".into(),
+                                url,
                             },
                         )
                     }))
+                    .chain(
+                        self.music_link_copy_entries()
+                            .filter(|_| {
+                                self.displayed_music_target().is_some_and(|target| {
+                                    self.workspace.routes.current().music_target() == Some(target)
+                                })
+                            })
+                            .map(|(title, link)| {
+                                Item::new(
+                                    title,
+                                    IconName::Copy,
+                                    Command::CopyMusicLink {
+                                        platform: link.platform.clone(),
+                                        url: link.url.clone(),
+                                    },
+                                )
+                            }),
+                    )
                     .collect()
             }
             (MenuKind::ObjectTrack(index), _) => {

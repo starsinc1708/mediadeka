@@ -1,5 +1,6 @@
 mod appearance;
 mod artwork_palette;
+mod catalog_identity;
 mod collection_layout;
 mod collection_listening;
 mod connection_lock;
@@ -137,6 +138,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[artwork_palette::MIGRATION],
     &[panel::WIDTH_MIGRATION],
     &[appearance::SURFACE_MIGRATION],
+    &[catalog_identity::MIGRATION],
 ];
 
 #[derive(Clone, Debug)]

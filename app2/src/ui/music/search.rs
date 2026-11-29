@@ -210,6 +210,9 @@ impl MainView {
             self.open_search_address(object, url, window, cx);
             return;
         }
+        if self.open_catalogue_address(&query, window, cx) {
+            return;
+        }
         self.show_catalog_query(kind, query, window, cx);
     }
 

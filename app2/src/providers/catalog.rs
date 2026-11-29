@@ -15,6 +15,14 @@ pub(crate) fn valid_jellyfin_item_id(id: &str) -> bool {
     jellyfin::valid_item_id(id)
 }
 
+pub(crate) fn same_jellyfin_item_id(a: &str, b: &str) -> bool {
+    jellyfin::catalog::same_item_id(a, b)
+}
+
+pub(crate) fn jellyfin_catalog_profile(profile: &str) -> Option<(Url, &str)> {
+    jellyfin::catalog_profile(profile)
+}
+
 pub(crate) fn resolve_jellyfin_link(
     credentials: &Credentials,
     web_root: &Url,
@@ -90,6 +98,30 @@ pub(crate) fn read(
     }
     check_cancelled(cancelled)?;
     result
+}
+
+pub(crate) fn can_extend_artist_releases(provider: ProviderId) -> bool {
+    matches!(provider, ProviderId::YandexMusic | ProviderId::SoundCloud)
+}
+
+pub(crate) fn extend_artist_releases(
+    page: &mut MusicPage,
+    credentials: Option<&Credentials>,
+    cancelled: &AtomicBool,
+) -> Result<(), ProviderError> {
+    let provider = page.reference.provider;
+    if credentials.is_some_and(|value| value.provider() != provider) {
+        return Err(missing_access(provider));
+    }
+    match provider {
+        ProviderId::YandexMusic => {
+            yandex::catalog::extend_artist_releases(page, credentials, cancelled)
+        }
+        ProviderId::SoundCloud => {
+            soundcloud::catalog::extend_artist_releases(page, credentials, cancelled)
+        }
+        _ => Ok(()),
+    }
 }
 
 pub(crate) fn search(

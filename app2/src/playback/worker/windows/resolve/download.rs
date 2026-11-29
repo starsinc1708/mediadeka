@@ -61,10 +61,34 @@ impl Downloader {
     }
 }
 
-struct Verified {
-    path: Arc<TempPath>,
-    quality: AudioQuality,
+pub(super) struct Verified {
+    pub(super) path: Arc<TempPath>,
+    pub(super) quality: AudioQuality,
     declared: Vec<String>,
+}
+
+impl Verified {
+    pub(super) fn selection(
+        &self,
+        provider: ProviderId,
+        candidate: Candidate,
+        description: &str,
+    ) -> Option<Resolved> {
+        let path = self.path.to_str()?;
+        let declared = if self.declared.is_empty() {
+            String::new()
+        } else {
+            format!(" · Площадка сообщает {}", self.declared.join(", "))
+        };
+        Some(Resolved {
+            input: Input::Mpv(path.to_owned()),
+            source: SoundSource::Download(provider),
+            candidate,
+            reason: format!("{description}{declared} · {}", self.quality.label()),
+            lease: Some(Arc::clone(&self.path)),
+            quality: Some(self.quality.clone()),
+        })
+    }
 }
 
 impl Plan {
@@ -149,32 +173,20 @@ impl Plan {
             IMPROVEMENT_WINDOW,
             |candidates, cancelled| self.fetch(candidates, &directory, cancelled, &original),
             |provider, file| {
-                let Some(path) = file.path.to_str() else {
+                let Some(mut selection) = file.selection(
+                    provider,
+                    Candidate::Download(provider),
+                    "Первый проверенный оригинал",
+                ) else {
                     return false;
                 };
-                let declared = if file.declared.is_empty() {
-                    String::new()
-                } else {
-                    format!(" · Площадка сообщает {}", file.declared.join(", "))
-                };
-                let selection = Resolved {
-                    input: Input::Mpv(path.to_owned()),
-                    source: SoundSource::Download(provider),
-                    candidate: Candidate::Download(provider),
-                    reason: format!(
-                        "Первый проверенный оригинал{declared} · {}",
-                        file.quality.label()
-                    ),
-                    lease: Some(Arc::clone(&file.path)),
-                };
-                let mut selection = selection;
                 if !notes.is_empty() {
                     selection.reason.push_str(&format!(" · {notes}"));
                 }
                 sender
                     .send(Message::Resolved {
                         generation: self.generation,
-                        input: Ok(selection),
+                        input: Ok(Box::new(selection)),
                     })
                     .is_ok()
             },
@@ -215,33 +227,14 @@ impl Plan {
             if cancelled.load(Ordering::Acquire) {
                 return Err("Загрузка звука отменена.".into());
             }
-            let Candidate::Provider {
-                provider,
-                profile,
-                id,
-            } = candidate
-            else {
-                continue;
-            };
-            let result = (|| {
-                let original = original(&self.store, *provider, profile, id, cancelled)?;
-                let mut declared: Vec<_> = original.format.iter().cloned().collect();
-                if let Some(bitrate) = original.bitrate_bps {
-                    declared.push(format!("{} кбит/с", bitrate / 1000));
-                }
-                if let Some(rate) = original.sample_rate_hz {
-                    declared.push(format!("{rate} Гц"));
-                }
-                let identity = serde_json::to_string(&(*provider, profile, id))
-                    .map_err(|error| error.to_string())?;
-                let path = transfer::fetch(directory, &identity, &original, cancelled)?;
-                let quality = validate(&path, self.entry.track.duration, cancelled)?;
-                Ok(Verified {
-                    path: Arc::new(path),
-                    quality,
-                    declared,
-                })
-            })();
+            let result = fetch_verified(
+                &self.store,
+                directory,
+                candidate,
+                self.entry.track.duration,
+                cancelled,
+                &original,
+            );
             match result {
                 Ok(ready) => return Ok(ready),
                 Err(error) => failure = error,
@@ -249,6 +242,47 @@ impl Plan {
         }
         Err(failure)
     }
+}
+
+pub(super) fn fetch_verified(
+    store: &Store,
+    directory: &Path,
+    candidate: &Candidate,
+    duration: Option<u32>,
+    cancelled: &AtomicBool,
+    original: impl Fn(
+        &Store,
+        ProviderId,
+        &str,
+        &str,
+        &AtomicBool,
+    ) -> Result<downloads::DownloadCandidate, String>,
+) -> Result<Verified, String> {
+    let Candidate::Provider {
+        provider,
+        profile,
+        id,
+    } = candidate
+    else {
+        return Err("Источник не подтвердил исходный файл.".into());
+    };
+    let original = original(store, *provider, profile, id, cancelled)?;
+    let mut declared: Vec<_> = original.format.iter().cloned().collect();
+    if let Some(bitrate) = original.bitrate_bps {
+        declared.push(format!("{} кбит/с", bitrate / 1000));
+    }
+    if let Some(rate) = original.sample_rate_hz {
+        declared.push(format!("{rate} Гц"));
+    }
+    let identity =
+        serde_json::to_string(&(*provider, profile, id)).map_err(|error| error.to_string())?;
+    let path = transfer::fetch(directory, &identity, &original, cancelled)?;
+    let quality = validate(&path, duration, cancelled)?;
+    Ok(Verified {
+        path: Arc::new(path),
+        quality,
+        declared,
+    })
 }
 
 fn race<T: Send>(

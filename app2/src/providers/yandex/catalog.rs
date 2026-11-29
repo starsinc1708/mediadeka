@@ -1,12 +1,16 @@
-use std::sync::atomic::AtomicBool;
+use std::{collections::HashSet, sync::atomic::AtomicBool};
 
+use chrono::DateTime;
 use serde_json::Value;
 use url::form_urlencoded::Serializer;
 
 use crate::{
-    music::{ArtistDetails, MusicPage, ObjectKind, ObjectRef},
+    music::{
+        ArtistDetails, ArtistReleaseMetadata, MusicPage, ObjectKind, ObjectRef, ReleaseDetails,
+        ReleaseKind, musicbrainz_artist_from_url,
+    },
     playlist::{ArtistCredit, Media, PlaylistTrack},
-    providers::{Credentials, HomeItem, ProviderError, catalog, transport::*},
+    providers::{Credentials, ErrorKind, HomeItem, ProviderError, catalog, transport::*},
 };
 
 use super::{
@@ -18,6 +22,9 @@ use super::{
 mod tag;
 
 pub(crate) use tag::{tag_slug, tag_url};
+
+const ARTIST_RELEASE_PAGE_SIZE: usize = 100;
+const ARTIST_RELEASE_MAX_PAGES: usize = 3;
 
 pub(in crate::providers) fn read(
     reference: &ObjectRef,
@@ -46,9 +53,31 @@ pub(in crate::providers) fn read(
     .filter(|page| same_id(reference, &page.reference))
     .ok_or_else(|| invalid_response(PROVIDER))?;
     if reference.kind == ObjectKind::Artist {
-        let mut details = ArtistDetails {
+        let artist_row = &result["artist"];
+        let profile_urls = artist_row["links"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|link| link["href"].as_str().or_else(|| link["url"].as_str()));
+        let details = ArtistDetails {
             monthly_listeners: result["stats"]["lastMonthListeners"].as_u64(),
-            biography: field(&result["artist"]["description"], "text"),
+            biography: field(&artist_row["description"], "text"),
+            genres: artist_row["genres"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|row| row.as_str().map(str::to_owned))
+                .collect(),
+            identity_ids: profile_urls
+                .clone()
+                .filter_map(musicbrainz_artist_from_url)
+                .collect(),
+            profile_links: profile_urls
+                .filter_map(ObjectRef::from_url)
+                .filter(|reference| {
+                    reference.kind == ObjectKind::Artist && reference.provider != PROVIDER
+                })
+                .collect(),
             related: ArtistDetails::related_preview(
                 reference,
                 result["similarArtists"]
@@ -66,22 +95,112 @@ pub(in crate::providers) fn read(
             ),
             ..Default::default()
         };
-        page.releases = result["albums"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(album)
-            .map(|release| {
-                let single = release.single;
-                let item = release_item(release);
-                details.release_is_single.insert(item.id.clone(), single);
-                item
-            })
-            .collect();
-        page.tracks = tracks(result["popularTracks"].as_array().into_iter().flatten());
         page.artist_details = Some(details);
+        add_artist_releases(&mut page, result["albums"].as_array().into_iter().flatten());
+        page.tracks = tracks(result["popularTracks"].as_array().into_iter().flatten());
     }
     Ok(page)
+}
+
+pub(in crate::providers) fn extend_artist_releases(
+    page: &mut MusicPage,
+    credentials: Option<&Credentials>,
+    cancelled: &AtomicBool,
+) -> Result<(), ProviderError> {
+    if page.reference.kind != ObjectKind::Artist
+        || page.reference.provider != PROVIDER
+        || !digits(&page.reference.id)
+    {
+        return Err(catalog::invalid_id(PROVIDER));
+    }
+    let id = page.reference.id.clone();
+    let client = agent();
+    let mut received = 0;
+    let previous_count = page.releases.len();
+    for number in 0..ARTIST_RELEASE_MAX_PAGES {
+        check_cancelled(cancelled)?;
+        let path = format!(
+            "/artists/{id}/direct-albums?page={number}&page-size={ARTIST_RELEASE_PAGE_SIZE}"
+        );
+        let response = match request(&client, &path, credentials) {
+            Ok(response) => response,
+            Err(error)
+                if error.kind == ErrorKind::Network && page.releases.len() > previous_count =>
+            {
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        check_cancelled(cancelled)?;
+        let result = &response["result"];
+        let releases = result["albums"]
+            .as_array()
+            .ok_or_else(|| invalid_response(PROVIDER))?;
+        let pager = &result["pager"];
+        if pager["page"]
+            .as_u64()
+            .is_some_and(|actual| actual != number as u64)
+        {
+            return Err(invalid_response(PROVIDER));
+        }
+        add_artist_releases(page, releases.iter());
+        received += releases.len();
+        let end = pager["total"]
+            .as_u64()
+            .map_or(releases.len() < ARTIST_RELEASE_PAGE_SIZE, |total| {
+                received as u64 >= total
+            });
+        if releases.is_empty() || end {
+            break;
+        }
+    }
+    page.artist_details
+        .get_or_insert_with(ArtistDetails::default)
+        .releases_extended = true;
+    Ok(())
+}
+
+fn add_artist_releases<'a>(page: &mut MusicPage, values: impl Iterator<Item = &'a Value>) {
+    let details = page
+        .artist_details
+        .get_or_insert_with(ArtistDetails::default);
+    let mut seen = page
+        .releases
+        .iter()
+        .map(|item| item.id.clone())
+        .collect::<HashSet<_>>();
+    page.releases.extend(values.filter_map(|row| {
+        let mut release = album(row)?;
+        let release_details = release.release_details.take().unwrap_or_default();
+        let kind = release_details.kind;
+        let metadata = ArtistReleaseMetadata {
+            kind,
+            date: release_details.date,
+            barcode: release.barcode.clone(),
+            version: release.version.clone(),
+            ..Default::default()
+        };
+        let item = release_item(release, kind);
+        if let Some(kind) = kind {
+            details
+                .release_is_single
+                .insert(item.id.clone(), kind == ReleaseKind::Single);
+        }
+        if let Some(earlier) = details.release_metadata.get_mut(&item.id) {
+            earlier.kind = metadata.kind.or(earlier.kind);
+            earlier.date = earlier
+                .date
+                .take()
+                .into_iter()
+                .chain(metadata.date)
+                .max_by_key(String::len);
+            earlier.barcode = metadata.barcode.or_else(|| earlier.barcode.take());
+            earlier.version = metadata.version.or_else(|| earlier.version.take());
+        } else {
+            details.release_metadata.insert(item.id.clone(), metadata);
+        }
+        seen.insert(item.id.clone()).then_some(item)
+    }));
 }
 
 pub(in crate::providers) fn search(
@@ -218,16 +337,35 @@ pub(super) fn album(value: &Value) -> Option<MusicPage> {
     page.year = year(value);
     page.version = field(value, "version");
     page.barcode = field(value, "upc").or_else(|| field(value, "ean"));
-    page.single = [&value["type"], &value["albumType"]]
-        .into_iter()
-        .any(|kind| kind == "single");
+    let volumes = value["volumes"].as_array();
     page.tracks = tracks(
-        value["volumes"]
-            .as_array()
+        volumes
             .into_iter()
             .flatten()
             .flat_map(|disc| disc.as_array().into_iter().flatten()),
     );
+    let kind = release_kind(value);
+    page.single = kind == Some(ReleaseKind::Single);
+    let labels = value["labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|label| field(label, "name"))
+        .collect::<Vec<_>>();
+    page.release_details = Some(ReleaseDetails {
+        kind,
+        date: field(value, "releaseDate")
+            .and_then(|date| DateTime::parse_from_rfc3339(&date).ok())
+            .map(|date| date.date_naive().to_string())
+            .or_else(|| page.year.map(|year| year.to_string())),
+        label: (!labels.is_empty()).then(|| labels.join(", ")),
+        genres: field(value, "genre").into_iter().collect(),
+        track_count: value["trackCount"]
+            .as_u64()
+            .and_then(|count| count.try_into().ok())
+            .or_else(|| volumes.map(|_| page.tracks.len())),
+        ..Default::default()
+    });
     page.fill_missing_track_albums();
     Some(page)
 }
@@ -284,18 +422,33 @@ fn tracks<'a>(values: impl Iterator<Item = &'a Value>) -> Vec<PlaylistTrack> {
         .collect()
 }
 
-fn release_item(page: MusicPage) -> HomeItem {
-    let format = if page.single {
-        "Сингл"
-    } else {
-        "Альбом"
+fn release_kind(value: &Value) -> Option<ReleaseKind> {
+    [&value["albumType"], &value["type"]]
+        .into_iter()
+        .filter_map(Value::as_str)
+        .find_map(|kind| match kind.to_ascii_lowercase().as_str() {
+            "album" | "compilation" | "live" => Some(ReleaseKind::Album),
+            "single" => Some(ReleaseKind::Single),
+            "ep" => Some(ReleaseKind::Ep),
+            _ => None,
+        })
+}
+
+fn release_item(page: MusicPage, kind: Option<ReleaseKind>) -> HomeItem {
+    let format = match kind {
+        Some(ReleaseKind::Album) => "Альбом",
+        Some(ReleaseKind::Single) => "Сингл",
+        Some(ReleaseKind::Ep) => "EP",
+        None => "",
     };
     HomeItem {
         id: format!("album:{}", page.reference.id),
         title: page.title,
-        subtitle: page
-            .year
-            .map_or_else(|| format.to_owned(), |year| format!("{year} · {format}")),
+        subtitle: match (page.year, kind) {
+            (Some(year), Some(_)) => format!("{year} · {format}"),
+            (Some(year), None) => year.to_string(),
+            (None, _) => format.to_owned(),
+        },
         artwork: page.artwork,
         url: page.url,
     }
@@ -304,6 +457,43 @@ fn release_item(page: MusicPage) -> HomeItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn artist_releases_preserve_ep_edition_and_prefer_the_most_precise_date() {
+        let mut page = MusicPage::new(
+            ObjectRef::native(PROVIDER, ObjectKind::Artist, "15".into()).unwrap(),
+            "Artist".into(),
+        );
+        let preview = serde_json::json!({"id": 70, "title": "Edition", "albumType": "ep",
+            "version": "Deluxe", "releaseDate": "2024-02-03T04:00:00+04:00", "year": 2024});
+        let direct = serde_json::json!({"id": 70, "title": "Edition", "year": 2024});
+        add_artist_releases(&mut page, [&preview, &direct].into_iter());
+        assert_eq!(page.releases.len(), 1);
+        let metadata = &page.artist_details.unwrap().release_metadata["album:70"];
+        assert_eq!(metadata.kind, Some(ReleaseKind::Ep));
+        assert_eq!(metadata.version.as_deref(), Some("Deluxe"));
+        assert_eq!(metadata.date.as_deref(), Some("2024-02-03"));
+    }
+
+    #[test]
+    fn yandex_release_details_keep_source_date_labels_genre_and_count() {
+        let row = serde_json::json!({
+            "id": 70, "title": "Edition", "albumType": "Ep", "version": "Deluxe",
+            "releaseDate": "2024-02-03T04:00:00+04:00", "year": 2024,
+            "labels": [{"id": 1, "name": "First label"}, {"id": 2, "name": "Second label"}],
+            "genre": "jazz", "trackCount": 4
+        });
+        let page = album(&row).unwrap();
+        assert_eq!(page.reference.id, "70");
+        assert_eq!(page.version.as_deref(), Some("Deluxe"));
+        assert!(!page.single);
+        let details = page.release_details.unwrap();
+        assert_eq!(details.kind, Some(ReleaseKind::Ep));
+        assert_eq!(details.date.as_deref(), Some("2024-02-03"));
+        assert_eq!(details.label.as_deref(), Some("First label, Second label"));
+        assert_eq!(details.genres, ["jazz"]);
+        assert_eq!(details.track_count, Some(4));
+    }
 
     #[test]
     fn yandex_track_links_preserve_requested_release_and_partial_artist_credits() {
@@ -345,6 +535,17 @@ mod tests {
         let album = read(&reference(ObjectKind::Album, "573515"), None, &cancelled).unwrap();
         assert!(!album.title.is_empty());
         assert!(!album.tracks.is_empty());
+        let details = album.release_details.as_ref().unwrap();
+        assert!(details.date.is_some());
+        assert!(!details.genres.is_empty());
+        assert_eq!(details.track_count, Some(album.tracks.len()));
+        println!(
+            "Yandex Music: {}, {} tracks, date {:?}, label present: {}",
+            album.title,
+            album.tracks.len(),
+            details.date,
+            details.label.is_some()
+        );
         let recording = read(&reference(ObjectKind::Track, "756442"), None, &cancelled).unwrap();
         assert_eq!(recording.title, "Rocket Man");
         assert!(recording.duration.is_some());
@@ -357,5 +558,28 @@ mod tests {
         assert_eq!(artist.title, credit.name);
         let release = read(recording.album_ref.as_ref().unwrap(), None, &cancelled).unwrap();
         assert_eq!(recording.album.as_deref(), Some(release.title.as_str()));
+    }
+
+    #[test]
+    #[ignore = "public Yandex Music artist and direct-albums catalog"]
+    fn yandex_public_artist_reads_more_than_the_preview_discography() {
+        let cancelled = AtomicBool::new(false);
+        let reference = ObjectRef::native(PROVIDER, ObjectKind::Artist, "7803".into()).unwrap();
+        let mut artist = read(&reference, None, &cancelled).unwrap();
+        let preview = artist.releases.len();
+        extend_artist_releases(&mut artist, None, &cancelled).unwrap();
+        assert!(artist.releases.len() > preview);
+        assert_eq!(artist.reference, reference);
+        let details = artist.artist_details.unwrap();
+        assert!(details.releases_extended);
+        assert!(!details.genres.is_empty());
+        assert!(details.monthly_listeners.is_some());
+        assert_eq!(details.release_metadata.len(), artist.releases.len());
+        println!(
+            "Yandex Music artist {}: {} preview releases, {} with discography",
+            reference.id,
+            preview,
+            artist.releases.len()
+        );
     }
 }

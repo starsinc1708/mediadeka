@@ -371,13 +371,16 @@ impl MainView {
         url: String,
         cx: &mut Context<Self>,
     ) {
+        let permalink =
+            platform == "mediadeka" && self.catalog_permalink().as_deref() == Some(url.as_str());
         let Some(detail) = &mut self.music.object else {
             return;
         };
-        if detail
-            .links
-            .iter()
-            .any(|link| link.platform == platform && link.url == url)
+        if permalink
+            || detail
+                .links
+                .iter()
+                .any(|link| link.platform == platform && link.url == url)
         {
             cx.write_to_clipboard(ClipboardItem::new_string(url));
             detail.copied_platform = Some(platform);
@@ -387,6 +390,9 @@ impl MainView {
 }
 
 fn platform_name(platform: &str) -> &str {
+    if platform == "mediadeka" {
+        return "Mediadeka";
+    }
     native_provider(platform)
         .map(ProviderId::display_name)
         .unwrap_or(match platform {

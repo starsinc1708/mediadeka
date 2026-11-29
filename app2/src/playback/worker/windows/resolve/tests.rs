@@ -52,8 +52,38 @@ fn cancellation_stops_the_decision_before_provider_work() {
         prefetched: None,
     };
     assert!(
-        matches!(resolve(&request), Err(Failure::Track(message)) if message.contains("отменён"))
+        matches!(resolve(&request, || {}), Err(Failure::Track(message)) if message.contains("отменён"))
     );
+}
+
+#[test]
+fn album_fallback_skips_attempted_original_but_keeps_another_exact_recording() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let mut decision = Decision::new(&cancelled, &[], false, Preparation::Playback);
+    let provider = ProviderId::SoundCloud;
+    let source = |id: &str| Candidate::Provider {
+        provider,
+        profile: "test-profile".into(),
+        id: id.into(),
+    };
+    decision.tried.push(source("111"));
+    decision.tried.push(Candidate::AlbumDownload {
+        provider,
+        profile: "test-profile".into(),
+        id: "111".into(),
+    });
+    assert!(matches!(
+        decision.direct(&store, &entry(), source("111"), "fixture", &mut None),
+        Ok(None)
+    ));
+    assert!(decision.downloads.is_empty());
+    assert!(matches!(
+        decision.direct(&store, &entry(), source("222"), "fixture", &mut None),
+        Ok(None)
+    ));
+    assert_eq!(decision.downloads, [source("222")]);
 }
 
 #[test]

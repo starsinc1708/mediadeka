@@ -4,7 +4,7 @@ use gpui::{App, Div, FontWeight, Hsla, SharedString, Stateful, Window, div, prel
 use guise::{Button, IconName};
 
 use crate::{
-    music::{ArtistDetails, MusicPage},
+    music::{ArtistDetails, MusicPage, ReleaseKind},
     providers::ProviderId,
     ui::{
         assets::provider_mark,
@@ -65,8 +65,40 @@ pub(super) enum ReleasePresentation {
 }
 
 impl ReleasePresentation {
+    pub(super) fn from_kind(kind: ReleaseKind) -> Self {
+        match kind {
+            ReleaseKind::Album => Self::Album,
+            ReleaseKind::Single => Self::Single,
+            ReleaseKind::Ep => Self::Ep,
+        }
+    }
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Album => "Альбом",
+            Self::Single => "Сингл",
+            Self::Ep => "EP",
+        }
+    }
+
+    #[cfg(feature = "capture")]
+    pub(super) fn id(self) -> &'static str {
+        match self {
+            Self::Album => "album",
+            Self::Single => "single",
+            Self::Ep => "ep",
+        }
+    }
+
     pub(super) fn for_page(page: Option<&MusicPage>) -> Self {
         let Some(page) = page else { return Self::Album };
+        if let Some(kind) = page
+            .release_details
+            .as_ref()
+            .and_then(|release| release.kind)
+        {
+            return Self::from_kind(kind);
+        }
         if page.single || page.tracks.len() == 1 {
             Self::Single
         } else if (2..=6).contains(&page.tracks.len())

@@ -13,9 +13,11 @@ use crate::{
 };
 
 use super::{
-    MusicPage, ObjectKind, ObjectRef,
+    ArtistDetails, MusicPage, ObjectKind, ObjectRef,
     shared_reads::{SharedReads, cache_cleared, trace_source},
 };
+
+mod retained;
 
 const MAX_RESIDENT_PAGES: usize = 64;
 const MAX_RESIDENT_BYTES: usize = 16 * 1024 * 1024;
@@ -23,6 +25,8 @@ const MINUTE_MS: u64 = 60 * 1_000;
 const HOUR_MS: u64 = 60 * MINUTE_MS;
 const DAY_MS: u64 = 24 * HOUR_MS;
 static PENDING: SharedReads<(Key, i64), CachedPage> = SharedReads::new();
+static PENDING_ARTIST: SharedReads<(Key, i64), Option<CachedPage>> = SharedReads::new();
+const ESTIMATED_COUNT_ENTRY_BYTES: usize = size_of::<(String, u64)>() * 2;
 
 pub(crate) fn clear_catalog_cache() -> Result<i64, StoreError> {
     let store = Store::open_default()?;
@@ -52,6 +56,24 @@ pub(crate) struct PageReceipt {
 impl std::fmt::Debug for PageReceipt {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PageReceipt").finish_non_exhaustive()
+    }
+}
+
+impl PageReceipt {
+    pub(super) fn fresh(&self) -> bool {
+        fresh_snapshot(self.scope.object.kind, self.saved_at_ms)
+    }
+
+    pub(super) fn account_is_current(&self, store: &Store) -> bool {
+        self.scope.account.as_ref().is_none_or(|account| {
+            store
+                .account(account.provider, &account.profile.id)
+                .ok()
+                .flatten()
+                .as_ref()
+                == Some(account)
+                && matches!(store.account_revoked(account), Ok(false))
+        })
     }
 }
 
@@ -213,56 +235,127 @@ impl<'a> PageQuery<'a> {
         PENDING.read(&(self.key.clone(), generation), cancelled, || {
             // A request can reach this slot after another worker has already
             // committed and finished. Check freshness inside the shared flight.
-            if let Ok(Some(page)) = self.cached()
+            let previous = self.cached().ok().flatten();
+            if let Some(page) = &previous
                 && page.fresh(self.key.object.kind)
             {
-                return Ok(page);
+                return Ok(page.clone());
             }
-            let credentials = self
-                .account()
-                .map(|account| {
-                    self.store
-                        .credentials(account)
-                        .map_err(storage_error)?
-                        .ok_or_else(|| {
-                            access_error(ErrorKind::Expired, "Подтвердите вход в источник заново.")
-                        })
-                })
-                .transpose()?;
-            let result = trace_source(self.key.object.provider, cancelled, || {
-                load(credentials.as_ref())
-            });
-            if let Err(error) = &result
-                && error.kind == ErrorKind::Revoked
-                && let Some(account) = self.account()
-            {
-                let _ = self.store.forget_music_account(account);
-                self.evict();
+            let credentials = self.credentials()?;
+            let mut value = self.read(cancelled, || load(credentials.as_ref()))?;
+            if let Some(previous) = &previous {
+                retained::retain_existing(&mut value, &previous.data);
             }
-            let value = result?;
-            let saved = self
-                .store
-                .save_catalog_snapshot(
-                    self.key.object.provider,
-                    self.account(),
-                    &self.key.region,
-                    &self.slot,
-                    &value,
-                    generation,
-                )
-                .map_err(storage_error)?;
-            match saved {
-                CatalogSave::Stored {
-                    saved_at_ms,
-                    encoded_bytes,
-                } => Ok(self.remember(value, saved_at_ms, encoded_bytes, generation)),
-                CatalogSave::AccountChanged => Err(access_error(
-                    ErrorKind::Revoked,
-                    "Подключение изменилось во время загрузки.",
-                )),
-                CatalogSave::CacheCleared => Err(cache_cleared()),
-            }
+            self.persist(value, generation)
         })
+    }
+
+    pub(super) fn extend_artist_releases(
+        &self,
+        cancelled: &AtomicBool,
+        generation: i64,
+    ) -> Result<Option<CachedPage>, ProviderError> {
+        self.extend_artist_with(cancelled, generation, |page, credentials| {
+            catalog::extend_artist_releases(page, credentials, cancelled)
+        })
+    }
+
+    fn extend_artist_with(
+        &self,
+        cancelled: &AtomicBool,
+        generation: i64,
+        fetch: impl FnOnce(&mut MusicPage, Option<&Credentials>) -> Result<(), ProviderError>,
+    ) -> Result<Option<CachedPage>, ProviderError> {
+        PENDING_ARTIST.read(&(self.key.clone(), generation), cancelled, || {
+            let Some(current) = self.cached()? else {
+                return Ok(None);
+            };
+            if current.generation != generation {
+                return Err(cache_cleared());
+            }
+            if current
+                .data
+                .artist_details
+                .as_ref()
+                .is_some_and(|details| details.releases_extended)
+            {
+                return Ok(Some(current));
+            }
+            let credentials = self.credentials()?;
+            let mut page = Arc::unwrap_or_clone(current.data.clone());
+            let preview = retained::artist_preview(&mut page);
+            self.read(cancelled, || fetch(&mut page, credentials.as_ref()))?;
+            if !page
+                .artist_details
+                .as_ref()
+                .is_some_and(|details| details.releases_extended)
+            {
+                if page.releases.len() > preview.len() {
+                    page.artist_details
+                        .get_or_insert_with(ArtistDetails::default)
+                        .release_preview_ids = Some(preview);
+                }
+                retained::retain_discography(&mut page, &current.data);
+            }
+            if page == *current.data {
+                return Ok(Some(current));
+            }
+            self.persist(page, generation).map(Some)
+        })
+    }
+
+    fn credentials(&self) -> Result<Option<Credentials>, ProviderError> {
+        self.account()
+            .map(|account| {
+                self.store
+                    .credentials(account)
+                    .map_err(storage_error)?
+                    .ok_or_else(|| {
+                        access_error(ErrorKind::Expired, "Подтвердите вход в источник заново.")
+                    })
+            })
+            .transpose()
+    }
+
+    fn read<T>(
+        &self,
+        cancelled: &AtomicBool,
+        load: impl FnOnce() -> Result<T, ProviderError>,
+    ) -> Result<T, ProviderError> {
+        let result = trace_source(self.key.object.provider, cancelled, load);
+        if let Err(error) = &result
+            && error.kind == ErrorKind::Revoked
+            && let Some(account) = self.account()
+        {
+            let _ = self.store.forget_music_account(account);
+            self.evict();
+        }
+        result
+    }
+
+    fn persist(&self, value: MusicPage, generation: i64) -> Result<CachedPage, ProviderError> {
+        let saved = self
+            .store
+            .save_catalog_snapshot(
+                self.key.object.provider,
+                self.account(),
+                &self.key.region,
+                &self.slot,
+                &value,
+                generation,
+            )
+            .map_err(storage_error)?;
+        match saved {
+            CatalogSave::Stored {
+                saved_at_ms,
+                encoded_bytes,
+            } => Ok(self.remember(value, saved_at_ms, encoded_bytes, generation)),
+            CatalogSave::AccountChanged => Err(access_error(
+                ErrorKind::Revoked,
+                "Подключение изменилось во время загрузки.",
+            )),
+            CatalogSave::CacheCleared => Err(cache_cleared()),
+        }
     }
 
     fn remember(
@@ -276,6 +369,12 @@ impl<'a> PageQuery<'a> {
         // headers, which are larger than serialized empty or partial records.
         let bytes = encoded_bytes
             .saturating_add(size_of::<MusicPage>())
+            .saturating_add(
+                value
+                    .track_play_counts
+                    .len()
+                    .saturating_mul(ESTIMATED_COUNT_ENTRY_BYTES),
+            )
             .saturating_add(
                 value
                     .tracks

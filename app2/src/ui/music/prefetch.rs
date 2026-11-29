@@ -289,7 +289,7 @@ impl CatalogPrefetch {
 
     pub(super) fn route_changed(&mut self, route: &Route, cx: &mut Context<MainView>) {
         self.route = match route {
-            Route::Object(target) => Key::from_target(target),
+            Route::Object(target) | Route::Catalog { hint: target, .. } => Key::from_target(target),
             Route::Playlist(target) => Key::from_playlist(&target.key),
             _ => None,
         };

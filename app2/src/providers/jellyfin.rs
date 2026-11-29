@@ -283,6 +283,12 @@ fn profile_user<'a>(server: &Url, profile_id: &'a str) -> Result<&'a str, Provid
         .ok_or_else(|| invalid_response(PROVIDER))
 }
 
+pub(super) fn catalog_profile(profile: &str) -> Option<(Url, &str)> {
+    let (address, user) = profile.split_once('#')?;
+    let address = server(address).ok()?;
+    valid_item_id(user).then_some((address, user))
+}
+
 fn home_items(
     agent: &ureq::Agent,
     server: &Url,

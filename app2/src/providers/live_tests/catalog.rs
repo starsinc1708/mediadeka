@@ -63,6 +63,103 @@ fn live_catalog_spotify_saved_connection() {
 }
 
 #[test]
+#[ignore = "uses a saved Spotify connection and reads only the artist profile and discography"]
+fn live_catalog_spotify_artist_saved_connection() {
+    let provider = ProviderId::Spotify;
+    let credentials = saved_catalog_connection(provider);
+    let reference = ObjectRef::native(
+        provider,
+        ObjectKind::Artist,
+        "4tZwfgrHOc3mvqYlEYSvVi".to_owned(),
+    )
+    .expect("Daft Punk catalog ID");
+    let page = catalog::read(&reference, Some(&credentials), &AtomicBool::new(false))
+        .expect("open Spotify artist from the saved connection");
+    assert_eq!(page.reference, reference);
+    assert_eq!(page.title, "Daft Punk");
+    assert!(!page.releases.is_empty(), "Spotify artist discography");
+    let details = page
+        .artist_details
+        .as_ref()
+        .expect("Spotify artist details");
+    println!(
+        "Spotify: {} releases for {}, monthly listeners present: {}, biography present: {}",
+        page.releases.len(),
+        page.title,
+        details.monthly_listeners.is_some(),
+        details.biography.is_some()
+    );
+}
+
+#[test]
+#[ignore = "uses a saved Spotify connection and reads just the exact album"]
+fn live_catalog_spotify_release_saved_connection() {
+    let provider = ProviderId::Spotify;
+    let credentials = saved_catalog_connection(provider);
+    let reference = ObjectRef::native(
+        provider,
+        ObjectKind::Album,
+        "4m2880jivSbbyEGAKfITCa".to_owned(),
+    )
+    .expect("Random Access Memories catalog ID");
+    let page = catalog::read(&reference, Some(&credentials), &AtomicBool::new(false))
+        .expect("open Spotify release from the saved connection");
+    assert_eq!(page.reference, reference);
+    assert_eq!(page.title, "Random Access Memories");
+    assert!(!page.tracks.is_empty());
+    let details = page
+        .release_details
+        .as_ref()
+        .expect("Spotify release details");
+    assert_eq!(details.kind, Some(crate::music::ReleaseKind::Album));
+    assert_eq!(details.track_count, Some(page.tracks.len()));
+    println!(
+        "Spotify: {}, {} tracks, date {:?}, label present: {}",
+        page.title,
+        page.tracks.len(),
+        details.date,
+        details.label.is_some()
+    );
+}
+
+#[test]
+#[ignore = "reads reported Spotify artist track plays using a saved test connection"]
+fn live_catalog_spotify_artist_play_counts_saved_connection() {
+    assert_spotify_play_counts(ObjectKind::Artist, "4tZwfgrHOc3mvqYlEYSvVi");
+}
+
+#[test]
+#[ignore = "reads reported Spotify album track plays using a saved test connection"]
+fn live_catalog_spotify_release_play_counts_saved_connection() {
+    assert_spotify_play_counts(ObjectKind::Album, "4m2880jivSbbyEGAKfITCa");
+}
+
+fn assert_spotify_play_counts(kind: ObjectKind, id: &str) {
+    let provider = ProviderId::Spotify;
+    let credentials = saved_catalog_connection(provider);
+    let reference = ObjectRef::native(provider, kind, id.to_owned()).unwrap();
+    let page = catalog::read(&reference, Some(&credentials), &AtomicBool::new(false))
+        .expect("read Spotify page with a saved connection");
+    let count = page
+        .tracks
+        .iter()
+        .filter_map(|track| page.track_play_counts.get(&track.id))
+        .max()
+        .copied();
+    println!(
+        "Spotify {}: {} tracks, {} reported counters, largest reported count {:?}",
+        page.title,
+        page.tracks.len(),
+        page.track_play_counts.len(),
+        count
+    );
+    assert!(
+        count.is_some_and(|count| count > 0),
+        "expected a reported public play count"
+    );
+}
+
+#[test]
 #[ignore = "requires read-only access to a saved test profile in MEDIADEKA_CATALOG_TEST_PROFILE"]
 fn live_catalog_spotify() {
     let cancelled = AtomicBool::new(false);

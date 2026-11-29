@@ -121,11 +121,18 @@ impl Target {
 #[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub(in crate::ui) enum Route {
     Home,
-    Search { kind: ObjectKind, query: String },
+    Search {
+        kind: ObjectKind,
+        query: String,
+    },
     History,
     Library(LibraryTab),
     Playlist(Target),
     Object(MusicTarget),
+    Catalog {
+        id: crate::music::CatalogId,
+        hint: MusicTarget,
+    },
     LocalTrack(Box<LocalTrackTarget>),
     Station(MusicTarget),
     Settings,
@@ -153,7 +160,7 @@ impl Route {
             Self::History => Page::History,
             Self::Library(tab) => tab.page(),
             Self::Playlist(_) => Page::Playlist,
-            Self::Object(_) | Self::LocalTrack(_) => Page::Object,
+            Self::Object(_) | Self::Catalog { .. } | Self::LocalTrack(_) => Page::Object,
             Self::Station(_) => Page::Station,
             Self::Settings => Page::Settings,
         }
@@ -161,6 +168,7 @@ impl Route {
 
     pub(in crate::ui) fn same_destination(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::Catalog { id: a, .. }, Self::Catalog { id: b, .. }) => a == b,
             (Self::Object(a), Self::Object(b)) | (Self::Station(a), Self::Station(b)) => {
                 a.object == b.object && a.profile == b.profile
             }
@@ -173,6 +181,20 @@ impl Route {
                 }
             }
             _ => self == other,
+        }
+    }
+
+    pub(in crate::ui) fn music_target(&self) -> Option<&MusicTarget> {
+        match self {
+            Self::Object(target) | Self::Catalog { hint: target, .. } => Some(target),
+            _ => None,
+        }
+    }
+
+    pub(in crate::ui) fn catalog_id(&self) -> Option<&crate::music::CatalogId> {
+        match self {
+            Self::Catalog { id, .. } => Some(id),
+            _ => None,
         }
     }
 }
@@ -207,6 +229,8 @@ pub(in crate::ui) struct PlaylistLocation {
 #[derive(Clone)]
 pub(in crate::ui) enum PageState {
     Scroll(Pixels),
+    Artist(crate::ui::music::artist_profile::ArtistLocation),
+    Release(crate::ui::music::release_profile::ReleaseLocation),
     History(ListOffset),
     Library(LibraryLocation),
     Playlist(PlaylistLocation),
@@ -261,7 +285,7 @@ impl Routes {
         }
     }
 
-    pub(super) fn selection(&self) -> (u64, Instant) {
+    pub(in crate::ui) fn selection(&self) -> (u64, Instant) {
         self.selection
     }
 
@@ -272,6 +296,10 @@ impl Routes {
 
     pub(in crate::ui) fn current(&self) -> &Route {
         &self.history[self.position].route
+    }
+
+    pub(in crate::ui) fn replace_current(&mut self, route: Route) {
+        self.history[self.position].route = route;
     }
 
     pub(in crate::ui) fn state(&self) -> &PageState {

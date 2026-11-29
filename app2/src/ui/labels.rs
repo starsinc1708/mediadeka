@@ -1,13 +1,17 @@
 //! Shared Russian declension and date formatting for interface labels.
 
 pub(in crate::ui) fn counted(count: usize, one: &str, few: &str, many: &str) -> String {
-    let form = match (count % 100, count % 10) {
+    let form = count_form((count % 100) as u64, [one, few, many]);
+    format!("{count} {form}")
+}
+
+pub(in crate::ui) fn count_form(count: u64, [one, few, many]: [&str; 3]) -> &str {
+    match (count % 100, count % 10) {
         (11..=14, _) => many,
         (_, 1) => one,
         (_, 2..=4) => few,
         _ => many,
-    };
-    format!("{count} {form}")
+    }
 }
 
 pub(in crate::ui) fn track_count(count: usize) -> String {

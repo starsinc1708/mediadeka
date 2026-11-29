@@ -1,87 +1,21 @@
 //! The loose track list on an artist's Fluid Glass page.
 
-use std::cell::Cell;
-
 use crate::playback::Status;
 use gpui::{
-    App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, Hsla, IntoElement, ScrollHandle,
-    Subscription, Window, canvas, div, fill, point, prelude::*, px, size,
+    Bounds, Context, Div, Entity, FontWeight, Hsla, IntoElement, Subscription, canvas, div, fill,
+    point, prelude::*, px, size,
 };
 
 use crate::ui::{
     MainView,
-    components::{
-        entity_link,
-        scrollbar::{scroll_offset, set_handle_offset},
-        track_row,
-    },
+    components::{entity_link, track_row},
     fluid_glass::tokens::text,
     player::{PlayerBar, PositionChanged},
 };
 
-use super::{Ink, TrackRow};
+use super::{Ink, TrackRow, track_caption};
 
 const MARK_PERIOD_SECONDS: f64 = 0.95;
-const FOCUS_MARGIN: f32 = 6.;
-
-#[derive(IntoElement)]
-pub(super) struct RevealFocusedRow {
-    pub index: usize,
-    pub row: Div,
-    pub scroll: ScrollHandle,
-}
-
-struct RowFocus {
-    scope: FocusHandle,
-    entered: Cell<bool>,
-}
-
-impl RenderOnce for RevealFocusedRow {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state =
-            window.use_keyed_state(("artist-track-focus-state", self.index), cx, |_, cx| {
-                RowFocus {
-                    scope: cx.focus_handle(),
-                    entered: Cell::new(false),
-                }
-            });
-        let scope = state.read(cx).scope.clone();
-        let scroll = self.scroll;
-        let reveal = scope.clone();
-        div()
-            .child(self.row)
-            .on_children_prepainted(move |children, window, cx| {
-                let focused = reveal.contains_focused(window, cx);
-                let previous = state.read(cx).entered.replace(focused);
-                let Some(bounds) = children.first().filter(|_| focused && !previous) else {
-                    return;
-                };
-                let viewport = scroll.bounds();
-                let top = viewport.top() + px(FOCUS_MARGIN);
-                let bottom = viewport.bottom() - px(FOCUS_MARGIN);
-                let distance = if bounds.top() < top {
-                    bounds.top() - top
-                } else if bounds.bottom() > bottom {
-                    bounds.bottom() - bottom
-                } else {
-                    return;
-                };
-                let offset = scroll_offset(&scroll);
-                let scroll = scroll.clone();
-                let reveal = reveal.clone();
-                window.on_next_frame(move |window, cx| {
-                    if reveal.contains_focused(window, cx)
-                        && scroll_offset(&scroll) == offset
-                        && set_handle_offset(&scroll, offset + distance)
-                    {
-                        window.refresh();
-                    }
-                });
-            })
-            .id(("artist-track-focus-scope", self.index))
-            .track_focus(&scope)
-    }
-}
 
 pub(super) fn body(
     row: &TrackRow<'_>,
@@ -94,6 +28,16 @@ pub(super) fn body(
 ) -> Div {
     let track = row.track;
     let order = 100 + row.index as isize * 2;
+    let credits = (!track.artist.is_empty()).then(|| {
+        entity_link::artist_names(
+            div().text_size(px(text::CAPTION)).text_color(ink.secondary),
+            &format!("music-track-artist-{}", row.index),
+            row.key,
+            track,
+            order,
+            cx,
+        )
+    });
     div()
         .w_full()
         .h(px(if row.compact { 42. } else { 55. }))
@@ -149,16 +93,7 @@ pub(super) fn body(
                     order,
                     cx,
                 ))
-                .when(!track.artist.is_empty(), |name| {
-                    name.child(entity_link::artist_names(
-                        div().text_size(px(text::CAPTION)).text_color(ink.secondary),
-                        &format!("music-track-artist-{}", row.index),
-                        row.key,
-                        track,
-                        order,
-                        cx,
-                    ))
-                }),
+                .children(track_caption(row, credits, ink)),
         )
         .child(
             div()

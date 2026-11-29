@@ -23,7 +23,10 @@ use super::{
     components::scrollbar::scroll_offset,
     design_system::adaptive_layout::{AdaptiveContent, LayoutBand},
     fluid_glass::ShellGeometry,
-    music::detail::hero_motion::{HERO_ARTWORK_SPAN, HeroMotion},
+    music::{
+        catalog_route::canonical_route,
+        detail::hero_motion::{HERO_ARTWORK_SPAN, HeroMotion},
+    },
     theme::{WINDOW, playlist::metrics},
 };
 pub(super) use content_timing::ContentSample;
@@ -135,7 +138,11 @@ impl MainView {
             if !was_visible || self.workspace.page_focus.contains_focused(window, cx) {
                 self.focus_panel(window, cx);
             }
-        } else if let Some(focus) = pending {
+        } else if let Some(focus) = self
+            .take_artist_release_focus()
+            .or_else(|| self.take_release_link_focus())
+            .or(pending)
+        {
             window.focus(&focus, cx);
         } else if !was_visible {
             window.focus(&self.workspace.page_focus, cx);
@@ -462,7 +469,14 @@ impl MainView {
             }
             Page::History => PageState::History(self.history_position()),
             Page::Playlist => PageState::Playlist(self.playlist.location(cx)),
-            Page::Home | Page::Search | Page::Object | Page::Station => {
+            Page::Object => {
+                let offset = scroll_offset(&self.scroll);
+                self.artist_location(offset)
+                    .map(PageState::Artist)
+                    .or_else(|| self.release_location(offset).map(PageState::Release))
+                    .unwrap_or(PageState::Scroll(offset))
+            }
+            Page::Home | Page::Search | Page::Station => {
                 PageState::Scroll(scroll_offset(&self.scroll))
             }
             Page::Settings => return,
@@ -495,9 +509,14 @@ impl MainView {
     }
 
     pub(super) fn navigate(&mut self, route: Route, window: &Window, cx: &mut Context<Self>) {
-        if self.workspace.startup.loading
-            || self.workspace.routes.current().same_destination(&route)
-        {
+        if self.workspace.startup.loading {
+            return;
+        }
+        let route = canonical_route(route);
+        if route.catalog_id().is_some() {
+            self.normalize_catalog_route();
+        }
+        if self.workspace.routes.current().same_destination(&route) {
             return;
         }
         self.note_first_workspace_action();
@@ -640,6 +659,7 @@ impl MainView {
     }
 
     fn show_route_with(&mut self, immediate: bool, cx: &mut Context<Self>) {
+        self.normalize_catalog_route();
         self.cancel_fluid_row_launch(cx);
         self.persist_workspace_route(cx);
         let page = self.music_page();
@@ -672,9 +692,16 @@ impl MainView {
         cx.notify();
     }
 
+    fn normalize_catalog_route(&mut self) {
+        let route = canonical_route(self.workspace.routes.current().clone());
+        self.workspace.routes.replace_current(route);
+    }
+
     fn restore_scroll_state(&mut self) {
         let offset = match self.workspace.routes.state() {
             PageState::Scroll(offset) => *offset,
+            PageState::Artist(location) => location.scroll,
+            PageState::Release(location) => location.scroll,
             _ => Pixels::ZERO,
         };
         // The new page starts at the top until its own position can be applied.
@@ -701,7 +728,11 @@ impl MainView {
                 .is_some_and(|(view, _)| !matches!(view.content, HomeContent::Loading)),
             Page::History => !self.history_loading(),
             Page::Search => !self.music_request_pending(),
-            Page::Object => self.music_object_ready(),
+            Page::Object => {
+                self.music_object_ready()
+                    && self.artist_releases_restorable()
+                    && self.release_location_ready()
+            }
             _ => true,
         }
     }
