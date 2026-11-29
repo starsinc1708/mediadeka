@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::atomic::AtomicBool,
 };
 
@@ -93,7 +93,9 @@ pub(crate) fn playlist_with_progress(
         if value["kind"] != "playlist" {
             return Err(invalid_response(PROVIDER));
         }
-        return from_response_with_progress(&agent, &value, token, client_id, cancelled, progress);
+        return from_response_with_progress(
+            &agent, &value, token, client_id, cancelled, progress, None,
+        );
     }
     let endpoint = if system_playlist_id(id) {
         "system-playlists"
@@ -106,7 +108,7 @@ pub(crate) fn playlist_with_progress(
         token,
         client_id,
     )?;
-    from_response_with_progress(&agent, &value, token, client_id, cancelled, progress)
+    from_response_with_progress(&agent, &value, token, client_id, cancelled, progress, None)
 }
 
 pub(super) fn from_response(
@@ -115,8 +117,18 @@ pub(super) fn from_response(
     token: &str,
     client_id: &str,
     cancelled: &AtomicBool,
-) -> Result<Playlist, ProviderError> {
-    from_response_with_progress(agent, value, token, client_id, cancelled, &mut |_| Ok(()))
+) -> Result<(Playlist, BTreeMap<String, u64>), ProviderError> {
+    let mut counts = BTreeMap::new();
+    let playlist = from_response_with_progress(
+        agent,
+        value,
+        token,
+        client_id,
+        cancelled,
+        &mut |_| Ok(()),
+        Some(&mut counts),
+    )?;
+    Ok((playlist, counts))
 }
 
 fn from_response_with_progress(
@@ -126,6 +138,7 @@ fn from_response_with_progress(
     client_id: &str,
     cancelled: &AtomicBool,
     progress: &mut PlaylistProgress<'_>,
+    counts: Option<&mut BTreeMap<String, u64>>,
 ) -> Result<Playlist, ProviderError> {
     hydrate(
         value,
@@ -139,6 +152,7 @@ fn from_response_with_progress(
             get_with(agent, &format!("/tracks?ids={ids}"), token, client_id)
         },
         progress,
+        counts,
     )
 }
 
@@ -147,6 +161,7 @@ fn hydrate(
     cancelled: &AtomicBool,
     mut read_batch: impl FnMut(&[u64]) -> Result<Value, ProviderError>,
     progress: &mut PlaylistProgress<'_>,
+    mut counts: Option<&mut BTreeMap<String, u64>>,
 ) -> Result<Playlist, ProviderError> {
     check_cancelled(cancelled)?;
     let card = item::card(value).ok_or_else(|| invalid_response(PROVIDER))?;
@@ -174,9 +189,15 @@ fn hydrate(
             let Some(row) = batches.resolve(entry) else {
                 break;
             };
-            let id =
-                entry_id(entry).map_or_else(|| format!("missing:{index}"), |id| id.to_string());
+            let native_id = entry_id(entry);
+            let id = native_id.map_or_else(|| format!("missing:{index}"), |id| id.to_string());
             let mut track = track(row, id, field(entry, "added_at"));
+            if let Some(counts) = counts.as_deref_mut()
+                && native_id.is_some()
+                && let Some(count) = playback_count(row).or_else(|| playback_count(entry))
+            {
+                counts.entry(track.id.clone()).or_insert(count);
+            }
             if let Some(album) = &album {
                 track.album = Some(playlist.name.clone());
                 track.album_ref = Some(album.clone());
@@ -198,6 +219,10 @@ fn hydrate(
         batches.load(&entries[received..], &mut read_batch)?;
     }
     Ok(playlist)
+}
+
+pub(super) fn playback_count(row: &Value) -> Option<u64> {
+    row["playback_count"].as_u64()
 }
 
 fn owner(value: &Value) -> Option<PlaylistOwner> {
@@ -303,6 +328,7 @@ mod tests {
         let load = |value: &Value| {
             from_response(&agent(), value, "", "", &AtomicBool::new(false))
                 .unwrap()
+                .0
                 .owner
                 .unwrap()
         };
@@ -329,7 +355,7 @@ mod tests {
         });
         let agent = agent();
         let cancelled = AtomicBool::new(false);
-        let load = |set: &Value| from_response(&agent, set, "", "", &cancelled).unwrap();
+        let load = |set: &Value| from_response(&agent, set, "", "", &cancelled).unwrap().0;
         let album = load(&value);
         assert_eq!(album.tracks[0].album.as_deref(), Some("Official album"));
         let reference = album.tracks[0].album_ref.as_ref().unwrap();
@@ -340,6 +366,31 @@ mod tests {
         let playlist = load(&value);
         assert_eq!(playlist.tracks[0].album.as_deref(), Some("Publisher title"));
         assert!(playlist.tracks[0].album_ref.is_none());
+    }
+
+    #[test]
+    fn soundcloud_album_plays_come_from_inline_and_batched_exact_tracks() {
+        use serde_json::json;
+        let value = json!({"kind":"playlist", "id":123, "title":"Album", "is_album":true,
+            "tracks":[{"kind":"track", "id":1, "title":"First", "playback_count":0},
+                2, {"kind":"track", "id":3, "title":"Third", "likes_count":700},
+                {"kind":"track", "id":4, "title":"Fourth", "playback_count":null}]});
+        let mut counts = BTreeMap::new();
+        let playlist = hydrate(
+            &value,
+            &AtomicBool::new(false),
+            |ids| {
+                assert_eq!(ids, [2]);
+                Ok(json!([{"kind":"track", "id":2, "title":"Second", "playback_count":2_800_000_000u64}]))
+            },
+            &mut |_| Ok(()),
+            Some(&mut counts),
+        ).unwrap();
+        assert_eq!(playlist.tracks.len(), 4);
+        assert_eq!(counts.get(&playlist.tracks[0].id), Some(&0));
+        assert_eq!(counts.get(&playlist.tracks[1].id), Some(&2_800_000_000));
+        assert!(!counts.contains_key(&playlist.tracks[2].id));
+        assert!(!counts.contains_key(&playlist.tracks[3].id));
     }
 
     #[test]
@@ -380,6 +431,7 @@ mod tests {
                 assert_eq!(page.total, Some(entries.len()));
                 Ok(())
             },
+            None,
         )
         .unwrap();
         assert_eq!(

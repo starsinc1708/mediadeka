@@ -65,7 +65,11 @@ impl MainView {
             return None;
         }
         let kind = match self.workspace.routes.current() {
-            Route::Object(target) if self.has_loaded_catalog_object(target) => ContentKind::Catalog,
+            Route::Object(target) | Route::Catalog { hint: target, .. }
+                if self.has_loaded_catalog_object(target) =>
+            {
+                ContentKind::Catalog
+            }
             Route::Playlist(target) if self.playlist.has_loaded_content(target) => {
                 ContentKind::Playlist
             }

@@ -1,5 +1,8 @@
 use super::*;
-use crate::providers::ProviderId;
+use crate::{
+    music::{ArtistReleaseMetadata, ReleaseDetails, ReleaseKind},
+    providers::ProviderId,
+};
 
 const REGION: &str = "ZZ";
 
@@ -70,6 +73,230 @@ fn stale_snapshot_remains_available_when_revalidation_fails() {
         &query.cached().unwrap().unwrap().data,
         &cached.data
     ));
+}
+
+#[test]
+fn refreshed_artist_preview_keeps_cached_discography_until_a_full_replacement() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let object =
+        ObjectRef::native(ProviderId::YandexMusic, ObjectKind::Artist, "75".into()).unwrap();
+    let query = PageQuery::resolve(&store, &object, None, REGION).unwrap();
+    let fresh = AtomicBool::new(false);
+    let generation = store.catalog_generation().unwrap();
+    let card = |id: &str| HomeItem {
+        id: id.into(),
+        title: id.into(),
+        subtitle: "2024 · Album".into(),
+        artwork: None,
+        url: None,
+    };
+    let mut old = MusicPage::new(object.clone(), "Cached artist".into());
+    old.releases = vec![card("album:1"), card("album:2")];
+    let mut details = ArtistDetails {
+        releases_extended: true,
+        ..Default::default()
+    };
+    details.release_metadata.insert(
+        "album:1".into(),
+        ArtistReleaseMetadata {
+            kind: Some(ReleaseKind::Ep),
+            ..Default::default()
+        },
+    );
+    details.release_is_single.insert("album:1".into(), false);
+    old.artist_details = Some(details);
+    query.persist(old, generation).unwrap();
+    age_catalog_snapshots(directory.path());
+
+    let brief = query
+        .refresh_with(&fresh, |_| {
+            let mut page = MusicPage::new(object.clone(), "New artist title".into());
+            page.releases = vec![card("album:2")];
+            Ok(page)
+        })
+        .unwrap();
+    assert_eq!(brief.data.title, "New artist title");
+    let ids = |page: &MusicPage| {
+        page.releases
+            .iter()
+            .map(|row| row.id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&brief.data), ["album:2", "album:1"]);
+    assert_eq!(
+        brief.data.artist_details.as_ref().unwrap().release_metadata["album:1"].kind,
+        Some(ReleaseKind::Ep)
+    );
+    let no_connection = query.extend_artist_with(&fresh, generation, |page, _| {
+        assert_eq!(ids(page), ["album:2"]);
+        Err(access_error(ErrorKind::Network, "fixture offline"))
+    });
+    assert!(no_connection.is_err());
+    assert_eq!(
+        ids(&query.cached().unwrap().unwrap().data),
+        ["album:2", "album:1"]
+    );
+
+    let partial = query
+        .extend_artist_with(&fresh, generation, |page, _| {
+            page.releases.push(card("album:3"));
+            Ok(())
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(ids(&partial.data), ["album:2", "album:3", "album:1"]);
+    let reopened = Store::open(directory.path()).unwrap();
+    let query = PageQuery::resolve(&reopened, &object, None, REGION).unwrap();
+    let replaced = query
+        .extend_artist_with(&fresh, generation, |page, _| {
+            assert_eq!(ids(page), ["album:2"]);
+            assert!(
+                !page
+                    .artist_details
+                    .as_ref()
+                    .unwrap()
+                    .release_metadata
+                    .contains_key("album:1")
+            );
+            page.releases.push(card("album:4"));
+            page.artist_details.as_mut().unwrap().releases_extended = true;
+            Ok(())
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(ids(&replaced.data), ["album:2", "album:4"]);
+    let warm = query
+        .extend_artist_with(&fresh, generation, |_, _| {
+            panic!("complete discography was downloaded again")
+        })
+        .unwrap()
+        .unwrap();
+    assert!(Arc::ptr_eq(&warm.data, &replaced.data));
+}
+
+#[test]
+fn spotify_artist_fallback_keeps_discography_until_confirmed_overview() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let object = ObjectRef::native(
+        ProviderId::Spotify,
+        ObjectKind::Artist,
+        "AAAAAAAAAAAAAAAAAAAAAA".into(),
+    )
+    .unwrap();
+    let query = PageQuery::resolve(&store, &object, None, REGION).unwrap();
+    let cancel = AtomicBool::new(false);
+    let mut old = MusicPage::new(object.clone(), "Known artist".into());
+    old.releases.push(HomeItem {
+        id: "album".into(),
+        title: "Starlight".into(),
+        subtitle: String::new(),
+        url: None,
+        artwork: None,
+    });
+    query.refresh_with(&cancel, |_| Ok(old)).unwrap();
+    age_catalog_snapshots(directory.path());
+    let fallback = query
+        .refresh_with(&cancel, |_| {
+            Ok(MusicPage::new(object.clone(), "Updated artist".into()))
+        })
+        .unwrap();
+    assert_eq!(fallback.data.releases.len(), 1);
+    assert!(
+        fallback
+            .data
+            .artist_details
+            .as_ref()
+            .unwrap()
+            .release_preview_ids
+            .is_none()
+    );
+
+    age_catalog_snapshots(directory.path());
+    let complete = query
+        .refresh_with(&cancel, |_| {
+            let mut page = MusicPage::new(object.clone(), "Updated artist".into());
+            page.artist_details = Some(ArtistDetails {
+                releases_extended: true,
+                ..Default::default()
+            });
+            Ok(page)
+        })
+        .unwrap();
+    assert!(complete.data.releases.is_empty());
+}
+
+#[test]
+fn partial_refresh_keeps_exact_tracks_and_scoped_counts_with_explicit_zero() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let object = album();
+    let query = PageQuery::resolve(&store, &object, None, REGION).unwrap();
+    let cancel = AtomicBool::new(false);
+    let row = |id: &str| PlaylistTrack {
+        id: id.into(),
+        title: id.into(),
+        artist: "Fixture".into(),
+        artists: Vec::new(),
+        artist_credits: Vec::new(),
+        album: None,
+        album_ref: Some(object.clone()),
+        artwork: None,
+        added: None,
+        duration: Some(42),
+        media: None,
+    };
+    let page = |ids: &[&str]| {
+        let mut page = MusicPage::new(object.clone(), "Fixture album".into());
+        page.release_details = Some(ReleaseDetails {
+            track_count: Some(3),
+            ..Default::default()
+        });
+        page.tracks = ids.iter().map(|id| row(id)).collect();
+        page
+    };
+    let mut old = page(&["a", "b", "c"]);
+    old.track_play_counts = [("a".into(), 50), ("b".into(), 63), ("c".into(), 76)].into();
+    query.refresh_with(&cancel, |_| Ok(old)).unwrap();
+    age_catalog_snapshots(directory.path());
+    let partial = query
+        .refresh_with(&cancel, |_| {
+            let mut incoming = page(&["a", "c"]);
+            incoming.track_play_counts.insert("a".into(), 0);
+            Ok(incoming)
+        })
+        .unwrap();
+    assert_eq!(
+        partial
+            .data
+            .tracks
+            .iter()
+            .map(|track| track.id.as_str())
+            .collect::<Vec<_>>(),
+        ["a", "b", "c"]
+    );
+    assert_eq!(partial.data.track_play_counts["a"], 0);
+    assert_eq!(partial.data.track_play_counts["b"], 63);
+    assert_eq!(partial.data.track_play_counts["c"], 76);
+
+    age_catalog_snapshots(directory.path());
+    let complete = query
+        .refresh_with(&cancel, |_| Ok(page(&["a", "d", "e"])))
+        .unwrap();
+    assert_eq!(complete.data.track_play_counts, [("a".into(), 0)].into());
+    let other_region = PageQuery::resolve(&store, &object, None, "US").unwrap();
+    let separate = other_region
+        .refresh_with(&cancel, |_| Ok(page(&["a", "d", "e"])))
+        .unwrap();
+    assert!(separate.data.track_play_counts.is_empty());
+}
+
+fn age_catalog_snapshots(directory: &std::path::Path) {
+    rusqlite::Connection::open(directory.join("mediadeka.sqlite3"))
+        .unwrap()
+        .execute("UPDATE music_snapshot SET saved_at_ms = 1", [])
+        .unwrap();
 }
 
 #[test]

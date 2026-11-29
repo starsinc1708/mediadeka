@@ -53,14 +53,18 @@ impl CollectionPlan {
         artwork: Option<&str>,
         tracks: impl IntoIterator<Item = &'a PlaylistTrack>,
     ) -> Self {
+        let collection = CollectionKey::Playlist(key.clone());
+        let album = collection.is_album();
         Self::from_entries(
-            CollectionKey::Playlist(key.clone()),
+            collection,
             title.to_owned(),
             artwork.map(str::to_owned),
             tracks
                 .into_iter()
                 .enumerate()
-                .filter(|(_, track)| track.media.is_some())
+                .filter(|(_, track)| {
+                    track.media.is_some() || album && super::can_resolve(&key, track)
+                })
                 .map(|(index, track)| QueueEntry {
                     playlist: key.clone(),
                     playlist_revision: None,

@@ -2,13 +2,17 @@
 mod acceptance;
 #[cfg(all(test, windows, feature = "capture"))]
 mod alternate_snapshot_native;
+pub(in crate::ui) mod artist_profile;
+pub(in crate::ui) mod catalog_route;
 mod collections;
 mod credits;
 pub(in crate::ui) mod detail;
 pub(super) mod detail_style;
+mod focus;
 mod object_content;
 mod prefetch;
 mod relations;
+pub(in crate::ui) mod release_profile;
 mod search;
 mod source_links;
 
@@ -63,6 +67,9 @@ pub(super) struct MusicUi {
     object: Option<detail::Detail>,
     track_release: Option<detail::track_release::ReleaseTracks>,
     artist_discography: Option<ScopedPage>,
+    artist_play: Option<MusicTarget>,
+    #[cfg(all(test, windows, feature = "capture"))]
+    artist_release_focus_bounds: focus::CaptureBounds,
     collections: collections::Library,
     collection_views: collections::CollectionViews,
     search: search::Search,
@@ -121,6 +128,9 @@ impl MusicUi {
             object: None,
             track_release: None,
             artist_discography: None,
+            artist_play: None,
+            #[cfg(all(test, windows, feature = "capture"))]
+            artist_release_focus_bounds: Default::default(),
             collections: collections::Library::default(),
             collection_views: collections::CollectionViews::default(),
             search: search::Search::default(),
@@ -166,9 +176,19 @@ impl MainView {
         self.music.collections = collections::Library::default();
         self.music.search = search::Search::default();
         let route = self.workspace.routes.current().clone();
+        if self
+            .music
+            .artist_play
+            .as_ref()
+            .is_some_and(|target| route.music_target() != Some(target))
+        {
+            self.music.artist_play = None;
+        }
         self.music.prefetch.route_changed(&route, cx);
         match route {
-            Route::Object(target) => self.load_music_object(target, cx),
+            Route::Object(target) | Route::Catalog { hint: target, .. } => {
+                self.load_music_object(target, cx)
+            }
             Route::Search { kind, query } => self.search_music(kind, query, cx),
             Route::Library(tab) => self.restore_library(tab, cx),
             _ => {}

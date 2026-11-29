@@ -9,6 +9,7 @@ use crate::{
     music::{ArtistDetails, MusicPage, ObjectKind, ObjectRef, ScopedPage},
     playback::can_resolve,
     playlist::{PlaylistKey, PlaylistTrack},
+    providers::ProviderId,
     ui::{
         MainView,
         components::{
@@ -19,6 +20,7 @@ use crate::{
         },
         design_system::adaptive_layout::TrackColumns,
         fluid_glass::{artwork::Seed, tokens::text},
+        labels::count_form,
         playlist::{navigation::Destination, popup::MenuKind},
         theme::{ACTIVE, ELEVATED, SURFACE, secondary, surface_border},
         workspace::MusicTarget,
@@ -29,6 +31,7 @@ use super::{
     PlaybackAction,
     detail::{Detail, object_entry},
     detail_style::{self, Ink},
+    focus::RevealFocusedItem,
     heading,
 };
 
@@ -51,6 +54,7 @@ struct TrackRow<'a> {
     animate_artist_mark: bool,
     playable: bool,
     active: bool,
+    play_count: Option<(u64, Option<ProviderId>)>,
 }
 
 #[derive(Clone, Copy)]
@@ -272,6 +276,10 @@ impl MainView {
                         .children(rows.into_iter().map(|(index, track, playable, radio)| {
                             let active = glass && player.recording_status(key, track).is_some();
                             let selected = release_selection == Some(index);
+                            let play_count = detail
+                                .data
+                                .as_ref()
+                                .and_then(|data| detail.release.play_count(data, &track.id, index));
                             let row = div()
                                 .flex()
                                 .items_center()
@@ -290,6 +298,7 @@ impl MainView {
                                         animate_artist_mark,
                                         playable,
                                         active,
+                                        play_count,
                                     },
                                     row_style,
                                     table,
@@ -321,10 +330,13 @@ impl MainView {
                                 )
                                 .into_any_element()
                             } else if artist_presentation {
-                                artist_track::RevealFocusedRow {
-                                    index,
-                                    row,
+                                RevealFocusedItem {
+                                    id: ("artist-track-focus-scope", index).into(),
+                                    item: row.into_any_element(),
                                     scroll: self.scroll.clone(),
+                                    top_clearance: Pixels::ZERO,
+                                    #[cfg(all(test, windows, feature = "capture"))]
+                                    capture: None,
                                 }
                                 .into_any_element()
                             } else {
@@ -419,6 +431,16 @@ impl MainView {
                 cx,
             )
         } else {
+            let credits = (table.artist_inline && !track.artist.is_empty()).then(|| {
+                self.object_track_credits(
+                    div().text_color(ink.secondary).text_size(px(12.)),
+                    &artist_id,
+                    key,
+                    track,
+                    order,
+                    cx,
+                )
+            });
             track_columns()
                 .h(px(table.row_height.unwrap_or(if artwork || compact {
                     39.
@@ -441,41 +463,34 @@ impl MainView {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(entity_link::track(
-                            div()
-                                .truncate()
-                                .text_size(px(if controls.is_some() && !compact {
-                                    text::TRACK_TITLE
-                                } else {
-                                    14.
-                                }))
-                                .font_weight(FontWeight::MEDIUM)
-                                .when(controls.is_some(), |title| {
-                                    title.text_color(if playable || active {
-                                        ink.primary
+                        .child(
+                            self.object_release_link(
+                                div()
+                                    .truncate()
+                                    .text_size(px(if controls.is_some() && !compact {
+                                        text::TRACK_TITLE
                                     } else {
-                                        ink.secondary
-                                    })
-                                }),
-                            &title_id,
-                            key,
-                            track,
-                            order,
-                            cx,
-                        ))
-                        .when(table.artist_inline && !track.artist.is_empty(), |text| {
-                            text.child(entity_link::artist_names(
-                                div().text_color(ink.secondary).text_size(px(12.)),
-                                &artist_id,
-                                key,
-                                track,
+                                        14.
+                                    }))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .when(controls.is_some(), |title| {
+                                        title.text_color(if playable || active {
+                                            ink.primary
+                                        } else {
+                                            ink.secondary
+                                        })
+                                    }),
+                                &title_id,
+                                &track.title,
+                                crate::ui::playlist::navigation::track_destination(key, track),
                                 order,
                                 cx,
-                            ))
-                        }),
+                            ),
+                        )
+                        .children(track_caption(&row, credits, ink)),
                 )
                 .children(table.artist_column().map(|column| {
-                    entity_link::artist_names(
+                    self.object_track_credits(
                         column.text_color(ink.secondary).text_size(px(13.)),
                         &artist_id,
                         key,
@@ -525,6 +540,26 @@ impl MainView {
                 .child(body)
                 .into_any_element()
         }
+    }
+
+    fn object_track_credits(
+        &self,
+        node: Div,
+        id: &str,
+        key: &PlaylistKey,
+        track: &PlaylistTrack,
+        order: isize,
+        cx: &Context<Self>,
+    ) -> Div {
+        entity_link::artist_list(
+            node,
+            id,
+            order,
+            crate::ui::playlist::navigation::artists(key, track),
+            |node, id, name, destination, order| {
+                self.object_release_link(node, id, name, Some(destination), order, cx)
+            },
+        )
     }
 
     pub(super) fn object_releases(
@@ -919,6 +954,58 @@ impl MainView {
                 ),
         )
     }
+}
+
+fn track_caption(row: &TrackRow<'_>, credits: Option<Div>, ink: Ink) -> Option<Div> {
+    let Some((count, provider)) = row.play_count else {
+        return credits;
+    };
+    let number = detail_style::group_number(count);
+    let unit = count_form(count, ["прослушивание", "прослушивания", "прослушиваний"]);
+    let mut label = format!("{number} {unit}");
+    let mut visible = if row.compact {
+        format!("{number} просл.")
+    } else {
+        label.clone()
+    };
+    if let Some(provider) = provider {
+        let source = format!(" · {}", provider.display_name());
+        label.push_str(&source);
+        visible.push_str(&source);
+    }
+    let id = format!("music-track-play-count-{}", row.index);
+    Some(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .min_w_0()
+            .overflow_hidden()
+            .text_color(ink.secondary)
+            .text_size(px(text::CAPTION))
+            .children(credits.map(|credits| {
+                div()
+                    .flex()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .items_center()
+                    .gap(px(5.))
+                    .child(credits)
+                    .child(div().flex_none().child("·"))
+            }))
+            .child(
+                div()
+                    .id(id.clone())
+                    .accessibility_id(id)
+                    .role(Role::Label)
+                    .aria_label(label.clone())
+                    .tooltip(guise::tooltip(label))
+                    .flex_none()
+                    .max_w_full()
+                    .truncate()
+                    .child(visible),
+            ),
+    )
 }
 
 const TRACK_COLUMN_PADDING: f32 = 13.;

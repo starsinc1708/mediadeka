@@ -6,20 +6,28 @@ use std::sync::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    providers::{ErrorKind, ProviderError, ProviderId, catalog},
+    providers::{ErrorKind, ProviderError, ProviderId, catalog as provider_catalog},
     storage::{Account, Store},
     telemetry::{self, CatalogAccess},
 };
 
 use super::{
-    ConfirmedLink, MusicPage, ObjectKind, ObjectRef, links, now,
+    ArtistProfile, CatalogId, ConfirmedLink, MusicPage, ObjectKind, ObjectRef, artist, links, now,
     page_cache::{CachedPage, PageQuery, PageReceipt},
     region, same_object,
 };
 
 #[cfg(all(test, windows))]
 mod acceptance;
+pub(super) mod catalog;
 mod connected_matches;
+mod release;
+
+pub(crate) use catalog::load_catalog_page;
+pub(crate) use release::ReleaseProfile;
+pub(super) use release::has_address as release_has_address;
+pub(super) use release::stable_cached_edition;
+pub(crate) use release::{aligned_recording, verified_album_order};
 
 const MATCH_LEASE_SECONDS: u64 = 5 * 60;
 const MATCH_RETRY_SECONDS: u64 = 60 * 60;
@@ -35,7 +43,10 @@ pub(crate) struct ScopedPage {
 }
 
 pub(crate) enum PageUpdate {
+    Catalog(CatalogId),
     Data(ScopedPage),
+    Artist(ArtistProfile),
+    Release(ReleaseProfile),
     Links(Vec<ConfirmedLink>),
     Error {
         message: String,
@@ -44,14 +55,14 @@ pub(crate) enum PageUpdate {
     },
 }
 
-struct LoadFailure {
+pub(super) struct LoadFailure {
     message: String,
     hide: bool,
     needs_sign_in: bool,
 }
 
 impl LoadFailure {
-    fn access(message: impl Into<String>, hide: bool) -> Self {
+    pub(super) fn access(message: impl Into<String>, hide: bool) -> Self {
         Self {
             message: message.into(),
             hide,
@@ -70,6 +81,11 @@ pub(super) fn confirmed_music_pairs(
     region: &str,
     kind: ObjectKind,
 ) -> Result<Vec<(ObjectRef, ObjectRef)>, crate::storage::StoreError> {
+    // Artist matches written before the unified profile used name and release titles.
+    // The scope-aware artist loader verifies and stores associations independently.
+    if kind == ObjectKind::Artist {
+        return Ok(Vec::new());
+    }
     let matches = store.music_matches::<MatchSnapshot>(region, kind)?;
     let aliases = store.native_music_aliases(region, kind)?;
     // SoundCloud publishes albums under /sets/. Use an album alias only if
@@ -106,6 +122,26 @@ pub(super) fn confirmed_music_pairs(
     }
     pairs.extend(aliases);
     Ok(pairs)
+}
+
+pub(super) fn confirmed_editions(
+    store: &Store,
+    region: &str,
+) -> Result<Vec<(ObjectRef, ObjectRef)>, crate::storage::StoreError> {
+    Ok(store
+        .music_matches::<MatchSnapshot>(region, ObjectKind::Album)?
+        .into_iter()
+        .flat_map(|(source, snapshot)| {
+            snapshot.links.into_iter().filter_map(move |link| {
+                if !link.evidence.contains("UPC/EAN") {
+                    return None;
+                }
+                let target = ObjectRef::from_url(&link.url)?;
+                (target.kind == ObjectKind::Album && target != source)
+                    .then(|| (source.clone(), target))
+            })
+        })
+        .collect())
 }
 
 pub(super) fn cached_links(
@@ -164,6 +200,12 @@ fn load(
 ) -> Result<(), LoadFailure> {
     let store = Store::open_default().map_err(display_error)?;
     let region = region();
+    if object.kind == ObjectKind::Artist {
+        return artist::load(&store, &region, object, profile, cancelled, emit, &[]);
+    }
+    if object.kind == ObjectKind::Album {
+        return release::load(&store, &region, object, profile, cancelled, emit, &[]);
+    }
     let query = PageQuery::resolve(&store, object, profile, &region).map_err(|error| {
         if error.needs_sign_in() {
             LoadFailure::access(error.message, true)
@@ -396,7 +438,7 @@ pub(super) fn scoped(page: impl Into<Arc<MusicPage>>, account: Option<&Account>)
     }
 }
 
-fn scoped_cache(page: CachedPage, query: &PageQuery<'_>) -> ScopedPage {
+pub(super) fn scoped_cache(page: CachedPage, query: &PageQuery<'_>) -> ScopedPage {
     let receipt = query.receipt(&page);
     ScopedPage {
         receipt: Some(receipt),
@@ -404,7 +446,7 @@ fn scoped_cache(page: CachedPage, query: &PageQuery<'_>) -> ScopedPage {
     }
 }
 
-fn source_link(page: &MusicPage) -> Option<ConfirmedLink> {
+pub(super) fn source_link(page: &MusicPage) -> Option<ConfirmedLink> {
     let link = links::public_link(page.url.as_deref()?)?;
     let verified_soundcloud_set = page.reference.provider == ProviderId::SoundCloud
         && page.reference.kind == ObjectKind::Album
@@ -595,10 +637,10 @@ fn resolve_soundcloud_public_set(
         .credentials(&account)
         .map_err(storage_error)?
         .ok_or_else(|| access_error(ErrorKind::Expired, "Подтвердите вход в SoundCloud заново."))?;
-    catalog::resolve_soundcloud_set(object, &credentials, cancelled)
+    provider_catalog::resolve_soundcloud_set(object, &credentials, cancelled)
 }
 
-fn display_error(error: impl std::fmt::Display) -> LoadFailure {
+pub(super) fn display_error(error: impl std::fmt::Display) -> LoadFailure {
     LoadFailure {
         message: error.to_string(),
         hide: false,

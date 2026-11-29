@@ -1,17 +1,23 @@
 use std::sync::atomic::AtomicBool;
 
+use chrono::DateTime;
 use serde_json::Value;
 use ureq::Agent;
 use url::Url;
 
 use crate::{
-    music::{MusicPage, ObjectKind, ObjectRef},
+    music::{
+        ArtistDetails, ArtistReleaseMetadata, MusicPage, ObjectKind, ObjectRef, ReleaseDetails,
+        musicbrainz_artist_from_url,
+    },
     providers::{Credentials, ErrorKind, HomeItem, ProviderError, catalog, transport::*},
 };
 
 use super::{PROVIDER, at, auth, me, playlist, server, valid_item_id};
 
 const FIELDS: &str = "ProviderIds";
+const ARTIST_FIELDS: &str = "ProviderIds,Overview,Genres,ExternalUrls";
+const ALBUM_FIELDS: &str = "ProviderIds,Genres,ExternalUrls";
 const ALBUM_TRACK_SORT: &str = "ParentIndexNumber,IndexNumber,SortName";
 
 pub(in crate::providers) fn resolve_link(
@@ -47,7 +53,12 @@ pub(in crate::providers) fn read(
     }
     let catalog = Client::open(credentials, None)?;
     check_cancelled(cancelled)?;
-    let row = catalog.request(&format!("Items/{id}"), &[])?;
+    let fields = match reference.kind {
+        ObjectKind::Artist => ARTIST_FIELDS,
+        ObjectKind::Album => ALBUM_FIELDS,
+        _ => FIELDS,
+    };
+    let row = catalog.request_with_fields(&format!("Items/{id}"), &[], fields)?;
     let mut page = from_entry(&row, reference.kind)
         .filter(|page| same_item_id(&page.reference.id, id))
         .ok_or_else(|| invalid_response(PROVIDER))?;
@@ -68,6 +79,9 @@ pub(in crate::providers) fn read(
                 .enumerate()
                 .map(|(position, row)| playlist::track(row, position))
                 .collect();
+            if let Some(details) = &mut page.release_details {
+                details.track_count = Some(page.tracks.len());
+            }
             page.fill_missing_track_albums();
         }
         ObjectKind::Artist => {
@@ -83,13 +97,27 @@ pub(in crate::providers) fn read(
             )?;
             page.releases = rows(&data)?
                 .iter()
-                .filter_map(|row| from_entry(row, ObjectKind::Album))
-                .map(|album| HomeItem {
-                    id: format!("album:{}", album.reference.id),
-                    title: album.title,
-                    subtitle: album.artists.join(", "),
-                    url: None,
-                    artwork: None,
+                .filter_map(|row| {
+                    let mut album = from_entry(row, ObjectKind::Album)?;
+                    let id = format!("album:{}", album.reference.id);
+                    let release_details = album.release_details.take().unwrap_or_default();
+                    let metadata = ArtistReleaseMetadata {
+                        date: release_details.date,
+                        barcode: album.barcode,
+                        musicbrainz_release_id: release_details.musicbrainz_release_id,
+                        ..Default::default()
+                    };
+                    page.artist_details
+                        .get_or_insert_with(ArtistDetails::default)
+                        .release_metadata
+                        .insert(id.clone(), metadata);
+                    Some(HomeItem {
+                        id,
+                        title: album.title,
+                        subtitle: album.artists.join(", "),
+                        url: None,
+                        artwork: None,
+                    })
                 })
                 .collect();
         }
@@ -155,13 +183,22 @@ impl Client {
     }
 
     fn request(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, ProviderError> {
+        self.request_with_fields(path, query, FIELDS)
+    }
+
+    fn request_with_fields(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+        fields: &str,
+    ) -> Result<Value, ProviderError> {
         let url = at(&self.address, path);
         let mut request = self
             .agent
             .get(url.as_str())
             .header("Authorization", &self.header)
             .query("UserId", &self.user)
-            .query("Fields", FIELDS);
+            .query("Fields", fields);
         for (key, value) in query {
             request = request.query(*key, *value);
         }
@@ -198,7 +235,7 @@ fn linked_reference(row: &Value, id: &str) -> Option<ObjectRef> {
     })
 }
 
-pub(super) fn same_item_id(left: &str, right: &str) -> bool {
+pub(in crate::providers) fn same_item_id(left: &str, right: &str) -> bool {
     left.replace('-', "")
         .eq_ignore_ascii_case(&right.replace('-', ""))
 }
@@ -250,10 +287,63 @@ fn from_entry(row: &Value, kind: ObjectKind) -> Option<MusicPage> {
         .and_then(|ticks| u32::try_from(ticks / 10_000).ok());
     page.isrc = field(&row["ProviderIds"], "Isrc");
     page.barcode = field(&row["ProviderIds"], "Upc").or_else(|| field(&row["ProviderIds"], "Ean"));
+    if kind == ObjectKind::Artist {
+        page.artist_details = Some(artist_details(row));
+    }
+    if kind == ObjectKind::Album {
+        page.release_details = Some(ReleaseDetails {
+            date: field(row, "PremiereDate")
+                .and_then(|date| DateTime::parse_from_rfc3339(&date).ok())
+                .map(|date| date.date_naive().to_string())
+                .or_else(|| page.year.map(|year| year.to_string())),
+            genres: genres(row).collect(),
+            musicbrainz_release_id: field(&row["ProviderIds"], "MusicBrainzAlbum"),
+            profile_links: external_urls(row)
+                .filter_map(ObjectRef::from_url)
+                .filter(|link| link.kind == ObjectKind::Album && link.provider != PROVIDER)
+                .collect(),
+            ..Default::default()
+        });
+    }
     if kind == ObjectKind::Track {
         page.tracks.push(playlist::track(row, 0));
     }
     Some(page)
+}
+
+fn external_urls(row: &Value) -> impl Iterator<Item = &str> + Clone {
+    row["ExternalUrls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|link| link["Url"].as_str())
+}
+
+fn genres(row: &Value) -> impl Iterator<Item = String> {
+    row["Genres"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|genre| genre.as_str().map(str::to_owned))
+}
+
+fn artist_details(row: &Value) -> ArtistDetails {
+    let urls = external_urls(row);
+    ArtistDetails {
+        biography: field(row, "Overview"),
+        genres: genres(row).collect(),
+        identity_ids: field(&row["ProviderIds"], "MusicBrainzArtist")
+            .into_iter()
+            .chain(urls.clone().filter_map(musicbrainz_artist_from_url))
+            .collect(),
+        profile_links: urls
+            .filter_map(ObjectRef::from_url)
+            .filter(|reference| {
+                reference.kind == ObjectKind::Artist && reference.provider != PROVIDER
+            })
+            .collect(),
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]
@@ -262,6 +352,45 @@ mod tests {
     use serde_json::json;
 
     const ID: &str = "abcdef0123456789abcdef0123456789";
+
+    #[test]
+    fn jellyfin_artist_retains_musicbrainz_artist_id_and_catalog_profile_links() {
+        let musicbrainz = "513258a4-5e90-49d8-8c75-744e6385745a";
+        let row = json!({"Type": "MusicArtist", "Id": ID, "Name": "Artist",
+            "Overview": "Artist biography", "Genres": ["Rock"],
+            "ProviderIds": {"MusicBrainzArtist": musicbrainz, "MusicBrainzAlbum": "not-an-artist-id"},
+            "ExternalUrls": [{"Url": "https://music.yandex.ru/artist/15"}]
+        });
+        let details = from_entry(&row, ObjectKind::Artist)
+            .unwrap()
+            .artist_details
+            .unwrap();
+        assert_eq!(details.identity_ids, [musicbrainz]);
+        assert_eq!(details.genres, ["Rock"]);
+        assert_eq!(details.biography.as_deref(), Some("Artist biography"));
+        assert_eq!(details.profile_links[0].id, "15");
+    }
+
+    #[test]
+    fn jellyfin_album_keeps_only_exact_release_links_and_release_id() {
+        let release_id = "513258a4-5e90-49d8-8c75-744e6385745a";
+        let row = json!({
+            "Type": "MusicAlbum", "Id": ID, "Name": "Release",
+            "PremiereDate": "2026-05-11T00:00:00.0000000Z", "Genres": ["Rock"],
+            "ProviderIds": {"MusicBrainzAlbum": release_id, "MusicBrainzReleaseGroup": "another-id"},
+            "ExternalUrls": [{"Url": "https://music.yandex.ru/artist/15"},
+                {"Url": "https://music.yandex.ru/album/20"}]
+        });
+        let page = from_entry(&row, ObjectKind::Album).unwrap();
+        assert_eq!(page.reference.id, ID);
+        let details = page.release_details.unwrap();
+        assert_eq!(details.kind, None);
+        assert_eq!(details.date.as_deref(), Some("2026-05-11"));
+        assert_eq!(details.genres, ["Rock"]);
+        assert_eq!(details.musicbrainz_release_id.as_deref(), Some(release_id));
+        assert_eq!(details.profile_links.len(), 1);
+        assert_eq!(details.profile_links[0].id, "20");
+    }
 
     #[test]
     fn jellyfin_audio_and_album_credits_keep_only_named_server_references() {

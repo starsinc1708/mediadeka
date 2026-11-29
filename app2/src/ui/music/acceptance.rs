@@ -138,6 +138,7 @@ impl MainView {
                 "tracks": detail.data.as_ref().map(|data| data.page.tracks.len()),
                 "releases": detail.data.as_ref().map(|data| data.page.releases.len()),
                 "single": detail.data.as_ref().map(|data| data.page.single),
+                "release_kind": detail.confirmed_release_presentation().map(|release| release.id()),
                 "verified_sources": detail.links.iter().map(|link| link.platform.as_str()).collect::<Vec<_>>(),
                 "error": detail.error.as_ref().map(|error| &error.message),
             })
@@ -158,7 +159,8 @@ impl MainView {
                 "tracks": page.tracks.len()
             }))
         });
-        json!({ "page": page, "pending": self.music.request.is_some(), "details": details, "collections": sources,
+        json!({ "page": page, "catalog_id": self.workspace.routes.current().catalog_id().map(|id| id.as_str()),
+            "pending": self.music.request.is_some(), "details": details, "collections": sources,
             "release_selection": release_selection })
     }
 

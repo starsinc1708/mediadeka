@@ -1,0 +1,285 @@
+mod discography;
+
+use std::collections::{BTreeSet, HashSet};
+
+use gpui::{Context, Div, FocusHandle, Pixels, Role, SharedString, Stateful, div, prelude::*, px};
+use guise::IconName;
+
+use crate::{
+    music::{
+        ArtistProfile, ArtistRelease, ArtistReleaseSource, ObjectRef, ReleaseKind, normalized,
+    },
+    providers::ProviderId,
+    ui::{
+        MainView,
+        assets::provider_mark,
+        theme::{primary, secondary},
+    },
+};
+
+use super::{detail::Detail, detail_style, heading};
+use discography::{open_id, play_id, source_id};
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(in crate::ui) struct ReleaseFilters {
+    sources: BTreeSet<ProviderId>,
+    kind: Option<ReleaseKind>,
+    oldest_first: bool,
+}
+
+impl ReleaseFilters {
+    fn accepts_source(&self, source: &ArtistReleaseSource) -> bool {
+        self.sources.is_empty() || self.sources.contains(&source.object.provider)
+    }
+
+    fn accepts(&self, release: &ArtistRelease) -> bool {
+        self.kind.is_none_or(|kind| release.kind == Some(kind))
+            && release
+                .variants
+                .iter()
+                .any(|source| self.accepts_source(source))
+    }
+}
+
+#[derive(Clone)]
+pub(in crate::ui) struct ArtistLocation {
+    pub(in crate::ui) scroll: Pixels,
+    pub(super) filters: ReleaseFilters,
+    pub(super) focus: Option<ReleaseFocus>,
+}
+
+#[derive(Clone)]
+pub(super) struct ReleaseFocus {
+    control: SharedString,
+    object: ObjectRef,
+    profile: Option<String>,
+    order: isize,
+}
+
+impl ReleaseFocus {
+    fn targets(&self, source: &ArtistReleaseSource) -> bool {
+        self.object == source.object && self.profile == source.profile
+    }
+}
+
+pub(super) struct FocusRestore {
+    source: ReleaseFocus,
+    handle: FocusHandle,
+    pub(super) applied: bool,
+}
+
+impl FocusRestore {
+    pub(super) fn new(source: ReleaseFocus, cx: &Context<MainView>) -> Self {
+        let handle = cx.focus_handle().tab_index(source.order).tab_stop(true);
+        Self {
+            source,
+            handle,
+            applied: false,
+        }
+    }
+
+    fn available(&self, profile: &ArtistProfile, filters: &ReleaseFilters) -> bool {
+        profile
+            .releases
+            .iter()
+            .filter(|release| filters.accepts(release))
+            .any(|release| {
+                let mut choices = release
+                    .variants
+                    .iter()
+                    .filter(|source| filters.accepts_source(source));
+                choices.next().is_some_and(|chosen| {
+                    (self.source.targets(chosen)
+                        && (open_id(chosen) == self.source.control
+                            || play_id(chosen) == self.source.control))
+                        || choices.any(|source| {
+                            self.source.targets(source) && source_id(source) == self.source.control
+                        })
+                })
+            })
+    }
+}
+
+impl MainView {
+    #[cfg(all(test, windows, feature = "capture"))]
+    pub(in crate::ui::music) fn artist_release_focus_bounds_for_capture(
+        &self,
+    ) -> Option<super::focus::FocusBounds> {
+        self.music.artist_release_focus_bounds.get()
+    }
+
+    pub(in crate::ui) fn artist_location(&self, scroll: Pixels) -> Option<ArtistLocation> {
+        let detail = self.music.object.as_ref()?;
+        (detail.target.object.kind == crate::music::ObjectKind::Artist).then(|| ArtistLocation {
+            scroll,
+            filters: detail.release_filters.clone(),
+            focus: detail.artist_return.clone(),
+        })
+    }
+
+    pub(in crate::ui) fn artist_releases_restorable(&self) -> bool {
+        let Some(detail) = self.music.object.as_ref() else {
+            return true;
+        };
+        detail.artist_restore.as_ref().is_none_or(|restore| {
+            detail
+                .artist
+                .as_ref()
+                .is_some_and(|profile| restore.available(profile, &detail.release_filters))
+        }) || !self.music_request_pending()
+    }
+
+    pub(in crate::ui) fn take_artist_release_focus(&mut self) -> Option<FocusHandle> {
+        let detail = self.music.object.as_mut()?;
+        let restore = detail.artist_restore.as_mut()?;
+        if restore.applied || !restore.available(detail.artist.as_ref()?, &detail.release_filters) {
+            return None;
+        }
+        restore.applied = true;
+        Some(restore.handle.clone())
+    }
+
+    pub(super) fn artist_sources(
+        &self,
+        profile: &ArtistProfile,
+        detail: &Detail,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let sources = profile.sources.iter().map(|source| {
+            let provider = source.page.reference.provider;
+            let name = provider.display_name();
+            let details = source.page.artist_details.as_ref();
+            let audience = details
+                .and_then(detail_style::monthly_audience)
+                .or_else(|| {
+                    details?
+                        .followers
+                        .map(|count| format!("{} подписчиков", detail_style::group_number(count)))
+                });
+            let caption =
+                audience.map_or_else(|| name.to_owned(), |value| format!("{name} · {value}"));
+            let id = format!("artist-profile-source-{}", provider.as_str());
+            div()
+                .id(id.clone())
+                .accessibility_id(id)
+                .role(Role::Label)
+                .aria_label(caption.clone())
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .text_size(px(12.))
+                .text_color(secondary())
+                .child(provider_mark(provider, 14.))
+                .child(caption)
+        });
+        div()
+            .id("artist-profile-sources")
+            .accessibility_id("artist-profile-sources")
+            .role(Role::Group)
+            .aria_label("Подтверждённые площадки и аудитория")
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .children(sources)
+            .when(!detail.links.is_empty(), |row| {
+                row.child(self.playlist_menu_trigger(
+                    "music-platform-menu",
+                    "Действия со ссылками на площадки",
+                    IconName::Ellipsis,
+                    73,
+                    crate::ui::playlist::popup::MenuKind::ObjectLinks { can_search: false },
+                    cx,
+                ))
+            })
+    }
+
+    pub(super) fn artist_information(&self, profile: &ArtistProfile) -> Option<Div> {
+        let mut seen_biographies = HashSet::new();
+        let biographies: Vec<_> = profile
+            .sources
+            .iter()
+            .filter_map(|source| {
+                let text = source
+                    .page
+                    .artist_details
+                    .as_ref()?
+                    .biography
+                    .as_deref()?
+                    .trim();
+                (!text.is_empty() && seen_biographies.insert(text))
+                    .then_some((source.page.reference.provider, text))
+            })
+            .collect();
+        let mut seen = HashSet::new();
+        let genres: Vec<_> = profile
+            .sources
+            .iter()
+            .filter_map(|source| {
+                let values: Vec<_> = source
+                    .page
+                    .artist_details
+                    .as_ref()?
+                    .genres
+                    .iter()
+                    .filter(|name| !name.trim().is_empty() && seen.insert(normalized(name)))
+                    .map(String::as_str)
+                    .collect();
+                (!values.is_empty()).then(|| (source.page.reference.provider, values.join(", ")))
+            })
+            .collect();
+        if biographies.is_empty() && genres.is_empty() {
+            return None;
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(heading("music-artist-biography", "Об артисте").text_size(px(22.)))
+                .children(
+                    biographies
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, (provider, text))| {
+                            let id = if index == 0 {
+                                "music-artist-biography-text".to_owned()
+                            } else {
+                                format!("music-artist-biography-{}", provider.as_str())
+                            };
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(3.))
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(secondary())
+                                        .child(provider.display_name()),
+                                )
+                                .child(
+                                    div()
+                                        .id(id.clone())
+                                        .accessibility_id(id)
+                                        .role(Role::Label)
+                                        .aria_label(format!("{} · {text}", provider.display_name()))
+                                        .text_color(primary())
+                                        .child(text.to_owned()),
+                                )
+                        }),
+                )
+                .children(genres.into_iter().map(|(provider, genres)| {
+                    let id = format!("artist-profile-genres-{}", provider.as_str());
+                    let caption = format!("Жанры · {} · {genres}", provider.display_name());
+                    div()
+                        .id(id.clone())
+                        .accessibility_id(id)
+                        .role(Role::Label)
+                        .aria_label(caption.clone())
+                        .text_size(px(13.))
+                        .text_color(secondary())
+                        .child(caption)
+                })),
+        )
+    }
+}

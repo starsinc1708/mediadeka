@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{AnyWindowHandle, Context, Task, Window};
+use gpui::{AnyWindowHandle, AsyncApp, Context, Task, Window};
 
 use crate::{state::Intent, storage::Store};
 
@@ -132,7 +132,7 @@ impl MainView {
         self.workspace.startup.first_action
     }
 
-    pub(super) fn persist_workspace_route(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn persist_workspace_route(&mut self, cx: &mut Context<Self>) {
         let startup = &mut self.workspace.startup;
         if (startup.began.is_none() && startup.first_action.is_none())
             || self.state.home_view().is_none()
@@ -173,17 +173,21 @@ impl MainView {
                 view.workspace.startup.close.take()
             });
             if let Ok(Some(window)) = close {
-                let _ = window.update(cx, |root, window, cx| {
-                    if let Ok(root) = root.downcast::<MainView>() {
-                        root.update(cx, |view, cx| {
-                            if view.close_after_listening(window, cx) {
-                                window.remove_window();
-                            }
-                        });
+                Self::finish_saved_workspace_close(window, cx);
+            }
+        }));
+    }
+
+    fn finish_saved_workspace_close(window: AnyWindowHandle, cx: &mut AsyncApp) {
+        let _ = window.update(cx, |root, window, cx| {
+            if let Ok(root) = root.downcast::<MainView>() {
+                root.update(cx, |view, cx| {
+                    if view.close_after_listening(window, cx) {
+                        window.remove_window();
                     }
                 });
             }
-        }));
+        });
     }
 
     pub(in crate::ui) fn close_after_saved_route(

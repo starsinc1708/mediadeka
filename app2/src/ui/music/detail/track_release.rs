@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     cell::Cell,
     rc::Rc,
     sync::{
@@ -215,6 +216,10 @@ impl MainView {
 
     pub(in crate::ui) fn displayed_music_target(&self) -> Option<&MusicTarget> {
         self.displayed_music_object().map(|detail| &detail.target)
+    }
+
+    pub(in crate::ui) fn object_action_target(&self) -> Option<Cow<'_, MusicTarget>> {
+        self.displayed_music_object().map(Detail::display_target)
     }
 
     pub(in crate::ui::music) fn displayed_music_object(&self) -> Option<&Detail> {

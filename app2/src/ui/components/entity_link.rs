@@ -60,8 +60,49 @@ pub(in crate::ui) fn text(
     order: isize,
     cx: &Context<MainView>,
 ) -> AnyElement {
+    navigation_text(node, id, name, destination, order, LinkContext::Other, cx)
+}
+
+pub(in crate::ui) fn release_text(
+    node: Div,
+    id: &str,
+    name: &str,
+    destination: Option<Destination>,
+    order: isize,
+    focus: Option<FocusHandle>,
+    cx: &Context<MainView>,
+) -> AnyElement {
+    navigation_text(
+        node,
+        id,
+        name,
+        destination,
+        order,
+        LinkContext::Release(focus),
+        cx,
+    )
+}
+
+enum LinkContext {
+    Other,
+    Release(Option<FocusHandle>),
+}
+
+fn navigation_text(
+    node: Div,
+    id: &str,
+    name: &str,
+    destination: Option<Destination>,
+    order: isize,
+    context: LinkContext,
+    cx: &Context<MainView>,
+) -> AnyElement {
     let view = cx.entity().downgrade();
     let intent = destination.clone();
+    let (release_id, focus) = match context {
+        LinkContext::Other => (None, None),
+        LinkContext::Release(focus) => (Some(id.to_owned()), focus),
+    };
     let link = link_text(
         node,
         id,
@@ -70,12 +111,15 @@ pub(in crate::ui) fn text(
         order,
         move |destination, window, cx| {
             view.update(cx, |view, cx| {
+                if let Some(id) = &release_id {
+                    view.remember_release_link(id, order, &destination);
+                }
                 view.follow_playlist_link(destination, window, cx)
             })
             .ok();
         },
     );
-    hint(link, id, order, intent, cx)
+    hint_with_focus(link, id, order, intent, focus, cx)
 }
 
 pub(in crate::ui) fn text_with(
@@ -96,6 +140,17 @@ pub(in crate::ui) fn hint(
     destination: Option<Destination>,
     cx: &Context<MainView>,
 ) -> AnyElement {
+    hint_with_focus(link, id, order, destination, None, cx)
+}
+
+fn hint_with_focus(
+    link: Stateful<Div>,
+    id: &str,
+    order: isize,
+    destination: Option<Destination>,
+    focus: Option<FocusHandle>,
+    cx: &Context<MainView>,
+) -> AnyElement {
     let Some(destination) = destination.filter(|entry| match entry {
         Destination::Object(_) => true,
         Destination::Playlist(target) => target.key.provider().is_some(),
@@ -108,6 +163,7 @@ pub(in crate::ui) fn hint(
         id: format!("entity-intent-{id}"),
         order,
         destination,
+        focus,
         view: cx.entity().downgrade(),
     }
     .into_any_element()
@@ -119,6 +175,7 @@ struct HintLink {
     id: String,
     order: isize,
     destination: Destination,
+    focus: Option<FocusHandle>,
     view: WeakEntity<MainView>,
 }
 
@@ -147,7 +204,12 @@ impl HintSignal {
 impl RenderOnce for HintLink {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id, cx, |window, cx| {
-            let focus = cx.focus_handle().tab_index(self.order).tab_stop(true);
+            let focus = self
+                .focus
+                .clone()
+                .unwrap_or_else(|| cx.focus_handle())
+                .tab_index(self.order)
+                .tab_stop(true);
             let signal = Rc::new(HintSignal {
                 destination: RefCell::new(self.destination.clone()),
                 view: self.view,
@@ -173,7 +235,10 @@ impl RenderOnce for HintLink {
             }
         });
         let state = state.read(cx);
-        let focus = state.focus.clone().tab_index(self.order);
+        let focus = self
+            .focus
+            .unwrap_or_else(|| state.focus.clone())
+            .tab_index(self.order);
         let signal = state.signal.clone();
         signal.destination.replace(self.destination);
         let hover_focus = focus.clone();
@@ -288,6 +353,17 @@ pub(in crate::ui) fn page_artists(
     key: &PlaylistKey,
     cx: &Context<MainView>,
 ) -> Option<Div> {
+    page_artists_with(node, page, key, |node, id, name, destination, order| {
+        text(node, id, name, Some(destination), order, cx)
+    })
+}
+
+pub(in crate::ui) fn page_artists_with(
+    node: Div,
+    page: &MusicPage,
+    key: &PlaylistKey,
+    link: impl FnMut(Div, &str, &str, Destination, isize) -> AnyElement,
+) -> Option<Div> {
     let mut credits = navigation::credits(&page.artists, "", &page.artist_credits)
         .filter_map(|(name, reference)| {
             navigation::related(key, ObjectKind::Artist, name, reference)
@@ -295,13 +371,7 @@ pub(in crate::ui) fn page_artists(
         })
         .peekable();
     credits.peek()?;
-    Some(artist_list(
-        node,
-        "music-object-artist",
-        35,
-        credits,
-        |node, id, name, destination, order| text(node, id, name, Some(destination), order, cx),
-    ))
+    Some(artist_list(node, "music-object-artist", 35, credits, link))
 }
 
 pub(in crate::ui) fn artist_list<'a>(

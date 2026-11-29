@@ -21,6 +21,7 @@ static HOME: Mutex<Option<Discovered>> = Mutex::new(None);
 static BROWSE: Mutex<Option<Discovered>> = Mutex::new(None);
 static SEARCH: Mutex<Option<Discovered>> = Mutex::new(None);
 static ARTIST: Mutex<Option<Discovered>> = Mutex::new(None);
+static ALBUM: Mutex<Option<Discovered>> = Mutex::new(None);
 
 #[derive(Clone)]
 struct Discovered {
@@ -34,6 +35,7 @@ pub(super) async fn get(operation: Operation, rejected: Option<String>) -> Optio
         Operation::BrowsePage => &BROWSE,
         Operation::Search => &SEARCH,
         Operation::Artist => &ARTIST,
+        Operation::Album { .. } => &ALBUM,
     };
     let cached = slot.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let reusable = cached.filter(|hash| rejected.as_ref() != Some(&hash.value));
@@ -68,7 +70,7 @@ fn discover(operation: Operation) -> Option<String> {
             let script = public_text(&agent, desktop_bundle(&page)?, BUNDLE_LIMIT)?;
             query_hash(&script, operation.name()).map(str::to_owned)
         }
-        Operation::BrowsePage | Operation::Search | Operation::Artist => {
+        Operation::BrowsePage | Operation::Search | Operation::Artist | Operation::Album { .. } => {
             let registry = public_text(&agent, QUERY_REGISTRY, PAGE_LIMIT)?;
             let value: Value = serde_json::from_str(&registry).ok()?;
             value["operations"][operation.name()]
@@ -139,13 +141,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "reads the public Spotify desktop bundle and query registry"]
+    #[ignore = "reads the public Spotify desktop bundle and Sonora query registry"]
     fn live_discovers_spotify_home_query_digests() {
         for operation in [
             Operation::Home,
             Operation::BrowsePage,
             Operation::Search,
             Operation::Artist,
+            Operation::Album { offset: 0 },
         ] {
             assert!(discover(operation).is_some(), "{}", operation.name());
         }

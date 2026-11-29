@@ -37,7 +37,11 @@ pub(super) fn artist_credit(value: &Value) -> Option<ArtistCredit> {
 }
 
 pub(super) fn is_album(value: &Value) -> bool {
-    value["is_album"] == true || value["set_type"] == "album"
+    value["is_album"] == true
+        || matches!(
+            value["set_type"].as_str(),
+            Some("album" | "ep" | "single" | "compilation")
+        )
 }
 
 pub(super) fn permalink(id: &str, kind: ObjectKind) -> Option<Url> {

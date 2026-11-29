@@ -1,3 +1,7 @@
+mod track_plays;
+mod unified_artist;
+mod unified_release;
+
 use std::{
     env, fs, io,
     path::PathBuf,
@@ -18,10 +22,7 @@ use crate::{
     playback::Status,
     providers::{ProviderId, catalog},
     storage::Store,
-    ui::{
-        CaptureLayout, MainView, application, open_capture_window,
-        workspace::{MusicTarget, Route},
-    },
+    ui::{CaptureLayout, MainView, application, open_capture_window, workspace::MusicTarget},
 };
 
 const TEST: &str = "ui::music::detail::related_acceptance::live_artist_profile_navigation";
@@ -197,7 +198,11 @@ async fn verify(
     let enter = Keystroke::parse("enter")?;
     key(window, &enter, cx)?;
     wait_for(window, cx, destination_title, |view, _| {
-        matches!(view.workspace.routes.current(), Route::Object(route) if route.object == target)
+        view.workspace
+            .routes
+            .current()
+            .music_target()
+            .is_some_and(|route| route.object == target)
             && view.music_semantics_for_capture()["details"]["title"] == destination_title.as_str()
     })
     .await?;
@@ -206,7 +211,11 @@ async fn verify(
         view.playlist_history_for_capture(false, window, cx)
     })?;
     wait_for(window, cx, "return to artist", |view, _| {
-        matches!(view.workspace.routes.current(), Route::Object(route) if route.object == origin)
+        view.workspace
+            .routes
+            .current()
+            .music_target()
+            .is_some_and(|route| route.object == origin)
             && view.music_semantics_for_capture()["details"]["title"] == title
     })
     .await?;

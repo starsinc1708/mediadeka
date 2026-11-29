@@ -522,6 +522,7 @@ impl MainView {
             self.cancel_related_music();
             self.lyrics_accounts_changed(cx);
             self.catalog_search_accounts_changed(cx);
+            self.catalogue_connections_changed(cx);
             telemetry::catalog_invalidated(CatalogInvalidation::AccountChanged);
         }
         self.sync_like_accounts(cx);

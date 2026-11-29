@@ -1,5 +1,11 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod album;
+pub(crate) use super::service::{
+    aligned_recording as matching_album_track, verified_album_order as validated_album_peer,
+};
+pub(crate) use album::album_streams;
+
 use crate::{
     playlist::{Media, PlaylistKey, PlaylistTrack},
     providers::{ProviderId, catalog},

@@ -150,7 +150,7 @@ enum Message {
     #[cfg(windows)]
     Resolved {
         generation: u64,
-        input: Result<windows::Resolved, Failure>,
+        input: Result<Box<windows::Resolved>, Failure>,
     },
     #[cfg(windows)]
     Downloading {

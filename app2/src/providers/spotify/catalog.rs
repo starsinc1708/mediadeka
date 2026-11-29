@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::atomic::AtomicBool,
     time::Duration,
 };
@@ -8,10 +8,13 @@ use librespot_core::{Session, SpotifyId, SpotifyUri};
 use librespot_protocol::metadata::{Album, Artist, ExternalId, Track, album};
 use protobuf::Message;
 use serde_json::Value;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::{
-    music::{ArtistDetails, MusicPage, ObjectKind, ObjectRef},
+    music::{
+        ArtistDetails, ArtistReleaseMetadata, MusicPage, ObjectKind, ObjectRef, ReleaseDetails,
+        ReleaseKind, musicbrainz_artist_from_url,
+    },
     playlist::{ArtistCredit, PlaylistTrack},
     providers::{Credentials, ErrorKind, HomeItem, ProviderError, catalog, transport::*},
 };
@@ -21,6 +24,9 @@ use super::{PROVIDER, librespot::with_session, pathfinder, playlist};
 const METADATA_TIMEOUT: Duration = Duration::from_secs(12);
 const METADATA_BATCH: usize = 50;
 const ARTIST_RELEASE_TIMEOUT: Duration = Duration::from_secs(5);
+const ARTIST_RELEASE_GROUPS: [&str; 3] = ["albums", "singles", "compilations"];
+const ALBUM_PLAY_COUNT_TIMEOUT: Duration = Duration::from_secs(3);
+const MAX_ALBUM_PLAY_COUNT_PAGES: usize = 4;
 
 pub(in crate::providers) fn read(
     reference: &ObjectRef,
@@ -140,6 +146,19 @@ async fn read_album(
     reference: &ObjectRef,
     uri: &SpotifyUri,
 ) -> Result<MusicPage, ProviderError> {
+    let (mut page, counts) =
+        tokio::try_join!(read_album_metadata(session, reference, uri), async {
+            Ok::<_, ProviderError>(album_play_counts(session, reference).await)
+        },)?;
+    set_track_play_counts(&mut page, counts);
+    Ok(page)
+}
+
+async fn read_album_metadata(
+    session: &Session,
+    reference: &ObjectRef,
+    uri: &SpotifyUri,
+) -> Result<MusicPage, ProviderError> {
     let bytes = session
         .spclient()
         .get_album_metadata(uri)
@@ -160,7 +179,9 @@ async fn read_album(
     page.year = album_year(&album);
     page.version = nonempty(album.version_title());
     page.barcode = external_id(&album.external_id, &["upc", "ean"]);
-    page.single = album.type_() == album::Type::SINGLE;
+    let details = album_release_details(&album);
+    page.single = details.kind == Some(ReleaseKind::Single);
+    page.release_details = Some(details);
     let uris = album
         .disc
         .iter()
@@ -207,30 +228,156 @@ async fn read_artist(
         ),
     );
     page.tracks = tracks?;
+    let mut details = ArtistDetails {
+        biography: artist
+            .biography
+            .iter()
+            .find_map(|bio| plain_biography(bio.text())),
+        identity_ids: artist
+            .external_id
+            .iter()
+            .filter_map(|entry| {
+                let kind = entry.type_().to_ascii_lowercase();
+                if matches!(kind.as_str(), "musicbrainz" | "musicbrainz_artist" | "mbid") {
+                    nonempty(entry.id())
+                } else {
+                    musicbrainz_artist_from_url(entry.id())
+                }
+            })
+            .collect(),
+        profile_links: artist
+            .external_id
+            .iter()
+            .filter_map(|id| artist_link(id.id()))
+            .collect(),
+        ..Default::default()
+    };
     if let Ok(Ok(data)) = overview {
         let artist_union = &data["artistUnion"];
-        let mut details = ArtistDetails {
-            banner: artwork_from_images(
-                PROVIDER,
-                &artist_union["visuals"]["headerImage"]["sources"],
-            ),
-            monthly_listeners: artist_union["stats"]["monthlyListeners"].as_u64(),
-            ..Default::default()
-        };
-        page.releases = artist_releases(&artist_union["discography"], &page.title, &mut details);
-        page.artwork =
-            artwork_from_images(PROVIDER, &artist_union["visuals"]["avatarImage"]["sources"])
-                .or(page.artwork);
-        page.artist_details = Some(details);
+        if field(artist_union, "id").is_none_or(|id| id == reference.id)
+            && field(artist_union, "uri").is_none_or(|id| id == self::uri(reference))
+        {
+            set_track_play_counts(
+                &mut page,
+                track_play_counts(&artist_union["discography"]["topTracks"]["items"]),
+            );
+            details.banner =
+                artwork_from_images(PROVIDER, &artist_union["visuals"]["headerImage"]["sources"]);
+            details.monthly_listeners = artist_union["stats"]["monthlyListeners"].as_u64();
+            let profile = &artist_union["profile"];
+            if let Some(bio) = profile["biography"]["text"]
+                .as_str()
+                .and_then(plain_biography)
+            {
+                details.biography = Some(bio);
+            }
+            details.genres = profile["genres"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|genre| {
+                    genre
+                        .as_str()
+                        .and_then(nonempty)
+                        .or_else(|| field(genre, "name"))
+                })
+                .collect();
+            let profile_urls = profile["externalLinks"]["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|row| row["url"].as_str());
+            details
+                .identity_ids
+                .extend(profile_urls.clone().filter_map(musicbrainz_artist_from_url));
+            details
+                .profile_links
+                .extend(profile_urls.filter_map(artist_link));
+            let discography = &artist_union["discography"];
+            details.releases_extended = artist_discography_complete(discography);
+            page.releases = artist_releases(discography, &page.title, &mut details);
+            page.artwork =
+                artwork_from_images(PROVIDER, &artist_union["visuals"]["avatarImage"]["sources"])
+                    .or(page.artwork);
+        }
     }
-    if page.releases.is_empty() {
-        page.releases = embedded_artist_releases(&artist, &page.title);
-    }
+    page.releases
+        .extend(embedded_artist_releases(&artist, &page.title, &mut details));
+    page.artist_details = Some(details);
     Ok(page)
 }
 
-fn embedded_artist_releases(artist: &Artist, title: &str) -> Vec<HomeItem> {
-    let mut seen = HashSet::new();
+async fn album_play_counts(session: &Session, reference: &ObjectRef) -> BTreeMap<String, u64> {
+    let deadline = Instant::now() + ALBUM_PLAY_COUNT_TIMEOUT;
+    let expected = uri(reference);
+    let mut counts = BTreeMap::new();
+    let mut offset = 0;
+    for _ in 0..MAX_ALBUM_PLAY_COUNT_PAGES {
+        let Ok(Ok(data)) = timeout_at(
+            deadline,
+            pathfinder::album_track_page(session, &reference.id, offset),
+        )
+        .await
+        else {
+            break;
+        };
+        let album = &data["albumUnion"];
+        if album["uri"].as_str() != Some(expected.as_str()) {
+            break;
+        }
+        let tracks = &album["tracksV2"];
+        counts.extend(track_play_counts(&tracks["items"]));
+        let received = tracks["items"].as_array().map_or(0, Vec::len);
+        offset += received;
+        if received < pathfinder::ALBUM_TRACK_PAGE_SIZE
+            || tracks["totalCount"]
+                .as_u64()
+                .is_none_or(|total| offset as u64 >= total)
+        {
+            break;
+        }
+    }
+    counts
+}
+
+fn track_play_counts(items: &Value) -> impl Iterator<Item = (String, u64)> + '_ {
+    items.as_array().into_iter().flatten().filter_map(|item| {
+        let track = &item["track"];
+        let id = track["uri"].as_str()?.strip_prefix("spotify:track:")?;
+        if !valid_id(id) {
+            return None;
+        }
+        let value = &track["playcount"];
+        let count = value
+            .as_u64()
+            .or_else(|| value.as_str().and_then(|value| value.parse().ok()))?;
+        Some((id.to_owned(), count))
+    })
+}
+
+fn set_track_play_counts(page: &mut MusicPage, counts: impl IntoIterator<Item = (String, u64)>) {
+    let ids: HashSet<_> = page.tracks.iter().map(|track| track.id.as_str()).collect();
+    page.track_play_counts.extend(
+        counts
+            .into_iter()
+            .filter(|(id, _)| ids.contains(id.as_str())),
+    );
+}
+
+fn plain_biography(value: &str) -> Option<String> {
+    (!value.contains('<')).then_some(value).and_then(nonempty)
+}
+
+fn artist_link(url: &str) -> Option<ObjectRef> {
+    ObjectRef::from_url(url)
+        .filter(|reference| reference.kind == ObjectKind::Artist && reference.provider != PROVIDER)
+}
+
+fn embedded_artist_releases(
+    artist: &Artist,
+    title: &str,
+    details: &mut ArtistDetails,
+) -> Vec<HomeItem> {
     artist
         .album_group
         .iter()
@@ -238,27 +385,115 @@ fn embedded_artist_releases(artist: &Artist, title: &str) -> Vec<HomeItem> {
         .chain(&artist.compilation_group)
         .flat_map(|group| &group.album)
         .filter_map(|album| {
-            let id = SpotifyId::from_raw(album.gid()).ok()?.to_base62();
+            let id = catalog_gid(album.gid())?;
             let reference = ObjectRef {
                 provider: PROVIDER,
                 kind: ObjectKind::Album,
                 id,
             };
+            let item_id = self::uri(&reference);
+            let album_title = nonempty(album.name())?;
+            let kind = album_release_kind(album);
+            let metadata = ArtistReleaseMetadata {
+                kind,
+                date: album_release_date(album),
+                barcode: external_id(&album.external_id, &["upc", "ean"]),
+                musicbrainz_release_id: album_musicbrainz_release_id(album),
+                version: nonempty(album.version_title()),
+            };
+            if let Some(previous) = details.release_metadata.get_mut(&item_id) {
+                previous.kind = previous.kind.or(metadata.kind);
+                previous.date = previous.date.take().or(metadata.date);
+                previous.barcode = previous.barcode.take().or(metadata.barcode);
+                previous.musicbrainz_release_id = previous
+                    .musicbrainz_release_id
+                    .take()
+                    .or(metadata.musicbrainz_release_id);
+                previous.version = previous.version.take().or(metadata.version);
+                return None;
+            }
+            if let Some(kind) = kind {
+                details
+                    .release_is_single
+                    .insert(item_id.clone(), kind == ReleaseKind::Single);
+            }
+            details.release_metadata.insert(item_id.clone(), metadata);
             Some(HomeItem {
-                id: self::uri(&reference),
-                title: nonempty(album.name())?,
+                id: item_id,
+                title: album_title,
                 subtitle: title.to_owned(),
                 url: reference.url(),
                 artwork: album_artwork(album),
             })
         })
-        .filter(|card| seen.insert(card.id.clone()))
         .collect()
+}
+
+fn album_release_details(album: &Album) -> ReleaseDetails {
+    ReleaseDetails {
+        kind: album_release_kind(album),
+        date: album_release_date(album),
+        label: nonempty(album.label()),
+        musicbrainz_release_id: album_musicbrainz_release_id(album),
+        track_count: (!album.disc.is_empty())
+            .then(|| album.disc.iter().map(|disc| disc.track.len()).sum()),
+        ..Default::default()
+    }
+}
+
+fn album_release_kind(album: &Album) -> Option<ReleaseKind> {
+    album
+        .has_type()
+        .then_some(album.type_())
+        .and_then(|kind| match kind {
+            album::Type::ALBUM | album::Type::COMPILATION => Some(ReleaseKind::Album),
+            album::Type::SINGLE => Some(ReleaseKind::Single),
+            album::Type::EP => Some(ReleaseKind::Ep),
+            _ => None,
+        })
+        .or_else(|| spotify_release_kind(&album.type_str().to_ascii_uppercase()))
+}
+
+fn album_release_date(album: &Album) -> Option<String> {
+    album.date.as_ref().and_then(|date| {
+        release_date(
+            Some(date.year().into()),
+            Some(date.month().into()),
+            Some(date.day().into()),
+        )
+    })
+}
+
+fn album_musicbrainz_release_id(album: &Album) -> Option<String> {
+    external_id(
+        &album.external_id,
+        &["musicbrainz_release", "musicbrainz_album"],
+    )
+}
+
+fn spotify_release_kind(kind: &str) -> Option<ReleaseKind> {
+    match kind {
+        "ALBUM" | "COMPILATION" => Some(ReleaseKind::Album),
+        "SINGLE" => Some(ReleaseKind::Single),
+        "EP" => Some(ReleaseKind::Ep),
+        _ => None,
+    }
+}
+
+fn release_date(year: Option<i64>, month: Option<i64>, day: Option<i64>) -> Option<String> {
+    let year = year.filter(|year| (1800..=2100).contains(year))?;
+    let Some(month) = month.filter(|month| (1..=12).contains(month)) else {
+        return Some(year.to_string());
+    };
+    Some(day.filter(|day| (1..=31).contains(day)).map_or_else(
+        || format!("{year:04}-{month:02}"),
+        |day| format!("{year:04}-{month:02}-{day:02}"),
+    ))
 }
 
 fn artist_releases(discography: &Value, title: &str, details: &mut ArtistDetails) -> Vec<HomeItem> {
     let mut seen = HashSet::new();
-    ["albums", "singles", "compilations"]
+    ARTIST_RELEASE_GROUPS
         .iter()
         .flat_map(|group| discography[group]["items"].as_array().into_iter().flatten())
         .flat_map(|group| group["releases"]["items"].as_array().into_iter().flatten())
@@ -286,15 +521,53 @@ fn artist_releases(discography: &Value, title: &str, details: &mut ArtistDetails
                 url: reference.url(),
                 artwork: artwork_from_images(PROVIDER, &release["coverArt"]["sources"]),
             };
-            if let Some(kind) = release["type"].as_str() {
+            let kind = release["type"].as_str().and_then(spotify_release_kind);
+            if let Some(kind) = kind {
                 details
                     .release_is_single
-                    .insert(item.id.clone(), kind == "SINGLE");
+                    .insert(item.id.clone(), kind == ReleaseKind::Single);
             }
+            let date = &release["date"];
+            details.release_metadata.insert(
+                item.id.clone(),
+                ArtistReleaseMetadata {
+                    kind,
+                    date: release_date(
+                        date["year"].as_i64(),
+                        date["month"].as_i64(),
+                        date["day"].as_i64(),
+                    ),
+                    barcode: field(release, "upc").or_else(|| field(release, "ean")),
+                    version: field(release, "versionTitle"),
+                    ..Default::default()
+                },
+            );
             Some(item)
         })
         .filter(|card| seen.insert(card.id.clone()))
         .collect()
+}
+
+fn artist_discography_complete(discography: &Value) -> bool {
+    fn items(group: &Value) -> Option<&[Value]> {
+        let items = group["items"].as_array()?;
+        group["totalCount"]
+            .as_u64()
+            .is_none_or(|count| count <= items.len() as u64)
+            .then_some(items.as_slice())
+    }
+    ARTIST_RELEASE_GROUPS.iter().all(|group| {
+        items(&discography[group]).is_some_and(|groups| {
+            groups.iter().all(|group| {
+                items(&group["releases"]).is_some_and(|releases| {
+                    releases.iter().all(|release| {
+                        field(release, "id").is_some_and(|id| valid_id(&id))
+                            && field(release, "name").is_some()
+                    })
+                })
+            })
+        })
+    })
 }
 
 async fn read_tracks(

@@ -9,6 +9,89 @@ fn spotify_metadata_miss_keeps_the_known_recording_id() {
 }
 
 #[test]
+fn spotify_pathfinder_counters_follow_exact_track_ids_and_keep_zero() {
+    const FIRST: &str = "0000000000000000000001";
+    const SECOND: &str = "0000000000000000000002";
+    const MISSING: &str = "0000000000000000000003";
+    const MALFORMED: &str = "0000000000000000000004";
+    const OTHER: &str = "0000000000000000000005";
+    let row = |id: &str| format!("spotify:track:{id}");
+    let items = serde_json::json!([
+        {"track":{"uri":row(FIRST), "playcount":"0"}},
+        {"track":{"uri":row(SECOND), "playcount":"2800000000"}},
+        {"track":{"uri":row(MISSING), "popularity":98}},
+        {"track":{"uri":row(MALFORMED), "playcount":"unknown"}},
+        {"track":{"uri":row(OTHER), "playcount":400}},
+        {"track":{"uri":"spotify:album:0000000000000000000003", "playcount":8}}
+    ]);
+    let release = ObjectRef::native(PROVIDER, ObjectKind::Album, FIRST.to_owned()).unwrap();
+    let mut page = MusicPage::new(release, "Release".into());
+    page.tracks = [FIRST, SECOND, MISSING, MALFORMED]
+        .into_iter()
+        .map(|id| playlist::unavailable_recording(&row(id)))
+        .collect();
+    set_track_play_counts(&mut page, track_play_counts(&items));
+    assert_eq!(
+        page.track_play_counts,
+        BTreeMap::from([(FIRST.to_owned(), 0), (SECOND.to_owned(), 2_800_000_000)])
+    );
+}
+
+#[test]
+fn spotify_embedded_discography_preserves_ep_edition_and_exact_barcode() {
+    let mut artist = Artist::new();
+    let mut group = librespot_protocol::metadata::AlbumGroup::new();
+    let mut album = Album::new();
+    album.set_gid(vec![1; 16]);
+    album.set_name("Release (Deluxe)".into());
+    album.set_type(album::Type::EP);
+    album.set_version_title("Deluxe".into());
+    let mut barcode = ExternalId::new();
+    barcode.set_type("upc".into());
+    barcode.set_id("123456789012".into());
+    album.external_id.push(barcode);
+    group.album.push(album);
+    artist.single_group.push(group);
+    let mut details = ArtistDetails::default();
+    let releases = embedded_artist_releases(&artist, "Artist", &mut details);
+    assert_eq!(releases[0].title, "Release (Deluxe)");
+    let metadata = &details.release_metadata[&releases[0].id];
+    assert_eq!(metadata.kind, Some(ReleaseKind::Ep));
+    assert_eq!(metadata.barcode.as_deref(), Some("123456789012"));
+    assert_eq!(metadata.version.as_deref(), Some("Deluxe"));
+    assert!(embedded_artist_releases(&artist, "Artist", &mut details).is_empty());
+}
+
+#[test]
+fn spotify_album_details_preserve_explicit_ep_label_date_and_release_id() {
+    use librespot_protocol::metadata::{Date, Disc};
+
+    let mut album = Album::new();
+    album.set_type(album::Type::EP);
+    album.set_label("Release label".into());
+    let mut date = Date::new();
+    date.set_year(2026);
+    date.set_month(9);
+    album.date = protobuf::MessageField::some(date);
+    let mut disc = Disc::new();
+    disc.track = vec![Track::new(), Track::new()];
+    album.disc.push(disc);
+    let mut release = ExternalId::new();
+    release.set_type("musicbrainz_release".into());
+    let release_id = "513258a4-5e90-49d8-8c75-744e6385745a";
+    release.set_id(release_id.into());
+    album.external_id.push(release);
+
+    let details = album_release_details(&album);
+    assert_eq!(details.kind, Some(ReleaseKind::Ep));
+    assert_eq!(details.label.as_deref(), Some("Release label"));
+    assert_eq!(details.date.as_deref(), Some("2026-09"));
+    assert_eq!(details.track_count, Some(2));
+    assert_eq!(details.musicbrainz_release_id.as_deref(), Some(release_id));
+    assert_eq!(album_release_details(&Album::new()).kind, None);
+}
+
+#[test]
 fn spotify_track_metadata_retains_album_and_individual_artist_ids() {
     let raw_id = |n| vec![n; 16];
     let mut lead = Artist::new();

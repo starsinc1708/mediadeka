@@ -1,0 +1,468 @@
+use std::collections::BTreeSet;
+
+use gpui::{
+    Context, Div, FontWeight, Pixels, Role, SharedString, Stateful, accesskit::Toggled, div,
+    prelude::*, px, rgb,
+};
+use guise::{Icon, IconName};
+
+use crate::{
+    music::{ArtistRelease, ArtistReleaseSource, ReleaseKind},
+    providers::ProviderId,
+    ui::{
+        MainView,
+        assets::provider_mark,
+        components::{Activate, button, glass_control::Tone, music::fluid_cover},
+        fluid_glass::artwork::Seed,
+        playlist::navigation::Destination,
+        theme::{ACTIVE, ELEVATED, SURFACE, secondary},
+        workspace::MusicTarget,
+    },
+};
+
+use super::super::{detail::Detail, focus::RevealFocusedItem, heading};
+use super::{ReleaseFilters, ReleaseFocus};
+
+#[derive(Clone, Copy)]
+enum Filter {
+    Source(Option<ProviderId>),
+    Kind(Option<ReleaseKind>),
+    Order(bool),
+    Reset,
+}
+
+impl Filter {
+    fn apply(self, state: &mut ReleaseFilters) {
+        match self {
+            Self::Source(None) => state.sources.clear(),
+            Self::Source(Some(provider)) => {
+                if !state.sources.remove(&provider) {
+                    state.sources.insert(provider);
+                }
+            }
+            Self::Kind(kind) => state.kind = kind,
+            Self::Order(oldest_first) => state.oldest_first = oldest_first,
+            Self::Reset => *state = ReleaseFilters::default(),
+        }
+    }
+
+    fn selected(self, state: &ReleaseFilters) -> bool {
+        match self {
+            Self::Source(None) => state.sources.is_empty(),
+            Self::Source(Some(provider)) => state.sources.contains(&provider),
+            Self::Kind(kind) => state.kind == kind,
+            Self::Order(oldest_first) => state.oldest_first == oldest_first,
+            Self::Reset => false,
+        }
+    }
+}
+
+impl MainView {
+    pub(in crate::ui::music) fn artist_releases(
+        &self,
+        detail: &Detail,
+        compact: bool,
+        top_clearance: Pixels,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        #[cfg(all(test, windows, feature = "capture"))]
+        self.music.artist_release_focus_bounds.set(None);
+        let profile = detail.artist.as_ref()?;
+        let filters = &detail.release_filters;
+        let mut providers = BTreeSet::new();
+        providers.extend(
+            profile
+                .sources
+                .iter()
+                .map(|page| page.page.reference.provider),
+        );
+        providers.extend(filters.sources.iter().copied());
+        let source_controls = std::iter::once((
+            "artist-source-all".to_owned(),
+            "Все площадки",
+            Filter::Source(None),
+        ))
+        .chain(providers.into_iter().map(|provider| {
+            (
+                format!("artist-source-{}", provider.as_str()),
+                provider.display_name(),
+                Filter::Source(Some(provider)),
+            )
+        }));
+        let type_controls = [
+            ("artist-type-all", "Все типы", Filter::Kind(None)),
+            (
+                "artist-type-album",
+                "Альбомы",
+                Filter::Kind(Some(ReleaseKind::Album)),
+            ),
+            (
+                "artist-type-single",
+                "Синглы",
+                Filter::Kind(Some(ReleaseKind::Single)),
+            ),
+            ("artist-type-ep", "EP", Filter::Kind(Some(ReleaseKind::Ep))),
+        ];
+        let mut releases: Vec<_> = profile
+            .releases
+            .iter()
+            .filter(|release| filters.accepts(release))
+            .collect();
+        releases.sort_by(|left, right| {
+            let order = match (&left.date, &right.date) {
+                (Some(left), Some(right)) if filters.oldest_first => left.cmp(right),
+                _ => right.date.cmp(&left.date),
+            };
+            order.then_with(|| {
+                left.variants[0]
+                    .item
+                    .title
+                    .cmp(&right.variants[0].item.title)
+            })
+        });
+        let release_count = releases.len();
+        let controls = div()
+            .flex()
+            .flex_col()
+            .gap(px(5.))
+            .child(filter_row(
+                "Площадки",
+                source_controls
+                    .enumerate()
+                    .map(|(index, (id, name, filter))| {
+                        self.artist_filter(id, name, filter, 375 + index as isize, filters, cx)
+                    }),
+            ))
+            .child(filter_row(
+                "Тип релиза",
+                type_controls
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (id, name, filter))| {
+                        self.artist_filter(id, name, filter, 382 + index as isize, filters, cx)
+                    }),
+            ))
+            .child(filter_row(
+                "Сортировка",
+                [
+                    self.artist_filter(
+                        "artist-sort-newest",
+                        "Сначала новые",
+                        Filter::Order(false),
+                        386,
+                        filters,
+                        cx,
+                    ),
+                    self.artist_filter(
+                        "artist-sort-oldest",
+                        "Сначала ранние",
+                        Filter::Order(true),
+                        387,
+                        filters,
+                        cx,
+                    ),
+                    self.artist_filter(
+                        "artist-filter-reset",
+                        "Сбросить",
+                        Filter::Reset,
+                        388,
+                        filters,
+                        cx,
+                    ),
+                ],
+            ));
+        Some(div().child(div().id("artist-discography").accessibility_id("artist-discography")
+            .role(Role::Group).aria_label("Дискография")
+            .flex().flex_col().gap(px(10.))
+            .child(heading("music-object-releases", "Дискография").text_size(px(22.)))
+            .child(controls)
+            .when(release_count == 0, |section| {
+                let message = if profile.releases.is_empty() && self.music_request_pending() {
+                    "Загружаем релизы…"
+                } else if filters != &ReleaseFilters::default() {
+                    "Нет релизов по этим фильтрам. Сбросьте фильтры, чтобы показать все релизы."
+                } else {
+                    "Доступных релизов пока нет."
+                };
+                section.child(div().id("artist-discography-empty").accessibility_id("artist-discography-empty")
+                    .role(Role::Label).aria_label(message).text_color(secondary()).child(message))
+            })
+            .child(div().flex().flex_wrap().gap(px(if compact { 8. } else { 12. })).children(
+                releases.into_iter().enumerate().filter_map(|(index, release)| {
+                    let mut variants = release.variants.iter().filter(|source| filters.accepts_source(source));
+                    let first = variants.next()?;
+                    Some(self.artist_release_card(detail, release, first, variants, compact, top_clearance, 400 + index as isize * 8, cx))
+                }),
+            ))))
+    }
+
+    fn artist_filter(
+        &self,
+        id: impl Into<SharedString>,
+        name: &str,
+        filter: Filter,
+        order: isize,
+        state: &ReleaseFilters,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let selected = filter.selected(state);
+        let name = name.to_owned();
+        let material = self.glass_controls(cx);
+        button(id.into(), name.clone(), order)
+            .h(px(28.))
+            .px(px(8.))
+            .rounded_full()
+            .text_size(px(12.))
+            .when(!matches!(filter, Filter::Reset), |button| {
+                button.aria_toggled(if selected {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
+            })
+            .when_some(material, |button, material| {
+                let tone = if selected {
+                    Tone::Selected
+                } else {
+                    Tone::Quiet
+                };
+                material.paint(button, tone)
+            })
+            .when(material.is_none(), |button| {
+                button
+                    .bg(rgb(if selected { ACTIVE } else { SURFACE }))
+                    .hover(|style| style.bg(rgb(ELEVATED)))
+            })
+            .child(name)
+            .on_activate(cx.listener(move |view, _, _, cx| {
+                if let Some(detail) = view.music.object.as_mut() {
+                    filter.apply(&mut detail.release_filters);
+                    detail.artist_return = None;
+                    detail.artist_restore = None;
+                    view.reset_list_prefetch(cx);
+                    cx.notify();
+                }
+            }))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn artist_release_card<'a>(
+        &self,
+        detail: &Detail,
+        release: &ArtistRelease,
+        first: &ArtistReleaseSource,
+        others: impl Iterator<Item = &'a ArtistReleaseSource>,
+        compact: bool,
+        top_clearance: Pixels,
+        order: isize,
+        cx: &Context<Self>,
+    ) -> Div {
+        let edge = if compact { 112. } else { 144. };
+        let title = first.display_title();
+        let provider = first.object.provider;
+        let play_name = format!("Слушать {title} · {}", provider.display_name());
+        let cover = fluid_cover(
+            first.item.artwork.as_deref(),
+            Some(Seed::object(&first.object)),
+            edge,
+            8.,
+        );
+        let open = self
+            .artist_release_action(
+                detail,
+                first,
+                open_id(first),
+                title.clone(),
+                order,
+                false,
+                cx,
+            )
+            .w_full()
+            .min_w_0()
+            .flex_col()
+            .items_start()
+            .gap(px(4.))
+            .child(cover)
+            .child(
+                div()
+                    .w_full()
+                    .line_height(px(17.))
+                    .line_clamp(2)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            );
+        let kind = match release.kind {
+            Some(ReleaseKind::Album) => Some("Альбом"),
+            Some(ReleaseKind::Single) => Some("Сингл"),
+            Some(ReleaseKind::Ep) => Some("EP"),
+            None => None,
+        };
+        let year = release.date.as_deref().and_then(|date| date.get(..4));
+        let caption = year.into_iter().chain(kind).collect::<Vec<_>>().join(" · ");
+        let play = self
+            .artist_release_action(
+                detail,
+                first,
+                play_id(first),
+                play_name.clone(),
+                order + 1,
+                true,
+                cx,
+            )
+            .size(px(25.))
+            .justify_center()
+            .tooltip(guise::tooltip(play_name))
+            .child(Icon::new(IconName::Play).pixel_size(px(13.)));
+        let reveal = |id: SharedString, item: Stateful<Div>| RevealFocusedItem {
+            id: format!("{id}-focus").into(),
+            item: item.into_any_element(),
+            scroll: self.scroll.clone(),
+            top_clearance,
+            #[cfg(all(test, windows, feature = "capture"))]
+            capture: Some(self.music.artist_release_focus_bounds.clone()),
+        };
+        let sources = others.enumerate().map(|(index, variant)| {
+            let provider = variant.object.provider;
+            let name = format!(
+                "Открыть {} · {}",
+                variant.display_title(),
+                provider.display_name()
+            );
+            let id = source_id(variant);
+            let action = self
+                .artist_release_action(
+                    detail,
+                    variant,
+                    id.clone(),
+                    name.clone(),
+                    order + 2 + index as isize,
+                    false,
+                    cx,
+                )
+                .size(px(25.))
+                .justify_center()
+                .tooltip(guise::tooltip(name))
+                .child(provider_mark(provider, 15.));
+            reveal(id, action)
+        });
+        div()
+            .w(px(edge + 12.))
+            .flex_none()
+            .p(px(5.))
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(reveal(open_id(first), open))
+            .when(!caption.is_empty(), |card| {
+                card.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(secondary())
+                        .child(caption),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(2.))
+                    .child(reveal(play_id(first), play))
+                    .child(provider_mark(provider, 15.))
+                    .children(sources),
+            )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn artist_release_action(
+        &self,
+        detail: &Detail,
+        source: &ArtistReleaseSource,
+        id: SharedString,
+        name: String,
+        order: isize,
+        play: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let target = MusicTarget {
+            object: source.object.clone(),
+            profile: source.profile.clone(),
+            title: source.display_title(),
+            artwork: source.item.artwork.clone(),
+        };
+        let intent = Destination::Object(target.clone());
+        let restore_handle = detail
+            .artist_restore
+            .as_ref()
+            .filter(|restore| restore.source.control == id && restore.source.targets(source))
+            .map(|restore| &restore.handle);
+        let return_to = ReleaseFocus {
+            control: id.clone(),
+            object: target.object.clone(),
+            profile: target.profile.clone(),
+            order,
+        };
+        button(id, name, order)
+            .rounded(px(6.))
+            .when_some(restore_handle, |button, handle| button.track_focus(handle))
+            .when_some(self.glass_controls(cx), |button, material| {
+                material.paint(button, Tone::Quiet)
+            })
+            .when(self.glass_controls(cx).is_none(), |button| {
+                button.hover(|style| style.bg(rgb(ELEVATED)))
+            })
+            .children(self.prefetch_visibility_probe([intent]))
+            .on_activate(cx.listener(move |view, _, window, cx| {
+                let Some(detail) = view.music.object.as_mut() else {
+                    return;
+                };
+                detail.artist_return = Some(return_to.clone());
+                if let Some(source) = detail.artist.as_ref().and_then(|artist| {
+                    artist.sources.iter().find(|source| {
+                        source.page.reference.provider == target.object.provider
+                            && source.profile == target.profile
+                    })
+                }) {
+                    view.music.artist_discography = Some(source.clone());
+                }
+                if play {
+                    view.music.artist_play = Some(target.clone());
+                }
+                view.open_music_target(target.clone(), window, cx);
+                if view.workspace.routes.current().music_target() != Some(&target) {
+                    view.music.artist_play = None;
+                }
+            }))
+    }
+}
+
+fn filter_row(
+    label: &'static str,
+    buttons: impl IntoIterator<Item = Stateful<Div>>,
+) -> Stateful<Div> {
+    div()
+        .id(label)
+        .role(Role::Group)
+        .aria_label(label)
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(4.))
+        .children(buttons)
+}
+
+fn release_id(action: &str, source: &ArtistReleaseSource) -> SharedString {
+    let provider = source.object.provider.as_str();
+    let id = &source.object.id;
+    SharedString::from(format!("artist-release-{action}-{provider}-{id}"))
+}
+
+pub(super) fn open_id(source: &ArtistReleaseSource) -> SharedString {
+    release_id("open", source)
+}
+pub(super) fn source_id(source: &ArtistReleaseSource) -> SharedString {
+    release_id("source", source)
+}
+pub(super) fn play_id(source: &ArtistReleaseSource) -> SharedString {
+    release_id("play", source)
+}

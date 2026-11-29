@@ -16,7 +16,10 @@ use serde_json::{Value, json};
 use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_GETOBJECT};
 
 use crate::{
-    music::{ConfirmedLink, MusicPage, ObjectKind, ObjectRef, now, region, same_object},
+    music::{
+        CatalogBinding, CatalogId, ConfirmedLink, MusicPage, ObjectKind, ObjectRef, now, region,
+        same_object,
+    },
     playback::{SoundSource, Status},
     playlist::PlaylistTrack,
     providers::{Capabilities, Credentials, Profile, ProviderId, Session},
@@ -38,7 +41,8 @@ const CURRENT_PROFILE: &str = "69283141";
 const HIDDEN_PROFILE: &str = "69283142";
 const SPOTIFY_PROFILE: &str = "alternate-album-fixture";
 const TITLE: &str = "Один подтверждённый релиз";
-const YANDEX_LINK: &str = "Открыть в Mediadeka · Яндекс Музыка";
+const HIDDEN_TITLE: &str = "Приватная карточка другого профиля";
+const LATE_TITLE: &str = "Исходная карточка после отзыва";
 
 #[test]
 #[ignore = "uses a Windows GPUI window, libmpv, WASAPI, and a real local audio fixture"]
@@ -111,7 +115,7 @@ fn album(provider: ProviderId, id: &str) -> MusicPage {
         TITLE.into(),
     );
     page.artists = vec!["Исполнитель стенда".into()];
-    page.barcode = Some("0123456789012".into());
+    page.barcode = Some("012345678905".into());
     page.tracks.push(PlaylistTrack {
         id: "fixture-track".into(),
         title: "Запись стенда".into(),
@@ -201,35 +205,46 @@ async fn check(
     press(raw, cx, "playlist-play", |node| {
         named(node, "playlist-play")
     })?;
+    main.update(cx, |view, _, cx| {
+        view.player.update(cx, |player, cx| {
+            player.command(cx, |playback| playback.cycle_repeat())
+        });
+    })?;
     let before = loop_audio(main, cx, 0.05).await?;
     let network_before = telemetry::received().api_requests;
     let volume_before = volume(&frame(raw, cx, None)?);
     assert!(volume_before.is_number());
 
-    main.update(cx, |view, window, cx| {
-        view.submit_music_url_for_capture(source.url.as_deref().unwrap(), window, cx)
-    })?;
-    wait_page(main, cx, &source.reference, &alternate.reference, None).await?;
-    wait(cx, |cx| {
-        Ok(nodes(&frame(raw, cx, None)?).any(is_yandex_link))
-    })
-    .await?;
-    let visible = capture(raw, cx, evidence, "requested-spotify-alternate-yandex")?;
+    for object in [&source.reference, &alternate.reference] {
+        assert!(store.get_catalog_binding(&binding(object, None))?.is_none());
+    }
+    open_alias(main, cx, source)?;
+    wait_page(main, cx, &alternate.reference, None).await?;
+    let canonical = catalog_id(main, cx).await?;
+    let visible = capture(raw, cx, evidence, "legacy-spotify-alias-public-yandex")?;
     assert!(
         nodes(&visible)
             .any(|node| named(node, "music-object-title") && node["aria"]["label"] == TITLE)
     );
-    press(raw, cx, YANDEX_LINK, is_yandex_link)?;
-    wait_page(main, cx, &alternate.reference, &alternate.reference, None).await?;
-    capture(raw, cx, evidence, "native-yandex-source-chip")?;
-    history(raw, cx, "workspace-back")?;
-    wait_page(main, cx, &source.reference, &alternate.reference, None).await?;
-    capture(raw, cx, evidence, "back-restores-spotify-route")?;
-    history(raw, cx, "workspace-forward")?;
-    wait_page(main, cx, &alternate.reference, &alternate.reference, None).await?;
-    capture(raw, cx, evidence, "forward-restores-yandex-route")?;
+    for object in [&source.reference, &alternate.reference] {
+        assert_eq!(
+            store.get_catalog_binding(&binding(object, None))?,
+            Some(canonical.clone())
+        );
+    }
+    assert_eq!(telemetry::received().api_requests - network_before, 0);
 
-    store.clear_catalog_snapshots()?;
+    open_alias(main, cx, alternate)?;
+    wait_page(main, cx, &alternate.reference, None).await?;
+    assert_eq!(catalog_id(main, cx).await?, canonical);
+    capture(raw, cx, evidence, "native-yandex-alias-same-catalogue-id")?;
+    history(raw, cx, "workspace-back")?;
+    wait_playlist(main, cx).await?;
+    capture(raw, cx, evidence, "back-skips-alias-duplicate")?;
+    history(raw, cx, "workspace-forward")?;
+    wait_page(main, cx, &alternate.reference, None).await?;
+    assert_eq!(catalog_id(main, cx).await?, canonical);
+
     let session = Session {
         provider: ProviderId::YandexMusic,
         profile: Profile {
@@ -249,30 +264,25 @@ async fn check(
     };
     store.connect_account(&session, || Some(()), || {})?;
     let scope = store.preferred_account(ProviderId::YandexMusic)?.unwrap();
-    let mut hidden = alternate.clone();
-    hidden.title = "Приватная карточка другого профиля".into();
     let slot = format!("album:{ALTERNATE}");
-    let payload = serde_json::to_string(&hidden)?;
-    // Model an existing snapshot of a previous, unselected profile in the same database.
-    Connection::open(store.directory().join("mediadeka.sqlite3"))?.execute(
-        "INSERT INTO music_snapshot(provider,profile_id,region,slot,payload,saved_at_ms,encoded_bytes)
-         VALUES ('yandex-music',?1,?2,?3,?4,unixepoch()*1000,length(CAST(?4 AS BLOB)))",
-        params![HIDDEN_PROFILE, region(), slot, payload],
-    )?;
+
     history(raw, cx, "workspace-back")?;
-    wait(cx, |cx| {
-        main.update(cx, |view, _, _| {
-            view.music.object.as_ref().is_some_and(|detail| {
-                detail.target.object == source.reference
-                    && detail.error.is_some()
-                    && detail.data.is_none()
-                    && view.music.request.is_none()
-            })
-        })
-    })
-    .await?;
-    let hidden_frame = capture(raw, cx, evidence, "unselected-profile-not-shown")?;
-    assert!(!nodes(&hidden_frame).any(|node| node["aria"]["label"] == hidden.title));
+    wait_playlist(main, cx).await?;
+    store.clear_catalog_snapshots()?;
+    seed_hidden(store, alternate)?;
+    history(raw, cx, "workspace-forward")?;
+    wait_finished(main, cx).await?;
+    assert_eq!(catalog_id(main, cx).await?, canonical);
+    assert!(main.update(cx, |view, _, _| {
+        view.music
+            .object
+            .as_ref()
+            .is_some_and(|detail| detail.error.is_some() && detail.data.is_none())
+    })?);
+    assert_private_absent(&capture(raw, cx, evidence, "unselected-profile-not-shown")?);
+
+    history(raw, cx, "workspace-back")?;
+    wait_playlist(main, cx).await?;
     assert!(store.save_music_snapshot(
         ProviderId::YandexMusic,
         None,
@@ -280,15 +290,18 @@ async fn check(
         &slot,
         alternate
     )?);
-    main.update(cx, |view, _, cx| {
-        let Route::Object(target) = view.workspace.routes.current() else {
-            panic!("expected requested object route");
-        };
-        view.load_music_object(target.clone(), cx);
-    })?;
-    wait_page(main, cx, &source.reference, &alternate.reference, None).await?;
-    capture(raw, cx, evidence, "public-alternate-with-active-profile")?;
+    history(raw, cx, "workspace-forward")?;
+    wait_page(main, cx, &alternate.reference, None).await?;
+    assert_eq!(catalog_id(main, cx).await?, canonical);
+    assert_private_absent(&capture(
+        raw,
+        cx,
+        evidence,
+        "public-alternate-with-active-profile",
+    )?);
 
+    history(raw, cx, "workspace-back")?;
+    wait_playlist(main, cx).await?;
     assert!(store.save_music_snapshot(
         ProviderId::YandexMusic,
         Some(&scope),
@@ -297,57 +310,134 @@ async fn check(
         alternate
     )?);
     history(raw, cx, "workspace-forward")?;
-    wait_page(
-        main,
-        cx,
-        &alternate.reference,
-        &alternate.reference,
-        Some(CURRENT_PROFILE),
-    )
-    .await?;
-    history(raw, cx, "workspace-back")?;
-    wait_page(
-        main,
-        cx,
-        &source.reference,
-        &alternate.reference,
-        Some(CURRENT_PROFILE),
-    )
-    .await?;
+    wait_page(main, cx, &alternate.reference, Some(CURRENT_PROFILE)).await?;
+    wait_finished(main, cx).await?;
+    assert_eq!(catalog_id(main, cx).await?, canonical);
     let scoped = capture(raw, cx, evidence, "confirmed-active-profile")?;
+    assert_private_absent(&scoped);
     assert_eq!(volume_before, volume(&scoped));
-    let requests = telemetry::received().api_requests - network_before;
-    assert_eq!(requests, 0);
-    check_revoked_source(main, cx, evidence, store, source, alternate, &scope).await?;
+    check_revoked_source(
+        main,
+        cx,
+        evidence,
+        store,
+        (source, alternate),
+        &scope,
+        &canonical,
+    )
+    .await?;
+
     let after = loop_audio(main, cx, before.2 + 0.20).await?;
     assert_eq!((before.0, before.1), (after.0, after.1));
     fs::write(
         evidence.join("offline-alternate.json"),
         serde_json::to_vec_pretty(&json!({
-            "requested":source.reference,"alternate":alternate.reference,"catalog_requests":requests,
-            "local_audio_before_seconds":before.2,"local_audio_after_seconds":after.2,
-            "queue_revision":after.0,"queue_length":after.1,"volume":volume_before,
-            "unselected_profile_hidden":true,"active_snapshot_profile":CURRENT_PROFILE,
-            "public_alternate_allowed_with_active_profile":true,
-            "reverse_lookup_preserved_after_source_revocation":true,
-            "previously_revoked_explicit_source_open_blocked":true
+            "requested": source.reference, "alternate": alternate.reference,
+            "canonical_id": canonical,
+            "legacy_proof": "UPC/EAN и треклист",
+            "cache_only_old_alias_open": true, "back_skips_alias_duplicate": true,
+            "local_audio_before_seconds": before.2, "local_audio_after_seconds": after.2,
+            "queue_revision": after.0, "queue_length": after.1, "volume": volume_before,
+            "unselected_profile_hidden": true, "active_snapshot_profile": CURRENT_PROFILE,
+            "public_alternate_allowed_with_active_profile": true,
+            "late_revoked_response_hidden": true,
+            "revoked_native_alias_opens_cached_alternate": true
         }))?,
     )?;
     Ok(())
 }
 
+fn binding(object: &ObjectRef, profile: Option<&str>) -> CatalogBinding {
+    CatalogBinding::new(object.clone(), profile.map(str::to_owned), object.url()).unwrap()
+}
+
+fn open_alias(
+    main: WindowHandle<MainView>,
+    cx: &mut AsyncApp,
+    page: &MusicPage,
+) -> gpui::Result<()> {
+    main.update(cx, |view, window, cx| {
+        view.submit_music_url_for_capture(page.url.as_deref().unwrap(), window, cx)
+    })
+}
+
+async fn catalog_id(main: WindowHandle<MainView>, cx: &mut AsyncApp) -> gpui::Result<CatalogId> {
+    wait(cx, |cx| {
+        main.update(cx, |view, _, _| {
+            view.workspace.routes.current().catalog_id().is_some()
+        })
+    })
+    .await?;
+    main.update(cx, |view, _, _| {
+        view.workspace
+            .routes
+            .current()
+            .catalog_id()
+            .unwrap()
+            .clone()
+    })
+}
+
+async fn wait_playlist(main: WindowHandle<MainView>, cx: &mut AsyncApp) -> gpui::Result<()> {
+    wait(cx, |cx| {
+        main.update(cx, |view, _, _| {
+            matches!(view.workspace.routes.current(), Route::Playlist(_))
+                && view.playlist_status_for_capture() == Some(Ok(1))
+        })
+    })
+    .await
+}
+
+async fn wait_finished(main: WindowHandle<MainView>, cx: &mut AsyncApp) -> gpui::Result<()> {
+    wait(cx, |cx| {
+        main.update(cx, |view, _, _| {
+            view.music.object.is_some() && view.music.request.is_none()
+        })
+    })
+    .await
+}
+
 async fn wait_page(
     main: WindowHandle<MainView>,
     cx: &mut AsyncApp,
-    requested: &ObjectRef,
     metadata: &ObjectRef,
     profile: Option<&str>,
 ) -> gpui::Result<()> {
-    wait(cx, |cx| main.update(cx, |view, _, _| {
-        matches!(view.workspace.routes.current(), Route::Object(target) if &target.object == requested && target.profile.is_none())
-            && view.music.object.as_ref().and_then(|detail|detail.data.as_ref()).is_some_and(|page|
-                &page.page.reference == metadata && page.profile.as_deref() == profile)
-    })).await
+    wait(cx, |cx| {
+        main.update(cx, |view, _, _| {
+            view.workspace.routes.current().catalog_id().is_some()
+                && view
+                    .music
+                    .object
+                    .as_ref()
+                    .and_then(|detail| detail.data.as_ref())
+                    .is_some_and(|page| {
+                        &page.page.reference == metadata
+                            && page.profile.as_deref() == profile
+                            && page.page.title == TITLE
+                    })
+        })
+    })
+    .await
+}
+
+fn seed_hidden(store: &Store, alternate: &MusicPage) -> gpui::Result<()> {
+    let mut hidden = alternate.clone();
+    hidden.title = HIDDEN_TITLE.into();
+    let payload = serde_json::to_string(&hidden)?;
+    // Model a snapshot of a previous, unselected profile in the same database.
+    Connection::open(store.directory().join("mediadeka.sqlite3"))?.execute(
+        "INSERT INTO music_snapshot(provider,profile_id,region,slot,payload,saved_at_ms,encoded_bytes)
+         VALUES ('yandex-music',?1,?2,?3,?4,unixepoch()*1000,length(CAST(?4 AS BLOB)))",
+        params![HIDDEN_PROFILE, region(), format!("album:{ALTERNATE}"), payload],
+    )?;
+    Ok(())
+}
+
+fn assert_private_absent(tree: &Value) {
+    let tree = tree.to_string();
+    assert!(!tree.contains(HIDDEN_TITLE));
+    assert!(!tree.contains(LATE_TITLE));
 }
 
 async fn check_revoked_source(
@@ -355,9 +445,9 @@ async fn check_revoked_source(
     cx: &mut AsyncApp,
     evidence: &Path,
     store: &Store,
-    spotify: &MusicPage,
-    yandex: &MusicPage,
+    (spotify, yandex): (&MusicPage, &MusicPage),
     yandex_scope: &Account,
+    canonical: &CatalogId,
 ) -> gpui::Result<()> {
     let session = Session {
         provider: ProviderId::Spotify,
@@ -383,7 +473,12 @@ async fn check_revoked_source(
             .connect_account(&session, || Some(()), || {})?
             .is_some()
     );
+
+    let raw = AnyWindowHandle::from(main);
+    history(raw, cx, "workspace-back")?;
+    wait_playlist(main, cx).await?;
     store.clear_catalog_snapshots()?;
+    seed_hidden(store, yandex)?;
     let scope = store.preferred_account(ProviderId::Spotify)?.unwrap();
     assert!(store.save_music_snapshot(
         ProviderId::Spotify,
@@ -394,85 +489,68 @@ async fn check_revoked_source(
     )?);
     assert!(!store.account_revoked(yandex_scope)?);
     let (arrived, release, server) = hold_yandex_response()?;
-    let requests = telemetry::received().api_requests;
     let target = MusicTarget {
         object: yandex.reference.clone(),
         profile: Some(CURRENT_PROFILE.into()),
         title: "Исходная карточка".into(),
         artwork: None,
     };
+    assert!(store.set_catalog_preference(
+        canonical,
+        &binding(&yandex.reference, Some(CURRENT_PROFILE)),
+    )?);
     main.update(cx, |view, window, cx| {
         view.open_music_target(target.clone(), window, cx)
     })?;
-    wait(cx, |cx| {
-        main.update(cx, |view, _, _| {
-            view.music.object.as_ref().is_some_and(|detail| {
-                detail.target == target
-                    && detail.data.as_ref().is_some_and(|data| {
-                        data.page.reference == spotify.reference
-                            && data.profile.as_deref() == Some(SPOTIFY_PROFILE)
-                    })
-            })
-        })
-    })
-    .await?;
     wait(cx, |_| Ok(arrived.try_recv().is_ok())).await?;
-    let raw = AnyWindowHandle::from(main);
-    capture(raw, cx, evidence, "alternate-before-source-revoked")?;
+    wait_page(main, cx, &spotify.reference, Some(SPOTIFY_PROFILE)).await?;
+    assert_eq!(catalog_id(main, cx).await?, *canonical);
+    assert_private_absent(&capture(
+        raw,
+        cx,
+        evidence,
+        "alternate-before-source-revoked",
+    )?);
+
     assert!(store.forget_music_account(yandex_scope)?);
     release.send(())?;
-    wait(cx, |cx| {
-        main.update(cx, |view, _, _| {
-            view.music.object.as_ref().is_some_and(|detail| detail.target == target
-                && detail.error.as_ref().is_some_and(|failure| failure.needs_sign_in)
-                && detail.data.as_ref().is_some_and(|data| data.page.reference == spotify.reference && data.profile.as_deref() == Some(SPOTIFY_PROFILE))
-                && detail.links.iter().all(|link| link.platform != ProviderId::YandexMusic.as_str())
-                && matches!(view.workspace.routes.current(), Route::Object(current) if current == &target))
-        })
-    }).await?;
     server.join().unwrap()?;
-    assert_eq!(telemetry::received().api_requests - requests, 1);
+    wait_finished(main, cx).await?;
+    wait_page(main, cx, &spotify.reference, Some(SPOTIFY_PROFILE)).await?;
+    assert_eq!(catalog_id(main, cx).await?, *canonical);
     let after = capture(raw, cx, evidence, "alternate-remains-after-source-revoked")?;
     assert!(
         nodes(&after)
             .any(|node| named(node, "music-object-title") && node["aria"]["label"] == TITLE)
     );
-    assert!(nodes(&after).any(|node| {
-        named(node, "music-object-connect")
-            && node["aria"]["role"] == "Button"
-            && node["aria"]["label"] == "Подключить Яндекс Музыку"
-            && node["aria"]["description"] == "Подключение изменилось во время загрузки."
-    }));
-    assert!(!nodes(&after).any(is_yandex_link));
-    wait(cx, |cx| {
-        main.update(cx, |view, _, _| view.music.request.is_none())
-    })
-    .await?;
-    main.update(cx, |view, _, cx| view.load_music_object(target.clone(), cx))?;
-    wait(cx, |cx| {
-        main.update(cx, |view, _, _| {
-            view.music.object.as_ref().is_some_and(|detail| {
-                detail.target == target
-                    && detail.data.is_none()
-                    && detail
-                        .error
-                        .as_ref()
-                        .is_some_and(|failure| failure.needs_sign_in)
-                    && view.music.request.is_none()
-            })
-        })
-    })
-    .await?;
-    capture(
+    assert_private_absent(&after);
+    let connection = Connection::open(store.directory().join("mediadeka.sqlite3"))?;
+    for (profile, expected) in [(CURRENT_PROFILE, 0), (HIDDEN_PROFILE, 1)] {
+        let snapshots = connection.query_row(
+            "SELECT count(*) FROM music_snapshot
+             WHERE provider = 'yandex-music' AND profile_id = ?1 AND slot = ?2",
+            params![profile, format!("album:{ALTERNATE}")],
+            |row| row.get::<_, i64>(0),
+        )?;
+        assert_eq!(snapshots, expected);
+    }
+
+    history(raw, cx, "workspace-back")?;
+    wait_playlist(main, cx).await?;
+    main.update(cx, |view, window, cx| {
+        view.open_music_target(target, window, cx)
+    })?;
+    wait_page(main, cx, &spotify.reference, Some(SPOTIFY_PROFILE)).await?;
+    assert_eq!(catalog_id(main, cx).await?, *canonical);
+    let reopened = capture(
         raw,
         cx,
         evidence,
-        "previously-revoked-explicit-source-blocked",
+        "revoked-native-alias-uses-cached-spotify",
     )?;
-    assert_eq!(telemetry::received().api_requests - requests, 1);
+    assert_private_absent(&reopened);
     Ok(())
 }
-
 type ResponseGate = (
     mpsc::Receiver<()>,
     mpsc::SyncSender<()>,
@@ -515,7 +593,7 @@ fn hold_yandex_response() -> io::Result<ResponseGate> {
         permission
             .recv_timeout(Duration::from_secs(10))
             .map_err(io::Error::other)?;
-        let body = json!({"result":{"id":ALTERNATE,"title":"Исходная карточка после отзыва"}});
+        let body = json!({"result":{"id":ALTERNATE,"title":LATE_TITLE}});
         let body = body.to_string();
         write!(
             stream,
@@ -559,10 +637,6 @@ fn nodes(tree: &Value) -> impl Iterator<Item = &Value> {
 
 fn named(node: &Value, id: &str) -> bool {
     node["element_id"] == format!("Name({id:?})")
-}
-
-fn is_yandex_link(node: &Value) -> bool {
-    node["aria"]["role"] == "Link" && node["aria"]["label"] == YANDEX_LINK
 }
 
 fn volume(tree: &Value) -> Value {

@@ -115,12 +115,26 @@ pub(in crate::providers) fn read_collection(
 fn read_pages(
     path: &str,
     cancelled: &AtomicBool,
+    fetch: impl FnMut(&str) -> Result<Value, ProviderError>,
+    visit: impl FnMut(&Value),
+) -> Result<(), ProviderError> {
+    if scan_pages(path, MAX_PAGES, cancelled, fetch, visit)? {
+        Ok(())
+    } else {
+        Err(invalid_response(PROVIDER))
+    }
+}
+
+pub(super) fn scan_pages(
+    path: &str,
+    max_pages: usize,
+    cancelled: &AtomicBool,
     mut fetch: impl FnMut(&str) -> Result<Value, ProviderError>,
     mut visit: impl FnMut(&Value),
-) -> Result<(), ProviderError> {
+) -> Result<bool, ProviderError> {
     let mut request = format!("{path}?limit={PAGE_SIZE}&linked_partitioning=1");
     let mut seen = HashSet::new();
-    for _ in 0..MAX_PAGES {
+    for _ in 0..max_pages {
         check_cancelled(cancelled)?;
         if !seen.insert(request.clone()) {
             return Err(invalid_response(PROVIDER));
@@ -135,14 +149,14 @@ fn read_pages(
             .get("next_href")
             .filter(|value| !value.is_null() && *value != "")
         else {
-            return Ok(());
+            return Ok(true);
         };
         if rows.is_empty() {
             return Err(invalid_response(PROVIDER));
         }
         request = next_page(path, next.as_str()).ok_or_else(|| invalid_response(PROVIDER))?;
     }
-    Err(invalid_response(PROVIDER))
+    Ok(false)
 }
 
 fn next_page(path: &str, next: Option<&str>) -> Option<String> {

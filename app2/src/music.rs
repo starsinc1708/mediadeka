@@ -1,3 +1,5 @@
+mod artist;
+pub(crate) mod catalog_identity;
 pub(crate) mod entity_relations;
 pub(crate) mod library;
 pub(crate) mod likes;
@@ -18,19 +20,24 @@ pub(crate) mod station;
 mod tests;
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::{
     playlist::{ArtistCredit, PlaylistTrack},
     providers::HomeItem,
 };
 
+pub(crate) use artist::{
+    ArtistProfile, ArtistRelease, ArtistReleaseMetadata, ArtistReleaseSource, ReleaseKind,
+    musicbrainz_artist_from_url,
+};
+pub(crate) use catalog_identity::{CatalogBinding, CatalogEntity, CatalogId};
 pub(crate) use page_cache::{PageReceipt, clear_catalog_cache};
 pub use reference::{ObjectKind, ObjectRef};
 pub(crate) use reference::{SearchInput, search_url};
 pub(crate) use service::{
-    PageUpdate, PublicInput, ScopedPage, is_soundcloud_set, load_page, prefetch_page,
-    resolve_public_input,
+    PageUpdate, PublicInput, ReleaseProfile, ScopedPage, is_soundcloud_set, load_catalog_page,
+    load_page, prefetch_page, resolve_public_input,
 };
 
 pub(crate) fn region() -> String {
@@ -75,10 +82,33 @@ pub(crate) struct MusicPage {
     pub isrc: Option<String>,
     pub barcode: Option<String>,
     pub tracks: Vec<PlaylistTrack>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub track_play_counts: BTreeMap<String, u64>,
     pub releases: Vec<HomeItem>,
     pub single: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artist_details: Option<ArtistDetails>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_details: Option<ReleaseDetails>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct ReleaseDetails {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ReleaseKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub genres: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub musicbrainz_release_id: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub profile_links: Vec<ObjectRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track_count: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -89,6 +119,20 @@ pub(crate) struct ArtistDetails {
     pub monthly_listeners_caption: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub biography: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub followers: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub genres: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub identity_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profile_links: Vec<ObjectRef>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub release_metadata: std::collections::BTreeMap<String, ArtistReleaseMetadata>,
+    #[serde(default)]
+    pub releases_extended: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_preview_ids: Option<Vec<String>>,
     pub related: Vec<HomeItem>,
     pub release_is_single: std::collections::BTreeMap<String, bool>,
 }
@@ -133,9 +177,11 @@ impl MusicPage {
             isrc: None,
             barcode: None,
             tracks: Vec::new(),
+            track_play_counts: BTreeMap::new(),
             releases: Vec::new(),
             single: false,
             artist_details: None,
+            release_details: None,
         }
     }
 
@@ -209,6 +255,7 @@ fn barcode(value: Option<&str>) -> Option<&str> {
     let value = value?.trim();
     (matches!(value.len(), 12..=14) && value.bytes().all(|byte| byte.is_ascii_digit()))
         .then(|| value.trim_start_matches('0'))
+        .filter(|value| !value.is_empty())
 }
 
 fn same_track_list(wanted: &MusicPage, found: &MusicPage) -> bool {
@@ -225,6 +272,9 @@ fn same_track_list(wanted: &MusicPage, found: &MusicPage) -> bool {
 }
 
 pub(crate) fn same_object(wanted: &MusicPage, found: &MusicPage) -> Option<&'static str> {
+    if wanted.reference.kind == ObjectKind::Artist && found.reference.kind == ObjectKind::Artist {
+        return artist::identity(wanted, found).map(artist::IdentityEvidence::label);
+    }
     if wanted.reference.kind != found.reference.kind
         || recording_title(wanted) != recording_title(found)
         || wanted.title.trim().is_empty()
@@ -265,18 +315,6 @@ pub(crate) fn same_object(wanted: &MusicPage, found: &MusicPage) -> Option<&'sta
             } else {
                 None
             }
-        }
-        ObjectKind::Artist => {
-            let shared = wanted.releases.iter().filter(|release| {
-                !release.title.is_empty()
-                    && found
-                        .releases
-                        .iter()
-                        .any(|other| normalized(&release.title) == normalized(&other.title))
-            });
-            let titles: std::collections::HashSet<_> =
-                shared.map(|item| normalized(&item.title)).collect();
-            (titles.len() >= 2).then_some("Имя и два издания в дискографии")
         }
         _ => None,
     }
