@@ -46,8 +46,8 @@
 [Задача #5](https://github.com/starsinc1708/mediadeka/issues/5)
 
 - [x] Нативная сборка и тесты каталога проходят на Ubuntu 24.04 x64. [Проверка CI](https://github.com/starsinc1708/mediadeka/actions/runs/46182901783)
-- [x] Сборка из DEB открывает окно на Wayland в WSLg и на X11 в Ubuntu CI. [Проверка X11](https://github.com/starsinc1708/mediadeka/actions/runs/46529016686/job/142237634990)
-- [x] Извлечённый libmpv воспроизводит WAV, HTTP и авторизованный поток тестового Jellyfin. Ненулевой сигнал измерен на выходе PulseAudio. [Проверка звука](https://github.com/starsinc1708/mediadeka/actions/runs/46529016686/job/142237634990)
+- [x] Сборка из DEB открывает окно на Wayland в WSLg и на X11 в Ubuntu CI. [Проверка X11](https://github.com/starsinc1708/mediadeka/actions/runs/46531885832/job/142247660201)
+- [x] Извлечённый libmpv воспроизводит WAV, HTTP и авторизованный поток тестового Jellyfin. Ненулевой сигнал измерен на выходе PulseAudio. [Проверка звука](https://github.com/starsinc1708/mediadeka/actions/runs/46531885832/job/142247660201)
 - [ ] Локальный трек можно найти в медиатеке, добавить в очередь и воспроизвести.
 - [ ] Доступны выбор аудиовыхода и системные медиаклавиши.
 
@@ -56,7 +56,8 @@
 [Задача #6](https://github.com/starsinc1708/mediadeka/issues/6)
 
 - [x] Нативная сборка и тесты каталога проходят на macOS 15 Apple Silicon. [Проверка CI](https://github.com/starsinc1708/mediadeka/actions/runs/46182901783)
-- [ ] Устанавливаемая сборка запускается на Apple Silicon.
+- [x] Mediadeka.app из ZIP открывает окно на Apple Silicon и создаёт гостевой профиль. [Проверка приложения](https://github.com/starsinc1708/mediadeka/actions/runs/46531885832/job/142247660701)
+- [x] Встроенный libmpv воспроизводит WAV, HTTP и авторизованный поток тестового Jellyfin через CoreAudio на виртуальном устройстве BlackHole. [Проверка звука](https://github.com/starsinc1708/mediadeka/actions/runs/46531885832/job/142247660701)
 - [ ] Локальный трек можно найти в медиатеке, добавить в очередь и воспроизвести через выбранный аудиовыход.
 - [ ] Панель «Исполняется» показывает текущий трек и позволяет управлять воспроизведением.
 
