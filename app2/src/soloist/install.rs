@@ -1,25 +1,36 @@
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
-    io::{self, Read, Seek, SeekFrom, Write},
-    os::windows::process::CommandExt,
-    path::{Component, Path, PathBuf},
+    io::{self, Read, Seek, Write},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
+#[cfg(windows)]
+use std::{io::SeekFrom, os::windows::process::CommandExt, path::Component};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::{NamedTempFile, TempDir};
 use url::Url;
+#[cfg(windows)]
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+#[cfg(windows)]
 use zip::ZipArchive;
 
+#[cfg(windows)]
 const CDN: &str = "https://soloist-builds.spotifycdn.com/soloist_release_windows_x86_64.zip";
+#[cfg(target_os = "linux")]
+const CDN: &str = "https://soloist-builds.spotifycdn.com/soloist_release_x86_64.tar.gz";
+#[cfg(target_os = "macos")]
+const CDN: &str = "https://soloist-builds.spotifycdn.com/soloist_release_osx_arm64.tar.gz";
 const ARCHIVE_LIMIT: u64 = 64 * 1024 * 1024;
 const EXE_LIMIT: u64 = 128 * 1024 * 1024;
+#[cfg(windows)]
 const EXE: &str = "soloist.exe";
+#[cfg(unix)]
+const EXE: &str = "soloist";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 const POLL: Duration = Duration::from_millis(60);
 
@@ -46,11 +57,10 @@ pub(crate) fn inspect(root: &Path) -> Result<Option<Installed>, String> {
         return Err("Не читается контрольная сумма установленного Soloist.".into());
     }
     let executable = root.join("bin").join(record.sha256.as_str()).join(EXE);
-    validate_pe(&executable)?;
+    validate_native(&executable, true)?;
     if digest(&executable)? != record.sha256 {
         return Err("Контрольная сумма установленного Soloist изменилась.".into());
     }
-    signature::verify_spotify(&executable, true)?;
     let version = probe(&executable, &AtomicBool::new(false))?;
     if version != record.version {
         return Err("Версия установленного Soloist изменилась.".into());
@@ -62,8 +72,11 @@ pub(crate) fn inspect(root: &Path) -> Result<Option<Installed>, String> {
 }
 
 pub(crate) fn install(root: &Path, cancelled: &AtomicBool) -> Result<Installed, String> {
-    if !cfg!(target_arch = "x86_64") {
-        return Err("Spotify Soloist доступен для Windows x64.".into());
+    if !cfg!(any(
+        all(any(windows, target_os = "linux"), target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    )) {
+        return Err("Для этой архитектуры нет поддерживаемой сборки Spotify Soloist.".into());
     }
     fs::create_dir_all(root).map_err(failed)?;
     let _lease = install_lock(root, cancelled)?;
@@ -75,12 +88,12 @@ pub(crate) fn install(root: &Path, cancelled: &AtomicBool) -> Result<Installed, 
     let bin = root.join("bin");
     fs::create_dir_all(&bin).map_err(failed)?;
     let staging = TempDir::new_in(&bin).map_err(failed)?;
-    let mut archive = tempfile::tempfile_in(staging.path()).map_err(failed)?;
-    download(&mut archive, cancelled)?;
+    let mut archive = NamedTempFile::new_in(staging.path()).map_err(failed)?;
+    download(archive.as_file_mut(), cancelled)?;
     let candidate = staging.path().join(EXE);
-    extract(archive, &candidate, cancelled)?;
-    validate_pe(&candidate)?;
-    signature::verify_spotify(&candidate, false)?;
+    extract(archive.path(), &candidate, cancelled)?;
+    make_executable(&candidate)?;
+    validate_native(&candidate, false)?;
     let version = probe(&candidate, cancelled)?;
     let sha256 = digest(&candidate)?;
     let generation = bin.join(sha256.as_str());
@@ -93,6 +106,7 @@ pub(crate) fn install(root: &Path, cancelled: &AtomicBool) -> Result<Installed, 
         let mut binary = NamedTempFile::new_in(&generation).map_err(failed)?;
         let source = File::open(&candidate).map_err(failed)?;
         copy_bounded(source, binary.as_file_mut(), EXE_LIMIT, cancelled)?;
+        make_executable(binary.path())?;
         binary.as_file().sync_all().map_err(failed)?;
         binary.persist(&executable).map_err(failed)?;
     }
@@ -119,9 +133,9 @@ pub(crate) fn install(root: &Path, cancelled: &AtomicBool) -> Result<Installed, 
 
 pub(super) fn hidden(executable: &Path) -> Command {
     let mut command = Command::new(executable);
-    command
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null());
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+    command.stdin(Stdio::null());
     command
 }
 
@@ -212,8 +226,10 @@ fn trusted(url: &Url) -> bool {
         })
 }
 
-fn extract(archive: File, path: &Path, cancelled: &AtomicBool) -> Result<(), String> {
-    let mut zip = ZipArchive::new(archive).map_err(|_| "Архив Soloist повреждён.")?;
+#[cfg(windows)]
+fn extract(archive: &Path, path: &Path, cancelled: &AtomicBool) -> Result<(), String> {
+    let file = File::open(archive).map_err(failed)?;
+    let mut zip = ZipArchive::new(file).map_err(|_| "Архив Soloist повреждён.")?;
     let mut found = false;
     for index in 0..zip.len() {
         check(cancelled)?;
@@ -272,7 +288,8 @@ fn copy_bounded(
     }
 }
 
-fn validate_pe(path: &Path) -> Result<(), String> {
+#[cfg(windows)]
+fn validate_native(path: &Path, installed: bool) -> Result<(), String> {
     let mut file = File::open(path).map_err(failed)?;
     let size = file.metadata().map_err(failed)?.len();
     let mut dos = [0; 64];
@@ -291,6 +308,11 @@ fn validate_pe(path: &Path) -> Result<(), String> {
     {
         return Err("Soloist не является исполняемым файлом Windows x64.".into());
     }
+    signature::verify_spotify(path, installed)
+}
+
+#[cfg(windows)]
+fn make_executable(_: &Path) -> Result<(), String> {
     Ok(())
 }
 
@@ -385,6 +407,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     #[ignore = "downloads the authentic Windows archive from Spotify CDN"]
     fn live_windows_install_from_spotify_cdn() {
@@ -415,6 +438,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
     #[test]
     #[ignore = "requires a retained test installation and a deliberately unreachable HTTPS proxy"]
     fn live_windows_install_offline_keeps_previous_build() {
@@ -436,4 +460,9 @@ mod tests {
         );
     }
 }
+#[cfg(windows)]
 mod signature;
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+use unix::{extract, make_executable, validate_native};

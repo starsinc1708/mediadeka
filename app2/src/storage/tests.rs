@@ -680,7 +680,11 @@ fn unknown_database_version_is_left_intact() {
     );
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[cfg_attr(
+    not(windows),
+    ignore = "requires an unlocked disposable desktop keyring"
+)]
 #[test]
 fn verified_account_and_vault_survive_restart_and_abort_an_uncommitted_rotation() {
     let directory = tempfile::tempdir().unwrap();
@@ -889,7 +893,7 @@ fn selects_each_saved_source_and_previews_a_recent_spotify_feed() {
     ));
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn assert_saved_credentials(store: &Store, account: &Account, expected: &Credentials) {
     let credential = store
         .credentials(account)
@@ -921,7 +925,7 @@ fn concurrent_apps_keep_separate_credentials() {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 struct TestCredential(String);
 
 #[cfg(windows)]
@@ -1172,7 +1176,7 @@ fn capture_connected_home(profile: &Path, evidence: &Path, mode: &str) {
     assert!(status.success(), "Provider home GPUI capture failed");
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 impl Drop for TestCredential {
     fn drop(&mut self) {
         remove_credential(&self.0);

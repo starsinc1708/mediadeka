@@ -8,9 +8,7 @@ fn playback_with_disconnected_worker() -> Playback {
         worker: Some(Worker {
             commands,
             frames,
-            #[cfg(windows)]
             signals: Default::default(),
-            #[cfg(windows)]
             stopped: mpsc::channel().1,
         }),
         frame: Frame {

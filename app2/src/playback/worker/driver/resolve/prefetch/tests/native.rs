@@ -19,7 +19,7 @@ use crate::{
 use super::*;
 
 const CHILD: &str = "MEDIADEKA_AUDIO_PREFETCH_CHILD";
-const TEST: &str = "playback::worker::windows::resolve::prefetch::tests::native::windows_audio_prefetch_follows_queue_edits_and_reuses_the_ready_stream";
+const TEST: &str = "playback::worker::driver::resolve::prefetch::tests::native::windows_audio_prefetch_follows_queue_edits_and_reuses_the_ready_stream";
 const PROFILE: &str = "74368";
 const FIRST: usize = 101;
 const MOVED: usize = 102;

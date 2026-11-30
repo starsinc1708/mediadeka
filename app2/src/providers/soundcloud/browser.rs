@@ -15,7 +15,6 @@ use std::{
 };
 
 use raw_window_handle::{HandleError, HasWindowHandle, Win32WindowHandle, WindowHandle};
-use url::Url;
 use webview2_com::{
     BrowserProcessExitedEventHandler,
     Microsoft::Web::WebView2::Win32::{
@@ -46,6 +45,7 @@ use crate::providers::{
 };
 
 use self::cookies::{auth_cookies, clear_auth_cookies, session_cookie};
+use super::browser_policy::login_url;
 
 const SIGN_IN: &str = "https://soundcloud.com/signin";
 const SESSION_ORIGIN: &str = "https://soundcloud.com/";
@@ -338,27 +338,6 @@ fn verify_data_folder(view: &WebView, expected: &Path) -> Result<(), ProviderErr
         ));
     }
     Ok(())
-}
-
-fn login_url(uri: &str) -> bool {
-    Url::parse(uri).is_ok_and(|url| {
-        url.scheme() == "https"
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.port().is_none()
-            && matches!(
-                url.host_str(),
-                Some(
-                    "soundcloud.com"
-                        | "www.soundcloud.com"
-                        | "secure.soundcloud.com"
-                        | "accounts.google.com"
-                        | "www.facebook.com"
-                        | "m.facebook.com"
-                        | "appleid.apple.com"
-                )
-            )
-    })
 }
 
 fn unavailable(message: impl Into<String>) -> ProviderError {

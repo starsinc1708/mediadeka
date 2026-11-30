@@ -4,6 +4,7 @@ use crate::{playback::tests::entry, playlist::Media, providers::ProviderId};
 
 use super::*;
 
+#[cfg(windows)]
 mod native;
 
 #[derive(Debug, Eq, PartialEq)]

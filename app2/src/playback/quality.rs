@@ -1,8 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-#[cfg(windows)]
 mod decode;
-#[cfg(windows)]
 pub(crate) use decode::validate;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

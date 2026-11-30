@@ -1,8 +1,7 @@
-use std::sync::mpsc;
-#[cfg(windows)]
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU64, Ordering},
+    mpsc,
 };
 use std::time::{Duration, Instant};
 
@@ -12,10 +11,9 @@ use super::{
     AudioDevice, DEFAULT_AUDIO_DEVICE, PollChange, QueueEntry, SoundDetails, SoundSource, Status,
 };
 
+mod driver;
 #[cfg(test)]
 mod tests;
-#[cfg(windows)]
-mod windows;
 
 pub(super) const WORKER_STOPPED: &str = "Движок воспроизведения завершился.";
 
@@ -111,28 +109,24 @@ pub(super) enum Command {
     Device(String),
 }
 
-#[cfg(windows)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Failure {
     Track(String),
     SoloistSetup(String),
 }
 
-#[cfg(windows)]
 impl From<String> for Failure {
     fn from(message: String) -> Self {
         Self::Track(message)
     }
 }
 
-#[cfg(windows)]
 impl From<&str> for Failure {
     fn from(message: &str) -> Self {
         Self::Track(message.into())
     }
 }
 
-#[cfg(windows)]
 impl Failure {
     pub(super) fn into_message(self) -> String {
         match self {
@@ -147,21 +141,17 @@ enum Message {
         generation: u64,
         command: Command,
     },
-    #[cfg(windows)]
     Resolved {
         generation: u64,
-        input: Result<Box<windows::Resolved>, Failure>,
+        input: Result<Box<driver::Resolved>, Failure>,
     },
-    #[cfg(windows)]
     Downloading {
         generation: u64,
     },
-    #[cfg(windows)]
     CacheChanged,
     Shutdown,
 }
 
-#[cfg(windows)]
 #[derive(Default)]
 struct Signals {
     requested: AtomicU64,
@@ -172,27 +162,16 @@ struct Signals {
 pub(super) struct Worker {
     commands: mpsc::Sender<Message>,
     pub frames: Receiver<Frame>,
-    #[cfg(windows)]
     signals: Arc<Signals>,
-    #[cfg(windows)]
     stopped: mpsc::Receiver<()>,
 }
 
 impl Worker {
     pub(super) fn spawn(volume: f64) -> Result<Self, &'static str> {
-        #[cfg(windows)]
-        {
-            Self::spawn_windows(volume, windows::run)
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = volume;
-            Err("Аудиодвижок Mediadeka доступен на Windows.")
-        }
+        Self::spawn_with_driver(volume, driver::run)
     }
 
-    #[cfg(windows)]
-    fn spawn_windows(
+    fn spawn_with_driver(
         volume: f64,
         run: impl FnOnce(
             mpsc::Sender<Message>,
@@ -230,7 +209,6 @@ impl Worker {
         generation: u64,
         command: Command,
     ) -> Result<(), &'static str> {
-        #[cfg(windows)]
         self.signals.requested.store(generation, Ordering::Release);
         self.commands
             .send(Message::Request {
@@ -244,10 +222,8 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        #[cfg(windows)]
         self.signals.closing.store(true, Ordering::SeqCst);
         let _ = self.commands.send(Message::Shutdown);
-        #[cfg(windows)]
         if self.signals.soloist.load(Ordering::SeqCst) {
             // Soloist renders outside our process. Give its worker time to
             // confirm the pause before closing the application.

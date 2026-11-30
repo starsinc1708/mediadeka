@@ -1,7 +1,7 @@
 mod album;
 mod download;
 mod prefetch;
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests;
 
 use std::{

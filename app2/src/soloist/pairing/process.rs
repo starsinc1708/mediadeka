@@ -10,10 +10,9 @@ use std::{
 };
 
 use super::{PairProgress, Pairing, check_cancelled};
-use crate::soloist::{
-    daemon::{self, Job},
-    install::Installed,
-};
+#[cfg(windows)]
+use crate::soloist::daemon::Job;
+use crate::soloist::{daemon, install::Installed};
 
 const PAIR_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const POLL: Duration = Duration::from_millis(50);
@@ -37,12 +36,15 @@ pub(super) fn run(
     progress: &impl Fn(PairProgress),
 ) -> Result<(), String> {
     check_cancelled(cancelled)?;
+    #[cfg(unix)]
+    let _key = daemon::prepare_key(installed, &pairing.data, key, cancelled)?;
     let mut child = daemon::command(installed, &pairing.data, &pairing.cache, key)
         .args(["--pair", "--verbose"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| PROCESS_ERROR)?;
+    #[cfg(windows)]
     let job = match Job::attach(&child) {
         Ok(job) => job,
         Err(_) => {
@@ -65,8 +67,13 @@ pub(super) fn run(
     let status =
         started.and_then(|()| watch(&mut child, &events, cancelled, progress, &mut listening));
 
-    // Closing the process group also closes any copies of our pipes held by child helpers.
+    // Close the process and its pipes before joining the log readers.
+    #[cfg(windows)]
     drop(job);
+    #[cfg(unix)]
+    if status.is_err() {
+        let _ = child.kill();
+    }
     let _ = child.wait();
     for reader in readers {
         let _ = reader.join();

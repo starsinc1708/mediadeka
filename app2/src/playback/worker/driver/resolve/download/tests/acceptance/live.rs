@@ -44,23 +44,24 @@ fn windows_stage5_live_two_originals_upgrade_cache() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let refusal_url = format!("http://{}/stream", listener.local_addr().unwrap());
-    let worker = Worker::spawn_windows(0.2, move |sender, receiver, output, signals, volume| {
-        run_driver(
-            Driver {
-                frame: Frame {
-                    volume,
-                    ..Frame::default()
+    let worker =
+        Worker::spawn_with_driver(0.2, move |sender, receiver, output, signals, volume| {
+            run_driver(
+                Driver {
+                    frame: Frame {
+                        volume,
+                        ..Frame::default()
+                    },
+                    signals,
+                    direct_failure_url: Some(refusal_url),
+                    ..Driver::default()
                 },
-                signals,
-                direct_failure_url: Some(refusal_url),
-                ..Driver::default()
-            },
-            sender,
-            receiver,
-            output,
-        );
-    })
-    .unwrap();
+                sender,
+                receiver,
+                output,
+            );
+        })
+        .unwrap();
 
     let mut playback = Playback {
         worker: Some(worker),

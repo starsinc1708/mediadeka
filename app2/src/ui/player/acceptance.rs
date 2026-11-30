@@ -41,6 +41,14 @@ impl MainView {
         (player.layout_probe.0.get(), seek, preview)
     }
 
+    pub fn player_volume_for_capture(&self, cx: &gpui::App) -> (Bounds<Pixels>, f64) {
+        let player = self.player.read(cx);
+        (
+            player.volume_drag.bounds_for_capture(),
+            player.playback.volume(),
+        )
+    }
+
     pub fn fluid_track_labels_for_capture(&self, cx: &gpui::App) -> Vec<(String, String, f32)> {
         self.player.read(cx).fluid_cover.labels_for_capture()
     }

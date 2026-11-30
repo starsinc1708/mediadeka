@@ -1,10 +1,10 @@
 //! Installation, verified pairing and lifetime of the Soloist process owned by Mediadeka.
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod daemon;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod install;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) mod pairing;
 
 use std::{
@@ -13,10 +13,10 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 use std::{path::Path, sync::Mutex};
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 use crate::storage::Store;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -31,22 +31,22 @@ pub(crate) enum Readiness {
     },
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) use pairing::PairProgress;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub(crate) enum PairProgress {
     Starting,
     Waiting { port: u16 },
     Verifying,
 }
 
-const CANCELLED: &str = "Настройка Spotify Soloist отменена.";
+const CANCELLED: &str = "РќР°СЃС‚СЂРѕР№РєР° Spotify Soloist РѕС‚РјРµРЅРµРЅР°.";
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 struct Running {
     data: PathBuf,
     daemon: daemon::Daemon,
@@ -65,7 +65,7 @@ impl Lifetime {
 
 impl Drop for Lifetime {
     fn drop(&mut self) {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         if self.active {
             let daemon = RUNNING.lock().ok().and_then(|mut running| running.take());
             drop(daemon);
@@ -73,7 +73,7 @@ impl Drop for Lifetime {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn root() -> Result<PathBuf, String> {
     let base = Store::profile_directory().map_err(|error| error.to_string())?;
     std::path::absolute(base.join("soloist")).map_err(|error| error.to_string())
@@ -86,13 +86,13 @@ pub fn seed_soloist_startup_capture(profile: &Path) -> gpui::Result<()> {
         .map_err(std::io::Error::other)?
         .ok_or_else(|| {
             std::io::Error::other(
-                "В тестовом профиле отсутствует подтверждённая установка Soloist.",
+                "Р’ С‚РµСЃС‚РѕРІРѕРј РїСЂРѕС„РёР»Рµ РѕС‚СЃСѓС‚СЃС‚РІСѓРµС‚ РїРѕРґС‚РІРµСЂР¶РґС‘РЅРЅР°СЏ СѓСЃС‚Р°РЅРѕРІРєР° Soloist.",
             )
         })?;
     let account = Store::open(profile)?
         .preferred_account(crate::providers::ProviderId::Spotify)?
         .ok_or_else(|| {
-            std::io::Error::other("В тестовом профиле отсутствует подключение Spotify.")
+            std::io::Error::other("Р’ С‚РµСЃС‚РѕРІРѕРј РїСЂРѕС„РёР»Рµ РѕС‚СЃСѓС‚СЃС‚РІСѓРµС‚ РїРѕРґРєР»СЋС‡РµРЅРёРµ Spotify.")
         })?;
     pairing::seed_stale_pairing(&installed, &account.profile.id).map_err(std::io::Error::other)?;
     Ok(())
@@ -100,7 +100,7 @@ pub fn seed_soloist_startup_capture(profile: &Path) -> gpui::Result<()> {
 
 pub(crate) fn refresh(account: Option<&str>, cancelled: &AtomicBool) -> Result<Readiness, String> {
     check_cancelled(cancelled)?;
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     {
         let root = root()?;
         if !root.is_dir() {
@@ -115,7 +115,7 @@ pub(crate) fn refresh(account: Option<&str>, cancelled: &AtomicBool) -> Result<R
         };
         readiness_at(&root, account.as_deref(), cancelled)
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = account;
         Ok(Readiness::Missing)
@@ -127,16 +127,16 @@ pub(crate) fn install_for_profile(
     cancelled: &AtomicBool,
 ) -> Result<Readiness, String> {
     check_cancelled(cancelled)?;
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     {
         let root = root()?;
         install::install(&root, cancelled)?;
         readiness_at(&root, account, cancelled)
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = account;
-        Err("Для этой системы нет сборки Spotify Soloist.".into())
+        Err("Р”Р»СЏ СЌС‚РѕР№ СЃРёСЃС‚РµРјС‹ РЅРµС‚ СЃР±РѕСЂРєРё Spotify Soloist.".into())
     }
 }
 
@@ -147,10 +147,11 @@ pub(crate) fn pair_for_profile(
     progress: impl Fn(PairProgress),
 ) -> Result<Readiness, String> {
     check_cancelled(cancelled)?;
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     {
         let root = root()?;
-        let installed = install::inspect(&root)?.ok_or("Сначала установите Spotify Soloist.")?;
+        let installed = install::inspect(&root)?
+            .ok_or("РЎРЅР°С‡Р°Р»Р° СѓСЃС‚Р°РЅРѕРІРёС‚Рµ Spotify Soloist.")?;
         let (pairing, runtime) =
             pairing::pair(&root, &installed, account, key, cancelled, progress)?;
         keep(pairing.data, runtime)?;
@@ -158,14 +159,14 @@ pub(crate) fn pair_for_profile(
             version: installed.version,
         })
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = (account, key, progress);
-        Err("Для этой системы нет сборки Spotify Soloist.".into())
+        Err("Р”Р»СЏ СЌС‚РѕР№ СЃРёСЃС‚РµРјС‹ РЅРµС‚ СЃР±РѕСЂРєРё Spotify Soloist.".into())
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn readiness_at(
     root: &Path,
     account: Option<&str>,
@@ -201,7 +202,7 @@ pub(crate) fn playback_session(
     cancelled: &AtomicBool,
 ) -> Result<Option<(SocketAddr, PathBuf)>, String> {
     check_cancelled(cancelled)?;
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     {
         let root = root()?;
         let pairing = pairing::Pairing::configured(&root);
@@ -213,17 +214,17 @@ pub(crate) fn playback_session(
         let Some(installed) = install::inspect(&root)? else {
             return Ok(None);
         };
-        let pair = pairing?.ok_or("Сопрягите Spotify Soloist в Mediadeka.")?;
+        let pair = pairing?.ok_or("РЎРѕРїСЂСЏРіРёС‚Рµ Spotify Soloist РІ Mediadeka.")?;
         connect(&installed, pair, account, cancelled).map(Some)
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = account;
         Ok(None)
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) fn warm_playback_session(
     account: &str,
     cancelled: &AtomicBool,
@@ -235,7 +236,7 @@ pub(crate) fn warm_playback_session(
     Ok(reuse(&pair, account, cancelled, false)?.map(|endpoint| (endpoint, pair.data)))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn connect(
     installed: &install::Installed,
     pair: pairing::Pairing,
@@ -251,17 +252,17 @@ fn connect(
     Ok((endpoint, pair.data))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn validate_account(pair: &pairing::Pairing, account: &str) -> Result<(), String> {
     if pair.account.to_lowercase() != account.to_lowercase() {
         return Err(
-            "Spotify Soloist связан с другим аккаунтом. Выполните сопряжение снова.".into(),
+            "Spotify Soloist СЃРІСЏР·Р°РЅ СЃ РґСЂСѓРіРёРј Р°РєРєР°СѓРЅС‚РѕРј. Р’С‹РїРѕР»РЅРёС‚Рµ СЃРѕРїСЂСЏР¶РµРЅРёРµ СЃРЅРѕРІР°.".into(),
         );
     }
     pairing::check_paired_account(&pair.data, account).map_err(|error| error.message().to_owned())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn reuse(
     pair: &pairing::Pairing,
     account: &str,
@@ -300,10 +301,11 @@ fn reuse(
     Ok(None)
 }
 
-#[cfg(windows)]
-const PROCESS_STATE: &str = "Не удалось сохранить подключение Spotify Soloist.";
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+const PROCESS_STATE: &str =
+    "РќРµ СѓРґР°Р»РѕСЃСЊ СЃРѕС…СЂР°РЅРёС‚СЊ РїРѕРґРєР»СЋС‡РµРЅРёРµ Spotify Soloist.";
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn keep(data: PathBuf, daemon: daemon::Daemon) -> Result<(), String> {
     let previous = RUNNING
         .lock()

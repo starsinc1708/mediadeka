@@ -46,7 +46,8 @@
 [Задача #5](https://github.com/starsinc1708/mediadeka/issues/5)
 
 - [x] Нативная сборка и тесты каталога проходят на Ubuntu 24.04 x64. [Проверка CI](https://github.com/starsinc1708/mediadeka/actions/runs/46182901783)
-- [ ] Устанавливаемая сборка запускается на Wayland и X11.
+- [x] Сборка из DEB открывает окно на Wayland в WSLg и на X11 в Ubuntu CI. [Проверка X11](https://github.com/starsinc1708/mediadeka/actions/runs/46529016686/job/142237634990)
+- [x] Извлечённый libmpv воспроизводит WAV, HTTP и авторизованный поток тестового Jellyfin. Ненулевой сигнал измерен на выходе PulseAudio. [Проверка звука](https://github.com/starsinc1708/mediadeka/actions/runs/46529016686/job/142237634990)
 - [ ] Локальный трек можно найти в медиатеке, добавить в очередь и воспроизвести.
 - [ ] Доступны выбор аудиовыхода и системные медиаклавиши.
 

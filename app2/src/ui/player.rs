@@ -16,7 +16,7 @@ use gpui::{
 };
 use guise::{ActionIcon, IconName};
 
-use super::components::slider::{Slider, slider};
+use super::components::slider::{Slider, SliderDrag, slider_with_live_drag};
 use super::listening::reveal;
 use super::music::detail::hero_motion::paint_offset;
 use super::{
@@ -143,6 +143,7 @@ pub(super) struct PlayerBar {
     fluid_cover: FluidCover,
     reduced_motion: bool,
     audible_volume: f64,
+    volume_drag: SliderDrag,
     playlist_presentation: bool,
     listening_presentation: bool,
     listening_artwork_motion: Option<super::music::detail::hero_motion::HeroMotion>,
@@ -218,6 +219,7 @@ impl PlayerBar {
             fluid_cover: FluidCover::new(fluid_motion),
             reduced_motion,
             audible_volume: 0.75,
+            volume_drag: SliderDrag::default(),
             playlist_presentation: false,
             listening_presentation: false,
             listening_artwork_motion: None,
@@ -1387,7 +1389,7 @@ impl PlayerBar {
                     .min_w_0()
                     .flex_1()
                     .max_w(px(volume_width))
-                    .child(slider(
+                    .child(slider_with_live_drag(
                         "player-volume",
                         "Громкость",
                         608,
@@ -1401,6 +1403,7 @@ impl PlayerBar {
                             fluid: self.fluid_chrome(),
                         },
                         Self::set_volume,
+                        self.volume_drag.clone(),
                         cx,
                     )),
             )

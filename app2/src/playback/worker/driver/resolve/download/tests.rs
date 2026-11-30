@@ -1,3 +1,4 @@
+#[cfg(windows)]
 mod acceptance;
 
 use std::{
