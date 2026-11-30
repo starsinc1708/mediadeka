@@ -89,6 +89,7 @@ fn le_u16(bytes: &[u8]) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::soloist::daemon::prepare_key;
     use crate::soloist::install::{inspect, install};
 
     #[test]
@@ -102,6 +103,21 @@ mod tests {
             installed.version
         );
         validate_native(&installed.executable, true).unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let stored = data.path().join("credentials/api_key");
+        let temporary = prepare_key(
+            &installed,
+            data.path(),
+            "mediadeka-synthetic-local-key-check",
+            &cancelled,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::metadata(&stored).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        drop(temporary);
+        assert!(!stored.exists());
         println!(
             "Spotify CDN native binary installed and executed, version {}",
             installed.version

@@ -16,6 +16,12 @@ pub use soloist::seed_soloist_startup_capture;
 
 pub use ui::{application, open_main_window};
 
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub fn install_macos_soundcloud_browser(cx: &mut gpui::App) {
+    providers::install_macos_soundcloud_browser(cx);
+}
+
 #[cfg(feature = "capture")]
 pub use appearance::{GlassPalette, Shell};
 #[cfg(feature = "capture")]

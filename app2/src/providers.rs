@@ -10,6 +10,8 @@ pub(crate) mod lrclib;
 pub(crate) mod lyrics;
 mod playlists;
 mod soundcloud;
+#[cfg(target_os = "macos")]
+pub(crate) use soundcloud::install_browser as install_macos_soundcloud_browser;
 pub(crate) use soundcloud::track_radio as soundcloud_track_radio;
 #[cfg(all(test, windows, feature = "capture"))]
 pub(crate) use soundcloud::use_loopback_for_test as use_soundcloud_loopback_for_test;

@@ -1,6 +1,10 @@
 mod account;
 #[cfg(windows)]
 mod browser;
+#[cfg(target_os = "macos")]
+mod browser_macos;
+#[cfg(any(windows, target_os = "macos"))]
+mod browser_policy;
 pub(super) mod catalog;
 mod collection;
 mod download;
@@ -15,6 +19,8 @@ pub(crate) use account::clear_browser_session;
 #[cfg(all(test, windows))]
 pub(super) use account::sign_in;
 pub(super) use account::{browser_sign_in, restore, restore_in_profile};
+#[cfg(target_os = "macos")]
+pub(crate) use browser_macos::install as install_browser;
 pub(super) use collection::read_collection;
 pub(super) use download::original;
 

@@ -12,15 +12,23 @@ work="$(mktemp -d)"
 app_pid=
 pulse_pid=
 previous_output=
+keychain=
+previous_keychain=
+previous_keychains=()
 cleanup() {
     if [[ -n "$app_pid" ]]; then kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true; fi
     if [[ -n "$pulse_pid" ]]; then kill "$pulse_pid" 2>/dev/null || true; wait "$pulse_pid" 2>/dev/null || true; fi
     if [[ -n "$previous_output" ]]; then SwitchAudioSource -t output -s "$previous_output" || true; fi
+    if [[ -n "$keychain" ]]; then
+        security list-keychains -d user -s "${previous_keychains[@]}" || true
+        security default-keychain -d user -s "$previous_keychain" || true
+        security delete-keychain "$keychain" || true
+    fi
     rm -rf -- "$work"
 }
 trap cleanup EXIT
 
-mkdir "$work/extracted" "$work/gui-profile" "$work/audio-profile" "$work/soloist-profile"
+mkdir "$work/extracted" "$work/gui-profile" "$work/audio-profile" "$work/soloist-profile" "$work/jellyfin-profile"
 unset MEDIADEKA_GUI MEDIADEKA_LIBMPV_PATH
 export MEDIADEKA_PROFILE_DIR="$work/gui-profile"
 
@@ -103,10 +111,10 @@ SWIFT
 
 start_linux_audio() {
     export PULSE_RUNTIME_PATH="$work/pulse" PIPEWIRE_RUNTIME_DIR="$work/no-pipewire"
-    export PULSE_SERVER="unix:$PULSE_RUNTIME_PATH/native"
+    export PULSE_SERVER="unix:$PULSE_RUNTIME_PATH/native" PULSE_COOKIE="$work/pulse.cookie"
     install -d -m 700 "$PULSE_RUNTIME_PATH" "$PIPEWIRE_RUNTIME_DIR"
     cat > "$work/ci.pa" <<PULSE
-load-module module-native-protocol-unix socket="$PULSE_RUNTIME_PATH/native"
+load-module module-native-protocol-unix socket="$PULSE_RUNTIME_PATH/native" auth-cookie="$PULSE_COOKIE"
 load-module module-null-sink sink_name=mediadeka_ci format=s16le rate=48000 channels=2
 set-default-sink mediadeka_ci
 PULSE
@@ -215,3 +223,32 @@ run_native_test playback::tests::unix::native_audio_transport_and_http_stream \
     "$work/audio-profile" "$work/native-audio.log"
 run_native_test soloist::install::unix::tests::live_desktop_install_from_spotify_cdn \
     "$work/soloist-profile" "$work/native-spotify-installer.log"
+
+jellyfin_test=playback::tests::unix::native_jellyfin_plays_authenticated_stream_from_saved_profile
+if [[ "$(uname -s)" == Linux ]]; then
+    keyring_dir="$work/linux-keyring"
+    mkdir -p "$keyring_dir/data" "$keyring_dir/config"
+    install -d -m 700 "$keyring_dir/runtime"
+    env -u GNOME_KEYRING_CONTROL HOME="$keyring_dir" \
+        XDG_DATA_HOME="$keyring_dir/data" XDG_CONFIG_HOME="$keyring_dir/config" XDG_RUNTIME_DIR="$keyring_dir/runtime" \
+        MEDIADEKA_PROFILE_DIR="$work/jellyfin-profile" dbus-run-session -- bash -euo pipefail -c '
+            printf "%s\n" "isolated-mediadeka-test-keyring" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            "$1" --exact "$2" --ignored --nocapture
+        ' _ "$test_directory/mediadeka-audio-tests" "$jellyfin_test" | tee "$work/native-jellyfin.log"
+    grep -Fqx "test $jellyfin_test ... ok" "$work/native-jellyfin.log"
+else
+    previous_keychain="$(security default-keychain -d user | sed -E 's/^[[:space:]]*"//; s/"[[:space:]]*$//')"
+    test -n "$previous_keychain"
+    keychain_search="$(security list-keychains -d user | sed -E 's/^[[:space:]]*"//; s/"[[:space:]]*$//')"
+    test -n "$keychain_search"
+    while IFS= read -r entry; do
+        if [[ -n "$entry" ]]; then previous_keychains+=("$entry"); fi
+    done <<< "$keychain_search"
+    keychain_password="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+    security create-keychain -p "$keychain_password" "$work/jellyfin-test.keychain-db"
+    keychain="$work/jellyfin-test.keychain-db"
+    security list-keychains -d user -s "$keychain" "${previous_keychains[@]}"
+    security default-keychain -d user -s "$keychain"
+    security unlock-keychain -p "$keychain_password" "$keychain"
+    run_native_test "$jellyfin_test" "$work/jellyfin-profile" "$work/native-jellyfin.log"
+fi

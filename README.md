@@ -26,6 +26,8 @@ Mediadeka — музыкальный плеер для Windows x64, Linux x64 и
 
 Для локальной музыки выберите «Гостевой вход». Для Spotify установите и сопрягите Soloist из настроек Mediadeka. [Настройка Spotify Soloist](docs/DESKTOP-AUDIO.md#установка-spotify-soloist)
 
+Тестовый пакет macOS имеет подпись ad hoc. Если Gatekeeper попросит подтвердить первый запуск, сначала сверьте хеш ZIP, затем используйте разрешение для конкретного приложения в «Конфиденциальность и безопасность». [Инструкция Apple](https://support.apple.com/en-us/102445)
+
 ## Сборка на Windows
 
 Mediadeka написана на Rust с GPUI. Для сборки понадобятся Git, PowerShell 7, Rust `1.100.0` с целью `x86_64-pc-windows-msvc`, Visual Studio Build Tools с компонентами C++ и Windows SDK.

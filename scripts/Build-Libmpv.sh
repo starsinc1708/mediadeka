@@ -27,7 +27,9 @@ case "$(uname -s):$(uname -m)" in
         libass="$(brew --prefix libass)"
         libplacebo="$(brew --prefix libplacebo)"
         export PKG_CONFIG_PATH="$destination/ffmpeg/lib/pkgconfig:$libass/lib/pkgconfig:$libplacebo/lib/pkgconfig"
-        output_flags=(-Dcoreaudio=enabled -Dswift-build=disabled)
+        # Upstream puts CoreAudio's string helpers under Cocoa. Its Cocoa
+        # clipboard backend also needs the Swift bridge.
+        output_flags=(-Dcoreaudio=enabled -Dcocoa=enabled -Dswift-build=enabled)
         library=libmpv.2.dylib
         ;;
     *)

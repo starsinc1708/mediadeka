@@ -96,7 +96,7 @@ Terminal=false
 Categories=AudioVideo;Audio;Player;
 DESKTOP
     printf 'Source: mediadeka\n\nPackage: mediadeka\nArchitecture: amd64\n' > "$work/debian/control"
-    dependencies="$(cd "$work" && dpkg-shlibdeps -O -e"$binary" -e"$library")"
+    dependencies="$(cd "$work" && dpkg-shlibdeps -O -e"${binary#"$work"/}" -e"${library#"$work"/}")"
     [[ "$dependencies" == shlibs:Depends=* ]]
     cat > "$stage/DEBIAN/control" <<CONTROL
 Package: mediadeka
@@ -105,7 +105,7 @@ Architecture: amd64
 Maintainer: Mediadeka contributors <starsinc1708@users.noreply.github.com>
 Section: sound
 Priority: optional
-Depends: ${dependencies#shlibs:Depends=}, libvulkan1, ca-certificates, libsecret-1-0
+Depends: ${dependencies#shlibs:Depends=}, libvulkan1, ca-certificates, libsecret-1-0, libgtk-3-0t64, libwebkit2gtk-4.1-0
 Recommends: mesa-vulkan-drivers | vulkan-icd, gnome-keyring
 Description: Mediadeka music player
  Native desktop player for local audio and connected music libraries.
@@ -152,6 +152,10 @@ make_macos_package() {
 </dict></plist>
 PLIST
     [[ "$(lipo -archs "$binary")" == arm64 ]]
+    if otool -L "$binary" | grep -Eq '^[[:space:]]+(/opt/|/usr/local/)'; then
+        echo "The application executable links to a library outside the macOS bundle." >&2
+        exit 1
+    fi
     local identity="${MEDIADEKA_MACOS_SIGN_IDENTITY:--}"
     local signing_flags=(--force --sign "$identity")
     if [[ "$identity" != - ]]; then

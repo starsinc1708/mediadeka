@@ -14,6 +14,7 @@ const FORMAT_NONE: c_int = 0;
 const FORMAT_FLAG: c_int = 3;
 const FORMAT_INT64: c_int = 4;
 const FORMAT_DOUBLE: c_int = 5;
+const ERROR_OPTION_NOT_FOUND: c_int = -5;
 const MIN_CLIENT_VERSION: c_ulong = (2 << 16) | 3;
 
 type Handle = *mut c_void;
@@ -196,19 +197,25 @@ impl Mpv {
         let mpv = Self { api, handle };
         let defaults = [
             (c"config", c"no"),
-            (c"load-scripts", c"no"),
-            (c"ytdl", c"no"),
             (c"vid", c"no"),
             (c"idle", c"yes"),
             (c"network-timeout", c"15"),
             (c"audio-fallback-to-null", c"no"),
         ];
-        for (name, value) in defaults.into_iter().chain(options.iter().copied()) {
+        let set_option = |name: &CStr, value: &CStr| {
             // The handle is created but not initialized, and arguments live for the call.
-            let result = unsafe {
-                (mpv.api.mpv_set_option_string)(mpv.raw(), name.as_ptr(), value.as_ptr())
-            };
-            mpv.check(result)?;
+            unsafe { (mpv.api.mpv_set_option_string)(mpv.raw(), name.as_ptr(), value.as_ptr()) }
+        };
+        for (name, value) in defaults.into_iter().chain(options.iter().copied()) {
+            mpv.check(set_option(name, value))?;
+        }
+        // Audio-only distributions can compile out scripting or Lua's ytdl hook.
+        // Disable each feature when present and accept its absence in that build.
+        for name in [c"load-scripts", c"ytdl"] {
+            let result = set_option(name, c"no");
+            if result != ERROR_OPTION_NOT_FOUND {
+                mpv.check(result)?;
+            }
         }
         // The handle remains live until Drop, including when initialize fails.
         mpv.check(unsafe { (mpv.api.mpv_initialize)(mpv.raw()) })?;
