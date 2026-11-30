@@ -20,7 +20,7 @@ const PREPARED_LIFETIME: Duration = Duration::from_secs(45);
 const RENEW_AFTER: Duration = PREPARED_LIFETIME.saturating_sub(PREFETCH_TAIL);
 
 #[derive(Clone, Default)]
-pub(in crate::playback::worker::windows) struct Ticket {
+pub(in crate::playback::worker::driver) struct Ticket {
     value: Arc<Mutex<Option<(Instant, Resolved)>>>,
     cancelled: Arc<AtomicBool>,
     finished: Arc<AtomicBool>,
@@ -62,13 +62,13 @@ impl Task {
     }
 }
 
-pub(in crate::playback::worker::windows) struct Prefetch {
+pub(in crate::playback::worker::driver) struct Prefetch {
     worker: Sender<Task>,
     upcoming: Option<Task>,
 }
 
 impl Prefetch {
-    pub(in crate::playback::worker::windows) fn spawn() -> Result<Self, String> {
+    pub(in crate::playback::worker::driver) fn spawn() -> Result<Self, String> {
         let (worker, queue) = async_channel::bounded::<Task>(1);
         thread::Builder::new()
             .name("mediadeka-audio-prefetch".into())
@@ -96,7 +96,7 @@ impl Prefetch {
         })
     }
 
-    pub(in crate::playback::worker::windows) fn replace(
+    pub(in crate::playback::worker::driver) fn replace(
         &mut self,
         entries: Vec<QueueEntry>,
         near_end: bool,
@@ -132,7 +132,7 @@ impl Prefetch {
         }
     }
 
-    pub(in crate::playback::worker::windows) fn take(
+    pub(in crate::playback::worker::driver) fn take(
         &mut self,
         entry: &QueueEntry,
     ) -> Option<Ticket> {

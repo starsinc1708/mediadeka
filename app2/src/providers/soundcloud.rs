@@ -20,7 +20,7 @@ pub(super) use download::original;
 
 pub use home::SoundCloudShelf;
 pub(crate) use home::SoundCloudUpdate;
-#[cfg(test)]
+#[cfg(all(test, windows))]
 pub(crate) use home::load as load_soundcloud_home_for_test;
 pub(crate) use playlist::{
     artist_station_from_slug, artist_station_id, artist_station_url, personal_playlist_id,

@@ -3,10 +3,8 @@ use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io,
     net::{IpAddr, SocketAddr},
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    ptr,
     sync::{
         Arc, LazyLock, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
@@ -14,7 +12,13 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+#[cfg(windows)]
+use std::{
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    ptr,
+};
 
+#[cfg(windows)]
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
@@ -24,6 +28,8 @@ use windows_sys::Win32::System::JobObjects::{
 use crate::playback::probe_managed_soloist;
 
 use super::install::{Installed, hidden};
+#[cfg(unix)]
+mod unix;
 
 pub(crate) const DEVICE_NAME: &str = "Mediadeka Soloist";
 const START_TIMEOUT: Duration = Duration::from_secs(18);
@@ -42,14 +48,14 @@ struct Running {
 
 struct OwnedDaemon {
     child: Child,
+    #[cfg(windows)]
     _job: Job,
     _lease: File,
 }
 
 impl Drop for OwnedDaemon {
     fn drop(&mut self) {
-        // Windows Soloist has no shutdown command on its WebSocket. Terminate
-        // the Child we started and wait before releasing its profile lease.
+        // Terminate only the Child we started, before releasing its profile lease.
         if !matches!(self.child.try_wait(), Ok(Some(_))) {
             let _ = self.child.kill();
         }
@@ -103,7 +109,9 @@ impl Daemon {
                             Err(error) => return Err(failed(error)),
                         }
                     }
-                    let mut child = command(installed, data, cache, key)
+                    #[cfg(unix)]
+                    let _key = unix::prepare_key(installed, data, key, cancelled)?;
+                    let child = command(installed, data, cache, key)
                         .args([
                             "--cache-size",
                             "256",
@@ -114,6 +122,9 @@ impl Daemon {
                         ])
                         .spawn()
                         .map_err(failed)?;
+                    #[cfg(windows)]
+                    let mut child = child;
+                    #[cfg(windows)]
                     let job = match Job::attach(&child) {
                         Ok(job) => job,
                         Err(error) => {
@@ -124,6 +135,7 @@ impl Daemon {
                     };
                     let mut owned = OwnedDaemon {
                         child,
+                        #[cfg(windows)]
                         _job: job,
                         _lease: file,
                     };
@@ -223,9 +235,13 @@ fn endpoint(data: &Path) -> Result<SocketAddr, String> {
 
 pub(crate) fn command(installed: &Installed, data: &Path, cache: &Path, key: &str) -> Command {
     let mut command = hidden(&installed.executable);
+    #[cfg(windows)]
+    command.args(["--api-key", key]);
+    #[cfg(unix)]
+    let _ = key;
     command
         .current_dir(data)
-        .args(["--device-name", DEVICE_NAME, "--api-key", key])
+        .args(["--device-name", DEVICE_NAME])
         .arg("--data-dir")
         .arg(data)
         .arg("--cache-dir")
@@ -235,10 +251,15 @@ pub(crate) fn command(installed: &Installed, data: &Path, cache: &Path, key: &st
     command
 }
 
+#[cfg(unix)]
+pub(super) use unix::prepare_key;
+
+#[cfg(windows)]
 pub(crate) struct Job {
     handle: OwnedHandle,
 }
 
+#[cfg(windows)]
 impl Job {
     pub(crate) fn attach(child: &Child) -> io::Result<Self> {
         // Create an unnamed job without security attributes. The returned
@@ -300,6 +321,7 @@ mod tests {
         assert_eq!(endpoint(data.path()).unwrap().to_string(), "127.0.0.1:1234");
     }
 
+    #[cfg(windows)]
     #[test]
     #[ignore = "runs a genuine Soloist in an empty Windows account directory"]
     fn live_windows_daemon_rejects_unpaired_profile_and_releases_lock() {

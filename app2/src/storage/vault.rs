@@ -122,7 +122,18 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod unix;
+
+#[cfg(target_os = "linux")]
+#[path = "vault/linux.rs"]
+mod platform;
+
+#[cfg(target_os = "macos")]
+#[path = "vault/macos.rs"]
+mod platform;
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod platform {
     use std::io;
 
@@ -147,7 +158,7 @@ mod platform {
     fn unsupported() -> io::Error {
         io::Error::new(
             io::ErrorKind::Unsupported,
-            "Windows Credential Manager is unavailable",
+            "На этой платформе недоступно системное хранилище данных входа.",
         )
     }
 }
@@ -211,10 +222,10 @@ pub(super) fn write(target: &str, value: &[u8]) -> io::Result<()> {
             header[1..].copy_from_slice(&(length as u32).to_le_bytes());
             platform::write(target, &header)?;
         }
-        // SQLite may publish the reference only after the complete payload comes back from Windows.
+        // SQLite may publish the reference only after the vault returns the complete payload.
         if read_locked(target)?.as_deref() != Some(value) {
             return Err(io::Error::other(
-                "Windows credential storage could not verify the new record",
+                "Не удалось проверить сохранённые данные входа.",
             ));
         }
         Ok(())
@@ -256,6 +267,38 @@ fn chunked_size(size: &[u8]) -> io::Result<usize> {
 
 fn invalid_blob() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "Invalid credential payload")
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod desktop_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires an unlocked disposable desktop keyring"]
+    fn desktop_vault_persists_binary_credentials() {
+        let mut nonce = [0; 16];
+        getrandom::fill(&mut nonce).unwrap();
+        let tag = u128::from_le_bytes(nonce);
+        for length in [18, BLOB_LIMIT, 7503] {
+            let target = format!("Mediadeka/app2/test/{tag:x}/{length}");
+            let payload: Vec<u8> = (0..length).map(|index| (index % 251) as u8).collect();
+            assert!(read(&target).unwrap().is_none());
+            write(&target, &payload).unwrap();
+            let retrieved = read(&target);
+            let deleted = delete(&target);
+            deleted.expect("delete test keyring record");
+            assert_eq!(retrieved.unwrap().as_deref(), Some(payload.as_slice()));
+            assert!(read(&target).unwrap().is_none());
+            delete(&target).expect("deletion must be idempotent");
+            for index in 0..length.div_ceil(BLOB_LIMIT) {
+                assert!(
+                    platform::read(&chunk_target(&target, index))
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        }
+    }
 }
 
 #[cfg(all(test, windows))]

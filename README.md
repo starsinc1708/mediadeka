@@ -1,8 +1,8 @@
 # Mediadeka
 
-Mediadeka — музыкальный плеер для Windows x64. Слушайте музыку с компьютера, домашнего сервера Jellyfin и подключённых сервисов через общую медиатеку, поиск и очередь.
+Mediadeka — музыкальный плеер для Windows x64, Linux x64 и macOS Apple Silicon. Слушайте музыку с компьютера, домашнего сервера Jellyfin и подключённых сервисов через общую медиатеку, поиск и очередь.
 
-[Выпуски для Windows](https://github.com/starsinc1708/mediadeka/releases) · [Roadmap](ROADMAP.md) · [Как внести вклад](#как-внести-вклад)
+[Выпуски](https://github.com/starsinc1708/mediadeka/releases) · [Roadmap](ROADMAP.md) · [Как внести вклад](#как-внести-вклад)
 
 ![Главная страница Mediadeka с подборками, навигацией и плеером Fluid Glass](assets/mediadeka-home.webp)
 
@@ -18,12 +18,13 @@ Mediadeka — музыкальный плеер для Windows x64. Слушай
 
 ## Как запустить
 
-1. Скачайте ZIP для Windows x64 со [страницы выпусков](https://github.com/starsinc1708/mediadeka/releases), сверьте его SHA-256 по `SHA256SUMS.txt` и распакуйте.
-2. Запустите `mediadeka.exe` из распакованной папки. Для знакомства с плеером выберите «Гостевой вход».
+Выберите пакет и файл контрольных сумм на [странице выпусков](https://github.com/starsinc1708/mediadeka/releases).
 
-В ZIP уже есть `libmpv-2.dll` для воспроизведения. Для входа в SoundCloud через встроенное окно нужен Microsoft Edge WebView2 Runtime.
+- **Windows x64.** Распакуйте ZIP целиком и запустите `mediadeka.exe`. Для встроенного входа в SoundCloud нужен Microsoft Edge WebView2 Runtime.
+- **Ubuntu 24.04 x64.** Установите скачанный DEB командой `sudo apt install ./Mediadeka-*-preview-linux-x64.deb` и откройте Mediadeka из меню программ. APT установит системные зависимости.
+- **macOS 15 Apple Silicon.** Распакуйте ZIP, перенесите `Mediadeka.app` в «Программы» и откройте. Библиотеки для воспроизведения находятся внутри приложения.
 
-Первый выпуск рассчитан на Windows x64. [Планы для Linux, macOS, Android и Android TV](ROADMAP.md#выпуски-на-других-платформах)
+Для локальной музыки выберите «Гостевой вход». Для Spotify установите и сопрягите Soloist из настроек Mediadeka. [Настройка Spotify Soloist](docs/DESKTOP-AUDIO.md#установка-spotify-soloist)
 
 ## Сборка на Windows
 
@@ -73,6 +74,8 @@ MEDIADEKA_PROFILE_DIR="$(mktemp -d)" cargo +1.100.0 test --locked --features cap
 
 В графической сессии запустите `MEDIADEKA_PROFILE_DIR="$(mktemp -d)" ./target/debug/mediadeka` и выберите «Гостевой вход». Обычный профиль Linux хранится в `$XDG_DATA_HOME/Mediadeka/app2/` или `~/.local/share/Mediadeka/app2/` при пустом, незаданном либо относительном `XDG_DATA_HOME`. На macOS профиль хранится в `~/Library/Application Support/Mediadeka/app2/`.
 
+Для звука в сборке из исходников нужен libmpv с клиентским API 2.3 или новее в ABI 2.x. В Ubuntu 24.04 штатная версия предоставляет API 2.2. Используйте `scripts/Build-Libmpv.sh`, чтобы собрать совместимую библиотеку, и задайте её абсолютный путь в `MEDIADEKA_LIBMPV_PATH` при локальной разработке.
+
 ## Пакет сборки
 
 ```powershell
@@ -80,6 +83,8 @@ pwsh -File scripts/Build-Release.ps1
 ```
 
 Скрипт компилирует оптимизированную сборку с `--locked` и `fluid-glass-default`, скачивает закреплённую сборку libmpv и проверяет её SHA-256. В `dist/` появляются ZIP с `mediadeka.exe` и `libmpv-2.dll` и файл `SHA256SUMS.txt`. Файл `build-info.json` внутри ZIP указывает исходный коммит, версию Rust, хеши EXE и DLL и источник libmpv.
+
+На Linux и macOS зависимости для сборки перечислены в [нативном CI](.github/workflows/linux-macos.yml). Для упаковки запустите из корня репозитория `bash scripts/Build-Libmpv.sh dist/runtime` и `bash scripts/Build-Desktop-Release.sh dist/runtime dist`.
 
 ## Как внести вклад
 

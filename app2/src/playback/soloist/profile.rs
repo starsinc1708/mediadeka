@@ -2,14 +2,18 @@
 mod startup;
 
 use super::{CONNECT_TIMEOUT, DISCONNECTED, Preparation, wire::Client};
-use crate::{playback::worker::Failure, soloist::pairing::check_paired_account, storage::Store};
+use crate::playback::worker::Failure;
+#[cfg(windows)]
+use crate::{soloist::pairing::check_paired_account, storage::Store};
+#[cfg(windows)]
+use std::{env, fs, net::IpAddr, path::Path};
 use std::{
-    env, fs,
-    net::{IpAddr, SocketAddr},
-    path::{Path, PathBuf},
+    net::SocketAddr,
+    path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
 };
 
+#[cfg(windows)]
 const INSTALL_DIRECTORY: &str = "Mediadeka-Soloist";
 pub(super) const SIGN_IN_REQUIRED: &str = "Войдите в Spotify в локальном Soloist.";
 
@@ -26,13 +30,15 @@ pub(super) fn prepare(
     if let Some(session) = managed {
         return Ok(session);
     }
-    if !Store::uses_default_profile() {
-        return Err(Failure::SoloistSetup(DISCONNECTED.into()));
+    #[cfg(windows)]
+    if Store::uses_default_profile() {
+        return legacy_session(account, &|| cancelled.load(Ordering::Acquire), preparation)
+            .map_err(Failure::SoloistSetup);
     }
-    legacy_session(account, &|| cancelled.load(Ordering::Acquire), preparation)
-        .map_err(Failure::SoloistSetup)
+    Err(Failure::SoloistSetup(DISCONNECTED.into()))
 }
 
+#[cfg(windows)]
 fn legacy_session(
     account: &str,
     cancelled: &dyn Fn() -> bool,
@@ -67,6 +73,7 @@ pub(crate) fn probe_managed_soloist(
     })
 }
 
+#[cfg(windows)]
 fn live_endpoint(
     profile: &Path,
     cancelled: impl Fn() -> bool,
@@ -94,6 +101,7 @@ pub(super) fn auth_status(
     client.state.logged_in.ok_or_else(|| DISCONNECTED.into())
 }
 
+#[cfg(windows)]
 fn endpoint(profile: &Path) -> Result<SocketAddr, String> {
     let address = fs::read_to_string(profile.join("ws.addr")).map_err(|_| DISCONNECTED)?;
     let address = address.trim().parse::<IpAddr>().map_err(|_| DISCONNECTED)?;
@@ -105,7 +113,7 @@ fn endpoint(profile: &Path) -> Result<SocketAddr, String> {
     Ok(SocketAddr::new(address, port))
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 

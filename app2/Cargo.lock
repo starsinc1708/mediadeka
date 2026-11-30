@@ -3569,7 +3569,7 @@ dependencies = [
 
 [[package]]
 name = "mediadeka"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "async-channel",
  "base64 0.22.1",
@@ -3584,15 +3584,18 @@ dependencies = [
  "httpdate",
  "icu_normalizer",
  "image",
+ "libloading",
  "librespot-core",
  "librespot-protocol",
  "lofty",
  "md-5",
+ "objc2-foundation 0.3.2",
  "protobuf",
  "raw-window-handle",
  "resvg",
  "roxmltree 0.21.2",
  "rusqlite",
+ "security-framework",
  "serde",
  "serde-saphyr",
  "serde_json",

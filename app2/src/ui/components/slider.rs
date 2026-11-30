@@ -1,3 +1,5 @@
+mod drag;
+
 use crate::ui::{
     components::glass_control::{Kind, Material},
     design_system::materials::{self, Interaction, action as editorial},
@@ -9,6 +11,8 @@ use gpui::{
     Window, accesskit::ActionData, div, prelude::*, px, relative, rgb,
 };
 use std::{cell::Cell, rc::Rc};
+
+pub(in crate::ui) use drag::SliderDrag;
 
 const FLUID_SLIDER_GROUP: &str = "fluid-slider";
 const TRACK_HEIGHT: f32 = 4.;
@@ -28,6 +32,12 @@ pub(in crate::ui) struct Slider {
 pub(in crate::ui) struct SliderPreview<T: 'static> {
     pub fraction: Option<f32>,
     pub update: fn(&mut T, Option<f32>, &mut Context<T>),
+}
+
+enum PointerInput<T: 'static> {
+    Click,
+    Preview(SliderPreview<T>),
+    LiveDrag(SliderDrag),
 }
 
 pub(in crate::ui) fn slider<T: 'static>(
@@ -63,7 +73,27 @@ pub(in crate::ui) fn slider_with_preview<T: 'static>(
         order,
         settings,
         move |view, value, _, cx| action(view, value, cx),
-        Some(preview),
+        PointerInput::Preview(preview),
+        cx,
+    )
+}
+
+pub(in crate::ui) fn slider_with_live_drag<T: 'static>(
+    id: &'static str,
+    title: &'static str,
+    order: isize,
+    settings: Slider,
+    action: fn(&mut T, f64, &mut Context<T>),
+    drag: SliderDrag,
+    cx: &Context<T>,
+) -> impl IntoElement {
+    slider_view(
+        id,
+        title,
+        order,
+        settings,
+        move |view, value, _, cx| action(view, value, cx),
+        PointerInput::LiveDrag(drag),
         cx,
     )
 }
@@ -76,7 +106,7 @@ pub(in crate::ui) fn slider_in_window<T: 'static>(
     action: impl Fn(&mut T, f64, &mut Window, &mut Context<T>) + Copy + 'static,
     cx: &Context<T>,
 ) -> impl IntoElement {
-    slider_view(id, title, order, settings, action, None, cx)
+    slider_view(id, title, order, settings, action, PointerInput::Click, cx)
 }
 
 fn slider_view<T: 'static>(
@@ -85,9 +115,14 @@ fn slider_view<T: 'static>(
     order: isize,
     settings: Slider,
     action: impl Fn(&mut T, f64, &mut Window, &mut Context<T>) + Copy + 'static,
-    preview: Option<SliderPreview<T>>,
+    pointer: PointerInput<T>,
     cx: &Context<T>,
 ) -> impl IntoElement {
+    let (preview, drag) = match pointer {
+        PointerInput::Click => (None, None),
+        PointerInput::Preview(preview) => (Some(preview), None),
+        PointerInput::LiveDrag(drag) => (None, Some(drag)),
+    };
     let high_contrast = settings.fluid && fluid_high_contrast(cx);
     let accent = materials::accent(cx);
     let preview_color = if high_contrast {
@@ -140,6 +175,7 @@ fn slider_view<T: 'static>(
     let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let click_bounds = bounds.clone();
     let preview_bounds = bounds.clone();
+    let drag_bounds = drag.clone();
     let set = cx.weak_entity();
     let increment = cx.listener(move |bar, _: &(), window, cx| {
         action(
@@ -161,6 +197,9 @@ fn slider_view<T: 'static>(
         .on_children_prepainted(move |children, _, _| {
             if let Some(&child) = children.first() {
                 bounds.set(child);
+                if let Some(drag) = &drag_bounds {
+                    drag.record_bounds(child);
+                }
             }
         })
         .id(id)
@@ -260,16 +299,21 @@ fn slider_view<T: 'static>(
                         focus_ring()
                     })
                 })
-                .on_click(
-                    cx.listener(move |bar, event: &gpui::ClickEvent, window, cx| {
-                        if let Some(fraction) = event
-                            .mouse_position()
-                            .and_then(|point| fraction_at(click_bounds.get(), point.x))
-                        {
-                            action(bar, settings.min + f64::from(fraction) * span, window, cx);
-                        }
-                    }),
-                )
+                .when(drag.is_none(), |track| {
+                    track.on_click(
+                        cx.listener(move |bar, event: &gpui::ClickEvent, window, cx| {
+                            if let Some(fraction) = event
+                                .mouse_position()
+                                .and_then(|point| fraction_at(click_bounds.get(), point.x))
+                            {
+                                action(bar, settings.min + f64::from(fraction) * span, window, cx);
+                            }
+                        }),
+                    )
+                })
+                .when_some(drag.filter(|_| span > 0.), |track, drag| {
+                    drag.bind(track, settings, action, cx)
+                })
                 .when_some(preview.filter(|_| span > 0.), |track, preview| {
                     let update = preview.update;
                     track

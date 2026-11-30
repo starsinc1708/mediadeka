@@ -1,7 +1,7 @@
 mod listening;
 mod resolve;
 mod source;
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests;
 
 use std::{
@@ -40,7 +40,7 @@ struct Driver {
     cancelled: Option<Arc<AtomicBool>>,
     pending: Option<Pending>,
     signals: Arc<Signals>,
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     direct_failure_url: Option<String>,
 }
 
@@ -458,7 +458,7 @@ impl Driver {
 
     fn select_device(&mut self, id: &str) -> Result<(), String> {
         if self.soloist.is_some() {
-            return Err("Выход Spotify Soloist выбирается средствами Windows.".into());
+            return Err("Выход Spotify Soloist выбирается в системных настройках.".into());
         }
         let mpv = self.mpv()?;
         if !mpv.devices()?.iter().any(|device| device.id == id) {

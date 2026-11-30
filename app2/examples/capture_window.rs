@@ -5,7 +5,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{AnyWindowHandle, AsyncApp, Window, WindowHandle};
+#[cfg(windows)]
+use gpui::Window;
+use gpui::{AnyWindowHandle, AsyncApp, WindowHandle};
 use mediadeka::{CaptureLayout, providers::ProviderId};
 
 #[cfg(windows)]
@@ -101,6 +103,7 @@ const SCENES: &[Scene] = &[
         dpi: 96,
         reduced: false,
     },
+    #[cfg(windows)]
     Scene {
         name: "minimum-150",
         width: 800.,
@@ -309,8 +312,11 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
         )
     })?;
     let raw = AnyWindowHandle::from(window);
-    let dpi_change = raw.update(cx, |_, window, _| native_dpi_change(window, scene))??;
-    dpi_change.apply();
+    #[cfg(windows)]
+    {
+        let dpi_change = raw.update(cx, |_, window, _| native_dpi_change(window, scene))??;
+        dpi_change.apply();
+    }
     cx.background_executor()
         .timer(Duration::from_millis(160))
         .await;
@@ -522,7 +528,7 @@ fn draw(
             "{} × {} @ {:.0}% {}",
             frame.width(),
             frame.height(),
-            scene.dpi as f32 / 96. * 100.,
+            frame.width() as f32 / scene.width * 100.,
             path.display()
         );
     }
@@ -537,8 +543,8 @@ fn render_image(
     raw.update(cx, |_, window, cx| -> gpui::Result<image::RgbaImage> {
         window.draw(cx).clear(cx);
         let frame = window.render_to_image()?;
-        let scale = scene.dpi as f32 / 96.;
-        if window.scale_factor() != scale
+        let scale = window.scale_factor();
+        if (cfg!(windows) && scale != scene.dpi as f32 / 96.)
             || frame.width() != (scene.width * scale).round() as u32
             || frame.height() != (scene.height * scale).round() as u32
         {

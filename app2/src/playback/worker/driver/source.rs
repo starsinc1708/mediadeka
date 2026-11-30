@@ -97,7 +97,7 @@ impl Driver {
 
     pub(super) fn load(&mut self, input: Resolved) -> Result<(), String> {
         let volume = Self::percent(self.frame.volume);
-        #[cfg(test)]
+        #[cfg(all(test, windows))]
         let failed_stream = self
             .direct_failure_url
             .as_deref()
@@ -112,7 +112,7 @@ impl Driver {
         let lease = input.lease;
         match input.input {
             Input::Mpv(input) => {
-                #[cfg(test)]
+                #[cfg(all(test, windows))]
                 let input = failed_stream.unwrap_or(input);
                 let position = self.frame.position;
                 let mpv = self.mpv()?;

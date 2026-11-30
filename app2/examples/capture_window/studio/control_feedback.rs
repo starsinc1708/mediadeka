@@ -387,17 +387,104 @@ async fn verify_sliders(capture: &Capture, output: &Path, cx: &mut AsyncApp) -> 
         Ok(value(&snapshot(raw, cx)?, VOLUME).filter(|volume| (volume - start).abs() < 0.001))
     })
     .await?;
+    let drag = verify_live_volume(capture, start, cx).await?;
     fs::write(
         output.join("sliders.json"),
-        serde_json::to_vec_pretty(
-            &json!({"seek_seconds": seek, "volume_before": start, "volume_after_arrow": volume}),
-        )?,
+        serde_json::to_vec_pretty(&json!({
+            "seek_seconds": seek,
+            "volume_before": start,
+            "volume_after_arrow": volume,
+            "volume_drag": drag,
+        }))?,
     )?;
     println!(
         "{} sliders: seek {seek:.2}s, volume {start:.2} → {volume:.2} → {start:.2}",
         capture.scene.name
     );
     Ok(())
+}
+
+async fn verify_live_volume(
+    capture: &Capture,
+    start: f64,
+    cx: &mut AsyncApp,
+) -> gpui::Result<Value> {
+    let raw = capture.raw();
+    let before = capture.transport(cx)?;
+    let paused = before.label == PLAY_LABEL;
+    if paused {
+        press(raw, &named(PLAY), cx)?;
+    }
+    let playing = capture
+        .await_transport(PAUSE_LABEL, Some(before.position), cx)
+        .await?;
+    let (bounds, _) = capture
+        .window
+        .update(cx, |view, _, cx| view.player_volume_for_capture(cx))?;
+    require(
+        bounds.size.width > px(0.),
+        "Нет области ползунка громкости.",
+    )?;
+    let at = |fraction| {
+        point(
+            bounds.left() + bounds.size.width * fraction,
+            bounds.center().y,
+        )
+    };
+    let pressed = at(0.25);
+    let moved = point(at(0.72).x, bounds.top() - px(25.));
+    let outside = point(bounds.right() + px(25.), moved.y);
+
+    events(raw, [mouse_move(pressed, false), mouse_down(pressed)], cx)?;
+    let while_pressed = wait_volume(capture, 0.25, cx).await?;
+    events(raw, [mouse_move(moved, true)], cx)?;
+    let while_moved = wait_volume(capture, 0.72, cx).await?;
+    events(raw, [mouse_move(outside, true)], cx)?;
+    let while_outside = wait_volume(capture, 1., cx).await?;
+
+    events(raw, [mouse_up(outside), mouse_move(pressed, false)], cx)?;
+    delay(cx, 220).await;
+    let (_, released) = capture
+        .window
+        .update(cx, |view, _, cx| view.player_volume_for_capture(cx))?;
+    let after = capture.transport(cx)?;
+    require(
+        (released - while_outside).abs() < 0.001
+            && after.track == playing.track
+            && after.label == PAUSE_LABEL
+            && after.position > playing.position,
+        "Отпущенный ползунок должен сохранить громкость, а текущий трек продолжить играть.",
+    )?;
+
+    let restore = at(start as f32);
+    events(raw, [mouse_down(restore), mouse_up(restore)], cx)?;
+    wait_volume(capture, start, cx).await?;
+    if paused {
+        press(raw, &named(PLAY), cx)?;
+        capture.await_transport(PLAY_LABEL, None, cx).await?;
+    }
+    Ok(json!({
+        "while_pressed": while_pressed,
+        "while_moved": while_moved,
+        "while_outside": while_outside,
+        "after_release": released,
+        "playback_position_before": playing.position,
+        "playback_position_after": after.position,
+    }))
+}
+
+async fn wait_volume(capture: &Capture, expected: f64, cx: &mut AsyncApp) -> gpui::Result<f64> {
+    wait(
+        cx,
+        "Громкость, подтверждённая аудиодвижком",
+        |cx| {
+            let (_, actual) = capture
+                .window
+                .update(cx, |view, _, cx| view.player_volume_for_capture(cx))?;
+            Ok(((actual - expected).abs() < 0.015).then_some(actual))
+        },
+    )
+    .await
 }
 
 struct Capture {

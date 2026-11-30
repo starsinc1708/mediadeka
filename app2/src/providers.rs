@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) use playlists::{playlist_id, read_playlist, read_playlist_with_progress};
 pub use soundcloud::SoundCloudShelf;
 pub(crate) use soundcloud::SoundCloudUpdate;
-#[cfg(test)]
+#[cfg(all(test, windows))]
 pub(crate) use soundcloud::load_soundcloud_home_for_test;
 pub(crate) use spotify::refresh_library_access as refresh_spotify_library_access;
 pub(crate) use streams::{StreamOffer, direct_stream};

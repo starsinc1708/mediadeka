@@ -1,8 +1,5 @@
-#[cfg(windows)]
 mod mpv;
-#[cfg(windows)]
 mod soloist;
-#[cfg(windows)]
 pub(crate) use soloist::probe_managed_soloist;
 mod worker;
 

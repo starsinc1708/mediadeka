@@ -1,7 +1,8 @@
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, Write},
-    os::windows::fs::OpenOptionsExt,
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
@@ -66,19 +67,8 @@ pub(super) fn fetch(
     let key = format!("{:x}", Sha256::digest(identity));
     let part = directory.join(format!("{key}.part"));
     let state_file = directory.join(format!("{key}.json"));
-    let _claim = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .share_mode(0)
-        .open(directory.join(format!("{key}.lock")))
-        .map_err(|_| "Оригинал уже загружается в этом профиле.")?;
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .share_mode(0)
+    let _claim = claim_transfer(&directory.join(format!("{key}.lock")))?;
+    let mut file = resume_options(true)
         .open(&part)
         .map_err(|_| "Не удалось открыть незавершённую загрузку.")?;
     let resource = resource(&candidate.url);
@@ -212,6 +202,24 @@ pub(super) fn fetch(
     Ok(finished)
 }
 
+fn resume_options(read: bool) -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.read(read).write(true).create(true).truncate(false);
+    #[cfg(windows)]
+    options.share_mode(0);
+    options
+}
+
+fn claim_transfer(path: &Path) -> Result<File, &'static str> {
+    let busy = "Оригинал уже загружается в этом профиле.";
+    let file = resume_options(false).open(path).map_err(|_| busy)?;
+    // On Unix a distinct open handle can access the same file. Hold an
+    // advisory lock on the stable claim file until this transfer exits.
+    #[cfg(unix)]
+    file.try_lock().map_err(|_| busy)?;
+    Ok(file)
+}
+
 fn checkpoint(
     path: &Path,
     file: &mut File,
@@ -325,4 +333,17 @@ fn resource(url: &url::Url) -> String {
             url.path()
         ))
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_transfer_has_one_live_claim() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("download.lock");
+        let first = super::claim_transfer(&path).unwrap();
+        assert!(super::claim_transfer(&path).is_err());
+        drop(first);
+        assert!(super::claim_transfer(&path).is_ok());
+    }
 }

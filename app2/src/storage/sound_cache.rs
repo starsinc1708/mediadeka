@@ -1,4 +1,3 @@
-#[cfg(windows)]
 mod publish;
 
 use std::{
@@ -28,7 +27,6 @@ CREATE TABLE sound_cache_origin (
 ) STRICT;
 CREATE TABLE sound_download_disabled (provider TEXT PRIMARY KEY NOT NULL) STRICT;";
 
-#[cfg(windows)]
 pub(crate) struct CachedAudio {
     pub path: PathBuf,
     pub quality: crate::playback::AudioQuality,
@@ -39,7 +37,6 @@ impl Store {
         self.database.with_file_name("sound-cache")
     }
 
-    #[cfg(windows)]
     pub(crate) fn sound_partial_directory(&self) -> Result<PathBuf> {
         let directory = self.audio_directory().join("partial");
         std::fs::create_dir_all(&directory)?;
@@ -89,7 +86,6 @@ impl Store {
         Ok(recordings)
     }
 
-    #[cfg(windows)]
     pub(crate) fn cached_audio(
         &self,
         entry: &crate::playback::QueueEntry,
@@ -130,7 +126,6 @@ impl Store {
         }))
     }
 
-    #[cfg(windows)]
     pub(crate) fn touch_cached_audio(&self, path: &Path) -> Result<()> {
         if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
             self.connect()?.execute(

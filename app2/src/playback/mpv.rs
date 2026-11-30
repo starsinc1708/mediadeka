@@ -1,18 +1,12 @@
+mod library;
+
 use std::{
-    ffi::{CStr, CString, c_char, c_int, c_void},
-    os::windows::ffi::OsStrExt,
+    ffi::{CStr, CString, c_char, c_int, c_ulong, c_void},
     ptr::{self, NonNull},
 };
 
-use windows_sys::Win32::{
-    Foundation::{FreeLibrary, HMODULE},
-    System::LibraryLoader::{
-        GetProcAddress, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
-        LoadLibraryExW,
-    },
-};
-
 use super::{AudioDevice, DEFAULT_AUDIO_DEVICE, quality::AudioQuality};
+use library::Library;
 
 // ABI from the libmpv SDK's mpv/client.h. The handle and all calls stay on the
 // playback worker. Returned event data is copied before calling wait_event again.
@@ -20,10 +14,9 @@ const FORMAT_NONE: c_int = 0;
 const FORMAT_FLAG: c_int = 3;
 const FORMAT_INT64: c_int = 4;
 const FORMAT_DOUBLE: c_int = 5;
-const MIN_CLIENT_VERSION: u64 = (2 << 16) | 3;
+const MIN_CLIENT_VERSION: c_ulong = (2 << 16) | 3;
 
 type Handle = *mut c_void;
-type RawProc = unsafe extern "system" fn() -> isize;
 
 #[repr(C)]
 struct RawEvent {
@@ -70,37 +63,6 @@ pub(super) enum Event {
     Other,
 }
 
-struct Library(HMODULE);
-
-impl Library {
-    fn load() -> Result<Self, String> {
-        let path = std::env::current_exe()
-            .map_err(|_| "Не удалось определить путь к экземпляру Mediadeka.")?
-            .with_file_name("libmpv-2.dll");
-        let filename: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
-        // The path is absolute and NUL-terminated. Dependency search excludes
-        // the current directory and PATH, even if launched from another folder.
-        let handle = unsafe {
-            LoadLibraryExW(
-                filename.as_ptr(),
-                ptr::null_mut(),
-                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
-            )
-        };
-        if handle.is_null() {
-            return Err("Не удалось загрузить libmpv-2.dll из папки Mediadeka.".into());
-        }
-        Ok(Self(handle))
-    }
-}
-
-impl Drop for Library {
-    fn drop(&mut self) {
-        // This owns the reference returned by LoadLibraryExW.
-        unsafe { FreeLibrary(self.0) };
-    }
-}
-
 macro_rules! mpv_api {
     ($($name:ident: $ty:ty),* $(,)?) => {
         struct Api {
@@ -113,11 +75,12 @@ macro_rules! mpv_api {
                 let library = Library::load()?;
                 $(
                     // The SDK declares this symbol with the signature given below.
-                    let $name = unsafe {
-                        let name = concat!(stringify!($name), "\0");
-                        let address = GetProcAddress(library.0, name.as_ptr())
+                    let $name = {
+                        let name = CStr::from_bytes_with_nul(concat!(stringify!($name), "\0").as_bytes())
+                            .expect("static libmpv symbol");
+                        let address = library.symbol(name)
                             .ok_or_else(|| format!("В libmpv отсутствует {}.", stringify!($name)))?;
-                        std::mem::transmute::<RawProc, $ty>(address)
+                        unsafe { std::mem::transmute::<*mut c_void, $ty>(address) }
                     };
                 )*
                 Ok(Self { $($name,)* _library: library })
@@ -127,7 +90,7 @@ macro_rules! mpv_api {
 }
 
 mpv_api! {
-    mpv_client_api_version: unsafe extern "C" fn() -> std::ffi::c_ulong,
+    mpv_client_api_version: unsafe extern "C" fn() -> c_ulong,
     mpv_create: unsafe extern "C" fn() -> Handle,
     mpv_initialize: unsafe extern "C" fn(Handle) -> c_int,
     mpv_terminate_destroy: unsafe extern "C" fn(Handle),
@@ -220,9 +183,13 @@ impl Mpv {
         let api = Api::load()?;
         // Both symbols are available before creating a handle. libmpv major
         // versions are ABI incompatible, and playlist entry IDs require 2.3.
-        let version = u64::from(unsafe { (api.mpv_client_api_version)() });
+        let version = unsafe { (api.mpv_client_api_version)() };
         if version >> 16 != MIN_CLIENT_VERSION >> 16 || version < MIN_CLIENT_VERSION {
-            return Err("Версия libmpv несовместима с Mediadeka.".into());
+            return Err(format!(
+                "Нужен клиентский API libmpv 2.3 или новее в ABI 2.x. Найден API {}.{}.",
+                version >> 16,
+                version & 0xffff
+            ));
         }
         let handle = NonNull::new(unsafe { (api.mpv_create)() })
             .ok_or("Не удалось создать аудиодвижок libmpv.")?;
@@ -383,7 +350,7 @@ impl Mpv {
                     id,
                     label: "Системное устройство".into(),
                 });
-            } else if id.starts_with("wasapi/") {
+            } else if platform_audio_device(&id) {
                 let label_path = CString::new(format!("{name}/description"))
                     .map_err(|error| error.to_string())?;
                 let label = self.string(&label_path).unwrap_or_else(|| id.clone());
@@ -459,9 +426,19 @@ fn positive_u32(value: f64) -> Option<u32> {
         .then(|| value.round() as u32)
 }
 
+fn platform_audio_device(id: &str) -> bool {
+    #[cfg(windows)]
+    const DRIVERS: &[&str] = &["wasapi/"];
+    #[cfg(target_os = "macos")]
+    const DRIVERS: &[&str] = &["coreaudio/"];
+    #[cfg(all(unix, not(target_os = "macos")))]
+    const DRIVERS: &[&str] = &["pipewire/", "pulse/", "alsa/", "jack/"];
+    DRIVERS.iter().any(|driver| id.starts_with(driver))
+}
+
 impl Drop for Mpv {
     fn drop(&mut self) {
-        // Destroy the uniquely owned handle and its workers before unloading the DLL.
+        // Destroy the uniquely owned handle and its workers before unloading the library.
         unsafe { (self.api.mpv_terminate_destroy)(self.raw()) };
     }
 }

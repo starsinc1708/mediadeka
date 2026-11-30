@@ -22,15 +22,20 @@ defaults:
 jobs:
   linux-x64:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Install GPUI build dependencies
+      - name: Install native build and audio dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig-dev libxkbcommon-x11-dev
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libfontconfig-dev libxkbcommon-x11-dev \
+            meson ninja-build dpkg-dev libass-dev libplacebo-dev \
+            libavcodec-dev libavfilter-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev \
+            libasound2-dev libpipewire-0.3-dev libpulse-dev \
+            pulseaudio pulseaudio-utils xvfb xauth xdotool mesa-vulkan-drivers
       - name: Install Rust and verify native host
         run: |
           uname -sm
@@ -39,18 +44,28 @@ jobs:
           rustup override set "$RUST_VERSION"
           rustc -vV
           test "$(rustc --print host-tuple)" = x86_64-unknown-linux-gnu
-      - name: Build Linux app and verify target
+      - name: Assemble native Linux package
         run: |
-          cargo build --locked --bin mediadeka --features fluid-glass-default
-          binary=$(file target/debug/mediadeka)
-          echo "$binary"
-          [[ "$binary" == *'ELF 64-bit'*'x86-64'* ]]
+          bash ../scripts/Build-Libmpv.sh "$RUNNER_TEMP/mediadeka-libmpv"
+          bash ../scripts/Build-Desktop-Release.sh "$RUNNER_TEMP/mediadeka-libmpv" "$GITHUB_WORKSPACE/dist"
       - name: Library tests with capture
         run: MEDIADEKA_PROFILE_DIR="$(mktemp -d)" cargo test --locked --features capture --lib
+      - name: Smoke test Linux package and PulseAudio
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          (cd dist && sha256sum -c SHA256SUMS-linux-x64.txt)
+          bash scripts/Check-Desktop-Release.sh dist/Mediadeka-*-preview-linux-x64.deb
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-x64
+          path: |
+            dist/Mediadeka-*-preview-linux-x64.deb
+            dist/SHA256SUMS-linux-x64.txt
+          if-no-files-found: error
 
   macos-arm64:
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
         with:
@@ -64,6 +79,12 @@ jobs:
             xcrun --sdk macosx metal --version
           fi
           xcrun --sdk macosx --find metallib
+      - name: Install native build and audio test dependencies
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          brew install meson ninja pkgconf libass libplacebo switchaudio-osx
+          brew install --cask blackhole-2ch
       - name: Install Rust and verify native host
         run: |
           uname -sm
@@ -72,11 +93,23 @@ jobs:
           rustup override set "$RUST_VERSION"
           rustc -vV
           test "$(rustc --print host-tuple)" = aarch64-apple-darwin
-      - name: Build macOS app and verify target
+      - name: Assemble native macOS package
         run: |
-          cargo build --locked --bin mediadeka --features fluid-glass-default
-          binary=$(file target/debug/mediadeka)
-          echo "$binary"
-          [[ "$binary" == *'Mach-O 64-bit executable arm64'* ]]
+          bash ../scripts/Build-Libmpv.sh "$RUNNER_TEMP/mediadeka-libmpv"
+          bash ../scripts/Build-Desktop-Release.sh "$RUNNER_TEMP/mediadeka-libmpv" "$GITHUB_WORKSPACE/dist"
       - name: Library tests with capture
         run: MEDIADEKA_PROFILE_DIR="$(mktemp -d)" cargo test --locked --features capture --lib
+      - name: Smoke test macOS package and CoreAudio
+        env:
+          MEDIADEKA_TEST_MACOS_LOOPBACK: '1'
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          (cd dist && shasum -a 256 -c SHA256SUMS-macos-arm64.txt)
+          bash scripts/Check-Desktop-Release.sh dist/Mediadeka-*-preview-macos-arm64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-arm64
+          path: |
+            dist/Mediadeka-*-preview-macos-arm64.zip
+            dist/SHA256SUMS-macos-arm64.txt
+          if-no-files-found: error

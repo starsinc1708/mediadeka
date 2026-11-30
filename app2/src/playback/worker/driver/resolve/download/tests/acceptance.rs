@@ -22,7 +22,7 @@ use crate::{
         tests::windows::Loopback,
         worker::{
             Frame, Worker,
-            windows::{
+            driver::{
                 Driver,
                 resolve::{Resolve, Resolver},
                 run_driver,
@@ -65,7 +65,7 @@ fn windows_stage5_two_originals_start_then_improve_and_replay_offline() {
     let release_better = AtomicBool::new(false);
     let (pending, requests) = async_channel::bounded::<Resolve>(1);
     let (messages, signal) = mpsc::sync_channel(1);
-    let worker = Worker::spawn_windows(0.2, move |sender, input, output, signals, volume| {
+    let worker = Worker::spawn_with_driver(0.2, move |sender, input, output, signals, volume| {
         messages.send(sender.clone()).unwrap();
         run_driver(
             Driver {

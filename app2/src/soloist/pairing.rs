@@ -15,7 +15,10 @@ use super::{daemon::Daemon, install::Installed};
 const CONFIG: &str = "pairing.json";
 const GENERATIONS: &str = "pairings";
 const PREFIX: &str = "pair-";
+#[cfg(windows)]
 const KEY_FILE: &str = "key.dpapi";
+#[cfg(unix)]
+const KEY_FILE: &str = "key.ref";
 const CONFIG_BYTES: u64 = 8 * 1024;
 const KEY_BYTES: usize = 8 * 1024;
 const CANCELLED: &str = "Сопряжение Spotify Soloist отменено.";
@@ -109,6 +112,8 @@ pub(crate) fn pair(
     let generations = root.join(GENERATIONS);
     fs::create_dir_all(&generations).map_err(|_| PAIRING_IO)?;
     let _lock = lock(root)?;
+    #[cfg(unix)]
+    let previous = Pairing::configured(root).ok().flatten();
     let stage = tempfile::Builder::new()
         .prefix(PREFIX)
         .tempdir_in(generations)
@@ -123,19 +128,32 @@ pub(crate) fn pair(
     check_cancelled(cancelled)?;
     progress(PairProgress::Verifying);
     check_paired_account(&pairing.data, account).map_err(SoloistAccountError::message)?;
-    key::save(&stage.path().join(KEY_FILE), key)?;
-    let daemon = Daemon::start(installed, &pairing.data, &pairing.cache, key, cancelled)?;
-    check_paired_account(&pairing.data, account).map_err(SoloistAccountError::message)?;
-
-    let generation = stage
-        .path()
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or(PAIRING_IO)?;
-    publish(root, generation, account, cancelled)?;
-    // Keep the generation at its original path. The new daemon already owns this data folder.
-    let _ = stage.keep();
-    Ok((pairing, daemon))
+    let key_path = stage.path().join(KEY_FILE);
+    key::save(&key_path, key)?;
+    let keep_pair = || -> Result<(Pairing, Daemon), String> {
+        let daemon = Daemon::start(installed, &pairing.data, &pairing.cache, key, cancelled)?;
+        check_paired_account(&pairing.data, account).map_err(SoloistAccountError::message)?;
+        let generation = stage
+            .path()
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or(PAIRING_IO)?;
+        publish(root, generation, account, cancelled)?;
+        // Keep the generation at its original path. The new daemon already owns this data folder.
+        let _ = stage.keep();
+        Ok((pairing, daemon))
+    };
+    #[cfg(unix)]
+    let rollback = key::Rollback::new(&key_path)?;
+    let paired = keep_pair()?;
+    #[cfg(unix)]
+    {
+        rollback.persist();
+        if let Some(previous_key) = previous.as_ref().and_then(|pair| pair.data.parent()) {
+            key::discard(&previous_key.join(KEY_FILE));
+        }
+    }
+    Ok(paired)
 }
 
 fn lock(root: &Path) -> Result<File, String> {

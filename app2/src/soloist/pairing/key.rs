@@ -1,15 +1,21 @@
+#[cfg(windows)]
 use std::{
     fs::{File, OpenOptions},
     io::{Read, Write},
     path::Path,
 };
 
+#[cfg(windows)]
 use super::KEY_BYTES;
 
+#[cfg(windows)]
 const ENCRYPTED_BYTES: u64 = 64 * 1024;
+#[cfg(windows)]
 const SAVE_ERROR: &str = "Windows не смогла защитить ключ Spotify Soloist.";
+#[cfg(windows)]
 const READ_ERROR: &str = "Windows не смогла прочитать ключ Spotify Soloist.";
 
+#[cfg(windows)]
 pub(super) fn save(path: &Path, key: &str) -> Result<(), String> {
     let encrypted = platform::protect(key.as_bytes()).map_err(|_| SAVE_ERROR)?;
     let mut file = OpenOptions::new()
@@ -22,6 +28,7 @@ pub(super) fn save(path: &Path, key: &str) -> Result<(), String> {
         .map_err(|_| SAVE_ERROR.into())
 }
 
+#[cfg(windows)]
 pub(super) fn load(path: &Path) -> Result<String, String> {
     let mut encrypted = Vec::new();
     File::open(path)
@@ -114,15 +121,7 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
-mod platform {
-    use std::io;
-
-    pub(super) fn protect(_: &[u8]) -> io::Result<Vec<u8>> {
-        Err(io::ErrorKind::Unsupported.into())
-    }
-
-    pub(super) fn unprotect(_: &[u8]) -> io::Result<Vec<u8>> {
-        Err(io::ErrorKind::Unsupported.into())
-    }
-}
+#[cfg(unix)]
+pub(super) use unix::{Rollback, discard, load, save};
+#[cfg(unix)]
+mod unix;

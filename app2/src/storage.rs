@@ -16,6 +16,8 @@ mod pins;
 mod playlists;
 mod queue_resume;
 mod recommendations;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod soloist;
 mod sound_cache;
 mod vault;
 mod workspace;
@@ -187,7 +189,14 @@ pub(crate) enum StoreError {
 impl fmt::Display for StoreError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io(error) => write!(formatter, "Хранилище Windows: {error}"),
+            Self::Io(error) => {
+                let storage = if cfg!(windows) {
+                    "Хранилище Windows"
+                } else {
+                    "Хранилище профиля Mediadeka"
+                };
+                write!(formatter, "{storage}: {error}")
+            }
             Self::Sqlite(error) => write!(formatter, "Хранилище SQLite: {error}"),
             Self::InvalidData => formatter.write_str("Повреждены данные профиля Mediadeka."),
             Self::PlaylistInput(message) => formatter.write_str(message),
@@ -820,12 +829,17 @@ fn target(provider: ProviderId, reference: &str) -> Result<String> {
 }
 
 fn target_for_service(service: &str, reference: &str) -> Result<String> {
-    if (service != genius::SERVICE
+    if service != genius::SERVICE
         && !listening_integrations::is_listening_service(service)
-        && parse_provider(service).is_none())
-        || reference.len() != 32
-        || !reference.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && parse_provider(service).is_none()
     {
+        return Err(StoreError::InvalidData);
+    }
+    credential_target(service, reference)
+}
+
+fn credential_target(service: &str, reference: &str) -> Result<String> {
+    if reference.len() != 32 || !reference.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(StoreError::InvalidData);
     }
     Ok(format!("Mediadeka/app2/{service}/{reference}"))
