@@ -139,7 +139,7 @@ make_macos_package() {
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleDevelopmentRegion</key><string>ru</string>
     <key>CFBundleExecutable</key><string>mediadeka</string>
     <key>CFBundleIdentifier</key><string>io.github.starsinc1708.mediadeka</string>
     <key>CFBundleName</key><string>Mediadeka</string>
@@ -148,9 +148,12 @@ make_macos_package() {
     <key>CFBundleVersion</key><string>$version</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>LSArchitecturePriority</key><array><string>arm64</string></array>
+    <key>NSLocalNetworkUsageDescription</key><string>Mediadeka подключается к серверам Jellyfin и появляется в списке устройств Spotify Connect в локальной сети.</string>
+    <key>NSBonjourServices</key><array><string>_spotify-connect._tcp</string></array>
     <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+    plutil -lint "$app/Contents/Info.plist"
     [[ "$(lipo -archs "$binary")" == arm64 ]]
     if otool -L "$binary" | grep -Eq '^[[:space:]]+(/opt/|/usr/local/)'; then
         echo "The application executable links to a library outside the macOS bundle." >&2

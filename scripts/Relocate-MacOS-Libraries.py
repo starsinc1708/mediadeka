@@ -1,3 +1,4 @@
+import ctypes
 import re
 import shutil
 import subprocess
@@ -74,6 +75,16 @@ def relocate(runtime, frameworks, resources, prefix):
         changes = ["-id", f"@loader_path/{output_name}"]
         for dependency in dependencies(source):
             if system_library(dependency):
+                continue
+            if dependency.startswith("@rpath/libswift") and dependency.endswith(".dylib"):
+                # Swift is supplied by the deployment OS. Resolve it in the
+                # dyld shared cache before discarding Xcode's build-time rpath.
+                system = f"/usr/lib/swift/{Path(dependency).name}"
+                try:
+                    ctypes.CDLL(system)
+                except OSError as error:
+                    raise SystemExit(f"macOS does not provide {system}: {error}") from error
+                changes.extend(["-change", dependency, system])
                 continue
             external = locate(dependency, source, prefix)
             if not external.is_relative_to(cellar) and not external.is_relative_to(ffmpeg):
