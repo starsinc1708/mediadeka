@@ -1,15 +1,19 @@
 use std::{
     cell::{Cell, RefCell},
+    ptr::NonNull,
     rc::Rc,
     sync::atomic::AtomicBool,
     time::{Duration, Instant},
 };
 
+use block2::RcBlock;
 use gpui::{
     AppContext, AsyncApp, Context, IntoElement, Render, TitlebarOptions, Window, WindowHandle,
     WindowOptions, div, prelude::*,
 };
-use objc2_foundation::{NSMutableURLRequest, NSProcessInfo, NSString, NSURL};
+use objc2_foundation::{
+    NSArray, NSHTTPCookie, NSMutableURLRequest, NSProcessInfo, NSString, NSURL,
+};
 use wry::{
     NewWindowResponse, PermissionResponse, WebView, WebViewBuilder, WebViewBuilderExtDarwin,
     WebViewBuilderExtMacos, WebViewExtDarwin, WebViewExtMacOS,
@@ -30,7 +34,7 @@ const SESSION_COOKIE: &str = "oauth_token";
 const REFRESH_COOKIE: &str = "oauth_refresh_token";
 const COOKIE_INTERVAL: Duration = Duration::from_millis(450);
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(12);
-const REMOVE_TIMEOUT: Duration = Duration::from_secs(5);
+const WEBKIT_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct BrowserWindow {
     view: Option<Rc<WebView>>,
@@ -200,7 +204,7 @@ async fn wait_for_cookie(
     cx: &mut AsyncApp,
 ) -> Response {
     let timeout = if let Some(expired) = expired {
-        let (current, has_refresh) = session(view)?;
+        let (current, has_refresh) = session(view, cx).await?;
         if current.as_deref().is_some_and(|token| token != expired) {
             return Ok(current);
         }
@@ -228,8 +232,7 @@ async fn wait_for_cookie(
                 "Окно входа SoundCloud закрыто.",
             ));
         }
-        // Wry waits for a WebKit callback by pumping the main loop, so don't borrow App here.
-        let (current, _) = session(view)?;
+        let (current, _) = session(view, cx).await?;
         if current
             .as_deref()
             .is_some_and(|token| Some(token) != expired)
@@ -262,27 +265,44 @@ fn post_refresh(view: &WebView) -> Result<(), ProviderError> {
         .ok_or_else(|| unavailable("Не удалось обновить сеанс SoundCloud."))
 }
 
-fn session(view: &WebView) -> Result<(Option<String>, bool), ProviderError> {
-    let mut current = None;
-    let mut has_refresh = false;
-    for cookie in view
-        .cookies()
-        .map_err(|_| unavailable("Не удалось проверить сеанс SoundCloud."))?
-    {
-        if cookie.domain().map(|domain| domain.trim_start_matches('.')) != Some(SESSION_DOMAIN)
-            || cookie.path() != Some("/")
-            || cookie.secure() != Some(true)
-        {
-            continue;
-        }
-        if cookie.name() == SESSION_COOKIE && valid_token(cookie.value(), super::super::TOKEN_LIMIT)
-        {
-            current = Some(cookie.value().to_owned());
-        } else if cookie.name() == REFRESH_COOKIE && cookie.http_only() == Some(true) {
-            has_refresh = true;
-        }
+async fn session(view: &WebView, cx: &AsyncApp) -> Result<(Option<String>, bool), ProviderError> {
+    let (send, receive) = async_channel::bounded(1);
+    // SAFETY: the WebView runs on the main thread. WebKit retains the callback
+    // and passes a non-null array valid for the duration of the callback.
+    unsafe {
+        view.webview()
+            .configuration()
+            .websiteDataStore()
+            .httpCookieStore()
+            .getAllCookies(&RcBlock::new(
+                move |cookies: NonNull<NSArray<NSHTTPCookie>>| {
+                    let mut current = None;
+                    let mut has_refresh = false;
+                    for cookie in cookies.as_ref().to_vec() {
+                        if !cookie.isSecure()
+                            || cookie.domain().to_string().trim_start_matches('.') != SESSION_DOMAIN
+                            || cookie.path().to_string() != "/"
+                        {
+                            continue;
+                        }
+                        match cookie.name().to_string().as_str() {
+                            SESSION_COOKIE => {
+                                let token = cookie.value().to_string();
+                                if valid_token(&token, super::super::TOKEN_LIMIT) {
+                                    current = Some(token);
+                                }
+                            }
+                            REFRESH_COOKIE => has_refresh |= cookie.isHTTPOnly(),
+                            _ => {}
+                        }
+                    }
+                    let _ = send.try_send((current, has_refresh));
+                },
+            ));
     }
-    Ok((current, has_refresh))
+    await_webkit(&receive, cx)
+        .await
+        .ok_or_else(|| unavailable("Не удалось проверить сеанс SoundCloud."))
 }
 
 async fn remove_store(id: StoreId, cx: &AsyncApp) -> Result<(), ProviderError> {
@@ -314,7 +334,7 @@ async fn remove_store(id: StoreId, cx: &AsyncApp) -> Result<(), ProviderError> {
 }
 
 async fn await_webkit<T>(receive: &async_channel::Receiver<T>, cx: &AsyncApp) -> Option<T> {
-    let deadline = Instant::now() + REMOVE_TIMEOUT;
+    let deadline = Instant::now() + WEBKIT_TIMEOUT;
     loop {
         match receive.try_recv() {
             Ok(value) => return Some(value),

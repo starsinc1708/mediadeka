@@ -12,6 +12,8 @@ mod playlists;
 mod soundcloud;
 #[cfg(target_os = "macos")]
 pub(crate) use soundcloud::install_browser as install_macos_soundcloud_browser;
+#[cfg(target_os = "linux")]
+pub(crate) use soundcloud::run_browser_helper as run_linux_soundcloud_browser_helper;
 pub(crate) use soundcloud::track_radio as soundcloud_track_radio;
 #[cfg(all(test, windows, feature = "capture"))]
 pub(crate) use soundcloud::use_loopback_for_test as use_soundcloud_loopback_for_test;

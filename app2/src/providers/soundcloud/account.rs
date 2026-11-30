@@ -10,6 +10,12 @@ use std::{
 use serde_json::Value;
 use url::Url;
 
+#[cfg(windows)]
+use super::browser;
+#[cfg(target_os = "linux")]
+use super::browser_linux as browser;
+#[cfg(target_os = "macos")]
+use super::browser_macos as browser;
 use super::{PROVIDER, TOKEN_LIMIT, get_with, valid_client_id};
 use crate::providers::{
     Credentials, ErrorKind, LoginPrompt, Profile, ProviderError, Session,
@@ -28,7 +34,7 @@ pub(in crate::providers) fn browser_sign_in(
     cancelled: &AtomicBool,
     prompt: impl Fn(LoginPrompt),
 ) -> Result<Session, ProviderError> {
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     {
         prompt(LoginPrompt::Waiting {
             message: "Войдите в SoundCloud в отдельном окне Mediadeka.".into(),
@@ -39,10 +45,6 @@ pub(in crate::providers) fn browser_sign_in(
                 "Не удалось определить каталог профиля для входа в SoundCloud.",
             )
         })?;
-        #[cfg(windows)]
-        use super::browser;
-        #[cfg(target_os = "macos")]
-        use super::browser_macos as browser;
         browser::sign_in(&profile, owner, cancelled, |token| {
             prompt(LoginPrompt::Waiting {
                 message: "Проверяем аккаунт SoundCloud…".into(),
@@ -50,18 +52,18 @@ pub(in crate::providers) fn browser_sign_in(
             sign_in(token, cancelled)
         })
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = (owner, prompt);
         check_cancelled(cancelled)?;
         Err(ProviderError::new(
             ErrorKind::Unavailable,
-            "Встроенный вход в SoundCloud доступен на Windows и macOS.",
+            "Встроенный вход в SoundCloud недоступен на этой платформе.",
         ))
     }
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(in crate::providers) fn sign_in(
     token: String,
     cancelled: &AtomicBool,
@@ -94,11 +96,9 @@ pub(in crate::providers) fn restore_in_profile(
     cancelled: &AtomicBool,
 ) -> Result<Session, ProviderError> {
     let session = restore_credentials(credentials, cancelled, |expired| {
-        #[cfg(windows)]
-        return super::browser::renew(directory, expired, cancelled);
-        #[cfg(target_os = "macos")]
-        return super::browser_macos::renew(directory, expired, cancelled);
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        return browser::renew(directory, expired, cancelled);
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
             let _ = (directory, expired);
             Ok(None)
@@ -124,11 +124,9 @@ pub(crate) fn clear_browser_session(
     directory: &Path,
     cancelled: &AtomicBool,
 ) -> Result<(), ProviderError> {
-    #[cfg(windows)]
-    return super::browser::clear_browser_session(directory, cancelled);
-    #[cfg(target_os = "macos")]
-    return super::browser_macos::clear_browser_session(directory, cancelled);
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    return browser::clear_browser_session(directory, cancelled);
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = directory;
         check_cancelled(cancelled)

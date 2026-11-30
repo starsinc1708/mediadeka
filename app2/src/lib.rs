@@ -22,6 +22,12 @@ pub fn install_macos_soundcloud_browser(cx: &mut gpui::App) {
     providers::install_macos_soundcloud_browser(cx);
 }
 
+#[cfg(target_os = "linux")]
+#[doc(hidden)]
+pub fn run_linux_soundcloud_browser_helper() -> Result<(), String> {
+    providers::run_linux_soundcloud_browser_helper()
+}
+
 #[cfg(feature = "capture")]
 pub use appearance::{GlassPalette, Shell};
 #[cfg(feature = "capture")]

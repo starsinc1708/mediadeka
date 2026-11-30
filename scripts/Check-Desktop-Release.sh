@@ -28,7 +28,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir "$work/extracted" "$work/gui-profile" "$work/audio-profile" "$work/soloist-profile" "$work/jellyfin-profile"
+mkdir "$work/extracted" "$work/gui-profile" "$work/audio-profile" \
+    "$work/soloist-profile" "$work/jellyfin-profile" "$work/soundcloud-profile"
 unset MEDIADEKA_GUI MEDIADEKA_LIBMPV_PATH
 export MEDIADEKA_PROFILE_DIR="$work/gui-profile"
 
@@ -236,6 +237,11 @@ if [[ "$(uname -s)" == Linux ]]; then
             "$1" --exact "$2" --ignored --nocapture
         ' _ "$test_directory/mediadeka-audio-tests" "$jellyfin_test" | tee "$work/native-jellyfin.log"
     grep -Fqx "test $jellyfin_test ... ok" "$work/native-jellyfin.log"
+    soundcloud_test=providers::soundcloud::browser_linux::view::tests::native_browser_opens_and_uses_a_scoped_cookie_database
+    env -u WAYLAND_DISPLAY MEDIADEKA_PROFILE_DIR="$work/soundcloud-profile" \
+        dbus-run-session -- xvfb-run -a "$test_directory/mediadeka-audio-tests" \
+        --exact "$soundcloud_test" --ignored --nocapture | tee "$work/native-soundcloud.log"
+    grep -Fqx "test $soundcloud_test ... ok" "$work/native-soundcloud.log"
 else
     previous_keychain="$(security default-keychain -d user | sed -E 's/^[[:space:]]*"//; s/"[[:space:]]*$//')"
     test -n "$previous_keychain"
