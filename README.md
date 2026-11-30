@@ -51,32 +51,69 @@ pwsh -File scripts/Get-Libmpv.ps1 -OutputDirectory app2/target/debug
 
 ## Сборка на Linux x64 и macOS Apple Silicon
 
-На Ubuntu 24.04 установите зависимости сборки GPUI для Wayland и X11.
+Для обеих платформ установите Git и [rustup](https://rustup.rs/). Склонируйте репозиторий и выберите версию Rust.
 
 ```sh
-sudo apt-get update
-sudo apt-get install --no-install-recommends build-essential pkg-config libfontconfig-dev libxkbcommon-x11-dev
-```
-
-На macOS 15 выберите полный Xcode и проверьте компилятор Metal. Если Xcode сообщает об отсутствующем компоненте, установите его командой `xcodebuild -downloadComponent MetalToolchain`.
-
-```sh
-xcodebuild -version
-xcrun --sdk macosx metal --version
-```
-
-Команды сборки и библиотечных тестов для обеих платформ.
-
-```sh
+git clone https://github.com/starsinc1708/mediadeka.git
+cd mediadeka
 rustup toolchain install 1.100.0 --profile minimal
+export RUSTUP_TOOLCHAIN=1.100.0
+```
+
+### Ubuntu 24.04 x64
+
+```sh
+test "$(uname -m)" = x86_64
+test "$(rustc --print host-tuple)" = x86_64-unknown-linux-gnu
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
+  build-essential curl file perl python3 ca-certificates pkg-config \
+  libfontconfig-dev libxkbcommon-x11-dev libgtk-3-dev libwebkit2gtk-4.1-dev \
+  meson ninja-build dpkg-dev libass-dev libplacebo-dev \
+  libavcodec-dev libavfilter-dev libavformat-dev libavutil-dev \
+  libswresample-dev libswscale-dev libasound2-dev libpipewire-0.3-dev libpulse-dev
+bash scripts/Build-Libmpv.sh dist/runtime-linux-x64
+bash scripts/Build-Desktop-Release.sh dist/runtime-linux-x64 dist
+sudo apt install ./dist/Mediadeka-*-preview-linux-x64.deb
+mediadeka
+```
+
+В штатном libmpv Ubuntu 24.04 доступен клиентский API 2.2. Скрипт собирает libmpv 0.40.0 с API 2.5 и включает его в DEB. APT устанавливает системные зависимости пакета.
+
+### macOS 15 и новее, Apple Silicon
+
+Установите полный Xcode и [Homebrew для Apple Silicon](https://brew.sh/). Выполните команды в нативном терминале arm64. При первом запуске Xcode может потребоваться `sudo xcodebuild -runFirstLaunch`.
+
+```sh
+test "$(uname -m)" = arm64
+test "$(rustc --print host-tuple)" = aarch64-apple-darwin
+sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer
+xcodebuild -version
+xcrun --sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
+xcrun --sdk macosx --find metallib
+brew install python meson ninja pkgconf libass libplacebo
+bash scripts/Build-Libmpv.sh dist/runtime-macos-arm64
+bash scripts/Build-Desktop-Release.sh dist/runtime-macos-arm64 dist
+mkdir -p dist/macos-app
+ditto -x -k dist/Mediadeka-*-preview-macos-arm64.zip dist/macos-app
+open dist/macos-app/Mediadeka.app
+```
+
+ZIP содержит `Mediadeka.app` с собственным libmpv и зависимыми библиотеками. Homebrew и Xcode нужны для сборки. Готовое приложение можно перенести в «Программы».
+
+### Локальный запуск без упаковки
+
+После сборки libmpv команды запускаются из корня репозитория. Пример для Linux. На macOS задайте `runtime="$PWD/dist/runtime-macos-arm64/libmpv.2.dylib"`.
+
+```sh
+runtime="$PWD/dist/runtime-linux-x64/libmpv.so.2"
 cd app2
 cargo +1.100.0 build --locked --bin mediadeka --features fluid-glass-default
 MEDIADEKA_PROFILE_DIR="$(mktemp -d)" cargo +1.100.0 test --locked --features capture --lib
+MEDIADEKA_LIBMPV_PATH="$runtime" MEDIADEKA_PROFILE_DIR="$(mktemp -d)" ./target/debug/mediadeka
 ```
 
-В графической сессии запустите `MEDIADEKA_PROFILE_DIR="$(mktemp -d)" ./target/debug/mediadeka` и выберите «Гостевой вход». Обычный профиль Linux хранится в `$XDG_DATA_HOME/Mediadeka/app2/` или `~/.local/share/Mediadeka/app2/` при пустом, незаданном либо относительном `XDG_DATA_HOME`. На macOS профиль хранится в `~/Library/Application Support/Mediadeka/app2/`.
-
-Для звука в сборке из исходников нужен libmpv с клиентским API 2.3 или новее в ABI 2.x. В Ubuntu 24.04 штатная версия предоставляет API 2.2. Используйте `scripts/Build-Libmpv.sh`, чтобы собрать совместимую библиотеку, и задайте её абсолютный путь в `MEDIADEKA_LIBMPV_PATH` при локальной разработке.
+Выберите «Гостевой вход» для локальной музыки. Обычный профиль Linux хранится в `$XDG_DATA_HOME/Mediadeka/app2/` или `~/.local/share/Mediadeka/app2/` при пустом, незаданном либо относительном `XDG_DATA_HOME`. На macOS профиль хранится в `~/Library/Application Support/Mediadeka/app2/`.
 
 ## Пакет сборки
 
@@ -86,7 +123,7 @@ pwsh -File scripts/Build-Release.ps1
 
 Скрипт компилирует оптимизированную сборку с `--locked` и `fluid-glass-default`, скачивает закреплённую сборку libmpv и проверяет её SHA-256. В `dist/` появляются ZIP с `mediadeka.exe` и `libmpv-2.dll` и файл `SHA256SUMS.txt`. Файл `build-info.json` внутри ZIP указывает исходный коммит, версию Rust, хеши EXE и DLL и источник libmpv.
 
-На Linux и macOS зависимости для сборки перечислены в [нативном CI](.github/workflows/linux-macos.yml). Для упаковки запустите из корня репозитория `bash scripts/Build-Libmpv.sh dist/runtime` и `bash scripts/Build-Desktop-Release.sh dist/runtime dist`.
+Для Linux и macOS готовые пакеты, команды и системные зависимости перечислены в разделе сборки выше. На каждой платформе CI проверяет её нативный пакет. [Нативный CI](.github/workflows/linux-macos.yml)
 
 ## Как внести вклад
 

@@ -13,6 +13,7 @@ permissions:
 env:
   RUST_VERSION: '1.100.0'
   CARGO_INCREMENTAL: '0'
+  PR_SOURCE: ${{ github.event.pull_request.head.sha }}
 
 defaults:
   run:
@@ -26,7 +27,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          fetch-depth: 2
           persist-credentials: false
+      - name: Identify the exact source for the package
+        run: bash ../scripts/Select-Desktop-Source.sh
       - name: Install native build and audio dependencies
         run: |
           sudo apt-get update
@@ -70,7 +74,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          fetch-depth: 2
           persist-credentials: false
+      - name: Identify the exact source for the package
+        run: bash ../scripts/Select-Desktop-Source.sh
       - name: Verify Xcode and Metal tools
         run: |
           xcode-select -p

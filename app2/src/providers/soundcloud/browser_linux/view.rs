@@ -336,7 +336,7 @@ fn navigation_matches(action: &NavigationAction, allowed: fn(&str) -> bool) -> b
 }
 
 fn login_navigation(uri: &str) -> bool {
-    uri == "about:blank" || super::super::browser_policy::login_url(uri)
+    matches!(uri, "about:blank" | "about:srcdoc") || super::super::browser_policy::login_url(uri)
 }
 
 fn first_party(uri: &str) -> bool {
@@ -388,6 +388,16 @@ fn poll_events() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_accepts_embedded_provider_documents() {
+        assert!(login_navigation("about:srcdoc"));
+        assert!(login_navigation("https://secure.soundcloud.com/web-auth"));
+        assert!(!login_navigation("about:config"));
+        assert!(!login_navigation(
+            "https://secure.soundcloud.com.example.org/web-auth"
+        ));
+    }
 
     #[test]
     #[ignore = "requires a native Linux graphical session with WebKitGTK"]
