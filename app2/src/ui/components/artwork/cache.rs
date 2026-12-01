@@ -20,6 +20,7 @@ mod variants;
 pub(super) const CACHE_ENTRIES: usize = 64;
 const DECODED_BYTE_BUDGET: usize = 24 * 1024 * 1024;
 const ORIGINAL_ENTRIES: usize = 24;
+const ORIGINAL_BYTE_BUDGET: usize = 20 * 1024 * 1024;
 const STALE_ENTRIES: usize = 16;
 const STALE_BYTE_BUDGET: usize = 8 * 1024 * 1024;
 
@@ -101,19 +102,19 @@ const ORIGINAL_RETRY: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
 struct OriginalSlotState {
-    value: OnceLock<Option<OriginalArtwork>>,
+    value: OnceLock<OriginalArtwork>,
     failed_at: Mutex<Option<Instant>>,
     loading: Mutex<()>,
 }
 
 impl OriginalSlotState {
     fn ready(&self) -> Option<&OriginalArtwork> {
-        self.value.get().and_then(Option::as_ref)
+        self.value.get()
     }
 
     fn installed(original: OriginalArtwork) -> Self {
         let value = OnceLock::new();
-        let _ = value.set(Some(original));
+        let _ = value.set(original);
         Self {
             value,
             ..Self::default()
@@ -191,12 +192,19 @@ impl ArtworkCache {
         bytes: usize,
         ready: Option<ArtworkImage>,
     ) -> Vec<RecentVariant> {
-        if let Some(index) = self
+        let previous = self
             .recent
             .iter()
             .position(|entry| entry.request == request)
-            && let Some(previous) = self.recent.remove(index)
+            .and_then(|index| self.recent.remove(index));
+        if ready.is_some()
+            && previous
+                .as_ref()
+                .is_none_or(|previous| previous.ready.is_none())
         {
+            self.trim_originals();
+        }
+        if let Some(previous) = previous {
             self.decoded_bytes -= previous.bytes;
         }
         self.recent.push_back(RecentVariant {
@@ -233,10 +241,32 @@ impl ArtworkCache {
             .map_or_else(|| Arc::new(OriginalSlotState::default()), |(_, slot)| slot);
         self.originals
             .push_back((source.clone(), Arc::clone(&slot)));
-        if self.originals.len() > ORIGINAL_ENTRIES {
+        while self.originals.len() > ORIGINAL_ENTRIES {
             self.originals.pop_front();
         }
         slot
+    }
+
+    fn trim_originals(&mut self) {
+        let resident_bytes =
+            |slot: &OriginalSlot| slot.ready().map_or(0, |item| item.image.bytes.capacity());
+        let mut bytes = self
+            .originals
+            .iter()
+            .map(|(_, slot)| resident_bytes(slot))
+            .sum::<usize>();
+        self.originals.retain(|(_, slot)| {
+            let size = resident_bytes(slot);
+            if size > 0 && bytes > ORIGINAL_BYTE_BUDGET {
+                bytes -= size;
+                false
+            } else {
+                true
+            }
+        });
+        while self.originals.len() > ORIGINAL_ENTRIES {
+            self.originals.pop_front();
+        }
     }
 
     fn take_stale(&mut self, request: &ArtworkRequest) -> Option<ArtworkImage> {
@@ -433,7 +463,7 @@ impl Asset for Artwork {
                             })();
                             match loaded {
                                 Some(original) => {
-                                    let _ = slot.value.set(Some(original));
+                                    let _ = slot.value.set(original);
                                 }
                                 None => {
                                     if let Ok(mut failed) = slot.failed_at.lock() {
@@ -568,5 +598,48 @@ mod tests {
         assert_eq!(cache.recent.len(), 2);
         assert!(!cache.recent.iter().any(|entry| entry.request == first));
         assert!(cache.decoded_bytes <= DECODED_BYTE_BUDGET);
+    }
+
+    #[test]
+    fn compressed_budget_discards_the_oldest_ready_originals() {
+        let mut cache = ArtworkCache::new(None);
+        for id in 0..3 {
+            let source = ArtworkSource::new(&format!("https://i.scdn.co/image/{id}"), true);
+            let image =
+                Image::from_bytes(gpui::ImageFormat::Png, vec![id; ORIGINAL_BYTE_BUDGET / 2]);
+            let content = disk::image_content(&image).unwrap();
+            let slot = if id == 1 {
+                OriginalSlotState::default()
+            } else {
+                OriginalSlotState::installed(OriginalArtwork {
+                    image,
+                    dimensions: [1, 1],
+                    colors: None,
+                    content,
+                    watch: None,
+                })
+            };
+            cache.originals.push_back((source, Arc::new(slot)));
+        }
+        let next = ArtworkSource::new("https://i.scdn.co/image/extra", true);
+        let image = Image::from_bytes(gpui::ImageFormat::Png, vec![42]);
+        let content = disk::image_content(&image).unwrap();
+        cache.originals.push_back((
+            next,
+            Arc::new(OriginalSlotState::installed(OriginalArtwork {
+                image,
+                dimensions: [1, 1],
+                colors: None,
+                content,
+                watch: None,
+            })),
+        ));
+
+        cache.trim_originals();
+
+        assert_eq!(cache.originals.len(), 3);
+        assert!(cache.originals[0].0.url.ends_with("/1"));
+        assert!(cache.originals[0].1.ready().is_none());
+        assert!(cache.originals[1].0.url.ends_with("/2"));
     }
 }

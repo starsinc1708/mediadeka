@@ -172,12 +172,10 @@ impl Store {
                     && valid_name(name)
                     && entry.file_type()?.is_file()
                     && !indexed.query_row([name], |row| row.get::<_, bool>(0))?
+                    && let Err(error) = fs::remove_file(entry.path())
+                    && error.kind() != std::io::ErrorKind::NotFound
                 {
-                    if let Err(error) = fs::remove_file(entry.path())
-                        && error.kind() != std::io::ErrorKind::NotFound
-                    {
-                        eprintln!("Не удалось удалить несохранённый файл аудиокэша: {error}");
-                    }
+                    eprintln!("Не удалось удалить несохранённый файл аудиокэша: {error}");
                 }
             }
         }

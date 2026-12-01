@@ -195,6 +195,10 @@ fn large_local_playlist_survives_restart_with_order_and_duplicate_occurrences() 
     let playlist = store.local_playlist(id).unwrap().unwrap();
     let a = &playlist.tracks[0];
     let b = &playlist.tracks[1];
+    assert_eq!(
+        store.local_library_tracks().unwrap(),
+        [(id, a.clone()), (id, b.clone())]
+    );
     assert_eq!(a.title, "Tones");
     assert_eq!(a.artist, "Synth");
     assert_eq!(a.duration, Some(1));

@@ -28,6 +28,7 @@ GPU-изображений и скачанного аудио; разделит�
 const CACHE_ENTRIES: usize = 64;
 const DECODED_BYTE_BUDGET: usize = 24 * 1024 * 1024;
 const ORIGINAL_ENTRIES: usize = 24;
+const ORIGINAL_BYTE_BUDGET: usize = 20 * 1024 * 1024;
 const STALE_ENTRIES: usize = 16;
 const STALE_BYTE_BUDGET: usize = 8 * 1024 * 1024;
 ```
@@ -40,7 +41,7 @@ const STALE_BYTE_BUDGET: usize = 8 * 1024 * 1024;
 | HTTP-соединения | `providers::transport` | агент | пул ureq |
 | Обложки на диске | `ui::components::artwork::disk` | source URL | бюджет диска |
 | Декодированные варианты | `ArtworkCache::recent` | `ArtworkRequest` | 64 записи / 24 MiB |
-| Оригиналы | `ArtworkCache::originals` | `ArtworkSource` | 24 |
+| Сжатые оригиналы | `ArtworkCache::originals` | `ArtworkSource` | 24 / 20 MiB после обработки загрузки |
 | Устаревшие варианты | `ArtworkCache::stale_variants` | `ArtworkRequest` | 16 / 8 MiB |
 | Скачанное аудио | `sound_cache` | `LikeIdentity` | LRU по байтам |
 
@@ -54,7 +55,13 @@ const STALE_BYTE_BUDGET: usize = 8 * 1024 * 1024;
 - Аудио, скачанное под аккаунтом, удаляется при его отключении, если на файл
   не ссылается другой профиль; файл ставится в `sound_cache_garbage` и
   удаляется после коммита.
-- Незавершённые `.part` старше семи дней удаляются при открытии профиля.
+- Незавершённые файлы в `sound-cache/partial` старше семи дней удаляются при
+  открытии профиля. Подтверждённое аудио перемещается из временной папки
+  в основной кэш под транзакцией SQLite. При повторном открытии файлы
+  новой схемы без записи в индексе удаляются под тем же writer lock.
+- Prefetch обрабатывает связанные объекты отдельно от ближайших строк.
+  Окно опережающего чтения пересчитывается при изменении видимого диапазона,
+  включая resize с неизменной первой строкой.
 
 ## Implementation
 

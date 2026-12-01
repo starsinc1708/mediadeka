@@ -6,8 +6,8 @@ use std::{
 use gpui::App;
 
 use super::{
-    Artwork, ArtworkCache, ArtworkImage, ArtworkRequest, ArtworkSource, ORIGINAL_ENTRIES,
-    OriginalArtwork, OriginalSlotState, source,
+    Artwork, ArtworkCache, ArtworkImage, ArtworkRequest, ArtworkSource, OriginalArtwork,
+    OriginalSlotState, source,
 };
 
 const RETRY_ON_USE: Duration = Duration::from_secs(60 * 60);
@@ -146,9 +146,7 @@ fn install(
             source.clone(),
             Arc::new(OriginalSlotState::installed(image)),
         ));
-        if cache.originals.len() > ORIGINAL_ENTRIES {
-            cache.originals.pop_front();
-        }
+        cache.trim_originals();
     }
     let requests: Vec<_> = cache
         .recent

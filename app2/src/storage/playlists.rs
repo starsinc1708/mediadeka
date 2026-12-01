@@ -1,7 +1,12 @@
 mod folders;
 mod imports;
 
-use std::{collections::HashSet, path::PathBuf, sync::atomic::AtomicBool, time::SystemTime};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
+    time::SystemTime,
+};
 
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -93,16 +98,22 @@ impl Store {
     pub(crate) fn local_playlists(&self) -> Result<Vec<LocalPlaylistSummary>> {
         let connection = self.connect()?;
         let mut statement = connection.prepare(
-            "SELECT playlist.id, playlist.name, track.path, track.added
+            "SELECT playlist.id, playlist.name, track.path, track.added, folder.path
              FROM local_playlist playlist
              LEFT JOIN local_playlist_track track ON track.playlist_id = playlist.id
+             LEFT JOIN local_playlist_folder folder ON folder.playlist_id = playlist.id
              ORDER BY playlist.id DESC, track.ordinal",
         )?;
         let mut rows = statement.query([])?;
         let mut playlists: Vec<LocalPlaylistSummary> = Vec::new();
+        let mut offline_folder = None;
         while let Some(row) = rows.next()? {
             let id = row.get(0)?;
             if playlists.last().is_none_or(|playlist| playlist.id != id) {
+                offline_folder = row
+                    .get::<_, Option<String>>(4)?
+                    .map(PathBuf::from)
+                    .filter(|root| !root.is_dir());
                 playlists.push(LocalPlaylistSummary {
                     id,
                     name: row.get(1)?,
@@ -111,11 +122,16 @@ impl Store {
                     has_files: false,
                 });
             }
-            let playlist = playlists.last_mut().expect("current playlist");
+            let playlist = playlists.last_mut().ok_or(StoreError::InvalidData)?;
             if let Some(path) = row.get::<_, Option<String>>(2)? {
                 playlist.track_count += 1;
-                if !playlist.has_files {
-                    playlist.has_files = std::path::Path::new(&path).is_file();
+                let path = Path::new(&path);
+                if !playlist.has_files
+                    && offline_folder
+                        .as_ref()
+                        .is_none_or(|root| !path.starts_with(root))
+                {
+                    playlist.has_files = path.is_file();
                 }
                 let added: String = row.get(3)?;
                 if playlist
@@ -138,13 +154,15 @@ impl Store {
              ORDER BY added, playlist_id, ordinal",
         )?;
         let mut seen = HashSet::new();
-        Ok(statement
-            .query_map([], |row| Ok((row.get(6)?, file_track(row)?)))?
-            .filter_map(|row: rusqlite::Result<(i64, PlaylistTrack)>| match row {
-                Ok((id, track)) => seen.insert(track.id.clone()).then_some(Ok((id, track))),
-                Err(error) => Some(Err(error)),
-            })
-            .collect::<rusqlite::Result<_>>()?)
+        let mut tracks = Vec::new();
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            if seen.insert(path.clone()) {
+                tracks.push((row.get(6)?, file_track_with_path(row, path)?));
+            }
+        }
+        Ok(tracks)
     }
 
     pub(crate) fn local_library_track(&self, path: &str) -> Result<Option<(i64, PlaylistTrack)>> {
@@ -442,7 +460,10 @@ impl Store {
 }
 
 fn file_track(row: &rusqlite::Row<'_>) -> rusqlite::Result<PlaylistTrack> {
-    let path: String = row.get(0)?;
+    file_track_with_path(row, row.get(0)?)
+}
+
+fn file_track_with_path(row: &rusqlite::Row<'_>, path: String) -> rusqlite::Result<PlaylistTrack> {
     Ok(PlaylistTrack {
         media: Some(Media::File(PathBuf::from(&path))),
         id: path,

@@ -394,7 +394,7 @@ async fn wait_requests(
                     .map(id)
                     .collect::<Vec<_>>(),
                 scheduler
-                    .page
+                    .nearby
                     .iter()
                     .map(|candidate| id(&candidate.key))
                     .collect::<Vec<_>>(),

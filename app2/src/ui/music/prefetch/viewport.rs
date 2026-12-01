@@ -1,9 +1,6 @@
 use std::{cell::RefCell, ops::Range, rc::Rc, time::Duration};
 
-use gpui::{
-    AnyElement, Bounds, Context, IntoElement, ListOffset, ListState, Pixels, Styled, Task, canvas,
-    px,
-};
+use gpui::{AnyElement, Bounds, Context, IntoElement, ListState, Pixels, Styled, Task, canvas, px};
 
 use crate::ui::components::scroll_viewport::ReadAhead;
 
@@ -34,7 +31,7 @@ impl Viewport {
 struct Sample {
     current: Vec<Key>,
     previous: Vec<Key>,
-    list_offset: Option<ListOffset>,
+    list_sample: Option<(Option<Range<usize>>, usize)>,
     read_ahead: ReadAhead,
 }
 
@@ -74,12 +71,6 @@ impl Sample {
         top_inset: Pixels,
     ) -> Option<(Range<usize>, bool)> {
         let offset = list.logical_scroll_top();
-        let previous = self.list_offset.replace(offset);
-        if previous.is_some_and(|previous| {
-            previous.item_ix == offset.item_ix && previous.offset_in_item == offset.offset_in_item
-        }) {
-            return None;
-        }
         let viewport = list.viewport_bounds();
         let first = offset.item_ix.max(prefix).min(prefix + rows);
         let top = viewport.top() + top_inset;
@@ -90,15 +81,32 @@ impl Sample {
             .skip_while(|(_, exposed)| !exposed)
             .map(|(row, _)| row);
         let mut visible = visible;
-        let Some(start) = visible.next() else {
-            return previous.map(|_| (0..0, false));
-        };
-        if previous.is_none() {
-            self.read_ahead.seed(start);
+        let visible = visible.next().map(|start| {
+            let end = visible.last().unwrap_or(start) + 1;
+            start..end
+        });
+        self.read_ahead_for(visible, rows)
+    }
+
+    fn read_ahead_for(
+        &mut self,
+        visible: Option<Range<usize>>,
+        rows: usize,
+    ) -> Option<(Range<usize>, bool)> {
+        let next = (visible, rows);
+        if self.list_sample.as_ref() == Some(&next) {
             return None;
         }
-        let end = visible.last().unwrap_or(start) + 1;
-        let next = self.read_ahead.range(start..end, rows);
+        let previous = self.list_sample.replace(next.clone());
+        let Some(visible) = next.0 else {
+            return previous.and_then(|(previous, _)| previous.map(|_| (0..0, false)));
+        };
+        if previous.is_none_or(|(previous, _)| previous.is_none()) {
+            self.read_ahead.seed(visible.start);
+            return None;
+        }
+        let start = visible.start;
+        let next = self.read_ahead.range(visible, rows);
         let backwards = next.end <= start;
         Some((next, backwards))
     }
@@ -266,5 +274,22 @@ mod tests {
         );
         assert!(sample.take_change().is_none());
         assert!(sample.take_change().is_some_and(|change| change.is_empty()));
+    }
+
+    #[test]
+    fn read_ahead_moves_on_resize_with_the_same_first_row() {
+        let mut sample = Sample::default();
+        assert_eq!(sample.read_ahead_for(Some(20..25), 100), None);
+        assert_eq!(sample.read_ahead_for(Some(20..25), 100), None);
+        assert_eq!(
+            sample.read_ahead_for(Some(20..28), 100),
+            Some((28..36, false))
+        );
+        assert_eq!(
+            sample.read_ahead_for(Some(20..28), 30),
+            Some((28..30, false))
+        );
+        assert_eq!(sample.read_ahead_for(None, 30), Some((0..0, false)));
+        assert_eq!(sample.read_ahead_for(None, 30), None);
     }
 }

@@ -44,9 +44,9 @@ fn audio_prefetch_only_tracks_the_first_upcoming_occurrence() {
 
     prefetch.replace(vec![recording(3), recording(1)], false);
     let replacement = requests.try_recv().unwrap();
-    assert!(initial.ticket.cancelled.load(Ordering::Acquire));
+    assert!(initial.ticket.0.cancelled.load(Ordering::Acquire));
     assert_eq!(replacement.entry.index, 3);
-    assert!(!replacement.ticket.cancelled.load(Ordering::Acquire));
+    assert!(!replacement.ticket.0.cancelled.load(Ordering::Acquire));
 
     prefetch.replace(
         vec![
@@ -55,7 +55,7 @@ fn audio_prefetch_only_tracks_the_first_upcoming_occurrence() {
         ],
         true,
     );
-    assert!(replacement.ticket.cancelled.load(Ordering::Acquire));
+    assert!(replacement.ticket.0.cancelled.load(Ordering::Acquire));
     assert!(requests.is_empty());
 }
 
@@ -68,13 +68,13 @@ fn completed_attempts_are_eligible_for_one_renewal_in_the_final_window() {
     };
     prefetch.replace(vec![recording(1)], false);
     let initial = requests.try_recv().unwrap();
-    initial.ticket.finished.store(true, Ordering::Release);
+    initial.ticket.0.finished.store(true, Ordering::Release);
 
     prefetch.replace(vec![recording(1)], false);
     assert!(requests.is_empty());
     prefetch.replace(vec![recording(1)], true);
     assert_eq!(requests.try_recv().unwrap().entry.index, 1);
-    assert!(initial.ticket.cancelled.load(Ordering::Acquire));
+    assert!(initial.ticket.0.cancelled.load(Ordering::Acquire));
     prefetch.replace(vec![recording(1)], true);
     assert!(requests.is_empty());
 }

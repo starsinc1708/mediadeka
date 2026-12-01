@@ -221,6 +221,7 @@ pub(super) struct CatalogPrefetch {
     viewport: viewport::Viewport,
     route: Option<Key>,
     page: Vec<Candidate>,
+    nearby: Vec<Candidate>,
     queue: Vec<Candidate>,
     maintenance: Vec<Candidate>,
     active: Option<Active>,
@@ -239,6 +240,7 @@ impl CatalogPrefetch {
         self.queue
             .iter()
             .chain(&self.page)
+            .chain(&self.nearby)
             .chain(&self.maintenance)
             .map(|item| (&item.key, item.priority))
             .chain(
@@ -298,6 +300,7 @@ impl CatalogPrefetch {
         self.viewport = Default::default();
         self.intent = None;
         self.page.clear();
+        self.nearby.clear();
         self.cancel_obsolete();
         self.drive(cx);
     }
@@ -552,7 +555,7 @@ impl MainView {
         let scheduler = &mut self.music.prefetch;
         scheduler.read_ahead = None;
         scheduler.viewport = Default::default();
-        scheduler.page.clear();
+        scheduler.nearby.clear();
         scheduler.cancel_obsolete();
         scheduler.drive(cx);
     }
@@ -575,7 +578,9 @@ impl MainView {
             }
         }
         let scheduler = &mut self.music.prefetch;
-        scheduler.page.retain(|pending| keys.contains(&pending.key));
+        scheduler
+            .nearby
+            .retain(|pending| keys.contains(&pending.key));
         scheduler.cancel_obsolete();
         scheduler.drive(cx);
         scheduler.read_ahead = (!covers.is_empty() || !keys.is_empty()).then(|| {
@@ -595,7 +600,7 @@ impl MainView {
                     }
                     let scheduler = &mut view.music.prefetch;
                     scheduler.read_ahead = None;
-                    scheduler.page = keys
+                    scheduler.nearby = keys
                         .into_iter()
                         .map(|key| Candidate {
                             key,
@@ -693,6 +698,7 @@ impl MainView {
         scheduler.intent = None;
         scheduler.route = None;
         scheduler.page.clear();
+        scheduler.nearby.clear();
         scheduler.queue.clear();
         scheduler.maintenance.clear();
         scheduler.recent.clear();

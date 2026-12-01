@@ -244,7 +244,7 @@ impl Sample {
         };
         Self {
             visible: scheduler.viewport.visible().iter().map(id).collect(),
-            nearby: scheduler.page.iter().map(|job| id(&job.key)).collect(),
+            nearby: scheduler.nearby.iter().map(|job| id(&job.key)).collect(),
         }
     }
 }
