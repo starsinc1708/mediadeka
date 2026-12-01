@@ -66,10 +66,34 @@ impl<'a> Auth<'a> {
     }
 }
 
-fn request_with_agent(
+enum ApiEndpoint<'a> {
+    Method(&'a str),
+    BrowseContinuation(&'a str),
+}
+
+impl<'a> From<&'a str> for ApiEndpoint<'a> {
+    fn from(method: &'a str) -> Self {
+        Self::Method(method)
+    }
+}
+
+impl ApiEndpoint<'_> {
+    fn url(self, origin: &str) -> String {
+        match self {
+            Self::Method(method) => {
+                format!("{origin}/youtubei/v1/{method}?prettyPrint=false&alt=json")
+            }
+            Self::BrowseContinuation(token) => format!(
+                "{origin}/youtubei/v1/browse?prettyPrint=false&alt=json&ctoken={token}&continuation={token}"
+            ),
+        }
+    }
+}
+
+fn request_with_agent<'a>(
     agent: &ureq::Agent,
     web: bool,
-    endpoint: &str,
+    endpoint: impl Into<ApiEndpoint<'a>>,
     mut body: Value,
     auth: Option<Auth<'_>>,
     visitor: Option<&str>,
@@ -93,9 +117,7 @@ fn request_with_agent(
         body["isAudioOnly"] = true.into();
     }
     let mut request = agent
-        .post(&format!(
-            "{origin}/youtubei/v1/{endpoint}?prettyPrint=false&alt=json"
-        ))
+        .post(endpoint.into().url(origin))
         .header("Origin", origin)
         .header("User-Agent", BROWSER)
         .header("Accept", "application/json")

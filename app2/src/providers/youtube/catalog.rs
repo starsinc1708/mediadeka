@@ -1,3 +1,5 @@
+mod discography;
+
 use std::{collections::HashSet, sync::atomic::AtomicBool};
 
 use serde_json::{Value, json};
@@ -12,8 +14,9 @@ use crate::{
 };
 
 use super::{
-    Auth, PROVIDER, album_ref, album_run, artist_credits, artist_endpoint, artist_names, browse_id,
-    columns, complete_artist_names, feed, named, playlist, request_with_agent, runs, text,
+    ApiEndpoint, Auth, PROVIDER, album_ref, album_run, artist_credits, artist_endpoint,
+    artist_names, browse_id, columns, complete_artist_names, feed, named, playlist,
+    request_with_agent, runs, text,
 };
 
 pub(in crate::providers) fn read(
@@ -106,9 +109,9 @@ impl<'a> Client<'a> {
         }
     }
 
-    pub(super) fn request(
+    pub(super) fn request<'b>(
         &self,
-        endpoint: &str,
+        endpoint: impl Into<ApiEndpoint<'b>>,
         mut body: Value,
         visitor: Option<&str>,
         cancelled: &AtomicBool,
@@ -193,33 +196,19 @@ fn read_artist(
     let mut shelves = Vec::new();
     named(&data, "musicCarouselShelfRenderer", &mut shelves);
     let mut details = artist_details(header, &shelves, reference);
-    let mut seen = HashSet::new();
-    page.releases = shelves
-        .iter()
-        .flat_map(|shelf| {
-            let label = text(&shelf["header"]["musicCarouselShelfBasicHeaderRenderer"]["title"]);
-            let kind = label.as_deref().and_then(release_label);
-            shelf["contents"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(move |row| (row, kind))
-        })
-        .filter_map(|(row, shelf_kind)| {
-            let card = feed::home_item(row, "Релиз")?;
-            if !card.id.starts_with("browse:MPRE") || !seen.insert(card.id.clone()) {
-                return None;
-            }
-            let metadata = release_metadata(&card.subtitle, shelf_kind);
-            if let Some(kind) = metadata.kind {
-                details
-                    .release_is_single
-                    .insert(card.id.clone(), kind == ReleaseKind::Single);
-            }
-            details.release_metadata.insert(card.id.clone(), metadata);
-            Some(card)
-        })
-        .collect();
+    let visitor = field(&data["responseContext"], "visitorData");
+    let releases = discography::read(&shelves, &reference.id, cancelled, |endpoint, body| {
+        client.request(endpoint, body, visitor.as_deref(), cancelled)
+    })?;
+    for (card, metadata) in releases {
+        if let Some(kind) = metadata.kind {
+            details
+                .release_is_single
+                .insert(card.id.clone(), kind == ReleaseKind::Single);
+        }
+        details.release_metadata.insert(card.id.clone(), metadata);
+        page.releases.push(card);
+    }
     page.artist_details = Some(details);
     let mut songs = Vec::new();
     named(&data, "musicShelfRenderer", &mut songs);
