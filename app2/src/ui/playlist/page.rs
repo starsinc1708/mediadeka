@@ -10,11 +10,7 @@ use crate::ui::fluid_glass::ShellGeometry;
 use crate::ui::music::detail::sticky_hero::CollapsingMediaHero;
 use crate::ui::music::detail_style::HeroSize;
 use crate::ui::theme::playlist::{INK_SECONDARY, metrics};
-use crate::{
-    appearance::TrackDensity,
-    playlist::PlaylistKey,
-    storage::{Store, StoreError},
-};
+use crate::{appearance::TrackDensity, playlist::PlaylistKey, storage::LocalChange};
 use gpui::{
     AnyElement, Context, Div, IntoElement, Pixels, Role, Window, div, list, prelude::*, px, rgb,
 };
@@ -180,12 +176,13 @@ impl MainView {
     pub(in crate::ui) fn choose_track_density(
         &mut self,
         density: TrackDensity,
-    ) -> Result<(), StoreError> {
+        cx: &mut Context<Self>,
+    ) {
         if self.track_density != density {
-            Store::open_default()?.save_track_density(density)?;
             self.apply_track_density(density);
+            self.persist_appearance(LocalChange::TrackDensity(density), cx);
+            cx.notify();
         }
-        Ok(())
     }
 
     pub(in crate::ui) fn focus_playlist_filter(

@@ -56,7 +56,7 @@ impl AudioChannel {
     ];
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AudioResponse {
     pub enabled: bool,
     pub profile: AudioProfile,

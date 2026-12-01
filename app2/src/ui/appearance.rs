@@ -1,22 +1,80 @@
 //! The appearance active in this process.
 
-use gpui::{App, Global};
+use std::{collections::VecDeque, mem::discriminant};
+
+use gpui::{App, Context, Global, Task};
 
 use crate::{
     appearance::{Appearance, GlassPalette, TrackColumn},
-    storage::{Store, StoreError},
+    storage::{LocalChange, Store},
     visual::VisualSettings,
 };
+
+#[derive(Default)]
+pub(super) struct Writes {
+    pending: VecDeque<LocalChange>,
+    writer: Option<Task<()>>,
+    pub(super) changed_density: bool,
+    pub(super) changed_columns: bool,
+}
+
+impl Writes {
+    pub(super) fn is_saving(&self) -> bool {
+        self.writer.is_some()
+    }
+}
 
 impl super::MainView {
     pub(in crate::ui) fn toggle_track_column(
         &mut self,
         column: TrackColumn,
-    ) -> Result<(), StoreError> {
+        cx: &mut Context<Self>,
+    ) {
         let visibility = self.track_column_visibility.toggle(column);
-        Store::open_default()?.save_track_columns(visibility)?;
         self.track_column_visibility = visibility;
-        Ok(())
+        self.persist_appearance(LocalChange::TrackColumns(visibility.hidden_columns()), cx);
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn persist_appearance(
+        &mut self,
+        change: LocalChange,
+        cx: &mut Context<Self>,
+    ) {
+        self.appearance_error = None;
+        let writes = &mut self.appearance_writes;
+        writes.changed_density |= matches!(change, LocalChange::TrackDensity(_));
+        writes.changed_columns |= matches!(change, LocalChange::TrackColumns(_));
+        writes
+            .pending
+            .retain(|pending| discriminant(pending) != discriminant(&change));
+        writes.pending.push_back(change);
+        if writes.writer.is_some() {
+            return;
+        }
+        writes.writer = Some(cx.spawn(async move |view, cx| {
+            while let Ok(Some(change)) =
+                view.update(cx, |view, _| view.appearance_writes.pending.pop_front())
+            {
+                let result = crate::runtime::database()
+                    .spawn(move || Store::open_default()?.write_local_change(change))
+                    .await;
+                if let Err(error) = result {
+                    let _ = view.update(cx, |view, cx| {
+                        let error = format!("Не удалось сохранить оформление: {error}");
+                        eprintln!("{error}");
+                        view.appearance_error = Some(error.clone());
+                        view.player
+                            .update(cx, |player, cx| player.show_notice(error, cx));
+                        cx.notify();
+                    });
+                }
+            }
+            let _ = view.update(cx, |view, cx| {
+                view.appearance_writes.writer = None;
+                view.finish_shutdown(cx);
+            });
+        }));
     }
 }
 

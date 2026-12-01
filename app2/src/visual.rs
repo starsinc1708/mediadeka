@@ -204,7 +204,7 @@ impl PatternParams {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct VisualFlags(u8);
 
 impl VisualFlags {
@@ -317,7 +317,7 @@ impl QualityChoice {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 pub struct VisualSettings {
     pub pattern: PatternSelection,
     pub intensity: f32,
@@ -328,7 +328,7 @@ pub struct VisualSettings {
     pub surface: SurfaceAppearance,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct SurfaceAppearance {
     pub opacity: u8,
     pub blur: u8,

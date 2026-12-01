@@ -108,8 +108,23 @@ pub fn application() -> Application {
     gpui_platform::application().with_assets(assets::Assets)
 }
 
+pub fn run_desktop() {
+    let appearance = Appearance::startup();
+    application().run(move |cx| {
+        #[cfg(target_os = "macos")]
+        crate::install_macos_soundcloud_browser(cx);
+        match open_window(cx, INITIAL_SIZE, true, None, appearance) {
+            Ok(_) => cx.activate(true),
+            Err(error) => {
+                eprintln!("Не удалось открыть окно Mediadeka: {error:#}");
+                std::process::exit(1);
+            }
+        }
+    });
+}
+
 pub fn open_main_window(cx: &mut App) -> gpui::Result<WindowHandle<MainView>> {
-    open_window(cx, INITIAL_SIZE, true, None)
+    open_window(cx, INITIAL_SIZE, true, None, Appearance::startup())
 }
 
 #[cfg(feature = "capture")]
@@ -122,6 +137,7 @@ pub fn open_capture_window(
         (layout.width, layout.height),
         false,
         Some(layout.reduced_motion),
+        Appearance::startup(),
     )
 }
 
@@ -137,6 +153,7 @@ pub fn open_capture_window_visible(
         (layout.width, layout.height),
         true,
         Some(layout.reduced_motion),
+        Appearance::startup(),
     )
 }
 
@@ -145,6 +162,7 @@ fn open_window(
     (width, height): (f32, f32),
     visible: bool,
     fixed_motion: Option<bool>,
+    appearance: Appearance,
 ) -> gpui::Result<WindowHandle<MainView>> {
     let opened = Instant::now();
     let requested_size = size(px(width), px(height));
@@ -174,7 +192,6 @@ fn open_window(
         focus: visible,
         ..Default::default()
     };
-    let appearance = Appearance::startup();
     theme::install(cx);
     appearance::install(cx, appearance);
     design_system::icons::install(cx);
@@ -237,6 +254,7 @@ pub struct MainView {
     track_density: TrackDensity,
     track_column_visibility: TrackColumnVisibility,
     appearance_error: Option<String>,
+    appearance_writes: appearance::Writes,
     appearance_notice: Option<String>,
     gallery_open: bool,
     appearance_quality_select: components::overlay::Select,
@@ -481,6 +499,7 @@ impl MainView {
             track_density: Default::default(),
             track_column_visibility: Default::default(),
             appearance_error: None,
+            appearance_writes: appearance::Writes::default(),
             appearance_notice: None,
             gallery_open: false,
             appearance_quality_select: components::overlay::Select::new(830, cx),
@@ -586,8 +605,12 @@ impl MainView {
                 })
                 .await;
             let _ = view.update(cx, |view, cx| {
-                view.apply_track_density(density);
-                view.track_column_visibility = columns;
+                if !view.appearance_writes.changed_density {
+                    view.apply_track_density(density);
+                }
+                if !view.appearance_writes.changed_columns {
+                    view.track_column_visibility = columns;
+                }
                 cx.notify();
             });
         })

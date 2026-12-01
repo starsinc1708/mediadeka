@@ -14,7 +14,7 @@ use guise::{Chip, Size, theme};
 
 use crate::{
     appearance::{GlassPalette, TrackColumn, TrackDensity},
-    storage::Store,
+    storage::LocalChange,
     ui::{
         MainView,
         components::{Activate, button, glass_control::Tone},
@@ -184,11 +184,7 @@ impl MainView {
                             glass,
                         )
                         .on_activate(cx.listener(move |view, _, _, cx| {
-                            match view.choose_track_density(density) {
-                                Ok(()) => view.appearance_error = None,
-                                Err(error) => view.appearance_error = Some(error.to_string()),
-                            }
-                            cx.notify();
+                            view.choose_track_density(density, cx);
                         }))
                     }),
             )
@@ -222,11 +218,7 @@ impl MainView {
                             .tab_order(PALETTE_ORDER + 28 + index as isize)
                             .checked(self.track_column_visibility.shows(column))
                             .on_change(cx.listener(move |view, _, _, cx| {
-                                view.appearance_error = view
-                                    .toggle_track_column(column)
-                                    .err()
-                                    .map(|error| error.to_string());
-                                cx.notify();
+                                view.toggle_track_column(column, cx);
                             }))
                     }),
             )
@@ -244,18 +236,7 @@ impl MainView {
                 backdrop.set_palette(palette, artwork.as_deref(), cx)
             });
         }
-        self.persist_palette();
+        self.persist_appearance(LocalChange::Palette(palette), cx);
         cx.notify();
-    }
-
-    fn persist_palette(&mut self) {
-        match Store::open_default()
-            .and_then(|store| store.save_glass_palette(self.appearance.palette))
-        {
-            Ok(()) => self.appearance_error = None,
-            Err(error) => {
-                self.appearance_error = Some(format!("Не удалось сохранить оформление: {error}"))
-            }
-        }
     }
 }

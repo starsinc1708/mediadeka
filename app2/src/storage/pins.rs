@@ -305,12 +305,15 @@ impl Store {
     }
 }
 
-fn validate(pin: &NewPin) -> Result<()> {
+pub(super) fn validate(pin: &NewPin) -> Result<()> {
     if pin.id.object_id.trim().is_empty() {
         return Err(StoreError::InvalidData);
     }
     match pin.id.provider {
-        None if pin.id.kind != PinnedKind::Playlist || pin.title.is_some() => {
+        None if pin.id.kind != PinnedKind::Playlist
+            || pin.title.is_some()
+            || pin.id.object_id.parse::<i64>().is_err() =>
+        {
             Err(StoreError::InvalidData)
         }
         None => Ok(()),

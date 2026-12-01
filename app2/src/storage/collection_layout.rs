@@ -168,8 +168,16 @@ impl Store {
         }
     }
 
-    pub(crate) fn save_track_density(&self, density: TrackDensity) -> Result<()> {
-        self.connect()?.execute(
+    #[cfg(test)]
+    fn save_track_density(&self, density: TrackDensity) -> Result<()> {
+        Self::save_track_density_in(&self.connect()?, density)
+    }
+
+    pub(super) fn save_track_density_in(
+        connection: &Connection,
+        density: TrackDensity,
+    ) -> Result<()> {
+        connection.execute(
             "INSERT INTO track_density (id, density) VALUES (1, ?1)
              ON CONFLICT (id) DO UPDATE SET density = excluded.density",
             [density.as_str()],
@@ -177,8 +185,16 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn save_track_columns(&self, visibility: TrackColumnVisibility) -> Result<()> {
-        self.connect()?.execute(
+    #[cfg(test)]
+    fn save_track_columns(&self, visibility: TrackColumnVisibility) -> Result<()> {
+        Self::save_track_columns_in(&self.connect()?, visibility)
+    }
+
+    pub(super) fn save_track_columns_in(
+        connection: &Connection,
+        visibility: TrackColumnVisibility,
+    ) -> Result<()> {
+        connection.execute(
             "INSERT INTO track_density (id, density, hidden_columns) VALUES (1, ?1, ?2)
              ON CONFLICT (id) DO UPDATE SET hidden_columns = excluded.hidden_columns",
             params![

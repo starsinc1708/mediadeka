@@ -29,7 +29,7 @@ pub(crate) mod test_support;
 use std::{
     fmt, fs, io,
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{Mutex, OnceLock},
     time::{Duration, SystemTime},
 };
 
@@ -271,6 +271,13 @@ impl Store {
     }
     pub(crate) fn open_default() -> Result<Self> {
         static DEFAULT: OnceLock<Store> = OnceLock::new();
+        static OPENING: Mutex<()> = Mutex::new(());
+        if let Some(store) = DEFAULT.get() {
+            return Ok(store.clone());
+        }
+        let _opening = OPENING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(store) = DEFAULT.get() {
             return Ok(store.clone());
         }

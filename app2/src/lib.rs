@@ -18,7 +18,7 @@ mod visual;
 #[cfg(all(windows, feature = "capture"))]
 pub use soloist::seed_soloist_startup_capture;
 
-pub use ui::{application, open_main_window};
+pub use ui::{application, open_main_window, run_desktop};
 
 #[cfg(target_os = "macos")]
 #[doc(hidden)]

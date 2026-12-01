@@ -1,4 +1,4 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{Result, Store, StoreError};
 use crate::{
@@ -179,11 +179,16 @@ impl Store {
             .transpose()
     }
 
-    /// Writes only the palette. A concurrent visual change from another window
-    /// keeps its columns; the default pattern is used only when the profile has
-    /// no row yet.
-    pub(crate) fn save_glass_palette(&self, palette: GlassPalette) -> Result<()> {
-        self.connect()?.execute(
+    #[cfg(test)]
+    fn save_glass_palette(&self, palette: GlassPalette) -> Result<()> {
+        Self::save_glass_palette_in(&self.connect()?, palette)
+    }
+
+    pub(super) fn save_glass_palette_in(
+        connection: &Connection,
+        palette: GlassPalette,
+    ) -> Result<()> {
+        connection.execute(
             &format!(
                 "INSERT INTO appearance (id, {COLUMNS}) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT (id) DO UPDATE SET glass_palette = excluded.glass_palette"
@@ -193,13 +198,17 @@ impl Store {
         Ok(())
     }
 
-    /// Writes visual layers and audio response preferences together.
-    pub(crate) fn save_visual(
-        &self,
+    #[cfg(test)]
+    fn save_visual(&self, visual: VisualSettings, initial_palette: GlassPalette) -> Result<()> {
+        Self::save_visual_in(&self.connect()?, visual, initial_palette)
+    }
+
+    pub(super) fn save_visual_in(
+        connection: &Connection,
         visual: VisualSettings,
         initial_palette: GlassPalette,
     ) -> Result<()> {
-        self.connect()?.execute(
+        connection.execute(
             &format!(
                 "INSERT INTO appearance (id, {COLUMNS}, {AUDIO_COLUMNS}, {SURFACE_COLUMNS})
                  VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)

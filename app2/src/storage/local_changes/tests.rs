@@ -8,8 +8,10 @@ use std::{
 
 use super::*;
 use crate::{
+    appearance::TrackColumn,
     model::ProviderId,
     storage::{CollectionDisplay, CollectionView, PanelState, PanelTab, PinnedKind},
+    visual::{PatternId, PatternSelection},
 };
 
 const FIXTURE: &str = "MEDIADEKA_TEST_LOCAL_CHANGE_FIXTURE";
@@ -79,6 +81,13 @@ fn staged_local_changes_survive_process_kill_and_replay_once() {
         }
     );
     assert_eq!(store.workspace_route().unwrap().as_deref(), Some("history"));
+    let restored = store.appearance().unwrap().unwrap();
+    assert_eq!(restored.palette, GlassPalette::Solar);
+    assert_eq!(restored.visual, visual());
+    assert_eq!(
+        store.track_display().unwrap(),
+        (TrackDensity::Compact, columns())
+    );
     let quarantined = store
         .connect()
         .unwrap()
@@ -131,6 +140,10 @@ fn stage_changes_then_hold(profile: &Path) -> ! {
             CollectionDisplayChange::CardEdge(176),
         ),
         LocalChange::WorkspaceRoute("history".into()),
+        LocalChange::Palette(GlassPalette::Solar),
+        LocalChange::Visual(visual(), GlassPalette::Acid),
+        LocalChange::TrackDensity(TrackDensity::Compact),
+        LocalChange::TrackColumns(columns().hidden_columns()),
     ] {
         stage(&connection, &change).unwrap();
     }
@@ -142,6 +155,17 @@ fn stage_changes_then_hold(profile: &Path) -> ! {
     loop {
         thread::park();
     }
+}
+
+fn visual() -> VisualSettings {
+    VisualSettings {
+        pattern: PatternSelection::Fixed(PatternId::LiquidMetal),
+        ..Default::default()
+    }
+}
+
+fn columns() -> TrackColumnVisibility {
+    TrackColumnVisibility::default().toggle(TrackColumn::Album)
 }
 
 fn identity(id: &str) -> PinId {

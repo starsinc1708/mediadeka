@@ -9,7 +9,7 @@ use gpui::{
 use guise::{Size, Switch, theme};
 
 use crate::{
-    storage::Store,
+    storage::LocalChange,
     ui::{
         MainView,
         components::{
@@ -505,21 +505,8 @@ impl MainView {
         if let Some(backdrop) = &self.fluid_backdrop {
             backdrop.update(cx, |backdrop, cx| backdrop.set_visual(visual, window, cx));
         }
-        self.persist_visual();
+        self.persist_appearance(LocalChange::Visual(visual, self.appearance.palette), cx);
         cx.notify();
-    }
-
-    fn persist_visual(&mut self) {
-        // The active palette becomes the initial row value when the profile has
-        // none. On an existing row only the visual columns change.
-        match Store::open_default()
-            .and_then(|store| store.save_visual(self.appearance.visual, self.appearance.palette))
-        {
-            Ok(()) => self.appearance_error = None,
-            Err(error) => {
-                self.appearance_error = Some(format!("Не удалось сохранить оформление: {error}"))
-            }
-        }
     }
 
     fn copy_visual_preset(&mut self, cx: &mut Context<Self>) {

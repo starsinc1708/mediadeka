@@ -796,20 +796,14 @@ impl MainView {
             Command::AddFiles(id) => self.add_files_to_playlist(id, cx),
             Command::Import(kind) => self.choose_playlist_paths(kind, cx),
             Command::Edit(edit) => self.edit_local_playlist(edit, window, cx),
-            Command::Density(density) => {
-                if let Err(error) = self.choose_track_density(density) {
-                    self.playlist.notice = Some(format!("Не удалось сохранить плотность: {error}"));
-                }
-            }
+            Command::Density(density) => self.choose_track_density(density, cx),
             Command::Album | Command::Date => {
                 let column = if matches!(command, Command::Album) {
                     TrackColumn::Album
                 } else {
                     TrackColumn::Date
                 };
-                if let Err(error) = self.toggle_track_column(column) {
-                    self.playlist.notice = Some(format!("Не удалось сохранить колонки: {error}"));
-                }
+                self.toggle_track_column(column, cx);
             }
         }
         cx.notify();

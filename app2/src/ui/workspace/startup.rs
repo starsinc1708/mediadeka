@@ -233,6 +233,7 @@ impl MainView {
             || self.history.is_writing()
             || self.pins.is_writing()
             || self.panel.is_saving()
+            || self.appearance_writes.is_saving()
             || self.likes.is_writing_local()
             || (!self.workspace.startup.network_grace_elapsed && self.likes.is_writing_remote())
             || self.music.is_saving_collection_display()

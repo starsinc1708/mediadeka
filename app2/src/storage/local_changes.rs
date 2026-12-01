@@ -1,7 +1,15 @@
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
-use super::{CollectionDisplayChange, CollectionKind, NewPin, PanelChange, PinId, Result, Store};
+use crate::{
+    appearance::{GlassPalette, TrackColumnVisibility, TrackDensity},
+    visual::{AudioResponse, VisualFlags, VisualSettings},
+};
+
+use super::{
+    CollectionDisplay, CollectionDisplayChange, CollectionKind, NewPin, PanelChange, PinId, Result,
+    Store, StoreError,
+};
 
 pub(super) const MIGRATION: &str = "CREATE TABLE local_change (
     id INTEGER PRIMARY KEY,
@@ -24,9 +32,46 @@ pub(crate) enum LocalChange {
     Panel(PanelChange),
     Collection(CollectionKind, CollectionDisplayChange),
     WorkspaceRoute(String),
+    Palette(GlassPalette),
+    Visual(VisualSettings, GlassPalette),
+    TrackDensity(TrackDensity),
+    TrackColumns(u8),
 }
 
 impl LocalChange {
+    fn validate(&self) -> Result<()> {
+        match self {
+            Self::Pin(pin) => super::pins::validate(pin),
+            Self::Panel(PanelChange {
+                width_dip: Some(0), ..
+            }) => Err(StoreError::InvalidData),
+            Self::Collection(_, CollectionDisplayChange::CardEdge(edge))
+                if !(CollectionDisplay::MIN_CARD_EDGE..=CollectionDisplay::MAX_CARD_EDGE)
+                    .contains(edge) =>
+            {
+                Err(StoreError::InvalidData)
+            }
+            Self::TrackColumns(bits) if TrackColumnVisibility::parse(*bits).is_none() => {
+                Err(StoreError::InvalidData)
+            }
+            Self::Visual(visual, _)
+                if !visual.intensity.is_finite()
+                    || !visual.speed.is_finite()
+                    || visual.effects.bits() > VisualFlags::ALL.bits()
+                    || AudioResponse::from_stored(
+                        visual.audio.enabled,
+                        visual.audio.profile,
+                        visual.audio.sensitivity(),
+                        visual.audio.channels(),
+                    )
+                    .is_none() =>
+            {
+                Err(StoreError::InvalidData)
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn apply(self, connection: &Connection) -> Result<()> {
         match self {
             Self::Pin(pin) => {
@@ -57,6 +102,15 @@ impl LocalChange {
                 Store::save_collection_display_in(connection, kind, change)?;
             }
             Self::WorkspaceRoute(route) => Store::save_workspace_route_in(connection, &route)?,
+            Self::Palette(palette) => Store::save_glass_palette_in(connection, palette)?,
+            Self::Visual(visual, initial_palette) => {
+                Store::save_visual_in(connection, visual, initial_palette)?
+            }
+            Self::TrackDensity(density) => Store::save_track_density_in(connection, density)?,
+            Self::TrackColumns(bits) => Store::save_track_columns_in(
+                connection,
+                TrackColumnVisibility::parse(bits).ok_or(StoreError::InvalidData)?,
+            )?,
         }
         Ok(())
     }
@@ -81,6 +135,7 @@ impl Store {
 }
 
 fn stage(connection: &Connection, change: &LocalChange) -> Result<()> {
+    change.validate()?;
     let payload = serde_json::to_string(change)?;
     connection.execute("INSERT INTO local_change (payload) VALUES (?1)", [payload])?;
     Ok(())
@@ -96,12 +151,18 @@ fn replay(connection: &mut Connection) -> Result<()> {
         )
         .optional()?
     {
-        match serde_json::from_str::<LocalChange>(&payload) {
+        let change = serde_json::from_str::<LocalChange>(&payload)
+            .map_err(|error| error.to_string())
+            .and_then(|change| {
+                change.validate().map_err(|error| error.to_string())?;
+                Ok(change)
+            });
+        match change {
             Ok(change) => change.apply(&transaction)?,
             Err(error) => {
                 transaction.execute(
                     "INSERT INTO invalid_local_change (payload, reason) VALUES (?1, ?2)",
-                    params![payload, error.to_string()],
+                    params![payload, error],
                 )?;
                 eprintln!(
                     "Mediadeka: локальное изменение {id} отложено из-за неподдерживаемого формата."
