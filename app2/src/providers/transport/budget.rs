@@ -312,7 +312,7 @@ mod tests {
         let (started, waiting) = mpsc::channel();
         let worker = thread::spawn(move || {
             started.send(()).unwrap();
-            budget.acquire(Priority::Background, None).unwrap();
+            let _second = budget.acquire(Priority::Background, None).unwrap();
         });
         waiting.recv().unwrap();
         thread::sleep(Duration::from_millis(80));
