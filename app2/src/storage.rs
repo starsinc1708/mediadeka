@@ -318,6 +318,9 @@ impl Store {
             connection.pragma_update(None, "journal_mode", "WAL")?;
         }
         store.clean_stale_partials();
+        if let Err(error) = store.recover_sound_cache() {
+            eprintln!("Не удалось восстановить аудиокэш Mediadeka: {error}");
+        }
         Ok(store)
     }
 

@@ -14,6 +14,7 @@ use super::{Result, Store, existing_file, valid_name};
 use crate::storage::StoreError;
 
 const MAX_CACHE_BYTES: i64 = 2 * 1024 * 1024 * 1024;
+const PUBLISHED_PREFIX: &str = "audio-published-";
 
 impl Store {
     pub(crate) fn publish_cached_audio(
@@ -42,10 +43,9 @@ impl Store {
             return Ok(false);
         }
         let directory = self.audio_directory();
-        fs::create_dir_all(&directory)?;
         let mut output = tempfile::Builder::new()
-            .prefix("audio-")
-            .tempfile_in(&directory)?;
+            .prefix(PUBLISHED_PREFIX)
+            .tempfile_in(self.sound_partial_directory()?)?;
         if std::io::copy(&mut input, &mut output)? != size as u64 {
             return Err(StoreError::InvalidData);
         }
@@ -139,9 +139,10 @@ impl Store {
                 return Ok(false);
             }
         }
-        let path = output
+        let path = directory.join(name);
+        output
             .into_temp_path()
-            .keep()
+            .persist_noclobber(&path)
             .map_err(|error| error.error)?;
         if let Err(error) = transaction.commit() {
             let _ = fs::remove_file(path);
@@ -149,6 +150,39 @@ impl Store {
         }
         self.clean_sound_cache()?;
         Ok(true)
+    }
+
+    pub(in crate::storage) fn recover_sound_cache(&self) -> Result<()> {
+        let directory = self.audio_directory();
+        let mut files = match fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        {
+            let mut indexed = transaction
+                .prepare_cached("SELECT EXISTS(SELECT 1 FROM sound_cache WHERE file_name=?1)")?;
+            for entry in &mut files {
+                let entry = entry?;
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else { continue };
+                if name.starts_with(PUBLISHED_PREFIX)
+                    && valid_name(name)
+                    && entry.file_type()?.is_file()
+                    && !indexed.query_row([name], |row| row.get::<_, bool>(0))?
+                {
+                    if let Err(error) = fs::remove_file(entry.path())
+                        && error.kind() != std::io::ErrorKind::NotFound
+                    {
+                        eprintln!("Не удалось удалить несохранённый файл аудиокэша: {error}");
+                    }
+                }
+            }
+        }
+        transaction.commit()?;
+        self.clean_sound_cache()
     }
 
     pub(crate) fn clean_sound_cache(&self) -> Result<()> {
@@ -209,6 +243,32 @@ mod tests {
                 }),
             },
         }
+    }
+
+    #[test]
+    fn opening_the_profile_reclaims_an_interrupted_publication() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let fixture = directory.path().join("fixture.bin");
+        fs::write(&fixture, b"audio").unwrap();
+        let quality = AudioQuality::new("mp3".into(), Some(128_000), 44_100);
+        let track = entry("kept");
+        assert!(
+            store
+                .publish_cached_audio(&track, &fixture, &quality)
+                .unwrap()
+        );
+        let audio_directory = store.audio_directory();
+        let interrupted = audio_directory.join("audio-published-interrupted");
+        fs::write(&interrupted, b"orphan").unwrap();
+        let older_publication = audio_directory.join("audio-legacy");
+        fs::write(&older_publication, b"legacy").unwrap();
+
+        let reopened = Store::open(directory.path()).unwrap();
+        assert!(!interrupted.exists());
+        assert!(older_publication.exists());
+        let cached = reopened.cached_audio(&track).unwrap().unwrap();
+        assert_eq!(fs::read(cached.path).unwrap(), b"audio");
     }
 
     #[test]
