@@ -49,6 +49,14 @@ pub(crate) fn apply_local_folder_changes(
 
 ## Invariants
 
+- `local_library_tracks` дедуплицирует пути в SQLite оконной функцией
+  `ROW_NUMBER() OVER (PARTITION BY path ORDER BY added, playlist_id, ordinal)`
+  и возвращает первое вхождение; ручной `HashSet` не участвует.
+- `local_library_matches(words, limit)` применяет к выборке те же слова,
+  что и поиск интерфейса, и ограничивает результат в SQL. Слова проходят
+  через `mediadeka_normalize` — детерминированную SQL-функцию над
+  `model::normalized`, поэтому регистронезависимый поиск, `ё → е` и
+  многословные запросы совпадают с индексом.
 - Windows watcher использует `ReadDirectoryChangesW` с буфером 64 KiB и
   возвращает абсолютные пути; переполнение или ошибка даёт полный скан.
 - События копятся 400 мс; пачка применяется одной транзакцией.
@@ -84,5 +92,7 @@ flowchart LR
 
 ## Constraints
 
+- Оконные функции SQLite требуют версии 3.25 или новее; bundled rusqlite и
+  системные SQLite целевых платформ это выполняют.
 - Не удалять строки при недоступном накопителе.
 - Не выполнять сканирование на foreground-потоке.

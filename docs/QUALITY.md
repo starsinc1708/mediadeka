@@ -88,6 +88,16 @@ E2E запускает процессы с `MEDIADEKA_NATIVE_E2E=1`, чтобы 
 и проверяет отмену и повторное использование потока после редактирования очереди.
 `cargo xtask quality --smoke` отдельно проверяет открытие и закрытие окна.
 
+## Проверка перенаправления авторизации
+
+`cargo test --locked --features capture --lib
+mpv_keeps_authorization_at_the_redirect_origin -- --ignored --nocapture`
+запускает два loopback-origin: первый отвечает редиректом на второй.
+Проверка требует, чтобы `Authorization` пришёл на исходный origin и
+отсутствовал на цели редиректа. На Windows `libmpv-2.dll` кладётся рядом
+с тестовым EXE; на Linux и macOS используется системный libmpv. Отчёт
+Windows-сборки: `app2/target/acceptance/stage2-gpui/mpv-redirect-auth.txt`.
+
 ## Профилирование D3D11
 
 `cargo xtask quality --performance` запускает `capture-window` на Windows.

@@ -54,7 +54,7 @@ providers: model, profile, telemetry
 runtime:
 soloist: playback, providers, storage
 state: music, providers, storage
-storage: appearance, integrations, music, playback, playlist, profile, providers, telemetry, visual
+storage: appearance, integrations, model, music, playback, playlist, profile, providers, telemetry, visual
 telemetry: model
 ui: appearance, integrations, media_session, model, music, playback, playlist, providers, runtime, soloist, state, storage, telemetry, visual, gpui (external)
 visual:
@@ -67,7 +67,9 @@ visual:
   из `providers` в `music`, `ui` и `visual`. Адаптеры берут DTO из `model`,
   а credentials получает вызывающий сценарий.
 - `model` и `profile` не зависят от других модулей crate.
-- `storage` не знает о GPUI.
+- `storage` не знает о GPUI. Поиск локальной медиатеки использует
+  детерминированную SQL-функцию `mediadeka_normalize`, которая вызывает
+  `model::normalized`; доменный словарь остаётся листом графа.
 - Один владелец общего механизма: HTTP — `providers::transport`,
   соединение — `storage::connection_lock`, материалы — `ui::fluid_glass`,
   идентификаторы и публичные адреса объектов — `model::reference`.
