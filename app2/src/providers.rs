@@ -323,16 +323,88 @@ pub(crate) fn restore_in_profile(
 
 pub(crate) use soundcloud::clear_browser_session as clear_soundcloud_browser_session;
 
-pub(crate) fn renew(session: &mut Session, cancelled: &AtomicBool) -> Result<(), ProviderError> {
-    transport::check_cancelled(cancelled)?;
+const RENEWAL_REUSE: std::time::Duration = std::time::Duration::from_secs(60);
+
+struct RenewalGate {
+    locks:
+        std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::Mutex<()>>>>,
+    recent: std::sync::Mutex<std::collections::HashMap<String, (Credentials, std::time::Instant)>>,
+}
+
+fn renewal_gate() -> &'static RenewalGate {
+    static GATE: std::sync::OnceLock<RenewalGate> = std::sync::OnceLock::new();
+    GATE.get_or_init(|| RenewalGate {
+        locks: std::sync::Mutex::new(std::collections::HashMap::new()),
+        recent: std::sync::Mutex::new(std::collections::HashMap::new()),
+    })
+}
+
+fn renewal_key(credentials: &Credentials) -> Option<String> {
+    match credentials {
+        Credentials::Spotify { refresh_token, .. } => Some(format!("spotify:{refresh_token}")),
+        Credentials::YandexMusic {
+            refresh_token: Some(token),
+            ..
+        } => Some(format!("yandex:{token}")),
+        _ => None,
+    }
+}
+
+fn renewal_lock(key: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
+    let mut locks = renewal_gate()
+        .locks
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    locks
+        .entry(key.to_owned())
+        .or_insert_with(|| std::sync::Arc::new(std::sync::Mutex::new(())))
+        .clone()
+}
+
+fn recent_renewal(key: &str) -> Option<Credentials> {
+    let mut recent = renewal_gate()
+        .recent
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    recent.retain(|_, (_, at)| at.elapsed() < RENEWAL_REUSE);
+    recent.get(key).map(|(credentials, _)| credentials.clone())
+}
+
+fn remember_renewal(key: String, credentials: &Credentials) {
+    renewal_gate()
+        .recent
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(key, (credentials.clone(), std::time::Instant::now()));
+}
+
+fn exchange_credentials(
+    session: &mut Session,
+    cancelled: &AtomicBool,
+) -> Result<(), ProviderError> {
     match session.provider {
         ProviderId::Spotify => spotify::refresh_access_token(&mut session.credentials),
-        ProviderId::YandexMusic => {
-            yandex::renew(&mut session.credentials, cancelled)?;
-            Ok(())
-        }
+        ProviderId::YandexMusic => yandex::renew(&mut session.credentials, cancelled).map(|_| ()),
         _ => Ok(()),
     }
+}
+
+pub(crate) fn renew(session: &mut Session, cancelled: &AtomicBool) -> Result<(), ProviderError> {
+    transport::check_cancelled(cancelled)?;
+    let Some(key) = renewal_key(&session.credentials) else {
+        return exchange_credentials(session, cancelled);
+    };
+    let lock = renewal_lock(&key);
+    let _guard = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(credentials) = recent_renewal(&key) {
+        session.credentials = credentials;
+        return Ok(());
+    }
+    exchange_credentials(session, cancelled)?;
+    remember_renewal(key, &session.credentials);
+    Ok(())
 }
 
 pub(crate) use transport::agent as http_agent;
@@ -373,4 +445,42 @@ pub(crate) fn load_home(
         } => jellyfin::home(server, device, access_token, &session.profile.id),
     }
     .map(HomeUpdate::Complete)
+}
+
+#[cfg(test)]
+mod renewal_tests {
+    use super::*;
+
+    #[test]
+    fn a_recent_exchange_is_reused_for_the_same_refresh_token() {
+        let cached = Credentials::Spotify {
+            client_id: "client".into(),
+            access_token: "cached-access".into(),
+            refresh_token: "concurrent-refresh".into(),
+            access_expires_at: Some(epoch_seconds().unwrap_or_default() + 3600),
+            librespot: None,
+        };
+        remember_renewal(renewal_key(&cached).unwrap(), &cached);
+        let mut session = Session {
+            provider: ProviderId::Spotify,
+            profile: Profile {
+                id: "profile".into(),
+                name: "Profile".into(),
+            },
+            credentials: Credentials::Spotify {
+                client_id: "client".into(),
+                access_token: "stale-access".into(),
+                refresh_token: "concurrent-refresh".into(),
+                access_expires_at: Some(0),
+                librespot: None,
+            },
+            capabilities: Capabilities {
+                home: true,
+                profile_selection: false,
+                device_code: false,
+            },
+        };
+        renew(&mut session, &AtomicBool::new(false)).unwrap();
+        assert!(session.credentials == cached);
+    }
 }
