@@ -169,12 +169,7 @@ fn install(
         .collect();
     for (request, image) in requests {
         if let Some(image) = image {
-            if let Some(previous) = cx.default_global::<ArtworkCache>().take_stale(&request) {
-                cx.defer(move |cx| cx.drop_image(previous.image, None));
-            }
-            cx.default_global::<ArtworkCache>()
-                .stale_variants
-                .push((request.clone(), image));
+            super::park_stale(request.clone(), image, cx);
         }
         cx.remove_asset::<Artwork>(&request);
     }

@@ -20,6 +20,9 @@ mod variants;
 pub(super) const CACHE_ENTRIES: usize = 64;
 const DECODED_BYTE_BUDGET: usize = 24 * 1024 * 1024;
 const ORIGINAL_ENTRIES: usize = 24;
+/// Old variants kept only while a refreshed decode is pending.
+const STALE_ENTRIES: usize = 16;
+const STALE_BYTE_BUDGET: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub(super) struct ArtworkRequest {
@@ -149,6 +152,7 @@ pub(super) struct ArtworkCache {
     clear_task: Option<Task<()>>,
     refreshing: Option<Task<()>>,
     stale_variants: Vec<(ArtworkRequest, ArtworkImage)>,
+    stale_bytes: usize,
 }
 
 pub(super) struct RecentVariant {
@@ -178,6 +182,7 @@ impl ArtworkCache {
             clear_task: None,
             refreshing: None,
             stale_variants: Vec::new(),
+            stale_bytes: 0,
         }
     }
 
@@ -240,7 +245,32 @@ impl ArtworkCache {
             .stale_variants
             .iter()
             .position(|(old, _)| old == request)?;
-        Some(self.stale_variants.swap_remove(index).1)
+        let (_, image) = self.stale_variants.swap_remove(index);
+        self.stale_bytes -= image.bytes;
+        Some(image)
+    }
+}
+
+/// Keep the previous rendered variant while its refresh is pending. The list is
+/// bounded by both entries and bytes so an abandoned page cannot pin GPU images.
+pub(super) fn park_stale(request: ArtworkRequest, image: ArtworkImage, cx: &mut App) {
+    let mut dropped = Vec::new();
+    {
+        let cache = cx.default_global::<ArtworkCache>();
+        if let Some(previous) = cache.take_stale(&request) {
+            dropped.push(previous);
+        }
+        cache.stale_bytes += image.bytes;
+        cache.stale_variants.push((request, image));
+        while cache.stale_variants.len() > STALE_ENTRIES || cache.stale_bytes > STALE_BYTE_BUDGET {
+            let (_, old) = cache.stale_variants.remove(0);
+            cache.stale_bytes -= old.bytes;
+            dropped.push(old);
+        }
+    }
+    for image in dropped {
+        // A canvas in the current frame can still paint this image.
+        cx.defer(move |cx| cx.drop_image(image.image, None));
     }
 }
 
@@ -281,6 +311,11 @@ pub(in crate::ui) fn clear_artwork_cache(cx: &mut App) {
     cache.decoded_bytes = 0;
     for variant in std::mem::take(&mut cache.recent) {
         discard_variant(variant, cx);
+    }
+    let stale = std::mem::take(&mut cx.default_global::<ArtworkCache>().stale_variants);
+    cx.default_global::<ArtworkCache>().stale_bytes = 0;
+    for (_, image) in stale {
+        cx.defer(move |cx| cx.drop_image(image.image, None));
     }
 
     let task = cx.spawn(async move |cx| {
