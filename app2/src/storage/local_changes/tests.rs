@@ -24,6 +24,45 @@ const PANEL: PanelState = PanelState {
 };
 
 #[test]
+fn an_apply_failure_is_quarantined_without_blocking_later_changes() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let connection = store.connect().unwrap();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER reject_route BEFORE INSERT ON workspace_route
+             BEGIN SELECT RAISE(ABORT, 'reject route'); END;",
+        )
+        .unwrap();
+    stage(&connection, &LocalChange::WorkspaceRoute("history".into())).unwrap();
+    stage(
+        &connection,
+        &LocalChange::Panel(PanelChange {
+            open: Some(true),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    drop(connection);
+
+    store.recover_local_changes().unwrap();
+
+    let connection = store.connect().unwrap();
+    let pending: i64 = connection
+        .query_row("SELECT COUNT(*) FROM local_change", [], |row| row.get(0))
+        .unwrap();
+    let reason: String = connection
+        .query_row("SELECT reason FROM invalid_local_change", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(pending, 0);
+    assert!(reason.contains("reject route"), "{reason}");
+    assert!(store.panel_state().unwrap().open);
+    assert_eq!(store.workspace_route().unwrap(), None);
+}
+
+#[test]
 fn staged_local_changes_survive_process_kill_and_replay_once() {
     match env::var(FIXTURE).as_deref() {
         Ok("recover") => {
