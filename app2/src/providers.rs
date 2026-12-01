@@ -414,6 +414,7 @@ pub(crate) fn renew(session: &mut Session, cancelled: &AtomicBool) -> Result<(),
 
 pub(crate) use transport::agent as http_agent;
 pub(crate) use transport::epoch_seconds;
+pub(crate) use transport::{http_cooldown, request_limit, response_limit};
 
 pub fn home(session: &Session, cancelled: &AtomicBool) -> Result<Home, ProviderError> {
     Ok(match load_home(session, cancelled)? {

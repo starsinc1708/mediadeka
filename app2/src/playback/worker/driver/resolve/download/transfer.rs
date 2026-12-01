@@ -14,7 +14,9 @@ use sha2::{Digest, Sha256};
 use tempfile::TempPath;
 use ureq::{Agent, Body, http::Response};
 
-use crate::providers::downloads::DownloadCandidate;
+use crate::providers::{
+    downloads::DownloadCandidate, http_cooldown, request_limit, response_limit,
+};
 
 const MAX_AUDIO_BYTES: u64 = 128 * 1024 * 1024;
 const CHECKPOINT_BYTES: u64 = 1024 * 1024;
@@ -80,6 +82,7 @@ pub(super) fn fetch(
         .timeout_connect(Some(Duration::from_secs(5)))
         .timeout_recv_response(Some(Duration::from_secs(6)))
         .timeout_recv_body(Some(Duration::from_secs(30)))
+        .middleware(http_cooldown)
         .build()
         .into();
     let mut request = agent
@@ -94,7 +97,12 @@ pub(super) fn fetch(
             .header("if-range", saved.validator.value());
     }
     check_cancelled(cancelled)?;
-    let mut response = request.call().map_err(|_| RETRY_MESSAGE.to_owned())?;
+    let mut response = request.call().map_err(|error| {
+        request_limit("Сервер оригинала", &error).unwrap_or_else(|| RETRY_MESSAGE.to_owned())
+    })?;
+    if let Some(message) = response_limit("Сервер оригинала", &response) {
+        return Err(message);
+    }
     if header(&response, "content-encoding").is_some_and(|name| name != "identity") {
         return Err("Передача оригинала использовала недопустимое кодирование.".into());
     }

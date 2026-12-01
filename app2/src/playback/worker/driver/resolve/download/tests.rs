@@ -78,6 +78,53 @@ fn resumes_partial_transfer_in_a_new_attempt_with_a_verified_range() {
     assert!(recorded.load(Ordering::Acquire));
 }
 
+#[test]
+fn original_transfers_and_provider_api_share_the_origin_cooldown() {
+    for seed_from_transfer in [true, false] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let candidate =
+            DownloadCandidate::new(url::Url::parse(&format!("{origin}/original")).unwrap());
+        let directory = tempfile::tempdir().unwrap();
+        let cancelled = AtomicBool::new(false);
+        let download = || transfer::fetch(directory.path(), "fixture", &candidate, &cancelled);
+        let api = || {
+            crate::providers::http_agent()
+                .get(format!("{origin}/catalog"))
+                .call()
+        };
+        thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let path = if seed_from_transfer { "/original" } else { "/catalog" };
+                assert_eq!(request(&stream)[0], format!("GET {path} HTTP/1.1"));
+                stream.write_all(
+                    b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 120\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                ).unwrap();
+            });
+            if seed_from_transfer {
+                let error = download().unwrap_err();
+                assert!(error.contains("HTTP 503") && error.contains("2 мин."));
+            } else {
+                assert_eq!(api().unwrap().status(), 503);
+            }
+            server.join().unwrap();
+        });
+        if seed_from_transfer {
+            let error = api().unwrap_err();
+            assert!(crate::providers::request_limit("Площадка", &error).is_some());
+        } else {
+            let error = download().unwrap_err();
+            assert!(error.contains("HTTP 503") && error.contains("2 мин."));
+        }
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+}
+
 fn result(directory: &Path, codec: &str, bitrate: u32) -> Verified {
     let path = Arc::new(
         tempfile::NamedTempFile::new_in(directory)

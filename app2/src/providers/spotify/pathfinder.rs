@@ -10,7 +10,7 @@ use http_body_util::{BodyExt, Limited};
 use librespot_core::{Error, Session, error::ErrorKind as SpotifyError, spclient::CLIENT_TOKEN};
 use serde_json::{Value, json};
 use tokio::time::timeout;
-use ureq::http::{Request, StatusCode, header};
+use ureq::http::{Request, header};
 
 use crate::providers::{ErrorKind, Home, ProviderError};
 
@@ -91,6 +91,7 @@ impl Operation {
 }
 
 pub(super) async fn home(session: &Session) -> Result<Home, ProviderError> {
+    FEED.check()?;
     let token = session.login5().auth_token().await.map_err(service_error)?;
     let client_token = session
         .spclient()
@@ -145,6 +146,7 @@ async fn catalog_query(
     operation: Operation,
     argument: &str,
 ) -> Result<Value, ProviderError> {
+    FEED.check()?;
     timeout(QUERY_TIMEOUT, async {
         let token = session.login5().auth_token().await.map_err(service_error)?;
         let client_token = session
@@ -233,8 +235,8 @@ async fn send(
         .map_err(service_error)?
         .await
         .map_err(|error| service_error(error.into()))?;
-    if response.status() == StatusCode::TOO_MANY_REQUESTS {
-        return Err(FEED.limited(Step::Feed, response.headers()));
+    if let Some(error) = FEED.limited(Step::Feed, response.status(), response.headers()) {
+        return Err(error);
     }
     if !response.status().is_success() {
         return Err(unavailable());

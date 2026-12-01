@@ -5,14 +5,14 @@ use std::{
 
 use ureq::{
     Body,
-    http::{HeaderMap, Response, StatusCode, header::RETRY_AFTER},
+    http::{HeaderMap, Response, StatusCode},
 };
 
 use crate::providers::{ErrorKind, LoginPrompt, ProviderError, transport};
 
 use super::PROVIDER;
 
-use transport::{DEFAULT_DELAY, display_delay, parse_retry_after};
+use transport::{display_delay, retry_delay};
 
 const CODE_RETRY_WINDOW: Duration = Duration::from_secs(60);
 
@@ -45,19 +45,20 @@ impl Step {
         }
     }
 
-    fn limit_message(self) -> String {
+    fn limit_message(self, status: StatusCode) -> String {
         format!(
-            "Spotify ограничил запросы во время {} (HTTP 429).",
-            self.label()
+            "Spotify ограничил запросы во время {} (HTTP {}).",
+            self.label(),
+            status.as_u16()
         )
     }
 
-    fn error(self, remaining: Duration) -> ProviderError {
+    fn error(self, status: StatusCode, remaining: Duration) -> ProviderError {
         ProviderError::new(
             ErrorKind::Network,
             format!(
                 "{} Повторите через {}.",
-                self.limit_message(),
+                self.limit_message(status),
                 display_delay(remaining)
             ),
         )
@@ -67,7 +68,7 @@ impl Step {
         LoginPrompt::Waiting {
             message: format!(
                 "{} Текущий вход продолжится после паузы в {}.",
-                self.limit_message(),
+                self.limit_message(StatusCode::TOO_MANY_REQUESTS),
                 display_delay(remaining),
             ),
         }
@@ -81,8 +82,10 @@ pub(super) struct LoginRetry<'a> {
 
 pub(super) struct Cooldown(Mutex<Option<Limit>>);
 
+#[derive(Clone, Copy)]
 struct Limit {
     step: Step,
+    status: StatusCode,
     observed: Instant,
     delay: Duration,
 }
@@ -91,11 +94,15 @@ impl Limit {
     fn remaining(&self) -> Duration {
         self.delay.saturating_sub(self.observed.elapsed())
     }
+
+    fn error(&self) -> ProviderError {
+        self.step.error(self.status, self.remaining())
+    }
 }
 
 enum Attempt {
     Response(Response<Body>),
-    Limited(Step, Duration),
+    Limited(Limit),
 }
 
 impl Cooldown {
@@ -103,14 +110,14 @@ impl Cooldown {
         Self(Mutex::new(None))
     }
 
-    fn remaining(&self) -> Option<(Step, Duration)> {
+    fn active(&self) -> Option<Limit> {
         let current = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let limit = current.as_ref()?;
-        let remaining = limit.remaining();
-        (!remaining.is_zero()).then_some((limit.step, remaining))
+        (!limit.remaining().is_zero()).then_some(*limit)
     }
 
-    fn record(&self, step: Step, delay: Duration) {
+    fn observe(&self, step: Step, status: StatusCode, headers: &HeaderMap) -> Option<Limit> {
+        let delay = retry_delay(status, headers, SystemTime::now())?;
         let mut current = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if current
             .as_ref()
@@ -118,22 +125,29 @@ impl Cooldown {
         {
             *current = Some(Limit {
                 step,
+                status,
                 observed: Instant::now(),
                 delay,
             });
         }
+        *current
     }
 
     pub(super) fn check(&self) -> Result<(), ProviderError> {
-        if let Some((step, remaining)) = self.remaining() {
-            return Err(step.error(remaining));
+        if let Some(limit) = self.active() {
+            return Err(limit.error());
         }
         Ok(())
     }
 
-    pub(super) fn limited(&self, step: Step, headers: &HeaderMap) -> ProviderError {
-        let (step, remaining) = self.observe_limit(step, headers);
-        step.error(remaining)
+    pub(super) fn limited(
+        &self,
+        step: Step,
+        status: StatusCode,
+        headers: &HeaderMap,
+    ) -> Option<ProviderError> {
+        self.observe(step, status, headers)
+            .map(|limit| limit.error())
     }
 
     pub(super) fn call(
@@ -142,15 +156,18 @@ impl Cooldown {
         retry: Option<&LoginRetry<'_>>,
         request: impl Fn() -> Result<Response<Body>, ureq::Error>,
     ) -> Result<Response<Body>, ProviderError> {
-        let (limited_step, remaining) = match self.attempt(step, &request)? {
+        let limit = match self.attempt(step, &request)? {
             Attempt::Response(response) => return Ok(response),
-            Attempt::Limited(limited_step, remaining) => (limited_step, remaining),
+            Attempt::Limited(limit) => limit,
         };
-        let Some(retry) = retry.filter(|_| remaining <= step.retry_window()) else {
-            return Err(limited_step.error(remaining));
+        let remaining = limit.remaining();
+        let Some(retry) = retry.filter(|_| {
+            limit.status == StatusCode::TOO_MANY_REQUESTS && remaining <= step.retry_window()
+        }) else {
+            return Err(limit.error());
         };
 
-        (retry.prompt)(limited_step.waiting(remaining));
+        (retry.prompt)(limit.step.waiting(remaining));
         transport::wait(
             retry.cancelled,
             remaining,
@@ -158,7 +175,7 @@ impl Cooldown {
         )?;
         match self.attempt(step, &request)? {
             Attempt::Response(response) => Ok(response),
-            Attempt::Limited(limited_step, remaining) => Err(limited_step.error(remaining)),
+            Attempt::Limited(limit) => Err(limit.error()),
         }
     }
 
@@ -167,38 +184,30 @@ impl Cooldown {
         step: Step,
         request: &impl Fn() -> Result<Response<Body>, ureq::Error>,
     ) -> Result<Attempt, ProviderError> {
-        if let Some((limited_step, remaining)) = self.remaining() {
-            return Ok(Attempt::Limited(limited_step, remaining));
+        if let Some(limit) = self.active() {
+            return Ok(Attempt::Limited(limit));
         }
         let response = request().map_err(|error| transport::network(PROVIDER, error))?;
         if response.status() != StatusCode::TOO_MANY_REQUESTS {
             return Ok(Attempt::Response(response));
         }
-        let (limited_step, remaining) = self.observe_limit(step, response.headers());
-        Ok(Attempt::Limited(limited_step, remaining))
+        Ok(
+            match self.observe(step, response.status(), response.headers()) {
+                Some(limit) => Attempt::Limited(limit),
+                None => Attempt::Response(response),
+            },
+        )
     }
-
-    fn observe_limit(&self, step: Step, headers: &HeaderMap) -> (Step, Duration) {
-        let value = headers
-            .get(RETRY_AFTER)
-            .and_then(|value| value.to_str().ok());
-        let delay = retry_after(value, SystemTime::now());
-        self.record(step, delay);
-        self.remaining().unwrap_or((step, delay))
-    }
-}
-
-fn retry_after(value: Option<&str>, now: SystemTime) -> Duration {
-    value
-        .and_then(|value| parse_retry_after(value, now))
-        .unwrap_or(DEFAULT_DELAY)
 }
 
 #[cfg(test)]
 mod tests {
     use std::{cell::Cell, sync::atomic::Ordering};
 
+    use ureq::http::header::RETRY_AFTER;
+
     use super::*;
+    use transport::DEFAULT_DELAY;
 
     fn reply(status: StatusCode, delay: &str) -> Response<Body> {
         Response::builder()
@@ -213,7 +222,9 @@ mod tests {
         let feed = Cooldown::new();
         let accounts = Cooldown::new();
         let response = reply(StatusCode::TOO_MANY_REQUESTS, "90");
-        let error = feed.limited(Step::Feed, response.headers());
+        let error = feed
+            .limited(Step::Feed, response.status(), response.headers())
+            .unwrap();
         assert_eq!(error.kind, ErrorKind::Network);
         assert!(error.message.contains("2 мин."));
         assert_eq!(feed.check().unwrap_err(), error);
@@ -221,21 +232,62 @@ mod tests {
     }
 
     #[test]
+    fn feed_honors_service_unavailable_only_with_a_valid_retry_after() {
+        let feed = Cooldown::new();
+        let response = reply(StatusCode::SERVICE_UNAVAILABLE, "invalid");
+        assert!(
+            feed.limited(Step::Feed, response.status(), response.headers())
+                .is_none()
+        );
+        assert!(feed.check().is_ok());
+        let response = reply(StatusCode::SERVICE_UNAVAILABLE, "120");
+        let error = feed
+            .limited(Step::Feed, response.status(), response.headers())
+            .unwrap();
+        assert_eq!(error.kind, ErrorKind::Network);
+        assert!(error.message.contains("HTTP 503"));
+        assert!(error.message.contains("2 мин."));
+        assert_eq!(feed.check().unwrap_err(), error);
+    }
+
+    #[test]
     fn reads_retry_after_seconds_and_date() {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(784_111_700);
         let in_45_seconds = httpdate::fmt_http_date(now + Duration::from_secs(45));
-        assert_eq!(retry_after(Some(" 17 "), now), Duration::from_secs(17));
-        assert_eq!(
-            retry_after(Some(&in_45_seconds), now),
-            Duration::from_secs(45)
-        );
-        assert_eq!(retry_after(Some("0"), now), Duration::from_secs(1));
-        assert_eq!(retry_after(Some("invalid"), now), DEFAULT_DELAY);
-        assert_eq!(
-            retry_after(Some("18446744073709551616"), now),
-            DEFAULT_DELAY
-        );
-        assert_eq!(retry_after(None, now), DEFAULT_DELAY);
+        let read = |value: Option<&str>| {
+            let mut headers = HeaderMap::new();
+            if let Some(value) = value {
+                headers.insert(RETRY_AFTER, value.parse().unwrap());
+            }
+            retry_delay(StatusCode::TOO_MANY_REQUESTS, &headers, now).unwrap()
+        };
+        assert_eq!(read(Some(" 17 ")), Duration::from_secs(17));
+        assert_eq!(read(Some(&in_45_seconds)), Duration::from_secs(45));
+        assert_eq!(read(Some("0")), Duration::from_secs(1));
+        assert_eq!(read(Some("invalid")), DEFAULT_DELAY);
+        assert_eq!(read(Some("18446744073709551616")), DEFAULT_DELAY);
+        assert_eq!(read(None), DEFAULT_DELAY);
+    }
+
+    #[test]
+    fn oauth_exchange_is_not_replayed_after_a_service_error() {
+        let cooldown = Cooldown::new();
+        let requests = Cell::new(0);
+        let response = cooldown
+            .call(
+                Step::ExchangeCode,
+                Some(&LoginRetry {
+                    cancelled: &AtomicBool::new(false),
+                    prompt: &|_| panic!("503 cannot confirm whether the exchange ran"),
+                }),
+                || {
+                    requests.set(requests.get() + 1);
+                    Ok(reply(StatusCode::SERVICE_UNAVAILABLE, "1"))
+                },
+            )
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(requests.get(), 1);
     }
 
     #[test]

@@ -19,8 +19,11 @@ use url::Url;
 use crate::telemetry;
 
 use super::{ErrorKind, ProviderError, ProviderId};
-use cooldown::{Cooldowns, Limit};
-pub(super) use cooldown::{DEFAULT_DELAY, display_delay, parse_retry_after};
+#[cfg(test)]
+pub(super) use cooldown::DEFAULT_DELAY;
+use cooldown::Limit;
+pub(crate) use cooldown::http_cooldown;
+pub(super) use cooldown::{display_delay, retry_delay};
 
 pub const HOME_LIMIT: usize = 24;
 pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
@@ -53,7 +56,7 @@ pub fn agent() -> Agent {
                 .timeout_global(Some(Duration::from_secs(12)))
                 .max_redirects(0)
                 .http_status_as_error(false)
-                .middleware(Cooldowns::default())
+                .middleware(http_cooldown)
                 .middleware(telemetry::api_request)
                 .build()
                 .new_agent()
@@ -81,12 +84,12 @@ pub(super) fn http_error(provider: ProviderId, response: &Response<Body>) -> Pro
     )
 }
 
-pub(super) fn response_limit(name: &str, response: &Response<Body>) -> Option<String> {
+pub(crate) fn response_limit(name: &str, response: &Response<Body>) -> Option<String> {
     let limit = response.extensions().get::<Limit>()?;
     Some(format!("{name} вернул {limit}"))
 }
 
-pub(super) fn request_limit(name: &str, error: &ureq::Error) -> Option<String> {
+pub(crate) fn request_limit(name: &str, error: &ureq::Error) -> Option<String> {
     let ureq::Error::Other(error) = error else {
         return None;
     };

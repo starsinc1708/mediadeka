@@ -1,21 +1,20 @@
 use std::{
     collections::HashMap,
     fmt,
-    sync::{Mutex, PoisonError},
+    sync::{LazyLock, Mutex, PoisonError},
     time::{Duration, Instant, SystemTime},
 };
 
 use ureq::{
     Body, SendBody,
-    http::{Request, Response, StatusCode, Uri, header::RETRY_AFTER, uri::Scheme},
-    middleware::{Middleware, MiddlewareNext},
+    http::{HeaderMap, Request, Response, StatusCode, Uri, header::RETRY_AFTER, uri::Scheme},
+    middleware::MiddlewareNext,
 };
 
 pub(in crate::providers) const DEFAULT_DELAY: Duration = Duration::from_secs(30);
-pub(in crate::providers) const MIN_DELAY: Duration = Duration::from_secs(1);
+const MIN_DELAY: Duration = Duration::from_secs(1);
 
-#[derive(Default)]
-pub(super) struct Cooldowns(Mutex<HashMap<Origin, Limit>>);
+static COOLDOWNS: LazyLock<Mutex<HashMap<Origin, Limit>>> = LazyLock::new(Mutex::default);
 
 #[derive(Eq, Hash, PartialEq)]
 struct Origin(Scheme, String, u16);
@@ -40,22 +39,7 @@ pub(super) struct Limit {
 impl Limit {
     fn from_response(response: &Response<Body>) -> Option<Self> {
         let status = response.status();
-        if !matches!(
-            status,
-            StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
-        ) {
-            return None;
-        }
-        let delay = response
-            .headers()
-            .get(RETRY_AFTER)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| parse_retry_after(value, SystemTime::now()));
-        let delay = if status == StatusCode::TOO_MANY_REQUESTS {
-            delay.unwrap_or(DEFAULT_DELAY)
-        } else {
-            delay?
-        };
+        let delay = retry_delay(status, response.headers(), SystemTime::now())?;
         Some(Self {
             status,
             observed: Instant::now(),
@@ -81,39 +65,57 @@ impl fmt::Display for Limit {
 
 impl std::error::Error for Limit {}
 
-impl Middleware for Cooldowns {
-    fn handle(
-        &self,
-        request: Request<SendBody>,
-        next: MiddlewareNext<'_>,
-    ) -> Result<Response<Body>, ureq::Error> {
-        let Some(origin) = Origin::from_uri(request.uri()) else {
-            return next.handle(request);
-        };
-        if let Some(limit) = self
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&origin)
-            .filter(|limit| !limit.remaining().is_zero())
-        {
-            return Err(ureq::Error::Other(Box::new(*limit)));
+pub(crate) fn http_cooldown(
+    request: Request<SendBody>,
+    next: MiddlewareNext<'_>,
+) -> Result<Response<Body>, ureq::Error> {
+    let Some(origin) = Origin::from_uri(request.uri()) else {
+        return next.handle(request);
+    };
+    if let Some(limit) = COOLDOWNS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&origin)
+        .filter(|limit| !limit.remaining().is_zero())
+    {
+        return Err(ureq::Error::Other(Box::new(*limit)));
+    }
+    let mut response = next.handle(request)?;
+    if let Some(limit) = Limit::from_response(&response) {
+        let mut active = COOLDOWNS.lock().unwrap_or_else(PoisonError::into_inner);
+        active.retain(|_, limit| !limit.remaining().is_zero());
+        let current = active.entry(origin).or_insert(limit);
+        if limit.remaining() > current.remaining() {
+            *current = limit;
         }
-        let mut response = next.handle(request)?;
-        if let Some(limit) = Limit::from_response(&response) {
-            let mut active = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            active.retain(|_, limit| !limit.remaining().is_zero());
-            let current = active.entry(origin).or_insert(limit);
-            if limit.remaining() > current.remaining() {
-                *current = limit;
-            }
-            response.extensions_mut().insert(limit);
-        }
-        Ok(response)
+        response.extensions_mut().insert(limit);
+    }
+    Ok(response)
+}
+
+pub(in crate::providers) fn retry_delay(
+    status: StatusCode,
+    headers: &HeaderMap,
+    now: SystemTime,
+) -> Option<Duration> {
+    if !matches!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
+    ) {
+        return None;
+    }
+    let delay = headers
+        .get(RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| parse_retry_after(value, now));
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        Some(delay.unwrap_or(DEFAULT_DELAY))
+    } else {
+        delay
     }
 }
 
-pub(in crate::providers) fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
+fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
     let value = value.trim();
     if value.is_empty() {
         return None;
