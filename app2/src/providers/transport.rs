@@ -1,4 +1,7 @@
+mod budget;
 mod cooldown;
+mod flight;
+mod retry;
 
 use std::{
     io::{BufReader, Read},
@@ -19,12 +22,18 @@ use url::Url;
 use crate::telemetry;
 
 use super::{ErrorKind, ProviderError, ProviderId};
+pub(crate) use budget::{Priority, Service};
 #[cfg(test)]
 pub(super) use cooldown::DEFAULT_DELAY;
 use cooldown::Limit;
 pub(super) use cooldown::display_delay;
 pub(crate) use cooldown::http_cooldown;
 pub(crate) use cooldown::retry_delay;
+pub(crate) use flight::Flight;
+pub(crate) use retry::{
+    ATTEMPTS as RETRY_ATTEMPTS, Idempotency, MAX_RETRY_AFTER, response_delay,
+    retryable as retryable_status, wait_for,
+};
 
 pub const HOME_LIMIT: usize = 24;
 pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
@@ -96,19 +105,82 @@ pub(crate) fn request_limit(name: &str, error: &ureq::Error) -> Option<String> {
 }
 
 pub fn network(provider: ProviderId, error: ureq::Error) -> ProviderError {
-    if let Some(message) = request_limit(provider.display_name(), &error) {
+    network_named(provider.display_name(), error)
+}
+
+pub(crate) fn network_named(name: &str, error: ureq::Error) -> ProviderError {
+    if let Some(message) = request_limit(name, &error) {
         return ProviderError::new(ErrorKind::Network, message);
     }
     ProviderError::new(
         ErrorKind::Network,
-        format!(
-            "Нет ответа от {}. Проверьте соединение.",
-            provider.display_name()
-        ),
+        format!("Нет ответа от {name}. Проверьте соединение."),
     )
 }
 
-pub fn decode<T: DeserializeOwned>(
+pub(crate) fn fetch<T: DeserializeOwned>(
+    provider: ProviderId,
+    cancelled: Option<&AtomicBool>,
+    request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
+) -> Result<T, ProviderError> {
+    let response = retry::send(provider, cancelled, Idempotency::Idempotent, request)?;
+    decode(provider, Ok(response))
+}
+
+pub(crate) fn with_service_budget<T>(
+    service: Service,
+    cancelled: Option<&AtomicBool>,
+    work: impl FnOnce() -> T,
+) -> Result<T, ProviderError> {
+    let _guard = budget::service(service).acquire(Priority::Interactive, cancelled)?;
+    Ok(work())
+}
+
+pub(crate) fn fetch_once<T: DeserializeOwned>(
+    provider: ProviderId,
+    cancelled: Option<&AtomicBool>,
+    request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
+) -> Result<T, ProviderError> {
+    let response = retry::send(provider, cancelled, Idempotency::NonIdempotent, request)?;
+    decode(provider, Ok(response))
+}
+
+pub(crate) fn request(
+    provider: ProviderId,
+    cancelled: Option<&AtomicBool>,
+    idempotency: Idempotency,
+    request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
+) -> Result<Response<Body>, ProviderError> {
+    retry::send(provider, cancelled, idempotency, request)
+}
+
+pub(crate) fn with_budget<T>(
+    provider: ProviderId,
+    priority: Priority,
+    cancelled: Option<&AtomicBool>,
+    work: impl FnOnce() -> T,
+) -> Result<T, ProviderError> {
+    let _guard = budget::provider(provider).acquire(priority, cancelled)?;
+    Ok(work())
+}
+
+pub(crate) fn request_external(
+    service: Service,
+    label: &'static str,
+    cancelled: Option<&AtomicBool>,
+    idempotency: Idempotency,
+    request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
+) -> Result<Response<Body>, ProviderError> {
+    retry::send_with(
+        budget::service(service),
+        label,
+        cancelled,
+        idempotency,
+        request,
+    )
+}
+
+pub(crate) fn decode<T: DeserializeOwned>(
     provider: ProviderId,
     response: Result<Response<Body>, ureq::Error>,
 ) -> Result<T, ProviderError> {
@@ -463,7 +535,7 @@ mod tests {
             device: "fixture".into(),
             access_token: "fixture".into(),
         };
-        let blocked = jellyfin::restore(&mut credentials(limited_url))
+        let blocked = jellyfin::restore(&mut credentials(limited_url), &AtomicBool::new(false))
             .err()
             .unwrap();
         assert_eq!(blocked, error);
@@ -480,7 +552,8 @@ mod tests {
             None,
             r#"{"Id":"8ed05ea26d2b495cbec7c81244f2dc7d","Name":"Listener"}"#,
         );
-        let session = jellyfin::restore(&mut credentials(healthy_url)).unwrap();
+        let session =
+            jellyfin::restore(&mut credentials(healthy_url), &AtomicBool::new(false)).unwrap();
         assert_eq!(session.profile.name, "Listener");
         second.join().unwrap();
     }

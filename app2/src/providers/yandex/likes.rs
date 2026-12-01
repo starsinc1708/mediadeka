@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::providers::{
     Credentials, ErrorKind, Profile, ProviderError,
-    transport::{agent, check_cancelled, decode, invalid_response},
+    transport::{agent, check_cancelled, fetch, invalid_response},
 };
 
 use super::{PROVIDER, api_endpoint, auth::confirm_profile, get, numeric_id};
@@ -61,15 +61,14 @@ pub(in crate::providers) fn set(
     }
     check_cancelled(cancelled)?;
     let action = if liked { "add-multiple" } else { "remove" };
-    let response: Value = decode(
-        PROVIDER,
+    let response: Value = fetch(PROVIDER, Some(cancelled), || {
         agent
             .post(&api_endpoint(&format!(
                 "/users/{user}/likes/tracks/{action}"
             )))
             .header("Authorization", format!("OAuth {access_token}"))
-            .send_form([("track-ids", id)]),
-    )?;
+            .send_form([("track-ids", id)])
+    })?;
     if response["result"]
         .get("revision")
         .is_none_or(Value::is_null)

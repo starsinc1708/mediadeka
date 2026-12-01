@@ -34,7 +34,10 @@ pub(super) use prefetch::{Prefetch, Ticket};
 
 #[derive(Clone)]
 pub(in crate::playback::worker) enum Input {
-    Mpv(String),
+    Mpv {
+        url: String,
+        headers: Vec<(String, String)>,
+    },
     Soloist(SoloistAudio),
 }
 
@@ -151,7 +154,10 @@ pub(super) fn local_file(entry: &QueueEntry) -> Result<Option<Resolved>, String>
     };
     let input = file_input(path)?;
     Ok(Some(Resolved {
-        input: Input::Mpv(input),
+        input: Input::Mpv {
+            url: input,
+            headers: Vec::new(),
+        },
         source: SoundSource::LocalFile,
         candidate: Candidate::File,
         reason: "Файл пользователя".into(),
@@ -251,7 +257,10 @@ fn cached_selection(
     }
     let input = file_input(&cached.path).ok()?;
     Some(Resolved {
-        input: Input::Mpv(input),
+        input: Input::Mpv {
+            url: input,
+            headers: Vec::new(),
+        },
         source: SoundSource::Cached,
         candidate,
         reason: format!("Проверенный файл профиля · {}", cached.quality.label()),
@@ -345,7 +354,10 @@ impl<'a> Decision<'a> {
         }
         match valid_url(url) {
             Ok(()) => Some(Resolved {
-                input: Input::Mpv(url.clone()),
+                input: Input::Mpv {
+                    url: url.clone(),
+                    headers: Vec::new(),
+                },
                 source: SoundSource::Link,
                 candidate: Candidate::Link,
                 reason: "Аудиопоток по ссылке".into(),
@@ -537,7 +549,14 @@ impl<'a> Decision<'a> {
                             format.map_or(bitrate.clone(), |codec| format!("{codec}, {bitrate}")),
                         );
                     }
-                    Ok((Input::Mpv(stream.url), format, quality))
+                    Ok((
+                        Input::Mpv {
+                            url: stream.url,
+                            headers: stream.headers,
+                        },
+                        format,
+                        quality,
+                    ))
                 }
                 StreamOffer::Preview => Err("Площадка предложила только отрывок.".into()),
             }

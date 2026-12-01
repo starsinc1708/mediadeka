@@ -123,19 +123,21 @@ fn descriptor(
     mac.update(track_id.as_bytes());
     mac.update(timestamp.to_string().as_bytes());
     let signature = STANDARD.encode(mac.finalize().into_bytes());
-    let mut response = agent
-        .get(&api_endpoint(&format!("/tracks/{id}/lyrics")))
-        .query("format", format.preference())
-        .query("timeStamp", timestamp.to_string())
-        .query("sign", signature)
-        .header("Authorization", format!("OAuth {token}"))
-        .header("X-Yandex-Music-Client", MUSIC_CLIENT)
-        .header("Accept", "application/json")
-        .config()
-        .timeout_global(Some(remaining(deadline)?))
-        .build()
-        .call()
-        .map_err(|error| network(PROVIDER, error))?;
+    let timeout = remaining(deadline)?;
+    let mut response = request(PROVIDER, None, Idempotency::Idempotent, || {
+        agent
+            .get(&api_endpoint(&format!("/tracks/{id}/lyrics")))
+            .query("format", format.preference())
+            .query("timeStamp", timestamp.to_string())
+            .query("sign", signature.as_str())
+            .header("Authorization", format!("OAuth {token}"))
+            .header("X-Yandex-Music-Client", MUSIC_CLIENT)
+            .header("Accept", "application/json")
+            .config()
+            .timeout_global(Some(timeout))
+            .build()
+            .call()
+    })?;
     match response.status().as_u16() {
         404 | 204 => Ok(None),
         200 => {

@@ -111,13 +111,15 @@ impl Driver {
         self.opening = Some(Instant::now());
         let lease = input.lease;
         match input.input {
-            Input::Mpv(input) => {
+            Input::Mpv { url, headers } => {
                 #[cfg(all(test, windows))]
-                let input = failed_stream.unwrap_or(input);
+                let (url, headers) = failed_stream
+                    .map(|failure| (failure, Vec::new()))
+                    .unwrap_or((url, headers));
                 let position = self.frame.position;
                 let mpv = self.mpv()?;
                 mpv.set(c"volume", &volume.to_string())?;
-                let id = mpv.load(&input, position)?;
+                let id = mpv.load_with_headers(&url, position, &headers)?;
                 self.file = Some(MpvFile {
                     id,
                     started: false,

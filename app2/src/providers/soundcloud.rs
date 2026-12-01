@@ -92,15 +92,14 @@ fn get_with(
     let url = TEST_API
         .get()
         .map_or(url, |address| format!("http://{address}{path}"));
-    decode(
-        PROVIDER,
+    fetch(PROVIDER, None, || {
         agent
             .get(&url)
             .query("client_id", client_id)
             .header("Authorization", format!("OAuth {token}"))
             .header("Accept", "application/json")
-            .call(),
-    )
+            .call()
+    })
     .map_err(|error| {
         if error.kind == ErrorKind::Expired {
             ProviderError::new(

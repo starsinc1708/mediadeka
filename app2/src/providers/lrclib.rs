@@ -316,14 +316,14 @@ fn get<T: DeserializeOwned>(
     agent: &ureq::Agent,
     url: &Url,
 ) -> Result<Option<(T, Option<i64>)>, String> {
-    let mut response = agent
-        .get(url.as_str())
-        .header("User-Agent", AGENT)
-        .call()
-        .map_err(|error| {
-            transport::request_limit("LRCLIB", &error)
-                .unwrap_or_else(|| "LRCLIB недоступен.".to_owned())
-        })?;
+    let mut response = transport::request_external(
+        crate::providers::Service::Lrclib,
+        "LRCLIB",
+        None,
+        crate::providers::Idempotency::Idempotent,
+        || agent.get(url.as_str()).header("User-Agent", AGENT).call(),
+    )
+    .map_err(|error| error.message)?;
     if response.status().as_u16() == 404 {
         return Ok(None);
     }

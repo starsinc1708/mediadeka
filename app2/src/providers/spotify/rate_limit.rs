@@ -12,7 +12,7 @@ use crate::providers::{ErrorKind, LoginPrompt, ProviderError, transport};
 
 use super::PROVIDER;
 
-use transport::{display_delay, retry_delay};
+use transport::{Priority, display_delay, retry_delay, with_budget};
 
 const CODE_RETRY_WINDOW: Duration = Duration::from_secs(60);
 
@@ -150,6 +150,48 @@ impl Cooldown {
             .map(|limit| limit.error())
     }
 
+    pub(super) fn call_retryable(
+        &self,
+        step: Step,
+        cancelled: &AtomicBool,
+        request: impl Fn() -> Result<Response<Body>, ureq::Error>,
+    ) -> Result<Response<Body>, ProviderError> {
+        let mut attempt: u8 = 1;
+        loop {
+            match self.attempt(step, &request)? {
+                Attempt::Response(response) => {
+                    let status = response.status();
+                    if attempt < transport::RETRY_ATTEMPTS
+                        && transport::retryable_status(status.as_u16())
+                        && let Some(delay) =
+                            transport::response_delay(status, response.headers(), attempt)
+                    {
+                        transport::wait_for(Some(cancelled), delay)?;
+                        attempt += 1;
+                        continue;
+                    }
+                    return Ok(response);
+                }
+                Attempt::Limited(limit) => {
+                    let remaining = limit.remaining();
+                    if attempt < transport::RETRY_ATTEMPTS
+                        && limit.status == StatusCode::TOO_MANY_REQUESTS
+                        && !remaining.is_zero()
+                        && remaining <= transport::MAX_RETRY_AFTER
+                    {
+                        transport::wait_for(
+                            Some(cancelled),
+                            remaining + Duration::from_millis(50),
+                        )?;
+                        attempt += 1;
+                        continue;
+                    }
+                    return Err(limit.error());
+                }
+            }
+        }
+    }
+
     pub(super) fn call(
         &self,
         step: Step,
@@ -187,7 +229,8 @@ impl Cooldown {
         if let Some(limit) = self.active() {
             return Ok(Attempt::Limited(limit));
         }
-        let response = request().map_err(|error| transport::network(PROVIDER, error))?;
+        let response = with_budget(PROVIDER, Priority::Interactive, None, request)?
+            .map_err(|error| transport::network(PROVIDER, error))?;
         if response.status() != StatusCode::TOO_MANY_REQUESTS {
             return Ok(Attempt::Response(response));
         }

@@ -8,7 +8,7 @@ use crate::{
     model::PlaylistTrack,
     providers::{
         ErrorKind, ProviderError,
-        transport::{agent, check_cancelled, decode, invalid_response},
+        transport::{agent, check_cancelled, fetch_once, invalid_response},
     },
 };
 
@@ -186,13 +186,12 @@ fn post(
 ) -> Result<Value, ProviderError> {
     check_cancelled(cancelled)?;
     check_access(token)?;
-    let response = decode(
-        PROVIDER,
+    let response = fetch_once(PROVIDER, Some(cancelled), || {
         agent
             .post(&api_endpoint(path))
             .header("Authorization", format!("OAuth {token}"))
-            .send_json(body),
-    );
+            .send_json(body.clone())
+    });
     check_cancelled(cancelled)?;
     response
 }

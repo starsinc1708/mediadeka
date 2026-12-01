@@ -29,7 +29,9 @@ pub(crate) fn playlist(
     let agent = agent();
     let response: Value = match token {
         Some(token) => get(&agent, &endpoint, token),
-        None => decode(PROVIDER, agent.get(&format!("{API}{endpoint}")).call()),
+        None => fetch(PROVIDER, None, || {
+            agent.get(&format!("{API}{endpoint}")).call()
+        }),
     }?;
     check_cancelled(cancelled)?;
     parse(response.get("result").unwrap_or(&response), id)

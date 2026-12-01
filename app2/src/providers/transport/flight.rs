@@ -1,0 +1,195 @@
+use std::{
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, atomic::AtomicBool, atomic::Ordering},
+    time::Duration,
+};
+
+use crate::providers::{ErrorKind, ProviderError};
+
+const POLL: Duration = Duration::from_millis(40);
+
+struct Slot<K, V> {
+    key: K,
+    state: Mutex<Option<Result<V, ProviderError>>>,
+    finished: Condvar,
+}
+
+pub(crate) struct Flight<K, V> {
+    pending: Mutex<Vec<Arc<Slot<K, V>>>>,
+}
+
+impl<K, V> Flight<K, V> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            pending: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn cancelled() -> ProviderError {
+    ProviderError {
+        kind: ErrorKind::Cancelled,
+        message: "Запрос отменён.".into(),
+    }
+}
+
+impl<K: Clone + Eq, V: Clone> Flight<K, V> {
+    pub(crate) fn run(
+        &self,
+        key: &K,
+        cancelled_flag: Option<&AtomicBool>,
+        load: impl FnOnce() -> Result<V, ProviderError>,
+    ) -> Result<V, ProviderError> {
+        check_cancelled(cancelled_flag)?;
+        let (slot, leader) = {
+            let mut pending = lock(&self.pending);
+            if let Some(slot) = pending.iter().find(|slot| &slot.key == key) {
+                (Arc::clone(slot), false)
+            } else {
+                let slot = Arc::new(Slot {
+                    key: key.clone(),
+                    state: Mutex::new(None),
+                    finished: Condvar::new(),
+                });
+                pending.push(Arc::clone(&slot));
+                (slot, true)
+            }
+        };
+        if leader {
+            return run_leader(self, slot, load);
+        }
+        loop {
+            check_cancelled(cancelled_flag)?;
+            let state = lock(&slot.state);
+            if let Some(result) = state.as_ref() {
+                return result.clone();
+            }
+            let (_state, _) = slot
+                .finished
+                .wait_timeout(state, POLL)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+fn run_leader<K: Clone + Eq, V: Clone>(
+    flight: &Flight<K, V>,
+    slot: Arc<Slot<K, V>>,
+    load: impl FnOnce() -> Result<V, ProviderError>,
+) -> Result<V, ProviderError> {
+    let leader = Leader {
+        flight,
+        slot,
+        completed: false,
+    };
+    let result = load();
+    leader.finish(result)
+}
+
+struct Leader<'a, K, V> {
+    flight: &'a Flight<K, V>,
+    slot: Arc<Slot<K, V>>,
+    completed: bool,
+}
+
+impl<K, V: Clone> Leader<'_, K, V> {
+    fn finish(mut self, result: Result<V, ProviderError>) -> Result<V, ProviderError> {
+        self.completed = true;
+        *lock(&self.slot.state) = Some(result.clone());
+        lock(&self.flight.pending).retain(|slot| !Arc::ptr_eq(slot, &self.slot));
+        self.slot.finished.notify_all();
+        result
+    }
+}
+
+impl<K, V> Drop for Leader<'_, K, V> {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        let error = cancelled();
+        *lock(&self.slot.state) = Some(Err(error));
+        lock(&self.flight.pending).retain(|slot| !Arc::ptr_eq(slot, &self.slot));
+        self.slot.finished.notify_all();
+    }
+}
+
+fn check_cancelled(flag: Option<&AtomicBool>) -> Result<(), ProviderError> {
+    if flag.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(cancelled());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::mpsc, thread};
+
+    use super::*;
+
+    #[test]
+    fn concurrent_callers_share_one_load() {
+        let flight = Flight::new();
+        let key = "fixture";
+        let (started, ready) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        thread::scope(|scope| {
+            let flight = &flight;
+            let leader = scope.spawn(move || {
+                flight.run(&key, None, move || {
+                    started.send(()).unwrap();
+                    wait.recv().unwrap();
+                    Ok(7)
+                })
+            });
+            ready.recv().unwrap();
+            let (loaded, second_load) = mpsc::channel();
+            let follower = scope.spawn(move || {
+                flight.run(&key, None, move || {
+                    loaded.send(()).unwrap();
+                    Ok(0)
+                })
+            });
+            thread::sleep(Duration::from_millis(60));
+            release.send(()).unwrap();
+            assert_eq!(leader.join().unwrap().unwrap(), 7);
+            assert_eq!(follower.join().unwrap().unwrap(), 7);
+            assert!(second_load.try_recv().is_err());
+        });
+    }
+
+    #[test]
+    fn a_completed_flight_allows_a_new_load() {
+        let flight = Flight::new();
+        assert_eq!(flight.run(&"key", None, || Ok(1)).unwrap(), 1);
+        assert_eq!(flight.run(&"key", None, || Ok(2)).unwrap(), 2);
+    }
+
+    #[test]
+    fn cancelled_waiters_leave_the_flight() {
+        let flight = Flight::new();
+        let key = "cancel";
+        let (started, ready) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        thread::scope(|scope| {
+            let flight = &flight;
+            scope.spawn(move || {
+                flight.run(&key, None, move || {
+                    started.send(()).unwrap();
+                    wait.recv().unwrap();
+                    Ok(1)
+                })
+            });
+            ready.recv().unwrap();
+            let flag = AtomicBool::new(true);
+            let error = flight
+                .run(&key, Some(&flag), || panic!("cancelled wait"))
+                .unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Cancelled);
+            release.send(()).unwrap();
+        });
+    }
+}

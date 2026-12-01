@@ -82,11 +82,14 @@ pub fn sign_in(address: &str, username: &str, password: &str) -> Result<Session,
         ));
     }
     let device = random()?;
-    let response = agent()
-        .post(at(&server, "Users/AuthenticateByName").as_str())
-        .header("Authorization", auth(&device, None)?)
-        .send_json(json!({"Username": username, "Pw": password}));
-    let result: Value = decode(PROVIDER, response).map_err(|error| {
+    let header = auth(&device, None)?;
+    let result: Value = fetch_once(PROVIDER, None, || {
+        agent()
+            .post(at(&server, "Users/AuthenticateByName").as_str())
+            .header("Authorization", &header)
+            .send_json(json!({"Username": username, "Pw": password}))
+    })
+    .map_err(|error| {
         if error.kind == ErrorKind::Expired {
             ProviderError::new(
                 ErrorKind::Rejected,
@@ -96,7 +99,7 @@ pub fn sign_in(address: &str, username: &str, password: &str) -> Result<Session,
             error
         }
     })?;
-    confirmed(server, device, &result)
+    confirmed(server, device, &result, &AtomicBool::new(false))
 }
 
 pub fn quick_connect(
@@ -108,13 +111,12 @@ pub fn quick_connect(
     let agent = agent();
     let device = random()?;
     let header = auth(&device, None)?;
-    let started: Value = decode(
-        PROVIDER,
+    let started: Value = fetch_once(PROVIDER, Some(cancelled), || {
         agent
             .post(at(&server, "QuickConnect/Initiate").as_str())
             .header("Authorization", &header)
-            .send_empty(),
-    )
+            .send_empty()
+    })
     .map_err(|error| {
         if matches!(
             error.kind,
@@ -141,45 +143,55 @@ pub fn quick_connect(
     let deadline = Instant::now() + LOGIN_TIMEOUT;
     loop {
         wait(cancelled, QUICK_INTERVAL, deadline)?;
-        let status: Value = decode(
-            PROVIDER,
+        let status: Value = fetch(PROVIDER, Some(cancelled), || {
             agent
                 .get(at(&server, "QuickConnect/Connect").as_str())
                 .header("Authorization", &header)
                 .query("secret", &secret)
-                .call(),
-        )?;
+                .call()
+        })?;
         if status["Authenticated"] == true {
             break;
         }
     }
     check_cancelled(cancelled)?;
-    let result = decode(
-        PROVIDER,
+    let result = fetch_once(PROVIDER, Some(cancelled), || {
         agent
             .post(at(&server, "Users/AuthenticateWithQuickConnect").as_str())
             .header("Authorization", &header)
-            .send_json(json!({"Secret": secret})),
-    )?;
-    confirmed(server, device, &result)
+            .send_json(json!({"Secret": &secret}))
+    })?;
+    confirmed(server, device, &result, cancelled)
 }
 
-fn confirmed(server: Url, device: String, result: &Value) -> Result<Session, ProviderError> {
+fn confirmed(
+    server: Url,
+    device: String,
+    result: &Value,
+    cancelled: &AtomicBool,
+) -> Result<Session, ProviderError> {
     let access_token = field(result, "AccessToken").ok_or_else(|| invalid_response(PROVIDER))?;
     let mut credentials = Credentials::Jellyfin {
         server: server.into(),
         device,
         access_token,
     };
-    restore(&mut credentials)
+    restore(&mut credentials, cancelled)
 }
 
-fn me(server: &Url, device: &str, token: &str) -> Result<(String, String), ProviderError> {
-    let response = agent()
-        .get(at(server, "Users/Me").as_str())
-        .header("Authorization", auth(device, Some(token))?)
-        .call()
-        .map_err(|error| network(PROVIDER, error))?;
+fn me(
+    server: &Url,
+    device: &str,
+    token: &str,
+    cancelled: Option<&AtomicBool>,
+) -> Result<(String, String), ProviderError> {
+    let header = auth(device, Some(token))?;
+    let response = request(PROVIDER, cancelled, Idempotency::Idempotent, || {
+        agent()
+            .get(at(server, "Users/Me").as_str())
+            .header("Authorization", &header)
+            .call()
+    })?;
     match response.status().as_u16() {
         401 => {
             // Jellyfin uses the same empty response after logout and for an unknown token.
@@ -208,6 +220,9 @@ fn me(server: &Url, device: &str, token: &str) -> Result<(String, String), Provi
         .filter(|id| valid_item_id(id))
         .ok_or_else(profile_unavailable)?;
     let name = field(&result, "Name").ok_or_else(profile_unavailable)?;
+    if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+        return Err(ProviderError::new(ErrorKind::Cancelled, "Запрос отменён."));
+    }
     Ok((id, name))
 }
 
@@ -218,7 +233,10 @@ fn profile_unavailable() -> ProviderError {
     )
 }
 
-pub fn restore(credentials: &mut Credentials) -> Result<Session, ProviderError> {
+pub fn restore(
+    credentials: &mut Credentials,
+    cancelled: &AtomicBool,
+) -> Result<Session, ProviderError> {
     let Credentials::Jellyfin {
         server: address,
         device,
@@ -228,7 +246,7 @@ pub fn restore(credentials: &mut Credentials) -> Result<Session, ProviderError> 
         unreachable!()
     };
     let server = server(address)?;
-    let (id, name) = me(&server, device, access_token)?;
+    let (id, name) = me(&server, device, access_token, Some(cancelled))?;
     let id = format!("{server}#{id}");
     Ok(Session::new(Profile { id, name }, credentials.clone()))
 }
@@ -238,19 +256,25 @@ pub(super) fn home(
     device: &str,
     token: &str,
     profile_id: &str,
+    cancelled: &AtomicBool,
 ) -> Result<Home, ProviderError> {
+    check_cancelled(cancelled)?;
     let server = server(address)?;
     let user = profile_user(&server, profile_id)?;
     let header = auth(device, Some(token))?;
     let agent = agent();
     let (audio, playlists) = std::thread::scope(|scope| {
-        let audio = scope.spawn(|| home_items(&agent, &server, &header, user, "Audio"));
-        let playlists = home_items(&agent, &server, &header, user, "Playlist");
+        let audio =
+            scope.spawn(|| home_items(&agent, &server, &header, user, "Audio", Some(cancelled)));
+        let playlists =
+            scope.spawn(|| home_items(&agent, &server, &header, user, "Playlist", Some(cancelled)));
         (
             audio
                 .join()
                 .unwrap_or_else(|_| Err(super::worker_stopped())),
-            playlists,
+            playlists
+                .join()
+                .unwrap_or_else(|_| Err(super::worker_stopped())),
         )
     });
     let title = "Недавно добавленная музыка";
@@ -301,21 +325,24 @@ fn home_items(
     header: &str,
     user: &str,
     kind: &str,
+    cancelled: Option<&AtomicBool>,
 ) -> Result<Vec<HomeItem>, ProviderError> {
-    let mut request = agent
-        .get(at(server, "Items").as_str())
-        .header("Authorization", header)
-        .query("UserId", user)
-        .query("Recursive", "true")
-        .query("IncludeItemTypes", kind)
-        .query("SortBy", "DateCreated")
-        .query("SortOrder", "Descending")
-        .query("Limit", HOME_LIMIT.to_string());
-    if kind == "Playlist" {
-        // A video playlist has no audio rows and cannot be played here.
-        request = request.query("MediaType", "Audio");
-    }
-    let value: Value = decode(PROVIDER, request.call())?;
+    let value: Value = fetch(PROVIDER, cancelled, || {
+        let mut request = agent
+            .get(at(server, "Items").as_str())
+            .header("Authorization", header)
+            .query("UserId", user)
+            .query("Recursive", "true")
+            .query("IncludeItemTypes", kind)
+            .query("SortBy", "DateCreated")
+            .query("SortOrder", "Descending")
+            .query("Limit", HOME_LIMIT.to_string());
+        if kind == "Playlist" {
+            // A video playlist has no audio rows and cannot be played here.
+            request = request.query("MediaType", "Audio");
+        }
+        request.call()
+    })?;
     Ok(value["Items"]
         .as_array()
         .ok_or_else(|| invalid_response(PROVIDER))?
@@ -402,7 +429,7 @@ mod tests {
                 device: "fixture-device".into(),
                 access_token: "fixture-token".into(),
             };
-            let restored = restore(&mut credentials).unwrap();
+            let restored = restore(&mut credentials, &AtomicBool::new(false)).unwrap();
             let home = super::super::home(&restored, &AtomicBool::new(false)).unwrap();
             assert!(home.items.is_empty());
             server.join().unwrap()
@@ -418,6 +445,43 @@ mod tests {
         }
         kinds.sort_unstable();
         assert_eq!(kinds, ["Audio", "Playlist"]);
+    }
+
+    #[test]
+    fn a_stream_token_is_not_exposed_in_the_url_on_windows() {
+        let cancelled = AtomicBool::new(false);
+        let stream = track_stream(
+            "http://127.0.0.1:1/",
+            "fixture-device",
+            "fixture-token",
+            "29ef048cedd44ff8b81c413058f60d00",
+            &cancelled,
+        )
+        .unwrap();
+        #[cfg(windows)]
+        {
+            assert!(!stream.url.contains("api_key"), "{}", stream.url);
+            assert_eq!(
+                stream.headers,
+                [("X-Emby-Token".into(), "fixture-token".into())]
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            assert!(stream.url.contains("api_key=fixture-token"));
+            assert!(stream.headers.is_empty());
+        }
+        cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+        let error = track_stream(
+            "http://127.0.0.1:1/",
+            "fixture-device",
+            "fixture-token",
+            "29ef048cedd44ff8b81c413058f60d00",
+            &cancelled,
+        )
+        .err()
+        .expect("a cancelled stream request must fail");
+        assert_eq!(error.kind, ErrorKind::Cancelled);
     }
 
     #[test]
@@ -445,7 +509,7 @@ mod tests {
                     device: "fixture-device".into(),
                     access_token: "fixture-token".into(),
                 };
-                let restored = restore(&mut credentials);
+                let restored = restore(&mut credentials, &AtomicBool::new(false));
                 assert!(matches!(restored, Err(error) if error.kind == expected));
                 probe.join().unwrap();
             });

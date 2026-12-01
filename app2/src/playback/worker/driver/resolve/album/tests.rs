@@ -8,7 +8,10 @@ use super::{super::declared_stream_quality, *};
 
 fn stream(source: SoundSource, quality: Option<AudioQuality>) -> Resolved {
     Resolved {
-        input: Input::Mpv("fixture".to_owned()),
+        input: Input::Mpv {
+            url: "fixture".to_owned(),
+            headers: Vec::new(),
+        },
         source,
         candidate: Candidate::Link,
         reason: String::new(),

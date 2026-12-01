@@ -40,13 +40,12 @@ fn endpoint(origin: &str, path: &str) -> String {
 
 fn get(agent: &ureq::Agent, path: &str, token: &str) -> Result<Value, ProviderError> {
     check_access(token)?;
-    decode(
-        PROVIDER,
+    fetch(PROVIDER, None, || {
         agent
             .get(&api_endpoint(path))
             .header("Authorization", format!("OAuth {token}"))
-            .call(),
-    )
+            .call()
+    })
 }
 
 fn check_access(token: &str) -> Result<(), ProviderError> {
@@ -70,14 +69,13 @@ pub fn home(token: &str, user: &str, cancelled: &AtomicBool) -> Result<Home, Pro
         let playlists =
             scope.spawn(|| get(&agent, &format!("/users/{user}/playlists/list"), token));
         let wheel = scope.spawn(|| {
-            decode(
-                PROVIDER,
+            fetch_once(PROVIDER, Some(cancelled), || {
                 agent
                     .post(&format!("{API}/wheel/new"))
                     .header("Authorization", format!("OAuth {token}"))
                     .header("Content-Type", "application/json")
-                    .send("{}"),
-            )
+                    .send("{}")
+            })
         });
         let editorial = editorial::Editorial::fetch(&agent, token, cancelled);
         (

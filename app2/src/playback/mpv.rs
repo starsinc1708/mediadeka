@@ -148,23 +148,6 @@ impl Mpv {
         ])
     }
 
-    #[cfg(test)]
-    pub(super) fn open_stream_probe_with_headers(headers: &CStr) -> Result<Self, String> {
-        Self::initialize(&[
-            (c"ao", c"null"),
-            (c"pause", c"no"),
-            (c"cache", c"no"),
-            (c"autoload-files", c"no"),
-            (c"network-timeout", c"5"),
-            (c"demuxer", c"lavf"),
-            (
-                c"demuxer-lavf-o",
-                c"protocol_whitelist=[http,https,tcp,tls,httpproxy,crypto]",
-            ),
-            (c"http-header-fields", headers),
-        ])
-    }
-
     pub(super) fn open_pcm_decode(
         output: &str,
         sample_rate_hz: u32,
@@ -239,23 +222,34 @@ impl Mpv {
         Ok(mpv)
     }
 
-    pub(super) fn load(&self, input: &str, position: f64) -> Result<i64, String> {
+    pub(super) fn load_with_headers(
+        &self,
+        input: &str,
+        position: f64,
+        headers: &[(String, String)],
+    ) -> Result<i64, String> {
         self.command(&["stop"])?;
         self.set(c"pause", "no")?;
-        self.enqueue(input, position)
+        self.enqueue_with_headers(input, position, headers)
     }
 
     pub(super) fn enqueue(&self, input: &str, position: f64) -> Result<i64, String> {
+        self.enqueue_with_headers(input, position, &[])
+    }
+
+    fn enqueue_with_headers(
+        &self,
+        input: &str,
+        position: f64,
+        headers: &[(String, String)],
+    ) -> Result<i64, String> {
+        // Per-file options keep custom headers scoped to this entry, so the next
+        // source cannot inherit the previous provider's authorization.
+        let options = file_options(position, headers)?;
         // Appending to an empty, idle mpv playlist gives us the entry ID before
         // a fast decoder error or a later replacement can change the entry.
-        if position > 0. {
-            self.command(&[
-                "loadfile",
-                input,
-                "append",
-                "-1",
-                &format!("start={position:.3}"),
-            ])?;
+        if let Some(options) = options {
+            self.command(&["loadfile", input, "append", "-1", &options])?;
         } else {
             self.command(&["loadfile", input, "append"])?;
         }
@@ -286,7 +280,43 @@ impl Mpv {
             (self.api.mpv_set_property_string)(self.raw(), name.as_ptr(), value.as_ptr())
         })
     }
+}
 
+fn file_options(position: f64, headers: &[(String, String)]) -> Result<Option<String>, String> {
+    let mut options = Vec::new();
+    if position > 0. {
+        options.push(format!("start={position:.3}"));
+    }
+    if !headers.is_empty() {
+        let mut fields = String::new();
+        for (name, value) in headers {
+            if !valid_header_name(name)
+                || value
+                    .bytes()
+                    .any(|byte| byte < 0x20 || byte == 0x7f || byte == b',')
+            {
+                return Err("Недопустимый HTTP-заголовок для libmpv.".into());
+            }
+            if !fields.is_empty() {
+                fields.push(',');
+            }
+            fields.push_str(name);
+            fields.push_str(": ");
+            fields.push_str(value);
+        }
+        options.push(format!("http-header-fields={fields}"));
+    }
+    Ok((!options.is_empty()).then(|| options.join(",")))
+}
+
+fn valid_header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+impl Mpv {
     fn integer(&self, name: &CStr) -> Result<i64, String> {
         let mut output = 0_i64;
         // FORMAT_INT64 requires writable i64 storage for the duration of the call.
@@ -490,5 +520,46 @@ fn property(change: &PropertyEvent) -> Event {
         b"audio-device-list" => Event::Devices,
         b"audio-device" => Event::Device,
         _ => Event::Other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn per_file_options_combine_position_and_headers() {
+        assert_eq!(file_options(0.0, &[]).unwrap(), None);
+        assert_eq!(
+            file_options(1.5, &[]).unwrap().as_deref(),
+            Some("start=1.500")
+        );
+        assert_eq!(
+            file_options(0.0, &[("X-Emby-Token".into(), "fixture-token".into())])
+                .unwrap()
+                .as_deref(),
+            Some("http-header-fields=X-Emby-Token: fixture-token")
+        );
+        assert_eq!(
+            file_options(2.0, &[("Authorization".into(), "Bearer token".into())])
+                .unwrap()
+                .as_deref(),
+            Some("start=2.000,http-header-fields=Authorization: Bearer token")
+        );
+    }
+
+    #[test]
+    fn unsafe_header_names_and_values_are_rejected() {
+        for (name, value) in [
+            ("Bad Name", "value"),
+            ("X-Header", "a,b"),
+            ("X-Header", "line\r\nInjected"),
+            ("", "value"),
+        ] {
+            assert!(
+                file_options(0.0, &[(name.into(), value.into())]).is_err(),
+                "{name}: {value}"
+            );
+        }
     }
 }

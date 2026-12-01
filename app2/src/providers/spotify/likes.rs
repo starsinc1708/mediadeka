@@ -1,18 +1,49 @@
 use std::sync::atomic::AtomicBool;
 
+use sha2::{Digest, Sha256};
+
 use crate::providers::{
     Credentials, ErrorKind, Profile, ProviderError,
     likes::status,
-    transport::{agent, check_cancelled, decode, invalid_response},
+    transport::{Flight, agent, check_cancelled, decode, invalid_response},
 };
+
+static CONTAINS_FLIGHT: Flight<ContainsKey, bool> = Flight::new();
+
+#[derive(Clone, Eq, PartialEq)]
+struct ContainsKey {
+    profile: String,
+    id: String,
+    grant: [u8; 8],
+}
+
+fn contains_key(credentials: &Credentials, profile: &Profile, id: &str) -> ContainsKey {
+    let grant = match credentials {
+        Credentials::Spotify {
+            client_id,
+            refresh_token,
+            ..
+        } => {
+            let mut digest = Sha256::new();
+            digest.update(client_id.as_bytes());
+            digest.update([0]);
+            digest.update(refresh_token.as_bytes());
+            let digest = digest.finalize();
+            digest[..8].try_into().expect("eight digest bytes")
+        }
+        _ => [0; 8],
+    };
+    ContainsKey {
+        profile: profile.id.clone(),
+        id: id.to_owned(),
+        grant,
+    }
+}
 
 use super::{
     PROVIDER, library_access_token,
     rate_limit::{LIBRARY, Step},
 };
-
-const ENDPOINT: &str = "https://api.spotify.com/v1/me/library";
-const CONTAINS: &str = "https://api.spotify.com/v1/me/library/contains";
 
 pub(in crate::providers) fn contains(
     credentials: &Credentials,
@@ -20,23 +51,27 @@ pub(in crate::providers) fn contains(
     id: &str,
     cancelled: &AtomicBool,
 ) -> Result<bool, ProviderError> {
-    let token = library_access_token(credentials, profile, cancelled)?;
-    let agent = agent();
-    let uri = format!("spotify:track:{id}");
-    let authorization = format!("Bearer {token}");
-    let response = LIBRARY.call(Step::Library, None, || {
-        agent
-            .get(CONTAINS)
-            .query("uris", &uri)
-            .header("Authorization", &authorization)
-            .call()
-    })?;
-    check_cancelled(cancelled)?;
-    let marks: Vec<bool> = decode(PROVIDER, Ok(response))?;
-    marks
-        .first()
-        .copied()
-        .ok_or_else(|| invalid_response(PROVIDER))
+    let key = contains_key(credentials, profile, id);
+    CONTAINS_FLIGHT.run(&key, Some(cancelled), || {
+        let token = library_access_token(credentials, profile, cancelled)?;
+        let agent = agent();
+        let endpoint = super::api_url("/v1/me/library/contains");
+        let uri = format!("spotify:track:{id}");
+        let authorization = format!("Bearer {token}");
+        let response = LIBRARY.call_retryable(Step::Library, cancelled, || {
+            agent
+                .get(&endpoint)
+                .query("uris", &uri)
+                .header("Authorization", &authorization)
+                .call()
+        })?;
+        check_cancelled(cancelled)?;
+        let marks: Vec<bool> = decode(PROVIDER, Ok(response))?;
+        marks
+            .first()
+            .copied()
+            .ok_or_else(|| invalid_response(PROVIDER))
+    })
 }
 
 pub(in crate::providers) fn set(
@@ -48,18 +83,19 @@ pub(in crate::providers) fn set(
 ) -> Result<(), ProviderError> {
     let token = library_access_token(credentials, profile, cancelled)?;
     let agent = agent();
+    let endpoint = super::api_url("/v1/me/library");
     let uri = format!("spotify:track:{id}");
     let authorization = format!("Bearer {token}");
-    let response = LIBRARY.call(Step::Library, None, || {
+    let response = LIBRARY.call_retryable(Step::Library, cancelled, || {
         if liked {
             agent
-                .put(ENDPOINT)
+                .put(&endpoint)
                 .query("uris", &uri)
                 .header("Authorization", &authorization)
                 .send_empty()
         } else {
             agent
-                .delete(ENDPOINT)
+                .delete(&endpoint)
                 .query("uris", &uri)
                 .header("Authorization", &authorization)
                 .call()

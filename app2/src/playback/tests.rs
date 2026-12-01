@@ -397,7 +397,6 @@ fn listening_event_uses_the_playing_source_instead_of_the_catalog_source() {
 #[ignore = "requires libmpv; verifies redirect authorization isolation"]
 fn mpv_keeps_authorization_at_the_redirect_origin() {
     use std::{
-        ffi::CString,
         io::{Read as _, Write as _},
         net::{TcpListener, TcpStream},
         sync::mpsc,
@@ -407,7 +406,6 @@ fn mpv_keeps_authorization_at_the_redirect_origin() {
 
     use crate::playback::mpv::Mpv;
 
-    const AUTHORIZATION: &str = "Authorization: Bearer fixture-access";
     const LINE: &str = "\u{000d}\u{000a}";
 
     fn request_headers(stream: &mut TcpStream) -> Vec<String> {
@@ -489,10 +487,13 @@ fn mpv_keeps_authorization_at_the_redirect_origin() {
         origin_tx.send(headers).unwrap();
     });
 
-    let authorization = CString::new(AUTHORIZATION).unwrap();
-    let mpv = Mpv::open_stream_probe_with_headers(authorization.as_c_str()).unwrap();
-    mpv.load(&format!("http://{origin_address}/stream"), 0.0)
-        .unwrap();
+    let mpv = Mpv::open_stream_probe().unwrap();
+    mpv.load_with_headers(
+        &format!("http://{origin_address}/stream"),
+        0.0,
+        &[("Authorization".into(), "Bearer fixture-access".into())],
+    )
+    .unwrap();
     let origin = origin_rx
         .recv_timeout(Duration::from_secs(10))
         .expect("origin request");

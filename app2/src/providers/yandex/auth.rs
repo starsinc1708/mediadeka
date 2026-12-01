@@ -39,14 +39,13 @@ pub(in crate::providers) fn sign_in(
 ) -> Result<Session, ProviderError> {
     let device = random()?;
     let agent = agent();
-    let data: Value = decode(
-        PROVIDER,
+    let data: Value = fetch_once(PROVIDER, Some(cancelled), || {
         agent.post(&endpoint(OAUTH, "/device/code")).send_form([
             ("client_id", CLIENT_ID),
             ("device_id", &device),
             ("device_name", "Mediadeka"),
-        ]),
-    )?;
+        ])
+    })?;
     let code = field(&data, "user_code").ok_or_else(|| invalid_response(PROVIDER))?;
     let device_code = field(&data, "device_code").ok_or_else(|| invalid_response(PROVIDER))?;
     let url = data["verification_url"]
@@ -174,15 +173,14 @@ fn exchange(
     grant_parameter: (&str, &str),
 ) -> Result<(u16, Value), ProviderError> {
     let secret = client_secret();
-    let mut response = agent
-        .post(&endpoint(OAUTH, TOKEN_PATH))
-        .send_form([
+    let mut response = request(PROVIDER, None, Idempotency::NonIdempotent, || {
+        agent.post(&endpoint(OAUTH, TOKEN_PATH)).send_form([
             ("grant_type", grant_type),
             grant_parameter,
             ("client_id", CLIENT_ID),
             ("client_secret", secret.as_str()),
         ])
-        .map_err(|error| network(PROVIDER, error))?;
+    })?;
     let status = response.status().as_u16();
     let http_error = http_error(PROVIDER, &response);
     if http_error.kind == ErrorKind::Network {

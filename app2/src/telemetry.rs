@@ -26,6 +26,10 @@ static CATALOG_CANCELLED: AtomicU64 = AtomicU64::new(0);
 static CATALOG_SOURCE_READS: [AtomicU64; ProviderId::ALL.len()] =
     [const { AtomicU64::new(0) }; ProviderId::ALL.len()];
 static CATALOG_RESIDENT: Mutex<(usize, usize)> = Mutex::new((0, 0));
+static PROVIDER_RETRIES: AtomicU64 = AtomicU64::new(0);
+static PROVIDER_RETRY_MICROS: AtomicU64 = AtomicU64::new(0);
+static PROVIDER_BUDGET_WAITS: AtomicU64 = AtomicU64::new(0);
+static PROVIDER_BUDGET_WAIT_MICROS: AtomicU64 = AtomicU64::new(0);
 static CATALOG_LATENCIES: Mutex<VecDeque<Duration>> = Mutex::new(VecDeque::new());
 static CATALOG_INVALIDATIONS: Mutex<CatalogInvalidations> = Mutex::new(CatalogInvalidations {
     cleared: 0,
@@ -37,6 +41,37 @@ const CATALOG_LATENCY_SAMPLES: usize = 128;
 
 thread_local! {
     static PREFETCH_BODY_BYTES: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ProviderNetwork {
+    pub retries: u64,
+    pub retry_delay: Duration,
+    pub budget_waits: u64,
+    pub budget_wait: Duration,
+}
+
+pub(crate) fn provider_retry(delay: Duration) {
+    PROVIDER_RETRIES.fetch_add(1, Ordering::Relaxed);
+    PROVIDER_RETRY_MICROS.fetch_add(micros(delay), Ordering::Relaxed);
+}
+
+pub(crate) fn provider_budget_wait(delay: Duration) {
+    PROVIDER_BUDGET_WAITS.fetch_add(1, Ordering::Relaxed);
+    PROVIDER_BUDGET_WAIT_MICROS.fetch_add(micros(delay), Ordering::Relaxed);
+}
+
+fn micros(duration: Duration) -> u64 {
+    duration.as_micros().try_into().unwrap_or(u64::MAX)
+}
+
+pub(crate) fn provider_network() -> ProviderNetwork {
+    ProviderNetwork {
+        retries: PROVIDER_RETRIES.load(Ordering::Relaxed),
+        retry_delay: Duration::from_micros(PROVIDER_RETRY_MICROS.load(Ordering::Relaxed)),
+        budget_waits: PROVIDER_BUDGET_WAITS.load(Ordering::Relaxed),
+        budget_wait: Duration::from_micros(PROVIDER_BUDGET_WAIT_MICROS.load(Ordering::Relaxed)),
+    }
 }
 
 #[derive(Clone, Copy, Default)]

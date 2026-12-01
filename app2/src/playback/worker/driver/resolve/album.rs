@@ -256,7 +256,7 @@ impl Job {
                 let mut decision = Decision::new(stop, &[], false, Preparation::Playback);
                 match decision.direct(store, entry, source, evidence, &mut prepared) {
                     Ok(Some(mut selection)) => {
-                        if let Input::Mpv(url) = &selection.input
+                        if let Input::Mpv { url, .. } = &selection.input
                             && let Some(quality) = stream_quality(url, stop)
                         {
                             selection.quality = Some(quality);

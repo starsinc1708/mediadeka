@@ -207,10 +207,18 @@ fn post(endpoint: &str, secret: &str, mut form: Vec<(&str, String)>) -> Result<A
     form.push(("api_sig", signature(&form, secret)));
     form.push(("format", "json".into()));
 
-    let mut response = crate::providers::http_agent()
-        .post(endpoint)
-        .send_form(form)
-        .map_err(|_| "Нет ответа от Last.fm. Проверьте соединение.")?;
+    let mut response = crate::providers::request_external(
+        crate::providers::Service::LastFm,
+        "Last.fm",
+        None,
+        crate::providers::Idempotency::NonIdempotent,
+        || {
+            crate::providers::http_agent()
+                .post(endpoint)
+                .send_form(form.clone())
+        },
+    )
+    .map_err(|_| "Нет ответа от Last.fm. Проверьте соединение.")?;
     let answer: Option<Answer> = read_json(&mut response);
     if let Some(code) = answer.as_ref().and_then(|answer| answer.error) {
         return Err(match code {

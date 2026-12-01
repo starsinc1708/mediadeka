@@ -80,8 +80,7 @@ fn raw_stream(agent: &ureq::Agent, token: &str, id: &str) -> Result<StreamOffer,
         Hmac::<Sha256>::new_from_slice(FILE_INFO_KEY).expect("HMAC accepts any key length");
     signer.update(message.as_bytes());
     let signature = STANDARD_NO_PAD.encode(signer.finalize().into_bytes());
-    let data: Value = decode(
-        PROVIDER,
+    let data: Value = fetch(PROVIDER, None, || {
         agent
             .get(&api_endpoint("/get-file-info"))
             .header("Authorization", format!("OAuth {token}"))
@@ -91,9 +90,9 @@ fn raw_stream(agent: &ureq::Agent, token: &str, id: &str) -> Result<StreamOffer,
             .query("quality", quality)
             .query("codecs", codecs)
             .query("transports", transport)
-            .query("sign", signature)
-            .call(),
-    )?;
+            .query("sign", signature.as_str())
+            .call()
+    })?;
     raw_offer(&data).ok_or_else(no_stream)
 }
 
@@ -124,6 +123,7 @@ fn raw_offer(data: &Value) -> Option<StreamOffer> {
         url: url.into(),
         codec: Some(codec.into()),
         bitrate_kbps: positive_bitrate(info.get("bitrate").or_else(|| info.get("bitrateInKbps"))),
+        headers: Vec::new(),
     }))
 }
 
@@ -184,6 +184,7 @@ fn download_stream(
                     url,
                     codec: Some(codec.into()),
                     bitrate_kbps,
+                    headers: Vec::new(),
                 }));
             }
             Err(error) => last_error = error,

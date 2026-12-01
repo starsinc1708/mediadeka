@@ -27,11 +27,19 @@ pub(super) fn connect_at(api: &str, token: String) -> Result<ListenBrainzAccount
         return Err("Введите токен ListenBrainz.".into());
     }
 
-    let mut response = crate::providers::http_agent()
-        .get(format!("{api}/1/validate-token"))
-        .header(AUTHORIZATION, format!("Token {token}"))
-        .call()
-        .map_err(|_| NO_RESPONSE)?;
+    let mut response = crate::providers::request_external(
+        crate::providers::Service::ListenBrainz,
+        "ListenBrainz",
+        None,
+        crate::providers::Idempotency::Idempotent,
+        || {
+            crate::providers::http_agent()
+                .get(format!("{api}/1/validate-token"))
+                .header(AUTHORIZATION, format!("Token {token}"))
+                .call()
+        },
+    )
+    .map_err(|_| NO_RESPONSE)?;
     check_status(response.status())?;
 
     let answer: Validation =
@@ -70,14 +78,22 @@ impl ListenBrainzAccount {
         let api = self.endpoint.as_deref().unwrap_or(API);
         #[cfg(not(test))]
         let api = API;
-        let answer = crate::providers::http_agent()
-            .post(format!("{api}/1/submit-listens"))
-            .header(AUTHORIZATION, format!("Token {}", self.token))
-            .send_json(&Submission {
-                listen_type: kind,
-                payload,
-            })
-            .map_err(|_| NO_RESPONSE)?;
+        let answer = crate::providers::request_external(
+            crate::providers::Service::ListenBrainz,
+            "ListenBrainz",
+            None,
+            crate::providers::Idempotency::NonIdempotent,
+            || {
+                crate::providers::http_agent()
+                    .post(format!("{api}/1/submit-listens"))
+                    .header(AUTHORIZATION, format!("Token {}", self.token))
+                    .send_json(&Submission {
+                        listen_type: kind,
+                        payload,
+                    })
+            },
+        )
+        .map_err(|_| NO_RESPONSE)?;
         check_status(answer.status())
     }
 }

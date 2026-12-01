@@ -96,7 +96,10 @@ impl Verified {
             format!(" · Площадка сообщает {}", self.declared.join(", "))
         };
         Some(Resolved {
-            input: Input::Mpv(path.to_owned()),
+            input: Input::Mpv {
+                url: path.to_owned(),
+                headers: Vec::new(),
+            },
             source: SoundSource::Download(provider),
             candidate,
             reason: format!("{description}{declared} · {}", self.quality.label()),

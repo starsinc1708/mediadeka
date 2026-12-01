@@ -55,6 +55,13 @@ impl Limit {
     }
 }
 
+pub(crate) fn limit_from_error(error: &ureq::Error) -> Option<Limit> {
+    let ureq::Error::Other(error) = error else {
+        return None;
+    };
+    error.downcast_ref::<Limit>().copied()
+}
+
 impl fmt::Display for Limit {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(

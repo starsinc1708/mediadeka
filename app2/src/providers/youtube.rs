@@ -66,6 +66,7 @@ impl<'a> Auth<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
 enum ApiEndpoint<'a> {
     Method(&'a str),
     BrowseContinuation(&'a str),
@@ -116,42 +117,54 @@ fn request_with_agent<'a>(
     if !web {
         body["isAudioOnly"] = true.into();
     }
-    let mut request = agent
-        .post(endpoint.into().url(origin))
-        .header("Origin", origin)
-        .header("User-Agent", BROWSER)
-        .header("Accept", "application/json")
-        .header("X-Youtube-Client-Name", number)
-        .header("X-Youtube-Client-Version", version);
-    if let Some(timeout) = timeout {
-        request = request.config().timeout_global(Some(timeout)).build();
-    }
-    if let Some(visitor) = visitor.filter(|visitor| valid_browse_token(visitor)) {
+    let endpoint = endpoint.into();
+    let visitor = visitor.filter(|visitor| valid_browse_token(visitor));
+    if let Some(visitor) = visitor {
         body["context"]["client"]["visitorData"] = visitor.into();
-        request = request.header("X-Goog-Visitor-Id", visitor);
     }
-    if let Some(auth) = auth {
-        let sapisid = proof(auth.cookies).ok_or_else(|| {
-            ProviderError::new(
-                ErrorKind::Expired,
-                "Подключение YouTube Music недействительно.",
-            )
-        })?;
-        let epoch = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let digest = Sha1::digest(format!("{epoch} {sapisid} {origin}"));
-        request = request
-            .header("Cookie", auth.cookies)
-            .header("X-Origin", origin)
-            .header("X-Goog-AuthUser", auth.index.to_string())
-            .header("Authorization", format!("SAPISIDHASH {epoch}_{digest:x}"));
-        if let Some(page) = auth.page_id {
-            request = request.header("X-Goog-PageId", page);
+    let sapisid = auth
+        .map(|auth| {
+            proof(auth.cookies).ok_or_else(|| {
+                ProviderError::new(
+                    ErrorKind::Expired,
+                    "Подключение YouTube Music недействительно.",
+                )
+            })
+        })
+        .transpose()?;
+    fetch(PROVIDER, None, || {
+        let mut request = agent
+            .post(endpoint.url(origin))
+            .header("Origin", origin)
+            .header("User-Agent", BROWSER)
+            .header("Accept", "application/json")
+            .header("X-Youtube-Client-Name", number)
+            .header("X-Youtube-Client-Version", version);
+        if let Some(timeout) = timeout {
+            request = request.config().timeout_global(Some(timeout)).build();
         }
-    }
-    decode(PROVIDER, request.send_json(body)).map_err(|error| {
+        if let Some(visitor) = visitor {
+            request = request.header("X-Goog-Visitor-Id", visitor);
+        }
+        if let Some(auth) = auth {
+            let sapisid = sapisid.expect("checked signed-in cookies");
+            let epoch = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let digest = Sha1::digest(format!("{epoch} {sapisid} {origin}"));
+            request = request
+                .header("Cookie", auth.cookies)
+                .header("X-Origin", origin)
+                .header("X-Goog-AuthUser", auth.index.to_string())
+                .header("Authorization", format!("SAPISIDHASH {epoch}_{digest:x}"));
+            if let Some(page) = auth.page_id {
+                request = request.header("X-Goog-PageId", page);
+            }
+        }
+        request.send_json(body.clone())
+    })
+    .map_err(|error| {
         if auth.is_none() && error.kind == ErrorKind::Rejected {
             ProviderError::new(ErrorKind::Network, error.message)
         } else {

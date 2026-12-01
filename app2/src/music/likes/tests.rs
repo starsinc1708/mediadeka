@@ -163,6 +163,182 @@ fn remote_like_intent_survives_the_first_network_failure() {
     assert!(pending[0].1.is_some());
 }
 
+#[cfg(all(windows, feature = "capture"))]
+#[test]
+fn spotify_like_refreshes_once_after_a_rejected_access_token() {
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+        sync::{Arc, Mutex},
+        thread,
+        time::Duration,
+    };
+
+    use crate::providers::{
+        Capabilities, Credentials, Profile, Session, SpotifySessionCredentials,
+        use_spotify_loopback_for_test,
+    };
+
+    const PROFILE: &str = "spotify-rotation-fixture";
+    const TRACK: &str = "4uLU6hMCjMI75M1A2tKUQC";
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    use_spotify_loopback_for_test(base);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&seen);
+    let server = thread::spawn(move || {
+        for _ in 0..3 {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let method = line.split(' ').next().unwrap().to_owned();
+            let path = line.split(' ').nth(1).unwrap().to_owned();
+            let mut authorization = None;
+            let mut length = 0;
+            loop {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':') {
+                    if name.eq_ignore_ascii_case("authorization") {
+                        authorization = Some(value.trim().to_owned());
+                    }
+                    if name.eq_ignore_ascii_case("content-length") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            observed
+                .lock()
+                .unwrap()
+                .push((method.clone(), path.clone(), authorization.clone()));
+            let (status, payload) = if method == "POST" && path == "/api/token" {
+                (
+                    "200 OK",
+                    r#"{"access_token":"fresh-access","refresh_token":"rotated-refresh","expires_in":3600}"#
+                        .to_owned(),
+                )
+            } else if method == "PUT"
+                && path.starts_with("/v1/me/library")
+                && authorization.as_deref() == Some("Bearer old-access")
+            {
+                ("401 Unauthorized", "{}".to_owned())
+            } else if method == "PUT" && path.starts_with("/v1/me/library") {
+                ("200 OK", "{}".to_owned())
+            } else {
+                ("404 Not Found", "{}".to_owned())
+            };
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                payload.len()
+            )
+            .unwrap();
+        }
+    });
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let profile = Profile {
+        id: PROFILE.into(),
+        name: "Spotify rotation fixture".into(),
+    };
+    let session = Session {
+        provider: ProviderId::Spotify,
+        profile: profile.clone(),
+        credentials: Credentials::Spotify {
+            client_id: "fixture-client".into(),
+            access_token: "old-access".into(),
+            refresh_token: "old-refresh".into(),
+            access_expires_at: Some(crate::providers::epoch_seconds().unwrap() + 3600),
+            librespot: Some(SpotifySessionCredentials {
+                username: PROFILE.into(),
+                auth_data: vec![1],
+            }),
+        },
+        capabilities: Capabilities {
+            home: true,
+            profile_selection: false,
+            device_code: false,
+        },
+    };
+    assert!(store.use_account(&session, || Some(()), || {}).unwrap());
+    let before = store
+        .account(ProviderId::Spotify, PROFILE)
+        .unwrap()
+        .unwrap();
+    let remote_track = track(
+        TRACK,
+        Some(Media::Provider {
+            provider: ProviderId::Spotify,
+            id: TRACK.into(),
+        }),
+    );
+    let subject_track = track(
+        "local-copy",
+        Some(Media::File(std::path::PathBuf::from("fixture.wav"))),
+    );
+    let subject = Subject::new(&PlaylistKey::Local(0), &subject_track).unwrap();
+    let recording = Match {
+        reference: crate::model::ObjectRef::native(
+            ProviderId::Spotify,
+            ObjectKind::Track,
+            TRACK.into(),
+        )
+        .unwrap(),
+        track: remote_track,
+    };
+    let destination = Destination {
+        provider: Some(ProviderId::Spotify),
+        profile: Some(PROFILE.into()),
+        state: State::Ready {
+            recording: Arc::new(recording.clone()),
+            liked: Some(false),
+        },
+    };
+    let result = set_remote(
+        &store,
+        &subject,
+        &destination,
+        &recording,
+        true,
+        false,
+        &AtomicBool::new(false),
+    );
+    server.join().unwrap();
+    result.unwrap();
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3, "{seen:?}");
+    assert_eq!(seen[0].0, "PUT");
+    assert_eq!(seen[0].2.as_deref(), Some("Bearer old-access"));
+    assert_eq!(seen[1].0, "POST");
+    assert_eq!(seen[1].1, "/api/token");
+    assert_eq!(seen[2].0, "PUT");
+    assert_eq!(seen[2].2.as_deref(), Some("Bearer fresh-access"));
+    let account = store
+        .account(ProviderId::Spotify, PROFILE)
+        .unwrap()
+        .unwrap();
+    assert_ne!(account, before);
+    assert!(matches!(
+        store.credentials(&account).unwrap().unwrap(),
+        Credentials::Spotify { access_token, refresh_token, .. }
+            if access_token == "fresh-access" && refresh_token == "rotated-refresh"
+    ));
+    assert_eq!(
+        store.remote_like_override(&account, TRACK).unwrap(),
+        Some(true)
+    );
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore = "mutates a new track in an isolated Jellyfin fixture and removes the mark"]

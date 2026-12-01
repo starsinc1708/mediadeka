@@ -64,15 +64,17 @@ pub(crate) fn direct_stream(
     let mut preview = false;
     for ((_, bitrate, _), url, codec) in variants {
         check_cancelled(cancelled)?;
-        let mut request = agent
-            .get(url.as_str())
-            .query("client_id", client_id)
-            .header("Authorization", format!("OAuth {token}"))
-            .header("Accept", "application/json");
-        if let Some(proof) = proof {
-            request = request.query("track_authorization", proof);
-        }
-        match decode::<Value>(PROVIDER, request.call()) {
+        match fetch::<Value>(PROVIDER, Some(cancelled), || {
+            let mut request = agent
+                .get(url.as_str())
+                .query("client_id", client_id)
+                .header("Authorization", format!("OAuth {token}"))
+                .header("Accept", "application/json");
+            if let Some(proof) = proof {
+                request = request.query("track_authorization", proof);
+            }
+            request.call()
+        }) {
             Ok(data) => {
                 let Some(url) = data["url"].as_str() else {
                     last_error = invalid_response(PROVIDER);
@@ -87,6 +89,7 @@ pub(crate) fn direct_stream(
                         url: url.into(),
                         codec: codec.map(str::to_owned),
                         bitrate_kbps: (bitrate != 0).then_some(u32::from(bitrate)),
+                        headers: Vec::new(),
                     }));
                 }
                 last_error = invalid_response(PROVIDER);

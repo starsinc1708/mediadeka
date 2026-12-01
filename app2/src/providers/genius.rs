@@ -17,7 +17,7 @@ use crate::{
     telemetry,
 };
 
-use super::transport::{agent, request_limit, response_limit};
+use super::transport::{agent, response_limit};
 use matching::{SearchMatch, unique_hit};
 
 const API: &str = "https://api.genius.com";
@@ -351,13 +351,20 @@ fn api<T: DeserializeOwned>(
 fn get(url: &Url, token: Option<&str>, cancelled: &AtomicBool) -> Result<Response<Body>, String> {
     check_cancelled(cancelled)?;
     let client = agent();
-    let mut request = client.get(url.as_str());
-    if let Some(token) = token {
-        request = request.header("authorization", format!("Bearer {token}"));
-    }
-    let response = request.call().map_err(|error| {
-        request_limit("Genius", &error).unwrap_or_else(|| "Нет ответа от Genius.".into())
-    })?;
+    let response = crate::providers::transport::request_external(
+        crate::providers::Service::Genius,
+        "Genius",
+        Some(cancelled),
+        crate::providers::Idempotency::Idempotent,
+        || {
+            let mut request = client.get(url.as_str());
+            if let Some(token) = token {
+                request = request.header("authorization", format!("Bearer {token}"));
+            }
+            request.call()
+        },
+    )
+    .map_err(|error| error.message)?;
     check_cancelled(cancelled)?;
     let status = response.status();
     if !status.is_success() {

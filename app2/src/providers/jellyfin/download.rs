@@ -28,15 +28,14 @@ pub(in crate::providers) fn original(
     let header = auth(device, Some(token))?;
     let mut header = HeaderValue::from_str(&header).map_err(|_| invalid_response(PROVIDER))?;
     header.set_sensitive(true);
-    let row: Value = decode(
-        PROVIDER,
+    let row: Value = fetch(PROVIDER, Some(cancelled), || {
         agent()
             .get(at(&server, &format!("Items/{id}")).as_str())
             .header(AUTHORIZATION, &header)
             .query("UserId", user)
             .query("Fields", "MediaSources,MediaStreams")
-            .call(),
-    )?;
+            .call()
+    })?;
     check_cancelled(cancelled)?;
     if row["Type"] != "Audio"
         || !row["Id"]

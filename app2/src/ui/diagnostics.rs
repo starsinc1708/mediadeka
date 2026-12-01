@@ -278,8 +278,9 @@ impl Render for Diagnostics {
             .last_received
             .artwork_bytes
             .saturating_sub(self.received_at_open.artwork_bytes);
+        let provider_network = telemetry::provider_network();
         let network = format!(
-            "С открытия получено {} · запросы HTTP {} · объединённые чтения {} · лимиты {} · паузы {}",
+            "С открытия получено {} · запросы HTTP {} · объединённые чтения {} · лимиты {} · паузы {} · повторы {} ({} мс) · ожидание бюджета {} раз, {} мс",
             byte_count(incoming_api.saturating_add(incoming_artwork)),
             self.last_received
                 .api_requests
@@ -293,6 +294,10 @@ impl Render for Diagnostics {
             self.last_received
                 .cooldown_blocks
                 .saturating_sub(self.received_at_open.cooldown_blocks),
+            provider_network.retries,
+            provider_network.retry_delay.as_millis(),
+            provider_network.budget_waits,
+            provider_network.budget_wait.as_millis(),
         );
         let history_seconds = SAMPLE_PERIOD.as_millis() * HISTORY_POINTS as u128 / 1_000;
 

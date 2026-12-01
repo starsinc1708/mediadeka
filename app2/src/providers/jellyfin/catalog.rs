@@ -30,7 +30,7 @@ pub(in crate::providers) fn resolve_link(
     if !valid_item_id(id) {
         return Err(catalog::invalid_id(PROVIDER));
     }
-    let client = Client::open(credentials, Some(web_root))?;
+    let client = Client::open(credentials, Some(web_root), Some(cancelled))?;
     check_cancelled(cancelled)?;
     let row = client.request(&format!("Items/{id}"), &[])?;
     check_cancelled(cancelled)?;
@@ -51,7 +51,7 @@ pub(in crate::providers) fn read(
     if !valid_item_id(id) || reference.kind == ObjectKind::Collection {
         return Err(catalog::invalid_id(PROVIDER));
     }
-    let catalog = Client::open(credentials, None)?;
+    let catalog = Client::open(credentials, None, Some(cancelled))?;
     check_cancelled(cancelled)?;
     let fields = match reference.kind {
         ObjectKind::Artist => ARTIST_FIELDS,
@@ -135,7 +135,7 @@ pub(in crate::providers) fn search(
     if kind == ObjectKind::Collection {
         return Err(catalog::invalid_id(PROVIDER));
     }
-    let client = Client::open(credentials, None)?;
+    let client = Client::open(credentials, None, Some(cancelled))?;
     check_cancelled(cancelled)?;
     let limit = catalog::SEARCH_LIMIT.to_string();
     let mut parameters = vec![
@@ -165,6 +165,7 @@ impl Client {
     fn open(
         credentials: &Credentials,
         expected_web_root: Option<&Url>,
+        cancelled: Option<&AtomicBool>,
     ) -> Result<Self, ProviderError> {
         let Credentials::Jellyfin {
             server: address,
@@ -175,7 +176,7 @@ impl Client {
             return Err(catalog::missing_access(PROVIDER));
         };
         let address = scoped_server(address, expected_web_root)?;
-        let (user, _) = me(&address, device, access_token)?;
+        let (user, _) = me(&address, device, access_token, cancelled)?;
         Ok(Self {
             agent: agent(),
             address,
@@ -195,16 +196,18 @@ impl Client {
         fields: &str,
     ) -> Result<Value, ProviderError> {
         let url = at(&self.address, path);
-        let mut request = self
-            .agent
-            .get(url.as_str())
-            .header("Authorization", &self.header)
-            .query("UserId", &self.user)
-            .query("Fields", fields);
-        for (key, value) in query {
-            request = request.query(*key, *value);
-        }
-        decode(PROVIDER, request.call())
+        fetch(PROVIDER, None, || {
+            let mut request = self
+                .agent
+                .get(url.as_str())
+                .header("Authorization", &self.header)
+                .query("UserId", &self.user)
+                .query("Fields", fields);
+            for (key, value) in query {
+                request = request.query(*key, *value);
+            }
+            request.call()
+        })
     }
 }
 

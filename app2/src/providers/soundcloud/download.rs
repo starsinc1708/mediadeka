@@ -50,10 +50,12 @@ pub(in crate::providers) fn original(
         .filter(|&size| size > 0);
     candidate.format = track["original_format"].as_str().and_then(format_hint);
     if (candidate.bytes.is_none() || candidate.format.is_none())
-        && let Ok(response) = agent
-            .head(candidate.url.as_str())
-            .header(ACCEPT_ENCODING, "identity")
-            .call()
+        && let Ok(response) = request(PROVIDER, Some(cancelled), Idempotency::Idempotent, || {
+            agent
+                .head(candidate.url.as_str())
+                .header(ACCEPT_ENCODING, "identity")
+                .call()
+        })
         && response.status().is_success()
     {
         let headers = response.headers();

@@ -85,15 +85,22 @@ fn get(agent: &Agent, url: &str, accept: &str, cancelled: &AtomicBool) -> Result
     if cancelled.load(Ordering::Relaxed) {
         return Err(LookupError::Cancelled);
     }
-    let response = agent
-        .get(url)
-        .header("Accept", accept)
-        .header(
-            "User-Agent",
-            concat!("Mediadeka/", env!("CARGO_PKG_VERSION")),
-        )
-        .call()
-        .map_err(|_| LookupError::Temporary(RETRY_DELAY))?;
+    let response = crate::providers::with_service_budget(
+        crate::providers::Service::PublicLinks,
+        Some(cancelled),
+        || {
+            agent
+                .get(url)
+                .header("Accept", accept)
+                .header(
+                    "User-Agent",
+                    concat!("Mediadeka/", env!("CARGO_PKG_VERSION")),
+                )
+                .call()
+        },
+    )
+    .map_err(|_| LookupError::Temporary(RETRY_DELAY))?
+    .map_err(|_| LookupError::Temporary(RETRY_DELAY))?;
     if cancelled.load(Ordering::Relaxed) {
         return Err(LookupError::Cancelled);
     }

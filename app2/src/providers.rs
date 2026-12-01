@@ -21,6 +21,8 @@ pub(crate) use soundcloud::{
 };
 pub(crate) use spotify::artist_radio as spotify_artist_radio;
 pub(crate) use spotify::track_radio as spotify_track_radio;
+#[cfg(all(test, windows, feature = "capture"))]
+pub(crate) use spotify::use_loopback_for_test as use_spotify_loopback_for_test;
 mod spotify;
 mod streams;
 mod transport;
@@ -309,7 +311,7 @@ pub fn restore(
         ProviderId::YouTubeMusic => youtube::restore(credentials, previous_profile, cancelled),
         ProviderId::YandexMusic => yandex::restore(credentials, cancelled),
         ProviderId::SoundCloud => soundcloud::restore(credentials, cancelled),
-        ProviderId::Jellyfin => jellyfin::restore(credentials),
+        ProviderId::Jellyfin => jellyfin::restore(credentials, cancelled),
     }
 }
 
@@ -418,7 +420,10 @@ pub(crate) fn renew(session: &mut Session, cancelled: &AtomicBool) -> Result<(),
 
 pub(crate) use transport::agent as http_agent;
 pub(crate) use transport::epoch_seconds;
-pub(crate) use transport::{http_cooldown, request_limit, response_limit, retry_delay};
+pub(crate) use transport::{
+    Idempotency, Service, http_cooldown, request_external, request_limit, response_limit,
+    retry_delay, with_service_budget,
+};
 
 pub fn home(session: &Session, cancelled: &AtomicBool) -> Result<Home, ProviderError> {
     Ok(match load_home(session, cancelled)? {
@@ -452,7 +457,7 @@ pub(crate) fn load_home(
             server,
             device,
             access_token,
-        } => jellyfin::home(server, device, access_token, &session.profile.id),
+        } => jellyfin::home(server, device, access_token, &session.profile.id, cancelled),
     }
     .map(HomeUpdate::Complete)
 }

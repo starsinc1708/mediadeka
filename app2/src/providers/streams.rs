@@ -9,6 +9,7 @@ pub(crate) struct DirectStream {
     pub url: String,
     pub codec: Option<String>,
     pub bitrate_kbps: Option<u32>,
+    pub headers: Vec<(String, String)>,
 }
 
 pub(crate) enum StreamOffer {
@@ -37,11 +38,12 @@ pub(crate) fn direct_stream(
                 device,
                 access_token,
             }),
-        ) => jellyfin::track_stream(server, device, access_token, id).map(|url| {
+        ) => jellyfin::track_stream(server, device, access_token, id, cancelled).map(|stream| {
             StreamOffer::Full(DirectStream {
-                url,
+                url: stream.url,
                 codec: None,
                 bitrate_kbps: None,
+                headers: stream.headers,
             })
         }),
         (ProviderId::Spotify | ProviderId::YouTubeMusic, _) => Err(ProviderError::new(

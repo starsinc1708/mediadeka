@@ -246,7 +246,7 @@ fn request(
 ) -> Result<Value, ProviderError> {
     match credentials {
         Some(Credentials::YandexMusic { access_token, .. }) => get(agent, path, access_token),
-        None => decode(PROVIDER, agent.get(&format!("{API}{path}")).call()),
+        None => fetch(PROVIDER, None, || agent.get(&format!("{API}{path}")).call()),
         _ => Err(catalog::missing_access(PROVIDER)),
     }
 }

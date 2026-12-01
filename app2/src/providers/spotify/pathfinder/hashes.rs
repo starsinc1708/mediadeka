@@ -16,7 +16,9 @@ const DESKTOP_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Appl
 const MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const PAGE_LIMIT: u64 = 1024 * 1024;
 const BUNDLE_LIMIT: u64 = 12 * 1024 * 1024;
+const REGISTRY_MAX_OPERATIONS: usize = 32;
 
+static BUNDLE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
 static HOME: Mutex<Option<Discovered>> = Mutex::new(None);
 static BROWSE: Mutex<Option<Discovered>> = Mutex::new(None);
 static SEARCH: Mutex<Option<Discovered>> = Mutex::new(None);
@@ -64,21 +66,55 @@ pub(super) async fn get(operation: Operation, rejected: Option<String>) -> Optio
 
 fn discover(operation: Operation) -> Option<String> {
     let agent = crate::providers::transport::agent();
-    match operation {
-        Operation::Home => {
-            let page = public_text(&agent, SPOTIFY_WEB, PAGE_LIMIT)?;
-            let script = public_text(&agent, desktop_bundle(&page)?, BUNDLE_LIMIT)?;
-            query_hash(&script, operation.name()).map(str::to_owned)
-        }
-        Operation::BrowsePage | Operation::Search | Operation::Artist | Operation::Album { .. } => {
-            let registry = public_text(&agent, QUERY_REGISTRY, PAGE_LIMIT)?;
-            let value: Value = serde_json::from_str(&registry).ok()?;
-            value["operations"][operation.name()]
-                .as_str()
-                .filter(|hash| valid_digest(hash))
-                .map(str::to_owned)
-        }
+    // Spotify's own bundle is the preferred source; the registry below is only
+    // a discovery hint for operations absent from the public bundle.
+    if let Some(script) = bundle_script(&agent)
+        && let Some(hash) = query_hash(&script, operation.name())
+    {
+        return Some(hash.to_owned());
     }
+    if matches!(operation, Operation::Home) {
+        return None;
+    }
+    let registry = public_text(&agent, QUERY_REGISTRY, PAGE_LIMIT)?;
+    let value: Value = serde_json::from_str(&registry).ok()?;
+    registry_hash(&value, operation.name())
+}
+
+fn bundle_script(agent: &Agent) -> Option<String> {
+    let cached = BUNDLE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    if let Some((_when, script)) = cached.filter(|(when, _)| when.elapsed() < MAX_AGE) {
+        return Some(script);
+    }
+    let page = public_text(agent, SPOTIFY_WEB, PAGE_LIMIT)?;
+    let script = public_text(agent, desktop_bundle(&page)?, BUNDLE_LIMIT)?;
+    *BUNDLE.lock().unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), script.clone()));
+    Some(script)
+}
+
+fn registry_hash(value: &Value, operation: &str) -> Option<String> {
+    const OPERATIONS: [&str; 5] = [
+        "home",
+        "browsePage",
+        "searchDesktop",
+        "queryArtistOverview",
+        "getAlbum",
+    ];
+    if !OPERATIONS.contains(&operation) {
+        return None;
+    }
+    let operations = value["operations"].as_object()?;
+    if operations.len() > REGISTRY_MAX_OPERATIONS {
+        return None;
+    }
+    operations
+        .get(operation)?
+        .as_str()
+        .filter(|hash| valid_digest(hash))
+        .map(str::to_owned)
 }
 
 fn public_text(agent: &Agent, url: &str, limit: u64) -> Option<String> {
@@ -138,6 +174,43 @@ mod tests {
             Some(digest.as_str())
         );
         assert!(query_hash(r#"new Query("home","query","no")"#, "home").is_none());
+    }
+
+    #[test]
+    fn the_registry_only_supplies_well_formed_hashes_for_known_operations() {
+        let digest = "ab".repeat(32);
+        let value = serde_json::json!({
+            "operations": {
+                "searchDesktop": digest,
+                "getAlbum": "not-a-digest",
+                "unknownOperation": "cd".repeat(32),
+            }
+        });
+        assert_eq!(
+            registry_hash(&value, "searchDesktop"),
+            Some("ab".repeat(32))
+        );
+        assert!(registry_hash(&value, "getAlbum").is_none());
+        assert!(registry_hash(&value, "unknownOperation").is_none());
+        assert!(registry_hash(&value, "queryArtistOverview").is_none());
+        let too_many = serde_json::json!({
+            "operations": (0..=REGISTRY_MAX_OPERATIONS)
+                .map(|index| (format!("operation{index}"), Value::String("ef".repeat(32))))
+                .collect::<serde_json::Map<_, _>>()
+        });
+        assert!(registry_hash(&too_many, "operation0").is_none());
+        assert!(registry_hash(&serde_json::json!({"operations": []}), "home").is_none());
+    }
+
+    #[test]
+    fn the_registry_endpoint_is_https_and_pinned() {
+        let url = url::Url::parse(QUERY_REGISTRY).unwrap();
+        assert_eq!(url.scheme(), "https");
+        assert_eq!(
+            url.host_str(),
+            Some("billowing-resonance-da83.johnwatson.workers.dev")
+        );
+        assert_eq!(url.path(), "/hashes");
     }
 
     #[test]

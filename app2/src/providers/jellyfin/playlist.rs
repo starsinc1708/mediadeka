@@ -9,7 +9,7 @@ use super::{PROVIDER, at, auth, me, server};
 use crate::providers::{
     ErrorKind, ProviderError,
     playlists::{PlaylistPage, PlaylistProgress, unavailable_track},
-    transport::{agent, check_cancelled, decode, field, invalid_response},
+    transport::{agent, check_cancelled, fetch, field, invalid_response},
 };
 
 const PAGE_SIZE: usize = 200;
@@ -42,18 +42,17 @@ pub(crate) fn playlist(
     progress: &mut PlaylistProgress<'_>,
 ) -> Result<Playlist, ProviderError> {
     let server = server(address)?;
-    let (user, _) = me(&server, device, token)?;
+    let (user, _) = me(&server, device, token, Some(cancelled))?;
     check_cancelled(cancelled)?;
     let header = auth(device, Some(token))?;
     let agent = agent();
-    let metadata: Value = decode(
-        PROVIDER,
+    let metadata: Value = fetch(PROVIDER, Some(cancelled), || {
         agent
             .get(at(&server, &format!("Items/{id}")).as_str())
             .header("Authorization", &header)
             .query("UserId", &user)
-            .call(),
-    )?;
+            .call()
+    })?;
     if metadata["Type"] != "Playlist" {
         return Err(invalid_response(PROVIDER));
     }
@@ -69,16 +68,15 @@ pub(crate) fn playlist(
     let mut expected_total = None;
     loop {
         check_cancelled(cancelled)?;
-        let page: Value = decode(
-            PROVIDER,
+        let page: Value = fetch(PROVIDER, Some(cancelled), || {
             agent
                 .get(endpoint.as_str())
                 .header("Authorization", &header)
                 .query("UserId", &user)
                 .query("StartIndex", playlist.tracks.len().to_string())
                 .query("Limit", PAGE_SIZE.to_string())
-                .call(),
-        )?;
+                .call()
+        })?;
         let rows = page["Items"]
             .as_array()
             .ok_or_else(|| invalid_response(PROVIDER))?;
@@ -219,12 +217,19 @@ pub(super) fn artist_credits(row: &Value) -> Vec<ArtistCredit> {
     artists
 }
 
+pub(crate) struct TrackStream {
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+}
+
 pub(crate) fn track_stream(
     address: &str,
     device: &str,
     token: &str,
     id: &str,
-) -> Result<String, ProviderError> {
+    cancelled: &AtomicBool,
+) -> Result<TrackStream, ProviderError> {
+    check_cancelled(cancelled)?;
     if !valid_item_id(id) {
         return Err(invalid_response(PROVIDER));
     }
@@ -232,9 +237,22 @@ pub(crate) fn track_stream(
     auth(device, Some(token))?;
     let mut stream = at(&server(address)?, &format!("Audio/{id}/stream"));
     // This URL goes directly to the engine. It is never stored in the playlist model.
-    stream
-        .query_pairs_mut()
-        .append_pair("static", "true")
-        .append_pair("api_key", token);
-    Ok(stream.into())
+    stream.query_pairs_mut().append_pair("static", "true");
+    // libcurl-backed libmpv keeps custom headers at the original origin on redirects.
+    // Other builds are not verified to do so, and keep the token in the local URL.
+    #[cfg(windows)]
+    let result = TrackStream {
+        url: stream.into(),
+        headers: vec![("X-Emby-Token".into(), token.into())],
+    };
+    #[cfg(not(windows))]
+    let result = {
+        stream.query_pairs_mut().append_pair("api_key", token);
+        TrackStream {
+            url: stream.into(),
+            headers: Vec::new(),
+        }
+    };
+    check_cancelled(cancelled)?;
+    Ok(result)
 }

@@ -2,8 +2,7 @@ use std::sync::atomic::AtomicBool;
 
 use crate::providers::{
     ErrorKind, ProviderError,
-    likes::status,
-    transport::{agent, check_cancelled, invalid_response},
+    transport::{Idempotency, agent, check_cancelled, http_error, invalid_response, request},
 };
 
 use super::{API, PROVIDER, get_with, valid_track_id};
@@ -29,8 +28,7 @@ pub(in crate::providers) fn set(
     check_cancelled(cancelled)?;
     let url = format!("{API}/users/{user}/track_likes/{id}");
     let authorization = format!("OAuth {token}");
-    status(
-        PROVIDER,
+    let response = request(PROVIDER, Some(cancelled), Idempotency::Idempotent, || {
         if liked {
             agent
                 .put(&url)
@@ -43,6 +41,11 @@ pub(in crate::providers) fn set(
                 .query("client_id", client_id)
                 .header("Authorization", &authorization)
                 .call()
-        },
-    )
+        }
+    })?;
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        Err(http_error(PROVIDER, &response))
+    }
 }

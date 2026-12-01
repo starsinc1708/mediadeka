@@ -1,0 +1,353 @@
+use std::{
+    sync::{
+        Condvar, Mutex, OnceLock, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use crate::{
+    model::{ProviderId, provider_index},
+    providers::{ErrorKind, ProviderError},
+    telemetry,
+};
+
+const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(20);
+const CANCELLATION_POLL: Duration = Duration::from_millis(50);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Priority {
+    Interactive,
+    Background,
+}
+
+#[derive(Clone, Copy)]
+struct Limits {
+    concurrent: usize,
+    background: usize,
+    burst: f64,
+    per_second: f64,
+}
+
+struct State {
+    in_flight: usize,
+    background_in_flight: usize,
+    tokens: f64,
+    refilled: Instant,
+}
+
+pub(crate) struct Budget {
+    limits: Limits,
+    state: Mutex<State>,
+    ready: Condvar,
+}
+
+pub(crate) struct Guard {
+    budget: &'static Budget,
+    priority: Priority,
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        self.budget.release(self.priority);
+    }
+}
+
+impl Budget {
+    fn new(limits: Limits) -> Self {
+        Self {
+            limits,
+            state: Mutex::new(State {
+                in_flight: 0,
+                background_in_flight: 0,
+                tokens: limits.burst,
+                refilled: Instant::now(),
+            }),
+            ready: Condvar::new(),
+        }
+    }
+
+    pub(crate) fn acquire(
+        &'static self,
+        priority: Priority,
+        cancelled: Option<&AtomicBool>,
+    ) -> Result<Guard, ProviderError> {
+        let started = Instant::now();
+        let deadline = started + ACQUIRE_TIMEOUT;
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            check_cancelled(cancelled)?;
+            self.refill(&mut state);
+            let available = match priority {
+                Priority::Interactive => state.in_flight < self.limits.concurrent,
+                Priority::Background => {
+                    state.background_in_flight < self.limits.background
+                        && state.in_flight < self.limits.concurrent
+                }
+            };
+            if available && state.tokens >= 1.0 {
+                state.tokens -= 1.0;
+                state.in_flight += 1;
+                if priority == Priority::Background {
+                    state.background_in_flight += 1;
+                }
+                telemetry::provider_budget_wait(started.elapsed());
+                return Ok(Guard {
+                    budget: self,
+                    priority,
+                });
+            }
+            if Instant::now() >= deadline {
+                return Err(ProviderError::new(
+                    ErrorKind::Network,
+                    "Источник занят другими запросами. Повторите позже.",
+                ));
+            }
+            let wait = if available {
+                let missing = 1.0 - state.tokens;
+                Duration::from_secs_f64((missing / self.limits.per_second).clamp(0.01, 0.1))
+            } else {
+                CANCELLATION_POLL
+            };
+            let (next, _) = self
+                .ready
+                .wait_timeout(state, wait)
+                .unwrap_or_else(PoisonError::into_inner);
+            state = next;
+        }
+    }
+
+    fn refill(&self, state: &mut State) {
+        let elapsed = state.refilled.elapsed().as_secs_f64();
+        if elapsed <= 0.0 {
+            return;
+        }
+        state.tokens = (state.tokens + elapsed * self.limits.per_second).min(self.limits.burst);
+        state.refilled = Instant::now();
+    }
+
+    fn release(&self, priority: Priority) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.in_flight = state.in_flight.saturating_sub(1);
+        if priority == Priority::Background {
+            state.background_in_flight = state.background_in_flight.saturating_sub(1);
+        }
+        drop(state);
+        self.ready.notify_all();
+    }
+}
+
+fn check_cancelled(cancelled: Option<&AtomicBool>) -> Result<(), ProviderError> {
+    if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(ProviderError::new(ErrorKind::Cancelled, "Запрос отменён."));
+    }
+    Ok(())
+}
+
+pub(crate) fn provider(provider: ProviderId) -> &'static Budget {
+    static BUDGETS: OnceLock<[Budget; ProviderId::ALL.len()]> = OnceLock::new();
+    &BUDGETS.get_or_init(|| {
+        std::array::from_fn(|index| {
+            let limits = match ProviderId::ALL[index] {
+                ProviderId::Spotify => Limits {
+                    concurrent: 4,
+                    background: 1,
+                    burst: 8.0,
+                    per_second: 8.0,
+                },
+                ProviderId::YouTubeMusic => Limits {
+                    concurrent: 4,
+                    background: 1,
+                    burst: 6.0,
+                    per_second: 6.0,
+                },
+                ProviderId::YandexMusic => Limits {
+                    concurrent: 4,
+                    background: 1,
+                    burst: 6.0,
+                    per_second: 6.0,
+                },
+                ProviderId::SoundCloud => Limits {
+                    concurrent: 3,
+                    background: 1,
+                    burst: 4.0,
+                    per_second: 4.0,
+                },
+                ProviderId::Jellyfin => Limits {
+                    concurrent: 3,
+                    background: 1,
+                    burst: 8.0,
+                    per_second: 8.0,
+                },
+            };
+            Budget::new(limits)
+        })
+    })[provider_index(provider)]
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Service {
+    Genius,
+    Lrclib,
+    LastFm,
+    ListenBrainz,
+    PublicLinks,
+}
+
+pub(crate) fn service(service: Service) -> &'static Budget {
+    static BUDGETS: OnceLock<[Budget; 5]> = OnceLock::new();
+    &BUDGETS.get_or_init(|| {
+        [
+            Budget::new(Limits {
+                concurrent: 1,
+                background: 0,
+                burst: 1.0,
+                per_second: 1.0,
+            }),
+            Budget::new(Limits {
+                concurrent: 2,
+                background: 0,
+                burst: 4.0,
+                per_second: 4.0,
+            }),
+            Budget::new(Limits {
+                concurrent: 1,
+                background: 0,
+                burst: 1.0,
+                per_second: 1.0,
+            }),
+            Budget::new(Limits {
+                concurrent: 1,
+                background: 0,
+                burst: 1.0,
+                per_second: 1.0,
+            }),
+            Budget::new(Limits {
+                concurrent: 4,
+                background: 1,
+                burst: 8.0,
+                per_second: 8.0,
+            }),
+        ]
+    })[match service {
+        Service::Genius => 0,
+        Service::Lrclib => 1,
+        Service::LastFm => 2,
+        Service::ListenBrainz => 3,
+        Service::PublicLinks => 4,
+    }]
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        sync::{Arc, Barrier, mpsc},
+        thread,
+    };
+
+    use super::*;
+
+    fn leak(limits: Limits) -> &'static Budget {
+        Box::leak(Box::new(Budget::new(limits)))
+    }
+
+    fn limits(concurrent: usize, background: usize, per_second: f64) -> Limits {
+        Limits {
+            concurrent,
+            background,
+            burst: per_second,
+            per_second,
+        }
+    }
+
+    #[test]
+    fn a_full_provider_waits_for_a_running_request_and_then_proceeds() {
+        let budget = leak(limits(1, 0, 1_000.0));
+        let first = budget.acquire(Priority::Interactive, None).unwrap();
+        let (started, waiting) = mpsc::channel();
+        let (release, waited) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            started.send(()).unwrap();
+            let _second = budget.acquire(Priority::Interactive, None).unwrap();
+            waited.recv().unwrap();
+        });
+        waiting.recv().unwrap();
+        thread::sleep(Duration::from_millis(80));
+        drop(first);
+        release.send(()).unwrap();
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn providers_do_not_share_concurrency_budgets() {
+        let a = leak(limits(1, 0, 1_000.0));
+        let b = leak(limits(1, 0, 1_000.0));
+        let first = a.acquire(Priority::Interactive, None).unwrap();
+        assert!(b.acquire(Priority::Interactive, None).is_ok());
+        drop(first);
+        assert!(a.acquire(Priority::Interactive, None).is_ok());
+    }
+
+    #[test]
+    fn background_requests_leave_a_slot_for_interactive_work() {
+        let budget = leak(limits(2, 1, 1_000.0));
+        let background = budget.acquire(Priority::Background, None).unwrap();
+        let (started, waiting) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            started.send(()).unwrap();
+            budget.acquire(Priority::Background, None).unwrap();
+        });
+        waiting.recv().unwrap();
+        thread::sleep(Duration::from_millis(80));
+        assert!(
+            budget.acquire(Priority::Interactive, None).is_ok(),
+            "the interactive request must keep the second slot"
+        );
+        drop(background);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn a_cancelled_waiter_does_not_take_a_slot() {
+        let budget = leak(limits(1, 0, 1_000.0));
+        let _first = budget.acquire(Priority::Interactive, None).unwrap();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancelled);
+        let (started, waiting) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            started.send(()).unwrap();
+            budget.acquire(Priority::Interactive, Some(&flag))
+        });
+        waiting.recv().unwrap();
+        cancelled.store(true, Ordering::Relaxed);
+        let error = worker
+            .join()
+            .unwrap()
+            .err()
+            .expect("the cancelled waiter must not receive a slot");
+        assert_eq!(error.kind, ErrorKind::Cancelled);
+    }
+
+    #[test]
+    fn a_rate_limited_provider_delays_the_next_request() {
+        let budget = leak(limits(8, 1, 5.0));
+        let barrier = Arc::new(Barrier::new(6));
+        let started = Instant::now();
+        let workers: Vec<_> = (0..6)
+            .map(|_| {
+                let barrier = Arc::clone(&barrier);
+                thread::spawn(move || {
+                    barrier.wait();
+                    let _guard = budget.acquire(Priority::Interactive, None).unwrap();
+                })
+            })
+            .collect();
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        assert!(
+            started.elapsed() >= Duration::from_millis(120),
+            "the sixth request must wait for another token"
+        );
+    }
+}

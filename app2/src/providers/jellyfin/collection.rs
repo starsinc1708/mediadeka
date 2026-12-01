@@ -10,7 +10,7 @@ use super::{
 use crate::providers::{
     ErrorKind, HomeItem, ProviderError,
     collections::{Collection, CollectionKind, MAX_PAGES, SavedItem},
-    transport::{agent, check_cancelled, decode, field, invalid_response},
+    transport::{agent, check_cancelled, fetch, field, invalid_response},
 };
 
 const PAGE_SIZE: usize = 200;
@@ -25,7 +25,10 @@ pub(in crate::providers) fn read_collection(
 ) -> Result<Collection, ProviderError> {
     let server = server(address)?;
     let user = profile_user(&server, profile_id)?;
-    if !me(&server, device, token)?.0.eq_ignore_ascii_case(user) {
+    if !me(&server, device, token, Some(cancelled))?
+        .0
+        .eq_ignore_ascii_case(user)
+    {
         return Err(ProviderError::new(
             ErrorKind::Expired,
             "Подключите нужный профиль Jellyfin.",
@@ -47,19 +50,21 @@ pub(in crate::providers) fn read_collection(
     let mut expected_total = None;
     for _ in 0..MAX_PAGES {
         check_cancelled(cancelled)?;
-        let mut request = agent
-            .get(endpoint.as_str())
-            .header("Authorization", &authorization)
-            .query("UserId", user)
-            .query("Recursive", "true")
-            .query("StartIndex", offset.to_string())
-            .query("Limit", PAGE_SIZE.to_string())
-            .query("IncludeItemTypes", item_type)
-            .query("SortBy", "SortName");
-        if kind != CollectionKind::Playlists {
-            request = request.query("Filters", "IsFavorite");
-        }
-        let data: Value = decode(PROVIDER, request.call())?;
+        let data: Value = fetch(PROVIDER, Some(cancelled), || {
+            let mut request = agent
+                .get(endpoint.as_str())
+                .header("Authorization", &authorization)
+                .query("UserId", user)
+                .query("Recursive", "true")
+                .query("StartIndex", offset.to_string())
+                .query("Limit", PAGE_SIZE.to_string())
+                .query("IncludeItemTypes", item_type)
+                .query("SortBy", "SortName");
+            if kind != CollectionKind::Playlists {
+                request = request.query("Filters", "IsFavorite");
+            }
+            request.call()
+        })?;
         let rows = data["Items"]
             .as_array()
             .ok_or_else(|| invalid_response(PROVIDER))?;

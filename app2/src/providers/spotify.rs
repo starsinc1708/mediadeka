@@ -58,6 +58,30 @@ pub(super) fn service_error(
 const CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
 const CALLBACK: &str = "http://127.0.0.1:8989/login";
 const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
+
+#[cfg(all(test, windows, feature = "capture"))]
+static TEST_ENDPOINT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+#[cfg(all(test, windows, feature = "capture"))]
+pub(crate) fn use_loopback_for_test(base: String) {
+    TEST_ENDPOINT.set(base).expect("one Spotify test process");
+}
+
+pub(super) fn api_url(path: &str) -> String {
+    #[cfg(all(test, windows, feature = "capture"))]
+    if let Some(base) = TEST_ENDPOINT.get() {
+        return format!("{base}{path}");
+    }
+    format!("https://api.spotify.com{path}")
+}
+
+fn token_url() -> String {
+    #[cfg(all(test, windows, feature = "capture"))]
+    if let Some(base) = TEST_ENDPOINT.get() {
+        return format!("{base}/api/token");
+    }
+    TOKEN_URL.to_owned()
+}
 const CALLBACK_LIMIT: u64 = 8192;
 const SCOPES: &str = "streaming user-read-private user-read-email user-library-read user-library-modify user-follow-read";
 
@@ -77,23 +101,7 @@ pub fn sign_in(
         std::env::var("MEDIADEKA_SPOTIFY_CLIENT_ID").unwrap_or_else(|_| CLIENT_ID.into());
     let redirect =
         std::env::var("MEDIADEKA_SPOTIFY_REDIRECT_URI").unwrap_or_else(|_| CALLBACK.into());
-    let callback = Url::parse(&redirect)
-        .ok()
-        .filter(|url| {
-            url.scheme() == "http"
-                && url.host_str() == Some("127.0.0.1")
-                && url.port().is_some()
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.query().is_none()
-                && url.fragment().is_none()
-        })
-        .ok_or_else(|| {
-            ProviderError::new(
-                ErrorKind::InvalidInput,
-                "Адрес возврата Spotify должен указывать на 127.0.0.1 и порт.",
-            )
-        })?;
+    let callback = callback_url(&redirect)?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, callback.port().unwrap_or_default()))
         .and_then(|listener| {
             listener.set_nonblocking(true)?;
@@ -171,6 +179,26 @@ pub fn sign_in(
     };
     let profile = confirm_session(&mut credentials, cancelled, false)?;
     Ok(Session::new(profile, credentials))
+}
+
+fn callback_url(value: &str) -> Result<Url, ProviderError> {
+    Url::parse(value)
+        .ok()
+        .filter(|url| {
+            url.scheme() == "http"
+                && url.host_str() == Some("127.0.0.1")
+                && url.port().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+        })
+        .ok_or_else(|| {
+            ProviderError::new(
+                ErrorKind::InvalidInput,
+                "Адрес возврата Spotify должен указывать на 127.0.0.1 и порт.",
+            )
+        })
 }
 
 fn read_callback(
@@ -263,7 +291,8 @@ fn exchange<const N: usize>(
     form: [(&str, &str); N],
 ) -> Result<Token, ProviderError> {
     let client = agent();
-    let mut response = ACCOUNTS.call(step, retry, || client.post(TOKEN_URL).send_form(form))?;
+    let url = token_url();
+    let mut response = ACCOUNTS.call(step, retry, || client.post(&url).send_form(form))?;
     let status = response.status().as_u16();
     if status == 400 {
         let error: Value = decode_body(PROVIDER, &mut response)?;
@@ -527,6 +556,24 @@ pub(super) fn playlist(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_redirect_uri_stays_on_loopback_http() {
+        for valid in ["http://127.0.0.1:8989/login", "http://127.0.0.1:1/callback"] {
+            assert!(callback_url(valid).is_ok(), "{valid}");
+        }
+        for invalid in [
+            "https://127.0.0.1:8989/login",
+            "http://localhost:8989/login",
+            "http://127.0.0.1/login",
+            "http://127.0.0.1:8989/login?next=https://example.org",
+            "http://127.0.0.1:8989/login#fragment",
+            "http://user@127.0.0.1:8989/login",
+            "http://evil.example:8989/login",
+        ] {
+            assert!(callback_url(invalid).is_err(), "{invalid}");
+        }
+    }
 
     #[test]
     fn refuses_callback_with_wrong_state_or_path() {
