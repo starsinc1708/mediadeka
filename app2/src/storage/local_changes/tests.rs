@@ -13,6 +13,7 @@ use crate::{
 };
 
 const FIXTURE: &str = "MEDIADEKA_TEST_LOCAL_CHANGE_FIXTURE";
+const UNRECOGNIZED: &str = r#"{"change":"future","value":null}"#;
 const PANEL: PanelState = PanelState {
     open: true,
     tab: PanelTab::Lyrics,
@@ -22,9 +23,16 @@ const PANEL: PanelState = PanelState {
 
 #[test]
 fn staged_local_changes_survive_process_kill_and_replay_once() {
-    if let Some(directory) = env::var_os(FIXTURE) {
-        stage_changes_then_hold(&PathBuf::from(directory));
-        return;
+    match env::var(FIXTURE).as_deref() {
+        Ok("recover") => {
+            let store = Store::open_default().unwrap();
+            assert_eq!(store.panel_state().unwrap(), PANEL);
+            return;
+        }
+        Ok("stage") => stage_changes_then_hold(&PathBuf::from(
+            env::var_os("MEDIADEKA_PROFILE_DIR").unwrap(),
+        )),
+        _ => {}
     }
 
     let profile = tempfile::tempdir().unwrap();
@@ -32,11 +40,15 @@ fn staged_local_changes_survive_process_kill_and_replay_once() {
         module_path!(),
         "::staged_local_changes_survive_process_kill_and_replay_once"
     );
-    let mut child = Command::new(env::current_exe().unwrap())
-        .args(["--exact", name.split_once("::").unwrap().1])
-        .env(FIXTURE, profile.path())
-        .spawn()
-        .unwrap();
+    let subprocess = |phase: &str| {
+        let mut command = Command::new(env::current_exe().unwrap());
+        command
+            .args(["--exact", name.split_once("::").unwrap().1])
+            .env(FIXTURE, phase)
+            .env("MEDIADEKA_PROFILE_DIR", profile.path());
+        command
+    };
+    let mut child = subprocess("stage").spawn().unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     let ready = profile.path().join("staged");
     while !ready.exists() && Instant::now() < deadline {
@@ -50,7 +62,13 @@ fn staged_local_changes_survive_process_kill_and_replay_once() {
     let store = Store::open(profile.path()).unwrap();
     assert_eq!(store.panel_state().unwrap(), PanelState::default());
     assert_eq!(pins(&store), ["a", "b", "c"]);
-    store.recover_local_changes().unwrap();
+    let restart = subprocess("recover").output().unwrap();
+    assert!(
+        restart.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&restart.stdout),
+        String::from_utf8_lossy(&restart.stderr)
+    );
     assert_eq!(store.panel_state().unwrap(), PANEL);
     assert_eq!(pins(&store), ["b", "a", "c"]);
     assert_eq!(
@@ -61,11 +79,19 @@ fn staged_local_changes_survive_process_kill_and_replay_once() {
         }
     );
     assert_eq!(store.workspace_route().unwrap().as_deref(), Some("history"));
+    let quarantined = store
+        .connect()
+        .unwrap()
+        .query_row("SELECT payload FROM invalid_local_change", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap();
+    assert_eq!(quarantined, UNRECOGNIZED);
     store.recover_local_changes().unwrap();
     assert_eq!(pins(&store), ["b", "a", "c"]);
 }
 
-fn stage_changes_then_hold(profile: &Path) {
+fn stage_changes_then_hold(profile: &Path) -> ! {
     let store = Store::open(profile).unwrap();
     for id in ["a", "b", "c"] {
         store
@@ -78,8 +104,14 @@ fn stage_changes_then_hold(profile: &Path) {
             .unwrap();
     }
     let mut connection = store.connect().unwrap();
+    stage(&connection, &LocalChange::MovePin(identity("a"), false)).unwrap();
+    connection
+        .execute(
+            "INSERT INTO local_change (payload) VALUES (?1)",
+            [UNRECOGNIZED],
+        )
+        .unwrap();
     for change in [
-        LocalChange::MovePin(identity("a"), false),
         LocalChange::Panel(PanelChange {
             open: Some(PANEL.open),
             tab: Some(PANEL.tab),

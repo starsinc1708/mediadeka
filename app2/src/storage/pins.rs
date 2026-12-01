@@ -123,7 +123,7 @@ pub(crate) struct PinnedObject {
 }
 
 impl Store {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "capture"))]
     pub(crate) fn pin_object(&self, pin: &NewPin) -> Result<bool> {
         Self::pin_object_in(&self.connect()?, pin)
     }

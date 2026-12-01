@@ -60,7 +60,7 @@ journal_mode = WAL;
 | Медиатека | `local_playlist`, `local_playlist_folder`, `local_playlist_track`, `favorite_track`, `local_tag_cache` |
 | История | `listening_history`, `collection_listening`, `queue_resume` |
 | Панель | `pinned_object`, `right_panel` |
-| Восстановление записей интерфейса | `local_change` |
+| Восстановление записей интерфейса | `local_change`, `invalid_local_change` |
 | Звук | `sound_cache`, `sound_cache_garbage`, `sound_cache_origin` |
 | Оформление | `appearance` |
 

@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 use super::{CollectionDisplayChange, CollectionKind, NewPin, PanelChange, PinId, Result, Store};
@@ -6,6 +6,12 @@ use super::{CollectionDisplayChange, CollectionKind, NewPin, PanelChange, PinId,
 pub(super) const MIGRATION: &str = "CREATE TABLE local_change (
     id INTEGER PRIMARY KEY,
     payload TEXT NOT NULL
+) STRICT;";
+
+pub(super) const QUARANTINE_MIGRATION: &str = "CREATE TABLE invalid_local_change (
+    id INTEGER PRIMARY KEY,
+    payload TEXT NOT NULL,
+    reason TEXT NOT NULL
 ) STRICT;";
 
 #[derive(Deserialize, Serialize)]
@@ -90,8 +96,18 @@ fn replay(connection: &mut Connection) -> Result<()> {
         )
         .optional()?
     {
-        let change = serde_json::from_str::<LocalChange>(&payload)?;
-        change.apply(&transaction)?;
+        match serde_json::from_str::<LocalChange>(&payload) {
+            Ok(change) => change.apply(&transaction)?,
+            Err(error) => {
+                transaction.execute(
+                    "INSERT INTO invalid_local_change (payload, reason) VALUES (?1, ?2)",
+                    params![payload, error.to_string()],
+                )?;
+                eprintln!(
+                    "Mediadeka: локальное изменение {id} отложено из-за неподдерживаемого формата."
+                );
+            }
+        }
         transaction.execute("DELETE FROM local_change WHERE id = ?1", [id])?;
     }
     transaction.commit()?;

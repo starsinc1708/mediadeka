@@ -151,6 +151,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[playlists::LIBRARY_ORDER_MIGRATION],
     &[likes::PENDING_MIGRATION],
     &[local_changes::MIGRATION],
+    &[local_changes::QUARANTINE_MIGRATION],
 ];
 
 #[derive(Clone, Debug)]
@@ -274,9 +275,7 @@ impl Store {
             return Ok(store.clone());
         }
         let store = Self::open(Self::profile_directory()?)?;
-        if let Err(error) = store.recover_local_changes() {
-            eprintln!("Не удалось восстановить локальные изменения Mediadeka: {error}");
-        }
+        store.recover_local_changes()?;
         let _ = DEFAULT.set(store.clone());
         Ok(store)
     }
