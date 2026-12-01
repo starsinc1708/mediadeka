@@ -25,6 +25,18 @@ fn a_transient_failure_retries_without_a_queue_change_and_absence_does_not() {
 }
 
 #[test]
+fn only_a_bounded_upcoming_window_is_prefetched_and_pausing_cancels() {
+    let mut prefetch = Prefetch::default();
+    let entries: Vec<_> = (0..10).map(track).collect();
+    prefetch.reconcile(None, entries.iter());
+    assert_eq!(prefetch.window.len(), UPCOMING_LYRICS);
+    assert!(prefetch.pending(Instant::now()).is_some());
+    prefetch.pause();
+    assert!(prefetch.active.is_none());
+    assert!(prefetch.wake.is_none());
+}
+
+#[test]
 fn retry_backoff_is_bounded_and_discarded_when_the_recording_leaves_the_window() {
     let mut prefetch = Prefetch::default();
     let track = track(1);

@@ -33,6 +33,10 @@ pub(super) struct Genius {
 }
 
 impl Genius {
+    pub(in crate::ui) fn is_writing(&self) -> bool {
+        self.writing.is_some()
+    }
+
     pub(super) fn is_pending(&self) -> bool {
         self.job.is_some() || self.writing.is_some()
     }

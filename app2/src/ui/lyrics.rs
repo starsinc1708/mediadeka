@@ -80,6 +80,10 @@ pub(super) struct LyricsView {
 impl EventEmitter<FullscreenRequested> for LyricsView {}
 
 impl LyricsView {
+    pub(in crate::ui) fn is_writing(&self) -> bool {
+        self.genius.is_writing()
+    }
+
     pub(super) fn new(player: Entity<PlayerBar>, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             let playback = cx.observe(&player, |view: &mut Self, _, cx| view.player_changed(cx));
@@ -170,6 +174,7 @@ impl LyricsView {
             }
         } else {
             self.picker.reset();
+            self.prefetch.pause();
         }
         cx.notify();
     }

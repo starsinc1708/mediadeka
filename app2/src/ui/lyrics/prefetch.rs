@@ -8,6 +8,7 @@ use super::{Job, LyricsView};
 
 const RETRY_DELAY: Duration = Duration::from_secs(20);
 const RETRY_MAX_DELAY: Duration = Duration::from_secs(2 * 60);
+const UPCOMING_LYRICS: usize = 4;
 
 #[derive(Default)]
 pub(super) struct Prefetch {
@@ -36,6 +37,7 @@ impl Prefetch {
     ) {
         let window: Vec<_> = upcoming
             .filter(|entry| !current.is_some_and(|current| same_recording(current, entry)))
+            .take(UPCOMING_LYRICS)
             .collect();
         let wanted = |entry: &QueueEntry| window.iter().any(|item| same_recording(item, entry));
         if self.active.as_ref().is_some_and(|active| {
@@ -54,6 +56,11 @@ impl Prefetch {
         {
             self.window = window.into_iter().map(recording).collect();
         }
+    }
+
+    pub(super) fn pause(&mut self) {
+        self.active = None;
+        self.wake = None;
     }
 
     fn pending(&self, now: Instant) -> Option<QueueEntry> {
@@ -150,6 +157,10 @@ impl Prefetch {
 
 impl LyricsView {
     pub(super) fn start_upcoming(&mut self, cx: &mut Context<Self>) {
+        if !self.visible {
+            self.prefetch.pause();
+            return;
+        }
         if self.load.is_some() || self.prefetch.active.is_some() {
             return;
         }
