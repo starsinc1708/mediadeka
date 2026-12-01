@@ -48,6 +48,11 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 - По истечении `SHUTDOWN_GRACE` окно закрывается принудительно; факт
   незавершённой записи пишется в stderr.
 - Маршрут сохраняется до проверки пользовательских записей.
+- Намерение изменить избранное записывается в `liked_remote_change` до
+  сетевого вызова (`state=0`). Штатное завершение не обязано ждать сеть:
+  незавершённое намерение переживает перезапуск и повторяется из
+  `ConnectionMaintenance::poll` после восстановления сессии; ошибка сети
+  оставляет его, отказ площадки удаляет.
 
 ## Data Flow
 
@@ -74,6 +79,7 @@ sequenceDiagram
 ## Implementation
 
 - `app2/src/ui/workspace/startup.rs` — ворота закрытия и таймер.
+- `app2/src/storage/likes.rs`, `app2/src/music/likes.rs` — намерение и повтор.
 - `app2/src/ui/history/jobs.rs` — журнал.
 - `app2/src/ui/panel.rs`, `app2/src/ui/likes.rs`,
   `app2/src/ui/workspace/pins/commands.rs`,

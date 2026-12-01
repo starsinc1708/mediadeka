@@ -912,15 +912,16 @@ fn concurrent_apps_keep_separate_credentials() {
         Command::new(&executable)
             .args(["--exact", "storage::tests::verified_account_and_vault_survive_restart_and_abort_an_uncommitted_rotation"])
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn().unwrap()
     }).collect();
     for child in children {
         let output = child.wait_with_output().unwrap();
         let summary = String::from_utf8_lossy(&output.stdout);
+        let errors = String::from_utf8_lossy(&output.stderr);
         assert!(
             output.status.success() && summary.contains("1 passed; 0 failed"),
-            "Concurrent credential verification failed"
+            "Concurrent credential verification failed: {errors}"
         );
     }
 }
@@ -1201,4 +1202,82 @@ impl Drop for TestCredential {
     fn drop(&mut self) {
         remove_credential(&self.0);
     }
+}
+
+#[test]
+fn pending_remote_like_survives_restart_and_overlays_only_after_confirmation() {
+    use crate::playlist::PlaylistTrack;
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let provider = ProviderId::SoundCloud;
+    let session = Session {
+        provider,
+        profile: Profile {
+            id: "pending-profile".into(),
+            name: "Pending".into(),
+        },
+        credentials: Credentials::SoundCloud {
+            token: "storage-test-pending".into(),
+            client_id: "storage-test-client".into(),
+        },
+        capabilities: Capabilities {
+            home: true,
+            profile_selection: false,
+            device_code: false,
+        },
+    };
+    assert!(store.use_account(&session, || Some(()), || {}).unwrap());
+    let account = store
+        .account(provider, &session.profile.id)
+        .unwrap()
+        .unwrap();
+    let _guard = TestCredential(target(provider, &account.credential_ref).unwrap());
+    let track = |id: &str| PlaylistTrack {
+        id: id.into(),
+        title: format!("Track {id}"),
+        artist: "Artist".into(),
+        artists: Vec::new(),
+        artist_credits: Vec::new(),
+        album: None,
+        album_ref: None,
+        artwork: None,
+        added: None,
+        duration: None,
+        media: None,
+    };
+
+    store
+        .record_remote_like_intent(&account, &track("1"), true)
+        .unwrap();
+    let reopened = Store::open(directory.path()).unwrap();
+    assert_eq!(reopened.pending_remote_likes(&account).unwrap().len(), 1);
+    let mut tracks = Vec::new();
+    reopened
+        .apply_liked_changes(provider, &session.profile.id, &mut tracks)
+        .unwrap();
+    assert!(tracks.is_empty());
+
+    reopened
+        .record_remote_like(&account, &track("1"), true)
+        .unwrap();
+    assert!(reopened.pending_remote_likes(&account).unwrap().is_empty());
+    reopened
+        .apply_liked_changes(provider, &session.profile.id, &mut tracks)
+        .unwrap();
+    assert_eq!(
+        tracks
+            .iter()
+            .map(|track| track.id.as_str())
+            .collect::<Vec<_>>(),
+        ["1"]
+    );
+
+    reopened
+        .record_remote_like_intent(&account, &track("2"), true)
+        .unwrap();
+    reopened
+        .discard_remote_like(&account, &track("2").id)
+        .unwrap();
+    assert!(reopened.pending_remote_likes(&account).unwrap().is_empty());
 }

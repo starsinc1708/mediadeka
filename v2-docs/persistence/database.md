@@ -43,12 +43,17 @@ journal_mode = WAL;
 - Восстановленная очередь отбрасывает недоступные аккаунты и отсутствующие
   локальные файлы.
 - Миграции сохраняют палитру, маршрут и пользовательские данные.
+- `liked_remote_change.state`: `1` — подтверждено площадкой, `0` — намерение
+  записано до сети и ждёт повтора. Чтения накладывают только `state=1`.
+- `Store::open_default` кэширует открытый профиль на процесс: повторные
+  вызовы не повторяют проверку схемы и очистку `.part`.
 
 ## Tables
 
 | Группа | Таблицы |
 | --- | --- |
 | Аккаунты | `account`, `startup`, `account_source`, `credential_cleanup`, `music_revoked` |
+| Избранное | `liked_local_record`, `liked_remote_change`, `confirmed_track_link`, `like_destinations` |
 | Каталог | `home_cache`, `music_snapshot`, `music_match`, `music_public_alias` |
 | Медиатека | `local_playlist`, `local_playlist_folder`, `local_playlist_track`, `favorite_track`, `local_tag_cache` |
 | История | `listening_history`, `collection_listening`, `queue_resume` |

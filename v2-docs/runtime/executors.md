@@ -3,6 +3,7 @@ id: runtime.executors
 status: implemented
 type: architecture
 sources:
+  - app2/src/runtime.rs
   - app2/src/ui.rs
   - app2/src/ui/history/jobs.rs
   - app2/src/ui/music.rs
@@ -32,8 +33,12 @@ cx.background_executor().spawn(async move { work() }).await;
 ```
 
 - `cx.spawn`/`spawn_in` — foreground-задачи, видят сущность и окно.
-- `background_executor().spawn` — фоновый пул GPUI; внутри допустим ограниченный
-  блокирующий вызов, но не долгая сеть без собственного ограничения.
+- `runtime::network/database/disk().spawn(closure)` — блокирующая работа на
+  собственных ограниченных пулах: 4 сетевых потока, 1 поток БД, 1 дисковый.
+  Очереди ограничены (32/64/32), лишняя работа ждёт в future, а не на потоке
+  планировщика GPUI.
+- `cx.background_executor()` — только таймеры, ожидание каналов и короткие
+  вычисления; блокирующий HTTP, SQLite, файлы и процессы там не выполняются.
 - Долгие подсистемы имеют собственные потоки: `playback::worker`,
   загрузки, scrobble, SoundCloud browser.
 
@@ -49,12 +54,21 @@ cx.background_executor().spawn(async move { work() }).await;
 
 ## Known Debt
 
-- Часть фоновых задач GPUI всё ещё выполняет синхронный HTTP/диск внутри
-  future (`providers` в `run_job`, обложки). Ограничение — таймауты агента
-  (6 с соединение, 12 с запрос) и один воркер на задачу; отдельный
-  blocking-пул не выделен.
+- Монитор локальных папок (`ui/playlist/folders.rs`) по-прежнему делает
+  короткий обход ФС на фоновом исполнителе GPUI: перенос в дисковый пул
+  ломает детерминизм нативных тестов и оставлен как P1.
 - Таймеры и анимации скрытых представлений гасятся точечно; единый
   реестр владельцев задач отсутствует.
+- `providers/spotify/librespot.rs` создаёт tokio runtime и вызывает
+  `block_on`; это безопасно только потому, что вызов уже находится на
+  сетевом пуле, а не на планировщике GPUI.
+
+## Testing
+
+В тестовой сборке одноразовые задания пула выполняются inline, чтобы
+детерминированные тесты GPUI сохраняли порядок. Сам пул проверяется
+`runtime::tests::bounded_pool_runs_work_off_the_calling_thread` через
+`dispatch`.
 
 ## Implementation
 

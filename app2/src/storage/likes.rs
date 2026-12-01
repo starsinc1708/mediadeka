@@ -13,6 +13,9 @@ use crate::{
 
 use super::{Account, FavoriteScope, Result, Store, StoreError, provider_id};
 
+pub(super) const PENDING_MIGRATION: &str =
+    "ALTER TABLE liked_remote_change ADD COLUMN state INTEGER NOT NULL DEFAULT 1;";
+
 pub(super) const MIGRATION: &str = "
 CREATE TABLE liked_local_record (
     identity TEXT PRIMARY KEY NOT NULL,
@@ -247,28 +250,92 @@ impl Store {
         track: &PlaylistTrack,
         liked: bool,
     ) -> Result<PlaylistTrack> {
+        self.write_remote_like(account, track, liked, 1)
+    }
+
+    pub(crate) fn record_remote_like_intent(
+        &self,
+        account: &Account,
+        track: &PlaylistTrack,
+        liked: bool,
+    ) -> Result<()> {
+        self.write_remote_like(account, track, liked, 0).map(|_| ())
+    }
+
+    fn write_remote_like(
+        &self,
+        account: &Account,
+        track: &PlaylistTrack,
+        liked: bool,
+        state: i64,
+    ) -> Result<PlaylistTrack> {
         let mut track = track.clone();
         track.added = Some(chrono::Utc::now().to_rfc3339());
         let payload = liked.then(|| serde_json::to_string(&track)).transpose()?;
         let changed = self.connect()?.execute(
-            "INSERT INTO liked_remote_change(provider,profile_id,track_id,written_at_ms,payload)
-             SELECT provider,profile_id,?3,?4,?5 FROM account_source JOIN account USING(provider,profile_id)
+            "INSERT INTO liked_remote_change(provider,profile_id,track_id,written_at_ms,payload,state)
+             SELECT provider,profile_id,?3,?4,?5,?7 FROM account_source JOIN account USING(provider,profile_id)
              WHERE provider=?1 AND profile_id=?2 AND credential_ref=?6 AND NOT EXISTS (
                  SELECT 1 FROM music_revoked WHERE provider=?1 AND profile_id=?2 AND credential_ref=?6)
              ON CONFLICT(provider,profile_id,track_id) DO UPDATE SET
-                 written_at_ms=excluded.written_at_ms, payload=excluded.payload",
-            params![account.provider.as_str(), account.profile.id, track.id, timestamp_ms(), payload, account.credential_ref],
+                 written_at_ms=excluded.written_at_ms, payload=excluded.payload, state=excluded.state",
+            params![account.provider.as_str(), account.profile.id, track.id, timestamp_ms(), payload, account.credential_ref, state],
         )?;
         (changed == 1)
             .then_some(track)
             .ok_or(StoreError::InvalidData)
     }
 
+    pub(crate) fn discard_remote_like(&self, account: &Account, track_id: &str) -> Result<()> {
+        self.connect()?.execute(
+            "DELETE FROM liked_remote_change
+             WHERE provider=?1 AND profile_id=?2 AND track_id=?3 AND state=0",
+            params![account.provider.as_str(), account.profile.id, track_id],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn confirm_pending_like(&self, account: &Account, track_id: &str) -> Result<()> {
+        self.connect()?.execute(
+            "UPDATE liked_remote_change SET state=1
+             WHERE provider=?1 AND profile_id=?2 AND track_id=?3 AND state=0",
+            params![account.provider.as_str(), account.profile.id, track_id],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn pending_remote_likes(
+        &self,
+        account: &Account,
+    ) -> Result<Vec<(String, Option<String>)>> {
+        let connection = self.connect()?;
+        let mut query = connection.prepare(
+            "SELECT track_id,payload FROM liked_remote_change
+             JOIN account_source USING(provider,profile_id)
+             JOIN account USING(provider,profile_id)
+             WHERE provider=?1 AND profile_id=?2 AND state=0 AND credential_ref=?3
+             AND NOT EXISTS (
+                SELECT 1 FROM music_revoked
+                WHERE provider=?1 AND profile_id=?2 AND credential_ref=account.credential_ref)",
+        )?;
+        query
+            .query_map(
+                params![
+                    account.provider.as_str(),
+                    account.profile.id,
+                    account.credential_ref
+                ],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
     pub(crate) fn remote_like_override(&self, account: &Account, id: &str) -> Result<Option<bool>> {
         let payload: Option<Option<String>> = self.connect()?.query_row(
             "SELECT payload FROM liked_remote_change JOIN account_source USING(provider,profile_id)
              JOIN account USING(provider,profile_id)
-             WHERE provider=?1 AND profile_id=?2 AND track_id=?3 AND credential_ref=?4
+             WHERE provider=?1 AND profile_id=?2 AND track_id=?3 AND credential_ref=?4 AND state=1
              AND NOT EXISTS (
                 SELECT 1 FROM music_revoked WHERE provider=?1 AND profile_id=?2 AND credential_ref=?4)",
             params![account.provider.as_str(), account.profile.id, id, account.credential_ref],
@@ -295,7 +362,7 @@ impl Store {
         let mut query = connection.prepare(
             "SELECT track_id,payload FROM liked_remote_change JOIN account_source USING(provider,profile_id)
              JOIN account USING(provider,profile_id)
-             WHERE provider=?1 AND profile_id=?2 AND NOT EXISTS (
+             WHERE provider=?1 AND profile_id=?2 AND state=1 AND NOT EXISTS (
                 SELECT 1 FROM music_revoked
                 WHERE provider=?1 AND profile_id=?2 AND credential_ref=account.credential_ref)",
         )?;

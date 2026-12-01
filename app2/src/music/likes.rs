@@ -319,14 +319,19 @@ pub(crate) fn set_remote(
             .remember_track_confirmation(&subject.identity, &target, &account)
             .map_err(message)?;
     }
-    likes::set(
+    store
+        .record_remote_like_intent(&account, &recording.track, liked)
+        .map_err(message)?;
+    if let Err(error) = likes::set(
         &credentials,
         &account.profile,
         &recording.reference,
         liked,
         cancelled,
-    )
-    .map_err(message)?;
+    ) {
+        let _ = store.discard_remote_like(&account, &recording.track.id);
+        return Err(message(error));
+    }
     if !explicit_match && target != subject.identity {
         store
             .remember_track_confirmation(&subject.identity, &target, &account)
@@ -395,6 +400,44 @@ fn remote_account_access(
         spotify_access::prepare(store, profile, cancelled).map_err(message)
     } else {
         account_access(store, provider, profile)
+    }
+}
+
+pub(crate) fn replay_pending(
+    store: &Store,
+    account: &Account,
+    credentials: &Credentials,
+    cancelled: &AtomicBool,
+) {
+    use crate::providers::ErrorKind;
+
+    let Ok(pending) = store.pending_remote_likes(account) else {
+        return;
+    };
+    for (id, payload) in pending {
+        if cancelled.load(Ordering::Relaxed) {
+            return;
+        }
+        let Some(reference) = ObjectRef::native(account.provider, ObjectKind::Track, id.clone())
+        else {
+            let _ = store.discard_remote_like(account, &id);
+            continue;
+        };
+        match likes::set(
+            credentials,
+            &account.profile,
+            &reference,
+            payload.is_some(),
+            cancelled,
+        ) {
+            Ok(()) => {
+                let _ = store.confirm_pending_like(account, &id);
+            }
+            Err(error) if matches!(error.kind, ErrorKind::Network) => return,
+            Err(_) => {
+                let _ = store.discard_remote_like(account, &id);
+            }
+        }
     }
 }
 

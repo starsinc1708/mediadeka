@@ -31,6 +31,9 @@ remove_credential(target);
 ```
 
 Windows: Credential Manager. Unix: файл профиля с правами `0600`, каталог `0700`.
+Доступ к Windows Credential Manager сериализуется именованным мьютексом
+`Local\Mediadeka-app2-vault` с блокирующим ожиданием; профили и процессы
+пользователя не соревнуются по таймауту.
 `account.credential_ref` связывает строку БД с записью vault; отложенная
 очистка — `credential_cleanup`.
 

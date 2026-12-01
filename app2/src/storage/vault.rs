@@ -4,57 +4,49 @@ use std::io;
 
 #[cfg(windows)]
 mod platform {
-    use std::{
-        env,
-        fs::{self, File, OpenOptions},
-        io,
-        os::windows::fs::OpenOptionsExt,
-        path::PathBuf,
-        ptr, slice, thread,
-        time::{Duration, Instant},
-    };
+    use std::{io, ptr, slice};
 
     use windows_sys::Win32::{
-        Foundation::{ERROR_NOT_FOUND, ERROR_SHARING_VIOLATION},
+        Foundation::{CloseHandle, ERROR_NOT_FOUND, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0},
         Security::Credentials::{
             CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
             CREDENTIALW, CredDeleteW, CredFree, CredReadW, CredWriteW,
         },
+        System::Threading::{CreateMutexW, INFINITE, ReleaseMutex, WaitForSingleObject},
     };
 
     pub(super) const BLOB_LIMIT: usize = CRED_MAX_CREDENTIAL_BLOB_SIZE as usize;
-    const LOCK_TIMEOUT: Duration = Duration::from_secs(3);
-    const LOCK_RETRY_DELAY: Duration = Duration::from_millis(10);
 
-    pub(super) fn guard() -> io::Result<File> {
-        // Credential Manager is shared by every app2 profile in this Windows user account.
-        let directory = env::var_os("LOCALAPPDATA")
-            .filter(|path| !path.is_empty())
-            .map(|path| PathBuf::from(path).join("Mediadeka"))
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::NotFound, "Windows profile path is missing")
-            })?;
-        fs::create_dir_all(&directory)?;
-        let path = directory.join("app2-vault.lock");
-        let deadline = Instant::now() + LOCK_TIMEOUT;
-        loop {
-            match OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .share_mode(0)
-                .open(&path)
-            {
-                Err(error) if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) => {
-                    if Instant::now() >= deadline {
-                        return Err(io::Error::new(
-                            io::ErrorKind::TimedOut,
-                            "Windows credential storage is busy",
-                        ));
-                    }
-                    thread::sleep(LOCK_RETRY_DELAY);
-                }
-                result => return result,
+    pub(super) struct Guard(HANDLE);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            // SAFETY: The handle was returned by CreateMutexW and is owned by this guard.
+            unsafe {
+                ReleaseMutex(self.0);
+                CloseHandle(self.0);
+            }
+        }
+    }
+
+    pub(super) fn guard() -> io::Result<Guard> {
+        let name: Vec<u16> = r"Local\Mediadeka-app2-vault"
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        // SAFETY: The name is a live NUL-terminated buffer for the duration of the call.
+        let handle = unsafe { CreateMutexW(ptr::null(), 0, name.as_ptr()) };
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: The handle is valid and the wait has no user-mode callback.
+        match unsafe { WaitForSingleObject(handle, INFINITE) } {
+            WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Guard(handle)),
+            _ => {
+                let error = io::Error::last_os_error();
+                // SAFETY: The handle is still owned here because the wait failed.
+                unsafe { CloseHandle(handle) };
+                Err(error)
             }
         }
     }

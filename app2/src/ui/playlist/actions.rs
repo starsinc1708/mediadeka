@@ -474,9 +474,7 @@ impl MainView {
             return;
         }
         let task = cx.spawn(async move |view, cx| {
-            let result = crate::runtime::database()
-                .spawn(local_playlists)
-                .await;
+            let result = crate::runtime::database().spawn(local_playlists).await;
             let _ = view.update(cx, |view, cx| {
                 match result {
                     Ok(items) => {

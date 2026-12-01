@@ -35,3 +35,5 @@
 - [ADR-002](decisions/ADR-002-shutdown-gate.md) — ожидание записей при закрытии.
 - [ADR-003](decisions/ADR-003-incremental-folder-index.md) — инкрементальная индексация папок.
 - [ADR-004](decisions/ADR-004-domain-model-extraction.md) — доменная модель ниже провайдеров; цикл `music ↔ providers` устранён.
+- [ADR-005](decisions/ADR-005-credential-vault-mutex.md) — мьютекс vault; первопричина нестабильного credential-теста.
+- [ADR-006](decisions/ADR-006-pending-like-intent.md) — намерение лайка до сети и повтор после перезапуска.

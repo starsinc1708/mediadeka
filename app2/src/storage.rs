@@ -30,6 +30,7 @@ use std::{
     ffi::OsString,
     fmt, fs, io,
     path::{Path, PathBuf},
+    sync::OnceLock,
     time::{Duration, SystemTime},
 };
 
@@ -147,6 +148,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[playlists::LOCAL_FOLDERS_MIGRATION],
     &[appearance::SHELL_REMOVAL_MIGRATION],
     &[playlists::LIBRARY_ORDER_MIGRATION],
+    &[likes::PENDING_MIGRATION],
 ];
 
 #[derive(Clone, Debug)]
@@ -265,7 +267,13 @@ impl Store {
             .expect("the profile store always has a parent directory")
     }
     pub(crate) fn open_default() -> Result<Self> {
-        Self::open(Self::profile_directory()?)
+        static DEFAULT: OnceLock<Store> = OnceLock::new();
+        if let Some(store) = DEFAULT.get() {
+            return Ok(store.clone());
+        }
+        let store = Self::open(Self::profile_directory()?)?;
+        let _ = DEFAULT.set(store.clone());
+        Ok(store)
     }
 
     pub(crate) fn profile_directory() -> Result<PathBuf> {
