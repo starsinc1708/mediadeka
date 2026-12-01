@@ -1,0 +1,67 @@
+---
+id: persistence.database
+status: implemented
+type: architecture
+sources:
+  - app2/src/storage.rs
+  - app2/src/storage/playlists.rs
+  - app2/src/storage/sound_cache.rs
+depends_on: []
+used_by:
+  - runtime.graceful-shutdown
+  - media.local-library
+  - cache.architecture
+---
+
+# База данных
+
+## Responsibility
+
+Хранить аккаунты, маршрут, историю, плейлисты, избранное, панель, кэш аудио
+и оформление в одном профиле SQLite.
+
+## Contracts
+
+```rust
+mod MIGRATIONS; // append-only, версия в PRAGMA user_version
+busy_timeout = 3s;
+foreign_keys = ON;
+journal_mode = WAL;
+```
+
+Профиль: `%LOCALAPPDATA%\Mediadeka\app2\mediadeka.sqlite3`.
+`MEDIADEKA_PROFILE_DIR` заменяет каталог.
+
+## Invariants
+
+- Схема append-only; более новая версия БД даёт `StoreError::NewerVersion`.
+- Таблицы `STRICT` с CHECK-ограничениями; внешние ключи включены.
+- Записи выполняются в транзакции `Immediate`.
+- `account_source` допускает один подключённый профиль на площадку.
+- `local_playlist.revision` растёт при изменении состава или порядка.
+- `sound_cache_origin` хранит принадлежность файла provider/profile/playlist.
+- Миграции сохраняют палитру, маршрут и пользовательские данные.
+
+## Tables
+
+| Группа | Таблицы |
+| --- | --- |
+| Аккаунты | `account`, `startup`, `account_source`, `credential_cleanup`, `music_revoked` |
+| Каталог | `home_cache`, `music_snapshot`, `music_match`, `music_public_alias` |
+| Медиатека | `local_playlist`, `local_playlist_folder`, `local_playlist_track`, `favorite_track`, `local_tag_cache` |
+| История | `listening_history`, `collection_listening`, `queue_resume` |
+| Панель | `pinned_object`, `right_panel` |
+| Звук | `sound_cache`, `sound_cache_garbage`, `sound_cache_origin` |
+| Оформление | `appearance` |
+
+## Implementation
+
+- `app2/src/storage.rs`
+- `app2/src/storage/playlists.rs`
+- `app2/src/storage/playlists/folders.rs`
+- `app2/src/storage/sound_cache.rs`
+
+## Constraints
+
+- Не вводить ORM.
+- Тяжёлые операции — вне foreground-потока.

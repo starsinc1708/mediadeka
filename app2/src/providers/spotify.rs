@@ -331,10 +331,7 @@ fn restore_with(
                     ..
                 })) => {
                     check_cancelled(cancelled)?;
-                    // rotation is written into `credentials` before the bounded
-                    // profile check, so a failure there still returns it to the caller.
                     refresh(credentials)?;
-                    // Finish the bounded check so the caller can save the rotated grant.
                     confirm(credentials, &AtomicBool::new(false), true)?
                 }
                 Some(Err(error)) => return Err(error),
@@ -647,7 +644,6 @@ mod tests {
             panic!("expected the profile check to fail");
         };
         assert_eq!(error.kind, ErrorKind::Unavailable);
-        // The state layer persists this mutation even though restore failed.
         assert!(matches!(
             credentials,
             Credentials::Spotify { access_token, refresh_token, .. }

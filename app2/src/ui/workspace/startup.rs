@@ -23,7 +23,6 @@ pub(super) struct Startup {
     first_action: Option<Duration>,
 }
 
-/// The upper bound a close request waits for user-data writes.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 
 impl MainView {
@@ -206,8 +205,6 @@ impl MainView {
         self.close_after_listening(window, cx)
     }
 
-    /// Request close after user-data writes settle. Returns whether the window
-    /// may be removed now; otherwise a later writer completion removes it.
     pub(in crate::ui) fn close_after_listening(
         &mut self,
         window: &Window,
@@ -222,7 +219,6 @@ impl MainView {
         if let Some(update) = self.player.update(cx, |bar, _| bar.queue_resume_on_close()) {
             self.record_queue_resume(update, cx);
         }
-        // Flush the panel and any pin command queued while its writer was finishing.
         if self.panel.is_saving() {
             self.persist_panel(cx);
         }
@@ -235,7 +231,6 @@ impl MainView {
         false
     }
 
-    /// Called when a writer that may gate shutdown finishes.
     pub(in crate::ui) fn finish_shutdown(&mut self, cx: &mut Context<Self>) {
         if self.shutdown_window.is_none() {
             return;

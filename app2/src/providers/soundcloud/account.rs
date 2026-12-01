@@ -188,8 +188,6 @@ fn restore_with(
         let renewed = renew(token);
         check_cancelled(cancelled)?;
         if let Some(new_token) = renewed?.filter(|new_token| new_token != token) {
-            // The renewed cookie is written back before verification: the old
-            // token may already be invalid on the server.
             *token = new_token;
             response = verify(token, client_id);
             check_cancelled(cancelled)?;

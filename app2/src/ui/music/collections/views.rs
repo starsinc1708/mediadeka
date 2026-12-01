@@ -74,7 +74,6 @@ impl CollectionViews {
                 let views = &mut view.music.collection_views;
                 views.loading[index] = false;
                 match result {
-                    // A save may have filled the slot while this read was in flight.
                     Ok(display) if views.slot(kind).is_none() => {
                         *views.slot(kind) = Some(display);
                         views.error = None;
@@ -90,8 +89,6 @@ impl CollectionViews {
         .detach();
     }
 
-    /// Save the latest view change in the background; pointer drags coalesce into
-    /// one pending write per collection kind.
     fn save(
         &mut self,
         kind: CollectionKind,

@@ -138,8 +138,6 @@ pub(super) fn restore_connection(
     let mut session = match result {
         Ok(session) => session,
         Err(error) => {
-            // A provider rotates the grant before the secondary profile check.
-            // Persist that grant even when the check failed or the view was left.
             if credentials != saved_credentials && error.kind != ErrorKind::Revoked {
                 let rotated = Session {
                     provider,
@@ -147,7 +145,6 @@ pub(super) fn restore_connection(
                     credentials: credentials.clone(),
                     capabilities: account.capabilities,
                 };
-                // A concurrent writer may already have stored a newer grant.
                 let _ = store.update_account(&rotated, &account, || Some(()))?;
             }
             if error.kind == ErrorKind::Revoked && !cancelled.load(Ordering::Relaxed) {

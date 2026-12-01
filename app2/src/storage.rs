@@ -742,9 +742,6 @@ impl Store {
         playlists::delete_account_favorites(&transaction, provider, id)?;
         likes::delete_account_like_links(&transaction, provider, id)?;
         music::delete_account_snapshots(&transaction, provider, id)?;
-        // Audio downloaded under this account is not shared with a profile it
-        // was never fetched for. Keep identities another profile still owns and
-        // queue the rest for file removal after the transaction commits.
         let cached = {
             let mut statements = transaction.prepare(
                 "SELECT DISTINCT identity FROM sound_cache_origin

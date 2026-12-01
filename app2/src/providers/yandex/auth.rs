@@ -142,9 +142,6 @@ fn renew_with_agent(
         .filter(|token| valid_token(token, TOKEN_LIMIT))
         .ok_or_else(expired_connection)?;
     let updated = refresh(agent, saved_refresh)?;
-    // A successful exchange may invalidate the saved token. Store the rotated
-    // grant before the secondary profile request so a failure there cannot
-    // discard a refresh token the server already considers current.
     *access_token = updated.access_token;
     *access_expires_at = updated.access_expires_at;
     if let Some(rotated) = updated.refresh_token {

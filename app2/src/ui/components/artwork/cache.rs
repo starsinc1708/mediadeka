@@ -20,7 +20,6 @@ mod variants;
 pub(super) const CACHE_ENTRIES: usize = 64;
 const DECODED_BYTE_BUDGET: usize = 24 * 1024 * 1024;
 const ORIGINAL_ENTRIES: usize = 24;
-/// Old variants kept only while a refreshed decode is pending.
 const STALE_ENTRIES: usize = 16;
 const STALE_BYTE_BUDGET: usize = 8 * 1024 * 1024;
 
@@ -251,8 +250,6 @@ impl ArtworkCache {
     }
 }
 
-/// Keep the previous rendered variant while its refresh is pending. The list is
-/// bounded by both entries and bytes so an abandoned page cannot pin GPU images.
 pub(super) fn park_stale(request: ArtworkRequest, image: ArtworkImage, cx: &mut App) {
     let mut dropped = Vec::new();
     {
@@ -269,7 +266,6 @@ pub(super) fn park_stale(request: ArtworkRequest, image: ArtworkImage, cx: &mut 
         }
     }
     for image in dropped {
-        // A canvas in the current frame can still paint this image.
         cx.defer(move |cx| cx.drop_image(image.image, None));
     }
 }

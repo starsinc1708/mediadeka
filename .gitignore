@@ -1,6 +1,5 @@
 /dist/
 /app2/target/
-/v2-docs/
 /.env
 /.env.*
 !/.env.example

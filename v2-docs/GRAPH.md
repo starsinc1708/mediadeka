@@ -1,0 +1,40 @@
+# Граф архитектурных зависимостей
+
+```mermaid
+flowchart TD
+    overview[architecture.overview]
+    boundaries[architecture.module-boundaries]
+    executors[runtime.executors]
+    shutdown[runtime.graceful-shutdown]
+    database[persistence.database]
+    cache[cache.architecture]
+    provider[integrations.provider-contract]
+    auth[integrations.authentication]
+    http[integrations.http-transport]
+    soloist[integrations.soloist]
+    credentials[security.credentials]
+    library[media.local-library]
+    navigation[gui.navigation]
+    gates[quality.quality-gates]
+    testing[quality.testing-strategy]
+
+    overview --> boundaries
+    overview --> executors
+    shutdown --> executors
+    shutdown --> database
+    cache --> database
+    cache --> auth
+    auth --> http
+    auth --> credentials
+    http --> credentials
+    soloist --> credentials
+    library --> database
+    library --> executors
+    navigation --> executors
+    navigation --> boundaries
+    provider --> boundaries
+    gates --> testing
+```
+
+Пунктирные обратные связи вычисляются из `depends_on` спецификаций; `used_by` в
+метаданных документов дублирует их для навигации в GitHub и IDE.

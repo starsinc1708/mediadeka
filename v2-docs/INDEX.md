@@ -1,0 +1,34 @@
+# Mediadeka: индекс технической документации
+
+Продуктовая спецификация: [SPEC.md](SPEC.md). Карта зависимостей: [GRAPH.md](GRAPH.md).
+Историческая хронология: [PROGRESS.md](PROGRESS.md).
+
+## Архитектура
+
+- [Обзор](architecture/overview.md) — слои и направление зависимостей.
+- [Границы модулей](architecture/module-boundaries.md) — домен, провайдеры, хранилище, UI; известный цикл `music ↔ providers`.
+- [Исполнители](runtime/executors.md) — GPUI foreground/background, blocking I/O.
+- [Завершение приложения](runtime/graceful-shutdown.md) — ожидание пользовательских записей.
+- [База данных](persistence/database.md) — SQLite, миграции, транзакции.
+- [Кэши](cache/architecture.md) — метаданные, изображения, аудио, бюджеты.
+
+## Интеграции и безопасность
+
+- [Контракт провайдеров](integrations/provider-contract.md) — DTO, восстановление, ошибки.
+- [Авторизация](integrations/authentication.md) — ротация refresh-токенов.
+- [HTTP-транспорт](integrations/http-transport.md) — таймауты, rate limiting.
+- [Soloist](integrations/soloist.md) — запуск, API-ключ, жизненный цикл.
+- [Учётные данные](security/credentials.md) — vault, DLL/URL-границы.
+
+## Медиа и интерфейс
+
+- [Локальная медиатека](media/local-library.md) — наблюдатель, инкрементальная индексация.
+- [Навигация](gui/navigation.md) — маршруты и фоновая каноникализация.
+- [Quality Gates](quality/quality-gates.md)
+- [Стратегия тестирования](quality/testing-strategy.md)
+
+## Решения
+
+- [ADR-001](decisions/ADR-001-credential-rotation.md) — сохранение ротированного гранта.
+- [ADR-002](decisions/ADR-002-shutdown-gate.md) — ожидание записей при закрытии.
+- [ADR-003](decisions/ADR-003-incremental-folder-index.md) — инкрементальная индексация папок.

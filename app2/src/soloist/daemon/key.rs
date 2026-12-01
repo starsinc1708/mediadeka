@@ -18,8 +18,6 @@ impl Drop for LaunchKey {
     }
 }
 
-/// Store the API key through the daemon's stdin helper instead of the command
-/// line, which is visible to other processes and diagnostic tools.
 pub(in crate::soloist) fn prepare_key(
     installed: &Installed,
     data: &Path,
@@ -80,6 +78,5 @@ fn restrict_key(path: &Path) -> io::Result<()> {
 
 #[cfg(not(unix))]
 fn restrict_key(_: &Path) -> io::Result<()> {
-    // The profile directory already carries the user's local ACL on Windows.
     Ok(())
 }

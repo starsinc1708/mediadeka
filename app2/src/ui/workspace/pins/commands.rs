@@ -150,7 +150,6 @@ impl MainView {
         self.start_pin_writer(cx);
     }
 
-    /// Start the command writer when commands are queued but no task owns them.
     pub(in crate::ui) fn start_pin_writer(&mut self, cx: &mut Context<Self>) {
         if self.pins.write.is_some() || self.pins.pending.is_empty() {
             return;

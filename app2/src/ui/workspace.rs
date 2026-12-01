@@ -461,8 +461,6 @@ impl MainView {
         if self.workspace.startup.loading {
             return;
         }
-        // Catalogue aliases are resolved by the page's background request,
-        // which promotes the route when the canonical entity arrives.
         if self.workspace.routes.current().same_destination(&route) {
             return;
         }

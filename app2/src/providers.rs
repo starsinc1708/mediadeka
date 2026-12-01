@@ -416,9 +416,6 @@ pub fn guest_home(cancelled: &AtomicBool) -> Result<Home, ProviderError> {
     youtube::home(None, cancelled)
 }
 
-/// Confirm a saved connection. Rotated grants are written back through
-/// `credentials` even when the secondary profile check fails, so the caller can
-/// persist them before returning the error.
 pub fn restore(
     provider: ProviderId,
     previous_profile: &Profile,
@@ -455,8 +452,6 @@ pub(crate) fn restore_in_profile(
 
 pub(crate) use soundcloud::clear_browser_session as clear_soundcloud_browser_session;
 
-/// Renew the grant in place. A rotated refresh token stays in
-/// `session.credentials` even when a later profile check fails.
 pub(crate) fn renew(session: &mut Session, cancelled: &AtomicBool) -> Result<(), ProviderError> {
     transport::check_cancelled(cancelled)?;
     match session.provider {

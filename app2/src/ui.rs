@@ -262,7 +262,6 @@ pub struct MainView {
     reduced_motion: bool,
     capture_time: Option<Duration>,
     diagnostics: Option<WindowHandle<Diagnostics>>,
-    /// Set when the window may close but user-data writes are still in flight.
     shutdown_window: Option<AnyWindowHandle>,
     shutdown_timer: Option<gpui::Task<()>>,
     _visibility_subscription: Option<Subscription>,

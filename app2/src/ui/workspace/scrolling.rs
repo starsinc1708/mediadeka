@@ -260,9 +260,6 @@ impl MainView {
                 true
             }
             Mode::Auto(_) if event.button == MouseButton::Middle => {
-                // Releasing the middle button always ends autoscroll, even for a
-                // click without drag. A second press also reaches the stop path
-                // in `on_scroll_press`.
                 self.stop_workspace_scrolling();
                 cx.notify();
                 true
