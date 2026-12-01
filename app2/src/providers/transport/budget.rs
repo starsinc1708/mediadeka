@@ -50,6 +50,7 @@ pub(crate) struct Budget {
     ready: Condvar,
 }
 
+#[must_use = "the request loses its budget slot when the guard is dropped"]
 pub(crate) struct Guard {
     budget: &'static Budget,
     priority: Priority,
