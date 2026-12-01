@@ -392,3 +392,131 @@ fn listening_event_uses_the_playing_source_instead_of_the_catalog_source() {
     assert_eq!(started.entry.track, entry.track);
     assert_eq!(started.source, SoundSource::Stream(ProviderId::YandexMusic));
 }
+
+#[test]
+#[ignore = "requires libmpv; verifies redirect authorization isolation"]
+fn mpv_keeps_authorization_at_the_redirect_origin() {
+    use std::{
+        ffi::CString,
+        io::{Read as _, Write as _},
+        net::{TcpListener, TcpStream},
+        sync::mpsc,
+        thread,
+        time::Duration,
+    };
+
+    use crate::playback::mpv::Mpv;
+
+    const AUTHORIZATION: &str = "Authorization: Bearer fixture-access";
+    const LINE: &str = "\u{000d}\u{000a}";
+
+    fn request_headers(stream: &mut TcpStream) -> Vec<String> {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut raw = Vec::new();
+        let mut buffer = [0_u8; 4096];
+        while !raw.ends_with(&[13, 10, 13, 10]) {
+            match stream.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => raw.extend_from_slice(&buffer[..read]),
+                Err(error) => panic!("request read failed: {error}"),
+            }
+        }
+        String::from_utf8_lossy(&raw)
+            .lines()
+            .map(str::trim_end)
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn wave() -> Vec<u8> {
+        const RATE: u32 = 8_000;
+        const FRAMES: u32 = 16_000;
+        let mut wave = Vec::new();
+        wave.extend_from_slice(b"RIFF");
+        wave.extend_from_slice(&(36 + FRAMES * 2).to_le_bytes());
+        wave.extend_from_slice(b"WAVEfmt ");
+        wave.extend_from_slice(&16_u32.to_le_bytes());
+        wave.extend_from_slice(&1_u16.to_le_bytes());
+        wave.extend_from_slice(&1_u16.to_le_bytes());
+        wave.extend_from_slice(&RATE.to_le_bytes());
+        wave.extend_from_slice(&(RATE * 2).to_le_bytes());
+        wave.extend_from_slice(&2_u16.to_le_bytes());
+        wave.extend_from_slice(&16_u16.to_le_bytes());
+        wave.extend_from_slice(b"data");
+        wave.extend_from_slice(&(FRAMES * 2).to_le_bytes());
+        for frame in 0..FRAMES {
+            let value = if (frame / 20) % 2 == 0 {
+                4_000_i16
+            } else {
+                -4_000
+            };
+            wave.extend_from_slice(&value.to_le_bytes());
+        }
+        wave
+    }
+
+    let target = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let target_address = target.local_addr().unwrap();
+    let (target_tx, target_rx) = mpsc::channel();
+    let target_worker = thread::spawn(move || {
+        let (mut stream, _) = target.accept().unwrap();
+        let headers = request_headers(&mut stream);
+        let body = wave();
+        write!(
+            stream,
+            "HTTP/1.1 200 OK{LINE}Content-Type: audio/wav{LINE}Content-Length: {}{LINE}Connection: close{LINE}{LINE}",
+            body.len()
+        )
+        .unwrap();
+        stream.write_all(&body).unwrap();
+        target_tx.send(headers).unwrap();
+    });
+
+    let origin = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let origin_address = origin.local_addr().unwrap();
+    let (origin_tx, origin_rx) = mpsc::channel();
+    let origin_worker = thread::spawn(move || {
+        let (mut stream, _) = origin.accept().unwrap();
+        let headers = request_headers(&mut stream);
+        write!(
+            stream,
+            "HTTP/1.1 302 Found{LINE}Location: http://{target_address}/audio.wav{LINE}Content-Length: 0{LINE}Connection: close{LINE}{LINE}"
+        )
+        .unwrap();
+        origin_tx.send(headers).unwrap();
+    });
+
+    let authorization = CString::new(AUTHORIZATION).unwrap();
+    let mpv = Mpv::open_stream_probe_with_headers(authorization.as_c_str()).unwrap();
+    mpv.load(&format!("http://{origin_address}/stream"), 0.0)
+        .unwrap();
+    let origin = origin_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("origin request");
+    let target = target_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("redirect request");
+    origin_worker.join().unwrap();
+    target_worker.join().unwrap();
+    let authorized = |headers: &[String]| {
+        headers
+            .iter()
+            .any(|header| header.to_ascii_lowercase().starts_with("authorization:"))
+    };
+    assert!(
+        authorized(&origin),
+        "origin did not receive the custom Authorization header: {origin:?}"
+    );
+    println!(
+        "libmpv {}; redirect origin received authorization: {}",
+        mpv.string(c"ffmpeg-version").unwrap_or_default(),
+        authorized(&target)
+    );
+    assert!(
+        !authorized(&target),
+        "redirect origin received the Authorization header: {target:?}"
+    );
+}

@@ -148,6 +148,23 @@ impl Mpv {
         ])
     }
 
+    #[cfg(test)]
+    pub(super) fn open_stream_probe_with_headers(headers: &CStr) -> Result<Self, String> {
+        Self::initialize(&[
+            (c"ao", c"null"),
+            (c"pause", c"no"),
+            (c"cache", c"no"),
+            (c"autoload-files", c"no"),
+            (c"network-timeout", c"5"),
+            (c"demuxer", c"lavf"),
+            (
+                c"demuxer-lavf-o",
+                c"protocol_whitelist=[http,https,tcp,tls,httpproxy,crypto]",
+            ),
+            (c"http-header-fields", headers),
+        ])
+    }
+
     pub(super) fn open_pcm_decode(
         output: &str,
         sample_rate_hz: u32,
