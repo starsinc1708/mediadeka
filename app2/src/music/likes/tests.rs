@@ -57,6 +57,112 @@ fn a_saved_online_copy_preserves_its_original_identity_and_preferences() {
     assert!(store.local_liked_tracks().unwrap().is_empty());
 }
 
+#[test]
+fn remote_like_intent_survives_the_first_network_failure() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        thread,
+        time::Duration,
+    };
+
+    use crate::providers::{Capabilities, Profile, Session};
+
+    const ID: &str = "29ef048cedd44ff8b81c413058f60d00";
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = format!("http://{}/", listener.local_addr().unwrap());
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let provider = ProviderId::Jellyfin;
+    let session = Session {
+        provider,
+        profile: Profile {
+            id: format!("{server}#{ID}"),
+            name: "Retry fixture".into(),
+        },
+        credentials: Credentials::Jellyfin {
+            server,
+            device: "test-device".into(),
+            access_token: "test-token".into(),
+        },
+        capabilities: Capabilities {
+            home: true,
+            profile_selection: false,
+            device_code: true,
+        },
+    };
+    let profile_id = session.profile.id.clone();
+    assert!(store.use_account(&session, || Some(()), || {}).unwrap());
+    let account = store.account(provider, &profile_id).unwrap().unwrap();
+    let track = track(
+        ID,
+        Some(Media::Provider {
+            provider,
+            id: ID.into(),
+        }),
+    );
+    let subject = Subject::new(
+        &PlaylistKey::Source {
+            provider,
+            profile: Some(profile_id.clone()),
+            id: "fixture".into(),
+        },
+        &track,
+    )
+    .unwrap();
+    let recording = Match {
+        reference: subject.identity.reference().unwrap(),
+        track,
+    };
+    let destination = Destination {
+        provider: Some(provider),
+        profile: Some(profile_id.clone()),
+        state: State::Ready {
+            recording: Arc::new(recording.clone()),
+            liked: Some(false),
+        },
+    };
+    let worker = thread::spawn(move || {
+        listener.set_nonblocking(true).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(8);
+        loop {
+            if let Ok((mut stream, _)) = listener.accept() {
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(4)))
+                    .unwrap();
+                let mut request = String::new();
+                BufReader::new(&stream).read_line(&mut request).unwrap();
+                assert!(request.starts_with("GET /Users/Me "));
+                stream.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "no profile request");
+            thread::sleep(Duration::from_millis(10));
+        }
+    });
+    let failed = set_remote(
+        &store,
+        &subject,
+        &destination,
+        &recording,
+        true,
+        false,
+        &AtomicBool::new(false),
+    );
+    let reopened = Store::open(profile.path()).unwrap();
+    let pending = reopened.pending_remote_likes(&account).unwrap();
+    let overlay = reopened.remote_like_override(&account, ID).unwrap();
+    reopened
+        .disconnect_account(provider, &profile_id, || Some(()))
+        .unwrap();
+    worker.join().unwrap();
+    assert!(failed.err().unwrap().contains("HTTP 503"));
+    assert_eq!(overlay, None);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].0, ID);
+    assert!(pending[0].1.is_some());
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore = "mutates a new track in an isolated Jellyfin fixture and removes the mark"]

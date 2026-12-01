@@ -339,7 +339,9 @@ pub(crate) fn set_remote(
         liked,
         cancelled,
     ) {
-        let _ = store.discard_remote_like(&account, &recording.track.id);
+        if !retry_like_error(error.kind) {
+            let _ = store.discard_remote_like(&account, &recording.track.id);
+        }
         return Err(message(error));
     }
     if !explicit_match && target != subject.identity {
@@ -419,8 +421,6 @@ pub(crate) fn replay_pending(
     credentials: &Credentials,
     cancelled: &AtomicBool,
 ) {
-    use crate::providers::ErrorKind;
-
     let Ok(pending) = store.pending_remote_likes(account) else {
         return;
     };
@@ -443,12 +443,18 @@ pub(crate) fn replay_pending(
             Ok(()) => {
                 let _ = store.confirm_pending_like(account, &id);
             }
-            Err(error) if matches!(error.kind, ErrorKind::Network) => return,
+            Err(error) if retry_like_error(error.kind) => return,
             Err(_) => {
                 let _ = store.discard_remote_like(account, &id);
             }
         }
     }
+}
+
+fn retry_like_error(kind: crate::providers::ErrorKind) -> bool {
+    use crate::providers::ErrorKind;
+
+    matches!(kind, ErrorKind::Network | ErrorKind::Cancelled)
 }
 
 fn message(error: impl std::fmt::Display) -> String {
