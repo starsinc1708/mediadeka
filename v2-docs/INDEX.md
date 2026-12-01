@@ -2,6 +2,7 @@
 
 Продуктовая спецификация: [SPEC.md](SPEC.md). Карта зависимостей: [GRAPH.md](GRAPH.md).
 Историческая хронология: [PROGRESS.md](PROGRESS.md).
+Правила работы и документации: [DIRECTIVE.md](DIRECTIVE.md).
 
 ## Архитектура
 
