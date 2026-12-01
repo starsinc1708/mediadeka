@@ -552,9 +552,8 @@ fn database<T: Send + 'static>(
 ) -> T {
     let store = store.clone();
     crate::runtime::wait(
-        crate::runtime::database().spawn_with(crate::runtime::Priority::Interactive, move || {
-            work(&store)
-        }),
+        crate::runtime::database()
+            .spawn_with(crate::runtime::Priority::Interactive, move || work(&store)),
     )
 }
 

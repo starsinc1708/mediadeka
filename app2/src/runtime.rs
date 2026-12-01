@@ -119,7 +119,11 @@ impl Pool {
         true
     }
 
-    fn dispatch<T, F>(&self, priority: Priority, work: F) -> impl Future<Output = T> + Send + 'static
+    fn dispatch<T, F>(
+        &self,
+        priority: Priority,
+        work: F,
+    ) -> impl Future<Output = T> + Send + 'static
     where
         T: Send + 'static,
         F: FnOnce() -> T + Send + 'static,
@@ -272,18 +276,20 @@ mod tests {
 
     #[test]
     fn bounded_pool_runs_work_off_the_calling_thread() {
-        let value = block_on(Pool::new("test", 2, 4).dispatch(Priority::Interactive, || {
-            thread::current().id()
-        }));
+        let value = block_on(
+            Pool::new("test", 2, 4).dispatch(Priority::Interactive, || thread::current().id()),
+        );
         assert_ne!(value, thread::current().id());
 
-        let order = block_on(Pool::new("test-order", 1, 4).dispatch(Priority::Interactive, || {
-            let mut values = Vec::new();
-            for index in 0..8 {
-                values.push(index);
-            }
-            values
-        }));
+        let order = block_on(
+            Pool::new("test-order", 1, 4).dispatch(Priority::Interactive, || {
+                let mut values = Vec::new();
+                for index in 0..8 {
+                    values.push(index);
+                }
+                values
+            }),
+        );
         assert_eq!(order, (0..8).collect::<Vec<_>>());
     }
 
@@ -294,10 +300,7 @@ mod tests {
             block_on(pool.dispatch(Priority::Interactive, || panic!("job failed")));
         }));
         assert!(panicked.is_err());
-        assert_eq!(
-            block_on(pool.dispatch(Priority::Interactive, || 7)),
-            7
-        );
+        assert_eq!(block_on(pool.dispatch(Priority::Interactive, || 7)), 7);
     }
 
     #[test]

@@ -6,13 +6,13 @@ use std::{
 use gpui::Image;
 use image::DynamicImage;
 
+#[cfg(test)]
+use super::decode;
 use super::{
     ArtworkSource,
     disk::{self, Rendition, SourceRecord},
     http::{self, Response, Validators},
 };
-#[cfg(test)]
-use super::decode;
 
 #[derive(Clone)]
 pub(super) struct Revalidation {
@@ -177,7 +177,7 @@ fn refresh_with(
     cancelled: &AtomicBool,
     fetch: impl Fn(&str, Option<&Validators>) -> Option<Response>,
 ) -> Refresh {
-    refresh_deferred(source, before, cancelled, fetch, |image| decode::decode(image))
+    refresh_deferred(source, before, cancelled, fetch, decode::decode)
 }
 
 fn apply(

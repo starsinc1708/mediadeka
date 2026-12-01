@@ -309,7 +309,12 @@ impl Store {
         self.connect()?.execute(
             "DELETE FROM liked_remote_change
              WHERE provider=?1 AND profile_id=?2 AND track_id=?3 AND state=0 AND written_at_ms=?4",
-            params![account.provider.as_str(), account.profile.id, track_id, written_at_ms],
+            params![
+                account.provider.as_str(),
+                account.profile.id,
+                track_id,
+                written_at_ms
+            ],
         )?;
         Ok(())
     }
@@ -323,7 +328,12 @@ impl Store {
         self.connect()?.execute(
             "UPDATE liked_remote_change SET state=1
              WHERE provider=?1 AND profile_id=?2 AND track_id=?3 AND state=0 AND written_at_ms=?4",
-            params![account.provider.as_str(), account.profile.id, track_id, written_at_ms],
+            params![
+                account.provider.as_str(),
+                account.profile.id,
+                track_id,
+                written_at_ms
+            ],
         )?;
         Ok(())
     }

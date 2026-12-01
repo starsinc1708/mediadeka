@@ -1,3 +1,5 @@
+use std::{thread, time::Duration};
+
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
@@ -144,8 +146,8 @@ impl LocalChange {
 impl Store {
     pub(crate) fn write_local_change(&self, change: LocalChange) -> Result<()> {
         let mut connection = self.connect()?;
-        stage(&connection, &change)?;
-        replay(&mut connection)
+        retry_busy(|| stage(&connection, &change))?;
+        retry_busy(|| replay(&mut connection))
     }
 
     pub(super) fn recover_local_changes(&self) -> Result<()> {
@@ -153,9 +155,35 @@ impl Store {
         if connection.query_row("SELECT EXISTS(SELECT 1 FROM local_change)", [], |row| {
             row.get::<_, bool>(0)
         })? {
-            replay(&mut connection)?;
+            retry_busy(|| replay(&mut connection))?;
         }
         Ok(())
+    }
+}
+
+fn retry_busy<T>(mut work: impl FnMut() -> Result<T>) -> Result<T> {
+    let mut delay = Duration::from_millis(25);
+    let mut attempts = 0;
+    loop {
+        match work() {
+            Err(StoreError::Sqlite(error))
+                if attempts < 3
+                    && matches!(
+                        &error,
+                        rusqlite::Error::SqliteFailure(code, _)
+                            if matches!(
+                                code.code,
+                                rusqlite::ErrorCode::DatabaseBusy
+                                    | rusqlite::ErrorCode::DatabaseLocked
+                            )
+                    ) =>
+            {
+                attempts += 1;
+                thread::sleep(delay);
+                delay = delay.saturating_mul(2);
+            }
+            result => return result,
+        }
     }
 }
 
@@ -169,8 +197,7 @@ fn stage(connection: &Connection, change: &LocalChange) -> Result<()> {
 fn replay(connection: &mut Connection) -> Result<()> {
     let mut transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let staged = {
-        let mut query =
-            transaction.prepare("SELECT id, payload FROM local_change ORDER BY id")?;
+        let mut query = transaction.prepare("SELECT id, payload FROM local_change ORDER BY id")?;
         query
             .query_map([], |row| {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))

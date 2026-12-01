@@ -84,8 +84,9 @@ impl OriginalArtwork {
         let palette_store = Arc::clone(palette_store);
         let profile = profile_directory.map(std::path::Path::to_owned);
         let cancelled = Arc::clone(cancelled);
-        let (decoded, palette) = crate::runtime::wait(
-            crate::runtime::database().spawn_with(crate::runtime::Priority::Interactive, move || {
+        let (decoded, palette) = crate::runtime::wait(crate::runtime::database().spawn_with(
+            crate::runtime::Priority::Interactive,
+            move || {
                 if palette_store.get().is_none()
                     && let Some(profile) = profile.as_deref()
                     && let Ok(store) = Store::open(profile)
@@ -103,8 +104,8 @@ impl OriginalArtwork {
                     cancelled.as_ref(),
                 )?;
                 Some((decoded, palette))
-            }),
-        )?;
+            },
+        ))?;
         let watch = revalidation.map(|check| Arc::new(Mutex::new(refresh::Watch::new(check))));
         Some((
             Self {
@@ -120,10 +121,11 @@ impl OriginalArtwork {
 }
 
 fn decode_on_compute(image: Image) -> Option<image::DynamicImage> {
-    crate::runtime::wait(crate::runtime::compute().spawn_with(
-        crate::runtime::Priority::Interactive,
-        move || decode::decode(&image),
-    ))
+    crate::runtime::wait(
+        crate::runtime::compute().spawn_with(crate::runtime::Priority::Interactive, move || {
+            decode::decode(&image)
+        }),
+    )
 }
 
 fn render_on_compute(
@@ -131,10 +133,11 @@ fn render_on_compute(
     edge: ArtworkEdge,
     treatment: decode::Treatment,
 ) -> Arc<gpui::RenderImage> {
-    crate::runtime::wait(crate::runtime::compute().spawn_with(
-        crate::runtime::Priority::Interactive,
-        move || edge.render(decoded, treatment),
-    ))
+    crate::runtime::wait(
+        crate::runtime::compute().spawn_with(crate::runtime::Priority::Interactive, move || {
+            edge.render(decoded, treatment)
+        }),
+    )
 }
 
 /// A failed download must not poison the source for the whole session. The
@@ -480,16 +483,15 @@ impl Asset for Artwork {
                                 return None;
                             }
                             let loaded = (|| {
-                                let stored = crate::runtime::wait(
-                                    crate::runtime::disk().spawn_with(
+                                let stored =
+                                    crate::runtime::wait(crate::runtime::disk().spawn_with(
                                         crate::runtime::Priority::Interactive,
                                         {
                                             let source = request.source.clone();
                                             let profile = profile_directory.clone();
                                             move || source::cached(&source, profile.as_deref())
                                         },
-                                    ),
-                                );
+                                    ));
                                 let prior = stored.as_ref().map(|entry| entry.receipt.clone());
                                 let ready = match stored {
                                     Some(entry) => match decode_on_compute(entry.image.clone()) {
@@ -522,11 +524,7 @@ impl Asset for Artwork {
                                     &cancelled,
                                 )?;
                                 first_variant = Some(ArtworkImage::new(
-                                    render_on_compute(
-                                        decoded,
-                                        request.edge,
-                                        request.treatment,
-                                    ),
+                                    render_on_compute(decoded, request.edge, request.treatment),
                                     &original,
                                 ));
                                 Some(original)

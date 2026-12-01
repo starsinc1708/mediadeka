@@ -24,9 +24,9 @@ mod vault;
 mod workspace;
 
 #[cfg(test)]
-pub(crate) mod test_support;
-#[cfg(test)]
 mod query_plan_tests;
+#[cfg(test)]
+pub(crate) mod test_support;
 
 use std::{
     fmt, fs, io,
@@ -561,11 +561,11 @@ impl Store {
 
     pub(crate) fn credentials(&self, account: &Account) -> Result<Option<Credentials>> {
         let connection = self.connect()?;
-        let mut reference = match credential_ref(&connection, account.provider, &account.profile.id)?
-        {
-            Some(reference) => reference,
-            None => return Ok(None),
-        };
+        let mut reference =
+            match credential_ref(&connection, account.provider, &account.profile.id)? {
+                Some(reference) => reference,
+                None => return Ok(None),
+            };
         let mut bytes = vault::read(&target(account.provider, &reference)?)?;
         if bytes.is_none()
             && let Some(current) =
@@ -648,9 +648,9 @@ impl Store {
         let capabilities = serde_json::to_string(&session.capabilities)?;
         let provider = session.provider;
         let profile = &session.profile;
-        let reference: String = self
-            .connect()?
-            .query_row("SELECT hex(randomblob(16))", [], |row| row.get(0))?;
+        let reference: String =
+            self.connect()?
+                .query_row("SELECT hex(randomblob(16))", [], |row| row.get(0))?;
         let new_target = target(provider, &reference)?;
         vault::write(&new_target, &credential)?;
 

@@ -160,7 +160,9 @@ pub(super) struct LikeUi {
 
 impl LikeUi {
     pub(super) fn is_writing_local(&self) -> bool {
-        self.settings_saving || self.intent_pending > 0 || self.writes.keys().any(|key| key.1.is_none())
+        self.settings_saving
+            || self.intent_pending > 0
+            || self.writes.keys().any(|key| key.1.is_none())
     }
 
     pub(super) fn is_writing_remote(&self) -> bool {
@@ -447,12 +449,7 @@ impl MainView {
                 let staged = crate::runtime::database()
                     .spawn(move || {
                         let store = Store::open_default().map_err(|error| error.to_string())?;
-                        likes::stage_remote_intent(
-                            &store,
-                            &staged_row,
-                            &staged_recording,
-                            liked,
-                        )
+                        likes::stage_remote_intent(&store, &staged_row, &staged_recording, liked)
                     })
                     .await;
                 let _ = view.update(cx, |view, cx| {

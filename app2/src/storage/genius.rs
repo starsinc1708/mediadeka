@@ -118,9 +118,9 @@ impl Store {
             return Ok(());
         }
         let new = if let Some(token) = token {
-            let reference: String = self
-                .connect()?
-                .query_row("SELECT hex(randomblob(16))", [], |row| row.get(0))?;
+            let reference: String =
+                self.connect()?
+                    .query_row("SELECT hex(randomblob(16))", [], |row| row.get(0))?;
             let target = target_for_service(SERVICE, &reference)?;
             vault::write(&target, token.as_bytes())?;
             Some((reference, target))

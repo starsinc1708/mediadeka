@@ -77,7 +77,8 @@ fn local_library_ordering_and_lookup_use_declared_indexes() {
          ORDER BY added, playlist_id, ordinal",
     );
     assert!(
-        ranked.contains("local_playlist_track_added") || ranked.contains("local_playlist_track_path"),
+        ranked.contains("local_playlist_track_added")
+            || ranked.contains("local_playlist_track_path"),
         "{ranked}"
     );
     let lookup = plan(
@@ -132,6 +133,20 @@ fn sound_cache_scope_lookup_uses_the_scope_index() {
          WHERE identity NOT IN (SELECT identity FROM sound_cache_origin)",
     );
     assert!(!orphans.contains("SCAN sound_cache_origin"), "{orphans}");
+}
+
+#[test]
+fn connections_enforce_foreign_keys_and_wal() {
+    let (_directory, store) = fixture();
+    let connection = store.connect().unwrap();
+    let foreign_keys: i64 = connection
+        .pragma_query_value(None, "foreign_keys", |row| row.get(0))
+        .unwrap();
+    let journal: String = connection
+        .pragma_query_value(None, "journal_mode", |row| row.get(0))
+        .unwrap();
+    assert_eq!(foreign_keys, 1);
+    assert_eq!(journal.to_ascii_lowercase(), "wal");
 }
 
 #[test]

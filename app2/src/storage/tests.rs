@@ -1262,12 +1262,10 @@ fn disconnecting_an_account_removes_only_its_scoped_rows() {
         .account(ProviderId::SoundCloud, "sound-b")
         .unwrap()
         .unwrap();
-    let _jelly_credential = TestCredential(
-        target(ProviderId::Jellyfin, &jelly_account.credential_ref).unwrap(),
-    );
-    let _sound_credential = TestCredential(
-        target(ProviderId::SoundCloud, &sound_account.credential_ref).unwrap(),
-    );
+    let _jelly_credential =
+        TestCredential(target(ProviderId::Jellyfin, &jelly_account.credential_ref).unwrap());
+    let _sound_credential =
+        TestCredential(target(ProviderId::SoundCloud, &sound_account.credential_ref).unwrap());
 
     let connection = store.connect().unwrap();
     for (provider, profile) in [("jellyfin", "jelly-a"), ("soundcloud", "sound-b")] {

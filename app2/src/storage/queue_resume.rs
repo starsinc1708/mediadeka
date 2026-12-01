@@ -174,6 +174,72 @@ mod tests {
     }
 
     #[test]
+    fn disconnecting_an_account_prunes_only_its_queue_entries() {
+        use rusqlite::TransactionBehavior;
+
+        use crate::playback::QueueResumePlan;
+
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let jellyfin = track(
+            "jellyfin",
+            PlaylistKey::Source {
+                provider: ProviderId::Jellyfin,
+                profile: Some("a".into()),
+                id: "playlist".into(),
+            },
+            0,
+            Media::Provider {
+                provider: ProviderId::Jellyfin,
+                id: "one".into(),
+            },
+        );
+        let soundcloud = track(
+            "soundcloud",
+            PlaylistKey::Source {
+                provider: ProviderId::SoundCloud,
+                profile: Some("b".into()),
+                id: "playlist".into(),
+            },
+            0,
+            Media::Provider {
+                provider: ProviderId::SoundCloud,
+                id: "two".into(),
+            },
+        );
+        let mut player = Playback::new();
+        player.append(vec![jellyfin, soundcloud]);
+        let mut update = player.queue_resume_update(None).unwrap();
+        update.progress.current = Some(0);
+        update.progress.position_ms = 4_000;
+        store.save_queue_resume(&update, true).unwrap();
+
+        let mut connection = store.connect().unwrap();
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        Store::delete_queue_account(&transaction, ProviderId::Jellyfin, "a").unwrap();
+        transaction.commit().unwrap();
+
+        let (plan, progress): (String, String) = store
+            .connect()
+            .unwrap()
+            .query_row(
+                "SELECT plan, progress FROM queue_resume WHERE singleton=1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let plan: QueueResumePlan = serde_json::from_str(&plan).unwrap();
+        let progress: serde_json::Value = serde_json::from_str(&progress).unwrap();
+        assert_eq!(plan.entries.len(), 1);
+        assert_eq!(plan.entries[0].entry.track.title, "soundcloud");
+        assert_eq!(plan.order, vec![0]);
+        assert_eq!(progress["current"], 0);
+        assert_eq!(progress["position_ms"], 0);
+    }
+
+    #[test]
     fn queue_resume_checks_access_and_isolates_late_progress() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path()).unwrap();

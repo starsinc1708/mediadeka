@@ -226,13 +226,9 @@ fn revoked_receipts_cannot_refresh_a_new_blob_or_restore_one_after_clear() {
         no_store: true,
     };
     assert!(matches!(
-        apply(
-            &before,
-            Rendition::Original,
-            response,
-            &flag,
-            |image| decode::decode(image),
-        ),
+        apply(&before, Rendition::Original, response, &flag, |image| {
+            decode::decode(image)
+        },),
         Refresh::Same(None)
     ));
     assert!(disk::read_entry(&path).is_none());
@@ -247,7 +243,7 @@ fn revoked_receipts_cannot_refresh_a_new_blob_or_restore_one_after_clear() {
                 no_store: false
             },
             &flag,
-            |image| decode::decode(image)
+            decode::decode,
         ),
         Refresh::Failed
     ));

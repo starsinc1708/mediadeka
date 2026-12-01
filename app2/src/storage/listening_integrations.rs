@@ -95,9 +95,9 @@ impl Store {
         account: Option<&T>,
     ) -> Result<()> {
         let new = if let Some(account) = account {
-            let reference: String = self
-                .connect()?
-                .query_row("SELECT hex(randomblob(16))", [], |row| row.get(0))?;
+            let reference: String =
+                self.connect()?
+                    .query_row("SELECT hex(randomblob(16))", [], |row| row.get(0))?;
             let target = target_for_service(service.id(), &reference)?;
             vault::write(&target, &serde_json::to_vec(account)?)?;
             Some((reference, target))
