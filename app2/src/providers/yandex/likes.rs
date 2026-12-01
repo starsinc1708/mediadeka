@@ -31,7 +31,7 @@ pub(in crate::providers) fn contains(
     let tracks = data["result"]["library"]["tracks"]
         .as_array()
         .ok_or_else(|| invalid_response(PROVIDER))?;
-    let id = id.split_once(':').map_or(id, |(track, _)| track);
+    let id = crate::model::reference::yandex_track_id(id);
     Ok(tracks
         .iter()
         .any(|track| numeric_id(&track["id"]).as_deref() == Some(id)))

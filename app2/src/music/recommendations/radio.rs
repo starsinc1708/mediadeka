@@ -212,7 +212,7 @@ fn station_id(object: &ObjectRef) -> Option<String> {
     }
     match (object.provider, object.kind) {
         (YandexMusic, Track | Artist) => {
-            let id = format!("{}:{}", object.kind.path(), object.id);
+            let id = crate::model::scoped_key(object.kind, &object.id);
             providers::yandex::station::valid_seed(&id).then_some(id)
         }
         (Spotify | SoundCloud, Track) => Some(format!("{TRACK_RADIO_PREFIX}{}", object.id)),

@@ -79,7 +79,7 @@ pub(super) struct Resolver(Sender<Resolve>);
 
 impl Resolver {
     pub(super) fn spawn(sender: mpsc::Sender<Message>) -> Result<Self, String> {
-        let (requests, receiver) = async_channel::bounded::<Resolve>(1);
+        let (requests, receiver) = async_channel::unbounded::<Resolve>();
         let downloader = download::Downloader::spawn(sender.clone())?;
         thread::Builder::new()
             .name("mediadeka-audio-source".into())
@@ -140,8 +140,7 @@ impl Resolver {
 
     pub(super) fn request(&self, request: Resolve) -> Result<(), String> {
         self.0
-            .force_send(request)
-            .map(|_| ())
+            .try_send(request)
             .map_err(|_| "Выбор источника звука завершил работу.".into())
     }
 }

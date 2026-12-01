@@ -379,7 +379,7 @@ pub(in crate::ui) fn yandex_radio_target(
         return None;
     }
     let profile = profile?.to_owned();
-    let id = format!("{}:{}", object.kind.path(), object.id);
+    let id = crate::model::scoped_key(object.kind, &object.id);
     if !crate::providers::yandex::station::valid_seed(&id) {
         return None;
     }

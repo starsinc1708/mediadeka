@@ -57,7 +57,10 @@ Windows CI кэширует cargo registry, git-зависимости и `app2/
 ## Invariants
 
 - `--legacy` запрещает маркеры удалённой Classic-оболочки.
-- `--architecture` запрещает импорт GPUI в доменных и инфраструктурных слоях.
+- `--architecture` запрещает импорт GPUI во всех модулях, кроме `ui`, ограничивает
+  прямые зависимости `providers` списком `model`, `profile`, `telemetry` и
+  запрещает `music → ui/visual`. Проверка работает и на реальном дереве
+  (`repository_layers_match_the_declared_boundaries`).
 - `--security` ищет `.env`, ключи и запускает `cargo audit`, если он установлен.
 - `--gui` требует непустые WGSL-модули.
 - `--docs` проверяет уникальность id, существование зависимостей, ссылок и

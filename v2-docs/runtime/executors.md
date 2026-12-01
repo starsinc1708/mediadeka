@@ -37,6 +37,11 @@ cx.background_executor().spawn(async move { work() }).await;
   собственных ограниченных пулах: 4 сетевых потока, 1 поток БД, 1 дисковый.
   Очереди ограничены (32/64/32), лишняя работа ждёт в future, а не на потоке
   планировщика GPUI.
+- `runtime::database().try_spawn(closure)` — необязательная фоновая запись без
+  ожидания результата; если очередь заполнена, работа отбрасывается. Так
+  аудиопоток обновляет `last_played`, не блокируясь на SQLite.
+- Паника задачи ловится пулом, передаётся ожидающему future и возобновляется
+  в нём; воркер БД или диска продолжает принимать следующие задачи.
 - `cx.background_executor()` — только таймеры, ожидание каналов и короткие
   вычисления; блокирующий HTTP, SQLite, файлы и процессы там не выполняются.
 - Долгие подсистемы имеют собственные потоки: `playback::worker`, загрузки,
@@ -62,6 +67,11 @@ cx.background_executor().spawn(async move { work() }).await;
 - `providers/spotify/librespot.rs` создаёт tokio runtime и вызывает
   `block_on`; это безопасно только потому, что вызов уже находится на
   сетевом пуле, а не на планировщике GPUI.
+- Часть смешанных сетевых и SQLite-сценариев (`ui::home::feeds`,
+  `ui::login`, `ui::lyrics`) выполняется на сетевом пуле целиком. Разделение
+  на сетевую и БД-фазы потребует двухфазного применения результата.
+- Синхронные WinRT SMTC-вызовы выполняются из 150-мс опроса плеера на
+  foreground; отдельный поток панели не реализован.
 
 ## Testing
 
@@ -69,8 +79,8 @@ cx.background_executor().spawn(async move { work() }).await;
 детерминированные тесты GPUI сохраняли порядок. Нативный E2E запускает процессы
 с `MEDIADEKA_NATIVE_E2E=1` и использует production-пулы. Для задач с прогрессом
 GPUI background task опрашивает dispatcher до чтения канала. Сам пул проверяется
-`runtime::tests::bounded_pool_runs_work_off_the_calling_thread` через
-`dispatch`.
+`runtime::tests::bounded_pool_runs_work_off_the_calling_thread` и
+`runtime::tests::a_panicking_job_does_not_kill_the_pool` через `dispatch`.
 
 ## Implementation
 

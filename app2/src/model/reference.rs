@@ -228,6 +228,24 @@ pub(crate) fn valid_uuid(id: &str) -> bool {
         })
 }
 
+pub(crate) fn scoped_key(kind: ObjectKind, id: &str) -> String {
+    format!("{}:{id}", kind.path())
+}
+
+pub(crate) fn parse_scoped_key(value: &str) -> Option<(ObjectKind, &str)> {
+    let (path, id) = value.split_once(':')?;
+    let kind = match path {
+        "artist" => ObjectKind::Artist,
+        "album" => ObjectKind::Album,
+        "track" => ObjectKind::Track,
+        "playlist" => ObjectKind::Playlist,
+        "genre" => ObjectKind::Collection,
+        "station" => ObjectKind::Station,
+        _ => return None,
+    };
+    Some((kind, id))
+}
+
 pub(crate) fn valid_login(login: &str) -> bool {
     !login.is_empty()
         && login.len() <= 128
@@ -242,6 +260,10 @@ pub(crate) fn yandex_valid_track_id(id: &str) -> bool {
         || digits_limited(id),
         |(track, album)| digits_limited(track) && digits_limited(album),
     )
+}
+
+pub(crate) fn yandex_track_id(id: &str) -> &str {
+    id.split_once(':').map_or(id, |(track, _album)| track)
 }
 
 pub(crate) fn yandex_user_playlist_parts(id: &str) -> Option<(&str, &str)> {
@@ -482,6 +504,27 @@ mod tests {
                 "{provider:?}: {id}"
             );
         }
+    }
+
+    #[test]
+    fn scoped_keys_keep_the_stored_spelling_and_round_trip() {
+        for kind in [
+            ObjectKind::Artist,
+            ObjectKind::Album,
+            ObjectKind::Track,
+            ObjectKind::Playlist,
+            ObjectKind::Collection,
+            ObjectKind::Station,
+        ] {
+            let key = scoped_key(kind, "42");
+            assert_eq!(key, format!("{}:42", kind.path()));
+            assert_eq!(parse_scoped_key(&key), Some((kind, "42")));
+        }
+        assert_eq!(
+            scoped_key(ObjectKind::Playlist, "library"),
+            "playlist:library"
+        );
+        assert_eq!(parse_scoped_key("unknown:42"), None);
     }
 
     #[test]

@@ -24,10 +24,10 @@ pub(crate) fn album_streams(
     else {
         return Ok(Vec::new());
     };
-    let Some(native) = id
-        .strip_prefix("album:")
-        .and_then(|id| ObjectRef::native(*provider, ObjectKind::Album, id.to_owned()))
-    else {
+    let Some((ObjectKind::Album, id)) = crate::model::parse_scoped_key(id) else {
+        return Ok(Vec::new());
+    };
+    let Some(native) = ObjectRef::native(*provider, ObjectKind::Album, id.to_owned()) else {
         return Ok(Vec::new());
     };
     let Some(owner) = CatalogBinding::new(native, profile.clone(), None) else {

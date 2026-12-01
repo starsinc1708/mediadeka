@@ -28,17 +28,19 @@ pub fn application() -> gpui::Application;
 pub fn open_main_window(cx: &mut gpui::App) -> gpui::Result<WindowHandle<MainView>>;
 ```
 
-Модули корня: `appearance`, `integrations`, `model`, `music`, `playback`,
-`playlist`, `providers`, `soloist`, `state`, `storage`, `telemetry`, `ui`,
-`visual`.
+Модули корня: `appearance`, `integrations`, `media_session`, `model`, `music`,
+`playback`, `playlist`, `profile`, `providers`, `runtime`, `soloist`, `state`,
+`storage`, `telemetry`, `ui`, `visual`.
 
 ## Invariants
 
 - UI не выполняет SQLite, файловый ввод-вывод и HTTP на foreground-потоке.
-- Домен и инфраструктура не импортируют GPUI; исключения перечислены в
-  `DOMAIN_LAYERS`/`GPUI_ALLOWED` в `app2/xtask`.
-- `providers` не импортирует `music`, `ui` и `visual`; `model` не импортирует
-  ни один модуль crate. Проверяется `cargo xtask quality --architecture`.
+- Ни один модуль, кроме `ui`, не импортирует GPUI; `media_session` получает
+  `RawWindowHandle` от вызывающего UI. Проверяется
+  `cargo xtask quality --architecture`.
+- `providers` не импортирует `music`, `ui` и `visual`; его прямые зависимости
+  ограничены `model`, `profile` и `telemetry`. `model` не импортирует ни один
+  модуль crate. Проверяется `cargo xtask quality --architecture`.
 - Внешние DTO преобразуются на границе провайдера в доменные типы.
 - Отменённый запрос не применяет результат к изменившемуся маршруту.
 
@@ -51,10 +53,11 @@ flowchart LR
     UI --> Playback[playback]
     State --> Music[music]
     State --> Providers[providers]
-    ProviderAdapters[providers] --> Storage[storage]
+    State --> Storage[storage]
+    UI --> Storage
     Playback --> Storage
     Music --> Model[model]
-    ProviderAdapters --> Model
+    ProviderAdapters[providers] --> Model
     Storage --> Model
 ```
 

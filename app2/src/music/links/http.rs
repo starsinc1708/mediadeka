@@ -9,10 +9,11 @@ use ureq::{Agent, Body, http::Response};
 use url::Url;
 
 use super::{PublicLink, public_link};
-use crate::telemetry;
+use crate::{providers::retry_delay, telemetry};
 
 const BODY_LIMIT: u64 = 8 * 1024 * 1024;
 const RETRY_DELAY: Duration = Duration::from_secs(60);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const MAX_PUBLIC_REDIRECTS: usize = 2;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -116,48 +117,19 @@ fn checked(response: Response<Body>) -> Result<Response<Body>> {
     }
     match response.status().as_u16() {
         400 | 405 | 415 | 422 => Err(LookupError::Unsupported),
-        429 | 503 => Err(LookupError::Temporary(retry_after(
-            response
-                .headers()
-                .get("Retry-After")
-                .and_then(|value| value.to_str().ok()),
-            SystemTime::now(),
-        ))),
+        429 | 503 => Err(LookupError::Temporary(
+            retry_delay(response.status(), response.headers(), SystemTime::now())
+                .unwrap_or(RETRY_DELAY)
+                .clamp(Duration::from_secs(1), MAX_RETRY_DELAY),
+        )),
         408 | 425 | 500..=599 => Err(LookupError::Temporary(RETRY_DELAY)),
         _ => Err(LookupError::Missing),
     }
 }
 
-fn retry_after(value: Option<&str>, now: SystemTime) -> Duration {
-    value
-        .map(str::trim)
-        .and_then(|value| {
-            value.parse().ok().map(Duration::from_secs).or_else(|| {
-                httpdate::parse_http_date(value)
-                    .ok()?
-                    .duration_since(now)
-                    .ok()
-            })
-        })
-        .unwrap_or(RETRY_DELAY)
-        .clamp(
-            Duration::from_secs(1),
-            Duration::from_secs(7 * 24 * 60 * 60),
-        )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn honors_both_forms_of_retry_after() {
-        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-        let date = httpdate::fmt_http_date(now + Duration::from_secs(123));
-        assert_eq!(retry_after(Some(&date), now), Duration::from_secs(123));
-        assert_eq!(retry_after(Some("200"), now), Duration::from_secs(200));
-        assert_eq!(retry_after(Some("invalid"), now), RETRY_DELAY);
-    }
 
     #[test]
     fn catalog_redirects_must_keep_the_same_recording_and_storefront() {

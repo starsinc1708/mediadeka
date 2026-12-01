@@ -19,6 +19,8 @@ pub(super) enum Evidence {
     Barcode,
 }
 
+const LEGACY_BARCODE_LABEL: &str = "UPC/EAN и треклист";
+
 impl Evidence {
     pub(super) fn label(self) -> &'static str {
         match self {
@@ -28,6 +30,10 @@ impl Evidence {
             Self::Barcode => "UPC/EAN и совместимое издание",
         }
     }
+}
+
+pub(crate) fn is_barcode_proof(label: &str) -> bool {
+    label == Evidence::Barcode.label() || label == LEGACY_BARCODE_LABEL
 }
 
 pub(super) fn is_release(object: &ObjectRef) -> bool {

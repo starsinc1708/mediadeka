@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use async_channel::Receiver;
-use gpui::Window;
+use raw_window_handle::RawWindowHandle;
 
 use crate::{playback::Status, providers::is_public_artwork_url};
 
@@ -79,7 +79,7 @@ pub(crate) struct MediaSession {
 }
 
 impl MediaSession {
-    pub(crate) fn new(window: &Window) -> Self {
+    pub(crate) fn new(window: Option<RawWindowHandle>) -> Self {
         #[cfg(windows)]
         let (inner, commands) = windows::Session::new(window);
         #[cfg(not(windows))]

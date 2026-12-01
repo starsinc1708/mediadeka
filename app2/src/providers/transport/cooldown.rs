@@ -93,7 +93,7 @@ pub(crate) fn http_cooldown(
     Ok(response)
 }
 
-pub(in crate::providers) fn retry_delay(
+pub(crate) fn retry_delay(
     status: StatusCode,
     headers: &HeaderMap,
     now: SystemTime,

@@ -57,7 +57,7 @@ pub(super) fn original_for_connection(
 
 impl Downloader {
     pub(super) fn spawn(sender: mpsc::Sender<Message>) -> Result<Self, String> {
-        let (requests, receiver) = async_channel::bounded::<Plan>(1);
+        let (requests, receiver) = async_channel::unbounded::<Plan>();
         thread::Builder::new()
             .name("mediadeka-audio-downloads".into())
             .spawn(move || {
@@ -71,8 +71,7 @@ impl Downloader {
 
     pub(super) fn request(&self, plan: Plan) -> Result<(), Failure> {
         self.0
-            .force_send(plan)
-            .map(|_| ())
+            .try_send(plan)
             .map_err(|_| "Загрузки звука завершили работу.".into())
     }
 }

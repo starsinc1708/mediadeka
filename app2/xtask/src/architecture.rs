@@ -8,17 +8,24 @@ use std::{
 use syn::{Attribute, Expr, Lit, Meta, Token, UseTree, punctuated::Punctuated, visit::Visit};
 
 const DOMAIN: &[&str] = &[
+    "appearance",
     "integrations",
+    "media_session",
     "model",
     "music",
     "playback",
     "playlist",
     "profile",
     "providers",
+    "runtime",
     "soloist",
     "state",
     "storage",
+    "telemetry",
+    "visual",
 ];
+
+const PROVIDER_DEPENDENCIES: &[&str] = &["model", "profile", "telemetry"];
 type Edges = BTreeMap<String, BTreeSet<String>>;
 
 #[derive(Default)]
@@ -162,6 +169,13 @@ impl Graph {
                 || dependency_path(&self.edges, "providers", layer).is_some()
             {
                 errors.push(format!("unresolved whole-crate import in {layer}"));
+            }
+        }
+        if let Some(dependencies) = self.edges.get("providers") {
+            for to in dependencies {
+                if !PROVIDER_DEPENDENCIES.contains(&to.as_str()) {
+                    errors.push(format!("forbidden dependency providers -> {to}"));
+                }
             }
         }
         for to in ["music", "ui", "visual"] {
@@ -393,11 +407,58 @@ mod tests {
         graph
             .edges
             .insert("music".into(), BTreeSet::from(["providers".into()]));
-        assert_eq!(
-            graph.violations(),
-            ["forbidden dependency providers -> storage -> music"]
+        let errors = graph.violations();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error == "forbidden dependency providers -> storage -> music"),
+            "{errors:?}"
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|error| error == "forbidden dependency providers -> storage"),
+            "{errors:?}"
         );
         graph.edges.get_mut("providers").unwrap().remove("storage");
         assert!(graph.violations().is_empty());
+    }
+
+    #[test]
+    fn provider_allowlist_rejects_dependencies_that_do_not_reach_music() {
+        let mut graph = Graph::default();
+        graph.edges.insert(
+            "providers".into(),
+            PROVIDER_DEPENDENCIES
+                .iter()
+                .map(|dependency| (*dependency).to_owned())
+                .collect(),
+        );
+        assert!(graph.violations().is_empty());
+        graph
+            .edges
+            .get_mut("providers")
+            .unwrap()
+            .insert("storage".into());
+        assert_eq!(
+            graph.violations(),
+            ["forbidden dependency providers -> storage"]
+        );
+    }
+
+    #[test]
+    fn repository_layers_match_the_declared_boundaries() {
+        let app = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("xtask lives inside the application");
+        let graph = load(app).expect("read the application module graph");
+        assert!(graph.violations().is_empty(), "{:?}", graph.violations());
+        assert_eq!(
+            graph
+                .edges
+                .get("providers")
+                .map(|dependencies| dependencies.iter().map(String::as_str).collect::<Vec<_>>()),
+            Some(vec!["model", "profile", "telemetry"])
+        );
     }
 }

@@ -104,11 +104,8 @@ impl<'a> Recording<'a> {
 }
 
 fn canonical_id(provider: ProviderId, id: &str) -> &str {
-    if provider == ProviderId::YandexMusic
-        && let Some((track, _album)) = id.split_once(':')
-        && track.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return track;
+    if provider == ProviderId::YandexMusic && crate::model::reference::yandex_valid_track_id(id) {
+        return crate::model::reference::yandex_track_id(id);
     }
     id
 }

@@ -332,7 +332,7 @@ const RENEWAL_REUSE: std::time::Duration = std::time::Duration::from_secs(60);
 
 struct RenewalGate {
     locks:
-        std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::Mutex<()>>>>,
+        std::sync::Mutex<std::collections::HashMap<String, std::sync::Weak<std::sync::Mutex<()>>>>,
     recent: std::sync::Mutex<std::collections::HashMap<String, (Credentials, std::time::Instant)>>,
 }
 
@@ -360,10 +360,13 @@ fn renewal_lock(key: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
         .locks
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    locks
-        .entry(key.to_owned())
-        .or_insert_with(|| std::sync::Arc::new(std::sync::Mutex::new(())))
-        .clone()
+    locks.retain(|_, lock| lock.strong_count() > 0);
+    if let Some(lock) = locks.get(key).and_then(|lock| lock.upgrade()) {
+        return lock;
+    }
+    let lock = std::sync::Arc::new(std::sync::Mutex::new(()));
+    locks.insert(key.to_owned(), std::sync::Arc::downgrade(&lock));
+    lock
 }
 
 fn recent_renewal(key: &str) -> Option<Credentials> {
@@ -376,11 +379,12 @@ fn recent_renewal(key: &str) -> Option<Credentials> {
 }
 
 fn remember_renewal(key: String, credentials: &Credentials) {
-    renewal_gate()
+    let mut recent = renewal_gate()
         .recent
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(key, (credentials.clone(), std::time::Instant::now()));
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    recent.retain(|_, (_, at)| at.elapsed() < RENEWAL_REUSE);
+    recent.insert(key, (credentials.clone(), std::time::Instant::now()));
 }
 
 fn exchange_credentials(
@@ -414,7 +418,7 @@ pub(crate) fn renew(session: &mut Session, cancelled: &AtomicBool) -> Result<(),
 
 pub(crate) use transport::agent as http_agent;
 pub(crate) use transport::epoch_seconds;
-pub(crate) use transport::{http_cooldown, request_limit, response_limit};
+pub(crate) use transport::{http_cooldown, request_limit, response_limit, retry_delay};
 
 pub fn home(session: &Session, cancelled: &AtomicBool) -> Result<Home, ProviderError> {
     Ok(match load_home(session, cancelled)? {
@@ -488,5 +492,20 @@ mod renewal_tests {
         };
         renew(&mut session, &AtomicBool::new(false)).unwrap();
         assert!(session.credentials == cached);
+    }
+
+    #[test]
+    fn completed_renewal_locks_are_released() {
+        let first = "released-refresh-token";
+        drop(renewal_lock(first));
+        let probe = renewal_lock("renewal-lock-prune-probe");
+        assert!(
+            !renewal_gate()
+                .locks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains_key(first)
+        );
+        drop(probe);
     }
 }

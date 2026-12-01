@@ -201,11 +201,14 @@ impl Driver {
                     .try_into()
                     .unwrap_or(u64::MAX),
             );
-            if let Candidate::Cached(path) = candidate
-                && let Err(error) =
-                    Store::open_default().and_then(|store| store.touch_cached_audio(&path))
-            {
-                eprintln!("Не удалось обновить время использования аудиокэша: {error}");
+            if let Candidate::Cached(path) = candidate {
+                let _ = crate::runtime::database().try_spawn(move || {
+                    if let Err(error) =
+                        Store::open_default().and_then(|store| store.touch_cached_audio(&path))
+                    {
+                        eprintln!("Не удалось обновить время использования аудиокэша: {error}");
+                    }
+                });
             }
         }
     }

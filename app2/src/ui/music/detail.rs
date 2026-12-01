@@ -175,7 +175,7 @@ pub(super) fn playlist_key(data: &ScopedPage) -> PlaylistKey {
     PlaylistKey::Source {
         provider: reference.provider,
         profile: data.profile.clone(),
-        id: format!("{}:{}", reference.kind.path(), reference.id),
+        id: crate::model::scoped_key(reference.kind, &reference.id),
     }
 }
 

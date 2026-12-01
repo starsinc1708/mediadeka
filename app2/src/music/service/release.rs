@@ -2,6 +2,8 @@ mod associations;
 mod evidence;
 mod legacy;
 mod sources;
+
+pub(super) use evidence::is_barcode_proof;
 #[cfg(test)]
 mod tests;
 

@@ -1,4 +1,4 @@
-use std::sync::{OnceLock, mpsc::Sender};
+use std::sync::{Arc, Mutex, OnceLock, mpsc::Sender};
 
 use crate::{playback::tests::entry, playlist::Media, providers::ProviderId};
 
@@ -21,6 +21,28 @@ pub(super) fn observe(event: Event) {
     }
 }
 
+fn test_prefetch() -> (
+    Prefetch,
+    Arc<Mutex<Option<Task>>>,
+    async_channel::Receiver<()>,
+) {
+    let requests = Arc::new(Mutex::new(None));
+    let (wake, receiver) = async_channel::bounded(1);
+    (
+        Prefetch {
+            requests: Arc::clone(&requests),
+            wake,
+            upcoming: None,
+        },
+        requests,
+        receiver,
+    )
+}
+
+fn pending(requests: &Mutex<Option<Task>>) -> Task {
+    requests.lock().unwrap().take().unwrap()
+}
+
 fn recording(index: usize) -> QueueEntry {
     entry(
         index,
@@ -33,17 +55,13 @@ fn recording(index: usize) -> QueueEntry {
 
 #[test]
 fn audio_prefetch_only_tracks_the_first_upcoming_occurrence() {
-    let (worker, requests) = async_channel::bounded(1);
-    let mut prefetch = Prefetch {
-        worker,
-        upcoming: None,
-    };
+    let (mut prefetch, requests, _wake) = test_prefetch();
     prefetch.replace(vec![recording(1), recording(2)], false);
-    let initial = requests.try_recv().unwrap();
+    let initial = pending(&requests);
     assert_eq!(initial.entry.index, 1);
 
     prefetch.replace(vec![recording(3), recording(1)], false);
-    let replacement = requests.try_recv().unwrap();
+    let replacement = pending(&requests);
     assert!(initial.ticket.0.cancelled.load(Ordering::Acquire));
     assert_eq!(replacement.entry.index, 3);
     assert!(!replacement.ticket.0.cancelled.load(Ordering::Acquire));
@@ -56,25 +74,21 @@ fn audio_prefetch_only_tracks_the_first_upcoming_occurrence() {
         true,
     );
     assert!(replacement.ticket.0.cancelled.load(Ordering::Acquire));
-    assert!(requests.is_empty());
+    assert!(requests.lock().unwrap().is_none());
 }
 
 #[test]
 fn completed_attempts_are_eligible_for_one_renewal_in_the_final_window() {
-    let (worker, requests) = async_channel::bounded(1);
-    let mut prefetch = Prefetch {
-        worker,
-        upcoming: None,
-    };
+    let (mut prefetch, requests, _wake) = test_prefetch();
     prefetch.replace(vec![recording(1)], false);
-    let initial = requests.try_recv().unwrap();
+    let initial = pending(&requests);
     initial.ticket.0.finished.store(true, Ordering::Release);
 
     prefetch.replace(vec![recording(1)], false);
-    assert!(requests.is_empty());
+    assert!(requests.lock().unwrap().is_none());
     prefetch.replace(vec![recording(1)], true);
-    assert_eq!(requests.try_recv().unwrap().entry.index, 1);
+    assert_eq!(pending(&requests).entry.index, 1);
     assert!(initial.ticket.0.cancelled.load(Ordering::Acquire));
     prefetch.replace(vec![recording(1)], true);
-    assert!(requests.is_empty());
+    assert!(requests.lock().unwrap().is_none());
 }

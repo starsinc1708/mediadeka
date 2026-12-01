@@ -94,9 +94,9 @@ impl MatchLinks {
 fn native_key(mut object: ObjectRef) -> ObjectRef {
     if object.provider == ProviderId::YandexMusic
         && object.kind == ObjectKind::Track
-        && let Some((id, _)) = object.id.split_once(':')
+        && object.id.contains(':')
     {
-        object.id = id.to_owned();
+        object.id = crate::model::reference::yandex_track_id(&object.id).to_owned();
     }
     object
 }

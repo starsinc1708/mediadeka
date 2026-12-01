@@ -133,7 +133,7 @@ pub(super) fn confirmed_editions(
         .into_iter()
         .flat_map(|(source, snapshot)| {
             snapshot.links.into_iter().filter_map(move |link| {
-                if !link.evidence.contains("UPC/EAN") {
+                if !release::is_barcode_proof(&link.evidence) {
                     return None;
                 }
                 let target = ObjectRef::from_url(&link.url)?;

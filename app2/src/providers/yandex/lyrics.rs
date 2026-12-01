@@ -118,7 +118,7 @@ fn descriptor(
         .duration_since(UNIX_EPOCH)
         .map_err(|_| invalid_response(PROVIDER))?
         .as_secs();
-    let track_id = id.split_once(':').map_or(id, |(track, _)| track);
+    let track_id = crate::model::reference::yandex_track_id(id);
     let mut mac = Hmac::<Sha256>::new_from_slice(SIGNING_KEY).expect("HMAC accepts any key length");
     mac.update(track_id.as_bytes());
     mac.update(timestamp.to_string().as_bytes());

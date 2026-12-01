@@ -30,7 +30,8 @@ impl CollectionKey {
     pub(crate) fn is_album(&self) -> bool {
         match self {
             Self::LocalAlbum { .. } => true,
-            Self::Playlist(PlaylistKey::Source { id, .. }) => id.starts_with("album:"),
+            Self::Playlist(PlaylistKey::Source { id, .. }) => crate::model::parse_scoped_key(id)
+                .is_some_and(|(kind, _)| kind == crate::model::ObjectKind::Album),
             _ => false,
         }
     }

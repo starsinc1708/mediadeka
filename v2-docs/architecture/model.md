@@ -35,6 +35,8 @@ pub struct Home { pub title: String, pub items: Vec<HomeItem>, .. }
 pub struct Playlist { pub name: String, pub tracks: Vec<PlaylistTrack>, .. }
 pub(crate) fn valid_id(provider: ProviderId, kind: ObjectKind, id: &str) -> bool;
 pub(crate) fn playlist_id(provider: ProviderId, item: &HomeItem) -> Option<String>;
+pub(crate) fn scoped_key(kind: ObjectKind, id: &str) -> String;
+pub(crate) fn parse_scoped_key(value: &str) -> Option<(ObjectKind, &str)>;
 ```
 
 ## Invariants
@@ -43,6 +45,9 @@ pub(crate) fn playlist_id(provider: ProviderId, item: &HomeItem) -> Option<Strin
   ICU-нормализация не требуются (нормализация текста живёт здесь же).
 - `valid_id` и `playlist_id` — единственные места, где описаны форматы
   идентификаторов площадок. Провайдеры и музыка вызывают их, а не дублируют.
+- Ключи областей `kind:id` строятся и разбираются только через `scoped_key`
+  и `parse_scoped_key`. Их байтовое представление входит в сохранённые данные
+  и кэш, поэтому изменение формата требует миграции.
 - Доменные типы не выполняют ввод-вывод; HTTP, SQLite и файлы остаются в
   `providers`, `storage` и `music`.
 - Публичные пути `mediadeka::providers::ProviderId`, `mediadeka::playlist::*`

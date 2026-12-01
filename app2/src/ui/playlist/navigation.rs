@@ -185,13 +185,11 @@ pub(in crate::ui) fn collection(key: &PlaylistKey) -> Option<Destination> {
             profile,
             id,
         } => {
-            if let Some((kind, id)) = id.split_once(':')
-                && let Some(kind) = match kind {
-                    "album" => Some(ObjectKind::Album),
-                    "artist" => Some(ObjectKind::Artist),
-                    "track" => Some(ObjectKind::Track),
-                    _ => None,
-                }
+            if let Some((kind, id)) = crate::model::parse_scoped_key(id)
+                && matches!(
+                    kind,
+                    ObjectKind::Album | ObjectKind::Artist | ObjectKind::Track
+                )
             {
                 let object = ObjectRef::native(*provider, kind, id.to_owned())?;
                 if kind == ObjectKind::Track {

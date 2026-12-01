@@ -8,8 +8,7 @@
 use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
-use gpui::Window;
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use raw_window_handle::RawWindowHandle;
 use windows::{
     Foundation::{TimeSpan, TypedEventHandler, Uri},
     Media::{
@@ -33,9 +32,11 @@ pub(super) struct Session {
 }
 
 impl Session {
-    pub(super) fn new(window: &Window) -> (Self, Receiver<MediaCommand>) {
+    pub(super) fn new(window: Option<RawWindowHandle>) -> (Self, Receiver<MediaCommand>) {
         let (commands, command_receiver) = async_channel::unbounded();
-        let panel = window_handle(window).and_then(|hwnd| Panel::new(hwnd, commands).ok());
+        let panel = window
+            .and_then(window_handle)
+            .and_then(|hwnd| Panel::new(hwnd, commands).ok());
         (Self { panel }, command_receiver)
     }
 
@@ -46,9 +47,8 @@ impl Session {
     }
 }
 
-fn window_handle(window: &Window) -> Option<HWND> {
-    let handle = HasWindowHandle::window_handle(window).ok()?;
-    match handle.as_raw() {
+fn window_handle(window: RawWindowHandle) -> Option<HWND> {
+    match window {
         RawWindowHandle::Win32(handle) => Some(HWND(handle.hwnd.get() as *mut _)),
         _ => None,
     }

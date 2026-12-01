@@ -121,7 +121,7 @@ impl PlaylistScope {
                 id: id.to_owned(),
                 generation: store.catalog_generation()?,
             },
-            slot: format!("playlist:{id}"),
+            slot: crate::model::scoped_key(crate::model::ObjectKind::Playlist, id),
             store: store.clone(),
         })
     }

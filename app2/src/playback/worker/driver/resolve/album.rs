@@ -34,7 +34,12 @@ const CANCEL_POLL: Duration = Duration::from_millis(40);
 mod tests;
 
 pub(super) fn is_entry(entry: &QueueEntry) -> bool {
-    matches!(&entry.playlist, PlaylistKey::Source { id, .. } if id.starts_with("album:"))
+    matches!(
+        &entry.playlist,
+        PlaylistKey::Source { id, .. }
+            if crate::model::parse_scoped_key(id)
+                .is_some_and(|(kind, _)| kind == crate::model::ObjectKind::Album)
+    )
 }
 
 pub(super) fn resolve(

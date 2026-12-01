@@ -136,8 +136,6 @@ async fn entries(
 }
 
 async fn page(session: &Session, set: &str, cursor: &str) -> Result<Page, ProviderError> {
-    use librespot_core::error::ErrorKind as SpotifyError;
-
     let payload =
         encode_request(&session.username(), set, cursor).map_err(|_| invalid_response(PROVIDER))?;
     let mut headers = HeaderMap::new();
@@ -159,20 +157,15 @@ async fn page(session: &Session, set: &str, cursor: &str) -> Result<Page, Provid
             "Spotify не ответил на запрос коллекции.",
         )
     })?
-    .map_err(|error| match error.kind {
-        SpotifyError::Unauthenticated => {
-            ProviderError::new(ErrorKind::Expired, "Подключите Spotify заново.")
-        }
-        SpotifyError::PermissionDenied | SpotifyError::NotFound => {
-            ProviderError::new(ErrorKind::Rejected, "Коллекция Spotify недоступна.")
-        }
-        SpotifyError::ResourceExhausted => {
-            ProviderError::new(ErrorKind::Network, "Spotify ограничил чтение коллекции.")
-        }
-        _ => ProviderError::new(
-            ErrorKind::Network,
-            "Не удалось прочитать коллекцию Spotify.",
-        ),
+    .map_err(|error| {
+        super::service_error(
+            error,
+            super::ServiceFailure {
+                unavailable: "Коллекция Spotify недоступна.",
+                limited: "Spotify ограничил чтение коллекции.",
+                other: "Не удалось прочитать коллекцию Spotify.",
+            },
+        )
     })?;
     decode_page(&bytes).map_err(|_| invalid_response(PROVIDER))
 }

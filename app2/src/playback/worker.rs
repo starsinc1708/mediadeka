@@ -225,9 +225,12 @@ impl Drop for Worker {
         self.signals.closing.store(true, Ordering::SeqCst);
         let _ = self.commands.send(Message::Shutdown);
         if self.signals.soloist.load(Ordering::SeqCst) {
-            // Soloist renders outside our process. Give its worker time to
-            // confirm the pause before closing the application.
-            let _ = self.stopped.recv_timeout(Duration::from_secs(4));
+            match self.stopped.try_recv() {
+                Ok(()) | Err(mpsc::TryRecvError::Disconnected) => {}
+                Err(mpsc::TryRecvError::Empty) => {
+                    let _ = self.stopped.recv_timeout(Duration::from_secs(4));
+                }
+            }
         }
     }
 }

@@ -1,6 +1,6 @@
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -70,17 +70,27 @@ impl Task {
 }
 
 pub(in crate::playback::worker::driver) struct Prefetch {
-    worker: Sender<Task>,
+    requests: Arc<Mutex<Option<Task>>>,
+    wake: Sender<()>,
     upcoming: Option<Task>,
 }
 
 impl Prefetch {
     pub(in crate::playback::worker::driver) fn spawn() -> Result<Self, String> {
-        let (worker, queue) = async_channel::bounded::<Task>(1);
+        let (wake, queue) = async_channel::bounded::<()>(1);
+        let requests = Arc::new(Mutex::new(None));
+        let pending = Arc::clone(&requests);
         thread::Builder::new()
             .name("mediadeka-audio-prefetch".into())
             .spawn(move || {
-                while let Ok(Task { entry, ticket }) = queue.recv_blocking() {
+                while queue.recv_blocking().is_ok() {
+                    let Some(Task { entry, ticket }) = pending
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .take()
+                    else {
+                        continue;
+                    };
                     if !ticket.0.cancelled.load(Ordering::Acquire)
                         && let Some(stream) = speculative(&entry, &ticket.0.cancelled)
                         && let Ok(mut value) = ticket.0.value.lock()
@@ -98,7 +108,8 @@ impl Prefetch {
             })
             .map_err(|_| "Не удалось запустить предзагрузку очереди.")?;
         Ok(Self {
-            worker,
+            requests,
+            wake,
             upcoming: None,
         })
     }
@@ -134,8 +145,8 @@ impl Prefetch {
                 ticket: Ticket::default(),
             };
             self.upcoming = Some(task.clone());
-            // Keep one queued preparation while an earlier request unwinds.
-            let _ = self.worker.force_send(task);
+            *self.requests.lock().unwrap_or_else(PoisonError::into_inner) = Some(task);
+            let _ = self.wake.try_send(());
         }
     }
 
@@ -160,7 +171,8 @@ impl Drop for Prefetch {
         if let Some(task) = &self.upcoming {
             task.cancel();
         }
-        self.worker.close();
+        *self.requests.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.wake.close();
     }
 }
 

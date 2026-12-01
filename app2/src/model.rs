@@ -25,7 +25,7 @@ pub use playlist::{ArtistCredit, Media, Playlist, PlaylistOwner, PlaylistTrack};
 pub use provider::ProviderId;
 pub(crate) use provider::provider_index;
 pub use reference::{ObjectKind, ObjectRef};
-pub(crate) use reference::{SearchInput, playlist_id, search_url};
+pub(crate) use reference::{SearchInput, parse_scoped_key, playlist_id, scoped_key, search_url};
 
 pub(crate) fn normalized(value: &str) -> String {
     value

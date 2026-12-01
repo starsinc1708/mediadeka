@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use librespot_core::{Session, error::ErrorKind as SpotifyError};
+use librespot_core::Session;
 use librespot_protocol::{
     entity_extension_data::EntityExtensionData,
     extended_metadata::{BatchedEntityRequest, EntityRequest, ExtensionQuery},
@@ -45,20 +45,15 @@ pub(super) async fn read_batch<'a>(
             "Spotify не ответил на запрос метаданных.",
         )
     })?
-    .map_err(|error| match error.kind {
-        SpotifyError::Unauthenticated => {
-            ProviderError::new(ErrorKind::Expired, "Подключите Spotify заново.")
-        }
-        SpotifyError::PermissionDenied | SpotifyError::NotFound => {
-            ProviderError::new(ErrorKind::Rejected, "Метаданные Spotify недоступны.")
-        }
-        SpotifyError::ResourceExhausted => {
-            ProviderError::new(ErrorKind::Network, "Spotify ограничил чтение метаданных.")
-        }
-        _ => ProviderError::new(
-            ErrorKind::Network,
-            "Не удалось прочитать метаданные Spotify.",
-        ),
+    .map_err(|error| {
+        super::service_error(
+            error,
+            super::ServiceFailure {
+                unavailable: "Метаданные Spotify недоступны.",
+                limited: "Spotify ограничил чтение метаданных.",
+                other: "Не удалось прочитать метаданные Spotify.",
+            },
+        )
     })?;
     Ok(result
         .extended_metadata

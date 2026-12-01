@@ -4,7 +4,7 @@ use crate::{music::ObjectRef, providers::ProviderId, storage::Account};
 
 use super::{
     PageQuery, Request, Variant,
-    evidence::{Evidence, has_address, is_release},
+    evidence::{Evidence, has_address, is_barcode_proof, is_release},
     scoped_cache,
 };
 
@@ -20,9 +20,7 @@ pub(super) fn cached_variants(
         super::super::cached_links(request.store, request.region, origin).unwrap_or_default();
     let mut addresses = BTreeMap::<_, Option<ObjectRef>>::new();
     for link in links {
-        // Older profiles recorded this proof only after both UPC/EAN and the
-        // release track list were checked. Other legacy labels used weaker data.
-        if link.evidence != "UPC/EAN и треклист" {
+        if !is_barcode_proof(&link.evidence) {
             continue;
         }
         let Some(address) = ObjectRef::from_url(&link.url).filter(|address| {

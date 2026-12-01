@@ -6,6 +6,7 @@ sources:
   - app2/src/providers/transport.rs
   - app2/src/providers/transport/cooldown.rs
   - app2/src/providers/spotify/rate_limit.rs
+  - app2/src/music/links/http.rs
 depends_on:
   - security.credentials
 used_by:
@@ -39,6 +40,9 @@ pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 - Общий агент учитывает `Retry-After` для 429 и 503 по scheme/host/port.
   Для 429 без корректного заголовка действует 30 с. Общий агент сообщает
   оставшееся время и останавливает повторные запросы на этот origin.
+  Разбор заголовка один — `providers::retry_delay`; публичные ссылки
+  `music::links::http` используют его с собственным агентом и ограничением
+  задержки.
 - Spotify OAuth может один раз дождаться короткого cooldown при обмене кода.
 - Логи не содержат заголовков авторизации и тел с токенами.
 - Неидемпотентные операции не повторяются автоматически.
@@ -47,6 +51,8 @@ pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 
 - libmpv, librespot и системные WebView используют собственный транспорт.
   Они не проходят через middleware общего `ureq`-агента.
+- `music::links::http` использует отдельный агент для публичных метаданных:
+  у него свои таймауты и бюджет, но общий разбор `Retry-After`.
 
 ## Implementation
 

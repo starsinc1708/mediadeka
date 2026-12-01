@@ -1,6 +1,6 @@
 use std::{sync::atomic::AtomicBool, time::Duration};
 
-use librespot_core::{Error, Session, SpotifyId, SpotifyUri, error::ErrorKind as SpotifyError};
+use librespot_core::{Error, Session, SpotifyId, SpotifyUri};
 use serde::Deserialize;
 use tokio::time::timeout;
 
@@ -98,19 +98,14 @@ fn radio_playlist(body: &[u8]) -> Result<String, ProviderError> {
 }
 
 fn radio_error(error: Error) -> ProviderError {
-    let (kind, message) = match error.kind {
-        SpotifyError::Unauthenticated => (ErrorKind::Expired, "Подключите Spotify заново."),
-        SpotifyError::PermissionDenied | SpotifyError::NotFound => (
-            ErrorKind::Rejected,
-            "Spotify не предоставил радио для этого объекта.",
-        ),
-        SpotifyError::ResourceExhausted => (
-            ErrorKind::Network,
-            "Spotify временно ограничил загрузку радио.",
-        ),
-        _ => (ErrorKind::Network, "Не удалось загрузить радио Spotify."),
-    };
-    ProviderError::new(kind, message)
+    super::service_error(
+        error,
+        super::ServiceFailure {
+            unavailable: "Spotify не предоставил радио для этого объекта.",
+            limited: "Spotify временно ограничил загрузку радио.",
+            other: "Не удалось загрузить радио Spotify.",
+        },
+    )
 }
 
 #[cfg(test)]

@@ -15,6 +15,8 @@ use gpui::{
     Role, Stateful, Task, Window, div, prelude::*, px, rgb,
 };
 use guise::{ActionIcon, IconName};
+#[cfg(windows)]
+use raw_window_handle::HasWindowHandle;
 
 use super::components::slider::{Slider, SliderDrag, slider_with_live_drag};
 use super::listening::reveal;
@@ -456,7 +458,13 @@ impl PlayerBar {
         if self.media.is_some() {
             return;
         }
-        let media = MediaSession::new(window);
+        #[cfg(windows)]
+        let handle = HasWindowHandle::window_handle(window)
+            .ok()
+            .map(|handle| handle.as_raw());
+        #[cfg(not(windows))]
+        let handle = None;
+        let media = MediaSession::new(handle);
         let commands = media.commands();
         self.media = Some(media);
         self.publish_media_snapshot();

@@ -159,7 +159,7 @@ impl<'a> PageQuery<'a> {
                 object: object.clone(),
                 account,
             },
-            slot: format!("{}:{}", object.kind.path(), object.id),
+            slot: crate::model::scoped_key(object.kind, &object.id),
         }
     }
 

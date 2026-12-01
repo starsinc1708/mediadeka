@@ -31,6 +31,30 @@ use super::{
 use rate_limit::{ACCOUNTS, LIBRARY, LoginRetry, Step};
 
 const PROVIDER: ProviderId = ProviderId::Spotify;
+
+pub(super) struct ServiceFailure {
+    pub unavailable: &'static str,
+    pub limited: &'static str,
+    pub other: &'static str,
+}
+
+pub(super) fn service_error(
+    error: librespot_core::Error,
+    failure: ServiceFailure,
+) -> ProviderError {
+    let (kind, message) = match error.kind {
+        librespot_core::error::ErrorKind::Unauthenticated => {
+            (ErrorKind::Expired, "Подключите Spotify заново.")
+        }
+        librespot_core::error::ErrorKind::PermissionDenied
+        | librespot_core::error::ErrorKind::NotFound => (ErrorKind::Rejected, failure.unavailable),
+        librespot_core::error::ErrorKind::ResourceExhausted => {
+            (ErrorKind::Network, failure.limited)
+        }
+        _ => (ErrorKind::Network, failure.other),
+    };
+    ProviderError::new(kind, message)
+}
 const CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
 const CALLBACK: &str = "http://127.0.0.1:8989/login";
 const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";

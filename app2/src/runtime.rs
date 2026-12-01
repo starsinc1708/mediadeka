@@ -1,4 +1,9 @@
-use std::{future::Future, sync::OnceLock, thread};
+use std::{
+    future::Future,
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
+    sync::OnceLock,
+    thread,
+};
 
 use async_channel::{Sender, bounded};
 
@@ -17,7 +22,7 @@ impl Pool {
                 .name(format!("{name}-{index}"))
                 .spawn(move || {
                     while let Ok(job) = receiver.recv_blocking() {
-                        job();
+                        let _ = catch_unwind(AssertUnwindSafe(job));
                     }
                 })
                 .expect("blocking pool thread");
@@ -47,6 +52,14 @@ impl Pool {
         }
     }
 
+    pub(crate) fn try_spawn<F>(&self, work: F) -> bool
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        let job: Job = Box::new(work);
+        self.queue.try_send(job).is_ok()
+    }
+
     fn dispatch<T, F>(&self, work: F) -> impl Future<Output = T> + Send + 'static
     where
         T: Send + 'static,
@@ -56,14 +69,18 @@ impl Pool {
         let (done, finished) = bounded(1);
         async move {
             let job: Job = Box::new(move || {
-                let value = work();
+                let value = catch_unwind(AssertUnwindSafe(work));
                 let _ = done.send_blocking(value);
             });
             queue
                 .send(job)
                 .await
                 .expect("blocking pool queue is static");
-            finished.recv().await.expect("blocking job completes")
+            match finished.recv().await {
+                Ok(Ok(value)) => value,
+                Ok(Err(payload)) => resume_unwind(payload),
+                Err(_) => panic!("blocking job completes"),
+            }
         }
     }
 }
@@ -101,6 +118,16 @@ mod tests {
             values
         }));
         assert_eq!(order, (0..8).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_panicking_job_does_not_kill_the_pool() {
+        let pool = Pool::new("test-panic", 1, 4);
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            futures_lite_block_on(pool.dispatch(|| panic!("job failed")));
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(futures_lite_block_on(pool.dispatch(|| 7)), 7);
     }
 
     fn futures_lite_block_on<T>(future: impl Future<Output = T>) -> T {

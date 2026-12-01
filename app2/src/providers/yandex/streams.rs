@@ -42,7 +42,7 @@ pub(crate) fn direct_stream(
     let status = get(&agent, "/account/status", token)?;
     check_cancelled(cancelled)?;
     require_subscription(&status)?;
-    let canonical_id = id.split_once(':').map_or(id, |(track, _)| track);
+    let canonical_id = crate::model::reference::yandex_track_id(id);
     let preview = match raw_stream(&agent, token, canonical_id) {
         Ok(StreamOffer::Full(stream)) => return Ok(StreamOffer::Full(stream)),
         Ok(StreamOffer::Preview) => true,

@@ -22,8 +22,9 @@ use super::{ErrorKind, ProviderError, ProviderId};
 #[cfg(test)]
 pub(super) use cooldown::DEFAULT_DELAY;
 use cooldown::Limit;
+pub(super) use cooldown::display_delay;
 pub(crate) use cooldown::http_cooldown;
-pub(super) use cooldown::{display_delay, retry_delay};
+pub(crate) use cooldown::retry_delay;
 
 pub const HOME_LIMIT: usize = 24;
 pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);

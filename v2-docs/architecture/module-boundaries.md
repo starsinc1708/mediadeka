@@ -64,8 +64,13 @@ visual:
 
 - SQLite и файловые операции не вызываются из `Render`/обработчиков на UI-потоке.
 - Гейт `cargo xtask quality --architecture` запрещает любые production-пути
-  из `providers` в `music`, `ui` и `visual`. Адаптеры берут DTO из `model`,
-  а credentials получает вызывающий сценарий.
+  из `providers` в `music`, `ui` и `visual`. Прямые зависимости `providers`
+  ограничены allowlist `model`, `profile`, `telemetry`; это обнаруживает
+  повторное появление цикла, даже если транзитивный путь через `storage`
+  изменится. Адаптеры берут DTO из `model`, а credentials получает вызывающий
+  сценарий.
+- Ни один модуль, кроме `ui`, не импортирует GPUI. `media_session` получает
+  `RawWindowHandle` от UI и не зависит от типа окна GPUI.
 - `model` и `profile` не зависят от других модулей crate.
 - `storage` не знает о GPUI. Поиск локальной медиатеки использует
   детерминированную SQL-функцию `mediadeka_normalize`, которая вызывает
@@ -76,9 +81,11 @@ visual:
 
 ## Known Debt
 
-- Циклы вокруг `storage`, `playlist`, `playback`, `music` и `soloist`
-  остаются в графе. Хранилище собирает снимки и историю из доменных типов.
-  Эти модули обращаются к `Store`. Обратного пути из `providers` в них нет.
+- Фактические циклы графа: `storage ↔ integrations/appearance/music/playback/playlist`,
+  `music ↔ playback`, `music ↔ playlist`, `playback ↔ soloist`. Хранилище
+  собирает снимки и историю из доменных типов, а эти модули обращаются к
+  `Store`. Обратного пути из `providers` в них нет; allowlist провайдеров
+  удерживает это направление.
 - В `providers` есть интеграционные тесты, которые проверяют поведение с
   `Store`, `state` и другими вызывающими модулями.
 - Задачи GPUI принадлежат интерфейсу. `ui::integrations` связывает жизненный

@@ -3,7 +3,7 @@ use std::{
     time::Duration,
 };
 
-use librespot_core::{Error, Session, SpotifyId, SpotifyUri, error::ErrorKind as SpotifyError};
+use librespot_core::{Error, Session, SpotifyId, SpotifyUri};
 use librespot_protocol::{
     extension_kind::ExtensionKind,
     metadata::Track,
@@ -305,17 +305,12 @@ pub(super) fn timed_out() -> ProviderError {
 }
 
 pub(super) fn service_error(error: Error) -> ProviderError {
-    let (kind, text) = match error.kind {
-        SpotifyError::Unauthenticated => (ErrorKind::Expired, "Подключите Spotify заново."),
-        SpotifyError::PermissionDenied | SpotifyError::NotFound => (
-            ErrorKind::Rejected,
-            "Spotify не дал доступ к этому плейлисту.",
-        ),
-        SpotifyError::ResourceExhausted => (
-            ErrorKind::Network,
-            "Spotify временно ограничил чтение плейлистов.",
-        ),
-        _ => (ErrorKind::Network, "Не удалось прочитать плейлист Spotify."),
-    };
-    ProviderError::new(kind, text)
+    super::service_error(
+        error,
+        super::ServiceFailure {
+            unavailable: "Spotify не дал доступ к этому плейлисту.",
+            limited: "Spotify временно ограничил чтение плейлистов.",
+            other: "Не удалось прочитать плейлист Spotify.",
+        },
+    )
 }

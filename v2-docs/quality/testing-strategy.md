@@ -45,6 +45,9 @@ used_by:
 - Тест не удаляется только потому, что он падает.
 - Тест защищает пользовательский сценарий или сохранность данных.
 - Для одного механизма предпочтителен один содержательный сценарий.
+- Локальное воспроизведение проверяется одним путём —
+  `check-native-e2e.ps1`; `check-playlist-playback.ps1` отвечает только за
+  живые провайдерские плейлисты.
 - Внешние сервисы не выдаются за проверенные без реального аккаунта.
 
 ## Implementation
@@ -53,6 +56,7 @@ used_by:
 - `app2/src/**/tests/`
 - `app2/examples/capture_window.rs`
 - `app2/scripts/check-native-e2e.ps1`
+- `app2/scripts/check-playlist-playback.ps1`
 - `app2/scripts/check-window.ps1`
 
 ## Constraints

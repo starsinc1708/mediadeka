@@ -256,7 +256,7 @@ fn batch(
 }
 
 fn recording(id: &str) -> &str {
-    id.split_once(':').map_or(id, |(track, _)| track)
+    crate::model::reference::yandex_track_id(id)
 }
 
 fn valid_session_id(id: &str) -> bool {
