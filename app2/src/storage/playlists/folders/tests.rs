@@ -58,11 +58,11 @@ fn connected_folder_survives_restart_and_a_missing_disk() {
     assert!(store.rescan_local_folder(id, root, &cancelled).is_err());
     assert_eq!(
         store.local_playlist(id).unwrap().unwrap().tracks,
-        [first.clone()]
+        std::slice::from_ref(&first)
     );
     assert_eq!(
         store.local_playlist(manual).unwrap().unwrap().tracks,
-        [first.clone()]
+        std::slice::from_ref(&first)
     );
     assert_eq!(store.listening_history().unwrap(), history);
     assert!(!history_file.is_file());
