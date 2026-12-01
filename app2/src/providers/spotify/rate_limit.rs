@@ -231,6 +231,10 @@ mod tests {
         );
         assert_eq!(retry_after(Some("0"), now), Duration::from_secs(1));
         assert_eq!(retry_after(Some("invalid"), now), DEFAULT_DELAY);
+        assert_eq!(
+            retry_after(Some("18446744073709551616"), now),
+            DEFAULT_DELAY
+        );
         assert_eq!(retry_after(None, now), DEFAULT_DELAY);
     }
 

@@ -119,7 +119,7 @@ pub(in crate::providers) fn parse_retry_after(value: &str, now: SystemTime) -> O
         return None;
     }
     let delay = if value.bytes().all(|byte| byte.is_ascii_digit()) {
-        Duration::from_secs(value.parse().unwrap_or(u64::MAX))
+        Duration::from_secs(value.parse().ok()?)
     } else {
         httpdate::parse_http_date(value)
             .ok()?
