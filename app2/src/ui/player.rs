@@ -42,6 +42,7 @@ use progress::Progress;
 use sound_details::SoundPopover;
 
 use crate::{
+    media_session::{self, MediaCommand, MediaSession, MediaSnapshot, MediaState},
     music::{ObjectRef, likes::Subject, recording::Recording},
     playback::{
         AudioQuality, CollectionProgressUpdate, ContinuationPoint, ListeningSample, Playback,
@@ -119,6 +120,7 @@ struct CoverTransition {
 
 pub(super) struct PlayerBar {
     playback: Playback,
+    media: Option<MediaSession>,
     queue_resume: Option<queue_resume::Tracking>,
     listening: Option<ListeningSample>,
     progress: Entity<Progress>,
@@ -186,6 +188,7 @@ impl PlayerBar {
         let fluid_motion = fluid && super::fluid_glass::transition_motion_configured();
         cx.new(|cx| Self {
             playback: Playback::new(),
+            media: None,
             queue_resume: None,
             listening: None,
             progress: {
@@ -447,7 +450,90 @@ impl PlayerBar {
         self.refresh_cover();
         self.sync_progress(cx);
         self.start_polling(cx);
+        self.publish_media_snapshot();
         cx.notify();
+    }
+
+    /// Connects the system media panel to this player. Commands from the
+    /// panel travel through the same `command` path as the transport buttons.
+    pub(super) fn attach_media_session(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.media.is_some() {
+            return;
+        }
+        let media = MediaSession::new(window);
+        let commands = media.commands();
+        self.media = Some(media);
+        self.publish_media_snapshot();
+        cx.spawn(async move |bar, cx| {
+            while let Ok(command) = commands.recv().await {
+                if bar
+                    .update(cx, |bar, cx| bar.media_command(command, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn media_command(&mut self, command: MediaCommand, cx: &mut Context<Self>) {
+        match command {
+            MediaCommand::Play => {
+                if matches!(
+                    self.playback.status(),
+                    Status::Paused | Status::Idle | Status::Failed(_)
+                ) && self.playback.current().is_some()
+                {
+                    self.command(cx, Playback::toggle_pause);
+                }
+            }
+            MediaCommand::Pause => {
+                if matches!(self.playback.status(), Status::Playing) {
+                    self.command(cx, Playback::toggle_pause);
+                }
+            }
+            MediaCommand::Next => {
+                if self.playback.can_next() {
+                    self.command(cx, Playback::next);
+                }
+            }
+            MediaCommand::Previous => {
+                if self.playback.can_previous() {
+                    self.command(cx, Playback::previous);
+                }
+            }
+            MediaCommand::Seek(position) => self.seek(position.as_secs_f64(), cx),
+        }
+    }
+
+    fn media_snapshot(&self) -> Option<MediaSnapshot> {
+        let entry = self.playback.current()?;
+        let track = &entry.track;
+        Some(MediaSnapshot {
+            generation: self.playback.generation(),
+            title: track.title.clone(),
+            artist: if track.artist.trim().is_empty() {
+                track.artists.join(", ")
+            } else {
+                track.artist.clone()
+            },
+            album: track.album.clone(),
+            artwork: MediaSnapshot::artwork_url(track.artwork.as_deref()),
+            state: MediaState::from(self.playback.status()),
+            position: media_session::from_seconds(self.playback.position()),
+            duration: self.playback.duration().map(media_session::from_seconds),
+            seekable: self.playback.seekable(),
+            can_next: self.playback.can_next(),
+            can_previous: self.playback.can_previous(),
+        })
+    }
+
+    fn publish_media_snapshot(&mut self) {
+        let snapshot = self.media_snapshot();
+        if let Some(media) = &mut self.media {
+            media.update(snapshot);
+        }
     }
 
     pub(super) fn set_liked(&mut self, liked: Option<LikeAction>, cx: &mut Context<Self>) {
@@ -649,6 +735,7 @@ impl PlayerBar {
                         if let Some(progress) = bar.playback.take_collection_progress() {
                             cx.emit(progress);
                         }
+                        bar.publish_media_snapshot();
                         let needs_poll = bar.playback.needs_poll();
                         if change != PollChange::None || !needs_poll {
                             let flush =

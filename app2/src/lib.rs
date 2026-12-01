@@ -1,5 +1,6 @@
 mod appearance;
 mod integrations;
+mod media_session;
 mod music;
 mod playback;
 pub mod playlist;
@@ -32,8 +33,8 @@ pub fn run_linux_soundcloud_browser_helper() -> Result<(), String> {
 pub use appearance::{GlassPalette, Shell};
 #[cfg(feature = "capture")]
 pub use ui::{
-    CaptureLayout, MainView, open_capture_window, seed_playlist_capture,
-    seed_playlist_source_capture,
+    CaptureLayout, MainView, open_capture_window, open_capture_window_visible,
+    seed_playlist_capture, seed_playlist_source_capture,
 };
 #[cfg(feature = "capture")]
 pub use visual::{

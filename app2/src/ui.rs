@@ -124,6 +124,21 @@ pub fn open_capture_window(
     )
 }
 
+/// A capture window that is shown like the real app, for screenshots and
+/// native integrations that only attach to visible windows.
+#[cfg(feature = "capture")]
+pub fn open_capture_window_visible(
+    cx: &mut App,
+    layout: CaptureLayout,
+) -> gpui::Result<WindowHandle<MainView>> {
+    open_window(
+        cx,
+        (layout.width, layout.height),
+        true,
+        Some(layout.reduced_motion),
+    )
+}
+
 fn open_window(
     cx: &mut App,
     (width, height): (f32, f32),
@@ -265,6 +280,9 @@ impl MainView {
     ) -> Self {
         let reduced_motion = fixed_motion.unwrap_or_else(native::reduced_motion);
         let player = PlayerBar::new(reduced_motion, fluid, cx);
+        if visible {
+            player.update(cx, |player, cx| player.attach_media_session(window, cx));
+        }
         let fluid_backdrop =
             fluid.then(|| cx.new(|cx| fluid_glass::Backdrop::new(&player, window, cx)));
         let integrations = cx.new(|cx| Integrations::new(visible, cx));

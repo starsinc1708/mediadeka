@@ -242,6 +242,11 @@ impl Playback {
         self.queue.revision()
     }
 
+    /// Changes every time a track starts, including a replay of the same one.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub(crate) fn queued(&self, index: usize) -> Option<(usize, &QueueEntry)> {
         self.queue.at(index)
     }
