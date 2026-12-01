@@ -16,8 +16,8 @@ use crate::providers::{
 };
 
 use super::{
-    PROVIDER, collection::scan_pages, get_with, item, resolve, stream::full_stream_allowed,
-    valid_track_id,
+    PROVIDER, collection::scan_pages, get_with_cancelled, item, resolve,
+    stream::full_stream_allowed, valid_track_id,
 };
 
 const TRACK_BATCH: usize = 50;
@@ -45,7 +45,7 @@ pub(crate) fn playlist_with_progress(
 ) -> Result<Playlist, ProviderError> {
     let agent = agent();
     if let Some(url) = item::permalink(id, ObjectKind::Playlist) {
-        let value = resolve(&agent, &url, token, client_id)?;
+        let value = resolve(&agent, &url, token, client_id, Some(cancelled))?;
         if value["kind"] != "playlist" {
             return Err(invalid_response(PROVIDER));
         }
@@ -56,11 +56,12 @@ pub(crate) fn playlist_with_progress(
     } else {
         "playlists"
     };
-    let value = get_with(
+    let value = get_with_cancelled(
         &agent,
         &format!("/{endpoint}/{id}?representation=full"),
         token,
         client_id,
+        Some(cancelled),
     )?;
     from_response_with_progress(&agent, &value, token, client_id, cancelled, progress)
 }
@@ -77,7 +78,7 @@ pub(super) fn from_response(
         value,
         TrackEntries::inline(value)?,
         cancelled,
-        |ids| read_batch(agent, token, client_id, ids),
+        |ids| read_batch(agent, token, client_id, ids, cancelled),
         &mut |_| Ok(()),
         Some(&mut counts),
     )?;
@@ -93,13 +94,13 @@ fn from_response_with_progress(
     progress: &mut PlaylistProgress<'_>,
 ) -> Result<Playlist, ProviderError> {
     let entries = playlist_entries(value, cancelled, |path| {
-        get_with(agent, path, token, client_id)
+        get_with_cancelled(agent, path, token, client_id, Some(cancelled))
     })?;
     hydrate(
         value,
         entries,
         cancelled,
-        |ids| read_batch(agent, token, client_id, ids),
+        |ids| read_batch(agent, token, client_id, ids, cancelled),
         progress,
         None,
     )
@@ -110,9 +111,16 @@ fn read_batch(
     token: &str,
     client_id: &str,
     ids: &[u64],
+    cancelled: &AtomicBool,
 ) -> Result<Value, ProviderError> {
     let ids = ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
-    get_with(agent, &format!("/tracks?ids={ids}"), token, client_id)
+    get_with_cancelled(
+        agent,
+        &format!("/tracks?ids={ids}"),
+        token,
+        client_id,
+        Some(cancelled),
+    )
 }
 
 struct TrackEntries<'a> {

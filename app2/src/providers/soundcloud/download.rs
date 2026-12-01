@@ -13,7 +13,7 @@ use crate::providers::{
     transport::*,
 };
 
-use super::{PROVIDER, get_with, stream::track_snapshot};
+use super::{PROVIDER, get_with_cancelled, stream::track_snapshot};
 
 pub(in crate::providers) fn original(
     token: &str,
@@ -23,7 +23,7 @@ pub(in crate::providers) fn original(
 ) -> Result<DownloadCandidate, ProviderError> {
     check_cancelled(cancelled)?;
     let agent = agent();
-    let track = track_snapshot(&agent, id, token, client_id)?;
+    let track = track_snapshot(&agent, id, token, client_id, Some(cancelled))?;
     check_cancelled(cancelled)?;
     let track_id = downloadable_id(&track).ok_or_else(|| {
         ProviderError::new(
@@ -31,11 +31,12 @@ pub(in crate::providers) fn original(
             "SoundCloud не разрешил скачивание оригинала.",
         )
     })?;
-    let response = get_with(
+    let response = get_with_cancelled(
         &agent,
         &format!("/tracks/{track_id}/download"),
         token,
         client_id,
+        Some(cancelled),
     )?;
     check_cancelled(cancelled)?;
     let url = response["redirectUri"]

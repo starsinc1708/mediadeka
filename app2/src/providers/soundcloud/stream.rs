@@ -10,25 +10,27 @@ use crate::providers::{
     transport::*,
 };
 
-use super::{API, PROVIDER, get_with, item, resolve, valid_track_id};
+use super::{API, PROVIDER, get_with_cancelled, item, resolve, valid_track_id};
 
 pub(super) fn track_snapshot(
     agent: &ureq::Agent,
     id: &str,
     token: &str,
     client_id: &str,
+    cancelled: Option<&AtomicBool>,
 ) -> Result<Value, ProviderError> {
     let track = if valid_track_id(id) {
-        get_with(
+        get_with_cancelled(
             agent,
             &format!("/tracks/{id}?representation=full"),
             token,
             client_id,
+            cancelled,
         )?
     } else {
         let url =
             item::permalink(id, ObjectKind::Track).ok_or_else(|| catalog::invalid_id(PROVIDER))?;
-        resolve(agent, &url, token, client_id)?
+        resolve(agent, &url, token, client_id, cancelled)?
     };
     if track["kind"] != "track"
         || (valid_track_id(id)
@@ -48,7 +50,7 @@ pub(crate) fn direct_stream(
     cancelled: &AtomicBool,
 ) -> Result<StreamOffer, ProviderError> {
     let agent = agent();
-    let track = track_snapshot(&agent, id, token, client_id)?;
+    let track = track_snapshot(&agent, id, token, client_id, Some(cancelled))?;
     check_cancelled(cancelled)?;
     match stream_access(&track) {
         Access::Full => {}

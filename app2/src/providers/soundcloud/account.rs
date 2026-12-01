@@ -16,7 +16,7 @@ use super::browser;
 use super::browser_linux as browser;
 #[cfg(target_os = "macos")]
 use super::browser_macos as browser;
-use super::{PROVIDER, TOKEN_LIMIT, get_with, valid_client_id};
+use super::{PROVIDER, TOKEN_LIMIT, get_with_cancelled, valid_client_id};
 use crate::providers::{
     Credentials, ErrorKind, LoginPrompt, Profile, ProviderError, Session,
     transport::{
@@ -77,7 +77,7 @@ pub(in crate::providers) fn sign_in(
     }
     let client_id = discover_client_id(cancelled)?;
     check_cancelled(cancelled)?;
-    let response = get_with(&agent(), "/me", &token, &client_id);
+    let response = get_with_cancelled(&agent(), "/me", &token, &client_id, Some(cancelled));
     check_cancelled(cancelled)?;
     profile(response.map_err(profile_error)?, token, client_id).map_err(profile_error)
 }
@@ -142,7 +142,7 @@ fn restore_credentials(
     restore_with(
         credentials,
         cancelled,
-        |token, client_id| get_with(&agent, "/me", token, client_id),
+        |token, client_id| get_with_cancelled(&agent, "/me", token, client_id, Some(cancelled)),
         || discover_client_id(cancelled),
         renew,
     )

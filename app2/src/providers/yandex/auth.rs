@@ -59,7 +59,12 @@ pub(in crate::providers) fn sign_in(
         + Duration::from_secs(data["expires_in"].as_u64().unwrap_or(300).clamp(1, 1800));
     loop {
         wait(cancelled, interval, deadline)?;
-        let (status, token) = exchange(&agent, "device_code", ("code", &device_code))?;
+        let (status, token) = exchange(
+            &agent,
+            "device_code",
+            ("code", &device_code),
+            Some(cancelled),
+        )?;
         if status == 200 {
             let Grant {
                 access_token,
@@ -107,11 +112,13 @@ pub(in crate::providers) fn restore(
         unreachable!()
     };
     let agent = agent();
-    let profile = confirm_profile(&agent, access_token, None);
+    let profile = confirm_profile(&agent, access_token, Some(cancelled));
     check_cancelled(cancelled)?;
     match profile {
         Ok(profile) => Ok(Session::new(profile, credentials.clone())),
-        Err(error) if error.kind == ErrorKind::Expired => renew_with_agent(&agent, credentials),
+        Err(error) if error.kind == ErrorKind::Expired => {
+            renew_with_agent(&agent, credentials, Some(cancelled))
+        }
         Err(error) => Err(error),
     }
 }
@@ -121,12 +128,13 @@ pub(in crate::providers) fn renew(
     cancelled: &AtomicBool,
 ) -> Result<Session, ProviderError> {
     check_cancelled(cancelled)?;
-    renew_with_agent(&agent(), credentials)
+    renew_with_agent(&agent(), credentials, Some(cancelled))
 }
 
 fn renew_with_agent(
     agent: &ureq::Agent,
     credentials: &mut Credentials,
+    cancelled: Option<&AtomicBool>,
 ) -> Result<Session, ProviderError> {
     let Credentials::YandexMusic {
         access_token,
@@ -140,24 +148,33 @@ fn renew_with_agent(
         .as_deref()
         .filter(|token| valid_token(token, TOKEN_LIMIT))
         .ok_or_else(expired_connection)?;
-    let updated = refresh(agent, saved_refresh)?;
+    let updated = refresh(agent, saved_refresh, cancelled)?;
     *access_token = updated.access_token;
     *access_expires_at = updated.access_expires_at;
     if let Some(rotated) = updated.refresh_token {
         *refresh_token = Some(rotated);
     }
-    let profile = confirm_profile(agent, access_token, None)?;
+    let profile = confirm_profile(agent, access_token, cancelled)?;
     Ok(Session::new(profile, credentials.clone()))
 }
 
-fn refresh(agent: &ureq::Agent, refresh_token: &str) -> Result<Grant, ProviderError> {
-    let (status, response) = exchange(agent, "refresh_token", ("refresh_token", refresh_token))
-        .map_err(|error| match error.kind {
-            ErrorKind::Expired | ErrorKind::Rejected | ErrorKind::InvalidResponse => {
-                unavailable_connection()
-            }
-            _ => error,
-        })?;
+fn refresh(
+    agent: &ureq::Agent,
+    refresh_token: &str,
+    cancelled: Option<&AtomicBool>,
+) -> Result<Grant, ProviderError> {
+    let (status, response) = exchange(
+        agent,
+        "refresh_token",
+        ("refresh_token", refresh_token),
+        cancelled,
+    )
+    .map_err(|error| match error.kind {
+        ErrorKind::Expired | ErrorKind::Rejected | ErrorKind::InvalidResponse => {
+            unavailable_connection()
+        }
+        _ => error,
+    })?;
     match (status, response["error"].as_str()) {
         (200, _) => grant(&response).map_err(|_| unavailable_connection()),
         (400, Some("invalid_grant" | "expired_token" | "unsupported_grant_type")) => {
@@ -171,9 +188,10 @@ fn exchange(
     agent: &ureq::Agent,
     grant_type: &str,
     grant_parameter: (&str, &str),
+    cancelled: Option<&AtomicBool>,
 ) -> Result<(u16, Value), ProviderError> {
     let secret = client_secret();
-    let mut response = request(PROVIDER, None, Idempotency::NonIdempotent, || {
+    let mut response = request(PROVIDER, cancelled, Idempotency::NonIdempotent, || {
         agent.post(&endpoint(OAUTH, TOKEN_PATH)).send_form([
             ("grant_type", grant_type),
             grant_parameter,

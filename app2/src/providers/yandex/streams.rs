@@ -179,7 +179,7 @@ fn download_stream(
     let mut last_error = no_stream();
     for (codec, bitrate_kbps, url) in sources {
         check_cancelled(cancelled)?;
-        match download_descriptor(agent, url, token) {
+        match download_descriptor(agent, url, token, Some(cancelled)) {
             Ok(url) => {
                 return Ok(StreamOffer::Full(DirectStream {
                     url,
@@ -198,12 +198,14 @@ fn download_descriptor(
     agent: &ureq::Agent,
     url: Url,
     token: &str,
+    cancelled: Option<&AtomicBool>,
 ) -> Result<String, ProviderError> {
-    let mut response = agent
-        .get(url.as_str())
-        .header("Authorization", format!("OAuth {token}"))
-        .call()
-        .map_err(|error| network(PROVIDER, error))?;
+    let mut response = request(PROVIDER, cancelled, Idempotency::Idempotent, || {
+        agent
+            .get(url.as_str())
+            .header("Authorization", format!("OAuth {token}"))
+            .call()
+    })?;
     if !response.status().is_success() {
         return Err(http_error(PROVIDER, &response));
     }

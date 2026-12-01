@@ -49,7 +49,7 @@ fn live_stage5_soundcloud_original_candidates() {
         let id = reference
             .strip_prefix("https://soundcloud.com/")
             .unwrap_or(reference);
-        let snapshot = match track_snapshot(&agent, id, token, client_id) {
+        let snapshot = match track_snapshot(&agent, id, token, client_id, None) {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 println!("{reference}: {error}");

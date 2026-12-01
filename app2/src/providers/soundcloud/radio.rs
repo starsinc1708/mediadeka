@@ -22,7 +22,7 @@ pub(crate) fn track_radio(
     let native_id = if valid_track_id(id) {
         id.to_owned()
     } else {
-        track_snapshot(&agent(), id, token, client_id)?["id"]
+        track_snapshot(&agent(), id, token, client_id, Some(cancelled))?["id"]
             .as_u64()
             .filter(|id| *id != 0)
             .ok_or_else(|| invalid_response(PROVIDER))?
@@ -88,7 +88,7 @@ fn live_soundcloud_artist_station() {
     let agent = agent();
     let mut usable = 0;
     for seed in ["2287580618", "1170714061"] {
-        let track = track_snapshot(&agent, seed, token, client_id).unwrap();
+        let track = track_snapshot(&agent, seed, token, client_id, Some(&cancelled)).unwrap();
         let artist = track["user"]["id"].as_u64().unwrap();
         let station_id = format!("soundcloud:system-playlists:artist-stations:{artist}");
         match read_playlist(PROVIDER, Some(&credentials), &station_id, &cancelled) {

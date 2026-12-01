@@ -124,13 +124,16 @@ fn descriptor(
     mac.update(track_id.as_bytes());
     mac.update(timestamp.to_string().as_bytes());
     let signature = STANDARD.encode(mac.finalize().into_bytes());
-    let timeout = remaining(deadline)?;
+    remaining(deadline)?;
     let mut response = request_until(
         PROVIDER,
         Some(cancelled),
         Idempotency::Idempotent,
         deadline,
         || {
+            let timeout = deadline
+                .saturating_duration_since(Instant::now())
+                .max(Duration::from_millis(1));
             agent
                 .get(&api_endpoint(&format!("/tracks/{id}/lyrics")))
                 .query("format", format.preference())
@@ -167,13 +170,16 @@ fn text(
 ) -> Result<Option<String>, ProviderError> {
     if let Some(value) = result["downloadUrl"].as_str() {
         let url = lyrics_url(value).ok_or_else(|| invalid_response(PROVIDER))?;
-        let timeout = remaining(deadline)?;
+        remaining(deadline)?;
         let mut response = request_until(
             PROVIDER,
             Some(cancelled),
             Idempotency::Idempotent,
             deadline,
             || {
+                let timeout = deadline
+                    .saturating_duration_since(Instant::now())
+                    .max(Duration::from_millis(1));
                 agent
                     .get(url.as_str())
                     .config()

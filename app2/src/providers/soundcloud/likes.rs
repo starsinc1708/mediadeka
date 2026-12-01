@@ -5,7 +5,7 @@ use crate::providers::{
     transport::{Idempotency, agent, check_cancelled, http_error, invalid_response, request},
 };
 
-use super::{API, PROVIDER, get_with, valid_track_id};
+use super::{API, PROVIDER, get_with_cancelled, valid_track_id};
 
 pub(in crate::providers) fn set(
     token: &str,
@@ -19,7 +19,9 @@ pub(in crate::providers) fn set(
         return Err(invalid_response(PROVIDER));
     }
     let agent = agent();
-    if get_with(&agent, "/me", token, client_id)?["id"].as_u64() != user.parse().ok() {
+    if get_with_cancelled(&agent, "/me", token, client_id, Some(cancelled))?["id"].as_u64()
+        != user.parse().ok()
+    {
         return Err(ProviderError::new(
             ErrorKind::Expired,
             "Подключите нужный профиль SoundCloud.",

@@ -12,7 +12,7 @@ use crate::{
     providers::{Credentials, ErrorKind, HomeItem, ProviderError, catalog, transport::*},
 };
 
-use super::{PROVIDER, collection, get_with, item, playlist, valid_track_id};
+use super::{PROVIDER, collection, get_with_cancelled, item, playlist, valid_track_id};
 
 const ARTIST_RELEASE_MAX_PAGES: usize = 4;
 
@@ -26,7 +26,7 @@ pub(in crate::providers) fn resolve_set(
     };
     let url = item::permalink(&reference.id, reference.kind)
         .ok_or_else(|| catalog::invalid_id(PROVIDER))?;
-    let value = super::resolve(&agent(), &url, token, client_id)?;
+    let value = super::resolve(&agent(), &url, token, client_id, Some(cancelled))?;
     check_cancelled(cancelled)?;
     if value["kind"] != "playlist" {
         return Err(invalid_response(PROVIDER));
@@ -54,10 +54,10 @@ pub(in crate::providers) fn read(
         return Err(catalog::missing_access(PROVIDER));
     };
     let agent = agent();
-    let fetch = |path: &str| get_with(&agent, path, token, client_id);
+    let fetch = |path: &str| get_with_cancelled(&agent, path, token, client_id, Some(cancelled));
     let id = reference.id.as_str();
     let value = if reference.kind == ObjectKind::Track {
-        super::stream::track_snapshot(&agent, id, token, client_id)?
+        super::stream::track_snapshot(&agent, id, token, client_id, Some(cancelled))?
     } else if valid_track_id(id) {
         let resource = match reference.kind {
             ObjectKind::Artist => "users",
@@ -70,7 +70,7 @@ pub(in crate::providers) fn read(
     } else {
         let url =
             item::permalink(id, reference.kind).ok_or_else(|| catalog::invalid_id(PROVIDER))?;
-        super::resolve(&agent, &url, token, client_id)?
+        super::resolve(&agent, &url, token, client_id, Some(cancelled))?
     };
     check_cancelled(cancelled)?;
     let mut page = from_entry(&value, reference.kind).ok_or_else(|| invalid_response(PROVIDER))?;
@@ -126,7 +126,7 @@ pub(in crate::providers) fn extend_artist_releases(
     };
     let client = agent();
     extend_releases(page, cancelled, |path| {
-        get_with(&client, path, token, client_id)
+        get_with_cancelled(&client, path, token, client_id, Some(cancelled))
     })
 }
 
@@ -220,11 +220,12 @@ pub(in crate::providers) fn search(
         .append_pair("q", query)
         .append_pair("limit", &catalog::SEARCH_LIMIT.to_string())
         .finish();
-    let data = get_with(
+    let data = get_with_cancelled(
         &agent(),
         &format!("/search/{search}?{params}"),
         token,
         client_id,
+        Some(cancelled),
     )?;
     check_cancelled(cancelled)?;
     Ok(entries(&data)?

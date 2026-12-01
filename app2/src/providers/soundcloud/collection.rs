@@ -9,7 +9,7 @@ use crate::providers::{
     transport::{agent, check_cancelled, field, invalid_response},
 };
 
-use super::{API, PROVIDER, get_with, item, playlist::track, valid_track_id};
+use super::{API, PROVIDER, get_with_cancelled, item, playlist::track, valid_track_id};
 
 const PAGE_SIZE: u32 = 50;
 
@@ -24,7 +24,7 @@ pub(in crate::providers) fn read_collection(
         return Err(invalid_response(PROVIDER));
     }
     let agent = agent();
-    let account = get_with(&agent, "/me", token, client_id)?;
+    let account = get_with_cancelled(&agent, "/me", token, client_id, Some(cancelled))?;
     if account["id"].as_u64() != user.parse().ok() {
         return Err(ProviderError::new(
             ErrorKind::Expired,
@@ -35,7 +35,7 @@ pub(in crate::providers) fn read_collection(
         read_pages(
             path,
             cancelled,
-            |url| get_with(&agent, url, token, client_id),
+            |url| get_with_cancelled(&agent, url, token, client_id, Some(cancelled)),
             visit,
         )
     };

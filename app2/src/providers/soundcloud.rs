@@ -68,18 +68,26 @@ fn resolve(
     url: &Url,
     token: &str,
     client_id: &str,
+    cancelled: Option<&AtomicBool>,
 ) -> Result<Value, ProviderError> {
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("url", url.as_str())
         .finish();
-    get_with(agent, &format!("/resolve?{query}"), token, client_id)
+    get_with_cancelled(
+        agent,
+        &format!("/resolve?{query}"),
+        token,
+        client_id,
+        cancelled,
+    )
 }
 
-fn get_with(
+fn get_with_cancelled(
     agent: &ureq::Agent,
     path: &str,
     token: &str,
     client_id: &str,
+    cancelled: Option<&AtomicBool>,
 ) -> Result<Value, ProviderError> {
     if !valid_token(token, TOKEN_LIMIT) || !valid_client_id(client_id) {
         return Err(ProviderError::new(
@@ -92,7 +100,7 @@ fn get_with(
     let url = TEST_API
         .get()
         .map_or(url, |address| format!("http://{address}{path}"));
-    fetch(PROVIDER, None, || {
+    fetch(PROVIDER, cancelled, || {
         agent
             .get(&url)
             .query("client_id", client_id)
@@ -120,7 +128,7 @@ pub(super) fn home(
 ) -> Result<SoundCloudUpdate, ProviderError> {
     let agent = agent();
     home::load(profile_id, cancelled, |path| {
-        get_with(&agent, path, token, client_id)
+        get_with_cancelled(&agent, path, token, client_id, Some(cancelled))
     })
 }
 
