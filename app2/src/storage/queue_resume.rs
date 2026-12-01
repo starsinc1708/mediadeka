@@ -73,7 +73,9 @@ impl Store {
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
         let valid = queue.retain_accessible(|entry| {
-            entry
+            entry.track.media.as_ref().is_none_or(
+                |media| !matches!(media, crate::playlist::Media::File(path) if !path.is_file()),
+            ) && entry
                 .playlist
                 .connected_source()
                 .is_none_or(|(provider, profile)| {
@@ -146,10 +148,17 @@ mod tests {
             "file",
             PlaylistKey::Local(42),
             9,
-            Media::File("file.wav".into()),
+            Media::File(directory.path().join("file.wav")),
+        );
+        std::fs::write(directory.path().join("file.wav"), b"x").unwrap();
+        let missing = track(
+            "missing",
+            PlaylistKey::Local(42),
+            10,
+            Media::File(directory.path().join("missing.wav")),
         );
         let mut player = Playback::new();
-        player.append(vec![remote, local.clone(), local]);
+        player.append(vec![remote, local.clone(), local, missing]);
         let mut old = player.queue_resume_update(None).unwrap();
         old.progress.current = Some(0);
         old.progress.position_ms = 8_250;
