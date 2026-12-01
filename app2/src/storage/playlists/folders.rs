@@ -153,6 +153,15 @@ impl Store {
             [id],
         )?;
         transaction.execute(
+            "DELETE FROM local_tag_cache
+             WHERE (path = ?1 COLLATE NOCASE
+                    OR substr(path, 1, length(?1) + 1) = ?1 || ?2 COLLATE NOCASE)
+               AND NOT EXISTS (
+                   SELECT 1 FROM temp.folder_tracks AS staged
+                   WHERE staged.path COLLATE NOCASE = local_tag_cache.path COLLATE NOCASE)",
+            params![key, std::path::MAIN_SEPARATOR_STR],
+        )?;
+        transaction.execute(
             "UPDATE local_playlist SET revision = revision + 1 WHERE id = ?1",
             [id],
         )?;

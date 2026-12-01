@@ -326,9 +326,25 @@ impl Store {
     }
 
     pub(crate) fn delete_local_playlist(&self, id: i64) -> Result<bool> {
-        let changed = self
-            .connect()?
-            .execute("DELETE FROM local_playlist WHERE id = ?1", [id])?;
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let root: Option<String> = transaction
+            .query_row(
+                "SELECT path FROM local_playlist_folder WHERE playlist_id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let changed = transaction.execute("DELETE FROM local_playlist WHERE id = ?1", [id])?;
+        if let Some(root) = root {
+            transaction.execute(
+                "DELETE FROM local_tag_cache
+                 WHERE path = ?1 COLLATE NOCASE
+                    OR substr(path, 1, length(?1) + 1) = ?1 || ?2 COLLATE NOCASE",
+                params![root, std::path::MAIN_SEPARATOR_STR],
+            )?;
+        }
+        transaction.commit()?;
         Ok(changed != 0)
     }
 
