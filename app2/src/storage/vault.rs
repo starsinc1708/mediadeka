@@ -21,7 +21,6 @@ mod platform {
 
     impl Drop for Guard {
         fn drop(&mut self) {
-            // SAFETY: The handle was returned by CreateMutexW and is owned by this guard.
             unsafe {
                 ReleaseMutex(self.0);
                 CloseHandle(self.0);
@@ -34,17 +33,14 @@ mod platform {
             .encode_utf16()
             .chain([0])
             .collect();
-        // SAFETY: The name is a live NUL-terminated buffer for the duration of the call.
         let handle = unsafe { CreateMutexW(ptr::null(), 0, name.as_ptr()) };
         if handle.is_null() {
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: The handle is valid and the wait has no user-mode callback.
         match unsafe { WaitForSingleObject(handle, INFINITE) } {
             WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Guard(handle)),
             _ => {
                 let error = io::Error::last_os_error();
-                // SAFETY: The handle is still owned here because the wait failed.
                 unsafe { CloseHandle(handle) };
                 Err(error)
             }
