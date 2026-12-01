@@ -165,10 +165,19 @@ fn run_e2e(app: &Path) -> bool {
     if !run(app, "cargo", &["build", "--locked"]) {
         return false;
     }
+    let shell = if Command::new("pwsh")
+        .args(["-NoProfile", "-Command", "exit 0"])
+        .output()
+        .is_ok_and(|output| output.status.success())
+    {
+        "pwsh"
+    } else {
+        "powershell"
+    };
     let script = script.to_string_lossy().into_owned();
     run(
         app,
-        "powershell",
+        shell,
         &[
             "-NoProfile",
             "-ExecutionPolicy",
