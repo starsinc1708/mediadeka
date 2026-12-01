@@ -155,38 +155,47 @@ mod tests {
 
     use super::*;
 
+    fn replies(
+        listener: &TcpListener,
+        plan: Vec<(&'static str, Option<&'static str>, &'static str)>,
+    ) -> thread::JoinHandle<()> {
+        let listener = listener.try_clone().unwrap();
+        thread::spawn(move || {
+            for (status, retry_after, body) in plan {
+                let (stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut connection = BufReader::new(stream);
+                loop {
+                    let mut line = String::new();
+                    assert_ne!(connection.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                let connection = connection.get_mut();
+                write!(
+                    connection,
+                    "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n",
+                    body.len()
+                )
+                .unwrap();
+                if let Some(delay) = retry_after {
+                    write!(connection, "Retry-After: {delay}\r\n").unwrap();
+                }
+                write!(connection, "\r\n{body}").unwrap();
+            }
+        })
+    }
+
     fn reply(
         listener: &TcpListener,
         status: &'static str,
         retry_after: Option<&'static str>,
         body: &'static str,
     ) -> thread::JoinHandle<()> {
-        let listener = listener.try_clone().unwrap();
-        thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(3)))
-                .unwrap();
-            let mut connection = BufReader::new(stream);
-            loop {
-                let mut line = String::new();
-                assert_ne!(connection.read_line(&mut line).unwrap(), 0);
-                if line == "\r\n" {
-                    break;
-                }
-            }
-            let connection = connection.get_mut();
-            write!(
-                connection,
-                "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n",
-                body.len()
-            )
-            .unwrap();
-            if let Some(delay) = retry_after {
-                write!(connection, "Retry-After: {delay}\r\n").unwrap();
-            }
-            write!(connection, "\r\n{body}").unwrap();
-        })
+        replies(listener, vec![(status, retry_after, body)])
     }
 
     fn url(listener: &TcpListener) -> String {
@@ -203,8 +212,13 @@ mod tests {
     #[test]
     fn a_retry_after_response_is_retried_once_for_an_idempotent_request() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let first = reply(&listener, "429 Too Many Requests", Some("1"), "{}");
-        let second = reply(&listener, "200 OK", None, "{}");
+        let server = replies(
+            &listener,
+            vec![
+                ("429 Too Many Requests", Some("1"), "{}"),
+                ("200 OK", None, "{}"),
+            ],
+        );
         let requests = std::cell::Cell::new(0_u32);
         let started = Instant::now();
         let response = send(
@@ -220,8 +234,7 @@ mod tests {
         assert_eq!(response.status().as_u16(), 200);
         assert_eq!(requests.get(), 2);
         assert!(started.elapsed() >= Duration::from_secs(1));
-        first.join().unwrap();
-        second.join().unwrap();
+        server.join().unwrap();
     }
 
     #[test]
@@ -247,10 +260,10 @@ mod tests {
     #[test]
     fn a_server_error_stops_after_the_attempt_limit() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let mut workers = Vec::new();
-        for _ in 0..ATTEMPTS {
-            workers.push(reply(&listener, "500 Internal Server Error", None, "{}"));
-        }
+        let server = replies(
+            &listener,
+            vec![("500 Internal Server Error", None, "{}"); usize::from(ATTEMPTS)],
+        );
         let requests = std::cell::Cell::new(0_u32);
         let response = send(
             ProviderId::YandexMusic,
@@ -264,9 +277,7 @@ mod tests {
         .unwrap();
         assert_eq!(response.status().as_u16(), 500);
         assert_eq!(requests.get(), u32::from(ATTEMPTS));
-        for worker in workers {
-            worker.join().unwrap();
-        }
+        server.join().unwrap();
     }
 
     #[test]

@@ -91,7 +91,10 @@ impl Budget {
                 if priority == Priority::Background {
                     state.background_in_flight += 1;
                 }
-                telemetry::provider_budget_wait(started.elapsed());
+                let waited = started.elapsed();
+                if waited > Duration::from_millis(1) {
+                    telemetry::provider_budget_wait(waited);
+                }
                 return Ok(Guard {
                     budget: self,
                     priority,

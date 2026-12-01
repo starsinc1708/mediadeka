@@ -158,7 +158,7 @@ impl Cooldown {
     ) -> Result<Response<Body>, ProviderError> {
         let mut attempt: u8 = 1;
         loop {
-            match self.attempt(step, &request)? {
+            match self.attempt(step, Some(cancelled), &request)? {
                 Attempt::Response(response) => {
                     let status = response.status();
                     if attempt < transport::RETRY_ATTEMPTS
@@ -198,7 +198,7 @@ impl Cooldown {
         retry: Option<&LoginRetry<'_>>,
         request: impl Fn() -> Result<Response<Body>, ureq::Error>,
     ) -> Result<Response<Body>, ProviderError> {
-        let limit = match self.attempt(step, &request)? {
+        let limit = match self.attempt(step, retry.map(|retry| retry.cancelled), &request)? {
             Attempt::Response(response) => return Ok(response),
             Attempt::Limited(limit) => limit,
         };
@@ -215,7 +215,7 @@ impl Cooldown {
             remaining,
             Instant::now() + remaining + Duration::from_secs(2),
         )?;
-        match self.attempt(step, &request)? {
+        match self.attempt(step, Some(retry.cancelled), &request)? {
             Attempt::Response(response) => Ok(response),
             Attempt::Limited(limit) => Err(limit.error()),
         }
@@ -224,12 +224,13 @@ impl Cooldown {
     fn attempt(
         &self,
         step: Step,
+        cancelled: Option<&AtomicBool>,
         request: &impl Fn() -> Result<Response<Body>, ureq::Error>,
     ) -> Result<Attempt, ProviderError> {
         if let Some(limit) = self.active() {
             return Ok(Attempt::Limited(limit));
         }
-        let response = with_budget(PROVIDER, Priority::Interactive, None, request)?
+        let response = with_budget(PROVIDER, Priority::Interactive, cancelled, request)?
             .map_err(|error| transport::network(PROVIDER, error))?;
         if response.status() != StatusCode::TOO_MANY_REQUESTS {
             return Ok(Attempt::Response(response));
