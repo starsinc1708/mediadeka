@@ -36,7 +36,6 @@ pub(super) fn run(
     progress: &impl Fn(PairProgress),
 ) -> Result<(), String> {
     check_cancelled(cancelled)?;
-    #[cfg(unix)]
     let _key = daemon::prepare_key(installed, &pairing.data, key, cancelled)?;
     let mut child = daemon::command(installed, &pairing.data, &pairing.cache, key)
         .args(["--pair", "--verbose"])

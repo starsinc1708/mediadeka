@@ -28,8 +28,7 @@ use windows_sys::Win32::System::JobObjects::{
 use crate::playback::probe_managed_soloist;
 
 use super::install::{Installed, hidden};
-#[cfg(unix)]
-mod unix;
+mod key;
 
 pub(crate) const DEVICE_NAME: &str = "Mediadeka Soloist";
 const START_TIMEOUT: Duration = Duration::from_secs(18);
@@ -109,8 +108,7 @@ impl Daemon {
                             Err(error) => return Err(failed(error)),
                         }
                     }
-                    #[cfg(unix)]
-                    let _key = unix::prepare_key(installed, data, key, cancelled)?;
+                    let _key = key::prepare_key(installed, data, key, cancelled)?;
                     let child = command(installed, data, cache, key)
                         .args([
                             "--cache-size",
@@ -233,12 +231,8 @@ fn endpoint(data: &Path) -> Result<SocketAddr, String> {
     Ok(SocketAddr::new(address, port))
 }
 
-pub(crate) fn command(installed: &Installed, data: &Path, cache: &Path, key: &str) -> Command {
+pub(crate) fn command(installed: &Installed, data: &Path, cache: &Path, _key: &str) -> Command {
     let mut command = hidden(&installed.executable);
-    #[cfg(windows)]
-    command.args(["--api-key", key]);
-    #[cfg(unix)]
-    let _ = key;
     command
         .current_dir(data)
         .args(["--device-name", DEVICE_NAME])
@@ -251,8 +245,7 @@ pub(crate) fn command(installed: &Installed, data: &Path, cache: &Path, key: &st
     command
 }
 
-#[cfg(unix)]
-pub(super) use unix::prepare_key;
+pub(super) use key::prepare_key;
 
 #[cfg(windows)]
 pub(crate) struct Job {

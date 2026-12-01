@@ -1,7 +1,6 @@
 use std::{
     fs,
     io::{self, Write},
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Stdio,
     sync::atomic::AtomicBool,
@@ -19,6 +18,8 @@ impl Drop for LaunchKey {
     }
 }
 
+/// Store the API key through the daemon's stdin helper instead of the command
+/// line, which is visible to other processes and diagnostic tools.
 pub(in crate::soloist) fn prepare_key(
     installed: &Installed,
     data: &Path,
@@ -26,7 +27,9 @@ pub(in crate::soloist) fn prepare_key(
     cancelled: &AtomicBool,
 ) -> Result<LaunchKey, String> {
     check(cancelled)?;
-    let path = data.join("credentials/api_key");
+    let credentials = data.join("credentials");
+    fs::create_dir_all(&credentials).map_err(failed)?;
+    let path = credentials.join("api_key");
     match fs::remove_file(&path) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -52,8 +55,7 @@ pub(in crate::soloist) fn prepare_key(
                 if !status.success() {
                     return Err("Spotify Soloist не сохранил ключ для запуска.".into());
                 }
-                fs::set_permissions(&cleanup.0, fs::Permissions::from_mode(0o600))
-                    .map_err(failed)?;
+                restrict_key(&cleanup.0).map_err(failed)?;
                 return Ok(cleanup);
             }
             if Instant::now() >= deadline {
@@ -68,4 +70,16 @@ pub(in crate::soloist) fn prepare_key(
         let _ = fs::remove_file(data.join("credentials/api_key"));
     }
     checked
+}
+
+#[cfg(unix)]
+fn restrict_key(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+}
+
+#[cfg(not(unix))]
+fn restrict_key(_: &Path) -> io::Result<()> {
+    // The profile directory already carries the user's local ACL on Windows.
+    Ok(())
 }
