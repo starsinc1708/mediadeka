@@ -349,9 +349,10 @@ pub(crate) fn refresh_library_access(
     credentials: &mut Credentials,
     profile: &Profile,
     cancelled: &AtomicBool,
+    force: bool,
 ) -> Result<bool, ProviderError> {
     library_grant(credentials, profile, cancelled)?;
-    if has_current_access_token(credentials) {
+    if !force && has_access_for(credentials, Duration::from_secs(30)) {
         return Ok(false);
     }
     refresh_access_token(credentials)?;
@@ -401,6 +402,10 @@ fn missing_library_profile() -> ProviderError {
 }
 
 fn has_current_access_token(credentials: &Credentials) -> bool {
+    has_access_for(credentials, Duration::ZERO)
+}
+
+fn has_access_for(credentials: &Credentials, lead: Duration) -> bool {
     let Credentials::Spotify {
         access_token,
         access_expires_at,
@@ -412,7 +417,7 @@ fn has_current_access_token(credentials: &Credentials) -> bool {
     valid_token(access_token, 4096)
         && access_expires_at
             .zip(epoch_seconds())
-            .is_some_and(|(end, now)| end > now)
+            .is_some_and(|(end, now)| end > now.saturating_add(lead.as_secs()))
 }
 
 pub(super) fn refresh_access_token(credentials: &mut Credentials) -> Result<(), ProviderError> {

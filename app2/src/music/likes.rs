@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     playlist::{Media, PlaylistKey, PlaylistTrack},
-    providers::{Credentials, ProviderId, catalog, collections::Collection, likes},
+    providers::{Credentials, ErrorKind, ProviderId, catalog, collections::Collection, likes},
     storage::{Account, Store},
 };
 
@@ -251,13 +251,23 @@ pub(crate) fn check_remote(
     let profile = destination.profile.as_deref().ok_or("Не выбран профиль.")?;
     let (account, credentials) = remote_account_access(store, provider, profile, cancelled)?;
     let recording = native_match(store, &account, recording, cancelled)?;
-    likes::contains(
-        &credentials,
-        &account.profile,
-        &recording.reference,
-        cancelled,
-    )
-    .map_err(message)
+    let contains = |account: &Account, credentials: &Credentials| {
+        likes::contains(
+            credentials,
+            &account.profile,
+            &recording.reference,
+            cancelled,
+        )
+    };
+    match contains(&account, &credentials) {
+        Err(error) if provider == ProviderId::Spotify && error.kind == ErrorKind::Expired => {
+            let (renewed, fresh) =
+                spotify_access::prepare_after_expired(store, profile, cancelled, &credentials)
+                    .map_err(message)?;
+            contains(&renewed, &fresh).map_err(message)
+        }
+        result => result.map_err(message),
+    }
 }
 
 fn candidate(mut page: MusicPage) -> Option<Match> {

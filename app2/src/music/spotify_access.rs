@@ -37,14 +37,36 @@ pub(crate) fn prepare(
     profile: &str,
     cancelled: &AtomicBool,
 ) -> Result<(Account, Credentials), AccessError> {
-    prepare_with(store, profile, cancelled, refresh_spotify_library_access)
+    prepare_with(
+        store,
+        profile,
+        cancelled,
+        None,
+        refresh_spotify_library_access,
+    )
+}
+
+pub(super) fn prepare_after_expired(
+    store: &Store,
+    profile: &str,
+    cancelled: &AtomicBool,
+    rejected: &Credentials,
+) -> Result<(Account, Credentials), AccessError> {
+    prepare_with(
+        store,
+        profile,
+        cancelled,
+        Some(rejected),
+        refresh_spotify_library_access,
+    )
 }
 
 fn prepare_with(
     store: &Store,
     profile: &str,
     cancelled: &AtomicBool,
-    refresh: impl FnOnce(&mut Credentials, &Profile, &AtomicBool) -> Result<bool, ProviderError>,
+    rejected: Option<&Credentials>,
+    refresh: impl FnOnce(&mut Credentials, &Profile, &AtomicBool, bool) -> Result<bool, ProviderError>,
 ) -> Result<(Account, Credentials), AccessError> {
     check_cancelled(cancelled)?;
     let Some(_exchange) = store.lock_connection(ProviderId::Spotify, cancelled)? else {
@@ -56,8 +78,9 @@ fn prepare_with(
     };
     check_cancelled(cancelled)?;
     let (account, mut credentials) = current_access(store, profile)?;
-    let updated =
-        refresh(&mut credentials, &account.profile, cancelled).map_err(AccessError::Provider)?;
+    let force = rejected.is_some_and(|rejected| rejected == &credentials);
+    let updated = refresh(&mut credentials, &account.profile, cancelled, force)
+        .map_err(AccessError::Provider)?;
 
     if !updated {
         return Ok((account, credentials));
@@ -119,6 +142,14 @@ fn check_cancelled(cancelled: &AtomicBool) -> Result<(), AccessError> {
 
 #[cfg(all(test, windows))]
 mod tests {
+    use std::{
+        env, fs,
+        path::PathBuf,
+        process::{Command, Stdio},
+        thread,
+        time::{Duration, Instant},
+    };
+
     use super::*;
     use crate::providers::{Capabilities, SpotifySessionCredentials};
 
@@ -182,14 +213,20 @@ mod tests {
             .unwrap()
             .unwrap();
         let cancelled = AtomicBool::new(false);
-        let (account, used) =
-            prepare_with(store, PROFILE, &cancelled, |credentials, profile, _| {
+        let (account, used) = prepare_with(
+            store,
+            PROFILE,
+            &cancelled,
+            None,
+            |credentials, profile, _, force| {
+                assert!(!force);
                 assert_eq!(profile.id, PROFILE);
                 assert!(*credentials == before.credentials);
                 *credentials = next.credentials.clone();
                 Ok(true)
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
 
         let reopened = Store::open(fixture.directory.path()).unwrap();
         assert_ne!(account, previous);
@@ -223,12 +260,18 @@ mod tests {
         );
 
         let cancelled_grant = session("third-access", "third-refresh", 3);
-        let result = prepare_with(store, PROFILE, &cancelled, |credentials, _, cancelled| {
-            assert!(*credentials == next.credentials);
-            *credentials = cancelled_grant.credentials.clone();
-            cancelled.store(true, Ordering::Relaxed);
-            Ok(true)
-        });
+        let result = prepare_with(
+            store,
+            PROFILE,
+            &cancelled,
+            None,
+            |credentials, _, cancelled, _| {
+                assert!(*credentials == next.credentials);
+                *credentials = cancelled_grant.credentials.clone();
+                cancelled.store(true, Ordering::Relaxed);
+                Ok(true)
+            },
+        );
         assert!(matches!(
             result,
             Err(AccessError::Provider(ProviderError {
@@ -251,7 +294,8 @@ mod tests {
             store,
             PROFILE,
             &AtomicBool::new(false),
-            |credentials, _, _| {
+            None,
+            |credentials, _, _, _| {
                 assert!(
                     store
                         .disconnect_account(ProviderId::Spotify, PROFILE, || Some(()))
@@ -274,6 +318,77 @@ mod tests {
                 .account(ProviderId::Spotify, PROFILE)
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn another_process_reuses_the_rotated_grant_after_waiting_on_the_exchange() {
+        const CHILD_DIRECTORY: &str = "MEDIADEKA_TEST_SPOTIFY_LIBRARY_RACE";
+        const READY: &str = "spotify-library-refresh-ready";
+        let cancelled = AtomicBool::new(false);
+        let rejected = session("rejected-access", "old-refresh", u64::MAX);
+        let rotated = session("updated-access", "new-refresh", u64::MAX);
+        if let Some(directory) = env::var_os(CHILD_DIRECTORY).map(PathBuf::from) {
+            let store = Store::open(&directory).unwrap();
+            let lock = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(directory.join("spotify-connection.lock"))
+                .unwrap();
+            assert!(matches!(lock.try_lock(), Err(fs::TryLockError::WouldBlock)));
+            fs::write(directory.join(READY), []).unwrap();
+            let (_, used) = prepare_with(
+                &store,
+                PROFILE,
+                &cancelled,
+                Some(&rejected.credentials),
+                |credentials, _, _, force| {
+                    assert!(!force, "the current grant has already been rotated");
+                    assert!(*credentials == rotated.credentials);
+                    Ok(false)
+                },
+            )
+            .unwrap();
+            assert!(used == rotated.credentials);
+            return;
+        }
+
+        let fixture = Fixture::new(&rejected);
+        let directory = fixture.directory.path();
+        let mut child = None;
+        let (_, used) = prepare_with(
+            &fixture.store, PROFILE, &cancelled, Some(&rejected.credentials),
+            |credentials, _, _, force| {
+                assert!(force, "the rejected grant is still current");
+                assert!(*credentials == rejected.credentials);
+                let process = child.insert(
+                    Command::new(env::current_exe().unwrap())
+                        .args(["--exact", "music::spotify_access::tests::another_process_reuses_the_rotated_grant_after_waiting_on_the_exchange"])
+                        .env(CHILD_DIRECTORY, directory)
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped())
+                        .spawn()
+                        .unwrap(),
+                );
+                let deadline = Instant::now() + Duration::from_secs(8);
+                while !directory.join(READY).exists()
+                    && process.try_wait().unwrap().is_none()
+                    && Instant::now() < deadline
+                {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                assert!(directory.join(READY).exists(), "the other process did not reach the lock");
+                *credentials = rotated.credentials.clone();
+                Ok(true)
+            },
+        ).unwrap();
+        assert!(used == rotated.credentials);
+        let output = child.unwrap().wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "stdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
         );
     }
 }
