@@ -39,6 +39,7 @@ use efficiency::Efficiency;
 const INTENT_DELAY: Duration = Duration::from_millis(200);
 const UPCOMING_TRACKS: usize = 2;
 const RELATED_ARTISTS: usize = 2;
+const RELATED_RELEASES: usize = 2;
 const RECENT_LIMIT: usize = 32;
 const RETRY_DELAY: Duration = Duration::from_secs(20);
 const RECHECK_DELAY: Duration = Duration::from_secs(5 * 60);
@@ -426,7 +427,9 @@ impl CatalogPrefetch {
         let task = cx.spawn(async move |view, cx| {
             let worker_flag = Arc::clone(&stopped);
             let (result, bytes) = crate::runtime::network()
-                .spawn(move || telemetry::prefetch_body_bytes(|| worker_key.warm(&worker_flag)))
+                .spawn_with(crate::runtime::Priority::Background, move || {
+                    telemetry::prefetch_body_bytes(|| worker_key.warm(&worker_flag))
+                })
                 .await;
             let _ = view.update(cx, |view, cx| {
                 let scheduler = &mut view.music.prefetch;
@@ -684,7 +687,21 @@ impl MainView {
                 key,
                 priority: Priority::Nearby,
             });
-        self.music.prefetch.page = related.collect();
+        let releases = page
+            .releases
+            .iter()
+            .filter_map(|item| ObjectRef::from_item(page.reference.provider, item))
+            .filter(|object| matches!(object.kind, ObjectKind::Album | ObjectKind::Artist))
+            .take(RELATED_RELEASES)
+            .map(|object| Key {
+                object,
+                profile: data.profile.clone(),
+            })
+            .map(|key| Candidate {
+                key,
+                priority: Priority::Nearby,
+            });
+        self.music.prefetch.page = related.chain(releases).collect();
         self.music.prefetch.cancel_obsolete();
         self.music.prefetch.drive(cx);
     }
