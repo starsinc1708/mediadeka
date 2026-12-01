@@ -84,6 +84,40 @@ pub(super) fn stage_tracks(
     if files.is_empty() {
         return Ok(Staged::default());
     }
+    stage(connection, cancelled, progress, |scan| {
+        for file in files {
+            check_cancelled(cancelled)?;
+            if file.is_dir() {
+                scan.read_folder(file, false)?;
+            } else if is_m3u_path(file) {
+                import_m3u(file, scan)?;
+            } else {
+                let track = scan.read_track(file, false)?;
+                scan.push(track, file, None)?;
+            }
+        }
+        Ok(())
+    })
+}
+
+pub(super) fn stage_folder(
+    connection: &mut Connection,
+    folder: &Path,
+    cancelled: &AtomicBool,
+    progress: &mut impl FnMut(ImportProgress),
+) -> Result<()> {
+    stage(connection, cancelled, progress, |scan| {
+        scan.read_folder(folder, true)
+    })?;
+    Ok(())
+}
+
+fn stage(
+    connection: &mut Connection,
+    cancelled: &AtomicBool,
+    progress: &mut impl FnMut(ImportProgress),
+    read: impl FnOnce(&mut Scan<'_>) -> Result<()>,
+) -> Result<Staged> {
     // This connection owns the staged occurrences until publication or cancellation.
     connection.execute_batch(
         "CREATE TEMP TABLE import_track AS
@@ -100,21 +134,7 @@ pub(super) fn stage_tracks(
         unreadable: 0,
         preview: Vec::with_capacity(PREVIEW_TITLES),
     };
-    for file in files {
-        check_cancelled(cancelled)?;
-        if file.is_dir() {
-            for path in scan.folder_audio(file)? {
-                check_cancelled(cancelled)?;
-                let track = scan.read_track(&path, false)?;
-                scan.push(track, &path, None)?;
-            }
-        } else if is_m3u_path(file) {
-            import_m3u(file, &mut scan)?;
-        } else {
-            let track = scan.read_track(file, false)?;
-            scan.push(track, file, None)?;
-        }
-    }
+    read(&mut scan)?;
     scan.flush()?;
     Ok(Staged {
         count: scan.processed,
@@ -135,7 +155,7 @@ struct Scan<'a> {
 }
 
 impl Scan<'_> {
-    fn folder_audio(&mut self, root: &Path) -> Result<Vec<PathBuf>> {
+    fn read_folder(&mut self, root: &Path, allow_empty: bool) -> Result<()> {
         let mut files = Vec::new();
         let mut directories = vec![root.to_path_buf()];
         while let Some(directory) = directories.pop() {
@@ -155,11 +175,16 @@ impl Scan<'_> {
                 }
             }
         }
-        if files.is_empty() {
+        if files.is_empty() && !allow_empty {
             return Err(input_error(root, "в папке нет аудиофайлов"));
         }
         files.sort_unstable();
-        Ok(files)
+        for path in files {
+            check_cancelled(self.cancelled)?;
+            let track = self.read_track(&path, false)?;
+            self.push(track, &path, None)?;
+        }
+        Ok(())
     }
 
     fn read_track(&mut self, path: &Path, allow_missing: bool) -> Result<Track> {

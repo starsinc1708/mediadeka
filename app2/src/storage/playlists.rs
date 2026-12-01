@@ -1,3 +1,4 @@
+mod folders;
 mod imports;
 
 use std::{collections::HashSet, path::PathBuf, sync::atomic::AtomicBool, time::SystemTime};
@@ -13,6 +14,8 @@ use crate::{
 };
 
 use super::{Result, Store, StoreError};
+pub(crate) use folders::FolderScan;
+pub(super) use folders::LOCAL_FOLDERS_MIGRATION;
 pub(crate) use imports::{ImportProgress, is_m3u_path};
 
 pub(super) const TAG_CACHE_MIGRATION: &str = imports::TAG_CACHE_MIGRATION;
@@ -59,6 +62,7 @@ pub(crate) struct LocalPlaylistSummary {
 pub(crate) struct LocalPlaylistSnapshot {
     pub(crate) playlist: Playlist,
     pub(crate) revision: Option<u64>,
+    pub(crate) folder_online: Option<bool>,
 }
 
 enum ImportDestination<'a> {
@@ -172,12 +176,21 @@ impl Store {
     ) -> Result<Option<LocalPlaylistSnapshot>> {
         let row = connection
             .query_row(
-                "SELECT name, revision FROM local_playlist WHERE id = ?1",
+                "SELECT playlist.name, playlist.revision, folder.path
+                 FROM local_playlist playlist
+                 LEFT JOIN local_playlist_folder folder ON folder.playlist_id = playlist.id
+                 WHERE playlist.id = ?1",
                 [id],
-                |row| Ok((row.get(0)?, row.get::<_, i64>(1)?)),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                },
             )
             .optional()?;
-        let Some((name, revision)) = row else {
+        let Some((name, revision, folder)) = row else {
             return Ok(None);
         };
         let mut statement = connection.prepare(
@@ -196,6 +209,7 @@ impl Store {
                 tracks,
             },
             revision: (revision != 0).then_some(revision as u64),
+            folder_online: folder.map(|path| std::path::Path::new(&path).is_dir()),
         }))
     }
 
@@ -265,6 +279,7 @@ impl Store {
                 (transaction.last_insert_rowid(), 0)
             }
             ImportDestination::Append(id) => {
+                require_manual_playlist(&transaction, id)?;
                 let offset = transaction
                     .query_row(
                         "SELECT COALESCE((SELECT MAX(ordinal) + 1
@@ -286,15 +301,12 @@ impl Store {
             }
         };
         if staged.count != 0 {
-            let added = DateTime::<Utc>::from(SystemTime::now())
-                .format("%Y-%m-%d")
-                .to_string();
             transaction.execute(
                 "INSERT INTO local_playlist_track
                     (playlist_id, ordinal, path, title, artist, album, duration, added)
                  SELECT ?1, ordinal + ?2, path, title, artist, album, duration, ?3
                  FROM temp.import_track",
-                params![id, offset, added],
+                params![id, offset, date_added()],
             )?;
         }
         let result = read_result(&transaction, id)?;
@@ -329,6 +341,7 @@ impl Store {
         let revision = i64::try_from(revision.unwrap_or(0)).map_err(|_| StoreError::InvalidData)?;
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_manual_playlist(&transaction, id)?;
         let changed = transaction.execute(
             "DELETE FROM local_playlist_track WHERE playlist_id = ?1 AND path = ?3
              AND ordinal = (SELECT ordinal FROM local_playlist_track WHERE playlist_id = ?1
@@ -425,6 +438,26 @@ fn file_track(row: &rusqlite::Row<'_>) -> rusqlite::Result<PlaylistTrack> {
         added: row.get(5)?,
         artwork: None,
     })
+}
+
+fn date_added() -> String {
+    DateTime::<Utc>::from(SystemTime::now())
+        .format("%Y-%m-%d")
+        .to_string()
+}
+
+fn require_manual_playlist(connection: &Connection, id: i64) -> Result<()> {
+    let follows_folder: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM local_playlist_folder WHERE playlist_id = ?1)",
+        [id],
+        |row| row.get(0),
+    )?;
+    if follows_folder {
+        return Err(StoreError::PlaylistInput(
+            "Измените файлы в подключённой папке. Плейлист обновится автоматически.".into(),
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn delete_account_favorites(

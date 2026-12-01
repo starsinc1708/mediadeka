@@ -3,6 +3,7 @@ pub(super) mod acceptance;
 pub(super) mod actions;
 pub(super) mod artwork;
 mod favorites;
+mod folders;
 mod hero;
 mod labels;
 mod loading;
@@ -130,10 +131,15 @@ struct OpenPlaylist {
 }
 
 impl OpenPlaylist {
+    fn can_play_track(&self, track: &PlaylistTrack) -> bool {
+        self.snapshot().and_then(|snapshot| snapshot.folder_online) != Some(false)
+            && can_resolve(&self.target.key, track)
+    }
+
     fn queue_entry(&self, index: usize) -> Option<QueueEntry> {
         let snapshot = self.snapshot()?;
         let track = snapshot.playlist.tracks.get(index)?;
-        can_resolve(&self.target.key, track).then(|| QueueEntry {
+        self.can_play_track(track).then(|| QueueEntry {
             playlist: self.target.key.clone(),
             playlist_revision: snapshot.revision,
             index,
@@ -239,6 +245,7 @@ pub(super) struct PlaylistUi {
     pub(in crate::ui) favorites: favorites::Marks,
     pub(in crate::ui) local: Vec<LocalPlaylistSummary>,
     local_task: Option<Task<()>>,
+    folder_watch: Option<folders::FolderWatch>,
     import: Option<local::Import>,
     pending_local_edit: Option<local::PendingEdit>,
     edit: Option<actions::Edit>,
@@ -347,6 +354,7 @@ impl PlaylistUi {
             favorites: favorites::Marks::default(),
             local: Vec::new(),
             local_task: None,
+            folder_watch: None,
             import: None,
             pending_local_edit: None,
             edit: None,

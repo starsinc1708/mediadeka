@@ -272,6 +272,21 @@ impl MainView {
                     .items_center()
                     .gap(px(8.))
                     .child(create)
+                    .child(
+                        Button::new("playlist-connect-folder", "Подключить папку")
+                            .variant(Variant::Default)
+                            .when_some(self.glass_controls(cx), |button, material| {
+                                ControlVariant::DialogAction.dialog_button(button, material)
+                            })
+                            .disabled(ui.local_busy)
+                            .tab_order(26)
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.choose_playlist_paths(
+                                    super::actions::ImportPaths::ConnectedFolder,
+                                    cx,
+                                );
+                            })),
+                    )
                     .child(self.playlist_menu_trigger(
                         "playlist-import",
                         "Импорт",
@@ -395,9 +410,11 @@ impl MainView {
     pub(super) fn local_editor(&self, cx: &Context<Self>) -> Option<Div> {
         let ui = &self.playlist;
         let edit = ui.edit?;
+        let folder = ui.open.as_ref().is_some_and(OpenPlaylist::follows_folder);
         let label = match edit {
             Edit::Create => "Создать",
             Edit::Rename(_) => "Сохранить название",
+            Edit::Delete(_) if folder => "Отключить папку",
             Edit::Delete(_) => "Удалить плейлист",
         };
         Some(
@@ -409,7 +426,11 @@ impl MainView {
                 .items_start()
                 .gap(px(8.))
                 .when(matches!(edit, Edit::Delete(_)), |editor| {
-                    editor.child("Удалить из локальной медиатеки?")
+                    editor.child(if folder {
+                        "Отключить папку от медиатеки?"
+                    } else {
+                        "Удалить из локальной медиатеки?"
+                    })
                 })
                 .when(!matches!(edit, Edit::Delete(_)), |editor| {
                     editor.child(div().w_full().max_w(px(720.)).child(ui.editor.clone()))
@@ -428,6 +449,7 @@ impl MainView {
                                     match edit {
                                         Edit::Create => "Создаём…",
                                         Edit::Rename(_) => "Сохраняем…",
+                                        Edit::Delete(_) if folder => "Отключаем…",
                                         Edit::Delete(_) => "Удаляем…",
                                     }
                                 } else {

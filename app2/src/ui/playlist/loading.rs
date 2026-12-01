@@ -63,6 +63,19 @@ impl MainView {
         self.load_playlist(true, cx);
     }
 
+    pub(super) fn refresh_folder_playlists(&mut self, changed: &[i64], cx: &mut Context<Self>) {
+        let ui = &mut self.playlist;
+        for id in changed {
+            ui.snapshots.forget(&PlaylistKey::Local(*id));
+        }
+        if let Some(open) = &mut ui.open
+            && matches!(open.target.key, PlaylistKey::Local(id) if changed.contains(&id))
+        {
+            open.request.take();
+            self.load_playlist(false, cx);
+        }
+    }
+
     fn load_playlist(&mut self, force: bool, cx: &mut Context<Self>) {
         let ui = &mut self.playlist;
         let Some(open) = ui.open.as_mut() else {
@@ -353,9 +366,11 @@ fn read_snapshot(
             let data = read_local_playlist_snapshot(*id)?;
             return Ok(previous
                 .filter(|snapshot| {
-                    snapshot.playlist == data.playlist && snapshot.revision == data.revision
+                    snapshot.playlist == data.playlist
+                        && snapshot.revision == data.revision
+                        && snapshot.folder_online == data.folder_online
                 })
-                .unwrap_or_else(|| Snapshot::prepare(data.playlist, data.revision, key)));
+                .unwrap_or_else(|| Snapshot::prepare_local(data, key)));
         }
         let playlist = read_playlist(key, cancelled)?;
         return Ok(previous

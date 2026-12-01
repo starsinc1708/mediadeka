@@ -6,7 +6,7 @@ use std::sync::{
 use gpui::{Context, PathPromptOptions, Window, px};
 
 use crate::{
-    playback::{CollectionPlan, Status, can_resolve},
+    playback::{CollectionPlan, Status},
     playlist::{
         Media, PlaylistKey,
         library::{ChangeError, LocalChange, LocalChanged, local_playlists},
@@ -35,6 +35,7 @@ pub(super) enum Edit {
 pub(super) enum ImportPaths {
     Files,
     Folder,
+    ConnectedFolder,
     M3u,
 }
 
@@ -99,7 +100,7 @@ impl MainView {
             return;
         }
         self.playlist.local_busy = true;
-        let folders = kind == ImportPaths::Folder;
+        let folders = matches!(kind, ImportPaths::Folder | ImportPaths::ConnectedFolder);
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: !folders,
             directories: folders,
@@ -108,6 +109,7 @@ impl MainView {
                 match kind {
                     ImportPaths::Files => "Выберите аудиофайлы",
                     ImportPaths::Folder => "Выберите папку с музыкой",
+                    ImportPaths::ConnectedFolder => "Выберите папку для автообновления медиатеки",
                     ImportPaths::M3u => "Выберите плейлист M3U или M3U8",
                 }
                 .into(),
@@ -125,8 +127,10 @@ impl MainView {
                         view.playlist.notice =
                             Some("Выберите файл с расширением M3U или M3U8.".into());
                     }
-                    Ok(Ok(Some(files))) if !files.is_empty() => {
-                        let change = if let Some(id) = target {
+                    Ok(Ok(Some(mut files))) if !files.is_empty() => {
+                        let change = if kind == ImportPaths::ConnectedFolder {
+                            LocalChange::ConnectFolder(files.swap_remove(0))
+                        } else if let Some(id) = target {
                             LocalChange::Append { id, files }
                         } else {
                             let name = if files.len() == 1 {
@@ -151,6 +155,7 @@ impl MainView {
                     }
                     _ => {}
                 }
+                view.refresh_folder_playlist_list(cx);
                 cx.notify();
             });
         });
@@ -243,6 +248,9 @@ impl MainView {
         let Some(snapshot) = open.snapshot() else {
             return;
         };
+        if snapshot.folder_online.is_some() {
+            return;
+        }
         let Some(track) = snapshot.playlist.tracks.get(index) else {
             return;
         };
@@ -273,6 +281,7 @@ impl MainView {
         }
         let cancelled = Arc::new(AtomicBool::new(false));
         let import = match &change {
+            LocalChange::ConnectFolder(_) => Some(None),
             LocalChange::Create { files, .. } if !files.is_empty() => Some(None),
             LocalChange::Append { id, .. } => Some(Some(*id)),
             _ => None,
@@ -295,11 +304,7 @@ impl MainView {
                     })
                     .map(|change| {
                         change.map_playlist(|id, stored| {
-                            Snapshot::prepare(
-                                stored.playlist,
-                                stored.revision,
-                                &PlaylistKey::Local(id),
-                            )
+                            Snapshot::prepare_local(*stored, &PlaylistKey::Local(id))
                         })
                     })
             });
@@ -316,8 +321,16 @@ impl MainView {
                 view.playlist.import = None;
                 view.playlist.local_busy = false;
                 let preview = view.playlist.pending_local_edit.take();
+                if matches!(
+                    &result,
+                    Ok(LocalChanged::ConnectedFolder(..) | LocalChanged::Deleted(_))
+                ) {
+                    view.reload_local_folder_watch();
+                }
                 match result {
-                    Ok(LocalChanged::Created(id, name)) if view.music_page() == Page::Playlists => {
+                    Ok(
+                        LocalChanged::Created(id, name) | LocalChanged::ConnectedFolder(id, name),
+                    ) if view.music_page() == Page::Playlists => {
                         let target = Target::local(id, name);
                         view.playlist.edit = None;
                         view.remember_page_state(cx);
@@ -353,6 +366,7 @@ impl MainView {
                         if playlists || view.music_page() == Page::Playlists {
                             view.show_current_route(cx);
                         }
+                        view.refresh_local_folder_library(cx);
                         view.refresh_pins(cx);
                     }
                     Ok(
@@ -361,7 +375,9 @@ impl MainView {
                     ) => {
                         view.finish_local_tracks_change(id, snapshot, preview, cx);
                     }
-                    Ok(LocalChanged::Created(..)) => view.refresh_library(cx),
+                    Ok(LocalChanged::Created(..) | LocalChanged::ConnectedFolder(..)) => {
+                        view.refresh_library(cx);
+                    }
                     Err(error) => {
                         let reload = matches!((&error, &preview),
                             (ChangeError::TrackChanged, Some(PendingEdit::RemoveTrack { id, .. }))
@@ -378,6 +394,7 @@ impl MainView {
                         }
                     }
                 }
+                view.refresh_folder_playlist_list(cx);
                 cx.notify();
             });
         });
@@ -452,7 +469,7 @@ impl MainView {
         self.refresh_library(cx);
     }
 
-    fn refresh_local_playlists(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_local_playlists(&mut self, cx: &mut Context<Self>) {
         if self.playlist.local_busy {
             return;
         }
@@ -538,7 +555,7 @@ impl MainView {
             return;
         };
         let playlist = &snapshot.playlist;
-        let can_play = |track| can_resolve(&open.target.key, track);
+        let can_play = |track| open.can_play_track(track);
         let first = row.or_else(|| {
             open.visible
                 .iter()

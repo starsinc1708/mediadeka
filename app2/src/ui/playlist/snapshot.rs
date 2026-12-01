@@ -8,6 +8,7 @@ use crate::{
     playback::can_resolve,
     playlist::{ArtistCredit, Playlist, PlaylistKey, PlaylistTrack},
     providers::ProviderId,
+    storage::LocalPlaylistSnapshot,
 };
 
 #[cfg(test)]
@@ -24,6 +25,7 @@ pub(super) struct Snapshot {
     pub(super) duration: Option<u64>,
     pub(super) cover_candidates: Vec<String>,
     pub(super) has_audio: bool,
+    pub(super) folder_online: Option<bool>,
     saved: Arc<Mutex<Option<PlaylistReceipt>>>,
     cache_bytes: usize,
 }
@@ -42,6 +44,14 @@ impl Snapshot {
         key: &PlaylistKey,
     ) -> Arc<Self> {
         Self::build(playlist, revision, key, None, 0)
+    }
+
+    pub(super) fn prepare_local(data: LocalPlaylistSnapshot, key: &PlaylistKey) -> Arc<Self> {
+        let mut snapshot = Self::prepare(data.playlist, data.revision, key);
+        let local = Arc::make_mut(&mut snapshot);
+        local.folder_online = data.folder_online;
+        local.has_audio &= data.folder_online != Some(false);
+        snapshot
     }
 
     fn build(
@@ -92,6 +102,7 @@ impl Snapshot {
             duration,
             cover_candidates,
             has_audio,
+            folder_online: None,
             saved: Arc::new(Mutex::new(saved)),
             cache_bytes,
         })

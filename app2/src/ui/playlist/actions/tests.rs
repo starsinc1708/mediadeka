@@ -8,6 +8,8 @@ use crate::{appearance::Appearance, storage::Store};
 use super::*;
 
 #[cfg(windows)]
+mod folders;
+#[cfg(windows)]
 mod import;
 #[cfg(windows)]
 mod local;

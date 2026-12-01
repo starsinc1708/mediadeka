@@ -11,6 +11,8 @@ use crate::{
 
 use super::{Playlist, PlaylistKey};
 
+pub(crate) mod folders;
+
 pub(crate) fn local_playlists() -> Result<Vec<LocalPlaylistSummary>, StoreError> {
     Store::open_default()?.local_playlists()
 }
@@ -168,6 +170,7 @@ impl fmt::Display for ReadError {
 }
 
 pub(crate) enum LocalChange {
+    ConnectFolder(PathBuf),
     Create {
         name: String,
         files: Vec<PathBuf>,
@@ -191,6 +194,7 @@ pub(crate) enum LocalChange {
 
 #[derive(Debug)]
 pub(crate) enum LocalChanged<T = Box<LocalPlaylistSnapshot>> {
+    ConnectedFolder(i64, String),
     Created(i64, String),
     Appended(i64, T),
     Renamed(i64, String),
@@ -202,6 +206,7 @@ impl<T> LocalChanged<T> {
     /// Prepare the updated playlist on the worker before handing it to the view.
     pub(crate) fn map_playlist<U>(self, prepare: impl FnOnce(i64, T) -> U) -> LocalChanged<U> {
         match self {
+            Self::ConnectedFolder(id, name) => LocalChanged::ConnectedFolder(id, name),
             Self::Created(id, name) => LocalChanged::Created(id, name),
             Self::Appended(id, playlist) => LocalChanged::Appended(id, prepare(id, playlist)),
             Self::Renamed(id, name) => LocalChanged::Renamed(id, name),
@@ -259,6 +264,10 @@ impl LocalChange {
         progress: impl FnMut(ImportProgress),
     ) -> Result<LocalChanged, ChangeError> {
         match self {
+            Self::ConnectFolder(path) => {
+                let (id, name) = store.connect_local_folder(&path, cancelled, progress)?;
+                Ok(LocalChanged::ConnectedFolder(id, name))
+            }
             Self::Create { name, files } => {
                 let name = playlist_name(&name)?.to_owned();
                 let id = store.import_local_playlist(&name, &files, cancelled, progress)?;

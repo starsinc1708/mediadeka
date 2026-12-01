@@ -21,6 +21,7 @@ use super::region;
 
 mod index;
 mod local;
+pub(crate) use local::read as read_local_library;
 mod playlist_source;
 #[cfg(test)]
 mod tests;

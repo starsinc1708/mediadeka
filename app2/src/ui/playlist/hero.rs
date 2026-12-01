@@ -64,9 +64,15 @@ impl MainView {
             PlaylistKey::Local(id) => Some(id),
             _ => None,
         };
+        let kind = match open.snapshot().and_then(|snapshot| snapshot.folder_online) {
+            Some(true) => "Подключённая папка",
+            Some(false) => "Папка недоступна",
+            None if local.is_some() => "Локальный плейлист",
+            None => "Плейлист",
+        };
         let fallback = Seed::collection(&open.target.key);
         let candidates = self.playlist_artwork_candidates(&open.target.key);
-        let add_files = local.filter(|_| open.is_empty_local());
+        let add_files = local.filter(|_| open.is_empty_local() && !open.follows_folder());
         let playback = &self.player_snapshot;
         let current = playback.key.as_ref() == Some(&open.target.key);
         let status = current.then_some(&playback.status);
@@ -364,11 +370,6 @@ impl MainView {
                 HERO_ARTWORK_SPAN,
                 motion,
             );
-            let kind = if local.is_some() {
-                "Локальный плейлист"
-            } else {
-                "Плейлист"
-            };
             let byline = stage_byline.or_else(|| provider.map(|provider| provider.display_name()));
             let subtitle = if let Some((name, destination)) = stage_byline.zip(owner) {
                 div()
@@ -537,14 +538,7 @@ impl MainView {
                                                 if layout.compact { 12. } else { 14. },
                                             ))
                                     }))
-                                    .child(
-                                        (if local.is_some() {
-                                            "Локальный плейлист"
-                                        } else {
-                                            "Плейлист"
-                                        })
-                                        .to_uppercase(),
-                                    ),
+                                    .child(kind.to_uppercase()),
                             )
                     })
                     .child(div().max_w(px(820.)).child(title))

@@ -45,8 +45,8 @@ pub(crate) use music::{CatalogSave, MusicSnapshot};
 pub(crate) use panel::{PanelState, PanelTab};
 pub(crate) use pins::{NewPin, PinId, PinnedKind, PinnedObject};
 pub(crate) use playlists::{
-    FavoriteScope, ImportProgress, LocalPlaylistSnapshot, LocalPlaylistSummary, is_m3u_path,
-    playlist_name,
+    FavoriteScope, FolderScan, ImportProgress, LocalPlaylistSnapshot, LocalPlaylistSummary,
+    is_m3u_path, playlist_name,
 };
 
 const DATABASE: &str = "mediadeka.sqlite3";
@@ -141,6 +141,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[panel::WIDTH_MIGRATION],
     &[appearance::SURFACE_MIGRATION],
     &[catalog_identity::MIGRATION],
+    &[playlists::LOCAL_FOLDERS_MIGRATION],
 ];
 
 #[derive(Clone, Debug)]

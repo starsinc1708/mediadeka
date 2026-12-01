@@ -78,7 +78,7 @@ fn removing_local_track_checks_duplicate_occurrence_and_persists_revision() {
     assert_eq!(second.playlist.tracks[0].title, "Second");
 }
 
-fn write_wave(path: &Path) {
+pub(super) fn write_wave(path: &Path) {
     // One real second of 8 kHz, 16-bit PCM with an INFO title and artist.
     let sample_bytes = 16_000u32;
     let list = b"INFOINAM\x06\0\0\0Tones\0IART\x06\0\0\0Synth\0";

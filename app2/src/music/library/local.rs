@@ -9,7 +9,7 @@ use crate::{
 
 use super::{Entry, EntryAction, EntryId, EntryKey, LibraryGroup, Scope};
 
-pub(super) fn read(store: &Store, kind: CollectionKind) -> Result<Vec<Entry>, StoreError> {
+pub(crate) fn read(store: &Store, kind: CollectionKind) -> Result<Vec<Entry>, StoreError> {
     if kind == CollectionKind::Playlists {
         return Ok(Vec::new());
     }

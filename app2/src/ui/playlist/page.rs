@@ -191,6 +191,11 @@ impl Layout {
 }
 
 impl OpenPlaylist {
+    pub(super) fn follows_folder(&self) -> bool {
+        self.snapshot()
+            .is_some_and(|snapshot| snapshot.folder_online.is_some())
+    }
+
     pub(super) fn is_empty_local(&self) -> bool {
         matches!(self.target.key, PlaylistKey::Local(_))
             && self
@@ -548,6 +553,10 @@ impl MainView {
                     "playlist-empty",
                     if matches!(open.content, Content::Partial { .. }) {
                         "Среди загруженных треков совпадений пока нет."
+                    } else if playlist.tracks.is_empty() && snapshot.folder_online == Some(false) {
+                        "Подключите диск, чтобы обновить папку."
+                    } else if playlist.tracks.is_empty() && open.follows_folder() {
+                        "Добавьте аудиофайлы в подключённую папку."
                     } else if playlist.tracks.is_empty() {
                         "В плейлисте пока нет треков."
                     } else {

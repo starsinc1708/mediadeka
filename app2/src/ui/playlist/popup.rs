@@ -7,7 +7,7 @@ use guise::IconName;
 use crate::{
     appearance::{TrackColumn, TrackDensity},
     music::likes::Subject,
-    playback::{QueueEntry, can_resolve},
+    playback::QueueEntry,
     playlist::{Media, PlaylistKey},
 };
 
@@ -697,7 +697,7 @@ impl MainView {
                         playlist
                             .tracks
                             .get(index)
-                            .is_some_and(|track| can_resolve(&open.target.key, track))
+                            .is_some_and(|track| open.can_play_track(track))
                     } else {
                         open.visible_audio
                     }
@@ -740,6 +740,7 @@ impl MainView {
                     if let Some(index) = row
                         && matches!(open.target.key, PlaylistKey::Local(_))
                         && matches!(track.media, Some(Media::File(_)))
+                        && !open.follows_folder()
                         && !ui.local_busy
                     {
                         items.push(
@@ -775,7 +776,7 @@ impl MainView {
                         && playlist.is_some()
                     {
                         let mut separate = !items.is_empty();
-                        if !ui.local_busy && !open.is_empty_local() {
+                        if !ui.local_busy && !open.is_empty_local() && !open.follows_folder() {
                             items.push(
                                 Item::new("Добавить файлы", IconName::Plus, Command::AddFiles(id))
                                     .separated(separate),
@@ -791,7 +792,11 @@ impl MainView {
                             .separated(separate),
                         );
                         items.push(Item::new(
-                            "Удалить плейлист",
+                            if open.follows_folder() {
+                                "Отключить папку"
+                            } else {
+                                "Удалить плейлист"
+                            },
                             IconName::Trash,
                             Command::Edit(Edit::Delete(id)),
                         ));

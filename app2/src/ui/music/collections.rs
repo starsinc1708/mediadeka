@@ -24,6 +24,7 @@ use crate::{
         library::{
             CollectionUpdate, Entry, EntryAction, EntryKey, LibraryGroup, LibraryIndex,
             LibraryResults, LikeChange, MatchLinks, Scope, load_collections, playlist_entry,
+            read_local_library,
         },
         likes::LikeIdentity,
     },
@@ -54,6 +55,8 @@ pub(super) struct Library {
     changes: BTreeMap<EntryKey, Option<Arc<[Entry]>>>,
     downloads: HashSet<LikeIdentity>,
     download_refresh: Option<Task<()>>,
+    folder_refresh: Option<Task<()>>,
+    local_read: u64,
     index: LibraryIndex,
     results: LibraryResults,
     errors: BTreeMap<ProviderId, (String, bool)>,
@@ -236,6 +239,41 @@ impl MainView {
         }
     }
 
+    pub(in crate::ui) fn refresh_local_folder_library(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self
+            .music_page()
+            .library_tab()
+            .filter(|tab| *tab != LibraryTab::Playlists)
+        else {
+            return;
+        };
+        let library = &mut self.music.collections;
+        library.local_read += 1;
+        let read = library.local_read;
+        library.folder_refresh = Some(cx.spawn(async move |view, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { read_local_library(&Store::open_default()?, tab.kind()) })
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                if view.music_page().library_tab() != Some(tab)
+                    || view.music.collections.local_read != read
+                {
+                    return;
+                }
+                match result {
+                    Ok(entries) => {
+                        if view.receive_library_update(tab, CollectionUpdate::Local(entries), cx) {
+                            view.music.collections.rebuild(view.music.request.is_some());
+                        }
+                    }
+                    Err(error) => view.music.collections.error = Some(error.to_string()),
+                }
+                cx.notify();
+            });
+        }));
+    }
+
     pub(in crate::ui) fn apply_library_like(&mut self, change: LikeChange) {
         if self.music_page() != Page::Tracks
             || matches!(&change.key.0, Scope::Provider { provider, profile }
@@ -295,7 +333,11 @@ impl MainView {
         if self.music.request.is_some() {
             return;
         }
-        self.music.collections.error = None;
+        let library = &mut self.music.collections;
+        library.error = None;
+        library.folder_refresh = None;
+        library.local_read += 1;
+        let read = library.local_read;
         self.music.request = Some(run_job(
             cx,
             move |cancelled, tx| {
@@ -305,6 +347,11 @@ impl MainView {
                 .map_err(|error| error.to_string())
             },
             move |view, update, cx| {
+                if matches!(&update, CollectionUpdate::Local(_))
+                    && view.music.collections.local_read != read
+                {
+                    return;
+                }
                 if view.receive_library_update(tab, update, cx) {
                     view.music.collections.rebuild(true);
                 }

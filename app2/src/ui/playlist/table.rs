@@ -17,10 +17,7 @@ use crate::ui::{
     music::detail_style::Ink,
     theme::{focus_ring, playlist::*},
 };
-use crate::{
-    playback::{Status, can_resolve},
-    playlist::PlaylistTrack,
-};
+use crate::{playback::Status, playlist::PlaylistTrack};
 
 use super::{
     MainView, Sort,
@@ -223,7 +220,7 @@ impl MainView {
         let Some(open) = &self.playlist.open else {
             return div().into_any_element();
         };
-        let available = can_resolve(&open.target.key, track);
+        let available = open.can_play_track(track);
         let mut title = track.title.clone();
         if !track.artist.trim().is_empty() {
             title.push_str(" · ");
