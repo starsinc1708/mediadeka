@@ -276,9 +276,8 @@ impl MainView {
         let identity = subject.identity.clone();
         let task = cx.spawn_in(window, async move |view, cx| {
             let requested = subject.clone();
-            let result = cx
-                .background_executor()
-                .spawn(async move {
+            let result = crate::runtime::network()
+                .spawn(move || {
                     let store = Store::open_default().map_err(|error| error.to_string())?;
                     likes::destinations(&store, &requested)
                 })
@@ -433,9 +432,8 @@ impl MainView {
         let finished_row = row.clone();
         let finished_recording = recording.clone();
         let task = cx.spawn_in(window, async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
+            let result = crate::runtime::network()
+                .spawn(move || {
                     let store = Store::open_default().map_err(|error| error.to_string())?;
                     match recording {
                         Some(recording) => likes::set_remote(

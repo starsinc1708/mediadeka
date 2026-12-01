@@ -37,9 +37,8 @@ impl MainView {
         let stopped = cancelled.clone();
         let task = cx.spawn_in(window, async move |view, cx| {
             let worker_flag = stopped.clone();
-            let (object, target) = cx
-                .background_executor()
-                .spawn(async move {
+            let (object, target) = crate::runtime::network()
+                .spawn(move || {
                     let object = resolve_track_relation(
                         &target.origin.object,
                         target.origin.profile.as_deref(),

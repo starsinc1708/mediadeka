@@ -156,9 +156,8 @@ impl MainView {
         let requested = scope.clone();
         let task = cx.spawn(async move |view, cx| {
             let work = requested.clone();
-            let result = cx
-                .background_executor()
-                .spawn(async move {
+            let result = crate::runtime::database()
+                .spawn(move || {
                     let store = Store::open_default()?;
                     let mut marks = ScopeMarks {
                         local: store.local_like_ids(work.as_store_scope())?,

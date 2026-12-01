@@ -313,17 +313,15 @@ impl MainView {
         cx.spawn(async move |view, cx| {
             let work = request.clone();
             let (preview_tx, preview_rx) = async_channel::bounded(1);
-            let task = cx.background_executor().spawn(async move {
-                match Store::open_default() {
-                    Ok(store) => {
-                        if let Some(preview) = work.home_preview(&store) {
-                            let _ = preview_tx.try_send(preview);
-                        }
-                        drop(preview_tx);
-                        work.run(&store)
+            let task = crate::runtime::network().spawn(move || match Store::open_default() {
+                Ok(store) => {
+                    if let Some(preview) = work.home_preview(&store) {
+                        let _ = preview_tx.try_send(preview);
                     }
-                    Err(error) => work.store_failure(error),
+                    drop(preview_tx);
+                    work.run(&store)
                 }
+                Err(error) => work.store_failure(error),
             });
             if let Ok(preview) = preview_rx.recv().await {
                 let _ = view.update(cx, |view, cx| {
@@ -399,8 +397,8 @@ impl MainView {
         cx.notify();
         let (send, receive) = async_channel::unbounded();
         let work = request.clone();
-        cx.background_executor()
-            .spawn(async move {
+        cx.foreground_executor()
+            .spawn(crate::runtime::network().spawn(move || {
                 let screen = match Store::open_default() {
                     Ok(store) => {
                         if let Some(screen) = work.login_preparation_failure(&store) {
@@ -437,7 +435,7 @@ impl MainView {
                     Err(error) => work.store_failure(error),
                 };
                 let _ = send.try_send(Outcome::Done(screen));
-            })
+            }))
             .detach();
         cx.spawn_in(window, async move |view, cx| {
             while let Ok(outcome) = receive.recv().await {

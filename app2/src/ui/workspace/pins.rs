@@ -203,9 +203,8 @@ impl MainView {
             return;
         }
         let task = cx.spawn(async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async { Store::open_default().and_then(|store| store.pinned_objects()) })
+            let result = crate::runtime::database()
+                .spawn(move || Store::open_default().and_then(|store| store.pinned_objects()))
                 .await;
             let _ = view.update(cx, |view, cx| {
                 view.pins.load = None;

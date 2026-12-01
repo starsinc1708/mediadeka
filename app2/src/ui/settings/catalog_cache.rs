@@ -80,9 +80,8 @@ fn request(view: &mut MainView, cx: &mut Context<MainView>) {
     }
     view.clear_music_prefetch();
     let task = cx.spawn(async move |view, cx| {
-        let result = cx
-            .background_executor()
-            .spawn(async { clear_catalog_cache() })
+        let result = crate::runtime::disk()
+            .spawn(clear_catalog_cache)
             .await;
         let phase = match result {
             Ok(generation) => {

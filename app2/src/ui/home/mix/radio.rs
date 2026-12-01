@@ -91,9 +91,8 @@ impl MainView {
         let work = cancelled.clone();
         let applying = cancelled.clone();
         let task = cx.spawn(async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
+            let result = crate::runtime::network()
+                .spawn(move || {
                     let batch = radio::start(&Store::open_default()?, &seed, mode, access, &work)?;
                     let entries = batch.entries(if track { &queued } else { &[] });
                     Ok::<_, crate::storage::StoreError>((batch, entries))

@@ -86,10 +86,7 @@ impl MainView {
         let changed = !matches!(work, Work::Load);
         settings.error = None;
         settings.task = Some(cx.spawn(async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { work.run() })
-                .await;
+            let result = crate::runtime::network().spawn(move || work.run()).await;
             let _ = view.update(cx, |view, cx| {
                 let settings = &mut view.genius_settings;
                 settings.task = None;

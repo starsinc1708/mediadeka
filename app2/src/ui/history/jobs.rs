@@ -54,9 +54,8 @@ impl MainView {
         }
         let latest = self.history.latest_id();
         self.history.task = Some(cx.spawn(async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
+            let result = crate::runtime::database()
+                .spawn(move || {
                     let store = Store::open_default()?;
                     Ok::<_, crate::storage::StoreError>((
                         tracks
@@ -155,9 +154,8 @@ impl MainView {
                 let Ok(Some((write, replace_plan))) = operation else {
                     break;
                 };
-                let result = cx
-                    .background_executor()
-                    .spawn(async move {
+                let result = crate::runtime::database()
+                    .spawn(move || {
                         let store = Store::open_default()?;
                         match write {
                             Write::Track(started) => {

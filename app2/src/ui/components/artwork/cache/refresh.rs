@@ -80,18 +80,17 @@ pub(super) fn start(request: &ArtworkRequest, image: &ArtworkImage, cx: &mut App
     let worker_source = artwork_source.clone();
     let task = cx.spawn(async move |cx| {
         let stop = Arc::clone(&cancelled);
-        let result = cx
-            .background_executor()
-            .spawn(async move {
-                match source::refresh(&worker_source, &check, &stop) {
+        let result = crate::runtime::network()
+            .spawn(
+                move || match source::refresh(&worker_source, &check, &stop) {
                     source::Refresh::Same(checked) => Finished::Same(checked),
                     source::Refresh::Changed(image) => {
                         OriginalArtwork::prepare(image, palette_store.get(), &stop)
                             .map_or(Finished::Failed, |(image, _)| Finished::Changed(image))
                     }
                     source::Refresh::Failed => Finished::Failed,
-                }
-            })
+                },
+            )
             .await;
         cx.update(|cx| {
             if cancelled.load(Ordering::Acquire) {

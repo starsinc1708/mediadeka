@@ -576,9 +576,8 @@ impl MainView {
 
     fn load_track_display(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |view, cx| {
-            let (density, columns) = cx
-                .background_executor()
-                .spawn(async {
+            let (density, columns) = crate::runtime::database()
+                .spawn(|| {
                     crate::storage::Store::open_default()
                         .and_then(|store| store.track_display())
                         .unwrap_or_default()

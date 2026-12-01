@@ -159,9 +159,8 @@ impl MainView {
         let task = cx.spawn(async move |view, cx| {
             while let Ok(Some(next)) = view.update(cx, |view, _| view.pins.pending.front().cloned())
             {
-                let (result, items) = cx
-                    .background_executor()
-                    .spawn(async move { next.execute() })
+                let (result, items) = crate::runtime::database()
+                    .spawn(move || next.execute())
                     .await;
                 if view
                     .update(cx, |view, cx| view.finish_pin_change(result, items, cx))

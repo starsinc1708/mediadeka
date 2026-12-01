@@ -253,13 +253,13 @@ impl MainView {
         let cancellation = cancelled.clone();
         let (tx, rx) = async_channel::unbounded();
         let task = cx.spawn(async move |view, cx| {
-            cx.background_executor()
-                .spawn(async move {
+            cx.foreground_executor()
+                .spawn(crate::runtime::network().spawn(move || {
                     let result = work.run(&cancellation, |progress| {
                         let _ = tx.try_send(Event::Progress(progress));
                     });
                     let _ = tx.try_send(Event::Finished(result));
-                })
+                }))
                 .detach();
             while let Ok(event) = rx.recv().await {
                 if !view

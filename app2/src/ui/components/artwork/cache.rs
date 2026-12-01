@@ -315,9 +315,8 @@ pub(in crate::ui) fn clear_artwork_cache(cx: &mut App) {
     }
 
     let task = cx.spawn(async move |cx| {
-        let result = cx
-            .background_executor()
-            .spawn(async move { disk::clear(&profile) })
+        let result = crate::runtime::disk()
+            .spawn(move || disk::clear(&profile))
             .await;
         cx.update(|cx| {
             let cache = cx.default_global::<ArtworkCache>();
@@ -393,66 +392,73 @@ impl Asset for Artwork {
         let slot = cache.original(&request.source);
         let cancelled = Arc::clone(&cache.cancelled);
         async move {
-            if cancelled.load(Ordering::Acquire) {
-                return None;
-            }
-            let mut first_variant = None;
-            if slot.ready().is_none() {
-                let _loading = slot
-                    .loading
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                if slot.ready().is_none() {
-                    if slot.failure_is_fresh() {
+            crate::runtime::network()
+                .spawn(move || {
+                    if cancelled.load(Ordering::Acquire) {
                         return None;
                     }
-                    let loaded = (|| {
-                        let ready = source::load(
-                            &request.source,
-                            profile_directory.as_deref(),
-                            &cancelled,
-                        )?;
-                        if palette_store.get().is_none()
-                            && let Some(store) = profile_directory
-                                .as_deref()
-                                .and_then(|profile| Store::open(profile).ok())
-                        {
-                            let _ = palette_store.set(store);
-                        }
-                        let (original, decoded) =
-                            OriginalArtwork::prepare(ready, palette_store.get(), &cancelled)?;
-                        first_variant = Some(ArtworkImage::new(
-                            request.edge.render(decoded, request.treatment),
-                            &original,
-                        ));
-                        Some(original)
-                    })();
-                    match loaded {
-                        Some(original) => {
-                            let _ = slot.value.set(Some(original));
-                        }
-                        None => {
-                            if let Ok(mut failed) = slot.failed_at.lock() {
-                                *failed = Some(Instant::now());
+                    let mut first_variant = None;
+                    if slot.ready().is_none() {
+                        let _loading = slot
+                            .loading
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        if slot.ready().is_none() {
+                            if slot.failure_is_fresh() {
+                                return None;
                             }
-                            return None;
+                            let loaded = (|| {
+                                let ready = source::load(
+                                    &request.source,
+                                    profile_directory.as_deref(),
+                                    &cancelled,
+                                )?;
+                                if palette_store.get().is_none()
+                                    && let Some(store) = profile_directory
+                                        .as_deref()
+                                        .and_then(|profile| Store::open(profile).ok())
+                                {
+                                    let _ = palette_store.set(store);
+                                }
+                                let (original, decoded) = OriginalArtwork::prepare(
+                                    ready,
+                                    palette_store.get(),
+                                    &cancelled,
+                                )?;
+                                first_variant = Some(ArtworkImage::new(
+                                    request.edge.render(decoded, request.treatment),
+                                    &original,
+                                ));
+                                Some(original)
+                            })();
+                            match loaded {
+                                Some(original) => {
+                                    let _ = slot.value.set(Some(original));
+                                }
+                                None => {
+                                    if let Ok(mut failed) = slot.failed_at.lock() {
+                                        *failed = Some(Instant::now());
+                                    }
+                                    return None;
+                                }
+                            }
                         }
                     }
-                }
-            }
-            let original = slot.ready()?;
-            let result = first_variant.or_else(|| {
-                let decoded = decode::decode(&original.image)?;
-                Some(ArtworkImage::new(
-                    request.edge.render(decoded, request.treatment),
-                    original,
-                ))
-            });
-            if cancelled.load(Ordering::Acquire) {
-                None
-            } else {
-                result
-            }
+                    let original = slot.ready()?;
+                    let result = first_variant.or_else(|| {
+                        let decoded = decode::decode(&original.image)?;
+                        Some(ArtworkImage::new(
+                            request.edge.render(decoded, request.treatment),
+                            original,
+                        ))
+                    });
+                    if cancelled.load(Ordering::Acquire) {
+                        None
+                    } else {
+                        result
+                    }
+                })
+                .await
         }
     }
 }

@@ -78,8 +78,8 @@ impl ConnectionWorker {
                     break;
                 }
                 let flag = running.clone();
-                let (next, updates) = background
-                    .spawn(async move {
+                let (next, updates) = crate::runtime::network()
+                    .spawn(move || {
                         let updates =
                             Store::open_default().and_then(|store| maintenance.poll(&store, &flag));
                         (maintenance, updates)

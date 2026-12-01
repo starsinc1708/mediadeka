@@ -249,9 +249,8 @@ impl MainView {
         library.local_read += 1;
         let read = library.local_read;
         library.folder_refresh = Some(cx.spawn(async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { read_local_library(&Store::open_default()?, tab.kind()) })
+            let result = crate::runtime::network()
+                .spawn(move || read_local_library(&Store::open_default()?, tab.kind()))
                 .await;
             let _ = view.update(cx, |view, cx| {
                 if view.music_page().library_tab() != Some(tab)
@@ -297,9 +296,8 @@ impl MainView {
             return;
         }
         self.music.collections.download_refresh = Some(cx.spawn(async |view, cx| {
-            let downloaded = cx
-                .background_executor()
-                .spawn(async { Store::open_default()?.cached_recordings() })
+            let downloaded = crate::runtime::network()
+                .spawn(move || Store::open_default()?.cached_recordings())
                 .await;
             let _ = view.update(cx, |view, cx| {
                 let library = &mut view.music.collections;

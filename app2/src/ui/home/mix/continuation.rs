@@ -147,9 +147,8 @@ impl MainView {
         let work = cancelled.clone();
         let applying = cancelled.clone();
         let task = cx.spawn(async move |view, cx| {
-            let batch = cx
-                .background_executor()
-                .spawn(async move {
+            let batch = crate::runtime::network()
+                .spawn(move || {
                     let batch = feed.refill(&Store::open_default()?, &work)?;
                     let entries = batch.entries(&queued);
                     Ok::<_, crate::storage::StoreError>((batch, entries))

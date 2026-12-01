@@ -340,9 +340,7 @@ fn run_job<T: Send + 'static>(
     let task = cx.spawn(async move |view, cx| {
         let (tx, rx) = async_channel::unbounded();
         let work_flag = Arc::clone(&check);
-        let worker = cx
-            .background_executor()
-            .spawn(async move { work(&work_flag, tx) });
+        let worker = crate::runtime::network().spawn(move || work(&work_flag, tx));
         while let Ok(update) = rx.recv().await {
             if check.load(Ordering::Relaxed)
                 || view

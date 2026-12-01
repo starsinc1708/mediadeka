@@ -126,9 +126,8 @@ impl Integrations {
             row.status = AccountStatus::Loading;
         }
         self.preferences_task = Some(cx.spawn(async move |this, cx| {
-            let (preferences, accounts) = cx
-                .background_executor()
-                .spawn(async {
+            let (preferences, accounts) = crate::runtime::database()
+                .spawn(|| {
                     let store = Store::open_default();
                     let preferences =
                         store
@@ -196,9 +195,8 @@ impl Integrations {
             return;
         }
         self.preferences_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
+            let result = crate::runtime::database()
+                .spawn(move || {
                     Store::open_default()?.set_listening_preferences(&preferences)?;
                     Ok::<_, crate::storage::StoreError>(preferences)
                 })
@@ -273,9 +271,8 @@ impl Integrations {
         row.status = AccountStatus::Connecting;
         row.task = Some(cx.spawn(async move |this, cx| {
             let worker_flag = Arc::clone(&cancelled);
-            let authorized = cx
-                .background_executor()
-                .spawn(async move { authorize(&worker_flag) })
+            let authorized = crate::runtime::network()
+                .spawn(move || authorize(&worker_flag))
                 .await;
             drop(browser);
             if cancelled.load(Ordering::Acquire) {
@@ -319,9 +316,8 @@ impl Integrations {
         row.set_enabled(false);
         row.status = AccountStatus::Loading;
         row.task = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
+            let result = crate::runtime::database()
+                .spawn(move || {
                     let store = Store::open_default().map_err(|error| error.to_string())?;
                     Account::save(&store, service, account.as_ref())?;
                     Ok::<_, String>(account)

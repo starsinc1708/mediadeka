@@ -122,7 +122,7 @@ impl MainView {
             let worker_source = active.clone();
             let worker_flag = Arc::clone(&stopped);
             let (send, receive) = async_channel::bounded(2);
-            let _worker = cx.background_executor().spawn(async move {
+            let _worker = crate::runtime::network().spawn(move || {
                 read_related_album(
                     &worker_source.album,
                     worker_source.profile.as_deref(),

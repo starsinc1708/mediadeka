@@ -101,7 +101,7 @@ impl MainView {
         let task = cx.spawn(async move |view, cx| {
             let (progress_tx, progress_rx) = async_channel::bounded(4);
             let worker_key = key.clone();
-            let task = cx.background_executor().spawn(async move {
+            let task = crate::runtime::network().spawn(move || {
                 read_snapshot(
                     &worker_key,
                     previous,

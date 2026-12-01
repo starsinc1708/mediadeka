@@ -310,9 +310,8 @@ impl MainView {
         self.home.mix.wave.cancel_refill();
         self.home.mix.notice = None;
         let task = cx.spawn(async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
+            let result = crate::runtime::network()
+                .spawn(move || {
                     load_first(
                         &Store::open_default()?,
                         kind,

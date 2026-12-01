@@ -161,7 +161,7 @@ impl Diagnostics {
                 };
                 let resources = if Instant::now() >= next_cache_sample {
                     next_cache_sample = Instant::now() + CACHE_SAMPLE_PERIOD;
-                    Some(executor.spawn(async { CacheResources::sample() }).await)
+                    Some(crate::runtime::disk().spawn(CacheResources::sample).await)
                 } else {
                     None
                 };

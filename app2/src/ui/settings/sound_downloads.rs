@@ -33,9 +33,8 @@ impl MainView {
         settings.error = None;
         let previous = settings.enabled;
         settings.task = Some(cx.spawn(async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
+            let result = crate::runtime::database()
+                .spawn(move || {
                     let store = Store::open_default()?;
                     if let Some((index, mut enabled)) = changed.zip(previous) {
                         enabled[index] = !enabled[index];

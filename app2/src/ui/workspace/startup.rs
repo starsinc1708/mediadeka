@@ -39,9 +39,8 @@ impl MainView {
         let request = self.state.begin(Intent::Startup);
         cx.spawn_in(window, async move |view, cx| {
             let work = request.clone();
-            let local = cx
-                .background_executor()
-                .spawn(async move {
+            let local = crate::runtime::network()
+                .spawn(move || {
                     let store = Store::open_default()?;
                     let preview = work.home_preview(&store);
                     let route = store
@@ -100,9 +99,8 @@ impl MainView {
                         if view.state.accepts(&request) {
                             cx.spawn(async move |view, cx| {
                                 let work = request.clone();
-                                let screen = cx
-                                    .background_executor()
-                                    .spawn(async move { work.run(&store) })
+                                let screen = crate::runtime::network()
+                                    .spawn(move || work.run(&store))
                                     .await;
                                 let _ =
                                     view.update(cx, |view, cx| view.finish(&request, screen, cx));
@@ -157,9 +155,8 @@ impl MainView {
             while let Ok(Some(payload)) =
                 view.update(cx, |view, _| view.workspace.startup.pending_route.take())
             {
-                let result = cx
-                    .background_executor()
-                    .spawn(async move { Store::open_default()?.save_workspace_route(&payload) })
+                let result = crate::runtime::network()
+                    .spawn(move || Store::open_default()?.save_workspace_route(&payload))
                     .await;
                 if let Err(error) = result {
                     eprintln!("Не удалось сохранить страницу Mediadeka: {error}");

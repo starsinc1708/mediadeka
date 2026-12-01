@@ -16,9 +16,8 @@ impl MainView {
     pub(in crate::ui) fn load_like_defaults(&mut self, cx: &mut Context<Self>) {
         self.likes.default_local();
         let task = cx.spawn(async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async { Store::open_default().and_then(|store| store.like_defaults()) })
+            let result = crate::runtime::database()
+                .spawn(move || Store::open_default().and_then(|store| store.like_defaults()))
                 .await;
             let _ = view.update(cx, |view, cx| {
                 view.likes.settings_task = None;
@@ -103,9 +102,8 @@ impl MainView {
         }
         self.likes.settings_error = None;
         let task = cx.spawn(async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
+            let result = crate::runtime::database()
+                .spawn(move || {
                     Store::open_default()?.set_like_defaults(&defaults)?;
                     Ok::<_, crate::storage::StoreError>(defaults)
                 })

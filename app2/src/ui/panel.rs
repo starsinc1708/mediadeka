@@ -245,9 +245,8 @@ impl MainView {
             return;
         }
         let task = cx.spawn(async move |view, cx| {
-            let state = cx
-                .background_executor()
-                .spawn(async { Store::open_default().and_then(|store| store.panel_state()) })
+            let state = crate::runtime::database()
+                .spawn(move || Store::open_default().and_then(|store| store.panel_state()))
                 .await;
             let _ = view.update(cx, |view, cx| {
                 view.panel.load = None;
@@ -527,9 +526,8 @@ impl MainView {
                     Ok(Some(state)) => state,
                     _ => break,
                 };
-                let result = cx
-                    .background_executor()
-                    .spawn(async move {
+                let result = crate::runtime::database()
+                    .spawn(move || {
                         Store::open_default().and_then(|store| store.save_panel_state(&state))
                     })
                     .await;

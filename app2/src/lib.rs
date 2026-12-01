@@ -6,6 +6,7 @@ mod music;
 mod playback;
 pub mod playlist;
 pub mod providers;
+mod runtime;
 mod soloist;
 mod state;
 mod storage;

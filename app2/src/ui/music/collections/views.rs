@@ -64,9 +64,8 @@ impl CollectionViews {
         }
         self.loading[index] = true;
         cx.spawn(async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
+            let result = crate::runtime::database()
+                .spawn(move || {
                     Store::open_default().and_then(|store| store.collection_display(kind))
                 })
                 .await;
@@ -118,9 +117,8 @@ impl CollectionViews {
                 let Some(change) = change else {
                     break;
                 };
-                let result = cx
-                    .background_executor()
-                    .spawn(async move {
+                let result = crate::runtime::database()
+                    .spawn(move || {
                         Store::open_default()
                             .and_then(|store| store.save_collection_display(kind, change))
                     })

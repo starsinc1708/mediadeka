@@ -439,9 +439,8 @@ pub(super) fn run<T: Send + 'static, E: Send + 'static>(
     let flag = cancelled.clone();
     let worker_flag = flag.clone();
     let task = cx.spawn(async move |view, cx| {
-        let result = cx
-            .background_executor()
-            .spawn(async move { work(&worker_flag) })
+        let result = crate::runtime::network()
+            .spawn(move || work(&worker_flag))
             .await;
         if !flag.load(Ordering::Relaxed) {
             let _ = view.update(cx, |view, cx| {

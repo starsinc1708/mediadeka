@@ -173,9 +173,8 @@ impl MainView {
         mix.wave.cancel_refill();
         mix.feedback.notice = None;
         mix.feedback.task = Some(cx.spawn(async move |view, cx| {
-            let stored = cx
-                .background_executor()
-                .spawn(async move { set_reaction(&Store::open_default()?, &target, reaction) })
+            let stored = crate::runtime::database()
+                .spawn(move || set_reaction(&Store::open_default()?, &target, reaction))
                 .await;
             let _ = view.update(cx, |view, cx| {
                 let feedback = &mut view.home.mix.feedback;

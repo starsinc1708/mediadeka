@@ -98,13 +98,13 @@ impl LyricsView {
         // An explicit permission change must persist even if the user closes
         // the panel before SQLite completes it. Only delivery to the old view
         // is cancelled when the track changes.
-        cx.background_executor()
-            .spawn(async move {
+        cx.foreground_executor()
+            .spawn(crate::runtime::network().spawn(move || {
                 let result = Store::open_default()
                     .map_err(|error| error.to_string())
                     .and_then(|store| genius::set_access(&store, &song, access));
-                let _ = sender.send(result).await;
-            })
+                let _ = sender.send_blocking(result);
+            }))
             .detach();
         self.genius.writing = Some(cx.spawn(async move |view, cx| {
             if let Ok(result) = receiver.recv().await {

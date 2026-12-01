@@ -295,7 +295,7 @@ impl MainView {
         }
         let (sender, receiver) = async_channel::bounded(2);
         let task = cx.spawn(async move |view, cx| {
-            let worker = cx.background_executor().spawn(async move {
+            let worker = crate::runtime::disk().spawn(move || {
                 change
                     .run(&cancelled, |progress| {
                         if sender.send_blocking(progress).is_err() {
@@ -474,9 +474,8 @@ impl MainView {
             return;
         }
         let task = cx.spawn(async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async { local_playlists() })
+            let result = crate::runtime::database()
+                .spawn(local_playlists)
                 .await;
             let _ = view.update(cx, |view, cx| {
                 match result {

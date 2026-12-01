@@ -20,9 +20,8 @@ impl MainView {
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = cancelled.clone();
         let task = cx.spawn(async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
+            let result = crate::runtime::network()
+                .spawn(move || {
                     let store = Store::open_default().map_err(|error| error.to_string())?;
                     likes::candidates(&store, &subject, provider, &profile, &flag)
                 })
@@ -79,9 +78,8 @@ impl MainView {
             let flag = cancelled.clone();
             let task = cx.spawn(async move |view, cx| {
                 let checked = row.clone();
-                let result = cx
-                    .background_executor()
-                    .spawn(async move {
+                let result = crate::runtime::network()
+                    .spawn(move || {
                         let store = Store::open_default().map_err(|error| error.to_string())?;
                         likes::check_remote(&store, &row, &recording, &flag)
                     })

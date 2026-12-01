@@ -92,9 +92,8 @@ impl MainView {
         let query = value.to_owned();
         let selection = self.workspace.routes.selection().0;
         cx.spawn_in(window, async move |view, cx| {
-            let entity = cx
-                .background_executor()
-                .spawn(async move {
+            let entity = crate::runtime::database()
+                .spawn(move || {
                     let store = Store::open_default().ok()?;
                     match link {
                         Some((kind, id)) => store

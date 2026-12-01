@@ -422,11 +422,8 @@ impl CatalogPrefetch {
         let epoch = self.efficiency.epoch();
         let task = cx.spawn(async move |view, cx| {
             let worker_flag = Arc::clone(&stopped);
-            let (result, bytes) = cx
-                .background_executor()
-                .spawn(
-                    async move { telemetry::prefetch_body_bytes(|| worker_key.warm(&worker_flag)) },
-                )
+            let (result, bytes) = crate::runtime::network()
+                .spawn(move || telemetry::prefetch_body_bytes(|| worker_key.warm(&worker_flag)))
                 .await;
             let _ = view.update(cx, |view, cx| {
                 let scheduler = &mut view.music.prefetch;

@@ -83,9 +83,8 @@ impl MainView {
             let requested = recording.clone();
             let task = cx.spawn(async move |view, cx| {
                 let check = Arc::clone(&flag);
-                let fetched = cx
-                    .background_executor()
-                    .spawn(async move {
+                let fetched = crate::runtime::network()
+                    .spawn(move || {
                         let store = Store::open_default().map_err(|error| error.to_string())?;
                         genius::load_credits(&store, &requested, &check)
                     })

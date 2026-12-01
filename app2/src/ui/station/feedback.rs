@@ -39,23 +39,33 @@ impl Worker {
                 if flag.load(Ordering::Relaxed) {
                     break;
                 }
-                let track_id = &item.track;
-                let event = match item.event {
-                    Event::Started => StationFeedback::TrackStarted { track_id },
-                    Event::Ended {
-                        seconds,
-                        skipped: false,
-                    } => StationFeedback::TrackFinished { track_id, seconds },
-                    Event::Ended {
-                        seconds,
-                        skipped: true,
-                    } => StationFeedback::Skip { track_id, seconds },
-                    Event::Like => StationFeedback::Like { track_id },
-                    Event::Dislike { seconds } => StationFeedback::Dislike { track_id, seconds },
-                };
-                if station::feedback(&work_key, &work_session, &item.batch, event, &flag).is_err()
-                    && !flag.load(Ordering::Relaxed)
-                {
+                let key = work_key.clone();
+                let session = work_session.clone();
+                let stop = flag.clone();
+                let (failed, stopped) = crate::runtime::network()
+                    .spawn(move || {
+                        let track_id = &item.track;
+                        let event = match item.event {
+                            Event::Started => StationFeedback::TrackStarted { track_id },
+                            Event::Ended {
+                                seconds,
+                                skipped: false,
+                            } => StationFeedback::TrackFinished { track_id, seconds },
+                            Event::Ended {
+                                seconds,
+                                skipped: true,
+                            } => StationFeedback::Skip { track_id, seconds },
+                            Event::Like => StationFeedback::Like { track_id },
+                            Event::Dislike { seconds } => {
+                                StationFeedback::Dislike { track_id, seconds }
+                            }
+                        };
+                        let failed =
+                            station::feedback(&key, &session, &item.batch, event, &stop).is_err();
+                        (failed, stop.load(Ordering::Relaxed))
+                    })
+                    .await;
+                if failed && !stopped {
                     eprintln!("Яндекс Музыка не подтвердила событие станции.");
                 }
             }

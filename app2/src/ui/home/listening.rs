@@ -349,9 +349,8 @@ impl MainView {
         }
         let playing_before = self.player_snapshot.clone();
         self.home.resume = Some(cx.spawn(async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { Store::open_default()?.collection_listening(key) })
+            let result = crate::runtime::database()
+                .spawn(move || Store::open_default()?.collection_listening(key))
                 .await;
             let _ = view.update(cx, |view, cx| {
                 view.home.resume = None;
