@@ -130,6 +130,46 @@ fn saved_entry(track: crate::playlist::PlaylistTrack) -> Entry {
     Entry::track(Scope::Local, key, track, true)
 }
 
+pub(crate) fn matching_tracks(
+    store: &Store,
+    words: &[&str],
+    limit: usize,
+) -> Result<Vec<Entry>, StoreError> {
+    let matched = store.local_library_matches(words, limit)?;
+    let liked = store.local_liked_tracks()?;
+    let marked = store.favorite_tracks(FavoriteScope::Local)?;
+    let saved_files: HashSet<_> = liked
+        .iter()
+        .filter(|track| matches!(track.media, Some(Media::File(_))))
+        .map(|track| track.id.as_str())
+        .collect();
+    let mut entries = Vec::with_capacity(limit);
+    for (id, track) in matched {
+        let liked = marked.contains(&track.id) || saved_files.contains(track.id.as_str());
+        entries.push(Entry::track(
+            Scope::Local,
+            PlaylistKey::Local(id),
+            track,
+            liked,
+        ));
+    }
+    for track in liked {
+        if entries.len() >= limit {
+            break;
+        }
+        if matches!(track.media, Some(Media::File(_)))
+            && store.local_library_track(&track.id)?.is_some()
+        {
+            continue;
+        }
+        let entry = saved_entry(track);
+        if words.iter().all(|word| entry.matches_word(word)) {
+            entries.push(entry);
+        }
+    }
+    Ok(entries)
+}
+
 pub(crate) fn playlist_entry(playlist: &LocalPlaylistSummary) -> Entry {
     let item = HomeItem {
         id: String::new(),

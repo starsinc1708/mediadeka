@@ -92,16 +92,21 @@ pub(crate) fn search_saved(
             .map(Arc::new)
             .collect::<Vec<_>>()
     };
-    let local = if kind == CollectionKind::Playlists {
-        store
-            .local_playlists()?
-            .iter()
-            .map(playlist_entry)
-            .collect()
+    if kind == CollectionKind::Liked {
+        let local = local::matching_tracks(&store, &words, LOCAL_LIMIT)?;
+        emit(local.into_iter().map(Arc::new).collect());
     } else {
-        local::read(&store, kind)?
-    };
-    emit(matches(local, LOCAL_LIMIT));
+        let local = if kind == CollectionKind::Playlists {
+            store
+                .local_playlists()?
+                .iter()
+                .map(playlist_entry)
+                .collect()
+        } else {
+            local::read(&store, kind)?
+        };
+        emit(matches(local, LOCAL_LIMIT));
+    }
     let region = region();
     for summary in store.accounts()? {
         if cancelled.load(Ordering::Relaxed) {

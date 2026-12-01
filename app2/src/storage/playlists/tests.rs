@@ -528,3 +528,86 @@ fn favorites_and_local_playlists_are_profile_scoped() {
     assert!(store.favorite_tracks(guest).unwrap().is_empty());
     assert_eq!(store.favorite_tracks(local).unwrap().len(), 1);
 }
+
+#[test]
+fn local_library_matches_apply_sql_normalization_order_and_limit() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let connection = store.connect().unwrap();
+    connection
+        .execute(
+            "INSERT INTO local_playlist (id, name) VALUES (1, 'One'), (2, 'Two')",
+            [],
+        )
+        .unwrap();
+    for (playlist, ordinal, path, title, artist, album, added) in [
+        (
+            1,
+            0,
+            "a.wav",
+            "Тихая гавань",
+            "Полярная линия",
+            "Открытая вода",
+            "2026-12-01",
+        ),
+        (
+            1,
+            1,
+            "b.wav",
+            "Ёлка",
+            "Северный ветер",
+            "Зима",
+            "2026-12-01",
+        ),
+        (
+            1,
+            2,
+            "c.wav",
+            "Голоса вдали",
+            "Лунный свет",
+            "Ночь",
+            "2026-12-01",
+        ),
+        (2, 0, "a.wav", "Дубль", "Кто-то", "Что-то", "2026-12-02"),
+    ] {
+        connection
+            .execute(
+                "INSERT INTO local_playlist_track
+                 (playlist_id, ordinal, path, title, artist, album, added)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![playlist, ordinal, path, title, artist, album, added],
+            )
+            .unwrap();
+    }
+    drop(connection);
+    let all = store.local_library_tracks().unwrap();
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[0].1.title, "Тихая гавань");
+    assert_eq!(all[0].1.id, "a.wav");
+    let matched = store.local_library_matches(&["гавань"], 10).unwrap();
+    assert_eq!(matched.len(), 1);
+    assert_eq!(matched[0].1.title, "Тихая гавань");
+    let folded = store.local_library_matches(&["елка"], 10).unwrap();
+    assert_eq!(folded.len(), 1);
+    assert_eq!(folded[0].1.title, "Ёлка");
+    assert_eq!(
+        store
+            .local_library_matches(&["северный", "ветер"], 10)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        store
+            .local_library_matches(&["нет"], 10)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .local_library_matches(&["гавань"], 0)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(store.local_library_matches(&[], 2).unwrap().len(), 2);
+}

@@ -148,19 +148,42 @@ impl Store {
 
     pub(crate) fn local_library_tracks(&self) -> Result<Vec<(i64, PlaylistTrack)>> {
         let connection = self.connect()?;
-        let mut statement = connection.prepare(
-            "SELECT path, title, artist, album, duration, added, playlist_id
-             FROM local_playlist_track
-             ORDER BY added, playlist_id, ordinal",
-        )?;
-        let mut seen = HashSet::new();
-        let mut tracks = Vec::new();
+        let mut statement = connection.prepare(&format!(
+            "{LIBRARY_RANKED} SELECT {LIBRARY_COLUMNS} FROM ranked
+             WHERE occurrence = 1
+             ORDER BY added, playlist_id, ordinal"
+        ))?;
         let mut rows = statement.query([])?;
+        let mut tracks = Vec::new();
         while let Some(row) = rows.next()? {
             let path: String = row.get(0)?;
-            if seen.insert(path.clone()) {
-                tracks.push((row.get(6)?, file_track_with_path(row, path)?));
-            }
+            tracks.push((row.get(6)?, file_track_with_path(row, path)?));
+        }
+        Ok(tracks)
+    }
+
+    pub(crate) fn local_library_matches(
+        &self,
+        words: &[&str],
+        limit: usize,
+    ) -> Result<Vec<(i64, PlaylistTrack)>> {
+        let connection = self.connect()?;
+        let mut sql =
+            format!("{LIBRARY_RANKED} SELECT {LIBRARY_COLUMNS} FROM ranked WHERE occurrence = 1");
+        for _ in words {
+            sql.push_str(
+                " AND instr(mediadeka_normalize(title || ' ' || artist || ' ' || COALESCE(album, '')), ?) > 0",
+            );
+        }
+        sql.push_str(&format!(
+            " ORDER BY added, playlist_id, ordinal LIMIT {limit}"
+        ));
+        let mut statement = connection.prepare(&sql)?;
+        let mut rows = statement.query(rusqlite::params_from_iter(words.iter().copied()))?;
+        let mut tracks = Vec::new();
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            tracks.push((row.get(6)?, file_track_with_path(row, path)?));
         }
         Ok(tracks)
     }
@@ -458,6 +481,15 @@ impl Store {
         Ok(true)
     }
 }
+
+const LIBRARY_COLUMNS: &str = "path, title, artist, album, duration, added, playlist_id";
+const LIBRARY_RANKED: &str = "WITH ranked AS (
+        SELECT path, title, artist, album, duration, added, playlist_id, ordinal,
+               ROW_NUMBER() OVER (
+                   PARTITION BY path ORDER BY added, playlist_id, ordinal
+               ) AS occurrence
+        FROM local_playlist_track
+    )";
 
 fn file_track(row: &rusqlite::Row<'_>) -> rusqlite::Result<PlaylistTrack> {
     file_track_with_path(row, row.get(0)?)
