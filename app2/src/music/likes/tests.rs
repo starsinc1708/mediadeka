@@ -127,6 +127,7 @@ fn remote_like_intent_survives_the_first_network_failure() {
         let deadline = std::time::Instant::now() + Duration::from_secs(8);
         loop {
             if let Ok((mut stream, _)) = listener.accept() {
+                stream.set_nonblocking(false).unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(4)))
                     .unwrap();

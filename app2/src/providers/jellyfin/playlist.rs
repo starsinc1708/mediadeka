@@ -233,10 +233,8 @@ pub(crate) fn track_stream(
     if !valid_item_id(id) {
         return Err(invalid_response(PROVIDER));
     }
-    // Validate the stored token using the same rules as the authenticated catalog.
     auth(device, Some(token))?;
     let mut stream = at(&server(address)?, &format!("Audio/{id}/stream"));
-    // This URL goes directly to the engine. It is never stored in the playlist model.
     stream.query_pairs_mut().append_pair("static", "true");
     #[cfg(windows)]
     let result = TrackStream {
