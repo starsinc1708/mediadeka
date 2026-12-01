@@ -145,6 +145,7 @@ foreach ($case in $cases) {
     $previous = @{}
     $case.Environment['MEDIADEKA_PROFILE_DIR'] = Join-Path $evidence "$($case.Name)-profile"
     $case.Environment['MEDIADEKA_NATIVE_E2E'] = '1'
+    $case.Environment['MEDIADEKA_STRICT_EXECUTORS'] = '1'
     foreach ($name in $case.Environment.Keys) {
         $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
         [Environment]::SetEnvironmentVariable($name, $case.Environment[$name], 'Process')

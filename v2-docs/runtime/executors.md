@@ -86,10 +86,16 @@ cx.background_executor().spawn(async move { work() }).await;
 
 В тестовой сборке одноразовые задания пула выполняются inline, чтобы
 детерминированные тесты GPUI сохраняли порядок. Нативный E2E запускает процессы
-с `MEDIADEKA_NATIVE_E2E=1` и использует production-пулы. Для задач с прогрессом
-GPUI background task опрашивает dispatcher до чтения канала. Сам пул проверяется
-`runtime::tests::bounded_pool_runs_work_off_the_calling_thread` и
-`runtime::tests::a_panicking_job_does_not_kill_the_pool` через `dispatch`.
+с `MEDIADEKA_NATIVE_E2E=1` и использует production-пулы. Дополнительно
+`MEDIADEKA_STRICT_EXECUTORS=1` включает проверку: SQLite и файловый ввод-вывод
+обложек паникуют на потоке, открывшем окно. Пять E2E-сценариев проходят с этим
+режимом; он поймал три синхронных чтения в capture-хелперах. Для задач с
+прогрессом GPUI background task опрашивает dispatcher до чтения канала. Сам пул
+проверяется `runtime::tests::bounded_pool_runs_work_off_the_calling_thread`,
+`interactive_work_overtakes_queued_background_work`,
+`dropping_a_queued_job_skips_it_and_releases_capacity`,
+`a_full_queue_rejects_optional_work` и
+`a_panicking_job_does_not_kill_the_pool`.
 
 ## Implementation
 

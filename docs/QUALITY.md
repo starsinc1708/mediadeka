@@ -166,6 +166,8 @@ runtime/persistence — 581 прошли, 143 пропущены. Полный �
 Репрезентативный SQLite-сценарий на 10 000 локальных треках в debug-сборке:
 построение списка 28,2 мс, поиск по двум словам с `LIMIT 50` 50,2 мс
 (`local_library_ten_thousand_tracks`, запускается с `--ignored`).
-Нативный E2E: пять сценариев, evidence
-`app2/target/acceptance/native-e2e/5159d489181a4839bfcad7e1f4996890`.
+Нативный E2E: пять сценариев под `MEDIADEKA_STRICT_EXECUTORS=1`; в этом режиме
+SQLite и файловый ввод-вывод обложек паникуют, если выполняются на потоке,
+открывшем GPUI-окно. Evidence
+`app2/target/acceptance/native-e2e/62a80f1aca8b4d9e9f4c82d281bb5a8c`.
 Smoke закрывает окно сообщением Windows, `exitCode: 0`.

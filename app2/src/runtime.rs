@@ -220,6 +220,22 @@ pub(crate) fn session() -> &'static Pool {
     POOL.get_or_init(|| Pool::new("mediadeka-session", 2, 8))
 }
 
+static FOREGROUND_THREAD: OnceLock<thread::ThreadId> = OnceLock::new();
+
+pub(crate) fn mark_foreground_thread() {
+    let _ = FOREGROUND_THREAD.set(thread::current().id());
+}
+
+pub(crate) fn assert_not_foreground(operation: &str) {
+    if std::env::var_os("MEDIADEKA_STRICT_EXECUTORS").is_some()
+        && FOREGROUND_THREAD
+            .get()
+            .is_some_and(|owner| *owner == thread::current().id())
+    {
+        panic!("{operation} blocked the GPUI foreground thread");
+    }
+}
+
 pub(crate) fn database() -> &'static Pool {
     static POOL: OnceLock<Pool> = OnceLock::new();
     POOL.get_or_init(|| Pool::new("mediadeka-database", 1, 64))

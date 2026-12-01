@@ -160,7 +160,10 @@ fn native_playlist_prefetch_uses_the_rendered_rows() {
     });
     stopped.store(true, Ordering::Relaxed);
     server.join().unwrap();
-    let _ = store.disconnect_account(PROVIDER, PROFILE, || Some(()));
+    let _ = crate::runtime::wait(
+        crate::runtime::database()
+            .spawn(move || store.disconnect_account(PROVIDER, PROFILE, || Some(()))),
+    );
     result.lock().unwrap().take().unwrap().unwrap();
 }
 

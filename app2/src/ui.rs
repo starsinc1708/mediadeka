@@ -174,6 +174,7 @@ fn open_window(
     fixed_motion: Option<bool>,
     appearance: Appearance,
 ) -> gpui::Result<WindowHandle<MainView>> {
+    crate::runtime::mark_foreground_thread();
     let opened = Instant::now();
     let requested_size = size(px(width), px(height));
     let bounds = Bounds::centered(None, requested_size, cx);

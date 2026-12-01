@@ -91,6 +91,7 @@ pub(super) fn read_entry(path: &Path) -> Option<EntryImage> {
 }
 
 fn read_entry_with_age(path: &Path, permit_expired: bool) -> Option<EntryImage> {
+    crate::runtime::assert_not_foreground("artwork disk read");
     let mut file = File::open(path).ok()?;
     let metadata = file.metadata().ok()?;
     let checked_at = metadata.modified().ok()?;
@@ -179,6 +180,7 @@ pub(super) fn accept_image(
     source: Option<SourceRecord>,
     cancelled: &AtomicBool,
 ) -> io::Result<Option<Receipt>> {
+    crate::runtime::assert_not_foreground("artwork disk write");
     let root = cache_root(path).ok_or(io::ErrorKind::InvalidInput)?;
     let tag = format_tag(image).ok_or(io::ErrorKind::InvalidInput)?;
     if !(1..=RESPONSE_LIMIT).contains(&(image.bytes.len() as u64)) {
@@ -211,6 +213,7 @@ pub(super) fn accept_not_modified(
     no_store: bool,
     cancelled: &AtomicBool,
 ) -> io::Result<Option<Receipt>> {
+    crate::runtime::assert_not_foreground("artwork disk write");
     let root = cache_root(path).ok_or(io::ErrorKind::InvalidInput)?;
     let Some(source) = &prior.source else {
         return Ok(None);
@@ -435,6 +438,7 @@ fn write_atomically(path: &Path, prefix: &[u8], bytes: &[u8]) -> io::Result<()> 
 }
 
 pub(super) fn clear(profile_directory: &Path) -> io::Result<u64> {
+    crate::runtime::assert_not_foreground("artwork disk scan");
     fs::create_dir_all(profile_directory)?;
     let root = fs::canonicalize(profile_directory)?.join(ARTWORK_DIRECTORY);
     checked_directory(&root)?;
@@ -455,6 +459,7 @@ pub(super) fn clear(profile_directory: &Path) -> io::Result<u64> {
 }
 
 pub(super) fn usage(profile_directory: &Path) -> io::Result<u64> {
+    crate::runtime::assert_not_foreground("artwork disk scan");
     let Some(root) = checked_root(profile_directory)? else {
         return Ok(0);
     };

@@ -94,7 +94,9 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Result<()> {
-        let account = Store::open_default()?.preferred_account(provider)?;
+        let account = crate::runtime::wait(crate::runtime::database().spawn(move || {
+            Store::open_default().and_then(|store| store.preferred_account(provider))
+        }))?;
         let profile = account.map(|account| account.profile.id);
         self.state.begin(Intent::Startup);
         self.show_playlist(

@@ -374,6 +374,7 @@ impl Store {
     }
 
     fn connect(&self) -> Result<Connection> {
+        crate::runtime::assert_not_foreground("SQLite");
         let connection = Connection::open(&self.database)?;
         // The WAL and SHM files inherit the directory's access; 0700 there is
         // what keeps the whole profile private on a shared Unix host.

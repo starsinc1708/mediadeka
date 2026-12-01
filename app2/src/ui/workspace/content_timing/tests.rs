@@ -112,7 +112,10 @@ fn native_route_timing_waits_for_visible_catalog_data() {
     });
     stopped.store(true, Ordering::Relaxed);
     let album_requests = server.join().unwrap();
-    let _ = store.disconnect_account(provider, PROFILE, || Some(()));
+    let _ = crate::runtime::wait(
+        crate::runtime::database()
+            .spawn(move || store.disconnect_account(provider, PROFILE, || Some(()))),
+    );
     result.lock().unwrap().take().unwrap().unwrap();
     assert_eq!(album_requests, 1);
     println!("HTTP requests for album 42: {album_requests}");
