@@ -197,7 +197,7 @@ impl MainView {
         }
         self.finish_panel_drag(cx);
         self.start_pin_writer(cx);
-        if !self.shutdown_pending() {
+        if !self.shutdown_pending(cx) {
             return true;
         }
         self.shutdown_window = Some(window.window_handle());
@@ -209,7 +209,7 @@ impl MainView {
         if self.shutdown_window.is_none() {
             return;
         }
-        if self.shutdown_pending() {
+        if self.shutdown_pending(cx) {
             self.start_shutdown_timer(cx);
             return;
         }
@@ -228,13 +228,15 @@ impl MainView {
         self.finish_shutdown(cx);
     }
 
-    fn shutdown_pending(&self) -> bool {
+    fn shutdown_pending(&self, cx: &Context<Self>) -> bool {
         self.workspace.startup.writer.is_some()
             || self.history.is_writing()
             || self.pins.is_writing()
             || self.panel.is_saving()
             || self.appearance_writes.is_saving()
             || self.likes.is_writing_local()
+            || self.sound_download_settings.saving
+            || self.integrations.read(cx).is_saving()
             || (!self.workspace.startup.network_grace_elapsed && self.likes.is_writing_remote())
             || self.music.is_saving_collection_display()
     }

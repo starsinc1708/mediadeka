@@ -145,6 +145,7 @@ pub(super) struct LikeUi {
     defaults: Vec<Provider>,
     settings_error: Option<String>,
     settings_task: Option<Task<()>>,
+    settings_saving: bool,
     cached_marks: HashMap<LikeIdentity, BTreeMap<Provider, bool>>,
     write_errors: HashMap<LikeIdentity, BTreeMap<Provider, String>>,
     accounts: BTreeMap<ProviderId, String>,
@@ -158,7 +159,7 @@ pub(super) struct LikeUi {
 
 impl LikeUi {
     pub(super) fn is_writing_local(&self) -> bool {
-        self.writes.keys().any(|key| key.1.is_none())
+        self.settings_saving || self.writes.keys().any(|key| key.1.is_none())
     }
 
     pub(super) fn is_writing_remote(&self) -> bool {

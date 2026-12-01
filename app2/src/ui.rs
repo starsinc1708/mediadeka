@@ -310,6 +310,7 @@ impl MainView {
         let fluid_backdrop = Some(cx.new(|cx| fluid_glass::Backdrop::new(&player, window, cx)));
         let integrations = cx.new(|cx| Integrations::new(visible, cx));
         let integrations_subscription = cx.observe(&integrations, |view, _, cx| {
+            view.finish_shutdown(cx);
             if view.music_page() == workspace::Page::Settings {
                 cx.notify();
             }
@@ -1113,7 +1114,11 @@ fn window_controls(window: &Window, cx: &Context<MainView>) -> Div {
                 Icon::new(IconName::X).pixel_size(px(17.)).color(primary()),
                 102,
             )
-            .on_activate(|_, window, cx| native::run(Command::Close, window, cx)),
+            .on_activate(cx.listener(|view, _, window, cx| {
+                if view.close_after_saved_route(window, cx) {
+                    window.remove_window();
+                }
+            })),
         )
         .pr(px(CHROME_END_PADDING))
 }

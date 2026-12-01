@@ -5,7 +5,7 @@ use guise::{Button, Chip, Size, Variant, theme};
 use crate::providers::ProviderId;
 use crate::{
     providers::downloads::PROVIDERS,
-    storage::{Store, StoreError},
+    storage::{LocalChange, Store, StoreError},
     ui::{MainView, assets::provider_mark, components::heading, music::status},
 };
 
@@ -14,6 +14,7 @@ pub(in crate::ui) struct SoundDownloadSettings {
     enabled: Option<[bool; PROVIDERS.len()]>,
     error: Option<String>,
     task: Option<Task<()>>,
+    pub(in crate::ui) saving: bool,
     #[cfg(feature = "capture")]
     capture_origin: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
 }
@@ -32,13 +33,17 @@ impl MainView {
         }
         settings.error = None;
         let previous = settings.enabled;
+        settings.saving = changed.is_some() && previous.is_some();
         settings.task = Some(cx.spawn(async move |view, cx| {
             let result = crate::runtime::database()
                 .spawn(move || {
                     let store = Store::open_default()?;
                     if let Some((index, mut enabled)) = changed.zip(previous) {
                         enabled[index] = !enabled[index];
-                        store.set_sound_download_enabled(PROVIDERS[index], enabled[index])?;
+                        store.write_local_change(LocalChange::SoundDownload(
+                            PROVIDERS[index],
+                            enabled[index],
+                        ))?;
                         return Ok(enabled);
                     }
                     let mut enabled = [false; PROVIDERS.len()];
@@ -51,10 +56,12 @@ impl MainView {
             let _ = view.update(cx, |view, cx| {
                 let settings = &mut view.sound_download_settings;
                 settings.task = None;
+                settings.saving = false;
                 match result {
                     Ok(enabled) => settings.enabled = Some(enabled),
                     Err(error) => settings.error = Some(error.to_string()),
                 }
+                view.finish_shutdown(cx);
                 cx.notify();
             });
         }));

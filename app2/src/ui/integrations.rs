@@ -13,7 +13,7 @@ use crate::{
         submission::{Account, Delivery, Row},
     },
     playback::{ListeningSample, SoundStarted},
-    storage::Store,
+    storage::{LocalChange, Store},
 };
 
 pub(in crate::ui) struct Integrations {
@@ -119,6 +119,15 @@ impl Integrations {
         self.preferences_task.is_some()
     }
 
+    pub(in crate::ui) fn is_saving(&self) -> bool {
+        (self.initialized && self.preferences_busy())
+            || self
+                .account_tasks
+                .iter()
+                .zip(&self.rows)
+                .any(|(task, row)| task.is_some() && row.status == AccountStatus::Loading)
+    }
+
     pub(in crate::ui) fn preferences_error(&self) -> Option<&str> {
         self.preferences_error.as_deref()
     }
@@ -139,7 +148,9 @@ impl Integrations {
         self.preferences_task = Some(cx.spawn(async move |this, cx| {
             let result = crate::runtime::database()
                 .spawn(move || {
-                    Store::open_default()?.set_listening_preferences(&preferences)?;
+                    Store::open_default()?.write_local_change(
+                        LocalChange::ListeningPreferences(preferences.clone()),
+                    )?;
                     Ok::<_, crate::storage::StoreError>(preferences)
                 })
                 .await;

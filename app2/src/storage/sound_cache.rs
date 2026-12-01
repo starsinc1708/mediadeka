@@ -5,6 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use rusqlite::Connection;
+
 use crate::{music::likes::LikeIdentity, providers::ProviderId};
 
 use super::{Result, Store};
@@ -51,8 +53,8 @@ impl Store {
         )?)
     }
 
-    pub(crate) fn set_sound_download_enabled(
-        &self,
+    pub(super) fn set_sound_download_enabled_in(
+        connection: &Connection,
         provider: ProviderId,
         enabled: bool,
     ) -> Result<()> {
@@ -61,7 +63,7 @@ impl Store {
         } else {
             "INSERT OR IGNORE INTO sound_download_disabled (provider) VALUES (?1)"
         };
-        self.connect()?.execute(sql, [provider.as_str()])?;
+        connection.execute(sql, [provider.as_str()])?;
         Ok(())
     }
 

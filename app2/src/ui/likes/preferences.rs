@@ -3,7 +3,7 @@ use guise::{Button, Variant};
 
 use crate::{
     state::HomeView,
-    storage::Store,
+    storage::{LocalChange, Store},
     ui::{MainView, components::heading},
 };
 
@@ -101,20 +101,24 @@ impl MainView {
             return;
         }
         self.likes.settings_error = None;
+        self.likes.settings_saving = true;
         let task = cx.spawn(async move |view, cx| {
             let result = crate::runtime::database()
                 .spawn(move || {
-                    Store::open_default()?.set_like_defaults(&defaults)?;
+                    Store::open_default()?
+                        .write_local_change(LocalChange::LikeDefaults(defaults.clone()))?;
                     Ok::<_, crate::storage::StoreError>(defaults)
                 })
                 .await;
             let _ = view.update(cx, |view, cx| {
                 view.likes.settings_task = None;
+                view.likes.settings_saving = false;
                 match result {
                     Ok(defaults) => view.likes.defaults = defaults,
                     Err(error) => view.likes.settings_error = Some(error.to_string()),
                 }
                 view.update_player_favorite(cx);
+                view.finish_shutdown(cx);
                 cx.notify();
             });
         });

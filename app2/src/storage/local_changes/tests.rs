@@ -88,6 +88,12 @@ fn staged_local_changes_survive_process_kill_and_replay_once() {
         store.track_display().unwrap(),
         (TrackDensity::Compact, columns())
     );
+    assert_eq!(
+        store.like_defaults().unwrap(),
+        [None, Some(ProviderId::Jellyfin)]
+    );
+    assert!(!store.sound_download_enabled(ProviderId::Jellyfin).unwrap());
+    assert_eq!(store.listening_preferences().unwrap(), preferences());
     let quarantined = store
         .connect()
         .unwrap()
@@ -144,6 +150,9 @@ fn stage_changes_then_hold(profile: &Path) -> ! {
         LocalChange::Visual(visual(), GlassPalette::Acid),
         LocalChange::TrackDensity(TrackDensity::Compact),
         LocalChange::TrackColumns(columns().hidden_columns()),
+        LocalChange::LikeDefaults(vec![None, Some(ProviderId::Jellyfin)]),
+        LocalChange::SoundDownload(ProviderId::Jellyfin, false),
+        LocalChange::ListeningPreferences(preferences()),
     ] {
         stage(&connection, &change).unwrap();
     }
@@ -154,6 +163,14 @@ fn stage_changes_then_hold(profile: &Path) -> ! {
     fs::write(profile.join("staged"), []).unwrap();
     loop {
         thread::park();
+    }
+}
+
+fn preferences() -> Preferences {
+    Preferences {
+        discord_enabled: true,
+        discord_application_id: "42".into(),
+        ..Default::default()
     }
 }
 

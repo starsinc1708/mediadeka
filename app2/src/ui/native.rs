@@ -4,7 +4,6 @@ use gpui::{App, Window};
 pub(super) enum Command {
     Minimize,
     ToggleMaximize,
-    Close,
 }
 
 #[cfg(windows)]
@@ -15,7 +14,7 @@ mod win32 {
         UI::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
             WindowsAndMessaging::{
-                IsIconic, PostMessageW, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE,
+                IsIconic, PostMessageW, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE,
                 SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SystemParametersInfoW,
                 WM_SYSCOMMAND,
             },
@@ -38,7 +37,6 @@ mod win32 {
             Command::Minimize => SC_MINIMIZE,
             Command::ToggleMaximize if window.is_maximized() => SC_RESTORE,
             Command::ToggleMaximize => SC_MAXIMIZE,
-            Command::Close => SC_CLOSE,
         };
         // The HWND belongs to the live GPUI Window. Posting keeps Win32 window
         // callbacks out of the current GPUI update.
@@ -104,7 +102,6 @@ pub(super) fn run(command: Command, window: &mut Window, _: &mut App) {
     match command {
         Command::Minimize => window.minimize_window(),
         Command::ToggleMaximize => window.zoom_window(),
-        Command::Close => window.remove_window(),
     }
 }
 

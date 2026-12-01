@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     appearance::{GlassPalette, TrackColumnVisibility, TrackDensity},
+    integrations::Preferences,
+    model::ProviderId,
     visual::{AudioResponse, VisualFlags, VisualSettings},
 };
 
@@ -36,6 +38,9 @@ pub(crate) enum LocalChange {
     Visual(VisualSettings, GlassPalette),
     TrackDensity(TrackDensity),
     TrackColumns(u8),
+    LikeDefaults(Vec<Option<ProviderId>>),
+    SoundDownload(ProviderId, bool),
+    ListeningPreferences(Preferences),
 }
 
 impl LocalChange {
@@ -54,6 +59,19 @@ impl LocalChange {
             Self::TrackColumns(bits) if TrackColumnVisibility::parse(*bits).is_none() => {
                 Err(StoreError::InvalidData)
             }
+            Self::LikeDefaults(defaults)
+                if defaults.is_empty()
+                    || defaults
+                        .iter()
+                        .enumerate()
+                        .any(|(index, provider)| defaults[..index].contains(provider)) =>
+            {
+                Err(StoreError::InvalidData)
+            }
+            Self::ListeningPreferences(preferences) => preferences
+                .clone()
+                .validate()
+                .map_err(|_| StoreError::InvalidData),
             Self::Visual(visual, _)
                 if !visual.intensity.is_finite()
                     || !visual.speed.is_finite()
@@ -111,6 +129,13 @@ impl LocalChange {
                 connection,
                 TrackColumnVisibility::parse(bits).ok_or(StoreError::InvalidData)?,
             )?,
+            Self::LikeDefaults(defaults) => Store::set_like_defaults_in(connection, &defaults)?,
+            Self::SoundDownload(provider, enabled) => {
+                Store::set_sound_download_enabled_in(connection, provider, enabled)?
+            }
+            Self::ListeningPreferences(preferences) => {
+                Store::set_listening_preferences_in(connection, &preferences)?
+            }
         }
         Ok(())
     }

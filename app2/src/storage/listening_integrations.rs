@@ -1,4 +1,4 @@
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::integrations::{Preferences, Service};
@@ -37,8 +37,16 @@ impl Store {
             .unwrap_or_default())
     }
 
+    #[cfg(test)]
     pub(crate) fn set_listening_preferences(&self, preferences: &Preferences) -> Result<()> {
-        self.connect()?.execute(
+        Self::set_listening_preferences_in(&self.connect()?, preferences)
+    }
+
+    pub(super) fn set_listening_preferences_in(
+        connection: &Connection,
+        preferences: &Preferences,
+    ) -> Result<()> {
+        connection.execute(
             "INSERT INTO listening_preferences (singleton, payload) VALUES (1, ?1)
              ON CONFLICT (singleton) DO UPDATE SET payload = excluded.payload",
             [serde_json::to_string(preferences)?],

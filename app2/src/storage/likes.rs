@@ -62,8 +62,16 @@ impl Store {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn set_like_defaults(&self, defaults: &[Option<ProviderId>]) -> Result<()> {
-        self.connect()?.execute(
+        Self::set_like_defaults_in(&self.connect()?, defaults)
+    }
+
+    pub(super) fn set_like_defaults_in(
+        connection: &Connection,
+        defaults: &[Option<ProviderId>],
+    ) -> Result<()> {
+        connection.execute(
             "INSERT INTO like_destinations(id,payload) VALUES(1,?1)
              ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
             [serde_json::to_string(defaults)?],
