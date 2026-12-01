@@ -139,6 +139,19 @@ impl State {
         &self.screen
     }
 
+    pub(crate) fn has_pending_account_change(&self) -> bool {
+        self.pending.as_ref().is_some_and(|request| {
+            matches!(
+                request.intent,
+                Intent::SignIn(_)
+                    | Intent::Connect(_)
+                    | Intent::Disconnect(_)
+                    | Intent::SwitchAccount
+                    | Intent::Guest
+            )
+        })
+    }
+
     pub(crate) fn home_view(&self) -> Option<(&HomeView, bool)> {
         match &self.screen {
             Screen::Home(home) => Some((home, false)),

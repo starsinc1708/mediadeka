@@ -244,6 +244,7 @@ impl MainView {
 
     fn shutdown_pending(&self, cx: &Context<Self>) -> bool {
         self.workspace.startup.writer.is_some()
+            || self.state.has_pending_account_change()
             || self.history.is_writing()
             || self.pins.is_writing()
             || self.panel.is_saving()

@@ -548,6 +548,7 @@ impl MainView {
         if !was_showing_cached_home && !self.workspace.on_settings() && !request.is_startup() {
             self.reset_scroll();
         }
+        self.finish_shutdown(cx);
         cx.notify();
     }
 
@@ -612,6 +613,7 @@ impl MainView {
         self.reset_scroll();
         self.set_connection_open(false);
         window.focus(&self.focus, cx);
+        self.finish_shutdown(cx);
         cx.notify();
     }
 
@@ -624,6 +626,7 @@ impl MainView {
             login.phase = Phase::Finished;
         }
         window.focus(&self.connection_focus, cx);
+        self.finish_shutdown(cx);
         cx.notify();
     }
 
@@ -631,6 +634,7 @@ impl MainView {
         self.state.cancel();
         self.reset_scroll();
         window.focus(&self.focus, cx);
+        self.finish_shutdown(cx);
         cx.notify();
     }
 

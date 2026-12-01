@@ -35,6 +35,27 @@ fn cancelled_attempt_cannot_update_screen_or_startup_route() {
 }
 
 #[test]
+fn account_mutations_remain_pending_until_cancelled_or_finished() {
+    let mut state = State::default();
+    let _startup = state.begin(Intent::Startup);
+    assert!(!state.has_pending_account_change());
+    state.cancel();
+    assert!(!state.has_pending_account_change());
+
+    let sign_in = state.begin(Intent::SignIn(ProviderId::Spotify));
+    assert!(state.has_pending_account_change());
+    assert!(state.finish(&sign_in, Screen::Welcome));
+    assert!(!state.has_pending_account_change());
+
+    state.begin(Intent::Refresh);
+    assert!(!state.has_pending_account_change());
+    state.begin(Intent::Disconnect(ProviderId::Spotify));
+    assert!(state.has_pending_account_change());
+    state.cancel();
+    assert!(!state.has_pending_account_change());
+}
+
+#[test]
 fn startup_preview_presents_a_saved_guest_snapshot_before_any_fetch() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path()).unwrap();

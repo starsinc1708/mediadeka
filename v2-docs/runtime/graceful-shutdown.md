@@ -11,6 +11,8 @@ sources:
   - app2/src/ui/likes.rs
   - app2/src/ui/workspace/pins/commands.rs
   - app2/src/ui/music/collections/views.rs
+  - app2/src/ui/login.rs
+  - app2/src/state.rs
   - app2/src/storage/local_changes.rs
 depends_on:
   - runtime.executors
@@ -50,6 +52,10 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
   выбор назначений лайков и политику загрузки оригиналов. Чтение панели без ожидающих изменений
   не задерживает выход. Изменение ширины записывается и при закрытии окна
   во время перетаскивания.
+- `shutdown_pending` учитывает незавершённое изменение аккаунта: вход,
+  подключение, отключение, переключение и выбор гостя. Завершение или отмена
+  запроса вызывает `finish_shutdown`; запросы `Startup` и `Refresh` выход не
+  задерживают.
 - Каждый writer вызывает `finish_shutdown`; последний снимает окно через
   `cx.defer` и `window.remove_window()`.
 - `SHUTDOWN_GRACE` ограничивает ожидание удалённых лайков. Локальные
