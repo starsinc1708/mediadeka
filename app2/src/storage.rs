@@ -742,6 +742,40 @@ impl Store {
         playlists::delete_account_favorites(&transaction, provider, id)?;
         likes::delete_account_like_links(&transaction, provider, id)?;
         music::delete_account_snapshots(&transaction, provider, id)?;
+        // Audio downloaded under this account is not shared with a profile it
+        // was never fetched for. Keep identities another profile still owns and
+        // queue the rest for file removal after the transaction commits.
+        let cached = {
+            let mut statements = transaction.prepare(
+                "SELECT DISTINCT identity FROM sound_cache_origin
+                 WHERE provider = ?1 AND profile_id = ?2",
+            )?;
+            statements
+                .query_map(params![provider.as_str(), id], |row| {
+                    row.get::<_, String>(0)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        transaction.execute(
+            "DELETE FROM sound_cache_origin WHERE provider = ?1 AND profile_id = ?2",
+            params![provider.as_str(), id],
+        )?;
+        for identity in cached {
+            let shared: bool = transaction.query_row(
+                "SELECT EXISTS (SELECT 1 FROM sound_cache_origin WHERE identity = ?1)",
+                [&identity],
+                |row| row.get(0),
+            )?;
+            if shared {
+                continue;
+            }
+            transaction.execute(
+                "INSERT OR IGNORE INTO sound_cache_garbage (file_name)
+                 SELECT file_name FROM sound_cache WHERE identity = ?1",
+                [&identity],
+            )?;
+            transaction.execute("DELETE FROM sound_cache WHERE identity = ?1", [&identity])?;
+        }
         transaction.execute(
             "INSERT INTO credential_cleanup (provider, credential_ref) VALUES (?1, ?2)
              ON CONFLICT DO NOTHING",
@@ -753,6 +787,9 @@ impl Store {
         )?;
         if !commit_if_current(transaction, permit)? {
             return Ok(None);
+        }
+        if let Err(error) = self.clean_sound_cache() {
+            eprintln!("Не удалось очистить аудиокэш Mediadeka: {error}");
         }
         report_credential_cleanup(cleanup_credentials(&connection));
         Ok(Some(route))

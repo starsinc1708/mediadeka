@@ -151,7 +151,7 @@ impl Store {
         Ok(true)
     }
 
-    pub(super) fn clean_sound_cache(&self) -> Result<()> {
+    pub(crate) fn clean_sound_cache(&self) -> Result<()> {
         let directory = self.audio_directory();
         let connection = self.connect()?;
         let files = {
@@ -245,5 +245,48 @@ mod tests {
         );
         assert!(reopened.cached_audio(&last).unwrap().is_some());
         assert_eq!(reopened.cached_recordings().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn disconnecting_an_account_removes_its_cached_audio() {
+        use crate::providers::{Capabilities, Credentials, Profile, Session};
+
+        let session = Session {
+            provider: ProviderId::Jellyfin,
+            profile: Profile {
+                id: "profile".into(),
+                name: "Account".into(),
+            },
+            credentials: Credentials::Jellyfin {
+                server: "http://127.0.0.1:1/".into(),
+                device: "test-device".into(),
+                access_token: "test-token".into(),
+            },
+            capabilities: Capabilities {
+                home: true,
+                profile_selection: false,
+                device_code: true,
+            },
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        assert!(store.use_account(&session, || Some(()), || {}).unwrap());
+        let file = directory.path().join("cached.bin");
+        fs::write(&file, b"12345678").unwrap();
+        let quality = AudioQuality::new("mp3".into(), Some(128_000), 44_100);
+        let entry = entry("cached");
+        assert!(
+            store
+                .publish_with_limit(&entry, &file, &quality, 1 << 20)
+                .unwrap()
+        );
+        let path = store.cached_audio(&entry).unwrap().unwrap().path;
+
+        store
+            .disconnect_account(ProviderId::Jellyfin, "profile", || Some(()))
+            .unwrap();
+        assert!(store.cached_audio(&entry).unwrap().is_none());
+        assert!(!path.exists());
     }
 }
