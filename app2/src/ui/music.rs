@@ -15,6 +15,7 @@ mod relations;
 pub(in crate::ui) mod release_profile;
 mod search;
 mod source_links;
+mod virtual_rows;
 
 pub(super) use prefetch::PrefetchReport;
 

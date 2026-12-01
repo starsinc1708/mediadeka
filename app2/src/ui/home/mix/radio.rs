@@ -35,7 +35,7 @@ impl MainView {
         data.page.reference.kind == ObjectKind::Artist && self.has_radio_connections()
     }
 
-    fn has_radio_connections(&self) -> bool {
+    pub(in crate::ui) fn has_radio_connections(&self) -> bool {
         self.state.home_view().is_some_and(|(home, _)| {
             home.accounts
                 .iter()

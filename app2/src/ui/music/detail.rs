@@ -41,7 +41,7 @@ use crate::{
 
 use super::{
     PlaybackAction,
-    artist_profile::{FocusRestore, ReleaseFilters, ReleaseFocus},
+    artist_profile::{Discography, FocusRestore, ReleaseFilters, ReleaseFocus},
     catalog_route, detail_style, heading,
     release_profile::ReleaseView,
     run_job, status,
@@ -60,6 +60,7 @@ pub(super) struct Detail {
     pub(super) show_all_tracks: bool,
     pub(super) singles_filter: Option<bool>,
     pub(super) artist: Option<ArtistProfile>,
+    pub(super) discography: Discography,
     pub(super) release_filters: ReleaseFilters,
     pub(super) artist_return: Option<ReleaseFocus>,
     pub(super) artist_restore: Option<FocusRestore>,
@@ -79,6 +80,7 @@ impl Detail {
             show_all_tracks: false,
             singles_filter: None,
             artist: None,
+            discography: Default::default(),
             release_filters: ReleaseFilters::default(),
             artist_return: None,
             artist_restore: None,
@@ -237,6 +239,7 @@ impl MainView {
                 let mut detail = Detail::new(target.clone());
                 if let PageState::Artist(location) = self.workspace.routes.state() {
                     detail.release_filters = location.filters.clone();
+                    detail.show_all_tracks = location.show_all_tracks;
                     detail.artist_return = location.focus.clone();
                     detail.artist_restore = location
                         .focus
@@ -302,7 +305,7 @@ impl MainView {
                                 view.music.artist_discography = Some(page.clone());
                             }
                             if detail.artist.is_none() {
-                                detail.artist = Some(ArtistProfile::from_source(page.clone()));
+                                detail.set_artist(Some(ArtistProfile::from_source(page.clone())));
                             }
                         }
                         detail.hidden = false;
@@ -322,9 +325,9 @@ impl MainView {
                         detail.data = profile.sources.first().cloned();
                         if detail.data.is_some() {
                             detail.hidden = false;
-                            detail.artist = Some(profile);
+                            detail.set_artist(Some(profile));
                         } else {
-                            detail.artist = None;
+                            detail.set_artist(None);
                         }
                     }
                     PageUpdate::Release(profile) => {
@@ -371,7 +374,7 @@ impl MainView {
                             } else {
                                 detail.hidden = true;
                                 detail.data = None;
-                                detail.artist = None;
+                                detail.set_artist(None);
                                 detail.links.clear();
                             }
                             view.forget_account_playlists(provider, None, cx);
@@ -1141,7 +1144,7 @@ impl MainView {
                     tracks: tracks.map(IntoElement::into_any_element),
                     related: related.map(IntoElement::into_any_element),
                     releases: self
-                        .artist_releases(detail, compact, clearance, cx)
+                        .artist_releases(detail, compact, content_width, clearance, cx)
                         .or_else(|| self.object_releases(detail, data, compact, cx))
                         .map(IntoElement::into_any_element),
                     biography: artist.map_or_else(
@@ -1182,7 +1185,7 @@ impl MainView {
                         .children(related),
                 )
                 .children(status.take())
-                .children(self.artist_releases(detail, compact, clearance, cx).or_else(|| self.object_releases(detail, data, compact, cx)))
+                .children(self.artist_releases(detail, compact, content_width, clearance, cx).or_else(|| self.object_releases(detail, data, compact, cx)))
                 .children(artist.map_or_else(
                     || self.artist_biography(&data.page, cx).map(IntoElement::into_any_element),
                     |profile| self.artist_information(profile).map(IntoElement::into_any_element),

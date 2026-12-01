@@ -15,11 +15,11 @@ mod scrollbar;
 mod snapshot;
 mod table;
 
-use std::cell::Cell;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use std::{cell::Cell, collections::HashMap};
 
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, ListAlignment, ListOffset, ListState, Pixels,
@@ -213,6 +213,8 @@ pub(super) struct PlaylistUi {
     pub(super) search: Entity<TextInput>,
     editor: Entity<TextInput>,
     list: ListState,
+    row_focus: super::components::focus_rows::FocusRows<(usize, String)>,
+    row_height: Pixels,
     open: Option<OpenPlaylist>,
     snapshots: snapshot::Cache,
     menu: Option<popup::Menu>,
@@ -295,7 +297,7 @@ impl PlaylistUi {
             let ui = &mut view.playlist;
             if ui.query != query {
                 ui.query = query;
-                ui.project(true);
+                ui.project(true, cx);
                 view.reset_list_prefetch(cx);
                 cx.notify();
             }
@@ -311,6 +313,8 @@ impl PlaylistUi {
                     .tab_order(26)
             }),
             list,
+            row_focus: Default::default(),
+            row_height: px(crate::appearance::TrackDensity::default().row_height()),
             open: None,
             snapshots: snapshot::Cache::default(),
             menu: None,
@@ -338,7 +342,7 @@ impl PlaylistUi {
         }
     }
 
-    fn project(&mut self, preserve_hero_scroll: bool) {
+    fn project(&mut self, preserve_hero_scroll: bool, cx: &App) {
         let removed = self
             .open
             .as_ref()
@@ -348,10 +352,28 @@ impl PlaylistUi {
         };
         let previous = self.list.logical_scroll_top();
         open.project(&self.query, self.sort, removed);
-        self.list.reset_with_uniform_height(
-            open.visible.len() + page::PREFIX_ROWS + usize::from(open.visible.is_empty()),
-            px(page::ROW_HEIGHT),
-        );
+        let keys = open
+            .playlist()
+            .map(|data| {
+                let mut next = HashMap::new();
+                let occurrences = data
+                    .tracks
+                    .iter()
+                    .map(|track| {
+                        let occurrence = next.entry(track.id.as_str()).or_insert(0);
+                        let value = *occurrence;
+                        *occurrence += 1;
+                        value
+                    })
+                    .collect::<Vec<_>>();
+                open.visible
+                    .iter()
+                    .map(|&i| (occurrences[i], data.tracks[i].id.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.row_focus
+            .sync(&self.list, keys, page::PREFIX_ROWS, 1, self.row_height, cx);
         let restored = self.pending_offset.filter(|offset| {
             open.complete_snapshot().is_some()
                 || (open.snapshot().is_some()
@@ -369,9 +391,6 @@ impl PlaylistUi {
             } else if previous.item_ix < page::PREFIX_ROWS {
                 self.list.scroll_to(previous);
             }
-        } else if previous.item_ix > 0 || previous.offset_in_item > px(0.) {
-            // A refreshed snapshot keeps the row the reader is looking at.
-            self.list.scroll_to(previous);
         }
     }
 }

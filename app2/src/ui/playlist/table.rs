@@ -151,7 +151,7 @@ impl MainView {
                 let sort = Sort::ALL[index];
                 if view.playlist.sort != sort {
                     view.playlist.sort = sort;
-                    view.playlist.project(true);
+                    view.playlist.project(true, cx);
                     view.reset_list_prefetch(cx);
                 }
             },
@@ -164,7 +164,7 @@ impl MainView {
 
     pub(super) fn playlist_row(
         &self,
-        index: usize,
+        (index, position): (usize, usize),
         track: &PlaylistTrack,
         layout: Layout,
         active: bool,
@@ -225,6 +225,9 @@ impl MainView {
             }
         });
         let row = button(("playlist-row", index), title, 100 + index as isize * 3)
+            .when_some(self.playlist.row_focus.get(position), |row, handle| {
+                row.track_focus(&handle.clone().tab_index(order))
+            })
             .accessibility_id(format!("playlist-row-{index}"))
             .role(Role::ListItem)
             .aria_selected(selected)

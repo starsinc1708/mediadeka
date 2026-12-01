@@ -33,7 +33,6 @@ pub(in crate::ui) mod playlist {
         pub const CONTROL: f32 = 32.;
         pub const CONTROL_SMALL: f32 = 26.;
         pub const GLYPH: f32 = 16.;
-        pub const ROW: f32 = 42.;
         pub const HEADER: f32 = 32.;
         pub const THUMB: f32 = 34.;
         pub const LIST_ROW: f32 = 52.;

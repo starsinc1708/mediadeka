@@ -22,7 +22,6 @@ use guise::{Button, IconName, Size, Variant};
 
 pub(super) const PREFIX_ROWS: usize = 2;
 pub(super) const TOOLBAR_ITEM: usize = 1;
-pub(super) const ROW_HEIGHT: f32 = metrics::ROW;
 const COMPACT_HEIGHT: f32 = 560.;
 pub(super) const PINNED_SEARCH_ROW: f32 = 42.;
 
@@ -154,14 +153,37 @@ impl OpenPlaylist {
 }
 
 impl MainView {
+    pub(in crate::ui) fn apply_track_density(&mut self, density: TrackDensity) {
+        if self.track_density != density {
+            self.track_density = density;
+            let ui = &mut self.playlist;
+            let mut anchor = ui.list.logical_scroll_top();
+            let height = px(density.row_height());
+            if anchor.item_ix >= PREFIX_ROWS {
+                anchor.offset_in_item *= f32::from(height) / f32::from(ui.row_height);
+            }
+            ui.row_height = height;
+            let count = ui.list.item_count();
+            ui.list.splice_focusable(
+                0..count,
+                (0..count).map(|i| {
+                    i.checked_sub(PREFIX_ROWS)
+                        .and_then(|i| ui.row_focus.get(i))
+                        .cloned()
+                }),
+            );
+            ui.list.clone().with_uniform_item_height(ui.row_height);
+            ui.list.scroll_to(anchor);
+        }
+    }
+
     pub(in crate::ui) fn choose_track_density(
         &mut self,
         density: TrackDensity,
     ) -> Result<(), StoreError> {
         if self.track_density != density {
             Store::open_default()?.save_track_density(density)?;
-            self.track_density = density;
-            self.playlist.list.remeasure();
+            self.apply_track_density(density);
         }
         Ok(())
     }
@@ -467,7 +489,14 @@ impl MainView {
             && (!same_snapshot || player.identifies(&open.target.key, snapshot.revision, original));
         let selected = open.selected == Some(original);
         layout
-            .table_inset(self.playlist_row(original, track, layout, active, selected, cx))
+            .table_inset(self.playlist_row(
+                (original, index - PREFIX_ROWS),
+                track,
+                layout,
+                active,
+                selected,
+                cx,
+            ))
             .into_any_element()
     }
 

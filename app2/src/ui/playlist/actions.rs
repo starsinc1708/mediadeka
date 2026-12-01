@@ -277,7 +277,7 @@ impl MainView {
         ui.notice = None;
         let previewed = ui.preview_local_edit(&change);
         if matches!(ui.pending_local_edit, Some(PendingEdit::RemoveTrack { .. })) {
-            ui.project(false);
+            ui.project(false, cx);
         }
         let cancelled = Arc::new(AtomicBool::new(false));
         let import = match &change {
@@ -383,7 +383,7 @@ impl MainView {
                             (ChangeError::TrackChanged, Some(PendingEdit::RemoveTrack { id, .. }))
                             if view.shows_import_destination(Some(*id)));
                         if let Some(preview) = preview {
-                            view.playlist.undo_local_edit_preview(preview);
+                            view.playlist.undo_local_edit_preview(preview, cx);
                             view.sync_library_local_playlists(cx);
                         }
                         if import.is_none_or(|target| view.shows_import_destination(target)) {
@@ -462,7 +462,7 @@ impl MainView {
             ui.restore_playlist_selection();
             ui.pending_selection = None;
             ui.menu = None;
-            ui.project(false);
+            ui.project(false, cx);
         }
         self.sync_library_local_playlists(cx);
         self.refresh_local_playlists(cx);

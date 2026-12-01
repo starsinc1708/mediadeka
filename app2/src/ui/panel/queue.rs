@@ -38,7 +38,7 @@ use crate::{
 };
 
 const QUEUE_ROW_HEIGHT: f32 = 31.;
-const FLUID_QUEUE_ROW_HEIGHT: f32 = 48.;
+pub(super) const FLUID_QUEUE_ROW_HEIGHT: f32 = 48.;
 const FLUID_QUEUE_COVER: f32 = 32.;
 const DRAG_GRAB_Y: f32 = 14.;
 
@@ -188,7 +188,7 @@ impl MainView {
         let now = motion.borrow().now();
         let list_state = self.panel.queue_list.clone();
         let panel_focus = self.panel.focus.clone();
-        let row_focuses = Rc::new(RefCell::new(HashMap::new()));
+        let row_focuses = self.panel.queue_focus.handles();
         let style = track_row::Style::new(cx, self.fluid_high_contrast(cx));
         motion
             .borrow_mut()
@@ -303,15 +303,9 @@ impl MainView {
                         .top(offset - px(8. * (1. - appearance)))
                         .opacity(0.30 + 0.70 * appearance)
                         .when(lifted, |row| row.opacity(0.));
-                        let row = {
-                            let state =
-                                window.use_keyed_state(("queue-row-focus", id), cx, |_, cx| {
-                                    cx.focus_handle().tab_stop(true)
-                                });
-                            let handle = state.read(cx).clone().tab_index(620 + index as isize);
-                            row_focuses.borrow_mut().insert(id, handle.clone());
-                            row.track_focus(&handle)
-                        };
+                        let row = row.when_some(row_focuses.get(&id), |row, focus| {
+                            row.track_focus(&focus.clone().tab_index(620 + index as isize))
+                        });
                         let row = row.when(data.can_move(), |row| {
                             let deletion = DeleteUpcoming {
                                 motion: motion.clone(),
@@ -440,7 +434,7 @@ struct DeleteUpcoming {
     motion: Rc<RefCell<QueueMotion>>,
     list: ListState,
     panel_focus: FocusHandle,
-    row_focuses: Rc<RefCell<HashMap<usize, FocusHandle>>>,
+    row_focuses: Rc<HashMap<usize, FocusHandle>>,
     animated: bool,
 }
 
@@ -465,7 +459,7 @@ impl DeleteUpcoming {
             .flatten()
             .filter(|&index| visible(index))
             .filter_map(|index| bar.queued(index))
-            .find_map(|(id, _)| self.row_focuses.borrow().get(&id).cloned());
+            .find_map(|(id, _)| self.row_focuses.get(&id).cloned());
         let outgoing = row_bounds(&self.list, row.index, row.current)
             .filter(|_| self.animated && window.rendered_span(queue_span(row.id)).is_some());
         let neighbors = if outgoing.is_some() {

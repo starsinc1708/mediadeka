@@ -55,6 +55,7 @@ impl MainView {
             selected: None,
             visible_audio: false,
         });
+        ui.row_focus = Default::default();
         ui.list.reset(super::page::PREFIX_ROWS);
         self.load_playlist(false, cx);
     }
@@ -198,7 +199,7 @@ impl MainView {
             .complete_snapshot()
             .and_then(|snapshot| snapshot.receipt());
         ui.restore_playlist_selection();
-        ui.project(false);
+        ui.project(false, cx);
         if let Some(receipt) = receipt {
             self.observe_prefetched_playlist(receipt);
         }
@@ -261,7 +262,7 @@ impl MainView {
                 if !unchanged {
                     open.content = Content::Loaded(snapshot);
                     ui.restore_playlist_selection();
-                    ui.project(false);
+                    ui.project(false, cx);
                 }
                 ui.pending_selection = None;
                 if let Some(receipt) = receipt {
@@ -290,6 +291,7 @@ impl MainView {
                 }
                 open.content = Content::Error(playlist_failure(&key, &error));
                 ui.menu = None;
+                ui.row_focus = Default::default();
                 ui.list.reset(super::page::PREFIX_ROWS);
             }
         }
@@ -314,6 +316,7 @@ impl MainView {
             open.visible_audio = false;
             open.selected = None;
             ui.menu = None;
+            ui.row_focus = Default::default();
             ui.list.reset(super::page::PREFIX_ROWS);
             self.load_playlist(false, cx);
         }

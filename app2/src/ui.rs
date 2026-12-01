@@ -394,7 +394,7 @@ impl MainView {
             let state = player.read(cx).snapshot();
             if view.player_snapshot != state {
                 if view.player_snapshot.queue_revision != state.queue_revision {
-                    view.panel.update_queue_list(state.queue_len);
+                    view.panel.update_queue_list(player.read(cx), cx);
                 }
                 view.player_snapshot = state;
                 view.refresh_genius_credits(cx);
@@ -586,7 +586,7 @@ impl MainView {
                 })
                 .await;
             let _ = view.update(cx, |view, cx| {
-                view.track_density = density;
+                view.apply_track_density(density);
                 view.track_column_visibility = columns;
                 cx.notify();
             });

@@ -20,7 +20,12 @@ use crate::{
     },
 };
 
-use super::super::{detail::Detail, focus::RevealFocusedItem, heading};
+use super::super::{
+    detail::Detail,
+    focus::RevealFocusedItem,
+    heading,
+    virtual_rows::{LARGE_SECTION, virtual_rows},
+};
 use super::{ReleaseFilters, ReleaseFocus};
 
 #[derive(Clone, Copy)]
@@ -62,6 +67,7 @@ impl MainView {
         &self,
         detail: &Detail,
         compact: bool,
+        width: f32,
         top_clearance: Pixels,
         cx: &Context<Self>,
     ) -> Option<Div> {
@@ -103,23 +109,7 @@ impl MainView {
             ),
             ("artist-type-ep", "EP", Filter::Kind(Some(ReleaseKind::Ep))),
         ];
-        let mut releases: Vec<_> = profile
-            .releases
-            .iter()
-            .filter(|release| filters.accepts(release))
-            .collect();
-        releases.sort_by(|left, right| {
-            let order = match (&left.date, &right.date) {
-                (Some(left), Some(right)) if filters.oldest_first => left.cmp(right),
-                _ => right.date.cmp(&left.date),
-            };
-            order.then_with(|| {
-                left.variants[0]
-                    .item
-                    .title
-                    .cmp(&right.variants[0].item.title)
-            })
-        });
+        let releases = detail.discography.indices.clone();
         let release_count = releases.len();
         let controls = div()
             .flex()
@@ -171,6 +161,92 @@ impl MainView {
                     ),
                 ],
             ));
+        let gap = if compact { 8. } else { 12. };
+        let render_card = move |view: &MainView,
+                                detail: &Detail,
+                                position,
+                                index: usize,
+                                cx: &Context<MainView>| {
+            let release = detail.artist.as_ref()?.releases.get(index)?;
+            let mut variants = release
+                .variants
+                .iter()
+                .filter(|source| detail.release_filters.accepts_source(source));
+            let first = variants.next()?;
+            Some(view.artist_release_card(
+                detail,
+                release,
+                first,
+                variants,
+                compact,
+                top_clearance,
+                400 + position as isize * 8,
+                cx,
+            ))
+        };
+        let cards =
+            if release_count > LARGE_SECTION {
+                let edge = if compact { 112. } else { 144. };
+                let columns = ((width + gap) / (edge + 12. + gap)).floor().max(1.) as usize;
+                let controls_per_line = ((edge + 2.) / 27.).floor() as usize;
+                let controls_height =
+                    27. * detail.discography.max_actions.div_ceil(controls_per_line) as f32;
+                let caption = if detail.discography.has_caption {
+                    21.
+                } else {
+                    0.
+                };
+                let stride = px(edge + 54. + caption + controls_height + gap);
+                let restore = detail
+                    .artist_restore
+                    .as_ref()
+                    .and_then(|focus| {
+                        releases.iter().position(|&i| {
+                            profile.releases[i]
+                                .variants
+                                .iter()
+                                .any(|source| focus.source.targets(source))
+                        })
+                    })
+                    .map(|i| i / columns);
+                let view = cx.weak_entity();
+                virtual_rows(
+                    "artist-release-rows",
+                    release_count.div_ceil(columns),
+                    stride,
+                    px(gap),
+                    restore,
+                    move |row, cx| {
+                        view.update(cx, |view, cx| {
+                            let start = row * columns;
+                            let Some(detail) = view.displayed_music_object() else {
+                                return div().into_any_element();
+                            };
+                            let children = releases[start..(start + columns).min(release_count)]
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(offset, &index)| {
+                                    render_card(view, detail, start + offset, index, cx)
+                                });
+                            div()
+                                .flex()
+                                .gap(px(gap))
+                                .children(children)
+                                .into_any_element()
+                        })
+                        .unwrap_or_else(|_| div().into_any_element())
+                    },
+                )
+            } else {
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(gap))
+                    .children(releases.iter().copied().enumerate().filter_map(
+                        |(position, index)| render_card(self, detail, position, index, cx),
+                    ))
+                    .into_any_element()
+            };
         Some(div().child(div().id("artist-discography").accessibility_id("artist-discography")
             .role(Role::Group).aria_label("Дискография")
             .flex().flex_col().gap(px(10.))
@@ -187,13 +263,7 @@ impl MainView {
                 section.child(div().id("artist-discography-empty").accessibility_id("artist-discography-empty")
                     .role(Role::Label).aria_label(message).text_color(secondary()).child(message))
             })
-            .child(div().flex().flex_wrap().gap(px(if compact { 8. } else { 12. })).children(
-                releases.into_iter().enumerate().filter_map(|(index, release)| {
-                    let mut variants = release.variants.iter().filter(|source| filters.accepts_source(source));
-                    let first = variants.next()?;
-                    Some(self.artist_release_card(detail, release, first, variants, compact, top_clearance, 400 + index as isize * 8, cx))
-                }),
-            ))))
+            .child(cards)))
     }
 
     fn artist_filter(
@@ -231,6 +301,7 @@ impl MainView {
             .on_activate(cx.listener(move |view, _, _, cx| {
                 if let Some(detail) = view.music.object.as_mut() {
                     filter.apply(&mut detail.release_filters);
+                    detail.update_discography();
                     detail.artist_return = None;
                     detail.artist_restore = None;
                     view.reset_list_prefetch(cx);

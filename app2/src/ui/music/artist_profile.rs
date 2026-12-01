@@ -45,6 +45,7 @@ impl ReleaseFilters {
 pub(in crate::ui) struct ArtistLocation {
     pub(in crate::ui) scroll: Pixels,
     pub(super) filters: ReleaseFilters,
+    pub(super) show_all_tracks: bool,
     pub(super) focus: Option<ReleaseFocus>,
 }
 
@@ -100,6 +101,68 @@ impl FocusRestore {
     }
 }
 
+#[derive(Default)]
+pub(super) struct Discography {
+    indices: std::rc::Rc<[usize]>,
+    max_actions: usize,
+    has_caption: bool,
+}
+
+impl Detail {
+    pub(super) fn set_artist(&mut self, profile: Option<ArtistProfile>) {
+        self.artist = profile;
+        self.update_discography();
+    }
+
+    fn update_discography(&mut self) {
+        let Some(profile) = &self.artist else {
+            self.discography = Discography::default();
+            return;
+        };
+        let filters = &self.release_filters;
+        let mut releases: Vec<_> = profile
+            .releases
+            .iter()
+            .enumerate()
+            .filter(|(_, release)| filters.accepts(release))
+            .map(|(index, _)| index)
+            .collect();
+        releases.sort_by(|&left, &right| {
+            let (left, right) = (&profile.releases[left], &profile.releases[right]);
+            let order = match (&left.date, &right.date) {
+                (Some(left), Some(right)) if filters.oldest_first => left.cmp(right),
+                _ => right.date.cmp(&left.date),
+            };
+            order.then_with(|| {
+                left.variants[0]
+                    .item
+                    .title
+                    .cmp(&right.variants[0].item.title)
+            })
+        });
+        let max_actions = releases
+            .iter()
+            .map(|&i| {
+                profile.releases[i]
+                    .variants
+                    .iter()
+                    .filter(|v| filters.accepts_source(v))
+                    .count()
+                    + 1
+            })
+            .max()
+            .unwrap_or(1);
+        let has_caption = releases
+            .iter()
+            .any(|&i| profile.releases[i].date.is_some() || profile.releases[i].kind.is_some());
+        self.discography = Discography {
+            has_caption,
+            indices: releases.into(),
+            max_actions,
+        };
+    }
+}
+
 impl MainView {
     #[cfg(all(test, windows, feature = "capture"))]
     pub(in crate::ui::music) fn artist_release_focus_bounds_for_capture(
@@ -113,6 +176,7 @@ impl MainView {
         (detail.target.object.kind == crate::music::ObjectKind::Artist).then(|| ArtistLocation {
             scroll,
             filters: detail.release_filters.clone(),
+            show_all_tracks: detail.show_all_tracks,
             focus: detail.artist_return.clone(),
         })
     }

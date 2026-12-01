@@ -167,6 +167,7 @@ pub(super) struct RightPanel {
     follow_playing_track: bool,
     tab_motion: Option<PanelTabMotion>,
     queue_list: ListState,
+    queue_focus: super::components::focus_rows::FocusRows<usize>,
     queue_motion: std::rc::Rc<std::cell::RefCell<queue_motion::QueueMotion>>,
     track_scroll: ScrollHandle,
     inspector: track::InspectorTransition,
@@ -192,6 +193,7 @@ impl RightPanel {
             follow_playing_track: false,
             tab_motion: None,
             queue_list: ListState::new(0, ListAlignment::Top, px(100.)),
+            queue_focus: Default::default(),
             queue_motion: Default::default(),
             track_scroll: ScrollHandle::new(),
             inspector: track::InspectorTransition::default(),
@@ -208,13 +210,18 @@ impl RightPanel {
         }
     }
 
-    pub(super) fn update_queue_list(&self, count: usize) {
-        let previous = self.queue_list.item_count();
-        if count > previous {
-            self.queue_list.splice(previous..previous, count - previous);
-        } else if count < previous {
-            self.queue_list.splice(count..previous, 0);
-        }
+    pub(super) fn update_queue_list(&mut self, player: &super::player::PlayerBar, cx: &gpui::App) {
+        let ids = (0..player.queue_len())
+            .filter_map(|index| player.queued(index).map(|(id, _)| id))
+            .collect();
+        self.queue_focus.sync(
+            &self.queue_list,
+            ids,
+            0,
+            0,
+            px(queue::FLUID_QUEUE_ROW_HEIGHT),
+            cx,
+        );
         self.queue_list.remeasure();
     }
 

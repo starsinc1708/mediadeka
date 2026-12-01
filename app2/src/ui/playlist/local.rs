@@ -166,7 +166,7 @@ impl PlaylistUi {
         .then_some(*index)
     }
 
-    pub(super) fn undo_local_edit_preview(&mut self, pending: PendingEdit) {
+    pub(super) fn undo_local_edit_preview(&mut self, pending: PendingEdit, cx: &gpui::App) {
         match pending {
             PendingEdit::Rename { id, saved, .. } => {
                 self.set_local_name(id, &saved);
@@ -198,9 +198,9 @@ impl PlaylistUi {
                 {
                     open.selected = Some(index);
                 }
-                self.project(false);
+                self.project(false, cx);
             }
-            PendingEdit::RemoveTrack { .. } => self.project(false),
+            PendingEdit::RemoveTrack { .. } => self.project(false, cx),
             _ => {}
         }
     }

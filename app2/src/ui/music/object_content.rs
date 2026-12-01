@@ -29,10 +29,11 @@ use crate::{
 
 use super::{
     PlaybackAction,
-    detail::{Detail, object_entry},
+    detail::Detail,
     detail_style::{self, Ink},
     focus::RevealFocusedItem,
     heading,
+    virtual_rows::{LARGE_SECTION, virtual_rows},
 };
 
 mod artist_track;
@@ -103,10 +104,12 @@ impl MainView {
             return None;
         }
         let key = super::detail::playlist_key(data);
-        let radio = data.page.tracks.iter().enumerate().any(|(index, track)| {
-            can_resolve(&key, track)
-                && self.can_start_track_radio(&object_entry(&key, index, track))
-        });
+        let radio = self.has_radio_connections()
+            && data
+                .page
+                .tracks
+                .iter()
+                .any(|track| can_resolve(&key, track));
         let table = TrackTable {
             columns: Some(TrackColumns::playlist(width, self.track_column_visibility)),
             row_height: None,
@@ -162,23 +165,12 @@ impl MainView {
         } else {
             page.tracks.len()
         };
-        let rows = page
-            .tracks
-            .iter()
-            .take(visible)
-            .enumerate()
-            .map(|(index, track)| {
-                let playable = can_resolve(key, track);
-                let radio = playable
-                    && page.reference.kind != ObjectKind::Track
-                    && self.can_start_track_radio(&object_entry(key, index, track));
-                (index, track, playable, radio)
-            })
-            .collect::<Vec<_>>();
-        let radio_column = rows.iter().any(|&(_, _, _, radio)| radio);
+        let radio_column = self.has_radio_connections()
+            && page.tracks[..visible]
+                .iter()
+                .any(|track| can_resolve(key, track));
         let animate_artist_mark =
             !high_contrast && crate::ui::fluid_glass::transition_motion_configured();
-        let player = self.player.read(cx);
         let toggle = truncated.then(|| {
             let label = if detail.show_all_tracks {
                 "Свернуть треки"
@@ -215,6 +207,120 @@ impl MainView {
                     }),
                 )
         });
+        let large = visible > LARGE_SECTION;
+        let row =
+            move |view: &Self, detail: &Detail, key: &PlaylistKey, index, cx: &Context<Self>| {
+                let Some(data) = &detail.data else {
+                    return div().into_any_element();
+                };
+                let Some(track) = data.page.tracks.get(index) else {
+                    return div().into_any_element();
+                };
+                let playable = can_resolve(key, track);
+                let radio = radio_column && playable;
+                let active = view.player.read(cx).recording_status(key, track).is_some();
+                let selected = view.selected_release_index() == Some(index);
+                let play_count = detail.release.play_count(data, &track.id, index);
+                let row =
+                    div()
+                        .flex()
+                        .items_center()
+                        .relative()
+                        .when(!artist_presentation && high_contrast, |row| {
+                            row.border_t_1().border_color(ink.rule)
+                        })
+                        .child(div().flex_1().min_w_0().child(view.object_track_row(
+                            TrackRow {
+                                index,
+                                key,
+                                track,
+                                compact,
+                                artwork: artist,
+                                artist_presentation,
+                                animate_artist_mark,
+                                playable,
+                                active,
+                                play_count,
+                            },
+                            row_style,
+                            table,
+                            cx,
+                        )))
+                        .when(radio_column, |row| {
+                            row.child(div().w(px(TRACK_MENU_WIDTH)).flex_none().children(
+                                radio.then(|| {
+                                    view.playlist_menu_trigger(
+                                        format!("music-track-menu-{index}"),
+                                        format!("Действия трека «{}»", track.title),
+                                        IconName::Ellipsis,
+                                        101 + (index as isize) * 2,
+                                        MenuKind::ObjectTrack(index),
+                                        cx,
+                                    )
+                                }),
+                            ))
+                        });
+                let row = row_style.surface(row, active || selected);
+                if selected {
+                    view.release_selected_row(
+                        row,
+                        key,
+                        track,
+                        index,
+                        pinned_header.unwrap_or(Pixels::ZERO),
+                        cx,
+                    )
+                    .into_any_element()
+                } else if artist_presentation || large {
+                    RevealFocusedItem {
+                        id: ("artist-track-focus-scope", index).into(),
+                        item: row.into_any_element(),
+                        scroll: view.scroll.clone(),
+                        top_clearance: pinned_header.unwrap_or(Pixels::ZERO),
+                        #[cfg(all(test, windows, feature = "capture"))]
+                        capture: None,
+                    }
+                    .into_any_element()
+                } else {
+                    row.into_any_element()
+                }
+            };
+        let mut track_sections = Vec::new();
+        if large {
+            let gap = px(if artist && !compact { 3. } else { 0. });
+            let body_height = if artist {
+                if compact { 42. } else { 55. }
+            } else {
+                self.track_density.row_height()
+            };
+            let stride = px(body_height + 2. + f32::from(!artist && high_contrast)) + gap;
+            let split = release_selection.filter(|&index| index < visible);
+            let section = |id, range: std::ops::Range<usize>| {
+                let view = cx.weak_entity();
+                let key = key.clone();
+                (!range.is_empty()).then(|| {
+                    virtual_rows(id, range.len(), stride, gap, None, move |local, cx| {
+                        view.update(cx, |view, cx| {
+                            let detail = view.displayed_music_object()?;
+                            Some(row(view, detail, &key, range.start + local, cx))
+                        })
+                        .ok()
+                        .flatten()
+                        .unwrap_or_else(|| div().into_any_element())
+                    })
+                })
+            };
+            track_sections.extend(section("object-track-rows", 0..split.unwrap_or(visible)));
+            if let Some(index) = split {
+                track_sections.push(row(self, detail, key, index, cx));
+                track_sections.extend(section(
+                    "object-track-rows-after-selection",
+                    index + 1..visible,
+                ));
+            }
+        } else {
+            track_sections.extend((0..visible).map(|index| row(self, detail, key, index, cx)));
+        }
         Some(
             div()
                 .flex()
@@ -263,76 +369,7 @@ impl MainView {
                             !pinned_columns && !artist_presentation && !compact,
                             |list| list.child(object_columns(table, radio_column, ink)),
                         )
-                        .children(rows.into_iter().map(|(index, track, playable, radio)| {
-                            let active = player.recording_status(key, track).is_some();
-                            let selected = release_selection == Some(index);
-                            let play_count = detail
-                                .data
-                                .as_ref()
-                                .and_then(|data| detail.release.play_count(data, &track.id, index));
-                            let row = div()
-                                .flex()
-                                .items_center()
-                                .relative()
-                                .when(!artist_presentation && high_contrast, |row| {
-                                    row.border_t_1().border_color(ink.rule)
-                                })
-                                .child(div().flex_1().min_w_0().child(self.object_track_row(
-                                    TrackRow {
-                                        index,
-                                        key,
-                                        track,
-                                        compact,
-                                        artwork: artist,
-                                        artist_presentation,
-                                        animate_artist_mark,
-                                        playable,
-                                        active,
-                                        play_count,
-                                    },
-                                    row_style,
-                                    table,
-                                    cx,
-                                )))
-                                .when(radio_column, |row| {
-                                    row.child(div().w(px(TRACK_MENU_WIDTH)).flex_none().children(
-                                        radio.then(|| {
-                                            self.playlist_menu_trigger(
-                                                format!("music-track-menu-{index}"),
-                                                format!("Действия трека «{}»", track.title),
-                                                IconName::Ellipsis,
-                                                101 + (index as isize) * 2,
-                                                MenuKind::ObjectTrack(index),
-                                                cx,
-                                            )
-                                        }),
-                                    ))
-                                });
-                            let row = row_style.surface(row, active || selected);
-                            if selected {
-                                self.release_selected_row(
-                                    row,
-                                    key,
-                                    track,
-                                    index,
-                                    pinned_header.unwrap_or(Pixels::ZERO),
-                                    cx,
-                                )
-                                .into_any_element()
-                            } else if artist_presentation {
-                                RevealFocusedItem {
-                                    id: ("artist-track-focus-scope", index).into(),
-                                    item: row.into_any_element(),
-                                    scroll: self.scroll.clone(),
-                                    top_clearance: Pixels::ZERO,
-                                    #[cfg(all(test, windows, feature = "capture"))]
-                                    capture: None,
-                                }
-                                .into_any_element()
-                            } else {
-                                row.into_any_element()
-                            }
-                        })),
+                        .children(track_sections),
                 ),
         )
     }
