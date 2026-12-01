@@ -42,27 +42,32 @@ fn main() -> ExitCode {
 
     match command.as_str() {
         "quality" => {
-            let all = flags.is_empty() || flags.iter().any(|flag| flag == "--all");
+            let all =
+                flags.is_empty() || flags.iter().any(|flag| flag == "--all" || flag == "--full");
+            let fast = flags.iter().any(|flag| flag == "--fast");
+            let integration = flags.iter().any(|flag| flag == "--integration");
+            let e2e = flags.iter().any(|flag| flag == "--e2e");
             let wants = |name: &str| all || flags.iter().any(|flag| flag == name);
-            if wants("--legacy") {
+            let static_gates = all || fast;
+            if static_gates || wants("--legacy") {
                 failed |= !check_legacy(&app, &repository);
             }
-            if wants("--architecture") {
+            if static_gates || wants("--architecture") {
                 failed |= !check_architecture(&app);
             }
             if wants("--security") {
                 failed |= !check_security(&app, &repository);
             }
-            if wants("--gui") {
+            if static_gates || wants("--gui") {
                 failed |= !check_shaders(&app);
             }
-            if wants("--docs") {
+            if static_gates || wants("--docs") {
                 failed |= !check_docs(&repository);
             }
-            if wants("--comments") {
+            if static_gates || wants("--comments") {
                 failed |= !check_comments(&repository);
             }
-            if wants("--integrations") {
+            if all || integration || wants("--integrations") {
                 failed |= !run(
                     &app,
                     "cargo",
@@ -82,7 +87,20 @@ fn main() -> ExitCode {
                      record frame time, RAM and VRAM before and after a change."
                 );
             }
-            if !env_flag("MEDIADEKA_SKIP_SLOW") && (all || wants("--fmt")) {
+            if fast && !env_flag("MEDIADEKA_SKIP_SLOW") {
+                failed |= !run(
+                    &app,
+                    "cargo",
+                    &[
+                        "check",
+                        "--locked",
+                        "--features",
+                        "capture",
+                        "--all-targets",
+                    ],
+                );
+            }
+            if !env_flag("MEDIADEKA_SKIP_SLOW") && (all || fast || wants("--fmt")) {
                 failed |= !run(&app, "cargo", &["fmt", "--all", "--", "--check"]);
             }
             if !env_flag("MEDIADEKA_SKIP_SLOW") && (all || wants("--clippy")) {
@@ -101,12 +119,15 @@ fn main() -> ExitCode {
                     ],
                 );
             }
-            if !env_flag("MEDIADEKA_SKIP_SLOW") && (all || wants("--test")) {
+            if !env_flag("MEDIADEKA_SKIP_SLOW") && (all || integration || wants("--test")) {
                 failed |= !run(
                     &app,
                     "cargo",
                     &["test", "--locked", "--features", "capture", "--lib"],
                 );
+            }
+            if e2e {
+                failed |= !run_e2e(&app);
             }
         }
         "help" | "--help" | "-h" => usage(),
@@ -127,8 +148,35 @@ fn main() -> ExitCode {
 
 fn usage() {
     println!(
-        "Usage: cargo xtask quality [--all|--legacy|--architecture|--security|--gui|--integrations|--docs|--comments|--performance|--fmt|--clippy|--test]"
+        "Usage: cargo xtask quality [--all|--full|--fast|--integration|--e2e|--legacy|--architecture|--security|--gui|--integrations|--docs|--comments|--performance|--fmt|--clippy|--test]"
     );
+}
+
+fn run_e2e(app: &Path) -> bool {
+    if !cfg!(windows) {
+        eprintln!("xtask: native E2E is unavailable on this platform (BLOCKED)");
+        return false;
+    }
+    let script = app.join("scripts/check-window.ps1");
+    if !script.is_file() {
+        eprintln!("xtask: native E2E script is missing (BLOCKED)");
+        return false;
+    }
+    if !run(app, "cargo", &["build", "--locked"]) {
+        return false;
+    }
+    let script = script.to_string_lossy().into_owned();
+    run(
+        app,
+        "powershell",
+        &[
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            script.as_str(),
+        ],
+    )
 }
 
 fn app_root() -> PathBuf {

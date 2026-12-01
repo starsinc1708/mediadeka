@@ -21,6 +21,10 @@ used_by: []
 
 ```text
 cargo xtask quality
+cargo xtask quality --full
+cargo xtask quality --fast
+cargo xtask quality --integration
+cargo xtask quality --e2e
 cargo xtask quality --legacy
 cargo xtask quality --architecture
 cargo xtask quality --security
@@ -32,6 +36,15 @@ cargo xtask quality --fmt
 cargo xtask quality --clippy
 cargo xtask quality --test
 ```
+
+## Modes
+
+| Режим | Состав |
+| --- | --- |
+| `--fast` | статические гейты, fmt check, `cargo check --all-targets` |
+| `--integration` | provider-тесты и библиотечный набор |
+| `--e2e` | сборка и `scripts/check-window.ps1` на Windows |
+| `--full` или без флагов | статические гейты, fmt, clippy, тесты, providers |
 
 ## Invariants
 
