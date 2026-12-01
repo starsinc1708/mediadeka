@@ -13,9 +13,7 @@ mod streams;
 pub(crate) mod test_server;
 
 pub(super) use auth::{renew, restore, sign_in};
-pub(crate) use catalog::{tag_slug, tag_url};
 pub(super) use playlists::playlist;
-pub(crate) use playlists::{playlist_url, valid_playlist_id};
 pub(super) use streams::direct_stream;
 
 use std::sync::atomic::AtomicBool;

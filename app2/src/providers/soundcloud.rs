@@ -28,15 +28,11 @@ pub(crate) use browser_macos::install as install_browser;
 pub(super) use collection::read_collection;
 pub(super) use download::original;
 
-pub use home::SoundCloudShelf;
 pub(crate) use home::SoundCloudUpdate;
 #[cfg(all(test, windows))]
 pub(crate) use home::load as load_soundcloud_home_for_test;
-pub(crate) use playlist::{
-    artist_station_from_slug, artist_station_id, artist_station_url, personal_playlist_id,
-    system_playlist_id,
-};
-pub(super) use playlist::{playlist, playlist_with_progress, valid_playlist_id};
+pub(crate) use playlist::{personal_playlist_id, system_playlist_id};
+pub(super) use playlist::{playlist, playlist_with_progress};
 pub(crate) use radio::track_radio;
 pub(super) use stream::direct_stream;
 
@@ -60,9 +56,7 @@ pub(crate) fn use_loopback_for_test(address: std::net::SocketAddr) {
     TEST_API.set(address).expect("one SoundCloud test process");
 }
 
-fn valid_track_id(value: &str) -> bool {
-    value.parse::<u64>().is_ok_and(|id| id != 0) && value.bytes().all(|byte| byte.is_ascii_digit())
-}
+pub(super) use crate::model::reference::soundcloud_valid_track_id as valid_track_id;
 
 fn resolve(
     agent: &ureq::Agent,

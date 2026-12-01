@@ -23,7 +23,7 @@ pub(crate) fn decode_fixture_spotify_track(
     artist: &str,
     isrc: &str,
     duration_ms: i32,
-) -> crate::music::MusicPage {
+) -> crate::model::MusicPage {
     use librespot_core::SpotifyUri;
     use librespot_protocol::metadata::{Artist, AudioFile, ExternalId, Track};
     use protobuf::Message as _;

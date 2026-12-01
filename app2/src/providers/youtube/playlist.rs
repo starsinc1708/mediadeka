@@ -2,7 +2,7 @@ use std::{collections::HashSet, sync::atomic::AtomicBool};
 
 use serde_json::{Value, json};
 
-use crate::playlist::{Playlist, PlaylistOwner, PlaylistTrack};
+use crate::model::{Playlist, PlaylistOwner, PlaylistTrack};
 use crate::providers::{
     Credentials, ErrorKind, ProviderError,
     collections::MAX_PAGES,
@@ -15,10 +15,6 @@ use super::{
     complete_artist_names, feed::safe_id, named, request_with_agent, runs, signed_out, text,
     valid_browse_token,
 };
-
-pub(crate) fn valid_playlist_id(id: &str) -> bool {
-    safe_id(id)
-}
 
 pub(crate) fn playlist(
     credentials: Option<&Credentials>,
@@ -281,7 +277,7 @@ pub(super) fn duration_seconds(value: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::music::{ObjectKind, ObjectRef};
+    use crate::model::{ObjectKind, ObjectRef};
 
     #[test]
     fn author_link_requires_an_explicit_artist_endpoint() {

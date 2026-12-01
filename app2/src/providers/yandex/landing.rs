@@ -179,26 +179,7 @@ pub(super) fn cover_uri(template: &str) -> Option<String> {
     artwork_url(PROVIDER, &address.replace("%%", "400x400"))
 }
 
-pub(super) fn valid_login(login: &str) -> bool {
-    !login.is_empty()
-        && login.len() <= 128
-        && login.bytes().any(|byte| byte.is_ascii_alphanumeric())
-        && login
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-}
-
-pub(super) fn valid_uuid(id: &str) -> bool {
-    let id = id.strip_prefix("ar.").unwrap_or(id);
-    id.len() == 36
-        && id.bytes().enumerate().all(|(i, byte)| {
-            if matches!(i, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
-}
+pub(super) use crate::model::reference::{valid_login, valid_uuid};
 
 fn track_count(count: u64) -> String {
     let suffix = match (count % 100, count % 10) {

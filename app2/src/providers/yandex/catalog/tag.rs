@@ -12,25 +12,13 @@ use crate::{
 };
 
 use super::{
-    super::{PROVIDER, landing::cover, playlists::SITE},
+    super::{PROVIDER, landing::cover},
     page, playlist, request, user_playlist_id,
 };
 
 const TAG_PLAYLIST_BATCH: usize = 50;
 
-pub(crate) fn tag_slug(id: &str) -> Option<&str> {
-    let slug = id.strip_prefix("tag:")?;
-    (!slug.is_empty()
-        && slug.len() <= 128
-        && slug
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')))
-    .then_some(slug)
-}
-
-pub(crate) fn tag_url(id: &str) -> Option<String> {
-    Some(format!("{}/tag/{}", SITE, tag_slug(id)?))
-}
+pub(crate) use crate::model::reference::yandex_tag_slug as tag_slug;
 
 pub(super) fn read(
     reference: &ObjectRef,

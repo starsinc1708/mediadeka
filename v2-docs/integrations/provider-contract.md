@@ -8,6 +8,7 @@ sources:
   - app2/src/providers/streams.rs
 depends_on:
   - architecture.module-boundaries
+  - architecture.model
 used_by:
   - integrations.authentication
 ---

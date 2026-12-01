@@ -5,8 +5,8 @@ use gpui::{
     RenderOnce, SharedString, Styled, SvgSize, Window, div, img, prelude::*, px, size,
 };
 
+pub(super) use crate::model::provider_index;
 use crate::providers::ProviderId;
-pub(super) use crate::providers::provider_index;
 
 pub struct Assets;
 

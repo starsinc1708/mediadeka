@@ -1,0 +1,74 @@
+---
+id: architecture.model
+status: implemented
+type: architecture
+sources:
+  - app2/src/model.rs
+  - app2/src/model/reference.rs
+  - app2/src/model/page.rs
+  - app2/src/model/home.rs
+  - app2/src/model/playlist.rs
+  - app2/src/model/lyrics.rs
+  - app2/src/model/link.rs
+depends_on: []
+used_by:
+  - architecture.overview
+  - architecture.module-boundaries
+  - integrations.provider-contract
+---
+
+# Доменная модель
+
+## Responsibility
+
+Хранить общий словарь домена ниже провайдеров: идентификаторы площадок,
+ссылки на объекты, домашние полки, страницы каталога, элементы плейлиста,
+тексты песен и правила идентификаторов площадок.
+
+## Contracts
+
+```rust
+pub enum ProviderId { Spotify, YouTubeMusic, YandexMusic, SoundCloud, Jellyfin }
+pub struct ObjectRef { pub provider: ProviderId, pub kind: ObjectKind, pub id: String }
+pub struct MusicPage { pub reference: ObjectRef, pub title: String, .. }
+pub struct Home { pub title: String, pub items: Vec<HomeItem>, .. }
+pub struct Playlist { pub name: String, pub tracks: Vec<PlaylistTrack>, .. }
+pub(crate) fn valid_id(provider: ProviderId, kind: ObjectKind, id: &str) -> bool;
+pub(crate) fn playlist_id(provider: ProviderId, item: &HomeItem) -> Option<String>;
+```
+
+## Invariants
+
+- Модуль не зависит ни от одного модуля crate: только `serde`, `url`, `std` и
+  ICU-нормализация не требуются (нормализация текста живёт здесь же).
+- `valid_id` и `playlist_id` — единственные места, где описаны форматы
+  идентификаторов площадок. Провайдеры и музыка вызывают их, а не дублируют.
+- Доменные типы не выполняют ввод-вывод; HTTP, SQLite и файлы остаются в
+  `providers`, `storage` и `music`.
+- Публичные пути `mediadeka::providers::ProviderId`, `mediadeka::playlist::*`
+  и `mediadeka::music::ObjectRef` сохранены повторным экспортом.
+
+## Data Flow
+
+```mermaid
+flowchart LR
+    Model[model] --> Providers[providers]
+    Model --> Music[music]
+    Model --> Storage[storage]
+    Model --> Playlist[playlist]
+    Providers --> Music
+```
+
+## Implementation
+
+- `app2/src/model.rs`
+- `app2/src/model/reference.rs` — идентификаторы и публичные адреса объектов
+- `app2/src/model/page.rs`, `home.rs`, `playlist.rs`, `lyrics.rs`
+- `app2/src/model/link.rs` — разбор публичных ссылок без сети
+
+## Constraints
+
+- Новый тип, нужный одновременно `music` и `providers`, добавляется сюда, а не
+  в один из этих модулей.
+- Модуль не импортирует GPUI, сеть, SQLite и другие модули crate; это
+  проверяет `cargo xtask quality --architecture`.

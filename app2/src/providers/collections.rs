@@ -2,7 +2,7 @@ use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 
-use crate::playlist::PlaylistTrack;
+use crate::model::PlaylistTrack;
 
 use super::{
     Credentials, HomeItem, Profile, ProviderError, jellyfin, soundcloud, spotify,

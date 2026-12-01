@@ -3,12 +3,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, de::DeserializeOwned};
 use url::Url;
 
-use crate::music::{
-    lyrics::{
-        ArtistCredits, Lookup, Lyrics, LyricsVersions, MAX_TEXT_BYTES, Recording, Source, Timing,
-        matches_recording, parse_lrc, response_max_age, search_spelling, search_terms,
-    },
-    normalized,
+use crate::model::{
+    Lookup, Lyrics, LyricsVersions, MAX_TEXT_BYTES, Recording, Source, Timing, normalized,
+};
+
+use crate::providers::lyrics::{
+    ArtistCredits, matches_recording, parse_lrc, response_max_age, search_spelling, search_terms,
 };
 
 use super::transport;

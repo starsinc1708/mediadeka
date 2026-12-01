@@ -2,45 +2,15 @@ use std::sync::atomic::AtomicBool;
 
 use serde_json::Value;
 
-use crate::music::{ObjectKind, ObjectRef};
-use crate::playlist::{Media, Playlist, PlaylistTrack};
+use crate::model::{Media, ObjectKind, ObjectRef, Playlist, PlaylistTrack};
 use crate::providers::{ProviderError, catalog, playlists::unavailable_track, transport::*};
 
-use super::{
-    API, PROVIDER, get,
-    landing::{cover, valid_login, valid_uuid},
-    numeric_id,
+pub(crate) use crate::model::reference::{
+    yandex_playlist_url as playlist_url, yandex_valid_track_id as valid_track_id,
 };
 
-pub(super) const SITE: &str = "https://music.yandex.ru";
-
-fn digits(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 20 && value.bytes().all(|byte| byte.is_ascii_digit())
-}
-
-pub(crate) fn valid_track_id(id: &str) -> bool {
-    id.split_once(':').map_or_else(
-        || digits(id),
-        |(track, album)| digits(track) && digits(album),
-    )
-}
-
-pub(crate) fn valid_playlist_id(id: &str) -> bool {
-    valid_uuid(id) || user_playlist_parts(id).is_some()
-}
-
-fn user_playlist_parts(id: &str) -> Option<(&str, &str)> {
-    let (owner, kind) = id.split_once(':')?;
-    (valid_login(owner) && digits(kind)).then_some((owner, kind))
-}
-
-pub(crate) fn playlist_url(id: &str) -> Option<String> {
-    if valid_uuid(id) {
-        return Some(format!("{SITE}/playlists/{id}"));
-    }
-    let (owner, kind) = user_playlist_parts(id)?;
-    Some(format!("{SITE}/users/{owner}/playlists/{kind}"))
-}
+use super::landing::{cover, valid_uuid};
+use super::{API, PROVIDER, get, numeric_id};
 
 pub(crate) fn playlist(
     token: Option<&str>,
@@ -48,13 +18,14 @@ pub(crate) fn playlist(
     cancelled: &AtomicBool,
 ) -> Result<Playlist, ProviderError> {
     check_cancelled(cancelled)?;
-    let endpoint = if let Some((owner, kind)) = user_playlist_parts(id) {
-        format!("/users/{owner}/playlists/{kind}")
-    } else if valid_uuid(id) {
-        format!("/playlist/{id}?richTracks=true")
-    } else {
-        return Err(catalog::invalid_id(PROVIDER));
-    };
+    let endpoint =
+        if let Some((owner, kind)) = crate::model::reference::yandex_user_playlist_parts(id) {
+            format!("/users/{owner}/playlists/{kind}")
+        } else if valid_uuid(id) {
+            format!("/playlist/{id}?richTracks=true")
+        } else {
+            return Err(catalog::invalid_id(PROVIDER));
+        };
     let agent = agent();
     let response: Value = match token {
         Some(token) => get(&agent, &endpoint, token),
@@ -75,7 +46,7 @@ fn parse(value: &Value, id: &str) -> Result<Playlist, ProviderError> {
         .filter(|id| valid_uuid(id))
         .and_then(|uuid| playlist_url(&uuid))
         .or_else(|| {
-            let (_, kind) = user_playlist_parts(id)?;
+            let (_, kind) = crate::model::reference::yandex_user_playlist_parts(id)?;
             let owner = field(&value["owner"], "login")?;
             playlist_url(&format!("{owner}:{kind}"))
         })
@@ -85,7 +56,7 @@ fn parse(value: &Value, id: &str) -> Result<Playlist, ProviderError> {
         owner: field(&value["owner"], "displayName")
             .or_else(|| field(&value["owner"], "name"))
             .or_else(|| field(&value["owner"], "login"))
-            .map(crate::playlist::PlaylistOwner::Named),
+            .map(crate::model::PlaylistOwner::Named),
         link,
         artwork: cover(value),
         tracks: rows
@@ -133,7 +104,7 @@ pub(super) fn track(entry: &Value, position: usize) -> PlaylistTrack {
             id: id.clone(),
         }),
         id,
-        title: crate::music::qualified_track_title(&title, field(track, "version").as_deref()),
+        title: crate::model::qualified_track_title(&title, field(track, "version").as_deref()),
         artist: artists.join(", "),
         artists,
         artist_credits,

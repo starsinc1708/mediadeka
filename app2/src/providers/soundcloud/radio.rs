@@ -41,7 +41,7 @@ pub(crate) fn track_radio(
 fn live_soundcloud_track_radio() {
     use std::collections::BTreeSet;
 
-    use crate::music::recommendations::acceptance::copy_profile;
+    use crate::storage::test_support::copy_profile;
 
     let (_copy, store) = copy_profile();
     let account = store.preferred_account(PROVIDER).unwrap().unwrap();
@@ -75,7 +75,7 @@ fn live_soundcloud_track_radio() {
 #[test]
 #[ignore = "requires a connected SoundCloud profile"]
 fn live_soundcloud_artist_station() {
-    use crate::{music::recommendations::acceptance::copy_profile, providers::read_playlist};
+    use crate::{providers::read_playlist, storage::test_support::copy_profile};
 
     let (_copy, store) = copy_profile();
     let account = store.preferred_account(PROVIDER).unwrap().unwrap();

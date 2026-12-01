@@ -1,7 +1,5 @@
-use serde::{Deserialize, Serialize};
-
 use crate::providers::{
-    ErrorKind, Home, HomeItem, HomeSection, HomeSectionPage, HomeSectionStyle, ProviderError,
+    ErrorKind, Home, HomeItem, HomeSection, HomeSectionStyle, ProviderError,
     transport::invalid_response,
 };
 
@@ -9,60 +7,14 @@ use super::PROVIDER;
 
 type ShelfLoad = Result<Vec<(String, Vec<HomeItem>)>, ProviderError>;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SoundCloudShelf {
-    Discover,
-    Buzzing,
-    Activity,
-    Recent,
-    History,
-    Likes,
-    Following,
-}
+pub use crate::model::SoundCloudShelf;
 
 impl SoundCloudShelf {
-    fn title(self) -> &'static str {
-        match self {
-            Self::Discover => "Рекомендации",
-            Self::Buzzing => "Buzzing",
-            Self::Activity => "Лента подписок",
-            Self::Recent => "Недавно открытое",
-            Self::History => "История прослушивания",
-            Self::Likes => "Понравившиеся треки",
-            Self::Following => "Подписки",
-        }
-    }
-
-    fn page(self) -> HomeSectionPage {
-        match self {
-            Self::Discover | Self::Buzzing => HomeSectionPage::Home,
-            Self::Activity => HomeSectionPage::Activity,
-            Self::Recent | Self::History | Self::Likes | Self::Following => {
-                HomeSectionPage::Library
-            }
-        }
-    }
-
     pub(super) fn with_items(
         self,
         result: Result<Vec<HomeItem>, ProviderError>,
     ) -> (Self, ShelfLoad) {
         (self, result.map(|items| vec![(self.title().into(), items)]))
-    }
-
-    fn from_section(section: &HomeSection) -> Option<Self> {
-        section.soundcloud_shelf.or_else(|| match section.page {
-            HomeSectionPage::Activity => Some(Self::Activity),
-            HomeSectionPage::Home => Some(if section.title == Self::Buzzing.title() {
-                Self::Buzzing
-            } else {
-                Self::Discover
-            }),
-            HomeSectionPage::Library => [Self::Recent, Self::History, Self::Likes, Self::Following]
-                .into_iter()
-                .find(|shelf| shelf.title() == section.title),
-        })
     }
 }
 
@@ -181,6 +133,7 @@ fn append(home: &mut Home, shelf: SoundCloudShelf, title: &str, items: &[HomeIte
 #[cfg(test)]
 mod tests {
     use super::{SoundCloudShelf::*, *};
+    use crate::model::HomeSectionPage;
 
     #[test]
     fn refresh_replaces_successful_shelves_and_retains_only_failed_shelves() {

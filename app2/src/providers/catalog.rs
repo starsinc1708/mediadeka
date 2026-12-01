@@ -2,7 +2,7 @@ use std::sync::atomic::AtomicBool;
 
 use url::Url;
 
-use crate::music::{MusicPage, ObjectKind, ObjectRef};
+use crate::model::{MusicPage, ObjectKind, ObjectRef};
 
 use super::{
     Credentials, ErrorKind, ProviderError, ProviderId, jellyfin, soundcloud, spotify,

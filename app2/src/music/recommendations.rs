@@ -5,12 +5,13 @@ use std::{
 };
 
 use crate::{
+    model::playlist_id,
     playback::{QueueEntry, RecommendationOrigin, can_resolve},
     playlist::{
         Playlist, PlaylistKey,
         library::{AccessError, ReadError},
     },
-    providers::{Home, ProviderId, playlist_id, read_playlist},
+    providers::{Home, ProviderId, read_playlist},
     storage::{Account, Store, StoreError},
 };
 
@@ -46,7 +47,9 @@ pub(crate) fn personal_playlists<'a>(
         .iter()
         .enumerate()
         .filter_map(move |(index, item)| {
-            if !home.personal_mix(provider, index) || item.title.trim().is_empty() {
+            if !crate::providers::personal_mix(home, provider, index)
+                || item.title.trim().is_empty()
+            {
                 return None;
             }
             let id = playlist_id(provider, item)?;

@@ -99,7 +99,7 @@ pub(super) fn playlist(
     id: &str,
     cancelled: &AtomicBool,
     progress: &mut crate::providers::playlists::PlaylistProgress<'_>,
-) -> Result<crate::playlist::Playlist, ProviderError> {
+) -> Result<crate::model::Playlist, ProviderError> {
     with_session(client_id, saved, cancelled, async |session| {
         super::playlist::load_with_progress(session, id, progress).await
     })

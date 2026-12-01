@@ -18,10 +18,10 @@ use crate::{
     storage::{Account, Store},
 };
 
-use super::{
-    Lookup, LyricsVersions, Recording, Source, Timing, http_cache, local,
-    matching::youtube_song_title,
-};
+use super::local;
+
+use crate::model::{Lookup, LyricsVersions, Recording, Source, Timing};
+use crate::providers::lyrics::{http_cache, youtube_song_title};
 
 mod pending;
 use pending::{ABSENCE_RETENTION, Key, LOCAL_RETENTION, Loaded, NETWORK};

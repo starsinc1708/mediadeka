@@ -4,6 +4,7 @@
 flowchart TD
     overview[architecture.overview]
     boundaries[architecture.module-boundaries]
+    model[architecture.model]
     executors[runtime.executors]
     shutdown[runtime.graceful-shutdown]
     database[persistence.database]
@@ -20,6 +21,8 @@ flowchart TD
     testing[quality.testing-strategy]
 
     overview --> boundaries
+    overview --> model
+    boundaries --> model
     overview --> executors
     shutdown --> executors
     shutdown --> database

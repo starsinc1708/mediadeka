@@ -19,7 +19,7 @@ pub(crate) fn search_spelling(value: &str) -> String {
 }
 
 pub(crate) fn identity(value: &str) -> String {
-    crate::music::normalized(&search_spelling(value))
+    crate::model::normalized(&search_spelling(value))
 }
 
 #[cfg(test)]

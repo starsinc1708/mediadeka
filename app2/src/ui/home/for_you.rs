@@ -59,7 +59,11 @@ impl MainView {
                                     let object = ObjectRef::from_item(source.provider, item)?;
                                     (matches!(object.kind, ObjectKind::Station)
                                         || object.kind == ObjectKind::Playlist
-                                            && snapshot.home.personal_mix(source.provider, index))
+                                            && crate::providers::personal_mix(
+                                                &snapshot.home,
+                                                source.provider,
+                                                index,
+                                            ))
                                     .then_some((*source, item, object))
                                 },
                             )

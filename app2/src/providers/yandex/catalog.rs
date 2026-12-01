@@ -21,8 +21,6 @@ use super::{
 
 mod tag;
 
-pub(crate) use tag::{tag_slug, tag_url};
-
 const ARTIST_RELEASE_PAGE_SIZE: usize = 100;
 const ARTIST_RELEASE_MAX_PAGES: usize = 3;
 

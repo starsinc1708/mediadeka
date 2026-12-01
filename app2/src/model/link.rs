@@ -1,10 +1,9 @@
 use url::Url;
 
-use crate::{
-    music::ObjectKind::{self, Album, Artist, Collection, Playlist, Station, Track},
-    providers::{
-        soundcloud_artist_station_from_slug, soundcloud_station_url, yandex as yandex_provider,
-    },
+use super::reference::{
+    ObjectKind::{self, Album, Artist, Collection, Playlist, Station, Track},
+    soundcloud_artist_station_from_slug, soundcloud_artist_station_url, yandex_playlist_url,
+    yandex_tag_url,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -16,12 +15,11 @@ pub(crate) struct PublicLink {
 }
 
 impl PublicLink {
-    pub(super) fn same_address(&self, other: &Self) -> bool {
+    pub(crate) fn same_address(&self, other: &Self) -> bool {
         self.platform == other.platform && self.kind == other.kind && self.id == other.id
     }
 }
 
-/// Recognize direct public routes and remove referral, context, and private share parameters.
 pub(crate) fn public_link(value: &str) -> Option<PublicLink> {
     if let Some(uri) = value.trim().strip_prefix("spotify:") {
         let (kind, id) = uri.split_once(':')?;
@@ -30,7 +28,7 @@ pub(crate) fn public_link(value: &str) -> Option<PublicLink> {
     from_https_url(&parse_https(value, None)?).ok()
 }
 
-pub(super) fn parse_https(value: &str, base: Option<&Url>) -> Option<Url> {
+pub(crate) fn parse_https(value: &str, base: Option<&Url>) -> Option<Url> {
     let value = value.trim().trim_matches(|ch| ch <= ' ');
     let path = value.split(['?', '#']).next()?;
     if path.contains(['\\', '\t', '\r', '\n']) {
@@ -43,7 +41,6 @@ pub(super) fn parse_https(value: &str, base: Option<&Url>) -> Option<Url> {
     } else {
         path.strip_prefix("//")
     };
-    // URL parsing discards an explicit default port and empty user information.
     if authority.is_some_and(|rest| {
         let host = rest.split('/').next().unwrap_or_default();
         host.is_empty() || host.contains([':', '@'])
@@ -58,12 +55,12 @@ pub(super) fn parse_https(value: &str, base: Option<&Url>) -> Option<Url> {
     .then_some(url)
 }
 
-pub(super) enum AddressError {
+pub(crate) enum AddressError {
     UnknownHost,
     NoObject,
 }
 
-pub(super) fn from_https_url(url: &Url) -> Result<PublicLink, AddressError> {
+pub(crate) fn from_https_url(url: &Url) -> Result<PublicLink, AddressError> {
     use AddressError::{NoObject, UnknownHost};
 
     let segments: Vec<_> = url.path_segments().ok_or(NoObject)?.collect();
@@ -241,8 +238,8 @@ fn yandex(path: &[&str]) -> Option<PublicLink> {
         _ => return None,
     };
     let url = match kind {
-        Playlist => yandex_provider::playlist_url(&id)?,
-        Collection => yandex_provider::tag_url(&id)?,
+        Playlist => yandex_playlist_url(&id)?,
+        Collection => yandex_tag_url(&id)?,
         _ => format!("https://music.yandex.ru/{}", path.join("/")),
     };
     Some(entry("yandex-music", kind, &id, url))
@@ -252,7 +249,7 @@ fn soundcloud(path: &[&str]) -> Option<PublicLink> {
     if let ["discover", "sets", station] = path {
         let id =
             soundcloud_artist_station_from_slug(&station.replace("%3A", ":").replace("%3a", ":"))?;
-        let url = soundcloud_station_url(&id)?;
+        let url = soundcloud_artist_station_url(&id)?;
         return Some(entry("soundcloud", Station, &id, url));
     }
     let owner = *path.first()?;
@@ -403,7 +400,7 @@ fn asin(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::music::SearchInput;
+    use crate::model::reference::SearchInput;
 
     const ACCEPTED: &[(&str, &str, ObjectKind, &str, &str)] = &[
         (

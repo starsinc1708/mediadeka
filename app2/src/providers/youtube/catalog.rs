@@ -115,7 +115,7 @@ impl<'a> Client<'a> {
         cancelled: &AtomicBool,
     ) -> Result<Value, ProviderError> {
         check_cancelled(cancelled)?;
-        let region = crate::music::region();
+        let region = crate::model::region();
         if region != "ZZ" {
             body["context"]["client"]["gl"] = region.into();
         }

@@ -17,7 +17,6 @@ use super::{
     playlists::{track, valid_track_id},
 };
 
-const MAX_SEED_LENGTH: usize = 192;
 const MAX_SESSION_ID_LENGTH: usize = 256;
 const MAX_BATCH_ID_LENGTH: usize = 256;
 pub(crate) const MAX_RECENT_TRACKS: usize = 40;
@@ -38,26 +37,7 @@ pub(crate) enum StationFeedback<'a> {
     Dislike { track_id: &'a str, seconds: f64 },
 }
 
-pub(crate) fn valid_seed(seed: &str) -> bool {
-    if seed.len() > MAX_SEED_LENGTH {
-        return false;
-    }
-    let Some((kind, id)) = seed.split_once(':') else {
-        return false;
-    };
-    match kind {
-        "track" => valid_track_id(id),
-        "artist" => !id.contains(':') && valid_track_id(id),
-        _ => seed_part(kind) && seed_part(id),
-    }
-}
-
-fn seed_part(part: &str) -> bool {
-    !part.is_empty()
-        && part
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-}
+pub(crate) use crate::model::reference::yandex_valid_seed as valid_seed;
 
 pub(crate) fn start(
     token: &str,
@@ -300,7 +280,7 @@ fn invalid_input(message: &str) -> ProviderError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::playlist::Media;
+    use crate::model::Media;
 
     #[test]
     fn selects_playable_recommendations_with_canonical_track_ids() {

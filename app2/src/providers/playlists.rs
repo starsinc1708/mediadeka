@@ -1,9 +1,10 @@
 use std::sync::atomic::AtomicBool;
 
-use crate::playlist::{Playlist, PlaylistTrack};
+use crate::model::reference::valid_playlist_id;
+use crate::model::{Playlist, PlaylistTrack};
 
 use super::{
-    Credentials, ErrorKind, HomeItem, ProviderError, ProviderId, jellyfin, soundcloud, spotify,
+    Credentials, ErrorKind, ProviderError, ProviderId, jellyfin, soundcloud, spotify,
     transport::check_cancelled, yandex, youtube,
 };
 
@@ -16,28 +17,6 @@ pub(crate) struct PlaylistPage<'a> {
 
 pub(crate) type PlaylistProgress<'a> =
     dyn FnMut(PlaylistPage<'_>) -> Result<(), ProviderError> + 'a;
-
-pub(crate) fn playlist_id(provider: ProviderId, item: &HomeItem) -> Option<String> {
-    let id = match provider {
-        ProviderId::Spotify => item.id.strip_prefix("spotify:playlist:")?,
-        ProviderId::YouTubeMusic => item.id.strip_prefix("browse:VL")?,
-        ProviderId::SoundCloud if soundcloud::system_playlist_id(&item.id) => &item.id,
-        _ => item.id.strip_prefix("playlist:")?,
-    };
-    valid_id(provider, id).then(|| id.to_owned())
-}
-
-fn valid_id(provider: ProviderId, id: &str) -> bool {
-    match provider {
-        ProviderId::Spotify => {
-            id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
-        }
-        ProviderId::YouTubeMusic => youtube::valid_playlist_id(id),
-        ProviderId::YandexMusic => yandex::valid_playlist_id(id),
-        ProviderId::SoundCloud => soundcloud::valid_playlist_id(id),
-        ProviderId::Jellyfin => jellyfin::valid_item_id(id),
-    }
-}
 
 pub(crate) fn read_playlist(
     provider: ProviderId,
@@ -56,7 +35,7 @@ pub(crate) fn read_playlist_with_progress(
     progress: &mut PlaylistProgress<'_>,
 ) -> Result<Playlist, ProviderError> {
     check_cancelled(cancelled)?;
-    if !valid_id(provider, id) {
+    if !valid_playlist_id(provider, id) {
         return Err(ProviderError::new(
             ErrorKind::InvalidInput,
             format!("Некорректный адрес плейлиста {}.", provider.display_name()),
@@ -110,8 +89,8 @@ fn no_connection(provider: ProviderId) -> ProviderError {
 }
 
 /// Keep one row per playlist addition even if a catalog no longer knows the recording.
-pub(super) fn unavailable_track(id: String) -> crate::playlist::PlaylistTrack {
-    crate::playlist::PlaylistTrack {
+pub(super) fn unavailable_track(id: String) -> crate::model::PlaylistTrack {
+    crate::model::PlaylistTrack {
         id,
         title: "Трек недоступен".into(),
         artist: String::new(),
@@ -129,6 +108,7 @@ pub(super) fn unavailable_track(id: String) -> crate::playlist::PlaylistTrack {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{HomeItem, playlist_id};
 
     #[test]
     fn provider_cards_route_to_typed_playlist_ids() {

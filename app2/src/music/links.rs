@@ -1,4 +1,3 @@
-mod address;
 mod http;
 pub(super) mod jellyfin;
 mod metadata;
@@ -24,7 +23,7 @@ use super::{
 };
 use http::LookupError;
 
-pub(crate) use address::{PublicLink, public_link};
+pub(crate) use crate::model::{PublicLink, public_link};
 pub(crate) use metadata::{PublicMetadata, public_metadata};
 
 #[derive(Default)]

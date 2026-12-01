@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use crate::music::lyrics::{Line, Lyrics, MAX_LINE_BYTES, MAX_TEXT_BYTES, Source, Word};
+use crate::model::{Line, Lyrics, MAX_LINE_BYTES, MAX_TEXT_BYTES, Source, Word};
 
 #[derive(Deserialize)]
 struct LyricsFile {

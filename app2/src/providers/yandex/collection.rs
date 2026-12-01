@@ -45,7 +45,7 @@ fn saved(
     token: &str,
     user: &str,
     key: &'static str,
-    parse: impl Fn(&serde_json::Value) -> Option<crate::music::MusicPage>,
+    parse: impl Fn(&serde_json::Value) -> Option<crate::model::MusicPage>,
 ) -> Result<Vec<SavedItem>, ProviderError> {
     let data = get(agent, &format!("/users/{user}/likes/{key}s"), token)?;
     let rows = data["result"]

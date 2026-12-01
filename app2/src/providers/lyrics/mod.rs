@@ -1,8 +1,21 @@
 use std::sync::atomic::AtomicBool;
 
-use crate::music::lyrics::{Lookup, LyricsVersions};
+use crate::model::{Lookup, LyricsVersions};
 
 use super::{Credentials, ProviderId, transport::check_cancelled};
+
+pub(crate) mod http_cache;
+mod lrc;
+mod matching;
+mod spelling;
+
+pub(crate) use http_cache::{MAX_AGE as MAX_CACHE_AGE, response_max_age};
+pub(crate) use lrc::parse_lrc;
+pub(crate) use matching::{
+    ArtistCredits, credit_names, displayed_parts, matches_identity, matches_recording,
+    search_terms, youtube_song_title,
+};
+pub(crate) use spelling::{identity as normalized_spelling, search_spelling};
 
 #[cfg(all(test, windows))]
 mod tests;

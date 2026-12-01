@@ -1,4 +1,4 @@
-use super::{Line, Lyrics, MAX_LINE_BYTES, MAX_TEXT_BYTES, Source, Word};
+use crate::model::{Line, Lyrics, MAX_LINE_BYTES, MAX_TEXT_BYTES, Source, Word};
 
 // Adapted from the Mediadeka v1 LRC parser. Provider and local texts use the
 // same timeline, including Enhanced LRC spans and the file's global offset.

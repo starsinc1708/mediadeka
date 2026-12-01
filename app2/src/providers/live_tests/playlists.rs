@@ -71,7 +71,7 @@ fn live_playlist_youtube_verified_author() {
         .reference()
         .expect("typed artist profile from playlist");
     assert_eq!(target.id, "UCc4K7bAqpdBP8jh1j9XZAww");
-    assert_eq!(target.kind, crate::music::ObjectKind::Artist);
+    assert_eq!(target.kind, crate::model::ObjectKind::Artist);
     let page = crate::providers::catalog::read(target, None, &cancelled)
         .expect("read the exact artist page");
     assert_eq!(page.reference, *target);
@@ -349,7 +349,7 @@ fn assert_live_playlists(
     home: &Home,
     cancelled: &AtomicBool,
     minimum: usize,
-) -> Vec<crate::playlist::Playlist> {
+) -> Vec<crate::model::Playlist> {
     let mut examined = std::collections::HashSet::new();
     let lists = home
         .items
@@ -393,10 +393,10 @@ fn assert_live_playlists(
 fn verify_stream(
     provider: ProviderId,
     credentials: &Credentials,
-    lists: &[crate::playlist::Playlist],
+    lists: &[crate::model::Playlist],
     cancelled: &AtomicBool,
 ) {
-    use crate::playlist::Media;
+    use crate::model::Media;
     let agent = transport::agent();
     let candidates = lists
         .iter()

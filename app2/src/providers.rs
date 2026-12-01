@@ -24,19 +24,14 @@ mod streams;
 mod transport;
 pub(crate) mod yandex;
 
-pub(crate) use soundcloud::{
-    artist_station_from_slug as soundcloud_artist_station_from_slug,
-    artist_station_id as soundcloud_artist_station_id,
-    artist_station_url as soundcloud_station_url, system_playlist_id as soundcloud_station_id,
-};
+pub(crate) use soundcloud::system_playlist_id as soundcloud_station_id;
 mod youtube;
 
 use std::{fmt, path::Path, sync::atomic::AtomicBool};
 
 use serde::{Deserialize, Serialize};
 
-pub(crate) use playlists::{playlist_id, read_playlist, read_playlist_with_progress};
-pub use soundcloud::SoundCloudShelf;
+pub(crate) use playlists::{read_playlist, read_playlist_with_progress};
 pub(crate) use soundcloud::SoundCloudUpdate;
 #[cfg(all(test, windows))]
 pub(crate) use soundcloud::load_soundcloud_home_for_test;
@@ -45,53 +40,10 @@ pub(crate) use streams::{StreamOffer, direct_stream};
 pub(crate) use transport::{artwork_provider, is_public_artwork_url, soundcloud_card_artwork};
 pub use youtube::{YouTubeChoices, youtube_profiles};
 
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ProviderId {
-    Spotify,
-    YouTubeMusic,
-    YandexMusic,
-    #[serde(rename = "soundcloud")]
-    SoundCloud,
-    Jellyfin,
-}
-
-impl ProviderId {
-    pub const ALL: [Self; 5] = [
-        Self::Spotify,
-        Self::YouTubeMusic,
-        Self::YandexMusic,
-        Self::SoundCloud,
-        Self::Jellyfin,
-    ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Spotify => "spotify",
-            Self::YouTubeMusic => "youtube-music",
-            Self::YandexMusic => "yandex-music",
-            Self::SoundCloud => "soundcloud",
-            Self::Jellyfin => "jellyfin",
-        }
-    }
-
-    pub const fn display_name(self) -> &'static str {
-        match self {
-            Self::Spotify => "Spotify",
-            Self::YouTubeMusic => "YouTube Music",
-            Self::YandexMusic => "Яндекс Музыка",
-            Self::SoundCloud => "SoundCloud",
-            Self::Jellyfin => "Jellyfin",
-        }
-    }
-}
-
-pub(crate) fn provider_index(provider: ProviderId) -> usize {
-    ProviderId::ALL
-        .into_iter()
-        .position(|entry| entry == provider)
-        .expect("built-in provider")
-}
+pub use crate::model::{
+    Home, HomeItem, HomeSection, HomeSectionPage, HomeSectionStyle, HomeTab, ProviderId,
+    SoundCloudShelf,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
@@ -197,102 +149,21 @@ impl Session {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct HomeItem {
-    pub id: String,
-    pub title: String,
-    pub subtitle: String,
-    pub url: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub artwork: Option<String>,
-}
-
-impl HomeItem {
-    pub(crate) fn is_artist(&self) -> bool {
-        self.id.starts_with("artist:")
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct Home {
-    pub title: String,
-    pub items: Vec<HomeItem>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sections: Vec<HomeSection>,
-}
-
-impl Home {
-    pub(crate) fn personal_mix(&self, provider: ProviderId, index: usize) -> bool {
-        use ProviderId as P;
-        self.items.get(index).is_some_and(|item| match provider {
-            P::Spotify | P::YouTubeMusic => self.sections.iter().any(|section| {
-                (section.personal
-                    || (provider == P::YouTubeMusic && youtube::is_mix_shelf(&section.title)))
-                    && (section.start..section.start.saturating_add(section.len)).contains(&index)
-            }),
-            P::SoundCloud => soundcloud::personal_playlist_id(&item.id),
-            P::YandexMusic => matches!(
-                item.title.to_lowercase().as_str(),
-                "плейлист дня" | "дежавю" | "премьера" | "тайник"
-            ),
-            P::Jellyfin => false,
-        })
-    }
-}
-
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub struct HomeSection {
-    pub title: String,
-    pub start: usize,
-    pub len: usize,
-    pub quick: bool,
-    #[serde(default)]
-    pub personal: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tabs: Vec<HomeTab>,
-    #[serde(default, skip_serializing_if = "HomeSectionStyle::is_default")]
-    pub style: HomeSectionStyle,
-    #[serde(default, skip_serializing_if = "HomeSectionPage::is_default")]
-    pub page: HomeSectionPage,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub soundcloud_shelf: Option<SoundCloudShelf>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct HomeTab {
-    pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub artwork: Option<String>,
-    pub indices: Vec<usize>,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub enum HomeSectionStyle {
-    #[default]
-    Cards,
-    Releases,
-    Collections,
-    Artists,
-}
-
-impl HomeSectionStyle {
-    fn is_default(&self) -> bool {
-        *self == Self::default()
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub enum HomeSectionPage {
-    #[default]
-    Home,
-    Activity,
-    Library,
-}
-
-impl HomeSectionPage {
-    fn is_default(&self) -> bool {
-        *self == Self::default()
-    }
+pub(crate) fn personal_mix(home: &Home, provider: ProviderId, index: usize) -> bool {
+    use ProviderId as P;
+    home.items.get(index).is_some_and(|item| match provider {
+        P::Spotify | P::YouTubeMusic => home.sections.iter().any(|section| {
+            (section.personal
+                || (provider == P::YouTubeMusic && youtube::is_mix_shelf(&section.title)))
+                && (section.start..section.start.saturating_add(section.len)).contains(&index)
+        }),
+        P::SoundCloud => soundcloud::personal_playlist_id(&item.id),
+        P::YandexMusic => matches!(
+            item.title.to_lowercase().as_str(),
+            "плейлист дня" | "дежавю" | "премьера" | "тайник"
+        ),
+        P::Jellyfin => false,
+    })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

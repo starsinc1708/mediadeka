@@ -17,6 +17,7 @@ const LEGACY_MARKERS: &[(&str, &str)] = &[
 ];
 
 const DOMAIN_LAYERS: &[&str] = &[
+    "src/model",
     "src/music",
     "src/playback",
     "src/providers",
@@ -30,6 +31,28 @@ const GPUI_ALLOWED: &[&str] = &[
     "src/providers/soundcloud/browser_macos.rs",
     "src/providers/soundcloud/browser_macos/view.rs",
     "src/integrations/submission.rs",
+];
+
+const GPUI_ROOT_DEBT: &[&str] = &["src/integrations.rs", "src/soloist.rs"];
+
+const FORBIDDEN_EDGES: &[(&str, &str)] = &[
+    ("src/providers", "crate::music"),
+    ("src/providers", "crate::ui"),
+    ("src/providers", "crate::visual"),
+    ("src/music", "crate::ui"),
+    ("src/music", "crate::visual"),
+    ("src/model", "crate::providers"),
+    ("src/model", "crate::music"),
+    ("src/model", "crate::storage"),
+    ("src/model", "crate::playback"),
+    ("src/model", "crate::state"),
+    ("src/model", "crate::integrations"),
+    ("src/model", "crate::ui"),
+    ("src/model", "crate::visual"),
+    ("src/model", "crate::playlist"),
+    ("src/model", "crate::appearance"),
+    ("src/model", "crate::soloist"),
+    ("src/model", "crate::telemetry"),
 ];
 
 fn main() -> ExitCode {
@@ -262,34 +285,56 @@ fn check_legacy(app: &Path, repository: &Path) -> bool {
 
 fn check_architecture(app: &Path) -> bool {
     let mut failed = false;
-    for layer in DOMAIN_LAYERS {
-        let root = app.join(layer);
-        if !root.exists() {
-            continue;
+    let mut scan = |path: &Path| {
+        if !path.extension().is_some_and(|ext| ext == "rs") {
+            return;
         }
-        visit(&root, &mut |path| {
-            if !path.extension().is_some_and(|ext| ext == "rs") {
-                return;
-            }
-            let relative = path
-                .strip_prefix(app)
-                .unwrap_or(path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            if GPUI_ALLOWED.contains(&relative.as_str()) {
-                return;
-            }
-            let Ok(text) = fs::read_to_string(path) else {
-                return;
-            };
-            if text.contains("gpui::") || text.contains("use gpui") {
-                eprintln!("xtask: GPUI import in domain layer {relative}");
+        let relative = path
+            .strip_prefix(app)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if GPUI_ALLOWED.contains(&relative.as_str()) {
+            return;
+        }
+        let Ok(text) = fs::read_to_string(path) else {
+            return;
+        };
+        if (text.contains("gpui::") || text.contains("use gpui"))
+            && !GPUI_ROOT_DEBT.contains(&relative.as_str())
+        {
+            eprintln!("xtask: GPUI import in domain layer {relative}");
+            failed = true;
+        }
+        for (layer, forbidden) in FORBIDDEN_EDGES {
+            if relative.starts_with(layer) && text.contains(forbidden) {
+                eprintln!("xtask: forbidden dependency {forbidden} in {relative}");
                 failed = true;
             }
-        });
+        }
+        if relative.starts_with("src/model")
+            && text.match_indices("crate::").any(|(index, _)| {
+                let rest = &text[index + 7..];
+                !rest.starts_with("model") && !rest.starts_with('{')
+            })
+        {
+            eprintln!("xtask: the model layer must not depend on crate modules: {relative}");
+            failed = true;
+        }
+    };
+    for layer in DOMAIN_LAYERS {
+        let root = app.join(layer);
+        if root.exists() {
+            visit(&root, &mut scan);
+        }
+        let root_file = app.join(format!("{layer}.rs"));
+        if root_file.is_file() {
+            scan(&root_file);
+        }
     }
+    drop(scan);
     if !failed {
-        println!("xtask: domain layers do not depend on GPUI");
+        println!("xtask: domain layers keep the declared dependency direction");
     }
     !failed
 }

@@ -111,7 +111,7 @@ fn live_catalog_spotify_release_saved_connection() {
         .release_details
         .as_ref()
         .expect("Spotify release details");
-    assert_eq!(details.kind, Some(crate::music::ReleaseKind::Album));
+    assert_eq!(details.kind, Some(crate::model::ReleaseKind::Album));
     assert_eq!(details.track_count, Some(page.tracks.len()));
     println!(
         "Spotify: {}, {} tracks, date {:?}, label present: {}",

@@ -7,30 +7,14 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::{providers::HomeItem, providers::ProviderId};
-
-use super::{
-    MusicPage, ObjectKind, ObjectRef, ScopedPage, barcode, normalized, qualified_track_title,
+pub(crate) use crate::model::{ArtistReleaseMetadata, ReleaseKind};
+use crate::model::{
+    HomeItem, MusicPage, ObjectKind, ObjectRef, ProviderId, normalized, qualified_track_title,
 };
 
+use super::{ScopedPage, barcode};
+
 pub(super) use load::load;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub(crate) enum ReleaseKind {
-    Album,
-    Single,
-    Ep,
-}
-
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub(crate) struct ArtistReleaseMetadata {
-    pub kind: Option<ReleaseKind>,
-    pub date: Option<String>,
-    pub barcode: Option<String>,
-    pub musicbrainz_release_id: Option<String>,
-    pub version: Option<String>,
-}
 
 #[derive(Clone, Debug)]
 pub(crate) struct ArtistProfile {

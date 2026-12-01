@@ -5,8 +5,8 @@ use std::{
 
 use serde_json::Value;
 
-use crate::music::{ObjectKind, ObjectRef};
-use crate::playlist::{Media, Playlist, PlaylistOwner, PlaylistTrack};
+use crate::model::{Media, Playlist, PlaylistOwner, PlaylistTrack};
+use crate::model::{ObjectKind, ObjectRef};
 use crate::providers::{
     ProviderError,
     playlists::{PlaylistPage, PlaylistProgress, unavailable_track},
@@ -16,60 +16,11 @@ use crate::providers::{
 use super::{PROVIDER, get_with, item, resolve, stream::full_stream_allowed, valid_track_id};
 
 const TRACK_BATCH: usize = 50;
-const SYSTEM_PLAYLIST_PREFIX: &str = "soundcloud:system-playlists:";
-const ARTIST_STATION_PREFIX: &str = "artist-stations:";
 
-pub(crate) fn system_playlist_id(id: &str) -> bool {
-    id.strip_prefix(SYSTEM_PLAYLIST_PREFIX).is_some_and(|rest| {
-        !rest.is_empty()
-            && rest.len() <= 256
-            && rest
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b":-_".contains(&byte))
-    })
-}
-
-pub(crate) fn personal_playlist_id(id: &str) -> bool {
-    system_playlist_id(id)
-        && id.strip_prefix(SYSTEM_PLAYLIST_PREFIX).is_some_and(|name| {
-            matches!(
-                name.split(':').next(),
-                Some("personalized-tracks" | "your-moods" | "new-for-you" | "weekly")
-            )
-        })
-}
-
-pub(crate) fn artist_station_id(id: &str) -> bool {
-    let Some(artist) = id
-        .strip_prefix(SYSTEM_PLAYLIST_PREFIX)
-        .and_then(|id| id.strip_prefix(ARTIST_STATION_PREFIX))
-    else {
-        return false;
-    };
-    match artist.split_once(':') {
-        Some((artist, context)) => valid_track_id(artist) && valid_track_id(context),
-        None => valid_track_id(artist),
-    }
-}
-
-pub(crate) fn artist_station_from_slug(slug: &str) -> Option<String> {
-    let id = format!("{SYSTEM_PLAYLIST_PREFIX}{slug}");
-    artist_station_id(&id).then_some(id)
-}
-
-pub(crate) fn artist_station_url(id: &str) -> Option<String> {
-    if !artist_station_id(id) {
-        return None;
-    }
-    let slug = id.strip_prefix(SYSTEM_PLAYLIST_PREFIX)?;
-    Some(format!("https://soundcloud.com/discover/sets/{slug}"))
-}
-
-pub(crate) fn valid_playlist_id(id: &str) -> bool {
-    valid_track_id(id)
-        || system_playlist_id(id)
-        || item::permalink(id, ObjectKind::Playlist).is_some()
-}
+pub(crate) use crate::model::reference::{
+    soundcloud_personal_playlist_id as personal_playlist_id,
+    soundcloud_system_playlist_id as system_playlist_id,
+};
 
 pub(crate) fn playlist(
     token: &str,

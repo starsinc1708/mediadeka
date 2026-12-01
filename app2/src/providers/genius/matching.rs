@@ -1,5 +1,7 @@
-use crate::music::lyrics::{
-    ArtistCredits, Recording, credit_names, displayed_parts, matches_identity, matches_recording,
+use crate::model::Recording;
+
+use crate::providers::lyrics::{
+    ArtistCredits, credit_names, displayed_parts, matches_identity, matches_recording,
     normalized_spelling as normalized, search_spelling,
 };
 

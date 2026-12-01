@@ -2,8 +2,8 @@ use serde_json::Value;
 use url::Url;
 
 use super::PROVIDER;
-use crate::music::ObjectKind;
-use crate::playlist::ArtistCredit;
+use crate::model::ArtistCredit;
+use crate::model::ObjectKind;
 use crate::providers::{
     HomeItem,
     transport::{artwork_url, field},

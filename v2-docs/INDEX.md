@@ -6,7 +6,8 @@
 ## Архитектура
 
 - [Обзор](architecture/overview.md) — слои и направление зависимостей.
-- [Границы модулей](architecture/module-boundaries.md) — домен, провайдеры, хранилище, UI; известный цикл `music ↔ providers`.
+- [Границы модулей](architecture/module-boundaries.md) — домен, провайдеры, хранилище, UI; устранённый цикл `music ↔ providers` и оставшийся долг.
+- [Доменная модель](architecture/model.md) — общий словарь ниже провайдеров и единственные правила идентификаторов.
 - [Исполнители](runtime/executors.md) — GPUI foreground/background, blocking I/O.
 - [Завершение приложения](runtime/graceful-shutdown.md) — ожидание пользовательских записей.
 - [База данных](persistence/database.md) — SQLite, миграции, транзакции.
@@ -33,3 +34,4 @@
 - [ADR-001](decisions/ADR-001-credential-rotation.md) — сохранение ротированного гранта.
 - [ADR-002](decisions/ADR-002-shutdown-gate.md) — ожидание записей при закрытии.
 - [ADR-003](decisions/ADR-003-incremental-folder-index.md) — инкрементальная индексация папок.
+- [ADR-004](decisions/ADR-004-domain-model-extraction.md) — доменная модель ниже провайдеров; цикл `music ↔ providers` устранён.

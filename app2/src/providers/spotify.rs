@@ -485,7 +485,7 @@ pub(super) fn playlist(
     id: &str,
     cancelled: &AtomicBool,
     progress: &mut super::playlists::PlaylistProgress<'_>,
-) -> Result<crate::playlist::Playlist, ProviderError> {
+) -> Result<crate::model::Playlist, ProviderError> {
     let saved = saved.ok_or_else(|| {
         ProviderError::new(
             ErrorKind::Expired,

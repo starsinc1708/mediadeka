@@ -2,11 +2,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use url::Url;
 
-use super::{
-    PublicLink,
-    address::{AddressError, from_https_url, parse_https},
-    http, public_link,
-};
+use crate::model::{AddressError, PublicLink, from_https_url, parse_https};
+
+use super::{http, public_link};
 
 const MAX_REDIRECTS: usize = 3;
 

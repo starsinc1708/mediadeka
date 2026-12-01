@@ -1,6 +1,7 @@
 mod appearance;
 mod integrations;
 mod media_session;
+mod model;
 mod music;
 mod playback;
 pub mod playlist;

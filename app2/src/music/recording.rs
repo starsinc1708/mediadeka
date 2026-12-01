@@ -7,7 +7,8 @@ use crate::{
     providers::ProviderId,
 };
 
-use super::{ObjectKind, ObjectRef, reference::valid_id};
+use crate::model::reference::valid_id;
+use crate::model::{ObjectKind, ObjectRef};
 
 pub(crate) enum Recording<'a> {
     Catalogue {

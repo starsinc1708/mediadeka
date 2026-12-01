@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use crate::providers::{ProviderId, provider_index};
+use crate::model::{ProviderId, provider_index};
 
 static API_BYTES: AtomicU64 = AtomicU64::new(0);
 static ARTWORK_BYTES: AtomicU64 = AtomicU64::new(0);

@@ -2,7 +2,7 @@ use std::sync::atomic::AtomicBool;
 
 use ureq::{Body, http::Response};
 
-use crate::music::{ObjectKind, ObjectRef};
+use crate::model::{ObjectKind, ObjectRef};
 
 use super::{
     Credentials, Profile, ProviderError, ProviderId, catalog, collections, jellyfin, soundcloud,

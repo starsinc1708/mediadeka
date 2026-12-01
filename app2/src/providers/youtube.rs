@@ -23,7 +23,7 @@ pub(super) use account::{restore, sign_in};
 pub(super) use collection::read_collection;
 pub use feed::home;
 pub(super) use feed::is_mix_shelf;
-pub(super) use playlist::{playlist_with_progress, valid_playlist_id};
+pub(super) use playlist::playlist_with_progress;
 
 const PROVIDER: ProviderId = ProviderId::YouTubeMusic;
 const MUSIC_ORIGIN: &str = "https://music.youtube.com";

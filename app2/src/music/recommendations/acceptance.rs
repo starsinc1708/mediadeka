@@ -1,11 +1,11 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::atomic::AtomicBool,
 };
 
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -21,7 +21,6 @@ use super::{
     assemble_cached_candidates, personal_playlists, set_reaction,
 };
 
-const PROFILE: &str = "MEDIADEKA_MIX_SOURCE_PROFILE";
 const SNAPSHOTS: &str = "MEDIADEKA_MIX_SNAPSHOT_FILE";
 const CAPTURE_PROFILE: &str = "MEDIADEKA_MIX_CAPTURE_PROFILE";
 
@@ -297,25 +296,7 @@ fn report(label: &str, mix: &Mix, input: &[Selection]) -> BTreeSet<ProviderId> {
     contributions.into_keys().collect()
 }
 
-pub(crate) fn copy_profile() -> (tempfile::TempDir, Store) {
-    let source = PathBuf::from(std::env::var_os(PROFILE).expect("saved profile directory"));
-    let copy = tempfile::tempdir().unwrap();
-    copy_database(&source, copy.path());
-    let store = Store::open(copy.path()).unwrap();
-    (copy, store)
-}
-
-pub(crate) fn copy_database(source: &Path, destination: &Path) {
-    let destination = destination.join("mediadeka.sqlite3");
-    let original = Connection::open_with_flags(
-        source.join("mediadeka.sqlite3"),
-        OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .unwrap();
-    original
-        .execute("VACUUM INTO ?1", [destination.to_str().unwrap()])
-        .unwrap();
-}
+pub(crate) use crate::storage::test_support::{copy_database, copy_profile};
 
 fn snapshot_path() -> PathBuf {
     PathBuf::from(std::env::var_os(SNAPSHOTS).expect("path to the real playlist snapshots"))

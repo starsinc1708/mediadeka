@@ -3,10 +3,9 @@ mod credits;
 pub(crate) use credits::{ArtistCredits, displayed_parts};
 use credits::{credit_parts, names};
 
-use super::{
-    Recording,
-    spelling::{identity as normalized, search_spelling},
-};
+use crate::model::Recording;
+
+use super::spelling::{identity as normalized, search_spelling};
 
 const DURATION_TOLERANCE_MS: u64 = 3_000;
 
@@ -94,7 +93,7 @@ fn base_title<'a>(title: &'a str, artist: &str) -> &'a str {
     featured_title(strip_channel_title(title, artist)).0
 }
 
-pub(super) fn youtube_song_title<'a>(title: &'a str, artist: &str) -> Option<&'a str> {
+pub(crate) fn youtube_song_title<'a>(title: &'a str, artist: &str) -> Option<&'a str> {
     let (prefix, song) = split_prefixed_title(title)?;
     (prefix_matches(prefix, artist)
         && !normalized(song).is_empty()

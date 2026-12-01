@@ -22,6 +22,9 @@ mod sound_cache;
 mod vault;
 mod workspace;
 
+#[cfg(test)]
+pub(crate) mod test_support;
+
 use std::{
     env,
     ffi::OsString,

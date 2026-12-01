@@ -4,7 +4,7 @@ use ureq::http::HeaderMap;
 
 pub(crate) const MAX_AGE: i64 = 7 * 24 * 60 * 60;
 
-pub(super) fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| {
