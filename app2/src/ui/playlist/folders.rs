@@ -1,20 +1,17 @@
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
+    mpsc::{SyncSender, sync_channel},
 };
 
 use gpui::{Context, Task};
 
-use crate::{
-    playlist::library::folders::{FolderMonitor, WATCH_INTERVAL},
-    storage::Store,
-    ui::workspace::Page,
-};
+use crate::{playlist::library::folders, storage::Store, ui::workspace::Page};
 
 use super::MainView;
 
 pub(super) struct FolderWatch {
-    reload: async_channel::Sender<()>,
+    reload: SyncSender<()>,
     cancelled: Arc<AtomicBool>,
     pending_playlist_refresh: bool,
     _task: Task<()>,
@@ -28,36 +25,14 @@ impl Drop for FolderWatch {
 
 impl MainView {
     pub(in crate::ui) fn start_local_folder_watch(&mut self, store: Store, cx: &mut Context<Self>) {
-        let (reload, requests) = async_channel::bounded(1);
+        let (reload, requests) = sync_channel(1);
         let (updates, receiver) = async_channel::bounded(1);
         let cancelled = Arc::new(AtomicBool::new(false));
-        let worker_cancelled = cancelled.clone();
-        let executor = cx.background_executor().clone();
-        let timer = executor.clone();
-        let worker = executor.spawn(async move {
-            let mut monitor = FolderMonitor::new(store);
-            let mut reload = true;
-            while !worker_cancelled.load(Ordering::Relaxed) {
-                reload |= requests.try_recv().is_ok();
-                if reload {
-                    reload = monitor.reload().is_err();
-                }
-                let changed = monitor.poll(&worker_cancelled);
-                if !changed.is_empty() && updates.send(changed).await.is_err() {
-                    break;
-                }
-                if !reload && monitor.is_empty() {
-                    if requests.recv().await.is_err() {
-                        break;
-                    }
-                    reload = true;
-                } else {
-                    timer.timer(WATCH_INTERVAL).await;
-                }
-            }
-        });
+        if let Err(error) = folders::watch(store, requests, updates, cancelled.clone()) {
+            eprintln!("Не удалось запустить монитор музыкальных папок Mediadeka: {error}");
+            return;
+        }
         let task = cx.spawn(async move |view, cx| {
-            let _worker = worker;
             while let Ok(changed) = receiver.recv().await {
                 if view
                     .update(cx, |view, cx| view.local_folders_updated(&changed, cx))

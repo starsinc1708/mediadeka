@@ -41,8 +41,6 @@ pub(super) struct DirectoryWatch {
     pending: bool,
 }
 
-unsafe impl Send for DirectoryWatch {}
-
 impl DirectoryWatch {
     pub(super) fn open(root: &Path) -> Option<Self> {
         let path: Vec<u16> = root.as_os_str().encode_wide().chain([0]).collect();
@@ -146,7 +144,11 @@ impl DirectoryWatch {
 impl Drop for DirectoryWatch {
     fn drop(&mut self) {
         unsafe {
-            CancelIoEx(self.handle, &*self.overlapped);
+            if self.pending {
+                CancelIoEx(self.handle, &*self.overlapped);
+                let mut transferred = 0;
+                GetOverlappedResult(self.handle, &*self.overlapped, &mut transferred, 1);
+            }
             CloseHandle(self.handle);
             CloseHandle(self.event);
         }

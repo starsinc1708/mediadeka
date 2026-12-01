@@ -2,7 +2,12 @@ use std::{
     collections::HashMap,
     collections::HashSet,
     path::PathBuf,
-    sync::atomic::AtomicBool,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, RecvTimeoutError},
+    },
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -16,20 +21,55 @@ const RECONCILE: Duration = Duration::from_secs(10 * 60);
 const DEBOUNCE: Duration = Duration::from_millis(400);
 pub(crate) const WATCH_INTERVAL: Duration = Duration::from_millis(350);
 
-pub(crate) struct FolderMonitor {
+pub(crate) fn watch(
+    store: Store,
+    reloads: Receiver<()>,
+    updates: async_channel::Sender<Vec<i64>>,
+    cancelled: Arc<AtomicBool>,
+) -> std::io::Result<JoinHandle<()>> {
+    thread::Builder::new()
+        .name("mediadeka-folder-watch".into())
+        .spawn(move || {
+            let mut monitor = FolderMonitor::new(store);
+            let mut reload = true;
+            while !cancelled.load(Ordering::Relaxed) {
+                if reload {
+                    reload = monitor.reload().is_err();
+                }
+                let changed = monitor.poll(&cancelled);
+                if !changed.is_empty() && updates.send_blocking(changed).is_err() {
+                    break;
+                }
+                if !reload && monitor.is_empty() {
+                    if reloads.recv().is_err() {
+                        break;
+                    }
+                    reload = true;
+                } else {
+                    match reloads.recv_timeout(WATCH_INTERVAL) {
+                        Ok(()) => reload = true,
+                        Err(RecvTimeoutError::Disconnected) => break,
+                        Err(RecvTimeoutError::Timeout) => {}
+                    }
+                }
+            }
+        })
+}
+
+struct FolderMonitor {
     store: Store,
     folders: HashMap<i64, Folder>,
 }
 
 impl FolderMonitor {
-    pub(crate) fn new(store: Store) -> Self {
+    fn new(store: Store) -> Self {
         Self {
             store,
             folders: HashMap::new(),
         }
     }
 
-    pub(crate) fn reload(&mut self) -> Result<(), StoreError> {
+    fn reload(&mut self) -> Result<(), StoreError> {
         let folders = self.store.connected_local_folders()?;
         self.folders = folders
             .into_iter()
@@ -45,13 +85,14 @@ impl FolderMonitor {
         Ok(())
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    fn is_empty(&self) -> bool {
         self.folders.is_empty()
     }
 
-    pub(crate) fn poll(&mut self, cancelled: &AtomicBool) -> Vec<i64> {
+    fn poll(&mut self, cancelled: &AtomicBool) -> Vec<i64> {
         self.folders
             .iter_mut()
+            .take_while(|_| !cancelled.load(Ordering::Relaxed))
             .filter_map(|(&id, folder)| folder.poll(&self.store, id, cancelled).then_some(id))
             .collect()
     }

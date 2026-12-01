@@ -1,5 +1,34 @@
 use super::*;
-use std::{fs, thread};
+use std::{fs, sync::mpsc::sync_channel, thread};
+
+#[test]
+fn folder_worker_wakes_from_empty_profile_and_stops_when_owner_drops() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("Music");
+    fs::create_dir(&folder).unwrap();
+    let store = Store::open(directory.path().join("profile")).unwrap();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let (reload, requests) = sync_channel(1);
+    let (updates, receiver) = async_channel::bounded(1);
+    let worker = watch(store.clone(), requests, updates, cancelled.clone()).unwrap();
+
+    let (id, _) = store
+        .connect_local_folder(&folder, &cancelled, |_| {})
+        .unwrap();
+    reload.try_send(()).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let changed = runtime
+        .block_on(async { tokio::time::timeout(Duration::from_secs(5), receiver.recv()).await });
+    assert_eq!(changed.unwrap().unwrap(), [id]);
+
+    cancelled.store(true, Ordering::Relaxed);
+    drop(reload);
+    drop(receiver);
+    worker.join().unwrap();
+}
 
 #[test]
 fn windows_watch_updates_added_moved_and_removed_tracks_and_recovers() {
