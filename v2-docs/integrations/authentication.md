@@ -56,12 +56,22 @@ credentials сразу после успешного обмена токена �
 - Повторный refresh не выполняется, если срок действия ещё не подошёл.
 - В одном процессе обмен сериализуется по refresh-токену: ожидающий получает
   результат первого обмена (окно 60 с) и не отправляет второй запрос.
+- Библиотечные операции Spotify (`likes::contains`/`set`) при `401` один раз
+  вызывают `spotify_access::prepare_after_expired`, заменяют account и
+  credentials и повторяют операцию. Намерение лайка сохраняется, если повтор
+  завершился `Network`/`Cancelled`; `Expired`/`Rejected` удаляют намерение.
+  `replay_pending` использует тот же путь после восстановления сессии.
+- Устаревший refresh не перезаписывает новые credentials и не возвращает
+  отключённый аккаунт: запись условна по старому `credential_ref` и наличию
+  `account_source`; после обмена вызывающий перечитывает текущую пару.
 
 ## Known Debt
 
-- Между процессами (два экземпляра приложения) обмен не сериализуется:
-  условное сохранение по `credential_ref` не различает два refresh одного
-  гранта. Это следующий кандидат на общий файловый/именованный lock.
+- Между процессами (два экземпляра приложения) общий `providers::renew` не
+  сериализуется: условное сохранение по `credential_ref` не различает два
+  refresh одного гранта. Библиотечные операции Spotify используют файловый
+  lock `spotify-connection.lock`; для остальных путей это следующий кандидат
+  на общий именованный lock.
 
 ## Data Flow
 
@@ -89,3 +99,18 @@ flowchart TD
 
 - OAuth-идентификатор клиента не является пользовательским секретом.
 - Приватные credentials хранятся только в vault.
+- Запись ротированного гранта выполняется до вторичной проверки профиля и
+  сохраняется даже при ошибке или отмене после успешного обмена.
+
+## Verification
+
+- `providers::renewal_tests::a_recent_exchange_is_reused_for_the_same_refresh_token`
+  — повторное использование обмена без сети.
+- `providers::yandex::auth::tests::device_grant_recovery_through_http` —
+  устройство, отказ и отмена.
+- `music::likes::tests::spotify_like_refreshes_once_after_a_rejected_access_token`
+  — один refresh после 401, повтор записи и сохранение ротированных токенов.
+- `music::spotify_access::tests::another_process_reuses_the_rotated_grant_after_waiting_on_the_exchange`
+  — межпроцессная библиотечная ротация.
+- `music::spotify_access::tests::discards_a_grant_when_the_account_is_disconnected_during_the_exchange`
+  — отключение во время обмена не возвращает аккаунт.

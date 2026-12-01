@@ -75,13 +75,6 @@ impl fmt::Display for Limit {
 
 impl std::error::Error for Limit {}
 
-pub(super) fn limit_from_error(error: &ureq::Error) -> Option<Limit> {
-    let ureq::Error::Other(error) = error else {
-        return None;
-    };
-    error.downcast_ref::<Limit>().copied()
-}
-
 pub(crate) fn http_cooldown(
     request: Request<SendBody>,
     next: MiddlewareNext<'_>,

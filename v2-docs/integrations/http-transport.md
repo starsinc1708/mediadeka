@@ -4,59 +4,155 @@ status: implemented
 type: architecture
 sources:
   - app2/src/providers/transport.rs
+  - app2/src/providers/transport/budget.rs
   - app2/src/providers/transport/cooldown.rs
+  - app2/src/providers/transport/flight.rs
+  - app2/src/providers/transport/retry.rs
   - app2/src/providers/spotify/rate_limit.rs
   - app2/src/music/links/http.rs
 depends_on:
   - security.credentials
 used_by:
   - integrations.authentication
+  - integrations.provider-contract
 ---
 
 # HTTP-транспорт
 
 ## Responsibility
 
-Единый агент `ureq` с таймаутами, ограничением тела и метриками; точечный
-cooldown по origin для площадок.
+Один агент `ureq` на процесс с переиспользованием соединений, независимые
+бюджеты площадок, ограниченный повтор идемпотентных запросов, коалесинг
+одновременных чтений и точечный cooldown по origin.
 
 ## Contracts
 
 ```rust
 pub fn agent() -> ureq::Agent;
-pub fn response_error(provider: ProviderId, status: u16) -> ProviderError;
-pub const HOME_LIMIT: usize = 24;
-pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
+pub(crate) fn fetch<T: DeserializeOwned>(
+    provider: ProviderId,
+    cancelled: Option<&AtomicBool>,
+    request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
+) -> Result<T, ProviderError>;
+pub(crate) fn fetch_once<T: DeserializeOwned>(..) -> Result<T, ProviderError>;
+pub(crate) fn request(
+    provider: ProviderId,
+    cancelled: Option<&AtomicBool>,
+    idempotency: Idempotency,
+    request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
+) -> Result<Response<Body>, ProviderError>;
+pub(crate) fn request_external(
+    service: Service,
+    label: &'static str,
+    cancelled: Option<&AtomicBool>,
+    idempotency: Idempotency,
+    request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
+) -> Result<Response<Body>, ProviderError>;
+pub(crate) struct Flight<K, V>;
 ```
 
 Настройки агента: соединение 6 с, глобально 12 с, без редиректов,
-`http_status_as_error(false)`.
+`http_status_as_error(false)`, общий middleware cooldown и telemetry.
 
 ## Invariants
 
 - Тело ответа ограничено 8 MiB; JSON до 2,7 MiB читается в память.
 - Статусы классифицируются: 401 → `Expired`, 403 → `Rejected`,
   408/425/429/5xx → `Network`, остальные → `Unavailable`.
-- Общий агент учитывает `Retry-After` для 429 и 503 по scheme/host/port.
-  Для 429 без корректного заголовка действует 30 с. Общий агент сообщает
-  оставшееся время и останавливает повторные запросы на этот origin.
-  Разбор заголовка один — `providers::retry_delay`; публичные ссылки
-  `music::links::http` используют его с собственным агентом и ограничением
-  задержки.
-- Spotify OAuth может один раз дождаться короткого cooldown при обмене кода.
-- Логи не содержат заголовков авторизации и тел с токенами.
-- Неидемпотентные операции не повторяются автоматически.
+- `Retry-After` разбирается один раз — `providers::retry_delay`; общий агент
+  применяет его для 408/425/429/500/502/503/504 по scheme/host/port.
+  Для 429 без корректного заголовка действует 30 с; 503 без заголовка не
+  запускает cooldown.
+- Повтор на уровне вызова: не более 3 попыток; только идемпотентные
+  запросы; 408, 425, 429, 500, 502 и 504; 503 — только при наличии
+  `Retry-After`; экспоненциальная пауза 300/600/1200 мс с jitter; ожидание
+  `Retry-After` до 30 с, более длинная пауза возвращается пользователю сразу.
+  Исчерпание попыток возвращает последний ответ, а не бесконечный цикл.
+- Неидемпотентные обмены OAuth, вход, лайки-записи и отправка скробблов не
+  повторяются автоматически. Лайк PUT/DELETE идемпотентен и может быть
+  повторён после `401` с обновлённым токеном.
+- Ожидание паузы и бюджета проверяет `AtomicBool` отмены каждые 50 мс.
+- Ошибки типизированы `ErrorKind`; сообщение о лимите содержит исходный
+  статус и оставшееся время, но не заголовки авторизации.
+- Коалесинг: одновременные одинаковые чтения Spotify `contains` объединяются
+  по профилю, записи и отпечатку гранта; ожидающий получает результат
+  лидера или отмену. Каталожные страницы используют существующий
+  `music::shared_reads::SharedReads`.
+- Пользовательский запрос имеет приоритет: бюджет площадки резервирует
+  слот для `Interactive`, `Background`-предзагрузка не может занять последний
+  слот. Планировщик GPUI дополнительно ставит `Interactive` впереди
+  `Background` в очереди пула.
+- Отказ одной площадки не блокирует остальные: бюджеты и cooldown привязаны
+  к площадке/origin, пул имеет несколько потоков и ограниченный per-provider
+  параллелизм.
+
+## Per-provider budgets
+
+| Площадка | Параллельно | Фон | Токенов/с |
+| --- | --- | --- | --- |
+| Spotify | 4 | 1 | 8 |
+| YouTube Music | 4 | 1 | 6 |
+| Яндекс Музыка | 4 | 1 | 6 |
+| SoundCloud | 3 | 1 | 4 |
+| Jellyfin | 3 | 1 | 8 |
+| Genius | 1 | 0 | 1 |
+| LRCLIB | 2 | 0 | 4 |
+| Last.fm | 1 | 0 | 1 |
+| ListenBrainz | 1 | 0 | 1 |
+| Публичные ссылки | 4 | 1 | 8 |
+
+Ожидание слота ограничено 20 с; после этого возвращается `Network` с
+сообщением «Источник занят». Бюджеты не разделяются между площадками.
+
+## Spotify query-hash trust model
+
+Spotify Pathfinder требует persisted-query hash. Источники:
+
+1. Собственный публичный bundle `open.spotify.com` (`web-player.*.js`) —
+   предпочтительный источник, кэшируется на 24 часа и ищется для всех
+   операций, где hash присутствует.
+2. https://billowing-resonance-da83.johnwatson.workers.dev/hashes — только
+   подсказка для операций, которых нет в bundle. Хост закреплён константой,
+   ответ ограничен 1 MiB, допускается не более 32 операций, принимаются
+   только известные имена операций и 64-символьный hex. Запрос не содержит
+   учетных данных Spotify.
+
+Hash — идентификатор запроса, а не доказательство подлинности данных.
+Неверный hash приводит к ошибке Spotify или повторному обнаружению; данные
+каталога всегда приходят из аутентифицированного ответа Spotify. Registry
+не может изменить endpoint, добавить операцию или получить токен.
 
 ## Known Debt
 
-- libmpv, librespot и системные WebView используют собственный транспорт.
-  Они не проходят через middleware общего `ureq`-агента.
-- `music::links::http` использует отдельный агент для публичных метаданных:
-  у него свои таймауты и бюджет, но общий разбор `Retry-After`.
+- librespot (Spotify каталог/Soloist), libmpv и системные WebView используют
+  собственный транспорт. Для них действуют собственные cooldown/бюджеты,
+  но не middleware общего `ureq`-агента.
+- `music::links::http` использует отдельный агент с отдельным бюджетом
+  `PublicLinks` и общим разбором `Retry-After`.
+- Межпроцессная координация refresh по-прежнему ограничена: библиотечные
+  операции Spotify используют файловый lock, общий `providers::renew`
+  координируется только внутри процесса. См. `integrations.authentication`.
+
+## Verification
+
+- `providers::transport::retry::tests` — 429/Retry-After, 5xx, лимит попыток,
+  длинная пауза, отмена, jitter.
+- `providers::transport::budget::tests` — параллелизм, rate limit, резерв
+  интерактивного слота, отмена, изоляция площадок.
+- `providers::transport::flight::tests` — коалесинг, повтор после завершения,
+  отмена ожидающего.
+- `providers::spotify::pathfinder::hashes::tests` — источник hash и
+  валидация registry.
+- `providers::transport::tests::provider_agent_reuses_a_connection_across_calls`
+  — переиспользование HTTP-соединения.
 
 ## Implementation
 
 - `app2/src/providers/transport.rs`
+- `app2/src/providers/transport/budget.rs`
+- `app2/src/providers/transport/cooldown.rs`
+- `app2/src/providers/transport/flight.rs`
+- `app2/src/providers/transport/retry.rs`
 - `app2/src/providers/spotify/rate_limit.rs`
 - `app2/src/telemetry.rs`
 
@@ -64,3 +160,5 @@ pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 
 - Один общий агент на процесс.
 - Сетевые вызовы вне foreground-потока.
+- Логи и диагностика не содержат URL потоков с токенами, заголовков
+  авторизации и тел с токенами.

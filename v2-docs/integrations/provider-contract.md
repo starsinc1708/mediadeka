@@ -9,6 +9,7 @@ sources:
 depends_on:
   - architecture.module-boundaries
   - architecture.model
+  - integrations.http-transport
 used_by:
   - integrations.authentication
 ---
@@ -50,14 +51,17 @@ pub(crate) enum StreamOffer {
 
 ## Invariants
 
-- Проверка отмены до и после каждого сетевого шага.
+- Проверка отмены до и после каждого сетевого шага, включая Jellyfin
+  `restore`, `home` и `track_stream`; ожидание бюджета и `Retry-After`
+  прерывается отменой.
 - Ошибки типизированы (`ErrorKind`): `Network`, `Unavailable`, `Expired`,
   `Rejected`, `Revoked`, `InvalidResponse`, `Cancelled`, `InvalidInput`.
 - Отказ одной площадки не блокирует остальные.
 - Восстановление возвращает `Session` с профилем, capabilities и credentials.
 - Ротированный грант записывается в `credentials` до вторичной проверки
   профиля; см. [авторизацию](authentication.md).
-- Потоковые URL не сохраняются в модели плейлиста.
+- Потоковые URL не сохраняются в модели плейлиста. Секретные per-file
+  заголовки потока передаются отдельно от URL и не сериализуются.
 
 ## Implementation
 
@@ -68,6 +72,17 @@ pub(crate) enum StreamOffer {
 - `app2/src/providers/soundcloud/`
 - `app2/src/providers/jellyfin.rs`
 - `app2/src/providers/streams.rs`
+
+## Verification boundary
+
+- Управляемые HTTP-ответы (loopback fixtures) проверяют клиент: 429/503 с
+  `Retry-After`, 401 с refresh, пагинацию, отмену, таймауты и отсутствие
+  повтора неидемпотентных операций.
+- Живые Spotify, YouTube Music, Яндекс Музыка, SoundCloud, Last.fm,
+  ListenBrainz, Genius и Jellyfin не запускаются без разрешённых тестовых
+  профилей. TorrServer отсутствует в продуктовой спецификации и дереве
+  исходников; сценарий к Mediadeka не применяется.
+- Отчёт о статусе живой проверки ведётся в `docs/AUDIT-2026-12-01.md`.
 
 ## Constraints
 
