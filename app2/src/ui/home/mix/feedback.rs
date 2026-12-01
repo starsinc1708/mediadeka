@@ -38,7 +38,7 @@ fn queue_action(
 }
 
 impl FeedbackUi {
-    pub(super) fn is_saving(&self) -> bool {
+    pub(in crate::ui) fn is_saving(&self) -> bool {
         self.task.is_some()
     }
 }
@@ -195,6 +195,7 @@ impl MainView {
                 ));
                 view.recommendation_player_changed(cx);
                 view.autoplay_player_changed(cx);
+                view.finish_shutdown(cx);
                 cx.notify();
             });
         }));

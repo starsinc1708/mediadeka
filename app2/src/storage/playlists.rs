@@ -422,8 +422,14 @@ impl Store {
     }
 
     pub(crate) fn favorite_tracks(&self, scope: FavoriteScope<'_>) -> Result<HashSet<String>> {
+        Self::favorite_tracks_in(&self.connect()?, scope)
+    }
+
+    pub(super) fn favorite_tracks_in(
+        connection: &Connection,
+        scope: FavoriteScope<'_>,
+    ) -> Result<HashSet<String>> {
         let (kind, provider, profile_id) = scope.key();
-        let connection = self.connect()?;
         let mut statement = connection.prepare(
             "SELECT track_id FROM favorite_track
              WHERE kind = ?1 AND provider = ?2 AND profile_id = ?3 AND (

@@ -7,10 +7,12 @@ use gpui::Image;
 use image::DynamicImage;
 
 use super::{
-    ArtworkSource, decode,
+    ArtworkSource,
     disk::{self, Rendition, SourceRecord},
     http::{self, Response, Validators},
 };
+#[cfg(test)]
+use super::decode;
 
 #[derive(Clone)]
 pub(super) struct Revalidation {
@@ -23,6 +25,13 @@ pub(super) struct Ready {
     pub(super) image: Image,
     pub(super) decoded: DynamicImage,
     pub(super) content: disk::ContentId,
+    pub(super) revalidation: Option<Revalidation>,
+}
+
+pub(super) struct Fetched {
+    pub(super) image: Image,
+    pub(super) content: disk::ContentId,
+    pub(super) receipt: disk::Receipt,
     pub(super) revalidation: Option<Revalidation>,
 }
 
@@ -47,32 +56,38 @@ impl ArtworkSource {
     }
 }
 
-pub(super) fn load(
+pub(super) fn cached(source: &ArtworkSource, profile: Option<&Path>) -> Option<Fetched> {
+    let path =
+        profile.and_then(|directory| disk::path(directory, &source.url, source.larger.as_deref()));
+    let location = path
+        .as_deref()
+        .and_then(|path| Some((path, disk::generation(path)?)));
+    let entry = path.as_deref().and_then(disk::read_entry)?;
+    let revalidation = location.map(|(path, generation)| Revalidation {
+        path: path.to_owned(),
+        generation,
+        receipt: entry.receipt.clone(),
+    });
+    Some(Fetched {
+        image: entry.image,
+        content: entry.receipt.content,
+        receipt: entry.receipt,
+        revalidation,
+    })
+}
+
+pub(super) fn remote(
     source: &ArtworkSource,
     profile: Option<&Path>,
+    prior: Option<&disk::Receipt>,
     cancelled: &AtomicBool,
+    prepare: impl Fn(&Image) -> Option<DynamicImage>,
 ) -> Option<Ready> {
     let path =
         profile.and_then(|directory| disk::path(directory, &source.url, source.larger.as_deref()));
     let location = path
         .as_deref()
         .and_then(|path| Some((path, disk::generation(path)?)));
-    let stored = path.as_deref().and_then(disk::read_entry);
-    if let Some(entry) = &stored
-        && let Some(decoded) = decode::decode(&entry.image)
-    {
-        return Some(Ready {
-            image: entry.image.clone(),
-            decoded,
-            content: entry.receipt.content,
-            revalidation: location.map(|(path, generation)| Revalidation {
-                path: path.to_owned(),
-                generation,
-                receipt: entry.receipt.clone(),
-            }),
-        });
-    }
-    let prior = stored.as_ref().map(|entry| &entry.receipt);
     for (rendition, url) in source.candidates() {
         if cancelled.load(Ordering::Acquire) {
             return None;
@@ -85,7 +100,7 @@ pub(super) fn load(
         else {
             continue;
         };
-        let Some(decoded) = decode::decode(&image) else {
+        let Some(decoded) = prepare(&image) else {
             continue;
         };
         let content = disk::image_content(&image)?;
@@ -120,15 +135,17 @@ pub(super) fn refresh(
     source: &ArtworkSource,
     before: &Revalidation,
     cancelled: &AtomicBool,
+    prepare: impl Fn(&Image) -> Option<DynamicImage>,
 ) -> Refresh {
-    refresh_with(source, before, cancelled, http::download)
+    refresh_deferred(source, before, cancelled, http::download, prepare)
 }
 
-fn refresh_with(
+pub(super) fn refresh_deferred(
     source: &ArtworkSource,
     before: &Revalidation,
     cancelled: &AtomicBool,
     fetch: impl Fn(&str, Option<&Validators>) -> Option<Response>,
+    prepare: impl Fn(&Image) -> Option<DynamicImage>,
 ) -> Refresh {
     if cancelled.load(Ordering::Acquire) {
         return Refresh::Failed;
@@ -140,11 +157,11 @@ fn refresh_with(
         let Some(response) = fetch(url, Some(&saved.validators)) else {
             return Refresh::Failed;
         };
-        return apply(before, saved.rendition, response, cancelled);
+        return apply(before, saved.rendition, response, cancelled, prepare);
     }
     for (rendition, url) in source.candidates() {
         if let Some(response) = fetch(url, None) {
-            let result = apply(before, rendition, response, cancelled);
+            let result = apply(before, rendition, response, cancelled, &prepare);
             if !matches!(result, Refresh::Failed) {
                 return result;
             }
@@ -153,11 +170,22 @@ fn refresh_with(
     Refresh::Failed
 }
 
+#[cfg(test)]
+fn refresh_with(
+    source: &ArtworkSource,
+    before: &Revalidation,
+    cancelled: &AtomicBool,
+    fetch: impl Fn(&str, Option<&Validators>) -> Option<Response>,
+) -> Refresh {
+    refresh_deferred(source, before, cancelled, fetch, |image| decode::decode(image))
+}
+
 fn apply(
     before: &Revalidation,
     rendition: Rendition,
     response: Response,
     cancelled: &AtomicBool,
+    prepare: impl Fn(&Image) -> Option<DynamicImage>,
 ) -> Refresh {
     if cancelled.load(Ordering::Acquire) {
         return Refresh::Failed;
@@ -190,7 +218,7 @@ fn apply(
             let decoded = if content == prior.content {
                 None
             } else {
-                let Some(decoded) = decode::decode(&image) else {
+                let Some(decoded) = prepare(&image) else {
                     return Refresh::Failed;
                 };
                 Some(decoded)

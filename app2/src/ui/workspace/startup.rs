@@ -25,9 +25,11 @@ pub(super) struct Startup {
     writer: Option<Task<()>>,
     first_action: Option<Duration>,
     network_grace_elapsed: bool,
+    shutdown_force: bool,
 }
 
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
+const SHUTDOWN_HARD_GRACE: Duration = Duration::from_secs(7);
 
 impl MainView {
     pub(in crate::ui) fn start_desktop(
@@ -209,7 +211,7 @@ impl MainView {
         if self.shutdown_window.is_none() {
             return;
         }
-        if self.shutdown_pending(cx) {
+        if self.shutdown_pending(cx) && !self.workspace.startup.shutdown_force {
             self.start_shutdown_timer(cx);
             return;
         }
@@ -225,6 +227,18 @@ impl MainView {
     fn finish_shutdown_grace(&mut self, cx: &mut Context<Self>) {
         self.shutdown_timer = None;
         self.workspace.startup.network_grace_elapsed = true;
+        if self.shutdown_pending(cx) {
+            self.shutdown_timer = Some(cx.spawn(async move |view, cx| {
+                cx.background_executor().timer(SHUTDOWN_HARD_GRACE).await;
+                let _ = view.update(cx, |view, cx| {
+                    view.shutdown_timer = None;
+                    view.workspace.startup.shutdown_force = true;
+                    eprintln!("Mediadeka: закрытие продолжено до подтверждения локальных записей.");
+                    view.finish_shutdown(cx);
+                });
+            }));
+            return;
+        }
         self.finish_shutdown(cx);
     }
 
@@ -237,15 +251,16 @@ impl MainView {
             || self.likes.is_writing_local()
             || self.sound_download_settings.saving
             || self.integrations.read(cx).is_saving()
+            || self.genius_settings.is_saving()
+            || self.lyrics.read(cx).is_writing()
+            || self.playlist.is_saving()
+            || self.home.is_saving()
             || (!self.workspace.startup.network_grace_elapsed && self.likes.is_writing_remote())
             || self.music.is_saving_collection_display()
     }
 
     fn start_shutdown_timer(&mut self, cx: &mut Context<Self>) {
-        if self.shutdown_timer.is_some()
-            || self.workspace.startup.network_grace_elapsed
-            || !self.likes.is_writing_remote()
-        {
+        if self.shutdown_timer.is_some() || self.workspace.startup.network_grace_elapsed {
             return;
         }
         self.shutdown_timer = Some(cx.spawn(async move |view, cx| {

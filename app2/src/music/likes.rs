@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     playlist::{Media, PlaylistKey, PlaylistTrack},
-    providers::{Credentials, ErrorKind, ProviderId, catalog, collections::Collection, likes},
+    providers::{
+        Credentials, ErrorKind, ProviderError, ProviderId, catalog, collections::Collection, likes,
+    },
     storage::{Account, Store},
 };
 
@@ -300,6 +302,29 @@ pub(crate) fn set_local(
     super::library::local_like_change(store, &subject.identity).map_err(message)
 }
 
+pub(crate) fn stage_remote_intent(
+    store: &Store,
+    destination: &Destination,
+    recording: &Match,
+    liked: bool,
+) -> Result<(), String> {
+    let provider = destination.provider.ok_or("Не выбрана площадка.")?;
+    let profile = destination.profile.as_deref().ok_or("Не выбран профиль.")?;
+    if recording.reference.provider != provider {
+        return Err("Запись принадлежит другой площадке.".into());
+    }
+    if provider == ProviderId::SoundCloud
+        && !recording.reference.id.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Ok(());
+    }
+    let (account, _) = account_access(store, provider, profile)?;
+    store
+        .record_remote_like_intent(&account, &recording.track, liked)
+        .map(|_| ())
+        .map_err(message)
+}
+
 pub(crate) fn set_remote(
     store: &Store,
     subject: &Subject,
@@ -314,7 +339,8 @@ pub(crate) fn set_remote(
     if recording.reference.provider != provider {
         return Err("Запись принадлежит другой площадке.".into());
     }
-    let (account, credentials) = remote_account_access(store, provider, profile, cancelled)?;
+    let (mut account, mut credentials) =
+        remote_account_access(store, provider, profile, cancelled)?;
     let recording = native_match(store, &account, recording, cancelled)?;
     if cancelled.load(Ordering::Relaxed) {
         return Err("Сохранение отменено.".into());
@@ -325,35 +351,52 @@ pub(crate) fn set_remote(
         id: recording.reference.id.clone(),
     };
     if explicit_match {
-        store
-            .remember_track_confirmation(&subject.identity, &target, &account)
-            .map_err(message)?;
-    }
-    store
-        .record_remote_like_intent(&account, &recording.track, liked)
+        database(store, {
+            let subject = subject.clone();
+            let target = target.clone();
+            let account = account.clone();
+            move |store| store.remember_track_confirmation(&subject.identity, &target, &account)
+        })
         .map_err(message)?;
-    if let Err(error) = likes::set(
-        &credentials,
-        &account.profile,
+    }
+    let written_at_ms = database(store, {
+        let account = account.clone();
+        let track = recording.track.clone();
+        move |store| store.record_remote_like_intent(&account, &track, liked)
+    })
+    .map_err(message)?;
+    if let Err(error) = set_remote_like(
+        store,
+        &mut account,
+        &mut credentials,
         &recording.reference,
         liked,
         cancelled,
     ) {
         if !retry_like_error(error.kind) {
-            let _ = store.discard_remote_like(&account, &recording.track.id);
+            let _ = database(store, {
+                let account = account.clone();
+                let id = recording.track.id.clone();
+                move |store| store.discard_remote_like(&account, &id, written_at_ms)
+            });
         }
         return Err(message(error));
     }
     if !explicit_match && target != subject.identity {
-        store
-            .remember_track_confirmation(&subject.identity, &target, &account)
-            .map_err(message)?;
+        database(store, {
+            let subject = subject.clone();
+            let target = target.clone();
+            let account = account.clone();
+            move |store| store.remember_track_confirmation(&subject.identity, &target, &account)
+        })
+        .map_err(message)?;
     }
-    let track = store
-        .record_remote_like(&account, &recording.track, liked)
-        .map_err(|error| {
-            format!("Площадка сохранила изменение, но снимок не обновился: {error}")
-        })?;
+    let track = database(store, {
+        let account = account.clone();
+        let track = recording.track.clone();
+        move |store| store.record_remote_like(&account, &track, liked)
+    })
+    .map_err(|error| format!("Площадка сохранила изменение, но снимок не обновился: {error}"))?;
     Ok(super::library::remote_like_change(
         target,
         &subject.identity,
@@ -424,31 +467,95 @@ pub(crate) fn replay_pending(
     let Ok(pending) = store.pending_remote_likes(account) else {
         return;
     };
-    for (id, payload) in pending {
+    let mut account = account.clone();
+    let mut credentials = credentials.clone();
+    for (id, payload, written_at_ms) in pending {
         if cancelled.load(Ordering::Relaxed) {
             return;
         }
         let Some(reference) = ObjectRef::native(account.provider, ObjectKind::Track, id.clone())
         else {
-            let _ = store.discard_remote_like(account, &id);
+            let _ = database(store, {
+                let account = account.clone();
+                let id = id.clone();
+                move |store| store.discard_remote_like(&account, &id, written_at_ms)
+            });
             continue;
         };
-        match likes::set(
-            credentials,
-            &account.profile,
+        match set_remote_like(
+            store,
+            &mut account,
+            &mut credentials,
             &reference,
             payload.is_some(),
             cancelled,
         ) {
             Ok(()) => {
-                let _ = store.confirm_pending_like(account, &id);
+                let _ = database(store, {
+                    let account = account.clone();
+                    let id = id.clone();
+                    move |store| store.confirm_pending_like(&account, &id, written_at_ms)
+                });
             }
             Err(error) if retry_like_error(error.kind) => return,
             Err(_) => {
-                let _ = store.discard_remote_like(account, &id);
+                let _ = database(store, {
+                    let account = account.clone();
+                    let id = id.clone();
+                    move |store| store.discard_remote_like(&account, &id, written_at_ms)
+                });
             }
         }
     }
+}
+
+fn set_remote_like(
+    store: &Store,
+    account: &mut Account,
+    credentials: &mut Credentials,
+    reference: &ObjectRef,
+    liked: bool,
+    cancelled: &AtomicBool,
+) -> Result<(), ProviderError> {
+    match likes::set(credentials, &account.profile, reference, liked, cancelled) {
+        Err(error)
+            if account.provider == ProviderId::Spotify && error.kind == ErrorKind::Expired =>
+        {
+            let (fresh_account, fresh_credentials) = spotify_access::prepare_after_expired(
+                store,
+                &account.profile.id,
+                cancelled,
+                credentials,
+            )
+            .map_err(access_error)?;
+            *account = fresh_account;
+            *credentials = fresh_credentials;
+            likes::set(credentials, &account.profile, reference, liked, cancelled)
+        }
+        result => result,
+    }
+}
+
+fn access_error(error: spotify_access::AccessError) -> ProviderError {
+    match error {
+        spotify_access::AccessError::Provider(error) => error,
+        spotify_access::AccessError::Store(error) => ProviderError {
+            kind: ErrorKind::Unavailable,
+            message: error.to_string(),
+        },
+    }
+}
+
+fn database<T: Send + 'static>(
+    store: &Store,
+    work: impl FnOnce(&Store) -> T + Send + 'static,
+) -> T {
+    let store = store.clone();
+    crate::runtime::wait(
+        crate::runtime::database().spawn_with(crate::runtime::Priority::Interactive, move || {
+            work(&store)
+        }),
+    )
 }
 
 fn retry_like_error(kind: crate::providers::ErrorKind) -> bool {

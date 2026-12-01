@@ -25,6 +25,8 @@ mod workspace;
 
 #[cfg(test)]
 pub(crate) mod test_support;
+#[cfg(test)]
+mod query_plan_tests;
 
 use std::{
     fmt, fs, io,
@@ -155,6 +157,21 @@ const MIGRATIONS: &[&[&str]] = &[
     &[likes::PENDING_MIGRATION],
     &[local_changes::MIGRATION],
     &[local_changes::QUARANTINE_MIGRATION],
+    &[
+        "CREATE INDEX sound_cache_origin_scope ON sound_cache_origin(provider, profile_id);
+         CREATE INDEX music_snapshot_detail_recency ON music_snapshot(saved_at_ms DESC)
+             WHERE slot GLOB 'track:*' OR slot GLOB 'album:*' OR slot GLOB 'artist:*' OR slot GLOB 'genre:*';
+         CREATE INDEX music_snapshot_discovery_recency ON music_snapshot(saved_at_ms DESC)
+             WHERE slot GLOB 'catalog-discovery:*';
+         CREATE INDEX music_match_region_kind ON music_match(region, kind);
+         CREATE INDEX music_public_alias_region_kind ON music_public_alias(region, kind);
+         CREATE INDEX liked_local_record_scope
+             ON liked_local_record(json_extract(identity,'$.provider'), json_extract(identity,'$.profile'));
+         CREATE INDEX local_playlist_track_playlist_path
+             ON local_playlist_track(playlist_id, path COLLATE NOCASE);
+         CREATE INDEX local_tag_cache_path_nocase
+             ON local_tag_cache(path COLLATE NOCASE);",
+    ],
 ];
 
 #[derive(Clone, Debug)]
@@ -543,14 +560,22 @@ impl Store {
     }
 
     pub(crate) fn credentials(&self, account: &Account) -> Result<Option<Credentials>> {
-        let mut connection = self.connect()?;
-        // Serialize the lookup with credential replacement across application instances.
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let Some(reference) = credential_ref(&transaction, account.provider, &account.profile.id)?
-        else {
-            return Ok(None);
+        let connection = self.connect()?;
+        let mut reference = match credential_ref(&connection, account.provider, &account.profile.id)?
+        {
+            Some(reference) => reference,
+            None => return Ok(None),
         };
-        let Some(bytes) = vault::read(&target(account.provider, &reference)?)? else {
+        let mut bytes = vault::read(&target(account.provider, &reference)?)?;
+        if bytes.is_none()
+            && let Some(current) =
+                credential_ref(&connection, account.provider, &account.profile.id)?
+            && current != reference
+        {
+            reference = current;
+            bytes = vault::read(&target(account.provider, &reference)?)?;
+        }
+        let Some(bytes) = bytes else {
             return Ok(None);
         };
         let (profile_id, credentials): (String, Credentials) = serde_json::from_slice(&bytes)?;
@@ -621,43 +646,44 @@ impl Store {
         }
         let credential = serde_json::to_vec(&(&session.profile.id, &session.credentials))?;
         let capabilities = serde_json::to_string(&session.capabilities)?;
-        let mut connection = self.connect()?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let provider = session.provider;
         let profile = &session.profile;
-        let previous_ref = credential_ref(&transaction, provider, &profile.id)?;
-        match write {
-            AccountWrite::Update(expected) => {
-                let bound = transaction.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM account_source WHERE provider = ?1 AND profile_id = ?2)",
-                    params![provider.as_str(), profile.id],
-                    |row| row.get::<_, bool>(0),
-                )?;
-                if !bound || previous_ref.as_deref() != Some(expected) {
-                    return Ok(None);
-                }
-            }
-            AccountWrite::Connect
-                if transaction.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM account_source WHERE provider = ?1)",
-                    [provider.as_str()],
-                    |row| row.get::<_, bool>(0),
-                )? =>
-            {
-                return Ok(None);
-            }
-            _ => {}
-        }
-        let existing_route = matches!(write, AccountWrite::Connect)
-            .then(|| Self::startup_in(&transaction))
-            .transpose()?;
-        let reference = transaction.query_row("SELECT hex(randomblob(16))", [], |row| {
-            row.get::<_, String>(0)
-        })?;
+        let reference: String = self
+            .connect()?
+            .query_row("SELECT hex(randomblob(16))", [], |row| row.get(0))?;
         let new_target = target(provider, &reference)?;
         vault::write(&new_target, &credential)?;
 
-        let saved = (|| -> Result<Option<Startup>> {
+        let saved = (|| -> Result<Option<(Startup, Option<String>)>> {
+            let mut connection = self.connect()?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let previous_ref = credential_ref(&transaction, provider, &profile.id)?;
+            match write {
+                AccountWrite::Update(expected) => {
+                    let bound = transaction.query_row(
+                        "SELECT EXISTS (SELECT 1 FROM account_source WHERE provider = ?1 AND profile_id = ?2)",
+                        params![provider.as_str(), profile.id],
+                        |row| row.get::<_, bool>(0),
+                    )?;
+                    if !bound || previous_ref.as_deref() != Some(expected) {
+                        return Ok(None);
+                    }
+                }
+                AccountWrite::Connect
+                    if transaction.query_row(
+                        "SELECT EXISTS (SELECT 1 FROM account_source WHERE provider = ?1)",
+                        [provider.as_str()],
+                        |row| row.get::<_, bool>(0),
+                    )? =>
+                {
+                    return Ok(None);
+                }
+                _ => {}
+            }
+            let existing_route = matches!(write, AccountWrite::Connect)
+                .then(|| Self::startup_in(&transaction))
+                .transpose()?;
             transaction.execute(
                 "INSERT INTO account (provider, profile_id, display_name, capabilities, credential_ref)
                  VALUES (?1, ?2, ?3, ?4, ?5)
@@ -687,16 +713,26 @@ impl Store {
             };
             transaction.commit()?;
             committed();
-            Ok(Some(route))
+            Ok(Some((route, previous_ref)))
         })();
-        if !matches!(saved, Ok(Some(_))) {
-            remove_credential(&new_target);
-        } else if let Some(reference) = previous_ref
-            && let Ok(previous_target) = target(provider, &reference)
-        {
-            remove_credential(&previous_target);
+        match saved {
+            Ok(Some((route, previous_ref))) => {
+                if let Some(reference) = previous_ref
+                    && let Ok(previous_target) = target(provider, &reference)
+                {
+                    remove_credential(&previous_target);
+                }
+                Ok(Some(route))
+            }
+            Ok(None) => {
+                remove_credential(&new_target);
+                Ok(None)
+            }
+            Err(error) => {
+                remove_credential(&new_target);
+                Err(error)
+            }
         }
-        saved
     }
 
     pub(crate) fn disconnect_account<T>(
@@ -749,37 +785,55 @@ impl Store {
         playlists::delete_account_favorites(&transaction, provider, id)?;
         likes::delete_account_like_links(&transaction, provider, id)?;
         music::delete_account_snapshots(&transaction, provider, id)?;
-        let cached = {
-            let mut statements = transaction.prepare(
-                "SELECT DISTINCT identity FROM sound_cache_origin
-                 WHERE provider = ?1 AND profile_id = ?2",
-            )?;
-            statements
-                .query_map(params![provider.as_str(), id], |row| {
-                    row.get::<_, String>(0)
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?
-        };
+        transaction.execute(
+            "DELETE FROM collection_listening WHERE provider = ?1 AND profile_id = ?2",
+            params![provider.as_str(), id],
+        )?;
+        transaction.execute(
+            "DELETE FROM listening_history WHERE provider = ?1 AND profile_id = ?2",
+            params![provider.as_str(), id],
+        )?;
+        transaction.execute(
+            "DELETE FROM recommendation_reaction
+             WHERE json_extract(identity, '$.provider') = ?1
+               AND json_extract(identity, '$.profile') = ?2",
+            params![provider.as_str(), id],
+        )?;
+        transaction.execute(
+            "DELETE FROM pinned_object WHERE provider = ?1 AND profile_id = ?2",
+            params![provider.as_str(), id],
+        )?;
+        transaction.execute(
+            "DELETE FROM catalog_preference WHERE binding_id IN (
+                 SELECT binding_id FROM catalog_binding
+                 WHERE provider = ?1 AND profile_scope = ?2)",
+            params![provider.as_str(), id],
+        )?;
+        transaction.execute(
+            "DELETE FROM catalog_binding WHERE provider = ?1 AND profile_scope = ?2",
+            params![provider.as_str(), id],
+        )?;
+        transaction.execute(
+            "DELETE FROM catalog_entity
+             WHERE id NOT IN (SELECT entity_id FROM catalog_binding)",
+            [],
+        )?;
+        Store::delete_queue_account(&transaction, provider, id)?;
         transaction.execute(
             "DELETE FROM sound_cache_origin WHERE provider = ?1 AND profile_id = ?2",
             params![provider.as_str(), id],
         )?;
-        for identity in cached {
-            let shared: bool = transaction.query_row(
-                "SELECT EXISTS (SELECT 1 FROM sound_cache_origin WHERE identity = ?1)",
-                [&identity],
-                |row| row.get(0),
-            )?;
-            if shared {
-                continue;
-            }
-            transaction.execute(
-                "INSERT OR IGNORE INTO sound_cache_garbage (file_name)
-                 SELECT file_name FROM sound_cache WHERE identity = ?1",
-                [&identity],
-            )?;
-            transaction.execute("DELETE FROM sound_cache WHERE identity = ?1", [&identity])?;
-        }
+        transaction.execute(
+            "INSERT OR IGNORE INTO sound_cache_garbage (file_name)
+             SELECT file_name FROM sound_cache
+             WHERE identity NOT IN (SELECT identity FROM sound_cache_origin)",
+            [],
+        )?;
+        transaction.execute(
+            "DELETE FROM sound_cache
+             WHERE identity NOT IN (SELECT identity FROM sound_cache_origin)",
+            [],
+        )?;
         transaction.execute(
             "INSERT INTO credential_cleanup (provider, credential_ref) VALUES (?1, ?2)
              ON CONFLICT DO NOTHING",

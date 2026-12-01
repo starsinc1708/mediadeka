@@ -72,8 +72,6 @@ impl ConnectionWorker {
         let task = cx.spawn(async move |view, cx| {
             let mut maintenance = ConnectionMaintenance::default();
             loop {
-                let background = cx.background_executor().clone();
-                background.timer(CHECK_TICK).await;
                 if running.load(Ordering::Relaxed) {
                     break;
                 }
@@ -93,6 +91,7 @@ impl ConnectionWorker {
                 {
                     break;
                 }
+                cx.background_executor().timer(CHECK_TICK).await;
             }
         });
         Self {

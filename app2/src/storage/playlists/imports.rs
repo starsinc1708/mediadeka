@@ -149,7 +149,8 @@ fn stage(
     // This connection owns the staged occurrences until publication or cancellation.
     connection.execute_batch(
         "CREATE TEMP TABLE import_track AS
-         SELECT ordinal, path, title, artist, album, duration FROM local_playlist_track WHERE 0",
+         SELECT ordinal, path, title, artist, album, duration FROM local_playlist_track WHERE 0;
+         CREATE INDEX temp.import_track_path ON import_track(path COLLATE NOCASE);",
     )?;
     let mut scan = Scan {
         connection,

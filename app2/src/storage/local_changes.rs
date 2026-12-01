@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -167,15 +167,17 @@ fn stage(connection: &Connection, change: &LocalChange) -> Result<()> {
 }
 
 fn replay(connection: &mut Connection) -> Result<()> {
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    while let Some((id, payload)) = transaction
-        .query_row(
-            "SELECT id, payload FROM local_change ORDER BY id LIMIT 1",
-            [],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-        )
-        .optional()?
-    {
+    let mut transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let staged = {
+        let mut query =
+            transaction.prepare("SELECT id, payload FROM local_change ORDER BY id")?;
+        query
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (id, payload) in staged {
         let change = serde_json::from_str::<LocalChange>(&payload)
             .map_err(|error| error.to_string())
             .and_then(|change| {
@@ -183,7 +185,30 @@ fn replay(connection: &mut Connection) -> Result<()> {
                 Ok(change)
             });
         match change {
-            Ok(change) => change.apply(&transaction)?,
+            Ok(change) => {
+                let rejected = {
+                    let mut savepoint = transaction.savepoint()?;
+                    match change.apply(&savepoint) {
+                        Ok(()) => {
+                            savepoint.commit()?;
+                            None
+                        }
+                        Err(error) => {
+                            savepoint.rollback()?;
+                            Some(error.to_string())
+                        }
+                    }
+                };
+                if let Some(reason) = rejected {
+                    transaction.execute(
+                        "INSERT INTO invalid_local_change (payload, reason) VALUES (?1, ?2)",
+                        params![payload, reason],
+                    )?;
+                    eprintln!(
+                        "Mediadeka: локальное изменение {id} отложено после ошибки применения."
+                    );
+                }
+            }
             Err(error) => {
                 transaction.execute(
                     "INSERT INTO invalid_local_change (payload, reason) VALUES (?1, ?2)",

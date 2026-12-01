@@ -166,6 +166,8 @@ pub struct Appearance {
     pub visual: VisualSettings,
 }
 
+static PRELOADED: std::sync::OnceLock<Appearance> = std::sync::OnceLock::new();
+
 impl Appearance {
     pub fn load() -> Self {
         match Store::open_default().and_then(|store| store.appearance()) {
@@ -178,8 +180,20 @@ impl Appearance {
         }
     }
 
+    pub fn preload() {
+        #[cfg(test)]
+        if std::env::var_os("MEDIADEKA_NATIVE_E2E").is_none() {
+            return;
+        }
+        if PRELOADED.get().is_some() {
+            return;
+        }
+        let loaded = crate::runtime::wait(crate::runtime::database().spawn(Self::load));
+        let _ = PRELOADED.set(loaded);
+    }
+
     pub fn startup() -> Self {
-        let mut appearance = Self::load();
+        let mut appearance = PRELOADED.get().copied().unwrap_or_else(Self::load);
         if let Some(palette) = GlassPalette::env_override() {
             appearance.palette = palette;
         }

@@ -1,6 +1,9 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 
-use crate::playback::{QueueResume, QueueResumeUpdate};
+use crate::{
+    playback::{QueueResume, QueueResumeUpdate},
+    providers::ProviderId,
+};
 
 use super::{Result, Store, StoreError};
 
@@ -14,6 +17,51 @@ pub(super) const MIGRATION: &str = "CREATE TABLE queue_resume (
 ) STRICT;";
 
 impl Store {
+    pub(super) fn delete_queue_account(
+        transaction: &Transaction<'_>,
+        provider: ProviderId,
+        profile: &str,
+    ) -> Result<()> {
+        let row = transaction
+            .query_row(
+                "SELECT plan, progress FROM queue_resume WHERE singleton=1",
+                [],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        let Some((plan, progress)) = row else {
+            return Ok(());
+        };
+        let mut queue = QueueResume {
+            plan: serde_json::from_str(&plan)?,
+            progress: serde_json::from_str(&progress)?,
+        };
+        if !queue.retain_accessible(|entry| {
+            entry
+                .playlist
+                .connected_source()
+                .is_none_or(|(source, source_profile)| {
+                    source_profile.is_none_or(|source_profile| {
+                        !(source == provider && source_profile == profile)
+                    })
+                })
+        }) {
+            return Ok(());
+        }
+        if queue.plan.order.is_empty() {
+            transaction.execute("DELETE FROM queue_resume", [])?;
+        } else {
+            transaction.execute(
+                "UPDATE queue_resume SET plan=?1, progress=?2 WHERE singleton=1",
+                params![
+                    serde_json::to_string(&queue.plan)?,
+                    serde_json::to_string(&queue.progress)?
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn save_queue_resume(
         &self,
         update: &QueueResumeUpdate,

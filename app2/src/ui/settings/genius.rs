@@ -21,6 +21,10 @@ enum Work {
 }
 
 impl GeniusSettings {
+    pub(in crate::ui) fn is_saving(&self) -> bool {
+        self.task.is_some()
+    }
+
     pub(in crate::ui) fn new(cx: &mut Context<MainView>) -> Self {
         let token = cx.new(|cx| {
             TextInput::new(cx)
@@ -99,6 +103,7 @@ impl MainView {
                     }
                     Err(error) => settings.error = Some(error),
                 }
+                view.finish_shutdown(cx);
                 cx.notify();
             });
         }));

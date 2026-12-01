@@ -43,6 +43,12 @@ pub(super) struct MixUi {
     pub(super) saved_only: bool,
 }
 
+impl MixUi {
+    pub(super) fn is_saving(&self) -> bool {
+        self.feedback.is_saving()
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Start {
     Mix,

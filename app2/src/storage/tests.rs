@@ -1211,6 +1211,179 @@ impl Drop for TestCredential {
 }
 
 #[test]
+fn disconnecting_an_account_removes_only_its_scoped_rows() {
+    use crate::music::likes::LikeIdentity;
+    use crate::providers::{Capabilities, Credentials, Profile, Session};
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let capabilities = Capabilities {
+        home: true,
+        profile_selection: false,
+        device_code: true,
+    };
+    let jellyfin = Session {
+        provider: ProviderId::Jellyfin,
+        profile: Profile {
+            id: "jelly-a".into(),
+            name: "Jellyfin A".into(),
+        },
+        credentials: Credentials::Jellyfin {
+            server: "http://127.0.0.1:1/".into(),
+            device: "device".into(),
+            access_token: "token".into(),
+        },
+        capabilities,
+    };
+    let soundcloud = Session {
+        provider: ProviderId::SoundCloud,
+        profile: Profile {
+            id: "sound-b".into(),
+            name: "SoundCloud B".into(),
+        },
+        credentials: Credentials::SoundCloud {
+            token: "token".into(),
+            client_id: "client".into(),
+        },
+        capabilities,
+    };
+    assert!(store.use_account(&jellyfin, || Some(()), || {}).unwrap());
+    assert!(
+        store
+            .connect_account(&soundcloud, || Some(()), || {})
+            .unwrap()
+            .is_some()
+    );
+    let jelly_account = store
+        .account(ProviderId::Jellyfin, "jelly-a")
+        .unwrap()
+        .unwrap();
+    let sound_account = store
+        .account(ProviderId::SoundCloud, "sound-b")
+        .unwrap()
+        .unwrap();
+    let _jelly_credential = TestCredential(
+        target(ProviderId::Jellyfin, &jelly_account.credential_ref).unwrap(),
+    );
+    let _sound_credential = TestCredential(
+        target(ProviderId::SoundCloud, &sound_account.credential_ref).unwrap(),
+    );
+
+    let connection = store.connect().unwrap();
+    for (provider, profile) in [("jellyfin", "jelly-a"), ("soundcloud", "sound-b")] {
+        connection
+            .execute(
+                "INSERT INTO collection_listening
+                     (kind, provider, profile_id, collection_id, activity, title, tracks, progress, session)
+                 VALUES ('source', ?1, ?2, 'collection', 1, 'Title', '[]', '{}', 'session')",
+                rusqlite::params![provider, profile],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO listening_history
+                     (started, playlist_kind, provider, profile_id, playlist_id, platform,
+                      source_kind, source_provider, track)
+                 VALUES (1, 'source', ?1, ?2, 'playlist', ?1, 'stream', ?1, '{}')",
+                rusqlite::params![provider, profile],
+            )
+            .unwrap();
+        let identity = LikeIdentity {
+            provider: Some(if provider == "jellyfin" {
+                ProviderId::Jellyfin
+            } else {
+                ProviderId::SoundCloud
+            }),
+            profile: Some(profile.into()),
+            id: "track".into(),
+        };
+        connection
+            .execute(
+                "INSERT INTO recommendation_reaction (identity, reaction) VALUES (?1, 'more')",
+                [serde_json::to_string(&identity).unwrap()],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO pinned_object
+                     (kind, provider, profile_id, object_id, title, position)
+                 VALUES ('album', ?1, ?2, 'object', 'Title', 0)",
+                rusqlite::params![provider, profile],
+            )
+            .unwrap();
+    }
+    let entity: String = connection
+        .query_row(
+            "INSERT INTO catalog_entity (kind) VALUES ('album') RETURNING id",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO catalog_binding
+                 (binding_id, entity_id, kind, provider, object_id, native_key,
+                  identity_scope, profile_scope, address)
+             VALUES (1, ?1, 'album', 'jellyfin', 'object', 'native', 'jelly-a', 'jelly-a', 'http://jelly/album')",
+            [&entity],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO catalog_preference (entity_id, binding_id) VALUES (?1, 1)",
+            [&entity],
+        )
+        .unwrap();
+    drop(connection);
+
+    assert!(
+        store
+            .disconnect_account(ProviderId::Jellyfin, "jelly-a", || Some(()))
+            .unwrap()
+            .is_some()
+    );
+
+    let connection = store.connect().unwrap();
+    let count = |table: &str, provider: &str, profile: &str| -> i64 {
+        connection
+            .query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE provider=?1 AND profile_id=?2"),
+                rusqlite::params![provider, profile],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    for table in ["collection_listening", "listening_history", "pinned_object"] {
+        assert_eq!(count(table, "jellyfin", "jelly-a"), 0, "{table}");
+        assert_eq!(count(table, "soundcloud", "sound-b"), 1, "{table}");
+    }
+    let reactions = |profile: &str| -> i64 {
+        connection
+            .query_row(
+                "SELECT COUNT(*) FROM recommendation_reaction
+                 WHERE json_extract(identity, '$.profile') = ?1",
+                [profile],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(reactions("jelly-a"), 0);
+    assert_eq!(reactions("sound-b"), 1);
+    let bindings: i64 = connection
+        .query_row("SELECT COUNT(*) FROM catalog_binding", [], |row| row.get(0))
+        .unwrap();
+    let preferences: i64 = connection
+        .query_row("SELECT COUNT(*) FROM catalog_preference", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let entities: i64 = connection
+        .query_row("SELECT COUNT(*) FROM catalog_entity", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!((bindings, preferences, entities), (0, 0, 0));
+}
+
+#[test]
 fn pending_remote_like_survives_restart_and_overlays_only_after_confirmation() {
     use crate::playlist::PlaylistTrack;
 
@@ -1279,11 +1452,142 @@ fn pending_remote_like_survives_restart_and_overlays_only_after_confirmation() {
         ["1"]
     );
 
-    reopened
+    let discarded = reopened
         .record_remote_like_intent(&account, &track("2"), true)
         .unwrap();
     reopened
-        .discard_remote_like(&account, &track("2").id)
+        .discard_remote_like(&account, &track("2").id, discarded)
         .unwrap();
     assert!(reopened.pending_remote_likes(&account).unwrap().is_empty());
+}
+
+#[test]
+fn pending_remote_like_survives_credential_rotation() {
+    use crate::playlist::PlaylistTrack;
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let provider = ProviderId::SoundCloud;
+    let session = Session {
+        provider,
+        profile: Profile {
+            id: "rotating-profile".into(),
+            name: "Rotating".into(),
+        },
+        credentials: Credentials::SoundCloud {
+            token: "storage-test-rotating".into(),
+            client_id: "storage-test-client".into(),
+        },
+        capabilities: Capabilities {
+            home: true,
+            profile_selection: false,
+            device_code: false,
+        },
+    };
+    assert!(store.use_account(&session, || Some(()), || {}).unwrap());
+    let account = store
+        .account(provider, &session.profile.id)
+        .unwrap()
+        .unwrap();
+    let _guard = TestCredential(target(provider, &account.credential_ref).unwrap());
+    let track = PlaylistTrack {
+        id: "track".into(),
+        title: "Track".into(),
+        artist: "Artist".into(),
+        artists: Vec::new(),
+        artist_credits: Vec::new(),
+        album: None,
+        album_ref: None,
+        artwork: None,
+        added: None,
+        duration: None,
+        media: None,
+    };
+    let written = store
+        .record_remote_like_intent(&account, &track, true)
+        .unwrap();
+    assert!(
+        store
+            .reconnect_account(&session, &account, || Some(()), || {})
+            .unwrap()
+            .is_some()
+    );
+    let rotated = store
+        .account(provider, &session.profile.id)
+        .unwrap()
+        .unwrap();
+    assert_ne!(rotated.credential_ref, account.credential_ref);
+    let _rotated_guard = TestCredential(target(provider, &rotated.credential_ref).unwrap());
+    let pending = store.pending_remote_likes(&rotated).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].2, written);
+    store
+        .confirm_pending_like(&rotated, &track.id, pending[0].2)
+        .unwrap();
+    assert!(store.pending_remote_likes(&rotated).unwrap().is_empty());
+}
+
+#[test]
+fn a_stale_confirmation_does_not_clear_a_newer_like_intent() {
+    use crate::playlist::PlaylistTrack;
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let provider = ProviderId::SoundCloud;
+    let session = Session {
+        provider,
+        profile: Profile {
+            id: "stale-profile".into(),
+            name: "Stale".into(),
+        },
+        credentials: Credentials::SoundCloud {
+            token: "storage-test-stale".into(),
+            client_id: "storage-test-client".into(),
+        },
+        capabilities: Capabilities {
+            home: true,
+            profile_selection: false,
+            device_code: false,
+        },
+    };
+    assert!(store.use_account(&session, || Some(()), || {}).unwrap());
+    let account = store
+        .account(provider, &session.profile.id)
+        .unwrap()
+        .unwrap();
+    let _guard = TestCredential(target(provider, &account.credential_ref).unwrap());
+    let track = PlaylistTrack {
+        id: "track".into(),
+        title: "Track".into(),
+        artist: "Artist".into(),
+        artists: Vec::new(),
+        artist_credits: Vec::new(),
+        album: None,
+        album_ref: None,
+        artwork: None,
+        added: None,
+        duration: None,
+        media: None,
+    };
+    let first = store
+        .record_remote_like_intent(&account, &track, true)
+        .unwrap();
+    let second = store
+        .record_remote_like_intent(&account, &track, false)
+        .unwrap();
+    assert!(second > first);
+    store
+        .confirm_pending_like(&account, &track.id, first)
+        .unwrap();
+    let pending = store.pending_remote_likes(&account).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].2, second);
+    store
+        .discard_remote_like(&account, &track.id, first)
+        .unwrap();
+    assert_eq!(store.pending_remote_likes(&account).unwrap().len(), 1);
+    store
+        .discard_remote_like(&account, &track.id, second)
+        .unwrap();
+    assert!(store.pending_remote_likes(&account).unwrap().is_empty());
 }

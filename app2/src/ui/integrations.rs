@@ -121,11 +121,7 @@ impl Integrations {
 
     pub(in crate::ui) fn is_saving(&self) -> bool {
         (self.initialized && self.preferences_busy())
-            || self
-                .account_tasks
-                .iter()
-                .zip(&self.rows)
-                .any(|(task, row)| task.is_some() && row.status == AccountStatus::Loading)
+            || self.account_tasks.iter().any(Option::is_some)
     }
 
     pub(in crate::ui) fn preferences_error(&self) -> Option<&str> {
@@ -230,7 +226,7 @@ impl Integrations {
         row.status = AccountStatus::Connecting;
         self.account_tasks[index] = Some(cx.spawn(async move |this, cx| {
             let worker_flag = Arc::clone(&cancelled);
-            let authorized = crate::runtime::network()
+            let authorized = crate::runtime::session()
                 .spawn(move || authorize(&worker_flag))
                 .await;
             drop(browser);

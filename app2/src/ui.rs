@@ -110,6 +110,7 @@ pub fn application() -> Application {
 }
 
 pub fn run_desktop() {
+    Appearance::preload();
     let appearance = Appearance::startup();
     let _soloist = crate::soloist::Lifetime;
     application().run(move |cx| {
@@ -130,6 +131,7 @@ pub fn run_desktop() {
 }
 
 pub fn open_main_window(cx: &mut App) -> gpui::Result<WindowHandle<MainView>> {
+    Appearance::preload();
     open_window(cx, INITIAL_SIZE, true, None, Appearance::startup())
 }
 
@@ -138,6 +140,7 @@ pub fn open_capture_window(
     cx: &mut App,
     layout: CaptureLayout,
 ) -> gpui::Result<WindowHandle<MainView>> {
+    Appearance::preload();
     open_window(
         cx,
         (layout.width, layout.height),
@@ -154,6 +157,7 @@ pub fn open_capture_window_visible(
     cx: &mut App,
     layout: CaptureLayout,
 ) -> gpui::Result<WindowHandle<MainView>> {
+    Appearance::preload();
     open_window(
         cx,
         (layout.width, layout.height),
@@ -236,6 +240,7 @@ pub struct MainView {
     _queue_subscription: Subscription,
     _track_subscription: Subscription,
     _lyrics_subscription: Subscription,
+    _lyrics_observer: Subscription,
     _fullscreen_lyrics_subscription: Subscription,
     _listening_view_subscription: Subscription,
     _entity_subscription: Subscription,
@@ -316,6 +321,7 @@ impl MainView {
             }
         });
         let lyrics = LyricsView::new(player.clone(), cx);
+        let lyrics_observer = cx.observe(&lyrics, |view, _, cx| view.finish_shutdown(cx));
         let favorite_subscription = cx.subscribe_in(
             &player,
             window,
@@ -478,6 +484,7 @@ impl MainView {
             _queue_subscription: queue_subscription,
             _track_subscription: track_subscription,
             _lyrics_subscription: lyrics_subscription,
+            _lyrics_observer: lyrics_observer,
             _fullscreen_lyrics_subscription: fullscreen_lyrics_subscription,
             _listening_view_subscription: listening_view_subscription,
             _entity_subscription: entity_subscription,

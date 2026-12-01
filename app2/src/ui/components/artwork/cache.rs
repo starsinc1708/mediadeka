@@ -73,14 +73,38 @@ impl OriginalArtwork {
             content,
             revalidation,
         }: source::Ready,
-        store: Option<&Store>,
-        cancelled: &AtomicBool,
+        palette_store: &Arc<OnceLock<Store>>,
+        profile_directory: Option<&std::path::Path>,
+        cancelled: &Arc<AtomicBool>,
     ) -> Option<(Self, image::DynamicImage)> {
         let dimensions = [decoded.width(), decoded.height()];
         let location = revalidation
             .as_ref()
-            .map(|check| (check.path.as_path(), check.generation));
-        let palette = palette::resolve(store, location, &content, &decoded, cancelled)?;
+            .map(|check| (check.path.clone(), check.generation));
+        let palette_store = Arc::clone(palette_store);
+        let profile = profile_directory.map(std::path::Path::to_owned);
+        let cancelled = Arc::clone(cancelled);
+        let (decoded, palette) = crate::runtime::wait(
+            crate::runtime::database().spawn_with(crate::runtime::Priority::Interactive, move || {
+                if palette_store.get().is_none()
+                    && let Some(profile) = profile.as_deref()
+                    && let Ok(store) = Store::open(profile)
+                {
+                    let _ = palette_store.set(store);
+                }
+                let location = location
+                    .as_ref()
+                    .map(|(path, generation)| (path.as_path(), *generation));
+                let palette = palette::resolve(
+                    palette_store.get(),
+                    location,
+                    &content,
+                    &decoded,
+                    cancelled.as_ref(),
+                )?;
+                Some((decoded, palette))
+            }),
+        )?;
         let watch = revalidation.map(|check| Arc::new(Mutex::new(refresh::Watch::new(check))));
         Some((
             Self {
@@ -93,6 +117,24 @@ impl OriginalArtwork {
             decoded,
         ))
     }
+}
+
+fn decode_on_compute(image: Image) -> Option<image::DynamicImage> {
+    crate::runtime::wait(crate::runtime::compute().spawn_with(
+        crate::runtime::Priority::Interactive,
+        move || decode::decode(&image),
+    ))
+}
+
+fn render_on_compute(
+    decoded: image::DynamicImage,
+    edge: ArtworkEdge,
+    treatment: decode::Treatment,
+) -> Arc<gpui::RenderImage> {
+    crate::runtime::wait(crate::runtime::compute().spawn_with(
+        crate::runtime::Priority::Interactive,
+        move || edge.render(decoded, treatment),
+    ))
 }
 
 /// A failed download must not poison the source for the whole session. The
@@ -438,25 +480,53 @@ impl Asset for Artwork {
                                 return None;
                             }
                             let loaded = (|| {
-                                let ready = source::load(
-                                    &request.source,
+                                let stored = crate::runtime::wait(
+                                    crate::runtime::disk().spawn_with(
+                                        crate::runtime::Priority::Interactive,
+                                        {
+                                            let source = request.source.clone();
+                                            let profile = profile_directory.clone();
+                                            move || source::cached(&source, profile.as_deref())
+                                        },
+                                    ),
+                                );
+                                let prior = stored.as_ref().map(|entry| entry.receipt.clone());
+                                let ready = match stored {
+                                    Some(entry) => match decode_on_compute(entry.image.clone()) {
+                                        Some(decoded) => Some(source::Ready {
+                                            image: entry.image,
+                                            decoded,
+                                            content: entry.content,
+                                            revalidation: entry.revalidation,
+                                        }),
+                                        None => source::remote(
+                                            &request.source,
+                                            profile_directory.as_deref(),
+                                            prior.as_ref(),
+                                            &cancelled,
+                                            |image| decode_on_compute(image.clone()),
+                                        ),
+                                    },
+                                    None => source::remote(
+                                        &request.source,
+                                        profile_directory.as_deref(),
+                                        None,
+                                        &cancelled,
+                                        |image| decode_on_compute(image.clone()),
+                                    ),
+                                }?;
+                                let (original, decoded) = OriginalArtwork::prepare(
+                                    ready,
+                                    &palette_store,
                                     profile_directory.as_deref(),
                                     &cancelled,
                                 )?;
-                                if palette_store.get().is_none()
-                                    && let Some(store) = profile_directory
-                                        .as_deref()
-                                        .and_then(|profile| Store::open(profile).ok())
-                                {
-                                    let _ = palette_store.set(store);
-                                }
-                                let (original, decoded) = OriginalArtwork::prepare(
-                                    ready,
-                                    palette_store.get(),
-                                    &cancelled,
-                                )?;
                                 first_variant = Some(ArtworkImage::new(
-                                    request.edge.render(decoded, request.treatment),
+                                    render_on_compute(
+                                        decoded,
+                                        request.edge,
+                                        request.treatment,
+                                    ),
                                     &original,
                                 ));
                                 Some(original)
@@ -476,9 +546,9 @@ impl Asset for Artwork {
                     }
                     let original = slot.ready()?;
                     let result = first_variant.or_else(|| {
-                        let decoded = decode::decode(&original.image)?;
+                        let decoded = decode_on_compute(original.image.clone())?;
                         Some(ArtworkImage::new(
-                            request.edge.render(decoded, request.treatment),
+                            render_on_compute(decoded, request.edge, request.treatment),
                             original,
                         ))
                     });

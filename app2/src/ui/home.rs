@@ -130,6 +130,9 @@ impl<'a> FeedContext<'a> {
 }
 
 impl HomeUi {
+    pub(in crate::ui) fn is_saving(&self) -> bool {
+        self.mix.is_saving()
+    }
     pub(super) fn new(cx: &App) -> Self {
         Self {
             shelf_pages: BTreeMap::new(),

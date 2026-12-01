@@ -119,6 +119,7 @@ impl MainView {
             let paths = paths.await;
             let _ = view.update(cx, |view, cx| {
                 view.playlist.local_busy = false;
+                view.finish_shutdown(cx);
                 match paths {
                     Ok(Ok(Some(files)))
                         if kind == ImportPaths::M3u
@@ -322,6 +323,7 @@ impl MainView {
             let _ = view.update(cx, |view, cx| {
                 view.playlist.import = None;
                 view.playlist.local_busy = false;
+                view.finish_shutdown(cx);
                 let preview = view.playlist.pending_local_edit.take();
                 if matches!(
                     &result,

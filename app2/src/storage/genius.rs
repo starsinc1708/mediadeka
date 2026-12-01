@@ -98,28 +98,29 @@ impl Store {
     }
 
     pub(crate) fn set_genius_token(&self, token: Option<&str>) -> Result<()> {
-        let mut database = self.genius_database()?;
-        let tx = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (_, old) = connection_state(&tx)?;
-        if let Some(reference) = &old {
+        let current: Option<String> = self
+            .connect()?
+            .query_row(
+                "SELECT credential_ref FROM genius_connection WHERE singleton = 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        if let Some(reference) = &current {
             let target = target_for_service(SERVICE, reference)?;
             if let Some(token) = token
                 && vault::read(&target)?.as_deref() == Some(token.as_bytes())
             {
                 return Ok(());
             }
-            tx.execute(
-                "INSERT OR IGNORE INTO credential_cleanup (provider, credential_ref)
-                 VALUES (?1, ?2)",
-                params![SERVICE, reference],
-            )?;
         } else if token.is_none() {
             return Ok(());
         }
         let new = if let Some(token) = token {
-            let reference = tx.query_row("SELECT hex(randomblob(16))", [], |row| {
-                row.get::<_, String>(0)
-            })?;
+            let reference: String = self
+                .connect()?
+                .query_row("SELECT hex(randomblob(16))", [], |row| row.get(0))?;
             let target = target_for_service(SERVICE, &reference)?;
             vault::write(&target, token.as_bytes())?;
             Some((reference, target))
@@ -128,6 +129,16 @@ impl Store {
         };
 
         let result = (|| -> Result<()> {
+            let mut database = self.genius_database()?;
+            let tx = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let (_, old) = connection_state(&tx)?;
+            if let Some(reference) = &old {
+                tx.execute(
+                    "INSERT OR IGNORE INTO credential_cleanup (provider, credential_ref)
+                     VALUES (?1, ?2)",
+                    params![SERVICE, reference],
+                )?;
+            }
             tx.execute(
                 "UPDATE genius_connection SET epoch = epoch + 1, credential_ref = ?1
                  WHERE singleton = 1",
@@ -135,14 +146,13 @@ impl Store {
             )?;
             tx.execute_batch("DELETE FROM genius_access; DELETE FROM genius_snapshot;")?;
             tx.commit()?;
+            report_credential_cleanup(cleanup_credentials(&database));
             Ok(())
         })();
-        if result.is_err() {
-            if let Some((_, target)) = new {
-                super::remove_credential(&target);
-            }
-        } else {
-            report_credential_cleanup(cleanup_credentials(&database));
+        if result.is_err()
+            && let Some((_, target)) = new
+        {
+            super::remove_credential(&target);
         }
         result
     }

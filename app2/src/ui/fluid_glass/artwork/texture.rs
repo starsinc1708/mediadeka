@@ -45,7 +45,13 @@ impl Asset for Texture {
 
     fn load(request: Request, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
         let palette = PALETTES[request.seed.family()];
-        async move { raster(request, palette) }
+        async move {
+            crate::runtime::compute()
+                .spawn_with(crate::runtime::Priority::Background, move || {
+                    raster(request, palette)
+                })
+                .await
+        }
     }
 }
 

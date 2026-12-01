@@ -316,7 +316,7 @@ impl MainView {
             let task = cx
                 .background_executor()
                 .spawn(
-                    crate::runtime::network().spawn(move || match Store::open_default() {
+                    crate::runtime::session().spawn(move || match Store::open_default() {
                         Ok(store) => {
                             if let Some(preview) = work.home_preview(&store) {
                                 let _ = preview_tx.try_send(preview);
@@ -402,7 +402,7 @@ impl MainView {
         let (send, receive) = async_channel::unbounded();
         let work = request.clone();
         cx.foreground_executor()
-            .spawn(crate::runtime::network().spawn(move || {
+            .spawn(crate::runtime::session().spawn(move || {
                 let screen = match Store::open_default() {
                     Ok(store) => {
                         if let Some(screen) = work.login_preparation_failure(&store) {

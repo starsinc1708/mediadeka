@@ -76,18 +76,25 @@ pub(super) fn start(request: &ArtworkRequest, image: &ArtworkImage, cx: &mut App
     let previous = check.receipt.content;
     let cancelled = Arc::clone(&cache.cancelled);
     let palette_store = Arc::clone(&cache.palette_store);
+    let profile_directory = cache.profile_directory.clone();
     let artwork_source = request.source.clone();
     let worker_source = artwork_source.clone();
     let task = cx.spawn(async move |cx| {
         let stop = Arc::clone(&cancelled);
         let result = crate::runtime::network()
-            .spawn(
-                move || match source::refresh(&worker_source, &check, &stop) {
+            .spawn_with(
+                crate::runtime::Priority::Background,
+                move || match source::refresh(&worker_source, &check, &stop, |image| {
+                    super::decode_on_compute(image.clone())
+                }) {
                     source::Refresh::Same(checked) => Finished::Same(checked),
-                    source::Refresh::Changed(image) => {
-                        OriginalArtwork::prepare(image, palette_store.get(), &stop)
-                            .map_or(Finished::Failed, |(image, _)| Finished::Changed(image))
-                    }
+                    source::Refresh::Changed(image) => OriginalArtwork::prepare(
+                        image,
+                        &palette_store,
+                        profile_directory.as_deref(),
+                        &stop,
+                    )
+                    .map_or(Finished::Failed, |(image, _)| Finished::Changed(image)),
                     source::Refresh::Failed => Finished::Failed,
                 },
             )

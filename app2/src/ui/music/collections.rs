@@ -249,7 +249,7 @@ impl MainView {
         library.local_read += 1;
         let read = library.local_read;
         library.folder_refresh = Some(cx.spawn(async move |view, cx| {
-            let result = crate::runtime::network()
+            let result = crate::runtime::database()
                 .spawn(move || read_local_library(&Store::open_default()?, tab.kind()))
                 .await;
             let _ = view.update(cx, |view, cx| {
@@ -296,7 +296,7 @@ impl MainView {
             return;
         }
         self.music.collections.download_refresh = Some(cx.spawn(async |view, cx| {
-            let downloaded = crate::runtime::network()
+            let downloaded = crate::runtime::database()
                 .spawn(move || Store::open_default()?.cached_recordings())
                 .await;
             let _ = view.update(cx, |view, cx| {

@@ -256,6 +256,10 @@ impl MainView {
 }
 
 impl PlaylistUi {
+    pub(in crate::ui) fn is_saving(&self) -> bool {
+        self.local_busy
+    }
+
     pub(super) fn has_loaded_content(&self, target: &Target) -> bool {
         self.open.as_ref().is_some_and(|open| {
             open.target.key == target.key

@@ -252,7 +252,7 @@ impl MainView {
         let (tx, rx) = async_channel::unbounded();
         let task = cx.spawn(async move |view, cx| {
             cx.foreground_executor()
-                .spawn(crate::runtime::network().spawn(move || {
+                .spawn(crate::runtime::session().spawn(move || {
                     let result = work.run(&cancellation, |progress| {
                         let _ = tx.try_send(Event::Progress(progress));
                     });
