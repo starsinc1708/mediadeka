@@ -16,7 +16,10 @@ mod ui;
 mod visual;
 
 #[cfg(all(windows, feature = "capture"))]
-pub use soloist::seed_soloist_startup_capture;
+pub fn seed_soloist_startup_capture(profile: &std::path::Path) -> gpui::Result<()> {
+    soloist::seed_soloist_startup_capture(profile)?;
+    Ok(())
+}
 
 pub use ui::{application, open_main_window, run_desktop};
 

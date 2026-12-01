@@ -110,9 +110,14 @@ pub fn application() -> Application {
 
 pub fn run_desktop() {
     let appearance = Appearance::startup();
+    let _soloist = crate::soloist::Lifetime;
     application().run(move |cx| {
         #[cfg(target_os = "macos")]
-        crate::install_macos_soundcloud_browser(cx);
+        {
+            crate::install_macos_soundcloud_browser(cx);
+            cx.on_app_quit(|_| crate::runtime::disk().spawn(crate::soloist::shutdown))
+                .detach();
+        }
         match open_window(cx, INITIAL_SIZE, true, None, appearance) {
             Ok(_) => cx.activate(true),
             Err(error) => {
@@ -482,7 +487,7 @@ impl MainView {
             _collection_progress_subscription: collection_progress_subscription,
             _queue_resume_subscription: queue_resume_subscription,
             _station_end_subscription: station_end_subscription,
-            soloist: soloist::SoloistUi::new(window, cx, visible),
+            soloist: soloist::SoloistUi::new(window, cx),
             login: None,
             connection_worker: None,
             focus: cx.focus_handle(),

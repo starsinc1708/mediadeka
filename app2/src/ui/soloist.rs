@@ -29,7 +29,6 @@ pub(super) struct SoloistUi {
     close_focus: FocusHandle,
     settings_focus: FocusHandle,
     focus_pending: Option<ModalFocus>,
-    _lifetime: soloist::Lifetime,
     _submit_subscription: Subscription,
 }
 
@@ -102,7 +101,7 @@ impl Work {
 }
 
 impl SoloistUi {
-    pub(super) fn new(window: &Window, cx: &mut Context<MainView>, manage_process: bool) -> Self {
+    pub(super) fn new(window: &Window, cx: &mut Context<MainView>) -> Self {
         let key = cx.new(|cx| {
             TextInput::new(cx)
                 .id("soloist-key")
@@ -133,7 +132,6 @@ impl SoloistUi {
             close_focus: cx.focus_handle().tab_index(708).tab_stop(true),
             settings_focus: cx.focus_handle().tab_index(40).tab_stop(true),
             focus_pending: None,
-            _lifetime: soloist::Lifetime::new(manage_process),
             _submit_subscription: submit_subscription,
         }
     }

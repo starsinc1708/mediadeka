@@ -3,6 +3,7 @@ id: integrations.soloist
 status: implemented
 type: architecture
 sources:
+  - app2/src/soloist.rs
   - app2/src/soloist/daemon.rs
   - app2/src/soloist/daemon/key.rs
   - app2/src/soloist/pairing/process.rs
@@ -46,6 +47,8 @@ pub(in crate::soloist) fn prepare_key(
 - Демон запускается с `--data-dir`, `--cache-dir`, `--device-name`,
   `--cache-size 256`, `--initial-volume 0`, `--ws 127.0.0.1:0`.
 - На Windows процесс привязан к Job Object с `KILL_ON_JOB_CLOSE`.
+- Основной запуск приложения владеет демоном и освобождает его вне цикла GPUI.
+  При завершении запоздавший воркер не может заменить остановленный процесс.
 - Сопряжение читает только маркеры порта и отказа; сырой вывод не логируется.
 - Ошибка сопряжения не блокирует остальные площадки.
 

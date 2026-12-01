@@ -44,7 +44,16 @@ pub(crate) enum PairProgress {
 const CANCELLED: &str = "РќР°СЃС‚СЂРѕР№РєР° Spotify Soloist РѕС‚РјРµРЅРµРЅР°.";
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
+static RUNNING: Mutex<ManagedProcess> = Mutex::new(ManagedProcess {
+    running: None,
+    stopping: false,
+});
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+struct ManagedProcess {
+    running: Option<Running>,
+    stopping: bool,
+}
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 struct Running {
@@ -52,24 +61,25 @@ struct Running {
     daemon: daemon::Daemon,
 }
 
-/// The normal window owns the configured Soloist for the lifetime of the application.
-pub(crate) struct Lifetime {
-    active: bool,
-}
-
-impl Lifetime {
-    pub(crate) fn new(active: bool) -> Self {
-        Self { active }
-    }
-}
+pub(crate) struct Lifetime;
 
 impl Drop for Lifetime {
     fn drop(&mut self) {
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        if self.active {
-            let daemon = RUNNING.lock().ok().and_then(|mut running| running.take());
-            drop(daemon);
-        }
+        shutdown();
+    }
+}
+
+pub(crate) fn shutdown() {
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    {
+        let daemon = {
+            let mut process = RUNNING
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            process.stopping = true;
+            process.running.take()
+        };
+        drop(daemon);
     }
 }
 
@@ -80,7 +90,7 @@ fn root() -> Result<PathBuf, String> {
 }
 
 #[cfg(all(windows, feature = "capture"))]
-pub fn seed_soloist_startup_capture(profile: &Path) -> gpui::Result<()> {
+pub(crate) fn seed_soloist_startup_capture(profile: &Path) -> std::io::Result<()> {
     let installed = profile.join("soloist");
     install::inspect(&installed)
         .map_err(std::io::Error::other)?
@@ -89,8 +99,9 @@ pub fn seed_soloist_startup_capture(profile: &Path) -> gpui::Result<()> {
                 "Р’ С‚РµСЃС‚РѕРІРѕРј РїСЂРѕС„РёР»Рµ РѕС‚СЃСѓС‚СЃС‚РІСѓРµС‚ РїРѕРґС‚РІРµСЂР¶РґС‘РЅРЅР°СЏ СѓСЃС‚Р°РЅРѕРІРєР° Soloist.",
             )
         })?;
-    let account = Store::open(profile)?
-        .preferred_account(crate::providers::ProviderId::Spotify)?
+    let account = Store::open(profile)
+        .and_then(|store| store.preferred_account(crate::providers::ProviderId::Spotify))
+        .map_err(std::io::Error::other)?
         .ok_or_else(|| {
             std::io::Error::other("Р’ С‚РµСЃС‚РѕРІРѕРј РїСЂРѕС„РёР»Рµ РѕС‚СЃСѓС‚СЃС‚РІСѓРµС‚ РїРѕРґРєР»СЋС‡РµРЅРёРµ Spotify.")
         })?;
@@ -272,6 +283,7 @@ fn reuse(
     let existing = RUNNING
         .lock()
         .map_err(|_| PROCESS_STATE)?
+        .running
         .as_ref()
         .filter(|running| running.data == pair.data)
         .map(|running| running.daemon.clone());
@@ -288,11 +300,11 @@ fn reuse(
         return Ok(None);
     }
     let stale = {
-        let mut running = RUNNING.lock().map_err(|_| PROCESS_STATE)?;
-        if running.as_ref().is_some_and(|running| {
+        let mut process = RUNNING.lock().map_err(|_| PROCESS_STATE)?;
+        if process.running.as_ref().is_some_and(|running| {
             running.data == pair.data && running.daemon.endpoint() == endpoint
         }) {
-            running.take()
+            process.running.take()
         } else {
             None
         }
@@ -307,10 +319,13 @@ const PROCESS_STATE: &str =
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn keep(data: PathBuf, daemon: daemon::Daemon) -> Result<(), String> {
-    let previous = RUNNING
-        .lock()
-        .map_err(|_| PROCESS_STATE)?
-        .replace(Running { data, daemon });
+    let previous = {
+        let mut process = RUNNING.lock().map_err(|_| PROCESS_STATE)?;
+        if process.stopping {
+            return Err(CANCELLED.into());
+        }
+        process.running.replace(Running { data, daemon })
+    };
     drop(previous);
     Ok(())
 }
