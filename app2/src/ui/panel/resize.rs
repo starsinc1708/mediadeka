@@ -6,7 +6,10 @@ use gpui::{
     accesskit::ActionData, canvas, div, prelude::*, px, rgb, transparent_black,
 };
 
-use crate::ui::fluid_glass::{ShellGeometry, tokens};
+use crate::{
+    storage::PanelChange,
+    ui::fluid_glass::{ShellGeometry, tokens},
+};
 
 use super::{MainView, inline};
 
@@ -70,9 +73,7 @@ impl MainView {
         window.on_next_frame(move |window, cx| {
             if !inline(window) {
                 let _ = handle.update(cx, |view, cx| {
-                    if view.panel.resize.stop_drag() {
-                        view.persist_panel(cx);
-                    }
+                    view.finish_panel_drag(cx);
                     if view.panel.open && view.panel.resize.focus.is_focused(window) {
                         window.focus(&view.panel.focus, cx);
                     }
@@ -219,18 +220,28 @@ impl MainView {
         true
     }
 
-    fn finish_panel_drag(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(in crate::ui) fn finish_panel_drag(&mut self, cx: &mut Context<Self>) -> bool {
         let was_dragging = self.panel.resize.drag.is_some();
         if self.panel.resize.stop_drag() {
-            self.persist_panel(cx);
+            self.persist_panel_width(cx);
         }
         was_dragging
     }
 
     fn set_panel_width(&mut self, width: f32, window: &Window, cx: &mut Context<Self>) {
         if self.resize_to(width, window, cx) {
-            self.persist_panel(cx);
+            self.persist_panel_width(cx);
         }
+    }
+
+    fn persist_panel_width(&mut self, cx: &mut Context<Self>) {
+        self.persist_panel(
+            PanelChange {
+                width_dip: self.panel.resize.preferred_width(),
+                ..Default::default()
+            },
+            cx,
+        );
     }
 
     fn resize_to(&mut self, width: f32, window: &Window, cx: &mut Context<Self>) -> bool {

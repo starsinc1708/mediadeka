@@ -1,4 +1,4 @@
-use rusqlite::OptionalExtension;
+use rusqlite::{Connection, OptionalExtension};
 
 use super::{Result, Store};
 
@@ -27,8 +27,13 @@ impl Store {
             .optional()?)
     }
 
+    #[cfg(test)]
     pub(crate) fn save_workspace_route(&self, route: &str) -> Result<()> {
-        self.connect()?.execute(
+        Self::save_workspace_route_in(&self.connect()?, route)
+    }
+
+    pub(super) fn save_workspace_route_in(connection: &Connection, route: &str) -> Result<()> {
+        connection.execute(
             "INSERT INTO workspace_route(id, payload) VALUES(1, ?1)
              ON CONFLICT(id) DO UPDATE SET payload = excluded.payload",
             [route],

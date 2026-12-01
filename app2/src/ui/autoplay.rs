@@ -96,7 +96,13 @@ impl MainView {
 
     fn toggle_autoplay(&mut self, cx: &mut Context<Self>) {
         self.autoplay.toggle();
-        self.persist_panel(cx);
+        self.persist_panel(
+            crate::storage::PanelChange {
+                autoplay: Some(self.autoplay.enabled()),
+                ..Default::default()
+            },
+            cx,
+        );
         self.autoplay_player_changed(cx);
         cx.notify();
     }

@@ -20,7 +20,7 @@ use gpui::{
 use guise::{Icon, IconName};
 
 use crate::{
-    storage::{PanelState, PanelTab, Store},
+    storage::{LocalChange, PanelChange, PanelTab, Store},
     ui::{
         MainView,
         components::{Activate, button},
@@ -179,7 +179,7 @@ pub(super) struct RightPanel {
     return_focus: Option<FocusHandle>,
     load: Option<Task<()>>,
     save: Option<Task<()>>,
-    dirty: bool,
+    pending: Option<PanelChange>,
 }
 
 impl RightPanel {
@@ -204,7 +204,7 @@ impl RightPanel {
             return_focus: None,
             load: None,
             save: None,
-            dirty: false,
+            pending: None,
         }
     }
 
@@ -224,17 +224,8 @@ impl RightPanel {
         }
     }
 
-    fn state(&self, autoplay: bool) -> PanelState {
-        PanelState {
-            open: self.open,
-            tab: self.tab,
-            autoplay,
-            width_dip: self.resize.preferred_width(),
-        }
-    }
-
     pub(super) fn is_saving(&self) -> bool {
-        self.load.is_some() || self.save.is_some() || self.dirty
+        self.save.is_some() || self.pending.is_some()
     }
 }
 
@@ -252,12 +243,12 @@ impl MainView {
                 view.panel.load = None;
                 match state {
                     Ok(state) => {
-                        if !view.panel.dirty {
-                            view.panel.open = state.open;
-                            view.panel.tab = state.tab;
-                        }
+                        let pending = view.panel.pending.unwrap_or_default();
+                        view.panel.open = pending.open.unwrap_or(state.open);
+                        view.panel.tab = pending.tab.unwrap_or(state.tab);
                         view.panel.resize.restore_width(state.width_dip);
-                        view.autoplay.restore(state.autoplay);
+                        view.autoplay
+                            .restore(pending.autoplay.unwrap_or(state.autoplay));
                         view.autoplay_player_changed(cx);
                         view.sync_panel_buttons(cx);
                         cx.notify();
@@ -266,9 +257,8 @@ impl MainView {
                         eprintln!("Не удалось прочитать состояние панели Mediadeka: {error}");
                     }
                 }
-                if view.panel.dirty {
-                    view.persist_panel(cx);
-                }
+                view.start_panel_writer(cx);
+                view.finish_shutdown(cx);
             });
         });
         self.panel.load = Some(task);
@@ -486,7 +476,13 @@ impl MainView {
             );
             self.panel.tab_motion = Some(PanelTabMotion { from, started: now });
             self.panel.tab = tab;
-            self.persist_panel(cx);
+            self.persist_panel(
+                PanelChange {
+                    tab: Some(tab),
+                    ..Default::default()
+                },
+                cx,
+            );
         }
     }
 
@@ -502,33 +498,41 @@ impl MainView {
         if self.panel.open != open {
             self.panel.open = open;
             if !open {
-                self.panel.resize.stop_drag();
+                self.finish_panel_drag(cx);
                 self.panel.inspector = track::InspectorTransition::default();
             }
-            self.persist_panel(cx);
+            self.persist_panel(
+                PanelChange {
+                    open: Some(open),
+                    ..Default::default()
+                },
+                cx,
+            );
         }
     }
 
-    pub(super) fn persist_panel(&mut self, cx: &mut Context<Self>) {
-        self.panel.dirty = true;
-        if self.panel.load.is_some() || self.panel.save.is_some() {
+    pub(super) fn persist_panel(&mut self, change: PanelChange, cx: &mut Context<Self>) {
+        self.panel
+            .pending
+            .get_or_insert_with(Default::default)
+            .merge(change);
+        self.start_panel_writer(cx);
+    }
+
+    fn start_panel_writer(&mut self, cx: &mut Context<Self>) {
+        if self.panel.pending.is_none() || self.panel.load.is_some() || self.panel.save.is_some() {
             return;
         }
         let task = cx.spawn(async move |view, cx| {
             loop {
-                let state = match view.update(cx, |view, _| {
-                    if !view.panel.dirty {
-                        return None;
-                    }
-                    view.panel.dirty = false;
-                    Some(view.panel.state(view.autoplay.enabled()))
-                }) {
-                    Ok(Some(state)) => state,
+                let change = match view.update(cx, |view, _| view.panel.pending.take()) {
+                    Ok(Some(change)) => change,
                     _ => break,
                 };
                 let result = crate::runtime::database()
                     .spawn(move || {
-                        Store::open_default().and_then(|store| store.save_panel_state(&state))
+                        Store::open_default()
+                            .and_then(|store| store.write_local_change(LocalChange::Panel(change)))
                     })
                     .await;
                 if let Err(error) = result {

@@ -1,4 +1,5 @@
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 
 use crate::providers::ProviderId;
 
@@ -65,7 +66,8 @@ pub(super) const STATION_MIGRATION: &str = "
         UPDATE pinned_object SET position = position - 1 WHERE position > OLD.position;
     END;";
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum PinnedKind {
     Playlist,
     Album,
@@ -95,7 +97,7 @@ impl PinnedKind {
 }
 
 /// The unique identity of a pinned object. A missing provider means a local playlist.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Deserialize, Serialize)]
 pub(crate) struct PinId {
     pub kind: PinnedKind,
     pub provider: Option<ProviderId>,
@@ -103,7 +105,7 @@ pub(crate) struct PinId {
     pub object_id: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub(crate) struct NewPin {
     pub id: PinId,
     pub title: Option<String>,
@@ -121,8 +123,12 @@ pub(crate) struct PinnedObject {
 }
 
 impl Store {
-    /// Pin an object once. A repeated request leaves the existing position untouched.
+    #[cfg(test)]
     pub(crate) fn pin_object(&self, pin: &NewPin) -> Result<bool> {
+        Self::pin_object_in(&self.connect()?, pin)
+    }
+
+    pub(super) fn pin_object_in(connection: &Connection, pin: &NewPin) -> Result<bool> {
         validate(pin)?;
         let (kind, provider, profile, object_id) = pin.id.columns();
         let local_playlist = pin
@@ -132,9 +138,7 @@ impl Store {
             .then(|| object_id.parse::<i64>())
             .transpose()
             .map_err(|_| StoreError::InvalidData)?;
-        let mut connection = self.connect()?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let changed = transaction.execute(
+        let changed = connection.execute(
             "INSERT INTO pinned_object
                 (kind, provider, profile_id, object_id, local_playlist_id, title, artwork, link, position)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
@@ -151,20 +155,21 @@ impl Store {
                 pin.link
             ],
         )?;
-        transaction.commit()?;
         Ok(changed != 0)
     }
 
-    pub(crate) fn unpin_object(&self, id: &PinId) -> Result<bool> {
+    #[cfg(test)]
+    fn unpin_object(&self, id: &PinId) -> Result<bool> {
+        Self::unpin_object_in(&self.connect()?, id)
+    }
+
+    pub(super) fn unpin_object_in(connection: &Connection, id: &PinId) -> Result<bool> {
         let (kind, provider, profile, object_id) = id.columns();
-        let mut connection = self.connect()?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let removed = transaction.execute(
+        let removed = connection.execute(
             "DELETE FROM pinned_object
              WHERE kind = ?1 AND provider = ?2 AND profile_id = ?3 AND object_id = ?4",
             params![kind, provider, profile, object_id],
         )? != 0;
-        transaction.commit()?;
         Ok(removed)
     }
 
@@ -216,9 +221,17 @@ impl Store {
             .collect()
     }
 
-    /// Shift a pin one place. Returns false at the edge and for an unknown pin.
-    pub(crate) fn move_pin(&self, id: &PinId, up: bool) -> Result<bool> {
-        self.arrange_pin(id, |from, length| {
+    #[cfg(test)]
+    fn move_pin(&self, id: &PinId, up: bool) -> Result<bool> {
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction()?;
+        let moved = Self::move_pin_in(&transaction, id, up)?;
+        transaction.commit()?;
+        Ok(moved)
+    }
+
+    pub(super) fn move_pin_in(connection: &Connection, id: &PinId, up: bool) -> Result<bool> {
+        Self::arrange_pin_in(connection, id, |from, length| {
             let to = if up {
                 from.checked_sub(1)?
             } else {
@@ -229,37 +242,47 @@ impl Store {
         })
     }
 
-    /// Put a pin at a position. The position is clamped to the current range.
-    pub(crate) fn move_pin_to(&self, id: &PinId, position: i64) -> Result<bool> {
-        self.arrange_pin(id, |from, length| {
+    #[cfg(test)]
+    fn move_pin_to(&self, id: &PinId, position: i64) -> Result<bool> {
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction()?;
+        let moved = Self::move_pin_to_in(&transaction, id, position)?;
+        transaction.commit()?;
+        Ok(moved)
+    }
+
+    pub(super) fn move_pin_to_in(
+        connection: &Connection,
+        id: &PinId,
+        position: i64,
+    ) -> Result<bool> {
+        Self::arrange_pin_in(connection, id, |from, length| {
             let to = position.clamp(0, length as i64 - 1) as usize;
             (to != from).then_some(to)
         })
     }
 
-    fn arrange_pin(
-        &self,
+    fn arrange_pin_in(
+        connection: &Connection,
         id: &PinId,
         target: impl FnOnce(usize, usize) -> Option<usize>,
     ) -> Result<bool> {
         let (kind, provider, profile, object_id) = id.columns();
-        let mut connection = self.connect()?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let order = {
             let mut statement =
-                transaction.prepare("SELECT id FROM pinned_object ORDER BY position, id")?;
+                connection.prepare("SELECT id FROM pinned_object ORDER BY position, id")?;
             statement
                 .query_map([], |row| row.get::<_, i64>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
-        let element = transaction
+        let element = connection
             .query_row(
                 "SELECT id FROM pinned_object
                  WHERE kind = ?1 AND provider = ?2 AND profile_id = ?3 AND object_id = ?4",
                 params![kind, provider, profile, object_id],
                 |row| row.get::<_, i64>(0),
             )
-            .ok();
+            .optional()?;
         let Some(element) = element else {
             return Ok(false);
         };
@@ -273,12 +296,11 @@ impl Store {
         let element = order.remove(from);
         order.insert(to, element);
         for (position, element) in order.iter().enumerate() {
-            transaction.execute(
+            connection.execute(
                 "UPDATE pinned_object SET position = ?1 WHERE id = ?2",
                 params![position as i64, element],
             )?;
         }
-        transaction.commit()?;
         Ok(true)
     }
 }

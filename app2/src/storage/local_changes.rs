@@ -1,0 +1,102 @@
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+
+use super::{CollectionDisplayChange, CollectionKind, NewPin, PanelChange, PinId, Result, Store};
+
+pub(super) const MIGRATION: &str = "CREATE TABLE local_change (
+    id INTEGER PRIMARY KEY,
+    payload TEXT NOT NULL
+) STRICT;";
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case", tag = "change", content = "value")]
+pub(crate) enum LocalChange {
+    Pin(NewPin),
+    Unpin(PinId),
+    MovePin(PinId, bool),
+    MovePinTo(PinId, i64),
+    Panel(PanelChange),
+    Collection(CollectionKind, CollectionDisplayChange),
+    WorkspaceRoute(String),
+}
+
+impl LocalChange {
+    fn apply(self, connection: &Connection) -> Result<()> {
+        match self {
+            Self::Pin(pin) => {
+                if pin.id.provider.is_none()
+                    && !connection.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM local_playlist WHERE id = ?1)",
+                        [&pin.id.object_id],
+                        |row| row.get::<_, bool>(0),
+                    )?
+                {
+                    return Ok(());
+                }
+                Store::pin_object_in(connection, &pin)?;
+            }
+            Self::Unpin(id) => {
+                Store::unpin_object_in(connection, &id)?;
+            }
+            Self::MovePin(id, up) => {
+                Store::move_pin_in(connection, &id, up)?;
+            }
+            Self::MovePinTo(id, position) => {
+                Store::move_pin_to_in(connection, &id, position)?;
+            }
+            Self::Panel(change) => {
+                Store::save_panel_change_in(connection, change, change.width_dip.is_some())?;
+            }
+            Self::Collection(kind, change) => {
+                Store::save_collection_display_in(connection, kind, change)?;
+            }
+            Self::WorkspaceRoute(route) => Store::save_workspace_route_in(connection, &route)?,
+        }
+        Ok(())
+    }
+}
+
+impl Store {
+    pub(crate) fn write_local_change(&self, change: LocalChange) -> Result<()> {
+        let mut connection = self.connect()?;
+        stage(&connection, &change)?;
+        replay(&mut connection)
+    }
+
+    pub(super) fn recover_local_changes(&self) -> Result<()> {
+        let mut connection = self.connect()?;
+        if connection.query_row("SELECT EXISTS(SELECT 1 FROM local_change)", [], |row| {
+            row.get::<_, bool>(0)
+        })? {
+            replay(&mut connection)?;
+        }
+        Ok(())
+    }
+}
+
+fn stage(connection: &Connection, change: &LocalChange) -> Result<()> {
+    let payload = serde_json::to_string(change)?;
+    connection.execute("INSERT INTO local_change (payload) VALUES (?1)", [payload])?;
+    Ok(())
+}
+
+fn replay(connection: &mut Connection) -> Result<()> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    while let Some((id, payload)) = transaction
+        .query_row(
+            "SELECT id, payload FROM local_change ORDER BY id LIMIT 1",
+            [],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?
+    {
+        let change = serde_json::from_str::<LocalChange>(&payload)?;
+        change.apply(&transaction)?;
+        transaction.execute("DELETE FROM local_change WHERE id = ?1", [id])?;
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

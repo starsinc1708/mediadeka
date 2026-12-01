@@ -1,6 +1,6 @@
 use gpui::Context;
 
-use crate::storage::{NewPin, StoreError};
+use crate::storage::{LocalChange, NewPin, StoreError};
 
 use super::{MainView, PinId, PinnedKind, PinnedObject, Pins, Store, pin_span};
 
@@ -69,12 +69,13 @@ impl PinCommand {
             Ok(store) => store,
             Err(error) => return (Err(error), None),
         };
-        let result = match self {
-            Self::Pin(pin) => store.pin_object(&pin.into_storage()),
-            Self::Unpin(id) => store.unpin_object(&id),
-            Self::Move(id, up) => store.move_pin(&id, up),
-            Self::MoveTo(id, position) => store.move_pin_to(&id, position),
+        let change = match self {
+            Self::Pin(pin) => LocalChange::Pin(pin.into_storage()),
+            Self::Unpin(id) => LocalChange::Unpin(id),
+            Self::Move(id, up) => LocalChange::MovePin(id, up),
+            Self::MoveTo(id, position) => LocalChange::MovePinTo(id, position),
         };
+        let result = store.write_local_change(change);
         let items = match store.pinned_objects() {
             Ok(items) => Some(items),
             Err(error) => {
@@ -82,7 +83,7 @@ impl PinCommand {
                 None
             }
         };
-        (result.map(|_| ()), items)
+        (result, items)
     }
 }
 
@@ -187,11 +188,9 @@ impl MainView {
         items: Option<Vec<PinnedObject>>,
         cx: &mut Context<Self>,
     ) {
-        let command = self
-            .pins
-            .pending
-            .pop_front()
-            .expect("a queued pin command completed");
+        let Some(command) = self.pins.pending.pop_front() else {
+            return;
+        };
         if let Some(items) = items {
             self.pins.committed = items;
         } else {

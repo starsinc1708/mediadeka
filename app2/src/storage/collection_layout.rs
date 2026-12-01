@@ -1,4 +1,5 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 
 use super::{Result, Store, StoreError};
 use crate::appearance::{TrackColumnVisibility, TrackDensity};
@@ -16,7 +17,8 @@ CREATE TABLE track_density (
 pub(super) const TRACK_COLUMNS_MIGRATION: &str = "ALTER TABLE track_density
     ADD COLUMN hidden_columns INTEGER NOT NULL DEFAULT 0 CHECK (hidden_columns BETWEEN 0 AND 15);";
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum CollectionKind {
     Albums,
     Playlists,
@@ -31,7 +33,8 @@ impl CollectionKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum CollectionView {
     #[default]
     Grid,
@@ -79,7 +82,8 @@ impl Default for CollectionDisplay {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum CollectionDisplayChange {
     View(CollectionView),
     CardEdge(u16),
@@ -108,8 +112,17 @@ impl Store {
         }
     }
 
-    pub(crate) fn save_collection_display(
+    #[cfg(test)]
+    fn save_collection_display(
         &self,
+        kind: CollectionKind,
+        change: CollectionDisplayChange,
+    ) -> Result<CollectionDisplay> {
+        Self::save_collection_display_in(&self.connect()?, kind, change)
+    }
+
+    pub(super) fn save_collection_display_in(
+        connection: &Connection,
         kind: CollectionKind,
         change: CollectionDisplayChange,
     ) -> Result<CollectionDisplay> {
@@ -118,7 +131,7 @@ impl Store {
             CollectionDisplayChange::CardEdge(edge) => (None, Some(edge)),
         };
         let defaults = CollectionDisplay::default();
-        let (view, edge) = self.connect()?.query_row(
+        let (view, edge) = connection.query_row(
             "INSERT INTO collection_layout (kind, view, card_edge)
              VALUES (?1, COALESCE(?2, ?4), COALESCE(?3, ?5))
              ON CONFLICT (kind) DO UPDATE SET

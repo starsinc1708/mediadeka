@@ -1,0 +1,131 @@
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+    thread,
+    time::{Duration, Instant},
+};
+
+use super::*;
+use crate::{
+    model::ProviderId,
+    storage::{CollectionDisplay, CollectionView, PanelState, PanelTab, PinnedKind},
+};
+
+const FIXTURE: &str = "MEDIADEKA_TEST_LOCAL_CHANGE_FIXTURE";
+const PANEL: PanelState = PanelState {
+    open: true,
+    tab: PanelTab::Lyrics,
+    autoplay: true,
+    width_dip: Some(412),
+};
+
+#[test]
+fn staged_local_changes_survive_process_kill_and_replay_once() {
+    if let Some(directory) = env::var_os(FIXTURE) {
+        stage_changes_then_hold(&PathBuf::from(directory));
+        return;
+    }
+
+    let profile = tempfile::tempdir().unwrap();
+    let name = concat!(
+        module_path!(),
+        "::staged_local_changes_survive_process_kill_and_replay_once"
+    );
+    let mut child = Command::new(env::current_exe().unwrap())
+        .args(["--exact", name.split_once("::").unwrap().1])
+        .env(FIXTURE, profile.path())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let ready = profile.path().join("staged");
+    while !ready.exists() && Instant::now() < deadline {
+        assert!(child.try_wait().unwrap().is_none());
+        thread::sleep(Duration::from_millis(10));
+    }
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
+    assert!(ready.exists(), "child did not finish staging");
+
+    let store = Store::open(profile.path()).unwrap();
+    assert_eq!(store.panel_state().unwrap(), PanelState::default());
+    assert_eq!(pins(&store), ["a", "b", "c"]);
+    store.recover_local_changes().unwrap();
+    assert_eq!(store.panel_state().unwrap(), PANEL);
+    assert_eq!(pins(&store), ["b", "a", "c"]);
+    assert_eq!(
+        store.collection_display(CollectionKind::Albums).unwrap(),
+        CollectionDisplay {
+            view: CollectionView::List,
+            card_edge: 176,
+        }
+    );
+    assert_eq!(store.workspace_route().unwrap().as_deref(), Some("history"));
+    store.recover_local_changes().unwrap();
+    assert_eq!(pins(&store), ["b", "a", "c"]);
+}
+
+fn stage_changes_then_hold(profile: &Path) {
+    let store = Store::open(profile).unwrap();
+    for id in ["a", "b", "c"] {
+        store
+            .pin_object(&NewPin {
+                id: identity(id),
+                title: Some(id.into()),
+                artwork: None,
+                link: None,
+            })
+            .unwrap();
+    }
+    let mut connection = store.connect().unwrap();
+    for change in [
+        LocalChange::MovePin(identity("a"), false),
+        LocalChange::Panel(PanelChange {
+            open: Some(PANEL.open),
+            tab: Some(PANEL.tab),
+            ..Default::default()
+        }),
+        LocalChange::Panel(PanelChange {
+            autoplay: Some(PANEL.autoplay),
+            width_dip: PANEL.width_dip,
+            ..Default::default()
+        }),
+        LocalChange::Collection(
+            CollectionKind::Albums,
+            CollectionDisplayChange::View(CollectionView::List),
+        ),
+        LocalChange::Collection(
+            CollectionKind::Albums,
+            CollectionDisplayChange::CardEdge(176),
+        ),
+        LocalChange::WorkspaceRoute("history".into()),
+    ] {
+        stage(&connection, &change).unwrap();
+    }
+    let transaction = connection.transaction().unwrap();
+    LocalChange::MovePin(identity("a"), false)
+        .apply(&transaction)
+        .unwrap();
+    fs::write(profile.join("staged"), []).unwrap();
+    loop {
+        thread::park();
+    }
+}
+
+fn identity(id: &str) -> PinId {
+    PinId {
+        kind: PinnedKind::Album,
+        provider: Some(ProviderId::Spotify),
+        profile: "test".into(),
+        object_id: id.into(),
+    }
+}
+
+fn pins(store: &Store) -> Vec<String> {
+    store
+        .pinned_objects()
+        .unwrap()
+        .into_iter()
+        .map(|pin| pin.id.object_id)
+        .collect()
+}

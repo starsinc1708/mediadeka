@@ -2,9 +2,12 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{AnyWindowHandle, AsyncApp, Context, Task, Window};
+use gpui::{Context, Task, Window};
 
-use crate::{state::Intent, storage::Store};
+use crate::{
+    state::Intent,
+    storage::{LocalChange, Store},
+};
 
 use super::super::connections::ConnectionWorker;
 use super::{MainView, Route};
@@ -21,6 +24,7 @@ pub(super) struct Startup {
     pending_route: Option<String>,
     writer: Option<Task<()>>,
     first_action: Option<Duration>,
+    network_grace_elapsed: bool,
 }
 
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
@@ -39,7 +43,7 @@ impl MainView {
         let request = self.state.begin(Intent::Startup);
         cx.spawn_in(window, async move |view, cx| {
             let work = request.clone();
-            let local = crate::runtime::network()
+            let local = crate::runtime::disk()
                 .spawn(move || {
                     let store = Store::open_default()?;
                     let preview = work.home_preview(&store);
@@ -155,8 +159,11 @@ impl MainView {
             while let Ok(Some(payload)) =
                 view.update(cx, |view, _| view.workspace.startup.pending_route.take())
             {
-                let result = crate::runtime::network()
-                    .spawn(move || Store::open_default()?.save_workspace_route(&payload))
+                let result = crate::runtime::database()
+                    .spawn(move || {
+                        Store::open_default()?
+                            .write_local_change(LocalChange::WorkspaceRoute(payload))
+                    })
                     .await;
                 if let Err(error) = result {
                     eprintln!("Не удалось сохранить страницу Mediadeka: {error}");
@@ -167,42 +174,14 @@ impl MainView {
                     });
                 }
             }
-            let close = view.update(cx, |view, _| {
+            let _ = view.update(cx, |view, cx| {
                 view.workspace.startup.writer = None;
-                view.shutdown_window.take()
+                view.finish_shutdown(cx);
             });
-            if let Ok(Some(window)) = close {
-                Self::finish_saved_workspace_close(window, cx);
-            }
         }));
     }
 
-    fn finish_saved_workspace_close(window: AnyWindowHandle, cx: &mut AsyncApp) {
-        let _ = window.update(cx, |root, window, cx| {
-            if let Ok(root) = root.downcast::<MainView>() {
-                root.update(cx, |view, cx| {
-                    if view.close_after_listening(window, cx) {
-                        window.remove_window();
-                    }
-                });
-            }
-        });
-    }
-
     pub(in crate::ui) fn close_after_saved_route(
-        &mut self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.workspace.startup.writer.is_some() {
-            self.shutdown_window = Some(window.window_handle());
-            self.start_shutdown_timer(cx);
-            return false;
-        }
-        self.close_after_listening(window, cx)
-    }
-
-    pub(in crate::ui) fn close_after_listening(
         &mut self,
         window: &Window,
         cx: &mut Context<Self>,
@@ -216,9 +195,7 @@ impl MainView {
         if let Some(update) = self.player.update(cx, |bar, _| bar.queue_resume_on_close()) {
             self.record_queue_resume(update, cx);
         }
-        if self.panel.is_saving() {
-            self.persist_panel(cx);
-        }
+        self.finish_panel_drag(cx);
         self.start_pin_writer(cx);
         if !self.shutdown_pending() {
             return true;
@@ -232,10 +209,8 @@ impl MainView {
         if self.shutdown_window.is_none() {
             return;
         }
-        if self.panel.is_saving() {
-            self.persist_panel(cx);
-        }
         if self.shutdown_pending() {
+            self.start_shutdown_timer(cx);
             return;
         }
         let Some(window) = self.shutdown_window.take() else {
@@ -247,36 +222,32 @@ impl MainView {
         });
     }
 
-    fn force_finish_shutdown(&mut self, cx: &mut Context<Self>) {
-        let Some(window) = self.shutdown_window.take() else {
-            return;
-        };
+    fn finish_shutdown_grace(&mut self, cx: &mut Context<Self>) {
         self.shutdown_timer = None;
-        if self.shutdown_pending() {
-            eprintln!(
-                "Mediadeka: окно закрыто, не дождавшись фоновой записи пользовательских данных."
-            );
-        }
-        cx.defer(move |cx| {
-            let _ = window.update(cx, |_, window, _| window.remove_window());
-        });
+        self.workspace.startup.network_grace_elapsed = true;
+        self.finish_shutdown(cx);
     }
 
     fn shutdown_pending(&self) -> bool {
-        self.history.is_writing()
+        self.workspace.startup.writer.is_some()
+            || self.history.is_writing()
             || self.pins.is_writing()
             || self.panel.is_saving()
-            || self.likes.is_writing()
+            || self.likes.is_writing_local()
+            || (!self.workspace.startup.network_grace_elapsed && self.likes.is_writing_remote())
             || self.music.is_saving_collection_display()
     }
 
     fn start_shutdown_timer(&mut self, cx: &mut Context<Self>) {
-        if self.shutdown_timer.is_some() {
+        if self.shutdown_timer.is_some()
+            || self.workspace.startup.network_grace_elapsed
+            || !self.likes.is_writing_remote()
+        {
             return;
         }
         self.shutdown_timer = Some(cx.spawn(async move |view, cx| {
             cx.background_executor().timer(SHUTDOWN_GRACE).await;
-            let _ = view.update(cx, |view, cx| view.force_finish_shutdown(cx));
+            let _ = view.update(cx, |view, cx| view.finish_shutdown_grace(cx));
         }));
     }
 }

@@ -47,6 +47,8 @@ journal_mode = WAL;
   записано до сети и ждёт повтора. Чтения накладывают только `state=1`.
 - `Store::open_default` кэширует открытый профиль на процесс: повторные
   вызовы не повторяют проверку схемы и очистку `.part`.
+- `local_change` хранит намерения для маршрута, закреплений, панели и вида
+  коллекции. Применение и удаление намерения составляют одну транзакцию.
 
 ## Tables
 
@@ -58,6 +60,7 @@ journal_mode = WAL;
 | Медиатека | `local_playlist`, `local_playlist_folder`, `local_playlist_track`, `favorite_track`, `local_tag_cache` |
 | История | `listening_history`, `collection_listening`, `queue_resume` |
 | Панель | `pinned_object`, `right_panel` |
+| Восстановление записей интерфейса | `local_change` |
 | Звук | `sound_cache`, `sound_cache_garbage`, `sound_cache_origin` |
 | Оформление | `appearance` |
 

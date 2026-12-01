@@ -9,6 +9,7 @@ mod history;
 mod home_cache;
 mod likes;
 mod listening_integrations;
+mod local_changes;
 mod lyrics;
 mod music;
 mod panel;
@@ -43,8 +44,11 @@ pub(crate) use collection_listening::CollectionRecord;
 pub(crate) use genius::{GeniusSession, GeniusSnapshot, GeniusSnapshotKind};
 pub(crate) use history::{HistoryRecord, LIMIT as HISTORY_LIMIT, LocalTimestamp};
 pub(crate) use home_cache::{CacheScope, Snapshot};
+pub(crate) use local_changes::LocalChange;
 pub(crate) use music::{CatalogSave, MusicSnapshot};
-pub(crate) use panel::{PanelState, PanelTab};
+#[cfg(test)]
+use panel::PanelState;
+pub(crate) use panel::{PanelChange, PanelTab};
 pub(crate) use pins::{NewPin, PinId, PinnedKind, PinnedObject};
 pub(crate) use playlists::{
     FavoriteScope, FolderScan, ImportProgress, LocalPlaylistSnapshot, LocalPlaylistSummary,
@@ -146,6 +150,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[appearance::SHELL_REMOVAL_MIGRATION],
     &[playlists::LIBRARY_ORDER_MIGRATION],
     &[likes::PENDING_MIGRATION],
+    &[local_changes::MIGRATION],
 ];
 
 #[derive(Clone, Debug)]
@@ -269,6 +274,9 @@ impl Store {
             return Ok(store.clone());
         }
         let store = Self::open(Self::profile_directory()?)?;
+        if let Err(error) = store.recover_local_changes() {
+            eprintln!("Не удалось восстановить локальные изменения Mediadeka: {error}");
+        }
         let _ = DEFAULT.set(store.clone());
         Ok(store)
     }

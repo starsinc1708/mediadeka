@@ -157,8 +157,12 @@ pub(super) struct LikeUi {
 }
 
 impl LikeUi {
-    pub(super) fn is_writing(&self) -> bool {
-        !self.writes.is_empty()
+    pub(super) fn is_writing_local(&self) -> bool {
+        self.writes.keys().any(|key| key.1.is_none())
+    }
+
+    pub(super) fn is_writing_remote(&self) -> bool {
+        self.writes.keys().any(|key| key.1.is_some())
     }
 
     fn profile(&self, provider: Provider) -> Option<&str> {
@@ -432,7 +436,12 @@ impl MainView {
         let finished_row = row.clone();
         let finished_recording = recording.clone();
         let task = cx.spawn_in(window, async move |view, cx| {
-            let result = crate::runtime::network()
+            let worker = if recording.is_some() {
+                crate::runtime::network()
+            } else {
+                crate::runtime::database()
+            };
+            let result = worker
                 .spawn(move || {
                     let store = Store::open_default().map_err(|error| error.to_string())?;
                     match recording {

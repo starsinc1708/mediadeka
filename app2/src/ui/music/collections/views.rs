@@ -1,7 +1,10 @@
 use gpui::{Context, Div, Role, Toggled, div, prelude::*, px};
 
 use crate::{
-    storage::{CollectionDisplay, CollectionDisplayChange, CollectionKind, CollectionView, Store},
+    storage::{
+        CollectionDisplay, CollectionDisplayChange, CollectionKind, CollectionView, LocalChange,
+        Store,
+    },
     ui::{
         MainView,
         components::{
@@ -21,13 +24,20 @@ pub(in crate::ui::music) struct CollectionViews {
     error: Option<String>,
     loading: [bool; 2],
     saving: [bool; 2],
-    pending: [Option<CollectionDisplayChange>; 2],
+    pending: [[Option<CollectionDisplayChange>; 2]; 2],
 }
 
 fn slot_index(kind: CollectionKind) -> usize {
     match kind {
         CollectionKind::Albums => 0,
         CollectionKind::Playlists => 1,
+    }
+}
+
+fn apply_change(display: &mut CollectionDisplay, change: CollectionDisplayChange) {
+    match change {
+        CollectionDisplayChange::View(view) => display.view = view,
+        CollectionDisplayChange::CardEdge(edge) => display.card_edge = edge,
     }
 }
 
@@ -95,13 +105,9 @@ impl CollectionViews {
         cx: &mut Context<MainView>,
     ) {
         let index = slot_index(kind);
-        if let Some(display) = self.slot(kind) {
-            match change {
-                CollectionDisplayChange::View(view) => display.view = view,
-                CollectionDisplayChange::CardEdge(edge) => display.card_edge = edge,
-            }
-        }
-        self.pending[index] = Some(change);
+        apply_change(self.slot(kind).get_or_insert_with(Default::default), change);
+        let field = usize::from(matches!(change, CollectionDisplayChange::CardEdge(_)));
+        self.pending[index][field] = Some(change);
         if self.saving[index] {
             return;
         }
@@ -110,7 +116,9 @@ impl CollectionViews {
             loop {
                 let change = view
                     .update(cx, |view, _| {
-                        view.music.collection_views.pending[index].take()
+                        view.music.collection_views.pending[index]
+                            .iter_mut()
+                            .find_map(Option::take)
                     })
                     .ok()
                     .flatten();
@@ -119,14 +127,18 @@ impl CollectionViews {
                 };
                 let result = crate::runtime::database()
                     .spawn(move || {
-                        Store::open_default()
-                            .and_then(|store| store.save_collection_display(kind, change))
+                        let store = Store::open_default()?;
+                        store.write_local_change(LocalChange::Collection(kind, change))?;
+                        store.collection_display(kind)
                     })
                     .await;
                 let _ = view.update(cx, |view, cx| {
                     let views = &mut view.music.collection_views;
                     match result {
-                        Ok(display) => {
+                        Ok(mut display) => {
+                            for change in views.pending[index].iter().flatten().copied() {
+                                apply_change(&mut display, change);
+                            }
                             *views.slot(kind) = Some(display);
                             views.error = None;
                         }
@@ -147,7 +159,7 @@ impl CollectionViews {
     }
 
     pub(in crate::ui) fn is_saving(&self) -> bool {
-        (0..2).any(|index| self.saving[index] || self.pending[index].is_some())
+        self.saving.contains(&true)
     }
 }
 

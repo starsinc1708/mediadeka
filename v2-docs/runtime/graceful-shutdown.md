@@ -9,6 +9,7 @@ sources:
   - app2/src/ui/likes.rs
   - app2/src/ui/workspace/pins/commands.rs
   - app2/src/ui/music/collections/views.rs
+  - app2/src/storage/local_changes.rs
 depends_on:
   - runtime.executors
   - persistence.database
@@ -30,7 +31,6 @@ related:
 ```rust
 impl MainView {
     fn close_after_saved_route(&mut self, window: &Window, cx: &mut Context<Self>) -> bool;
-    fn close_after_listening(&mut self, window: &Window, cx: &mut Context<Self>) -> bool;
     fn finish_shutdown(&mut self, cx: &mut Context<Self>);
     fn shutdown_pending(&self) -> bool;
 }
@@ -41,13 +41,21 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 ## Invariants
 
 - `on_window_should_close` возвращает `false`, пока не завершены записи.
-- `shutdown_pending` учитывает: журнал истории, writer закреплений, состояние
-  панели (load/save/dirty), записи likes, сохранение вида коллекции.
+- `shutdown_pending` учитывает маршрут, историю и снимок очереди, закрепления,
+  панель, локальные лайки и вид коллекции. Чтение панели без ожидающих изменений
+  не задерживает выход. Изменение ширины записывается и при закрытии окна
+  во время перетаскивания.
 - Каждый writer вызывает `finish_shutdown`; последний снимает окно через
   `cx.defer` и `window.remove_window()`.
-- По истечении `SHUTDOWN_GRACE` окно закрывается принудительно; факт
-  незавершённой записи пишется в stderr.
-- Маршрут сохраняется до проверки пользовательских записей.
+- `SHUTDOWN_GRACE` ограничивает ожидание удалённых лайков. Локальные
+  записи и сохранение маршрута проходят через выделенный исполнитель SQLite
+  и завершаются независимо от сетевого таймера.
+- Изменения закреплений, панели, вида коллекции и маршрута записываются сначала
+  в `local_change`. Изменение и удаление строки журнала выполняются одной
+  транзакцией. Повторный запуск восстанавливает очередь по порядку, включая
+  относительное перемещение закреплений, которое должно применяться ровно один раз.
+- Изменения панели и вида коллекции обновляют только затронутые поля.
+  Работа фонового сохранения не теряет другой параметр при быстрых действиях.
 - Намерение изменить избранное записывается в `liked_remote_change` до
   сетевого вызова (`state=0`). Штатное завершение не обязано ждать сеть:
   незавершённое намерение переживает перезапуск и повторяется из
@@ -62,23 +70,20 @@ sequenceDiagram
     participant V as MainView
     participant S as Writers
     W->>V: close_after_saved_route
-    alt route writer active
+    V->>S: final checkpoints and flush
+    alt pending local writes or remote grace
         V-->>W: false, wait
+        S->>V: finish_shutdown
+        V->>W: remove_window
     else
-        V->>S: final checkpoints and flush
-        alt pending writes
-            V-->>W: false
-            S->>V: finish_shutdown
-            V->>W: remove_window
-        else
-            V-->>W: true
-        end
+        V-->>W: true
     end
 ```
 
 ## Implementation
 
 - `app2/src/ui/workspace/startup.rs` — ворота закрытия и таймер.
+- `app2/src/storage/local_changes.rs` — журнал локальных изменений и повтор.
 - `app2/src/storage/likes.rs`, `app2/src/music/likes.rs` — намерение и повтор.
 - `app2/src/ui/history/jobs.rs` — журнал.
 - `app2/src/ui/panel.rs`, `app2/src/ui/likes.rs`,
@@ -88,5 +93,9 @@ sequenceDiagram
 ## Constraints
 
 - Не ждать сетевые операции воспроизведения.
-- Не удалять окно, пока пишутся пользовательские данные, кроме истечения
-  предельного времени.
+- Принудительное завершение процесса восстанавливает только намерения, чей
+  первый `INSERT` уже закоммичен. Если сам профиль недоступен для записи,
+  ошибки SQLite отображаются или выводятся в stderr по владельцу настройки.
+- `cargo test --locked --features capture --lib staged_local_changes_survive_process_kill_and_replay_once`
+  запускает дочерний процесс, убивает его с незакрытой транзакцией применения и
+  проверяет повторное открытие профиля и однократное применение перемещения.

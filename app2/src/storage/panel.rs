@@ -1,4 +1,5 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 
 use super::{Result, Store, StoreError};
 
@@ -23,7 +24,8 @@ pub(super) const AUTOPLAY_MIGRATION: &str = "ALTER TABLE right_panel ADD COLUMN 
 pub(super) const WIDTH_MIGRATION: &str = "ALTER TABLE right_panel ADD COLUMN width_dip
     INTEGER CHECK (width_dip BETWEEN 1 AND 65535);";
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum PanelTab {
     #[default]
     Queue,
@@ -59,6 +61,23 @@ pub(crate) struct PanelState {
     pub width_dip: Option<u16>,
 }
 
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+pub(crate) struct PanelChange {
+    pub open: Option<bool>,
+    pub tab: Option<PanelTab>,
+    pub autoplay: Option<bool>,
+    pub width_dip: Option<u16>,
+}
+
+impl PanelChange {
+    pub(crate) fn merge(&mut self, newer: Self) {
+        self.open = newer.open.or(self.open);
+        self.tab = newer.tab.or(self.tab);
+        self.autoplay = newer.autoplay.or(self.autoplay);
+        self.width_dip = newer.width_dip.or(self.width_dip);
+    }
+}
+
 impl Store {
     pub(crate) fn panel_state(&self) -> Result<PanelState> {
         let saved = self
@@ -87,17 +106,37 @@ impl Store {
         }
     }
 
-    pub(crate) fn save_panel_state(&self, state: &PanelState) -> Result<()> {
-        self.connect()?.execute(
+    #[cfg(test)]
+    fn save_panel_state(&self, state: &PanelState) -> Result<()> {
+        Self::save_panel_change_in(
+            &self.connect()?,
+            PanelChange {
+                open: Some(state.open),
+                tab: Some(state.tab),
+                autoplay: Some(state.autoplay),
+                width_dip: state.width_dip,
+            },
+            true,
+        )
+    }
+
+    pub(super) fn save_panel_change_in(
+        connection: &Connection,
+        change: PanelChange,
+        update_width: bool,
+    ) -> Result<()> {
+        connection.execute(
             "INSERT INTO right_panel (id, is_open, tab, autoplay, width_dip)
-             VALUES (1, ?1, ?2, ?3, ?4)
-             ON CONFLICT (id) DO UPDATE SET is_open = excluded.is_open, tab = excluded.tab,
-                 autoplay = excluded.autoplay, width_dip = excluded.width_dip",
+             VALUES (1, COALESCE(?1, 0), COALESCE(?2, 'queue'), COALESCE(?3, 0), ?4)
+             ON CONFLICT (id) DO UPDATE SET is_open = COALESCE(?1, right_panel.is_open),
+                 tab = COALESCE(?2, right_panel.tab), autoplay = COALESCE(?3, right_panel.autoplay),
+                 width_dip = CASE WHEN ?5 THEN ?4 ELSE right_panel.width_dip END",
             params![
-                state.open,
-                state.tab.as_str(),
-                state.autoplay,
-                state.width_dip
+                change.open,
+                change.tab.map(PanelTab::as_str),
+                change.autoplay,
+                change.width_dip,
+                update_width,
             ],
         )?;
         Ok(())
