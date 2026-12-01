@@ -10,11 +10,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use ureq::{Body, http::Response};
 use url::Url;
 
+use super::lyrics::{response_max_age, search_spelling, search_terms};
+
 use crate::{
-    music::{
-        lyrics::{Recording, response_max_age, search_spelling, search_terms},
-        normalized,
-    },
+    model::{Recording, normalized},
     telemetry,
 };
 

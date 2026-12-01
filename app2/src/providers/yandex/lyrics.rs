@@ -11,8 +11,8 @@ use ureq::Agent;
 use url::Url;
 
 use crate::{
-    music::lyrics::{Lyrics, LyricsVersions, Source, parse_lrc},
-    providers::{ErrorKind, ProviderError, catalog, transport::*},
+    model::{Lyrics, LyricsVersions, Source},
+    providers::{ErrorKind, ProviderError, catalog, lyrics::parse_lrc, transport::*},
 };
 
 use super::{PROVIDER, api_endpoint, check_access, playlists::valid_track_id};

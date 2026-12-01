@@ -6,7 +6,7 @@ use ureq::Agent;
 use url::Url;
 
 use crate::{
-    music::{
+    model::{
         ArtistDetails, ArtistReleaseMetadata, MusicPage, ObjectKind, ObjectRef, ReleaseDetails,
         musicbrainz_artist_from_url,
     },

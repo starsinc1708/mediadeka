@@ -7,20 +7,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::super::{PROFILE_OVERRIDE, Store};
+use crate::profile;
 
 const LOCK_TIMEOUT: Duration = Duration::from_secs(3);
 const LOCK_RETRY_DELAY: Duration = Duration::from_millis(10);
 
 pub(super) fn guard() -> io::Result<File> {
-    let standard_profile = Store::profile_directory_with(|name| {
-        if name == PROFILE_OVERRIDE {
+    let standard_profile = profile::directory_with(|name| {
+        if name == profile::OVERRIDE {
             None
         } else {
             env::var_os(name)
         }
     })
-    .map_err(io::Error::other)?;
+    .ok_or_else(|| io::Error::other("Недоступна папка профиля Mediadeka."))?;
     let directory = standard_profile.parent().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,

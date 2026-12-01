@@ -26,9 +26,7 @@ pub(crate) use crate::model::{
 };
 
 pub use crate::model::{ObjectKind, ObjectRef};
-pub(crate) use artist::{
-    ArtistProfile, ArtistRelease, ArtistReleaseSource, musicbrainz_artist_from_url,
-};
+pub(crate) use artist::{ArtistProfile, ArtistRelease, ArtistReleaseSource};
 pub(crate) use catalog_identity::{CatalogBinding, CatalogEntity, CatalogId};
 pub(crate) use page_cache::{PageReceipt, clear_catalog_cache};
 pub(crate) use service::{

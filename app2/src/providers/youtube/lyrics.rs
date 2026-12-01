@@ -3,8 +3,8 @@ use std::sync::atomic::AtomicBool;
 use serde_json::{Value, json};
 
 use crate::{
-    music::lyrics::{Lookup, Lyrics, MAX_CACHE_AGE, MAX_LINE_BYTES, MAX_TEXT_BYTES, Source},
-    providers::{ProviderError, catalog, transport::invalid_response},
+    model::{Lookup, Lyrics, MAX_LINE_BYTES, MAX_TEXT_BYTES, Source},
+    providers::{ProviderError, catalog, lyrics::MAX_CACHE_AGE, transport::invalid_response},
 };
 
 use super::{PROVIDER, catalog::Client, feed::safe_id, named, text};

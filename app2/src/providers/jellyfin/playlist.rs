@@ -3,10 +3,7 @@ use std::sync::atomic::AtomicBool;
 use serde_json::Value;
 use url::Url;
 
-use crate::{
-    music::{ObjectKind, ObjectRef},
-    playlist::{ArtistCredit, Media, Playlist, PlaylistTrack},
-};
+use crate::model::{ArtistCredit, Media, ObjectKind, ObjectRef, Playlist, PlaylistTrack};
 
 use super::{PROVIDER, at, auth, me, server};
 use crate::providers::{

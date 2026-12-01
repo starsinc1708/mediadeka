@@ -1,4 +1,7 @@
+use std::{env, ffi::OsString};
+
 use super::*;
+use crate::profile;
 use crate::providers::{Home, HomeItem};
 
 #[test]
@@ -6,8 +9,8 @@ fn profile_override_takes_priority_and_persists_guest_startup() {
     let directory = tempfile::tempdir().unwrap();
     let override_dir = directory.path().join("override");
     let fallback = directory.path().join("fallback");
-    let profile = Store::profile_directory_with(|name| {
-        let path = if name == PROFILE_OVERRIDE {
+    let profile = profile::directory_with(|name| {
+        let path = if name == profile::OVERRIDE {
             &override_dir
         } else {
             &fallback
@@ -41,7 +44,7 @@ fn linux_profile_uses_absolute_xdg_data_home_or_home_fallback() {
         (Some("".as_ref()), home.join(".local/share/Mediadeka/app2")),
         (None, home.join(".local/share/Mediadeka/app2")),
     ] {
-        let profile = Store::profile_directory_with(|name| match name {
+        let profile = profile::directory_with(|name| match name {
             "XDG_DATA_HOME" => value.map(ToOwned::to_owned),
             "HOME" => Some(home.as_os_str().to_owned()),
             _ => None,
@@ -59,8 +62,8 @@ fn profile_uses_platform_data_folder_when_override_is_empty() {
     let (name, suffix) = ("LOCALAPPDATA", "Mediadeka/app2");
     #[cfg(target_os = "macos")]
     let (name, suffix) = ("HOME", "Library/Application Support/Mediadeka/app2");
-    let profile = Store::profile_directory_with(|key| match key {
-        PROFILE_OVERRIDE => Some(OsString::new()),
+    let profile = profile::directory_with(|key| match key {
+        profile::OVERRIDE => Some(OsString::new()),
         key if key == name => Some(directory.path().as_os_str().to_owned()),
         _ => None,
     })

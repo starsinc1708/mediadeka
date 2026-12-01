@@ -5,7 +5,7 @@ use serde::Deserialize;
 use tokio::time::timeout;
 
 use crate::{
-    playlist::Playlist,
+    model::Playlist,
     providers::{Credentials, ErrorKind, ProviderError, transport::invalid_response},
 };
 

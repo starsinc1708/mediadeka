@@ -5,7 +5,7 @@ use serde_json::Value;
 use tokio::time::timeout;
 
 use crate::{
-    music::lyrics::{Line, Lyrics, Source, Word},
+    model::{Line, Lyrics, Source, Word},
     providers::{SpotifySessionCredentials, catalog, transport::*},
 };
 

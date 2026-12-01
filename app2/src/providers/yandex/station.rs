@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use ureq::Agent;
 
 use crate::{
-    playlist::PlaylistTrack,
+    model::PlaylistTrack,
     providers::{
         ErrorKind, ProviderError,
         transport::{agent, check_cancelled, decode, invalid_response},

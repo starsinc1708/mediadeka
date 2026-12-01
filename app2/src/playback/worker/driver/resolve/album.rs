@@ -281,7 +281,7 @@ impl Job {
                     &source,
                     entry.track.duration,
                     stop,
-                    providers::downloads::original,
+                    super::download::original_for_connection,
                 )
                 .map_err(|error| Problem::media(format!("{}: {error}", provider.display_name())))?;
                 let selection = original

@@ -7,7 +7,7 @@ use serde_json::Value;
 use url::form_urlencoded::Serializer;
 
 use crate::{
-    music::{MusicPage, ObjectKind, ObjectRef},
+    model::{MusicPage, ObjectKind, ObjectRef},
     providers::{Credentials, ErrorKind, HomeItem, ProviderError, catalog, transport::*},
 };
 

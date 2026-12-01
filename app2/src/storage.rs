@@ -26,8 +26,6 @@ mod workspace;
 pub(crate) mod test_support;
 
 use std::{
-    env,
-    ffi::OsString,
     fmt, fs, io,
     path::{Path, PathBuf},
     sync::OnceLock,
@@ -54,7 +52,6 @@ pub(crate) use playlists::{
 };
 
 const DATABASE: &str = "mediadeka.sqlite3";
-const PROFILE_OVERRIDE: &str = "MEDIADEKA_PROFILE_DIR";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(3);
 
 const MIGRATIONS: &[&[&str]] = &[
@@ -277,42 +274,12 @@ impl Store {
     }
 
     pub(crate) fn profile_directory() -> Result<PathBuf> {
-        Self::profile_directory_with(|name| env::var_os(name))
-    }
-
-    fn profile_directory_with(read_var: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf> {
-        let path = |name| {
-            read_var(name)
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-        };
-        if let Some(directory) = path(PROFILE_OVERRIDE) {
-            return Ok(directory);
-        }
-
-        #[cfg(target_os = "linux")]
-        let data_root = path("XDG_DATA_HOME")
-            .filter(|root| root.is_absolute())
-            .or_else(|| {
-                path("HOME")
-                    .filter(|home| home.is_absolute())
-                    .map(|home| home.join(".local/share"))
-            });
-        #[cfg(target_os = "macos")]
-        let data_root = path("HOME")
-            .filter(|home| home.is_absolute())
-            .map(|home| home.join("Library/Application Support"));
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        let data_root = path("LOCALAPPDATA");
-
-        data_root
-            .map(|root| root.join("Mediadeka/app2"))
-            .ok_or(StoreError::NoProfileFolder)
+        crate::profile::directory().ok_or(StoreError::NoProfileFolder)
     }
 
     #[cfg(windows)]
     pub(crate) fn uses_default_profile() -> bool {
-        env::var_os(PROFILE_OVERRIDE).is_none_or(|value| value.is_empty())
+        std::env::var_os(crate::profile::OVERRIDE).is_none_or(|value| value.is_empty())
     }
 
     pub(crate) fn open(directory: impl AsRef<Path>) -> Result<Self> {

@@ -4,6 +4,8 @@ status: implemented
 type: architecture
 sources:
   - app2/src/model.rs
+  - app2/src/profile.rs
+  - app2/xtask/src/architecture.rs
   - app2/src/music.rs
   - app2/src/providers.rs
   - app2/src/storage.rs
@@ -23,23 +25,48 @@ used_by:
 
 Зафиксировать владельцев состояния и допустимые направления вызовов.
 
-| Модуль | Владеет | Может зависеть от |
-| --- | --- | --- |
-| `model` | доменный словарь: `ProviderId`, `ObjectRef`, `MusicPage`, `Home`, плейлист, тексты, правила идентификаторов и публичных ссылок | ничего из crate |
-| `music` | доменные сервисы, каталог, рекомендации, тексты | `model`, `providers`, `storage`, `playlist`, `playback` |
-| `providers` | HTTP, OAuth, wire-DTO, адаптеры площадок | `model`, `storage`, `telemetry` |
-| `playlist` | локальные плейлисты и файловая библиотека | `model`, `storage` |
-| `storage` | SQLite, vault, файловый кэш | `model`, `providers`, `playlist`, `music`, `playback`, `state`, `appearance`, `visual`, `integrations` |
-| `playback` | очередь, libmpv, загрузки | `model`, `providers`, `storage`, `music`, `playlist`, `soloist` |
-| `state` | экран входа, сессия, восстановление | `providers`, `storage`, `music`, `model` |
-| `ui` | GPUI-представления | все слои через контракты |
+| Модуль | Владеет |
+| --- | --- |
+| `model` | Доменный словарь, правила идентификаторов и публичных ссылок |
+| `profile` | Выбор папки профиля по платформе и переменным окружения |
+| `providers` | HTTP, OAuth, wire DTO и реализация контрактов площадок |
+| `storage` | SQLite, vault, сохранённые снимки и файловый кэш |
+| `music` | Каталог, рекомендации, сопоставление объектов и получение текстов |
+| `playlist` | Локальные плейлисты и файловая библиотека |
+| `playback` | Очередь, libmpv, выбор источника и загрузка аудио |
+| `state` | Вход, активная сессия и восстановление подключения |
+| `ui` | GPUI-представления, навигация и запуск окна входа SoundCloud на macOS |
+
+Граф прямых зависимостей production-модулей выводит `cargo xtask architecture-graph`.
+Команда обходит модули из `lib.rs`, учитывает код разных платформ и пропускает
+ветки, доступные только с `cfg(test)`.
+
+```text
+appearance: storage, visual
+integrations: playback, playlist, providers, runtime, storage, telemetry, gpui (external)
+media_session: playback, providers, gpui (external)
+model:
+music: model, playback, playlist, providers, storage, telemetry
+playback: music, playlist, providers, soloist, storage
+playlist: model, music, providers, storage
+profile:
+providers: model, profile, telemetry
+runtime:
+soloist: playback, providers, storage, gpui (external)
+state: music, providers, storage
+storage: appearance, integrations, music, playback, playlist, profile, providers, telemetry, visual
+telemetry: model
+ui: appearance, integrations, media_session, model, music, playback, playlist, providers, runtime, soloist, state, storage, telemetry, visual, gpui (external)
+visual:
+```
 
 ## Invariants
 
 - SQLite и файловые операции не вызываются из `Render`/обработчиков на UI-потоке.
-- Провайдер не зависит от `music`, `ui` и `visual`; это проверяет
-  `cargo xtask quality --architecture`.
-- `model` не зависит ни от одного модуля crate; проверка там же.
+- Гейт `cargo xtask quality --architecture` запрещает любые production-пути
+  из `providers` в `music`, `ui` и `visual`. Адаптеры берут DTO из `model`,
+  а credentials получает вызывающий сценарий.
+- `model` и `profile` не зависят от других модулей crate.
 - `storage` не знает о GPUI.
 - Один владелец общего механизма: HTTP — `providers::transport`,
   соединение — `storage::connection_lock`, материалы — `ui::fluid_glass`,
@@ -47,20 +74,14 @@ used_by:
 
 ## Known Debt
 
-- Цикл `music ↔ providers` устранён: провайдеры больше не импортируют `music`,
-  общий словарь вынесен в `model` (`ADR-004`). Остальные циклы сохранены и
-  перечислены ниже, чтобы граф в документации совпадал с кодом.
-- `storage ↔ providers`: оба модуля обмениваются типами сессии и кэша
-  (`providers::collections::Collection` в `storage/likes.rs`).
-- `storage ↔ music`, `storage ↔ playlist`, `storage ↔ playback` и
-  `storage → state`: `storage` собирает снапшоты и историю из доменных типов,
-  а те читают `Store`. Это следующий кандидат на выделение узкого контракта
-  репозитория.
-- `playback ↔ music`: очередь воспроизведения строит записи через доменные
-  типы и рекомендации, а музыка зависит от `QueueEntry`.
-- `playback ↔ soloist`: источник Soloist живёт в `playback`, а управление
-  установкой — в `soloist`.
-- `providers → state` остаётся только в `#[cfg(test)]`-тесте YouTube-аккаунта.
+- Циклы вокруг `storage`, `playlist`, `playback`, `music` и `soloist`
+  остаются в графе. Хранилище собирает снимки и историю из доменных типов.
+  Эти модули обращаются к `Store`. Обратного пути из `providers` в них нет.
+- В `providers` есть интеграционные тесты, которые проверяют поведение с
+  `Store`, `state` и другими вызывающими модулями.
+- GPUI используется в `integrations.rs`, `integrations/submission.rs` и
+  `soloist.rs` для планирования и доставки уведомлений. Эти три исключения
+  от запрета GPUI перечислены в коде гейта.
 - `storage → appearance/visual`: палитра и визуальные настройки читаются из
   хранилища; это осознанная зависимость данных от токенов оформления.
 

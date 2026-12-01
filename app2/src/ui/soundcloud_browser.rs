@@ -8,7 +8,7 @@ use std::{
 
 use block2::RcBlock;
 use gpui::{
-    AppContext, AsyncApp, Context, IntoElement, Render, TitlebarOptions, Window, WindowHandle,
+    App, AppContext, AsyncApp, Context, IntoElement, Render, TitlebarOptions, Window, WindowHandle,
     WindowOptions, div, prelude::*,
 };
 use objc2_foundation::{
@@ -20,12 +20,10 @@ use wry::{
 };
 
 use crate::providers::{
-    ErrorKind, ProviderError,
-    transport::{LOGIN_TIMEOUT, check_cancelled, valid_token},
+    BrowserAction as Action, BrowserJob, BrowserResponse as Response, BrowserStoreId as StoreId,
+    ErrorKind, LOGIN_TIMEOUT, ProviderError, browser_jobs, browser_login_url as login_url,
+    check_cancelled, valid_token,
 };
-
-use super::{Action, Response, StoreId, unavailable};
-use crate::providers::soundcloud::browser_policy::login_url;
 
 const SIGN_IN: &str = "https://soundcloud.com/signin";
 const REFRESH: &str = "https://soundcloud.com/n/api/refresh-token";
@@ -48,12 +46,31 @@ impl Render for BrowserWindow {
 
 type Popups = Rc<RefCell<Vec<WindowHandle<BrowserWindow>>>>;
 
-pub(super) async fn run(
-    id: StoreId,
-    action: Action,
-    cancelled: &AtomicBool,
-    cx: &mut AsyncApp,
-) -> Response {
+pub(crate) fn install(cx: &App) {
+    let Some(incoming) = browser_jobs() else {
+        return;
+    };
+    cx.spawn(async move |cx| {
+        while let Ok(job) = incoming.recv().await {
+            cx.spawn(async move |cx| {
+                run_job(job, cx).await;
+            })
+            .detach();
+        }
+    })
+    .detach();
+}
+
+async fn run_job(job: BrowserJob, cx: &mut AsyncApp) {
+    let result = run(job.id, job.action, &job.cancelled, cx).await;
+    let _ = job.reply.send(result);
+}
+
+fn unavailable(message: &'static str) -> ProviderError {
+    ProviderError::new(ErrorKind::Unavailable, message)
+}
+
+async fn run(id: StoreId, action: Action, cancelled: &AtomicBool, cx: &mut AsyncApp) -> Response {
     // Wry falls back to the shared default data store on older systems.
     if NSProcessInfo::processInfo()
         .operatingSystemVersion()

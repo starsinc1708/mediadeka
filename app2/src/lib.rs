@@ -5,6 +5,7 @@ mod model;
 mod music;
 mod playback;
 pub mod playlist;
+mod profile;
 pub mod providers;
 mod runtime;
 mod soloist;
@@ -22,7 +23,7 @@ pub use ui::{application, open_main_window};
 #[cfg(target_os = "macos")]
 #[doc(hidden)]
 pub fn install_macos_soundcloud_browser(cx: &mut gpui::App) {
-    providers::install_macos_soundcloud_browser(cx);
+    ui::soundcloud_browser::install(cx);
 }
 
 #[cfg(target_os = "linux")]

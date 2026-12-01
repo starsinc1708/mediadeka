@@ -14,7 +14,7 @@ use ureq::http::{
 };
 
 use crate::{
-    playlist::PlaylistTrack,
+    model::PlaylistTrack,
     providers::{
         Credentials, ErrorKind, Profile, ProviderError,
         collections::{Collection, CollectionKind, MAX_PAGES},

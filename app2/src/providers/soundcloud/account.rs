@@ -39,7 +39,7 @@ pub(in crate::providers) fn browser_sign_in(
         prompt(LoginPrompt::Waiting {
             message: "Войдите в SoundCloud в отдельном окне Mediadeka.".into(),
         });
-        let profile = crate::storage::Store::profile_directory().map_err(|_| {
+        let profile = crate::profile::directory().ok_or_else(|| {
             ProviderError::new(
                 ErrorKind::Unavailable,
                 "Не удалось определить каталог профиля для входа в SoundCloud.",

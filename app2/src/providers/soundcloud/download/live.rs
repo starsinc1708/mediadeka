@@ -96,7 +96,7 @@ fn live_stage5_soundcloud_original_candidates() {
             Err(error) => error.to_string(),
         };
         println!("  Direct stream: {stream}");
-        match downloads::original(&store, PROVIDER, &account.profile.id, &id, &cancelled)
+        match downloads::original(&credentials, &account.profile.id, &id, &cancelled)
             .and_then(|candidate| save(&agent, &candidate, &id, destination))
         {
             Ok(()) => downloaded += 1,

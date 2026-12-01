@@ -10,18 +10,23 @@ pub(crate) mod lrclib;
 pub(crate) mod lyrics;
 mod playlists;
 mod soundcloud;
-#[cfg(target_os = "macos")]
-pub(crate) use soundcloud::install_browser as install_macos_soundcloud_browser;
 #[cfg(target_os = "linux")]
 pub(crate) use soundcloud::run_browser_helper as run_linux_soundcloud_browser_helper;
 pub(crate) use soundcloud::track_radio as soundcloud_track_radio;
 #[cfg(all(test, windows, feature = "capture"))]
 pub(crate) use soundcloud::use_loopback_for_test as use_soundcloud_loopback_for_test;
+#[cfg(target_os = "macos")]
+pub(crate) use soundcloud::{
+    BrowserAction, BrowserJob, BrowserResponse, BrowserStoreId, browser_jobs, browser_login_url,
+};
 pub(crate) use spotify::artist_radio as spotify_artist_radio;
 pub(crate) use spotify::track_radio as spotify_track_radio;
 mod spotify;
 mod streams;
 mod transport;
+
+#[cfg(target_os = "macos")]
+pub(crate) use transport::{LOGIN_TIMEOUT, check_cancelled, valid_token};
 pub(crate) mod yandex;
 
 pub(crate) use soundcloud::system_playlist_id as soundcloud_station_id;

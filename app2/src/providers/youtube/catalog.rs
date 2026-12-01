@@ -4,11 +4,10 @@ use serde_json::{Value, json};
 use ureq::Agent;
 
 use crate::{
-    music::{
-        ArtistDetails, ArtistReleaseMetadata, MusicPage, ObjectKind, ObjectRef, ReleaseDetails,
-        ReleaseKind, musicbrainz_artist_from_url,
+    model::{
+        ArtistDetails, ArtistReleaseMetadata, MusicPage, ObjectKind, ObjectRef, PlaylistTrack,
+        ReleaseDetails, ReleaseKind, musicbrainz_artist_from_url,
     },
-    playlist::PlaylistTrack,
     providers::{Credentials, ErrorKind, HomeItem, ProviderError, catalog, transport::*},
 };
 

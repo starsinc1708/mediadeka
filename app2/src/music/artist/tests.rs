@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::musicbrainz_artist_from_url;
 use crate::music::ArtistDetails;
 
 const MBID: &str = "e8374d3a-3f6e-4e36-9276-a950ba57b342";

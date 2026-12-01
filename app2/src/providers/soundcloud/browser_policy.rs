@@ -1,6 +1,6 @@
 use url::Url;
 
-pub(super) fn login_url(uri: &str) -> bool {
+pub(crate) fn login_url(uri: &str) -> bool {
     Url::parse(uri).is_ok_and(|url| {
         url.scheme() == "https"
             && url.username().is_empty()

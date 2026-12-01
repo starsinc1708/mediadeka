@@ -21,6 +21,8 @@ mod player;
 mod playlist;
 mod settings;
 mod soloist;
+#[cfg(target_os = "macos")]
+pub(crate) mod soundcloud_browser;
 mod station;
 mod theme;
 mod welcome;

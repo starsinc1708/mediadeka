@@ -3,10 +3,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
-use crate::{
-    music::{ObjectKind, ObjectRef},
-    playlist::ArtistCredit,
-};
+use crate::model::{ArtistCredit, ObjectKind, ObjectRef};
 
 use super::{Credentials, ErrorKind, ProviderError, ProviderId, transport::*};
 

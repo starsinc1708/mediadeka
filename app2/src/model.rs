@@ -9,7 +9,10 @@ pub(crate) mod reference;
 pub use home::{
     Home, HomeItem, HomeSection, HomeSectionPage, HomeSectionStyle, HomeTab, SoundCloudShelf,
 };
-pub(crate) use link::{AddressError, PublicLink, from_https_url, parse_https, public_link};
+pub(crate) use link::{
+    AddressError, PublicLink, from_https_url, musicbrainz_artist_from_url, parse_https,
+    public_link, valid_mbid,
+};
 pub(crate) use lyrics::{
     Line, Lookup, Lyrics, LyricsVersions, MAX_LINE_BYTES, MAX_TEXT_BYTES, Recording, Source,
     Timing, Word,

@@ -3,8 +3,6 @@ use std::sync::atomic::AtomicBool;
 use ureq::http::HeaderMap;
 use url::Url;
 
-use crate::{playlist::library::connected_credentials, storage::Store};
-
 use super::{Credentials, ProviderId, jellyfin, soundcloud, transport::check_cancelled};
 
 pub(crate) const PROVIDERS: [ProviderId; 2] = [ProviderId::Jellyfin, ProviderId::SoundCloud];
@@ -35,28 +33,25 @@ impl DownloadCandidate {
 }
 
 pub(crate) fn original(
-    store: &Store,
-    provider: ProviderId,
+    credentials: &Credentials,
     profile: &str,
     id: &str,
     cancelled: &AtomicBool,
 ) -> Result<DownloadCandidate, String> {
     check_cancelled(cancelled).map_err(|error| error.to_string())?;
-    let credentials =
-        connected_credentials(store, provider, profile).map_err(|error| error.to_string())?;
     match credentials {
         Credentials::Jellyfin {
             server,
             device,
             access_token,
-        } => jellyfin::original(&server, &device, &access_token, profile, id, cancelled),
+        } => jellyfin::original(server, device, access_token, profile, id, cancelled),
         Credentials::SoundCloud { token, client_id } => {
-            soundcloud::original(&token, &client_id, id, cancelled)
+            soundcloud::original(token, client_id, id, cancelled)
         }
         _ => {
             return Err(format!(
                 "{} не предоставляет оригинал файла.",
-                provider.display_name()
+                credentials.provider().display_name()
             ));
         }
     }

@@ -18,6 +18,7 @@ use tempfile::TempPath;
 
 use crate::{
     playback::{AudioQuality, QueueEntry, SoundSource, quality::validate},
+    playlist::library::connected_credentials,
     providers::{ProviderId, downloads},
     storage::Store,
 };
@@ -39,6 +40,21 @@ pub(super) struct Plan {
 
 pub(super) struct Downloader(Sender<Plan>);
 
+pub(super) fn original_for_connection(
+    store: &Store,
+    provider: ProviderId,
+    profile: &str,
+    id: &str,
+    cancelled: &AtomicBool,
+) -> Result<downloads::DownloadCandidate, String> {
+    if cancelled.load(Ordering::Acquire) {
+        return Err("Действие отменено.".into());
+    }
+    let credentials =
+        connected_credentials(store, provider, profile).map_err(|error| error.to_string())?;
+    downloads::original(&credentials, profile, id, cancelled)
+}
+
 impl Downloader {
     pub(super) fn spawn(sender: mpsc::Sender<Message>) -> Result<Self, String> {
         let (requests, receiver) = async_channel::bounded::<Plan>(1);
@@ -46,7 +62,7 @@ impl Downloader {
             .name("mediadeka-audio-downloads".into())
             .spawn(move || {
                 while let Ok(plan) = receiver.recv_blocking() {
-                    plan.run(&sender, downloads::original);
+                    plan.run(&sender, original_for_connection);
                 }
             })
             .map_err(|_| "Не удалось запустить загрузку звука.")?;

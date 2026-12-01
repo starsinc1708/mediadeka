@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    model::valid_mbid,
     music::{
         MusicPage, ObjectKind, ObjectRef, ReleaseKind,
-        artist::{compatible_edition_labels, release_date, valid_mbid},
+        artist::{compatible_edition_labels, release_date},
         artist_names, barcode, normalized, recording_title,
     },
     playlist::PlaylistTrack,

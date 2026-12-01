@@ -208,7 +208,7 @@ pub(crate) fn run_helper() -> Result<(), String> {
     if !valid_session_name(&request.session) {
         return Err(ipc_error());
     }
-    let profile = crate::storage::Store::profile_directory().map_err(|_| ipc_error())?;
+    let profile = crate::profile::directory().ok_or_else(ipc_error)?;
     let root = profile_root(&profile)
         .and_then(|root| private_directory(&root))
         .map_err(|_| ipc_error())?;

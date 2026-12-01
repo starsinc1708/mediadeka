@@ -24,7 +24,12 @@ pub(super) use account::{browser_sign_in, restore, restore_in_profile};
 #[cfg(target_os = "linux")]
 pub(crate) use browser_linux::run_helper as run_browser_helper;
 #[cfg(target_os = "macos")]
-pub(crate) use browser_macos::install as install_browser;
+pub(crate) use browser_macos::{
+    Action as BrowserAction, Job as BrowserJob, Response as BrowserResponse,
+    StoreId as BrowserStoreId, jobs as browser_jobs,
+};
+#[cfg(target_os = "macos")]
+pub(crate) use browser_policy::login_url as browser_login_url;
 pub(super) use collection::read_collection;
 pub(super) use download::original;
 

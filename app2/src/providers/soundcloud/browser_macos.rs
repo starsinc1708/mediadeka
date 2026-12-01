@@ -1,5 +1,3 @@
-mod view;
-
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io::{self, Read, Write},
@@ -14,8 +12,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::App;
-
 use crate::providers::{
     ErrorKind, ProviderError,
     transport::{LOGIN_TIMEOUT, check_cancelled},
@@ -28,39 +24,27 @@ const PROFILE_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(100);
 const STORAGE_TIMEOUT: Duration = Duration::from_secs(20);
 
-type StoreId = [u8; 16];
-type Response = Result<Option<String>, ProviderError>;
+pub(crate) type StoreId = [u8; 16];
+pub(crate) type Response = Result<Option<String>, ProviderError>;
 static DISPATCH: OnceLock<async_channel::Sender<Job>> = OnceLock::new();
 
-enum Action {
+pub(crate) enum Action {
     SignIn,
     Renew(String),
     Remove,
 }
 
-struct Job {
-    id: StoreId,
-    action: Action,
-    cancelled: Arc<AtomicBool>,
-    reply: mpsc::SyncSender<Response>,
+pub(crate) struct Job {
+    pub(crate) id: StoreId,
+    pub(crate) action: Action,
+    pub(crate) cancelled: Arc<AtomicBool>,
+    pub(crate) reply: mpsc::SyncSender<Response>,
     _lock: Arc<File>,
 }
 
-pub(crate) fn install(cx: &App) {
-    let (dispatch, incoming) = async_channel::bounded::<Job>(8);
-    if DISPATCH.set(dispatch).is_err() {
-        return;
-    }
-    cx.spawn(async move |cx| {
-        while let Ok(job) = incoming.recv().await {
-            cx.spawn(async move |cx| {
-                let result = view::run(job.id, job.action, &job.cancelled, cx).await;
-                let _ = job.reply.send(result);
-            })
-            .detach();
-        }
-    })
-    .detach();
+pub(crate) fn jobs() -> Option<async_channel::Receiver<Job>> {
+    let (dispatch, incoming) = async_channel::bounded(8);
+    DISPATCH.set(dispatch).ok().map(|()| incoming)
 }
 
 pub(super) fn sign_in<T>(
@@ -260,7 +244,7 @@ fn read_id(path: &Path) -> Result<Option<StoreId>, ProviderError> {
 fn write_id(path: &Path, id: StoreId) -> Result<(), ProviderError> {
     let directory = path
         .parent()
-        .expect("profile id lives in the SoundCloud directory");
+        .ok_or_else(|| unavailable("Недоступна папка профиля SoundCloud."))?;
     let mut temp = tempfile::NamedTempFile::new_in(directory).map_err(storage)?;
     temp.write_all(&id).map_err(storage)?;
     temp.as_file().sync_all().map_err(storage)?;

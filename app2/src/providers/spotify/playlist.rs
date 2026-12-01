@@ -13,15 +13,12 @@ use protobuf::Message;
 use tokio::time::timeout;
 use ureq::http::Method;
 
+use crate::model::{Media, ObjectKind, ObjectRef, Playlist, PlaylistOwner, PlaylistTrack};
 use crate::providers::{
     ErrorKind, HomeItem, ProviderError,
     collections::MAX_PAGES,
     playlists::{PlaylistPage, PlaylistProgress, unavailable_track},
     transport::*,
-};
-use crate::{
-    music::{ObjectKind, ObjectRef},
-    playlist::{Media, Playlist, PlaylistOwner, PlaylistTrack},
 };
 
 use super::{

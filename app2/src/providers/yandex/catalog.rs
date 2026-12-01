@@ -5,11 +5,10 @@ use serde_json::Value;
 use url::form_urlencoded::Serializer;
 
 use crate::{
-    music::{
-        ArtistDetails, ArtistReleaseMetadata, MusicPage, ObjectKind, ObjectRef, ReleaseDetails,
-        ReleaseKind, musicbrainz_artist_from_url,
+    model::{
+        ArtistCredit, ArtistDetails, ArtistReleaseMetadata, Media, MusicPage, ObjectKind,
+        ObjectRef, PlaylistTrack, ReleaseDetails, ReleaseKind, musicbrainz_artist_from_url,
     },
-    playlist::{ArtistCredit, Media, PlaylistTrack},
     providers::{Credentials, ErrorKind, HomeItem, ProviderError, catalog, transport::*},
 };
 

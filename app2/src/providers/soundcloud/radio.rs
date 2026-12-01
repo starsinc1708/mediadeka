@@ -1,7 +1,7 @@
 use std::sync::atomic::AtomicBool;
 
 use crate::{
-    playlist::Playlist,
+    model::Playlist,
     providers::{
         Credentials, ProviderError, catalog,
         transport::{agent, check_cancelled, invalid_response},

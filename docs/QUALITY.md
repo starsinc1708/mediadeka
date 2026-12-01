@@ -17,8 +17,8 @@ cargo xtask quality --comments
 
 1. сканирование активного дерева на маркеры удалённой Classic-оболочки;
 2. проверку, что доменные и инфраструктурные слои не импортируют GPUI, что
-   `providers` не импортирует `music`, `ui` и `visual`, а `model` не
-   импортирует ни один модуль crate (сканируются и корневые `src/*.rs`);
+   `providers` не зависит от `music`, `ui` и `visual` напрямую или через
+   другие модули, а `model` и `profile` независимы от остальных модулей crate;
 3. проверку, что в git не попадают `.env`, `credentials.json` и ключи;
 4. проверку WGSL-файлов;
 5. проверку графа `v2-docs`: уникальные id, известные зависимости, существующие
@@ -43,12 +43,12 @@ cargo xtask quality --comments
 
 ## Архитектурный гейт
 
-`check_architecture` обходит объявленные слои и корневые файлы модулей.
-Запрещённые рёбра заданы в `FORBIDDEN_EDGES` (`app2/xtask/src/main.rs`):
-`providers → music/ui/visual`, `music → ui/visual`, `model → любой модуль
-crate`. Исключения для GPUI перечислены в `GPUI_ALLOWED`; известный долг,
-который пока не устранён, — в `GPUI_ROOT_DEBT` и в
-`v2-docs/architecture/module-boundaries.md`. Новое нарушение роняет гейт.
+Гейт разбирает Rust-синтаксис из `lib.rs` и объявленных модулей. Он учитывает
+сгруппированные импорты, `crate::` и относительные пути через `super::`.
+Проверка показывает цепочку запрещённых зависимостей. Команда
+`cargo xtask architecture-graph` выводит прямые рёбра. Допустимые исключения
+GPUI перечислены в `app2/xtask/src/architecture.rs` и в
+`v2-docs/architecture/module-boundaries.md`.
 
 ## Legacy-политика
 

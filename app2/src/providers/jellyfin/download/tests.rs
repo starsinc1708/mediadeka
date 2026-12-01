@@ -24,8 +24,7 @@ fn live_jellyfin_download_preserves_original_bytes_and_supports_ranges() {
     let store = Store::open(directory.path()).unwrap();
     store.connect_account(&session, || Some(()), || {}).unwrap();
     let candidate = downloads::original(
-        &store,
-        ProviderId::Jellyfin,
+        &session.credentials,
         &session.profile.id,
         &item,
         &AtomicBool::new(false),
