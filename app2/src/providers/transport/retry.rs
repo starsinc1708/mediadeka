@@ -20,7 +20,7 @@ use super::{
 pub(crate) const ATTEMPTS: u8 = 3;
 const BASE_DELAY: Duration = Duration::from_millis(300);
 const MAX_BACKOFF: Duration = Duration::from_secs(8);
-pub(crate) const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
+pub(crate) const MAX_RETRY_AFTER: Duration = Duration::from_secs(5);
 const RETRY_AFTER_JITTER_MS: u64 = 250;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
