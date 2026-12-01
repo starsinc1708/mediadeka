@@ -157,6 +157,7 @@ const QUEUE_LIST: &str = "player-queue-list";
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Checks {
     All,
+    Performance,
     Controls,
     HighContrast,
     Details { high_contrast: bool },
@@ -177,12 +178,13 @@ enum Checks {
 pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> {
     let usage = || {
         io::Error::other(
-            "--fluid-glass <каталог кадров> [--controls | --high-contrast | --details [--high-contrast] | --collapsing-hero [--high-contrast] | --collections | --entity-navigation | --spatial-motion | --native-fullscreen | --listening-tabs [--high-contrast] | --player-layout | --queue-motion | --track-motion | --audio | --appearance | --visual]",
+            "--fluid-glass <каталог кадров> [--controls | --high-contrast | --details [--high-contrast] | --collapsing-hero [--high-contrast] | --collections | --entity-navigation | --spatial-motion | --native-fullscreen | --listening-tabs [--high-contrast] | --player-layout | --queue-motion | --track-motion | --audio | --appearance | --visual | --performance]",
         )
     };
     let output = args.next().map(PathBuf::from).ok_or_else(usage)?;
     let checks = match args.next() {
         None => Checks::All,
+        Some(flag) if flag == "--performance" && args.next().is_none() => Checks::Performance,
         Some(flag) if flag == "--controls" && args.next().is_none() => Checks::Controls,
         Some(flag) if flag == "--high-contrast" && args.next().is_none() => Checks::HighContrast,
         Some(flag) if flag == "--appearance" && args.next().is_none() => Checks::Appearance,
@@ -239,6 +241,11 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
     // This process owns the profile and proxy configuration. Set them before it starts GPUI.
     unsafe {
         env::set_var("MEDIADEKA_PROFILE_DIR", profile.path());
+        if checks == Checks::Performance {
+            env::set_var("MEDIADEKA_GLASS_QUALITY", "high");
+            env::remove_var("MEDIADEKA_GLASS_EFFECTS");
+            env::remove_var("MEDIADEKA_GLASS_THEME");
+        }
         if matches!(
             checks,
             Checks::Details { .. }
@@ -264,7 +271,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
                 Checks::Collections => &VISUAL_SCENES[..4],
                 Checks::EntityNavigation => &HERO_SCENES,
                 Checks::CollapsingHero { .. } => &HERO_SCENES,
-                Checks::Audio => &SCENES[..1],
+                Checks::Audio | Checks::Performance => &SCENES[..1],
                 Checks::NativeFullscreen => &VISUAL_SCENES[3..4],
                 _ => &SCENES,
             };
@@ -276,7 +283,10 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
                     pool.len()
                 })
                 .copied()
-                .filter(|scene| only.as_deref().is_none_or(|name| name == scene.name))
+                .filter(|scene| {
+                    checks == Checks::Performance
+                        || only.as_deref().is_none_or(|name| name == scene.name)
+                })
                 .collect();
             for &scene in &scenes {
                 if let Err(error) =
@@ -373,7 +383,9 @@ async fn flow(
         if high_contrast {
             view.set_fluid_high_contrast_for_capture(true, cx);
         }
-        if matches!(checks, Checks::Appearance | Checks::Visual) {
+        if checks == Checks::Performance {
+            view.show_combined_home_for_capture(cx);
+        } else if matches!(checks, Checks::Appearance | Checks::Visual) {
             // A previous scene may have stored the settings route. Start from
             // the guest home so the album fixture is reachable in every size.
             view.start_home_for_capture(false, window, cx);
@@ -393,6 +405,7 @@ async fn flow(
             let playable = matches!(
                 checks,
                 Checks::Appearance
+                    | Checks::Performance
                     | Checks::Visual
                     | Checks::Collections
                     | Checks::EntityNavigation
@@ -402,6 +415,9 @@ async fn flow(
         },
     )
     .await?;
+    if checks == Checks::Performance {
+        return quality::verify(window, scene, "high", output, true, cx);
+    }
     if checks == Checks::Appearance {
         return appearance::verify(window, scene, output, profile, cx).await;
     }
@@ -443,7 +459,7 @@ async fn flow(
     let library = frame(raw, scene, output, "library", cx)?;
     let quality = quality::requested();
     if let Some(requested) = quality.as_deref().filter(|_| !high_contrast) {
-        quality::verify(window, scene, requested, output, cx)?;
+        quality::verify(window, scene, requested, output, false, cx)?;
     }
     nav::verify(window, scene, output, &library, high_contrast, cx).await?;
     filters::verify(raw, scene, output, cx)?;

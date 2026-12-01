@@ -235,6 +235,15 @@ impl Diagnostics {
 
 #[cfg(feature = "capture")]
 impl MainView {
+    pub fn process_memory_for_capture() -> (Option<u64>, Option<u64>, Option<u64>) {
+        let memory = memory::sample();
+        (
+            memory.map(|m| m.working_set),
+            memory.map(|m| m.private),
+            gpu_memory::dedicated_bytes(),
+        )
+    }
+
     pub fn open_sound_diagnostics_for_capture(
         &self,
         window: &Window,

@@ -7,7 +7,9 @@ use std::{
 };
 
 use gpui::{AsyncApp, WindowHandle};
-use mediadeka::MainView;
+use mediadeka::{
+    GlassPalette, MainView, PatternId, PatternSelection, QualityChoice, VisualSettings,
+};
 use serde_json::{Value, json};
 
 use super::super::render_image;
@@ -30,8 +32,23 @@ pub(super) fn verify(
     scene: Scene,
     requested: &str,
     output: &Path,
+    performance: bool,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
+    if performance {
+        window.update(cx, |view, window, cx| {
+            view.set_visual_for_capture(
+                GlassPalette::Solar,
+                VisualSettings {
+                    pattern: PatternSelection::Fixed(PatternId::ThermalFlow),
+                    quality: QualityChoice::High,
+                    ..VisualSettings::default()
+                },
+                window,
+                cx,
+            );
+        })?;
+    }
     let selected = match requested {
         "ultra" => ("ultra", 1.0, 60, true),
         "high" => ("high", 0.75, 60, true),
@@ -65,6 +82,12 @@ pub(super) fn verify(
             scene.name
         ),
     )?;
+    if performance {
+        require(
+            actual.is_some() && device.as_ref().is_some_and(|gpu| !gpu.is_software_emulated),
+            "Профиль требует активного шейдера и аппаратного GPU.",
+        )?;
+    }
     let Some((effective, raster_scale, fps, reactive_audio)) = actual else {
         return Ok(());
     };
@@ -75,6 +98,20 @@ pub(super) fn verify(
     let probe = (scene.width == 1920. && scene.height == 1080. && scene.dpi == 96)
         .then(|| probe(window, scene, output, fps, cx))
         .transpose()?;
+    let memory = if performance {
+        require(
+            probe.is_some(),
+            "Отсутствует полный замер кадров 1920×1080 при 96 DPI.",
+        )?;
+        let (working_set, private, dedicated_gpu) = MainView::process_memory_for_capture();
+        Some(json!({
+            "working_set_bytes": working_set,
+            "private_bytes": private,
+            "dedicated_gpu_bytes": dedicated_gpu,
+        }))
+    } else {
+        None
+    };
     fs::write(
         output.join("quality-profile.json"),
         serde_json::to_vec_pretty(&json!({
@@ -90,6 +127,7 @@ pub(super) fn verify(
             "target_atmosphere_fps": fps,
             "audio_reactive": reactive_audio,
             "probe": probe,
+            "process_memory": memory,
         }))?,
     )?;
     println!(
