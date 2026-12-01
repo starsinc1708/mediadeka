@@ -99,7 +99,13 @@ fn get(agent: &Agent, url: &str, accept: &str, cancelled: &AtomicBool) -> Result
                 .call()
         },
     )
-    .map_err(|_| LookupError::Temporary(RETRY_DELAY))?
+    .map_err(|error| {
+        if error.kind == crate::providers::ErrorKind::Cancelled {
+            LookupError::Cancelled
+        } else {
+            LookupError::Temporary(RETRY_DELAY)
+        }
+    })?
     .map_err(|_| LookupError::Temporary(RETRY_DELAY))?;
     if cancelled.load(Ordering::Relaxed) {
         return Err(LookupError::Cancelled);

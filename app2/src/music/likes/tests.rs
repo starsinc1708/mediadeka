@@ -166,6 +166,23 @@ fn remote_like_intent_survives_the_first_network_failure() {
 #[cfg(all(windows, feature = "capture"))]
 #[test]
 fn spotify_like_refreshes_once_after_a_rejected_access_token() {
+    const CHILD: &str = "MEDIADEKA_TEST_SPOTIFY_LIKE_REFRESH";
+    const TEST: &str =
+        "music::likes::tests::spotify_like_refreshes_once_after_a_rejected_access_token";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
     use std::{
         io::{BufRead, BufReader, Read, Write},
         net::TcpListener,
