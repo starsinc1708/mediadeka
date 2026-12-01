@@ -30,10 +30,10 @@ mod workspace;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext, Application, Bounds, Context, Div, FocusHandle, IntoElement,
-    KeyBinding, Role, ScrollHandle, SharedString, Stateful, Subscription, TextRenderingMode,
-    TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowHandle, WindowOptions, actions,
-    div, point, prelude::*, px, rgb, size, svg,
+    AnyElement, AnyWindowHandle, App, AppContext, Application, Bounds, Context, Div, FocusHandle,
+    IntoElement, KeyBinding, Role, ScrollHandle, SharedString, Stateful, Subscription,
+    TextRenderingMode, TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowHandle,
+    WindowOptions, actions, div, point, prelude::*, px, rgb, size, svg,
 };
 use guise::{Icon, IconName};
 
@@ -262,6 +262,9 @@ pub struct MainView {
     reduced_motion: bool,
     capture_time: Option<Duration>,
     diagnostics: Option<WindowHandle<Diagnostics>>,
+    /// Set when the window may close but user-data writes are still in flight.
+    shutdown_window: Option<AnyWindowHandle>,
+    shutdown_timer: Option<gpui::Task<()>>,
     _visibility_subscription: Option<Subscription>,
 }
 
@@ -501,6 +504,8 @@ impl MainView {
             reduced_motion,
             capture_time: fixed_motion.map(|_| Duration::ZERO),
             diagnostics: None,
+            shutdown_window: None,
+            shutdown_timer: None,
             _visibility_subscription: visibility_subscription,
         };
         if visible {

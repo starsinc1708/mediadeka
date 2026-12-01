@@ -157,6 +157,10 @@ pub(super) struct LikeUi {
 }
 
 impl LikeUi {
+    pub(super) fn is_writing(&self) -> bool {
+        !self.writes.is_empty()
+    }
+
     fn profile(&self, provider: Provider) -> Option<&str> {
         provider.and_then(|provider| self.accounts.get(&provider).map(String::as_str))
     }
@@ -449,10 +453,12 @@ impl MainView {
                 .await;
             let _ = view.update_in(cx, |view, window, cx| {
                 let Some(write) = view.likes.writes.remove(&tracked) else {
+                    view.finish_shutdown(cx);
                     return;
                 };
                 if write.mark_for(view.likes.profile(tracked.1)).is_none() {
                     view.update_player_favorite(cx);
+                    view.finish_shutdown(cx);
                     cx.notify();
                     return;
                 }
@@ -505,6 +511,7 @@ impl MainView {
                     view.apply_library_like(change);
                 }
                 view.update_player_favorite(cx);
+                view.finish_shutdown(cx);
                 cx.notify();
             });
         });

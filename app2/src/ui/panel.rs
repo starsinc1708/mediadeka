@@ -232,6 +232,10 @@ impl RightPanel {
             width_dip: self.resize.preferred_width(),
         }
     }
+
+    pub(super) fn is_saving(&self) -> bool {
+        self.load.is_some() || self.save.is_some() || self.dirty
+    }
 }
 
 impl MainView {
@@ -533,7 +537,10 @@ impl MainView {
                     eprintln!("Не удалось сохранить состояние панели Mediadeka: {error}");
                 }
             }
-            let _ = view.update(cx, |view, _| view.panel.save = None);
+            let _ = view.update(cx, |view, cx| {
+                view.panel.save = None;
+                view.finish_shutdown(cx);
+            });
         });
         self.panel.save = Some(task);
     }

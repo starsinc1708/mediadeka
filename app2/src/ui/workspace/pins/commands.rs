@@ -147,7 +147,14 @@ impl MainView {
         if self.pins.write.is_some() {
             return;
         }
+        self.start_pin_writer(cx);
+    }
 
+    /// Start the command writer when commands are queued but no task owns them.
+    pub(in crate::ui) fn start_pin_writer(&mut self, cx: &mut Context<Self>) {
+        if self.pins.write.is_some() || self.pins.pending.is_empty() {
+            return;
+        }
         // A startup read must not overwrite a more recent committed change.
         self.pins.load = None;
         let task = cx.spawn(async move |view, cx| {
@@ -169,6 +176,8 @@ impl MainView {
                 if std::mem::take(&mut view.pins.refresh_after_write) {
                     view.refresh_pins(cx);
                 }
+                view.start_pin_writer(cx);
+                view.finish_shutdown(cx);
             });
         });
         self.pins.write = Some(task);

@@ -107,6 +107,12 @@ pub(super) struct HistoryUi {
     journal: jobs::Journal,
 }
 
+impl HistoryUi {
+    pub(super) fn is_writing(&self) -> bool {
+        self.journal.is_writing()
+    }
+}
+
 impl Default for HistoryUi {
     fn default() -> Self {
         Self {

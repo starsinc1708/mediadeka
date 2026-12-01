@@ -20,9 +20,11 @@ pub(super) struct Startup {
     last_route: Option<Route>,
     pending_route: Option<String>,
     writer: Option<Task<()>>,
-    close: Option<AnyWindowHandle>,
     first_action: Option<Duration>,
 }
+
+/// The upper bound a close request waits for user-data writes.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 
 impl MainView {
     pub(in crate::ui) fn start_desktop(
@@ -171,7 +173,7 @@ impl MainView {
             }
             let close = view.update(cx, |view, _| {
                 view.workspace.startup.writer = None;
-                view.workspace.startup.close.take()
+                view.shutdown_window.take()
             });
             if let Ok(Some(window)) = close {
                 Self::finish_saved_workspace_close(window, cx);
@@ -197,9 +199,91 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.workspace.startup.writer.is_some() {
-            self.workspace.startup.close = Some(window.window_handle());
+            self.shutdown_window = Some(window.window_handle());
+            self.start_shutdown_timer(cx);
             return false;
         }
         self.close_after_listening(window, cx)
+    }
+
+    /// Request close after user-data writes settle. Returns whether the window
+    /// may be removed now; otherwise a later writer completion removes it.
+    pub(in crate::ui) fn close_after_listening(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.shutdown_window.is_some() {
+            return false;
+        }
+        if let Some(update) = self.player.update(cx, |bar, _| bar.collection_checkpoint()) {
+            self.record_collection_listening(update, cx);
+        }
+        if let Some(update) = self.player.update(cx, |bar, _| bar.queue_resume_on_close()) {
+            self.record_queue_resume(update, cx);
+        }
+        // Flush the panel and any pin command queued while its writer was finishing.
+        if self.panel.is_saving() {
+            self.persist_panel(cx);
+        }
+        self.start_pin_writer(cx);
+        if !self.shutdown_pending() {
+            return true;
+        }
+        self.shutdown_window = Some(window.window_handle());
+        self.start_shutdown_timer(cx);
+        false
+    }
+
+    /// Called when a writer that may gate shutdown finishes.
+    pub(in crate::ui) fn finish_shutdown(&mut self, cx: &mut Context<Self>) {
+        if self.shutdown_window.is_none() {
+            return;
+        }
+        if self.panel.is_saving() {
+            self.persist_panel(cx);
+        }
+        if self.shutdown_pending() {
+            return;
+        }
+        let Some(window) = self.shutdown_window.take() else {
+            return;
+        };
+        self.shutdown_timer = None;
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+        });
+    }
+
+    fn force_finish_shutdown(&mut self, cx: &mut Context<Self>) {
+        let Some(window) = self.shutdown_window.take() else {
+            return;
+        };
+        self.shutdown_timer = None;
+        if self.shutdown_pending() {
+            eprintln!(
+                "Mediadeka: окно закрыто, не дождавшись фоновой записи пользовательских данных."
+            );
+        }
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+        });
+    }
+
+    fn shutdown_pending(&self) -> bool {
+        self.history.is_writing()
+            || self.pins.is_writing()
+            || self.panel.is_saving()
+            || self.likes.is_writing()
+    }
+
+    fn start_shutdown_timer(&mut self, cx: &mut Context<Self>) {
+        if self.shutdown_timer.is_some() {
+            return;
+        }
+        self.shutdown_timer = Some(cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(SHUTDOWN_GRACE).await;
+            let _ = view.update(cx, |view, cx| view.force_finish_shutdown(cx));
+        }));
     }
 }

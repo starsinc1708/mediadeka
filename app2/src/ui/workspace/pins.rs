@@ -88,6 +88,10 @@ struct PinDeparture {
 }
 
 impl Pins {
+    pub(in crate::ui) fn is_writing(&self) -> bool {
+        self.write.is_some() || !self.pending.is_empty()
+    }
+
     pub(in crate::ui) fn new(cx: &mut Context<MainView>) -> Self {
         Self {
             committed: Vec::new(),

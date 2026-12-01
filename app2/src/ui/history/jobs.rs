@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use gpui::{AnyWindowHandle, Context, Task, Window};
+use gpui::{Context, Task};
 
 use crate::{
     playback::{
@@ -32,32 +32,15 @@ pub(super) struct Journal {
     writer: Option<Task<()>>,
     saved_plan: Weak<CollectionPlan>,
     saved_queue: Weak<QueueResumePlan>,
-    close: Option<AnyWindowHandle>,
+}
+
+impl Journal {
+    pub(super) fn is_writing(&self) -> bool {
+        self.writer.is_some()
+    }
 }
 
 impl MainView {
-    pub(in crate::ui) fn close_after_listening(
-        &mut self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.history.journal.close.is_some() {
-            return false;
-        }
-        if let Some(update) = self.player.update(cx, |bar, _| bar.collection_checkpoint()) {
-            self.record_collection_listening(update, cx);
-        }
-        if let Some(update) = self.player.update(cx, |bar, _| bar.queue_resume_on_close()) {
-            self.record_queue_resume(update, cx);
-        }
-        let journal = &mut self.history.journal;
-        if journal.writer.is_none() {
-            return true;
-        }
-        journal.close = Some(window.window_handle());
-        false
-    }
-
     pub(in crate::ui) fn load_history(&mut self, cx: &mut Context<Self>) {
         self.read_listening(true, cx);
     }
@@ -208,20 +191,15 @@ impl MainView {
                     Err(error) => eprintln!("Не удалось записать историю Mediadeka: {error}"),
                 }
             }
-            let close = view.update(cx, |view, cx| {
+            let _ = view.update(cx, |view, cx| {
                 view.history.journal.writer = None;
-                let close = view.history.journal.close.take();
-                if close.is_none()
-                    && (recorded_tracks || recorded_collection)
+                if (recorded_tracks || recorded_collection)
                     && matches!(view.music_page(), Page::Home | Page::History)
                 {
                     view.read_listening(recorded_tracks, cx);
                 }
-                close
+                view.finish_shutdown(cx);
             });
-            if let Ok(Some(window)) = close {
-                let _ = window.update(cx, |_, window, _| window.remove_window());
-            }
         }));
     }
 }
