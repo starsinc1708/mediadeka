@@ -332,7 +332,7 @@ impl MainView {
                 gallery = gallery.child(self.shader_debug_studio(visual, interactive, window, cx));
             }
         }
-        let preview = self.fluid_glass_preview(visual, cx);
+        let preview = self.fluid_glass_preview(visual, window, cx);
         let pattern_panel = div()
             .flex_1()
             .min_w_0()

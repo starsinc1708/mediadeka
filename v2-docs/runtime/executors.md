@@ -12,6 +12,7 @@ used_by:
   - architecture.overview
   - runtime.graceful-shutdown
   - gui.navigation
+  - gui.interaction
   - media.local-library
 ---
 

@@ -24,6 +24,7 @@
 
 - [Локальная медиатека](media/local-library.md) — наблюдатель, инкрементальная индексация.
 - [Навигация](gui/navigation.md) — маршруты и фоновая каноникализация.
+- [Взаимодействие](gui/interaction.md) — autoscroll, кадры скрытого окна, громкость.
 - [Quality Gates](quality/quality-gates.md)
 - [Стратегия тестирования](quality/testing-strategy.md)
 

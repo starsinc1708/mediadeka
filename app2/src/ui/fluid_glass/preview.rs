@@ -43,6 +43,7 @@ pub(in crate::ui) fn card(
     auto: PatternId,
     seed: u32,
     reduced_motion: bool,
+    active: bool,
     cx: &App,
 ) -> Stateful<Div> {
     let selection = match visual.pattern {
@@ -54,7 +55,7 @@ pub(in crate::ui) fn card(
     let quality = Quality::preview(visual.quality);
     let high_contrast = crate::ui::theme::fluid_high_contrast(cx);
     let flat = high_contrast || visual.surface.neutral || !super::effects_enabled();
-    let animate = !flat && !reduced_motion && visual.quality != QualityChoice::Static;
+    let animate = active && !flat && !reduced_motion && visual.quality != QualityChoice::Static;
     let label = if flat {
         if high_contrast {
             "Высокий контраст"
@@ -226,6 +227,7 @@ impl MainView {
     pub(in crate::ui) fn fluid_glass_preview(
         &self,
         visual: VisualSettings,
+        window: &Window,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let backdrop = self
@@ -237,7 +239,15 @@ impl MainView {
             .unwrap_or_else(|| crate::ui::appearance::palette(cx).palette(None));
         let auto = backdrop.map_or(PatternId::ThermalFlow, |backdrop| backdrop.preview_auto());
         let seed = backdrop.map_or(0, |backdrop| backdrop.preview_seed());
-        card(palette, visual, auto, seed, cx.reduce_motion(), cx)
+        card(
+            palette,
+            visual,
+            auto,
+            seed,
+            cx.reduce_motion(),
+            window.is_visible() && window.is_window_active(),
+            cx,
+        )
     }
 
     pub(in crate::ui) fn fluid_gallery_thumb(

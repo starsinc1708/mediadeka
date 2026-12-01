@@ -1,0 +1,56 @@
+---
+id: gui.interaction
+status: implemented
+type: architecture
+sources:
+  - app2/src/ui/player.rs
+  - app2/src/ui/workspace/scrolling.rs
+  - app2/src/ui.rs
+  - app2/src/ui/lyrics.rs
+  - app2/src/ui/fluid_glass/preview.rs
+depends_on:
+  - runtime.executors
+used_by: []
+---
+
+# Взаимодействие и циклы отрисовки
+
+## Responsibility
+
+Не будить скрытое или неактивное окно декоративными циклами и не выполнять
+транспортные команды на каждое движение указателя.
+
+## Invariants
+
+- Средняя кнопка: отпускание всегда завершает autoscroll, даже без движения;
+  потеря активации и скрытие окна также останавливают прокрутку.
+- Кадры skeleton, иконок, приветствия и текста запрашиваются только при
+  видимом и активном окне.
+- Живой предпросмотр Fluid Glass не анимируется при неактивном окне; при
+  возврате активации `cx.notify` перерисовывает карточку.
+- Перетаскивание громкости обновляет транспорт напрямую и не публикует
+  checkpoint очереди и media snapshot на каждое движение.
+- Скрытые представления не держат бесконечные таймеры и 33-мс циклы.
+
+## Data Flow
+
+```mermaid
+flowchart LR
+    Drag[Pointer input] -->|volume| Transport[playback.set_volume]
+    Drag -->|autoscroll| Scroll[workspace scroll]
+    Active[Window active/visible] --> Frames[skeleton, icons, lyrics, preview]
+    Hidden[Window hidden/inactive] --> Stop[no animation frames]
+```
+
+## Implementation
+
+- `app2/src/ui/player.rs`
+- `app2/src/ui/workspace/scrolling.rs`
+- `app2/src/ui.rs`
+- `app2/src/ui/lyrics.rs`
+- `app2/src/ui/fluid_glass/preview.rs`
+
+## Constraints
+
+- Пользовательские действия не должны ждать анимацию.
+- При возврате окна состояние синхронизируется с текущей позицией.

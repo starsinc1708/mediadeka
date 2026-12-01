@@ -15,6 +15,7 @@ flowchart TD
     credentials[security.credentials]
     library[media.local-library]
     navigation[gui.navigation]
+    interaction[gui.interaction]
     gates[quality.quality-gates]
     testing[quality.testing-strategy]
 
@@ -32,6 +33,7 @@ flowchart TD
     library --> executors
     navigation --> executors
     navigation --> boundaries
+    interaction --> executors
     provider --> boundaries
     gates --> testing
 ```

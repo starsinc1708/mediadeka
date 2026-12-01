@@ -420,7 +420,11 @@ impl PlayerBar {
     }
 
     fn set_volume(&mut self, volume: f64, cx: &mut Context<Self>) {
-        self.command(cx, |playback| playback.set_volume(volume));
+        self.cancel_queue_restore();
+        self.playback.set_volume(volume);
+        self.notice = None;
+        self.sync_progress(cx);
+        cx.notify();
     }
 
     pub(super) fn collection_checkpoint(&mut self) -> Option<CollectionProgressUpdate> {

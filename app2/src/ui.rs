@@ -265,6 +265,7 @@ pub struct MainView {
     shutdown_window: Option<AnyWindowHandle>,
     shutdown_timer: Option<gpui::Task<()>>,
     _visibility_subscription: Option<Subscription>,
+    _activation_subscription: Option<Subscription>,
 }
 
 impl MainView {
@@ -420,6 +421,14 @@ impl MainView {
                 cx.notify();
             })
         });
+        let activation_subscription = visible.then(|| {
+            cx.observe_window_activation(window, |view, window, cx| {
+                view.lyrics.update(cx, |lyrics, cx| {
+                    lyrics.window_visibility_changed(window, cx)
+                });
+                cx.notify();
+            })
+        });
         let mut view = Self {
             state: State::default(),
             workspace: Workspace::new(window, cx),
@@ -506,6 +515,7 @@ impl MainView {
             shutdown_window: None,
             shutdown_timer: None,
             _visibility_subscription: visibility_subscription,
+            _activation_subscription: activation_subscription,
         };
         if visible {
             view.set_fluid_high_contrast(native::high_contrast(), cx);
@@ -892,6 +902,8 @@ impl Render for MainView {
                 && !self.reduced_motion
                 && self.capture_time.is_none()
                 && !native::minimized(window)
+                && window.is_visible()
+                && window.is_window_active()
             {
                 window.request_animation_frame();
             }
@@ -916,7 +928,11 @@ impl Render for MainView {
         if !welcome {
             self.suspend_fluid_backdrop(cx);
         }
-        let animated = welcome && !self.reduced_motion && !native::minimized(window);
+        let animated = welcome
+            && !self.reduced_motion
+            && !native::minimized(window)
+            && window.is_visible()
+            && window.is_window_active();
         let now = self.presentation_time();
         let connection = self.connection_motion.at(now, self.reduced_motion);
         if connection.flight.is_none_or(Flight::controls_visible)
@@ -926,7 +942,11 @@ impl Render for MainView {
             self.focus_connection(window, cx);
         }
         // Icon morphs are driven from this frame; a settled icon costs nothing.
-        if self.capture_time.is_none() && design_system::icons::active(cx) {
+        if self.capture_time.is_none()
+            && design_system::icons::active(cx)
+            && window.is_visible()
+            && window.is_window_active()
+        {
             window.request_animation_frame();
         }
         if animated && self.capture_time.is_none() && self.connection_motion.is_active(&connection)
