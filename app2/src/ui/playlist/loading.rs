@@ -102,17 +102,19 @@ impl MainView {
         let task = cx.spawn(async move |view, cx| {
             let (progress_tx, progress_rx) = async_channel::bounded(4);
             let worker_key = key.clone();
-            let task = crate::runtime::network().spawn(move || {
-                read_snapshot(
-                    &worker_key,
-                    previous,
-                    disk_revision,
-                    revision,
-                    force,
-                    &work,
-                    progress_tx,
-                )
-            });
+            let task = cx
+                .background_executor()
+                .spawn(crate::runtime::network().spawn(move || {
+                    read_snapshot(
+                        &worker_key,
+                        previous,
+                        disk_revision,
+                        revision,
+                        force,
+                        &work,
+                        progress_tx,
+                    )
+                }));
             while let Ok(progress) = progress_rx.recv().await {
                 if cancelled.load(Ordering::Relaxed)
                     || view

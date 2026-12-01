@@ -122,19 +122,21 @@ impl MainView {
             let worker_source = active.clone();
             let worker_flag = Arc::clone(&stopped);
             let (send, receive) = async_channel::bounded(2);
-            let _worker = crate::runtime::network().spawn(move || {
-                read_related_album(
-                    &worker_source.album,
-                    worker_source.profile.as_deref(),
-                    &worker_flag,
-                    |page| {
-                        let result = page.and_then(|page| {
-                            selected_row(&worker_source, &page).map(|row| (page, row))
-                        });
-                        let _ = send.try_send(result);
-                    },
-                );
-            });
+            let _worker = cx
+                .background_executor()
+                .spawn(crate::runtime::network().spawn(move || {
+                    read_related_album(
+                        &worker_source.album,
+                        worker_source.profile.as_deref(),
+                        &worker_flag,
+                        |page| {
+                            let result = page.and_then(|page| {
+                                selected_row(&worker_source, &page).map(|row| (page, row))
+                            });
+                            let _ = send.try_send(result);
+                        },
+                    );
+                }));
             while let Ok(result) = receive.recv().await {
                 if stopped.load(Ordering::Relaxed) {
                     break;

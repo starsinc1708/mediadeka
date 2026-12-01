@@ -129,6 +129,7 @@ fn serve(listener: TcpListener, release: mpsc::Receiver<()>, stopped: &AtomicBoo
             }
             Err(error) => panic!("{error}"),
         };
+        stream.set_nonblocking(false).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(4)))
             .unwrap();
@@ -239,14 +240,22 @@ async fn check(
     let diag = window.update(cx, |view, window, cx| {
         view.open_sound_diagnostics_for_capture(window, cx)
     })??;
-    cx.background_executor()
-        .timer(Duration::from_millis(600))
-        .await;
-    let diag_tree = frame(diag, cx, evidence, "diagnostics-first-content")?;
-    assert!(
-        diag_tree.contains("diagnostics-content-opening")
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        let diag_tree = frame(diag, cx, evidence, "diagnostics-first-content")?;
+        if diag_tree.contains("diagnostics-content-opening")
             && diag_tree.contains("Открытие объекта каталога")
-    );
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "diagnostics did not show the revealed route"
+        );
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+    }
     assert_eq!(
         window.update(cx, |view, _, _| view.last_content_opening())?,
         Some(revealed)
@@ -260,6 +269,58 @@ async fn check(
     );
     fs::write(evidence.join("timing.txt"), &report)?;
     print!("{report}");
+
+    let permalink = window.update(cx, |view, window, cx| {
+        let permalink = view.catalog_permalink().unwrap();
+        view.show_music_page(Page::History, window, cx);
+        view.submit_catalog(ObjectKind::Album, permalink.clone(), window, cx);
+        permalink
+    })?;
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        if window.update(cx, |view, _, _| {
+            view.catalog_permalink().as_deref() == Some(permalink.as_str())
+                && view
+                    .workspace
+                    .routes
+                    .current()
+                    .music_target()
+                    .is_some_and(|hint| {
+                        hint.object == target.object && view.has_loaded_catalog_object(hint)
+                    })
+        })? {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the submitted catalogue permalink did not open"
+        );
+        cx.background_executor()
+            .timer(Duration::from_millis(10))
+            .await;
+    }
+    assert!(frame(raw, cx, evidence, "catalog-permalink")?.contains("Ответ каталога"));
+    window.update(cx, |view, window, cx| {
+        view.submit_catalog(
+            ObjectKind::Track,
+            "https://example.invalid/track".into(),
+            window,
+            cx,
+        );
+    })?;
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        if frame(raw, cx, evidence, "unsupported-url")?.contains("music-search-error-0") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "an unrecognized URL should produce search feedback"
+        );
+        cx.background_executor()
+            .timer(Duration::from_millis(10))
+            .await;
+    }
     Ok(())
 }
 

@@ -520,7 +520,9 @@ impl Job {
         let task = cx.spawn(async move |view, cx| {
             let (tx, rx) = async_channel::unbounded();
             let flag = Arc::clone(&check);
-            let worker = crate::runtime::network().spawn(move || work(&flag, tx));
+            let worker = cx
+                .background_executor()
+                .spawn(crate::runtime::network().spawn(move || work(&flag, tx)));
             while let Ok(update) = rx.recv().await {
                 if check.load(Ordering::Relaxed)
                     || view

@@ -285,7 +285,7 @@ impl MainView {
         let task = cx.spawn(async move |view, cx| {
             let (sender, receiver) = async_channel::bounded(1);
             let cached_request = work.clone();
-            let result = crate::runtime::network().spawn(move || {
+            let result = cx.background_executor().spawn(crate::runtime::network().spawn(move || {
                 let store = Store::open_default().map_err(Issue::Storage)?;
                 if !update_active && let Ok(Some(snapshot)) =
                     cached_request.cached(&store, query.provider, query.profile.as_deref())
@@ -294,7 +294,7 @@ impl MainView {
                 }
                 drop(sender);
                 cached_request.refresh(&store, query.provider, query.profile.as_deref())
-            });
+            }));
             if let Ok(snapshot) = receiver.recv().await {
                 let _ = view.update(cx, |view, cx| {
                     if let Some(entry) = view.home.feeds.entry_for(&source, &work)

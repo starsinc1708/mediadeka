@@ -76,6 +76,7 @@ impl MainView {
 
     pub(super) fn open_catalogue_address(
         &mut self,
+        kind: ObjectKind,
         value: &str,
         window: &Window,
         cx: &mut Context<Self>,
@@ -90,8 +91,9 @@ impl MainView {
             .connected_provider_profile(ProviderId::Jellyfin)
             .map(str::to_owned);
         let query = value.to_owned();
+        let lookup = query.clone();
         let selection = self.workspace.routes.selection().0;
-        cx.spawn_in(window, async move |view, cx| {
+        self.music.catalog_address = Some(cx.spawn_in(window, async move |view, cx| {
             let entity = crate::runtime::database()
                 .spawn(move || {
                     let store = Store::open_default().ok()?;
@@ -102,22 +104,24 @@ impl MainView {
                             .flatten()
                             .filter(|entity| entity.kind == kind),
                         None => store
-                            .catalog_by_address(&query, profile.as_deref())
+                            .catalog_by_address(&lookup, profile.as_deref())
                             .ok()
                             .flatten(),
                     }
                 })
                 .await;
-            let Some(route) = entity.and_then(route_to_entity) else {
-                return;
-            };
+            let route = entity.and_then(route_to_entity);
             let _ = view.update_in(cx, |view, window, cx| {
                 if view.workspace.routes.selection().0 == selection {
-                    view.navigate(route, window, cx);
+                    view.music.catalog_address = None;
+                    if let Some(route) = route {
+                        view.navigate(route, window, cx);
+                    } else {
+                        view.show_catalog_query(kind, query, window, cx);
+                    }
                 }
             });
-        })
-        .detach();
+        }));
         true
     }
 

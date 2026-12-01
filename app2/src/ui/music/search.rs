@@ -203,6 +203,7 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        self.music.catalog_address = None;
         if let Some(SearchInput::Url(url)) = SearchInput::new(kind, &query)
             && let Some(object) = ObjectRef::from_url(&url)
             && !crate::music::is_soundcloud_set(&object)
@@ -210,13 +211,13 @@ impl MainView {
             self.open_search_address(object, url, window, cx);
             return;
         }
-        if self.open_catalogue_address(&query, window, cx) {
+        if self.open_catalogue_address(kind, &query, window, cx) {
             return;
         }
         self.show_catalog_query(kind, query, window, cx);
     }
 
-    fn show_catalog_query(
+    pub(super) fn show_catalog_query(
         &mut self,
         kind: ObjectKind,
         query: String,

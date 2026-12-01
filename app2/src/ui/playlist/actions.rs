@@ -295,19 +295,21 @@ impl MainView {
         }
         let (sender, receiver) = async_channel::bounded(2);
         let task = cx.spawn(async move |view, cx| {
-            let worker = crate::runtime::disk().spawn(move || {
-                change
-                    .run(&cancelled, |progress| {
-                        if sender.send_blocking(progress).is_err() {
-                            cancelled.store(true, Ordering::Relaxed);
-                        }
-                    })
-                    .map(|change| {
-                        change.map_playlist(|id, stored| {
-                            Snapshot::prepare_local(*stored, &PlaylistKey::Local(id))
+            let worker = cx
+                .background_executor()
+                .spawn(crate::runtime::disk().spawn(move || {
+                    change
+                        .run(&cancelled, |progress| {
+                            if sender.send_blocking(progress).is_err() {
+                                cancelled.store(true, Ordering::Relaxed);
+                            }
                         })
-                    })
-            });
+                        .map(|change| {
+                            change.map_playlist(|id, stored| {
+                                Snapshot::prepare_local(*stored, &PlaylistKey::Local(id))
+                            })
+                        })
+                }));
             while let Ok(progress) = receiver.recv().await {
                 let _ = view.update(cx, |view, cx| {
                     if let Some(import) = &mut view.playlist.import {

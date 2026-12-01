@@ -74,6 +74,7 @@ pub(super) struct MusicUi {
     collections: collections::Library,
     collection_views: collections::CollectionViews,
     search: search::Search,
+    catalog_address: Option<Task<()>>,
     request: Option<Request>,
     prefetch: prefetch::CatalogPrefetch,
     relation: Option<relations::RelationRequest>,
@@ -133,6 +134,7 @@ impl MusicUi {
             collections: collections::Library::default(),
             collection_views: collections::CollectionViews::default(),
             search: search::Search::default(),
+            catalog_address: None,
             request: None,
             prefetch: prefetch::CatalogPrefetch::default(),
             relation: None,
@@ -168,6 +170,7 @@ impl MainView {
 
     pub(super) fn open_music_route(&mut self, cx: &mut Context<Self>) {
         super::design_system::icons::forget_motion(cx, "music-object-play");
+        self.music.catalog_address = None;
         self.music.request = None;
         self.music.relation = None;
         self.music.object = None;
@@ -341,7 +344,9 @@ fn run_job<T: Send + 'static>(
     let task = cx.spawn(async move |view, cx| {
         let (tx, rx) = async_channel::unbounded();
         let work_flag = Arc::clone(&check);
-        let worker = crate::runtime::network().spawn(move || work(&work_flag, tx));
+        let worker = cx
+            .background_executor()
+            .spawn(crate::runtime::network().spawn(move || work(&work_flag, tx)));
         while let Ok(update) = rx.recv().await {
             if check.load(Ordering::Relaxed)
                 || view

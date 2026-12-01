@@ -313,16 +313,20 @@ impl MainView {
         cx.spawn(async move |view, cx| {
             let work = request.clone();
             let (preview_tx, preview_rx) = async_channel::bounded(1);
-            let task = crate::runtime::network().spawn(move || match Store::open_default() {
-                Ok(store) => {
-                    if let Some(preview) = work.home_preview(&store) {
-                        let _ = preview_tx.try_send(preview);
-                    }
-                    drop(preview_tx);
-                    work.run(&store)
-                }
-                Err(error) => work.store_failure(error),
-            });
+            let task = cx
+                .background_executor()
+                .spawn(
+                    crate::runtime::network().spawn(move || match Store::open_default() {
+                        Ok(store) => {
+                            if let Some(preview) = work.home_preview(&store) {
+                                let _ = preview_tx.try_send(preview);
+                            }
+                            drop(preview_tx);
+                            work.run(&store)
+                        }
+                        Err(error) => work.store_failure(error),
+                    }),
+                );
             if let Ok(preview) = preview_rx.recv().await {
                 let _ = view.update(cx, |view, cx| {
                     if view.state.set_home_preview(&request, preview) {

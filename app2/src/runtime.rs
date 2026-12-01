@@ -31,13 +31,19 @@ impl Pool {
         F: FnOnce() -> T + Send + 'static,
     {
         #[cfg(test)]
-        {
-            let value = work();
-            async move { value }
-        }
+        let inline = std::env::var_os("MEDIADEKA_NATIVE_E2E").is_none();
         #[cfg(not(test))]
-        {
-            self.dispatch(work)
+        let inline = false;
+        let work = if inline {
+            Ok(work())
+        } else {
+            Err(self.dispatch(work))
+        };
+        async move {
+            match work {
+                Ok(completed) => completed,
+                Err(pending) => pending.await,
+            }
         }
     }
 

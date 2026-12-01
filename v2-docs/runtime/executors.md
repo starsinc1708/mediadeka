@@ -66,7 +66,9 @@ cx.background_executor().spawn(async move { work() }).await;
 ## Testing
 
 В тестовой сборке одноразовые задания пула выполняются inline, чтобы
-детерминированные тесты GPUI сохраняли порядок. Сам пул проверяется
+детерминированные тесты GPUI сохраняли порядок. Нативный E2E запускает процессы
+с `MEDIADEKA_NATIVE_E2E=1` и использует production-пулы. Для задач с прогрессом
+GPUI background task опрашивает dispatcher до чтения канала. Сам пул проверяется
 `runtime::tests::bounded_pool_runs_work_off_the_calling_thread` через
 `dispatch`.
 
