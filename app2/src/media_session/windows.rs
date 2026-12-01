@@ -179,12 +179,20 @@ impl Panel {
             let _ = self.controls.SetIsPreviousEnabled(snapshot.can_previous);
         }
         let key = MetadataKey::new(snapshot);
-        if self.metadata.as_ref() != Some(&key) {
-            let artwork_changed = self.artwork_url != snapshot.artwork;
+        let metadata_changed = self.metadata.as_ref() != Some(&key);
+        // The artwork is compared separately so a cover that arrives after
+        // the track metadata still reaches the panel.
+        let artwork_changed = self.artwork_url != snapshot.artwork;
+        if metadata_changed {
             self.metadata = Some(key);
-            if artwork_changed {
-                self.artwork_url = snapshot.artwork.clone();
-            }
+            // A new track must repaint the timeline immediately, even when
+            // its position and duration happen to match the previous one.
+            self.timeline = Timeline::default();
+        }
+        if artwork_changed {
+            self.artwork_url = snapshot.artwork.clone();
+        }
+        if metadata_changed || artwork_changed {
             self.write_metadata(snapshot, artwork_changed);
         }
         if self.timeline.should_update(Instant::now(), snapshot) {
