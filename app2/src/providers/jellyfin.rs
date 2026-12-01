@@ -338,7 +338,6 @@ fn home_items(
             .query("SortOrder", "Descending")
             .query("Limit", HOME_LIMIT.to_string());
         if kind == "Playlist" {
-            // A video playlist has no audio rows and cannot be played here.
             request = request.query("MediaType", "Audio");
         }
         request.call()

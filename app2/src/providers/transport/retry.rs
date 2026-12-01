@@ -30,8 +30,6 @@ pub(crate) enum Idempotency {
 }
 
 pub(crate) fn retryable(status: u16) -> bool {
-    // 503 is only retried when the server supplies Retry-After; other server
-    // errors are transient and safe to repeat for an idempotent request.
     matches!(status, 408 | 425 | 429 | 500 | 502 | 504)
 }
 

@@ -66,8 +66,6 @@ pub(super) async fn get(operation: Operation, rejected: Option<String>) -> Optio
 
 fn discover(operation: Operation) -> Option<String> {
     let agent = crate::providers::transport::agent();
-    // Spotify's own bundle is the preferred source; the registry below is only
-    // a discovery hint for operations absent from the public bundle.
     if let Some(script) = bundle_script(&agent)
         && let Some(hash) = query_hash(&script, operation.name())
     {

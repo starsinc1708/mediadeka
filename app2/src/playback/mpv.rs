@@ -243,8 +243,6 @@ impl Mpv {
         position: f64,
         headers: &[(String, String)],
     ) -> Result<i64, String> {
-        // Per-file options keep custom headers scoped to this entry, so the next
-        // source cannot inherit the previous provider's authorization.
         let options = file_options(position, headers)?;
         // Appending to an empty, idle mpv playlist gives us the entry ID before
         // a fast decoder error or a later replacement can change the entry.

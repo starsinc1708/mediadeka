@@ -238,8 +238,6 @@ pub(crate) fn track_stream(
     let mut stream = at(&server(address)?, &format!("Audio/{id}/stream"));
     // This URL goes directly to the engine. It is never stored in the playlist model.
     stream.query_pairs_mut().append_pair("static", "true");
-    // libcurl-backed libmpv keeps custom headers at the original origin on redirects.
-    // Other builds are not verified to do so, and keep the token in the local URL.
     #[cfg(windows)]
     let result = TrackStream {
         url: stream.into(),
