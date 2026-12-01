@@ -6,7 +6,9 @@
 //!
 //! The test drives the real player and reads the panel through the same
 //! WinRT session manager the Windows shell uses. It also sends media keys
-//! after minimizing the window.
+//! after minimizing the window. Windows 11 can filter synthetic media keys;
+//! in that case the test falls back to the shell's WM_APPCOMMAND route,
+//! which reaches the same button handler as a physical media key.
 
 use std::{
     env, fs,
@@ -201,10 +203,67 @@ async fn run(
     )
     .await?;
 
-    // Media keys while the window is minimized.
+    // The panel and the media keys must keep working while the window is
+    // minimized.
     view.update(cx, |_, window, _| window.minimize_window())
         .map_err(|error| error.to_string())?;
     executor.timer(Duration::from_millis(500)).await;
+
+    if !session
+        .TrySkipNextAsync()
+        .map_err(debug)?
+        .await
+        .map_err(debug)?
+    {
+        return Err("панель не приняла следующий трек".into());
+    }
+    wait_for(
+        view,
+        cx,
+        "следующий трек из панели",
+        Duration::from_secs(10),
+        |view, cx| {
+            view.playlist_state_for_capture(cx).1 == Some(1)
+                && view.playlist_state_for_capture(cx).2 == "playing"
+        },
+    )
+    .await?;
+    let panel_next = wait_session(&titles.1, &executor, Duration::from_secs(10)).await?;
+    wait_status(
+        &panel_next,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing,
+        &executor,
+        Duration::from_secs(5),
+    )
+    .await?;
+    if !session
+        .TrySkipPreviousAsync()
+        .map_err(debug)?
+        .await
+        .map_err(debug)?
+    {
+        return Err("панель не приняла предыдущий трек".into());
+    }
+    wait_for(
+        view,
+        cx,
+        "предыдущий трек из панели",
+        Duration::from_secs(10),
+        |view, cx| {
+            view.playlist_state_for_capture(cx).1 == Some(0)
+                && view.playlist_state_for_capture(cx).2 == "playing"
+        },
+    )
+    .await?;
+    let panel_previous = wait_session(&titles.0, &executor, Duration::from_secs(10)).await?;
+    wait_status(
+        &panel_previous,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing,
+        &executor,
+        Duration::from_secs(5),
+    )
+    .await?;
+
     let hwnd = window_handle(view, cx)?;
     let path = press_until_paused(&session, &executor, hwnd).await?;
     eprintln!("медиаклавиша сработала через {path:?}");
