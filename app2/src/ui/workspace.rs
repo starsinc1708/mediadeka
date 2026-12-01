@@ -601,6 +601,8 @@ impl MainView {
     }
 
     fn show_route_with(&mut self, immediate: bool, cx: &mut Context<Self>) {
+        self.music.reset_selects();
+        self.appearance_quality_select.reset();
         self.cancel_fluid_row_launch(cx);
         self.persist_workspace_route(cx);
         let page = self.music_page();

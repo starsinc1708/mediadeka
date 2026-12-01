@@ -81,6 +81,11 @@ pub(super) struct MusicUi {
 }
 
 impl MusicUi {
+    pub(in crate::ui) fn reset_selects(&mut self) {
+        self.library_source_select.reset();
+        self.library_sort_select.reset();
+    }
+
     pub(in crate::ui) fn is_saving_collection_display(&self) -> bool {
         self.collection_views.is_saving()
     }
