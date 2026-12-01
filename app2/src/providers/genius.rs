@@ -17,7 +17,7 @@ use crate::{
     telemetry,
 };
 
-use super::transport::agent;
+use super::transport::{agent, request_limit, response_limit};
 use matching::{SearchMatch, unique_hit};
 
 const API: &str = "https://api.genius.com";
@@ -355,11 +355,14 @@ fn get(url: &Url, token: Option<&str>, cancelled: &AtomicBool) -> Result<Respons
     if let Some(token) = token {
         request = request.header("authorization", format!("Bearer {token}"));
     }
-    let response = request.call().map_err(|_| "Нет ответа от Genius.")?;
+    let response = request.call().map_err(|error| {
+        request_limit("Genius", &error).unwrap_or_else(|| "Нет ответа от Genius.".into())
+    })?;
     check_cancelled(cancelled)?;
     let status = response.status();
     if !status.is_success() {
-        return Err(format!("Genius вернул HTTP {}.", status.as_u16()));
+        return Err(response_limit("Genius", &response)
+            .unwrap_or_else(|| format!("Genius вернул HTTP {}.", status.as_u16())));
     }
     Ok(response)
 }

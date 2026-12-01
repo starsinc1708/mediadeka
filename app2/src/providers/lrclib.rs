@@ -320,15 +320,16 @@ fn get<T: DeserializeOwned>(
         .get(url.as_str())
         .header("User-Agent", AGENT)
         .call()
-        .map_err(|_| "LRCLIB недоступен.".to_owned())?;
+        .map_err(|error| {
+            transport::request_limit("LRCLIB", &error)
+                .unwrap_or_else(|| "LRCLIB недоступен.".to_owned())
+        })?;
     if response.status().as_u16() == 404 {
         return Ok(None);
     }
     if !response.status().is_success() {
-        return Err(format!(
-            "LRCLIB вернул HTTP {}.",
-            response.status().as_u16()
-        ));
+        return Err(transport::response_limit("LRCLIB", &response)
+            .unwrap_or_else(|| format!("LRCLIB вернул HTTP {}.", response.status().as_u16())));
     }
     let max_age = response_max_age(response.headers());
     let reader = crate::telemetry::api_body(

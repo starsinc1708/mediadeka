@@ -146,7 +146,7 @@ fn descriptor(
                 .map(|result| Some(result.clone()))
                 .ok_or_else(|| invalid_response(PROVIDER))
         }
-        status => Err(response_error(PROVIDER, status)),
+        _ => Err(http_error(PROVIDER, &response)),
     }
 }
 
@@ -163,7 +163,7 @@ fn text(agent: &Agent, result: &Value, deadline: Instant) -> Result<Option<Strin
         match response.status().as_u16() {
             404 | 204 => return Ok(None),
             200 => {}
-            status => return Err(response_error(PROVIDER, status)),
+            _ => return Err(http_error(PROVIDER, &response)),
         }
         let text = response
             .body_mut()

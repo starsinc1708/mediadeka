@@ -7,7 +7,7 @@ use crate::model::{ObjectKind, ObjectRef};
 use super::{
     Credentials, Profile, ProviderError, ProviderId, catalog, collections, jellyfin, soundcloud,
     spotify,
-    transport::{check_cancelled, network, response_error},
+    transport::{check_cancelled, http_error, network},
     yandex, youtube,
 };
 
@@ -102,10 +102,10 @@ pub(super) fn status(
     provider: ProviderId,
     response: Result<Response<Body>, ureq::Error>,
 ) -> Result<(), ProviderError> {
-    let status = response.map_err(|error| network(provider, error))?.status();
-    if status.is_success() {
+    let response = response.map_err(|error| network(provider, error))?;
+    if response.status().is_success() {
         Ok(())
     } else {
-        Err(response_error(provider, status.as_u16()))
+        Err(http_error(provider, &response))
     }
 }

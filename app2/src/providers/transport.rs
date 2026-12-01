@@ -1,3 +1,5 @@
+mod cooldown;
+
 use std::{
     io::{BufReader, Read},
     sync::{
@@ -17,6 +19,8 @@ use url::Url;
 use crate::telemetry;
 
 use super::{ErrorKind, ProviderError, ProviderId};
+use cooldown::{Cooldowns, Limit};
+pub(super) use cooldown::{DEFAULT_DELAY, display_delay, parse_retry_after};
 
 pub const HOME_LIMIT: usize = 24;
 pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
@@ -49,6 +53,7 @@ pub fn agent() -> Agent {
                 .timeout_global(Some(Duration::from_secs(12)))
                 .max_redirects(0)
                 .http_status_as_error(false)
+                .middleware(Cooldowns::default())
                 .middleware(telemetry::api_request)
                 .build()
                 .new_agent()
@@ -69,7 +74,30 @@ pub fn response_error(provider: ProviderId, status: u16) -> ProviderError {
     )
 }
 
-pub fn network(provider: ProviderId, _: ureq::Error) -> ProviderError {
+pub(super) fn http_error(provider: ProviderId, response: &Response<Body>) -> ProviderError {
+    response_limit(provider.display_name(), response).map_or_else(
+        || response_error(provider, response.status().as_u16()),
+        |message| ProviderError::new(ErrorKind::Network, message),
+    )
+}
+
+pub(super) fn response_limit(name: &str, response: &Response<Body>) -> Option<String> {
+    let limit = response.extensions().get::<Limit>()?;
+    Some(format!("{name} вернул {limit}"))
+}
+
+pub(super) fn request_limit(name: &str, error: &ureq::Error) -> Option<String> {
+    let ureq::Error::Other(error) = error else {
+        return None;
+    };
+    let limit = error.downcast_ref::<Limit>()?;
+    Some(format!("{name} вернул {limit}"))
+}
+
+pub fn network(provider: ProviderId, error: ureq::Error) -> ProviderError {
+    if let Some(message) = request_limit(provider.display_name(), &error) {
+        return ProviderError::new(ErrorKind::Network, message);
+    }
     ProviderError::new(
         ErrorKind::Network,
         format!(
@@ -85,7 +113,7 @@ pub fn decode<T: DeserializeOwned>(
 ) -> Result<T, ProviderError> {
     let mut response = response.map_err(|error| network(provider, error))?;
     if !response.status().is_success() {
-        return Err(response_error(provider, response.status().as_u16()));
+        return Err(http_error(provider, &response));
     }
     decode_body(provider, &mut response)
 }
@@ -322,16 +350,16 @@ pub fn valid_token(token: &str, max: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        io::{BufRead, Write},
+        net::TcpListener,
+    };
+
     use super::*;
     use serde_json::json;
 
     #[test]
     fn provider_agent_reuses_a_connection_across_calls() {
-        use std::{
-            io::{BufRead, Write},
-            net::TcpListener,
-        };
-
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let url = format!("http://{}/catalog", listener.local_addr().unwrap());
         let server = thread::spawn(move || {
@@ -359,6 +387,137 @@ mod tests {
             assert_eq!(value, json!({}));
         }
         server.join().unwrap();
+    }
+
+    fn serve_once(
+        listener: &TcpListener,
+        request_line: &'static str,
+        status: &'static str,
+        retry_after: Option<&'static str>,
+        body: &'static str,
+    ) -> thread::JoinHandle<()> {
+        let listener = listener.try_clone().unwrap();
+        thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut connection = BufReader::new(stream);
+            let mut line = String::new();
+            connection.read_line(&mut line).unwrap();
+            assert_eq!(line.trim_end(), request_line);
+            let mut length = 0;
+            loop {
+                line.clear();
+                assert_ne!(connection.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            connection.read_exact(&mut vec![0; length]).unwrap();
+            let connection = connection.get_mut();
+            write!(
+                connection,
+                "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n",
+                body.len()
+            )
+            .unwrap();
+            if let Some(delay) = retry_after {
+                write!(connection, "Retry-After: {delay}\r\n").unwrap();
+            }
+            write!(connection, "\r\n{body}").unwrap();
+        })
+    }
+
+    #[test]
+    fn jellyfin_cooldown_blocks_a_second_wire_request_without_replaying_login() {
+        use crate::providers::{Credentials, jellyfin};
+
+        let limited = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let healthy = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let limited_url = format!("http://{}", limited.local_addr().unwrap());
+        let healthy_url = format!("http://{}", healthy.local_addr().unwrap());
+        let first = serve_once(
+            &limited,
+            "POST /Users/AuthenticateByName HTTP/1.1",
+            "429 Too Many Requests",
+            Some("90"),
+            "{}",
+        );
+        let error = jellyfin::sign_in(&limited_url, "fixture", "fixture")
+            .err()
+            .unwrap();
+        assert_eq!(error.kind, ErrorKind::Network);
+        assert!(error.message.contains("HTTP 429"));
+        assert!(error.message.contains("2 мин."));
+        first.join().unwrap();
+
+        let credentials = |server: String| Credentials::Jellyfin {
+            server,
+            device: "fixture".into(),
+            access_token: "fixture".into(),
+        };
+        let blocked = jellyfin::restore(&mut credentials(limited_url))
+            .err()
+            .unwrap();
+        assert_eq!(blocked, error);
+        limited.set_nonblocking(true).unwrap();
+        assert_eq!(
+            limited.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+
+        let second = serve_once(
+            &healthy,
+            "GET /Users/Me HTTP/1.1",
+            "200 OK",
+            None,
+            r#"{"Id":"8ed05ea26d2b495cbec7c81244f2dc7d","Name":"Listener"}"#,
+        );
+        let session = jellyfin::restore(&mut credentials(healthy_url)).unwrap();
+        assert_eq!(session.profile.name, "Listener");
+        second.join().unwrap();
+    }
+
+    #[test]
+    fn cooldown_recovers_after_retry_after_and_does_not_infer_it_from_plain_503() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!("http://{}/catalog", listener.local_addr().unwrap());
+        let read = || decode::<Value>(ProviderId::YandexMusic, agent().get(&url).call());
+        let first = serve_once(
+            &listener,
+            "GET /catalog HTTP/1.1",
+            "503 Service Unavailable",
+            None,
+            "{}",
+        );
+        let unavailable = read().unwrap_err();
+        assert_eq!(unavailable.kind, ErrorKind::Network);
+        assert!(!unavailable.message.contains("Повторите через"));
+        first.join().unwrap();
+
+        let second = serve_once(
+            &listener,
+            "GET /catalog HTTP/1.1",
+            "503 Service Unavailable",
+            Some("0"),
+            "{}",
+        );
+        let limited = read().unwrap_err();
+        assert!(limited.message.contains("HTTP 503"));
+        assert!(limited.message.contains("1 с"));
+        second.join().unwrap();
+        assert_eq!(read().unwrap_err(), limited);
+
+        thread::sleep(Duration::from_secs(1));
+        let third = serve_once(&listener, "GET /catalog HTTP/1.1", "200 OK", None, "{}");
+        assert_eq!(read().unwrap(), json!({}));
+        third.join().unwrap();
     }
 
     #[test]

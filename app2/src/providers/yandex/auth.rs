@@ -184,7 +184,7 @@ fn exchange(
         ])
         .map_err(|error| network(PROVIDER, error))?;
     let status = response.status().as_u16();
-    let http_error = response_error(PROVIDER, status);
+    let http_error = http_error(PROVIDER, &response);
     if http_error.kind == ErrorKind::Network {
         return Err(http_error);
     }

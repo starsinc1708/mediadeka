@@ -12,8 +12,8 @@ use crate::providers::{ErrorKind, LoginPrompt, ProviderError, transport};
 
 use super::PROVIDER;
 
-const DEFAULT_DELAY: Duration = Duration::from_secs(30);
-const MIN_DELAY: Duration = Duration::from_secs(1);
+use transport::{DEFAULT_DELAY, display_delay, parse_retry_after};
+
 const CODE_RETRY_WINDOW: Duration = Duration::from_secs(60);
 
 pub(super) static ACCOUNTS: Cooldown = Cooldown::new();
@@ -189,30 +189,9 @@ impl Cooldown {
 }
 
 fn retry_after(value: Option<&str>, now: SystemTime) -> Duration {
-    let delay = value
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .and_then(|value| {
-            if value.bytes().all(|byte| byte.is_ascii_digit()) {
-                return Some(Duration::from_secs(value.parse().unwrap_or(u64::MAX)));
-            }
-            httpdate::parse_http_date(value)
-                .ok()
-                .map(|date| date.duration_since(now).unwrap_or_default())
-        });
-    delay.unwrap_or(DEFAULT_DELAY).max(MIN_DELAY)
-}
-
-fn display_delay(duration: Duration) -> String {
-    let seconds = duration
-        .as_secs()
-        .saturating_add(u64::from(duration.subsec_nanos() != 0));
-    match seconds {
-        0..60 => format!("{seconds} с"),
-        60..3600 => format!("{} мин.", seconds.div_ceil(60)),
-        3600..86400 => format!("{} ч", seconds.div_ceil(3600)),
-        _ => format!("{} дн.", seconds.div_ceil(86400)),
-    }
+    value
+        .and_then(|value| parse_retry_after(value, now))
+        .unwrap_or(DEFAULT_DELAY)
 }
 
 #[cfg(test)]
@@ -250,7 +229,7 @@ mod tests {
             retry_after(Some(&in_45_seconds), now),
             Duration::from_secs(45)
         );
-        assert_eq!(retry_after(Some("0"), now), MIN_DELAY);
+        assert_eq!(retry_after(Some("0"), now), Duration::from_secs(1));
         assert_eq!(retry_after(Some("invalid"), now), DEFAULT_DELAY);
         assert_eq!(retry_after(None, now), DEFAULT_DELAY);
     }

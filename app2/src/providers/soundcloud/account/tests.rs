@@ -2,6 +2,8 @@ use std::sync::atomic::Ordering;
 
 use serde_json::json;
 
+use crate::providers::transport::response_error;
+
 use super::*;
 
 const TOKEN: &str = "test-soundcloud-token";

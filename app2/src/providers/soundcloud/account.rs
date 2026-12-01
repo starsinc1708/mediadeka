@@ -20,7 +20,7 @@ use super::{PROVIDER, TOKEN_LIMIT, get_with, valid_client_id};
 use crate::providers::{
     Credentials, ErrorKind, LoginPrompt, Profile, ProviderError, Session,
     transport::{
-        agent, check_cancelled, field, invalid_response, network, response_error, valid_token,
+        agent, check_cancelled, field, http_error, invalid_response, network, valid_token,
     },
 };
 
@@ -312,8 +312,7 @@ fn fetch_text(agent: &ureq::Agent, url: &str) -> Result<String, ProviderError> {
         .call()
         .map_err(|error| network(PROVIDER, error))?;
     if !response.status().is_success() {
-        let status = response.status().as_u16();
-        let mut error = response_error(PROVIDER, status);
+        let mut error = http_error(PROVIDER, &response);
         if matches!(error.kind, ErrorKind::Expired | ErrorKind::Rejected) {
             error.kind = ErrorKind::Unavailable;
         }

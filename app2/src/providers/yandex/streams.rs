@@ -203,7 +203,7 @@ fn download_descriptor(
         .call()
         .map_err(|error| network(PROVIDER, error))?;
     if !response.status().is_success() {
-        return Err(response_error(PROVIDER, response.status().as_u16()));
+        return Err(http_error(PROVIDER, &response));
     }
     let xml = response
         .body_mut()
