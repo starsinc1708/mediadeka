@@ -410,11 +410,14 @@ impl MainView {
             }
         });
         let visibility_subscription = visible.then(|| {
-            cx.observe_window_visibility(window, |view, visibility, _, cx| {
+            cx.observe_window_visibility(window, |view, visibility, window, cx| {
                 let hidden = !visibility.is_visible();
                 if hidden {
                     view.stop_workspace_scrolling();
                 }
+                view.lyrics.update(cx, |lyrics, cx| {
+                    lyrics.window_visibility_changed(window, cx)
+                });
                 cx.notify();
             })
         });

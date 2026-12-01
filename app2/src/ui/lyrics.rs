@@ -135,6 +135,14 @@ impl LyricsView {
         })
     }
 
+    pub(super) fn window_visibility_changed(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if window.is_visible() {
+            self.update_highlight(cx);
+            self.schedule_frame(window, cx);
+        }
+        cx.notify();
+    }
+
     pub(super) fn set_visibility(
         &mut self,
         visible: bool,
@@ -447,6 +455,7 @@ impl LyricsView {
         if self.frame_pending
             || !self.presented
             || (!sync && !self.follow_scroll.busy() && !emphasis)
+            || !window.is_visible()
             || super::native::minimized(window)
         {
             return;
@@ -457,7 +466,7 @@ impl LyricsView {
             timer.await;
             let _ = view.update_in(cx, |view, window, cx| {
                 view.frame_pending = false;
-                if !view.presented || super::native::minimized(window) {
+                if !view.presented || !window.is_visible() || super::native::minimized(window) {
                     return;
                 }
                 view.update_highlight(cx);

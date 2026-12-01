@@ -45,8 +45,6 @@ enum Mode {
 struct AutoScroll {
     anchor: Point<Pixels>,
     pointer_y: Pixels,
-    pressed: bool,
-    was_dragged: bool,
     frame_pending: bool,
 }
 
@@ -171,8 +169,6 @@ impl MainView {
                 self.workspace.scrolling.mode = Mode::Auto(AutoScroll {
                     anchor: event.position,
                     pointer_y: event.position.y,
-                    pressed: true,
-                    was_dragged: false,
                     frame_pending: false,
                 });
             }
@@ -234,8 +230,6 @@ impl MainView {
             }
             Mode::Auto(auto) => {
                 auto.pointer_y = event.position.y;
-                auto.was_dragged |=
-                    auto.pressed && (auto.pointer_y - auto.anchor.y).abs() > DEAD_ZONE;
                 self.schedule_home_scroll_frame(window, cx, Instant::now());
                 true
             }
@@ -265,15 +259,12 @@ impl MainView {
                 cx.notify();
                 true
             }
-            Mode::Auto(auto) if event.button == MouseButton::Middle => {
-                if auto.was_dragged
-                    || (auto.pressed && (event.position.y - auto.anchor.y).abs() > DEAD_ZONE)
-                {
-                    self.stop_workspace_scrolling();
-                    cx.notify();
-                } else {
-                    auto.pressed = false;
-                }
+            Mode::Auto(_) if event.button == MouseButton::Middle => {
+                // Releasing the middle button always ends autoscroll, even for a
+                // click without drag. A second press also reaches the stop path
+                // in `on_scroll_press`.
+                self.stop_workspace_scrolling();
+                cx.notify();
                 true
             }
             _ => false,
