@@ -31,6 +31,15 @@ used_by:
 - `cargo xtask quality --integration` выполняет библиотечные тесты, в том числе
   офлайн-восстановление YouTube Music, Jellyfin HTTP с Range, координацию
   Spotify между двумя процессами и SQLite recovery после завершения процесса.
+- `storage::query_plan_tests` проверяет `EXPLAIN QUERY PLAN` горячих запросов,
+  а также `foreign_keys=ON` и WAL. Репрезентативный сценарий на 10 000
+  локальных треках запускается отдельно:
+  `cargo test --locked --features capture --lib local_library_ten_thousand_tracks
+  -- --ignored --nocapture`.
+- Конкурентность credential-хранилища проверяется дважды:
+  `storage::tests::concurrent_apps_keep_separate_credentials` (6 дочерних
+  процессов) и 32 параллельных запуска дочернего теста
+  `verified_account_and_vault_survive_restart_and_abort_an_uncommitted_rotation`.
 - `cargo xtask quality --e2e` проверяет нативную навигацию, большие страницы,
   воспроизведение, восстановление очереди и prefetch. Каждый сценарий получает
   собственный процесс и профиль. В E2E работают production-пулы задач.
