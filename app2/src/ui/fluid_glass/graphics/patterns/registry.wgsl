@@ -39,15 +39,41 @@ fn pattern_sample(id: u32, p: vec2<f32>, t: f32, field: VisualField, audio: Audi
     return sample;
 }
 
+struct PatternPair {
+    first: PatternSample,
+    second: PatternSample,
+}
+
+fn sample_active_pattern(
+    id: u32, p: vec2<f32>, t: f32, field: VisualField, audio: AudioModulation, pair: ptr<function, PatternPair>,
+) {
+    if id == field.pattern_a || (field.mix > 0.001 && id == field.pattern_b) {
+        let layer = pattern_sample(id, p, t, field, audio);
+        if id == field.pattern_a {
+            (*pair).first = layer;
+        } else {
+            (*pair).second = layer;
+        }
+    }
+}
+
 fn pattern_layer(uv: vec2<f32>, time: f32, field: VisualField, audio: AudioModulation) -> PatternSample {
     let centered = uv - vec2<f32>(0.5);
     let p = rotate(centered, field.rotation) * mix(0.55, 2.2, field.scale);
     let t = time * field.speed * 1.4 + field.seed * 0.37;
-    let first = pattern_sample(field.pattern_a, p, t, field, audio);
-    var sample = first;
-    if field.mix > 0.001 {
-        let second = pattern_sample(field.pattern_b, p, t, field, audio);
-        sample = mix_sample(first, second, field.mix);
+    var pair: PatternPair;
+    sample_active_pattern(0u, p, t, field, audio, &pair);
+    sample_active_pattern(1u, p, t, field, audio, &pair);
+    sample_active_pattern(2u, p, t, field, audio, &pair);
+    sample_active_pattern(3u, p, t, field, audio, &pair);
+    sample_active_pattern(4u, p, t, field, audio, &pair);
+    sample_active_pattern(5u, p, t, field, audio, &pair);
+    sample_active_pattern(6u, p, t, field, audio, &pair);
+    sample_active_pattern(7u, p, t, field, audio, &pair);
+    sample_active_pattern(8u, p, t, field, audio, &pair);
+    var sample = pair.first;
+    if field.mix > 0.001 && field.pattern_a != field.pattern_b {
+        sample = mix_sample(sample, pair.second, field.mix);
     }
     // Complexity adds a very fine pattern-space harmonic without changing the
     // identity of any motif.
