@@ -22,7 +22,7 @@ use url::Url;
 use crate::telemetry;
 
 use super::{ErrorKind, ProviderError, ProviderId};
-pub(crate) use budget::{Priority, Service};
+pub(crate) use budget::{Priority, Service, current_priority};
 #[cfg(test)]
 pub(super) use cooldown::DEFAULT_DELAY;
 use cooldown::Limit;
@@ -132,7 +132,7 @@ pub(crate) fn with_service_budget<T>(
     cancelled: Option<&AtomicBool>,
     work: impl FnOnce() -> T,
 ) -> Result<T, ProviderError> {
-    let _guard = budget::service(service).acquire(Priority::Interactive, cancelled)?;
+    let _guard = budget::service(service).acquire(current_priority(), cancelled)?;
     Ok(work())
 }
 
@@ -152,6 +152,23 @@ pub(crate) fn request(
     request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
 ) -> Result<Response<Body>, ProviderError> {
     retry::send(provider, cancelled, idempotency, request)
+}
+
+pub(crate) fn request_until(
+    provider: ProviderId,
+    cancelled: Option<&AtomicBool>,
+    idempotency: Idempotency,
+    deadline: Instant,
+    request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
+) -> Result<Response<Body>, ProviderError> {
+    retry::send_until(
+        budget::provider(provider),
+        provider.display_name(),
+        cancelled,
+        idempotency,
+        Some(deadline),
+        request,
+    )
 }
 
 pub(crate) fn with_budget<T>(

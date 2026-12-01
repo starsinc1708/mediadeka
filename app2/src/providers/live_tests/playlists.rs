@@ -408,11 +408,11 @@ fn verify_stream(
     for id in candidates.take(5) {
         match direct_stream(provider, Some(credentials), id, cancelled) {
             Ok(StreamOffer::Full(stream)) => {
-                let mut response = agent
-                    .get(&stream.url)
-                    .header("Range", "bytes=0-1023")
-                    .call()
-                    .expect("audio CDN response");
+                let mut request = agent.get(&stream.url).header("Range", "bytes=0-1023");
+                for (name, value) in &stream.headers {
+                    request = request.header(name, value);
+                }
+                let mut response = request.call().expect("audio CDN response");
                 let status = response.status();
                 let content_type = response
                     .headers()

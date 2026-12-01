@@ -121,7 +121,7 @@ fn album_compares_quality_from_two_real_http_audio_streams() {
         COMPARISON_WINDOW,
         |(url, provider), stop| {
             let quality =
-                stream_quality(&url, stop).ok_or_else(|| Problem::media("probe failed"))?;
+                stream_quality(&url, &[], stop).ok_or_else(|| Problem::media("probe failed"))?;
             println!("{provider:?}: {}", quality.label());
             Ok(ready(SoundSource::Stream(provider), Some(quality)))
         },

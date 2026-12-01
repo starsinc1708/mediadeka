@@ -154,18 +154,19 @@ pub(in crate::providers) fn search(
         .collect())
 }
 
-struct Client {
+struct Client<'a> {
     agent: Agent,
     address: Url,
     header: String,
     user: String,
+    cancelled: Option<&'a AtomicBool>,
 }
 
-impl Client {
+impl<'a> Client<'a> {
     fn open(
         credentials: &Credentials,
         expected_web_root: Option<&Url>,
-        cancelled: Option<&AtomicBool>,
+        cancelled: Option<&'a AtomicBool>,
     ) -> Result<Self, ProviderError> {
         let Credentials::Jellyfin {
             server: address,
@@ -182,6 +183,7 @@ impl Client {
             address,
             header: auth(device, Some(access_token))?,
             user,
+            cancelled,
         })
     }
 
@@ -196,7 +198,7 @@ impl Client {
         fields: &str,
     ) -> Result<Value, ProviderError> {
         let url = at(&self.address, path);
-        fetch(PROVIDER, None, || {
+        fetch(PROVIDER, self.cancelled, || {
             let mut request = self
                 .agent
                 .get(url.as_str())

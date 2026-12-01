@@ -21,6 +21,14 @@ pub(crate) enum Priority {
     Background,
 }
 
+pub(crate) fn current_priority() -> Priority {
+    if telemetry::prefetching() {
+        Priority::Background
+    } else {
+        Priority::Interactive
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Limits {
     concurrent: usize,
@@ -72,6 +80,11 @@ impl Budget {
         priority: Priority,
         cancelled: Option<&AtomicBool>,
     ) -> Result<Guard, ProviderError> {
+        let priority = if priority == Priority::Background && self.limits.background == 0 {
+            Priority::Interactive
+        } else {
+            priority
+        };
         let started = Instant::now();
         let deadline = started + ACQUIRE_TIMEOUT;
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -329,6 +342,19 @@ mod tests {
             .err()
             .expect("the cancelled waiter must not receive a slot");
         assert_eq!(error.kind, ErrorKind::Cancelled);
+    }
+
+    #[test]
+    fn a_service_without_a_background_lane_runs_background_work_interactively() {
+        let budget = leak(limits(1, 0, 1_000.0));
+        assert!(budget.acquire(Priority::Background, None).is_ok());
+    }
+
+    #[test]
+    fn the_prefetch_body_marker_selects_the_background_lane() {
+        assert_eq!(current_priority(), Priority::Interactive);
+        telemetry::prefetch_body_bytes(|| assert_eq!(current_priority(), Priority::Background));
+        assert_eq!(current_priority(), Priority::Interactive);
     }
 
     #[test]

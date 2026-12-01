@@ -12,7 +12,7 @@ use crate::{
 };
 
 use super::{
-    budget::{self, Budget, Priority},
+    budget::{self, Budget, current_priority},
     cooldown::limit_from_error,
     network_named, retry_delay,
 };
@@ -44,11 +44,12 @@ pub(crate) fn send(
     idempotency: Idempotency,
     request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
 ) -> Result<Response<Body>, ProviderError> {
-    send_with(
+    send_until(
         budget::provider(provider),
         provider.display_name(),
         cancelled,
         idempotency,
+        None,
         request,
     )
 }
@@ -58,13 +59,24 @@ pub(crate) fn send_with(
     label: &'static str,
     cancelled: Option<&AtomicBool>,
     idempotency: Idempotency,
+    request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
+) -> Result<Response<Body>, ProviderError> {
+    send_until(budget, label, cancelled, idempotency, None, request)
+}
+
+pub(crate) fn send_until(
+    budget: &'static Budget,
+    label: &'static str,
+    cancelled: Option<&AtomicBool>,
+    idempotency: Idempotency,
+    deadline: Option<Instant>,
     mut request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
 ) -> Result<Response<Body>, ProviderError> {
     let idempotent = idempotency == Idempotency::Idempotent;
     let mut attempt = 1;
     loop {
         let outcome = {
-            let _budget = budget.acquire(Priority::Interactive, cancelled)?;
+            let _budget = budget.acquire(current_priority(), cancelled)?;
             request()
         };
         let response = match outcome {
@@ -77,7 +89,11 @@ pub(crate) fn send_with(
                         && !remaining.is_zero()
                         && remaining <= MAX_RETRY_AFTER
                     {
-                        wait(cancelled, remaining + jitter(RETRY_AFTER_JITTER_MS))?;
+                        let delay = remaining + jitter(RETRY_AFTER_JITTER_MS);
+                        if deadline.is_some_and(|deadline| Instant::now() + delay >= deadline) {
+                            return Err(network_named(label, error));
+                        }
+                        wait(cancelled, delay)?;
                         attempt += 1;
                         continue;
                     }
@@ -96,6 +112,9 @@ pub(crate) fn send_with(
             Some(delay) => delay + jitter(RETRY_AFTER_JITTER_MS),
             None => backoff(attempt) + jitter(BASE_DELAY.as_millis() as u64),
         };
+        if deadline.is_some_and(|deadline| Instant::now() + delay >= deadline) {
+            return Ok(response);
+        }
         wait(cancelled, delay)?;
         telemetry::provider_retry(delay);
         attempt += 1;
@@ -276,6 +295,30 @@ mod tests {
         assert_eq!(response.status().as_u16(), 500);
         assert_eq!(requests.get(), u32::from(ATTEMPTS));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn a_deadline_prevents_a_retry_that_would_overrun_the_call_budget() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let first = reply(&listener, "429 Too Many Requests", Some("1"), "{}");
+        let requests = std::cell::Cell::new(0_u32);
+        let started = Instant::now();
+        let response = send_until(
+            budget::provider(ProviderId::YandexMusic),
+            "Yandex Music",
+            None,
+            Idempotency::Idempotent,
+            Some(started),
+            || {
+                requests.set(requests.get() + 1);
+                client().get(url(&listener)).call()
+            },
+        )
+        .unwrap();
+        assert_eq!(response.status().as_u16(), 429);
+        assert_eq!(requests.get(), 1);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        first.join().unwrap();
     }
 
     #[test]

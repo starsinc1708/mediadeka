@@ -241,7 +241,10 @@ pub(crate) fn track_stream(
     #[cfg(windows)]
     let result = TrackStream {
         url: stream.into(),
-        headers: vec![("X-Emby-Token".into(), token.into())],
+        headers: vec![(
+            "Authorization".into(),
+            format!("MediaBrowser Token=\"{token}\""),
+        )],
     };
     #[cfg(not(windows))]
     let result = {

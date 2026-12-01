@@ -256,8 +256,8 @@ impl Job {
                 let mut decision = Decision::new(stop, &[], false, Preparation::Playback);
                 match decision.direct(store, entry, source, evidence, &mut prepared) {
                     Ok(Some(mut selection)) => {
-                        if let Input::Mpv { url, .. } = &selection.input
-                            && let Some(quality) = stream_quality(url, stop)
+                        if let Input::Mpv { url, headers } = &selection.input
+                            && let Some(quality) = stream_quality(url, headers, stop)
                         {
                             selection.quality = Some(quality);
                         }
@@ -301,13 +301,17 @@ impl Job {
     }
 }
 
-fn stream_quality(url: &str, stop: &AtomicBool) -> Option<AudioQuality> {
+fn stream_quality(
+    url: &str,
+    headers: &[(String, String)],
+    stop: &AtomicBool,
+) -> Option<AudioQuality> {
     if stop.load(Ordering::Acquire) {
         return None;
     }
     let deadline = Instant::now() + STREAM_PROBE_WINDOW;
     let mpv = Mpv::open_stream_probe().ok()?;
-    let id = mpv.enqueue(url, 0.).ok()?;
+    let id = mpv.enqueue_with_headers(url, 0., headers).ok()?;
     while Instant::now() < deadline && !stop.load(Ordering::Acquire) {
         match mpv.wait_event(0.025) {
             Some(Event::Loaded | Event::AudioChanged | Event::Restarted) => {

@@ -237,7 +237,7 @@ impl Mpv {
         self.enqueue_with_headers(input, position, &[])
     }
 
-    fn enqueue_with_headers(
+    pub(super) fn enqueue_with_headers(
         &self,
         input: &str,
         position: f64,
@@ -533,10 +533,16 @@ mod tests {
             Some("start=1.500")
         );
         assert_eq!(
-            file_options(0.0, &[("X-Emby-Token".into(), "fixture-token".into())])
-                .unwrap()
-                .as_deref(),
-            Some("http-header-fields=X-Emby-Token: fixture-token")
+            file_options(
+                0.0,
+                &[(
+                    "Authorization".into(),
+                    "MediaBrowser Token=\"fixture-token\"".into(),
+                )]
+            )
+            .unwrap()
+            .as_deref(),
+            Some("http-header-fields=Authorization: MediaBrowser Token=\"fixture-token\"")
         );
         assert_eq!(
             file_options(2.0, &[("Authorization".into(), "Bearer token".into())])

@@ -12,7 +12,7 @@ use crate::providers::{ErrorKind, LoginPrompt, ProviderError, transport};
 
 use super::PROVIDER;
 
-use transport::{Priority, display_delay, retry_delay, with_budget};
+use transport::{current_priority, display_delay, retry_delay, with_budget};
 
 const CODE_RETRY_WINDOW: Duration = Duration::from_secs(60);
 
@@ -230,7 +230,7 @@ impl Cooldown {
         if let Some(limit) = self.active() {
             return Ok(Attempt::Limited(limit));
         }
-        let response = with_budget(PROVIDER, Priority::Interactive, cancelled, request)?
+        let response = with_budget(PROVIDER, current_priority(), cancelled, request)?
             .map_err(|error| transport::network(PROVIDER, error))?;
         if response.status() != StatusCode::TOO_MANY_REQUESTS {
             return Ok(Attempt::Response(response));

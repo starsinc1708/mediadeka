@@ -36,14 +36,15 @@ fn live_yandex_returns_independent_lrc_and_text() {
     let id = recording_id();
     assert!(valid_track_id(&id));
     let client = agent();
+    let cancelled = AtomicBool::new(false);
     let read = |format: Format| {
         let start = Instant::now();
         let deadline = start + FORMAT_BUDGET;
         let preference = format.preference();
-        let result = descriptor(&client, &access_token, &id, format, deadline)
+        let result = descriptor(&client, &access_token, &id, format, deadline, &cancelled)
             .unwrap_or_else(|error| panic!("{preference} descriptor: {}", error.message))
             .unwrap_or_else(|| panic!("{preference} supplied no descriptor"));
-        let payload = text(&client, &result, deadline)
+        let payload = text(&client, &result, deadline, &cancelled)
             .unwrap_or_else(|error| panic!("{preference} payload: {}", error.message))
             .unwrap_or_else(|| panic!("{preference} supplied no payload"));
         println!(

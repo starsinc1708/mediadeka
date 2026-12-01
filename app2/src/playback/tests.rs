@@ -491,7 +491,10 @@ fn mpv_keeps_authorization_at_the_redirect_origin() {
     mpv.load_with_headers(
         &format!("http://{origin_address}/stream"),
         0.0,
-        &[("Authorization".into(), "Bearer fixture-access".into())],
+        &[(
+            "Authorization".into(),
+            "MediaBrowser Token=\"fixture-access\"".into(),
+        )],
     )
     .unwrap();
     let origin = origin_rx
@@ -502,22 +505,24 @@ fn mpv_keeps_authorization_at_the_redirect_origin() {
         .expect("redirect request");
     origin_worker.join().unwrap();
     target_worker.join().unwrap();
-    let authorized = |headers: &[String]| {
+    fn authorization(headers: &[String]) -> Option<&str> {
         headers
             .iter()
-            .any(|header| header.to_ascii_lowercase().starts_with("authorization:"))
-    };
-    assert!(
-        authorized(&origin),
-        "origin did not receive the custom Authorization header: {origin:?}"
+            .find(|header| header.to_ascii_lowercase().starts_with("authorization:"))
+            .map(String::as_str)
+    }
+    assert_eq!(
+        authorization(&origin),
+        Some("Authorization: MediaBrowser Token=\"fixture-access\""),
+        "origin headers: {origin:?}"
     );
     println!(
         "libmpv {}; redirect origin received authorization: {}",
         mpv.string(c"ffmpeg-version").unwrap_or_default(),
-        authorized(&target)
+        authorization(&target).is_some()
     );
     assert!(
-        !authorized(&target),
+        authorization(&target).is_none(),
         "redirect origin received the Authorization header: {target:?}"
     );
 }

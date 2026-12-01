@@ -276,7 +276,10 @@ pub(crate) fn artwork_body(reader: impl Read) -> impl Read {
     }
 }
 
-/// Measures synchronous API response body bytes consumed on this worker only.
+pub(crate) fn prefetching() -> bool {
+    PREFETCH_BODY_BYTES.get().is_some()
+}
+
 pub(crate) fn prefetch_body_bytes<T>(read: impl FnOnce() -> T) -> (T, u64) {
     struct Restore(Option<u64>);
     impl Drop for Restore {

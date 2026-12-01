@@ -462,7 +462,10 @@ mod tests {
             assert!(!stream.url.contains("api_key"), "{}", stream.url);
             assert_eq!(
                 stream.headers,
-                [("X-Emby-Token".into(), "fixture-token".into())]
+                [(
+                    "Authorization".into(),
+                    "MediaBrowser Token=\"fixture-token\"".into()
+                )]
             );
         }
         #[cfg(not(windows))]

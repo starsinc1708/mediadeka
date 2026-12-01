@@ -84,11 +84,11 @@ fn read_format(
 ) -> Result<Option<Lyrics>, ProviderError> {
     check_cancelled(cancelled)?;
     let deadline = Instant::now() + budget;
-    let Some(result) = descriptor(client, token, id, format, deadline)? else {
+    let Some(result) = descriptor(client, token, id, format, deadline, cancelled)? else {
         return Ok(None);
     };
     check_cancelled(cancelled)?;
-    let Some(text) = text(client, &result, deadline)? else {
+    let Some(text) = text(client, &result, deadline, cancelled)? else {
         return Ok(None);
     };
     if text.len() as u64 > TEXT_LIMIT {
@@ -113,6 +113,7 @@ fn descriptor(
     id: &str,
     format: Format,
     deadline: Instant,
+    cancelled: &AtomicBool,
 ) -> Result<Option<Value>, ProviderError> {
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -124,20 +125,26 @@ fn descriptor(
     mac.update(timestamp.to_string().as_bytes());
     let signature = STANDARD.encode(mac.finalize().into_bytes());
     let timeout = remaining(deadline)?;
-    let mut response = request(PROVIDER, None, Idempotency::Idempotent, || {
-        agent
-            .get(&api_endpoint(&format!("/tracks/{id}/lyrics")))
-            .query("format", format.preference())
-            .query("timeStamp", timestamp.to_string())
-            .query("sign", signature.as_str())
-            .header("Authorization", format!("OAuth {token}"))
-            .header("X-Yandex-Music-Client", MUSIC_CLIENT)
-            .header("Accept", "application/json")
-            .config()
-            .timeout_global(Some(timeout))
-            .build()
-            .call()
-    })?;
+    let mut response = request_until(
+        PROVIDER,
+        Some(cancelled),
+        Idempotency::Idempotent,
+        deadline,
+        || {
+            agent
+                .get(&api_endpoint(&format!("/tracks/{id}/lyrics")))
+                .query("format", format.preference())
+                .query("timeStamp", timestamp.to_string())
+                .query("sign", signature.as_str())
+                .header("Authorization", format!("OAuth {token}"))
+                .header("X-Yandex-Music-Client", MUSIC_CLIENT)
+                .header("Accept", "application/json")
+                .config()
+                .timeout_global(Some(timeout))
+                .build()
+                .call()
+        },
+    )?;
     match response.status().as_u16() {
         404 | 204 => Ok(None),
         200 => {
@@ -152,16 +159,29 @@ fn descriptor(
     }
 }
 
-fn text(agent: &Agent, result: &Value, deadline: Instant) -> Result<Option<String>, ProviderError> {
+fn text(
+    agent: &Agent,
+    result: &Value,
+    deadline: Instant,
+    cancelled: &AtomicBool,
+) -> Result<Option<String>, ProviderError> {
     if let Some(value) = result["downloadUrl"].as_str() {
         let url = lyrics_url(value).ok_or_else(|| invalid_response(PROVIDER))?;
-        let mut response = agent
-            .get(url.as_str())
-            .config()
-            .timeout_global(Some(remaining(deadline)?))
-            .build()
-            .call()
-            .map_err(|error| network(PROVIDER, error))?;
+        let timeout = remaining(deadline)?;
+        let mut response = request_until(
+            PROVIDER,
+            Some(cancelled),
+            Idempotency::Idempotent,
+            deadline,
+            || {
+                agent
+                    .get(url.as_str())
+                    .config()
+                    .timeout_global(Some(timeout))
+                    .build()
+                    .call()
+            },
+        )?;
         match response.status().as_u16() {
             404 | 204 => return Ok(None),
             200 => {}

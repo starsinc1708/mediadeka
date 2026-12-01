@@ -43,7 +43,8 @@ Windows: Credential Manager. Unix: файл профиля с правами `06
 - Логи и telemetry не содержат заголовков авторизации и тел с токенами.
 - Soloist получает ключ через stdin.
 - Jellyfin playback URL с `api_key` локализован в `jellyfin::track_stream`.
-  На Windows-сборке токен передаётся только заголовком `X-Emby-Token` в
+  На Windows-сборке токен передаётся только заголовком
+  `Authorization: MediaBrowser Token="…"` в
   per-file опциях libmpv и отсутствует в URL; на остальных платформах
   сохраняется `api_key`, пока тот же redirect-тест не подтвердит изоляцию
   заголовка в системном libmpv. Токен проверяется до воспроизведения, URL не

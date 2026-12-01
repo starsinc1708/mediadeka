@@ -43,34 +43,46 @@ impl<K: Clone + Eq, V: Clone> Flight<K, V> {
         cancelled_flag: Option<&AtomicBool>,
         load: impl FnOnce() -> Result<V, ProviderError>,
     ) -> Result<V, ProviderError> {
-        check_cancelled(cancelled_flag)?;
-        let (slot, leader) = {
-            let mut pending = lock(&self.pending);
-            if let Some(slot) = pending.iter().find(|slot| &slot.key == key) {
-                (Arc::clone(slot), false)
-            } else {
-                let slot = Arc::new(Slot {
-                    key: key.clone(),
-                    state: Mutex::new(None),
-                    finished: Condvar::new(),
-                });
-                pending.push(Arc::clone(&slot));
-                (slot, true)
-            }
-        };
-        if leader {
-            return run_leader(self, slot, load);
-        }
+        let mut load = Some(load);
+        let mut retried = false;
         loop {
             check_cancelled(cancelled_flag)?;
-            let state = lock(&slot.state);
-            if let Some(result) = state.as_ref() {
-                return result.clone();
+            let (slot, leader) = {
+                let mut pending = lock(&self.pending);
+                if let Some(slot) = pending.iter().find(|slot| &slot.key == key) {
+                    (Arc::clone(slot), false)
+                } else {
+                    let slot = Arc::new(Slot {
+                        key: key.clone(),
+                        state: Mutex::new(None),
+                        finished: Condvar::new(),
+                    });
+                    pending.push(Arc::clone(&slot));
+                    (slot, true)
+                }
+            };
+            if leader {
+                return run_leader(self, slot, load.take().expect("one leader load"));
             }
-            let (_state, _) = slot
-                .finished
-                .wait_timeout(state, POLL)
-                .unwrap_or_else(PoisonError::into_inner);
+            loop {
+                check_cancelled(cancelled_flag)?;
+                let state = lock(&slot.state);
+                if let Some(result) = state.as_ref() {
+                    if !retried
+                        && result
+                            .as_ref()
+                            .is_err_and(|error| error.kind == ErrorKind::Cancelled)
+                    {
+                        break;
+                    }
+                    return result.clone();
+                }
+                let (_state, _) = slot
+                    .finished
+                    .wait_timeout(state, POLL)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+            retried = true;
         }
     }
 }
@@ -166,6 +178,33 @@ mod tests {
         let flight = Flight::new();
         assert_eq!(flight.run(&"key", None, || Ok(1)).unwrap(), 1);
         assert_eq!(flight.run(&"key", None, || Ok(2)).unwrap(), 2);
+    }
+
+    #[test]
+    fn a_waiter_retries_when_the_leader_was_cancelled_but_the_waiter_was_not() {
+        let flight = Flight::new();
+        let key = "leader-cancel";
+        let (started, ready) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        thread::scope(|scope| {
+            let flight = &flight;
+            let leader = scope.spawn(move || {
+                flight.run(&key, None, move || {
+                    started.send(()).unwrap();
+                    wait.recv().unwrap();
+                    Err(cancelled())
+                })
+            });
+            ready.recv().unwrap();
+            let waiter = scope.spawn(move || flight.run(&key, None, || Ok(9)));
+            thread::sleep(Duration::from_millis(60));
+            release.send(()).unwrap();
+            assert_eq!(
+                leader.join().unwrap().unwrap_err().kind,
+                ErrorKind::Cancelled
+            );
+            assert_eq!(waiter.join().unwrap().unwrap(), 9);
+        });
     }
 
     #[test]
