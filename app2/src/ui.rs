@@ -9,6 +9,7 @@ mod effects;
 mod fluid_glass;
 mod history;
 mod home;
+mod integrations;
 mod labels;
 mod likes;
 mod listening;
@@ -41,7 +42,6 @@ use guise::{Icon, IconName};
 
 use crate::{
     appearance::{Appearance, TrackColumnVisibility, TrackDensity},
-    integrations::Integrations,
     state::{Intent, Screen, State},
 };
 use assets::provider_index;
@@ -49,6 +49,7 @@ use components::{Activate, button};
 use diagnostics::Diagnostics;
 use history::HistoryUi;
 use home::HomeUi;
+use integrations::Integrations;
 use listening::{Listening, ListeningMode};
 use login::Connection;
 use lyrics::{FullscreenRequested, LyricsView};

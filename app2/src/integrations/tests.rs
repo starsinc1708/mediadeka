@@ -1,5 +1,7 @@
+use crate::storage::Store;
+
 use super::{
-    Preferences, Service, Store,
+    Preferences, Service,
     scrobble::{LastFmAccount, ListenBrainzAccount},
     submission::Account,
 };

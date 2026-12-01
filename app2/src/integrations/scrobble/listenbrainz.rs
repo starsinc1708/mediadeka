@@ -9,7 +9,7 @@ const NO_RESPONSE: &str = "Нет ответа от ListenBrainz. Проверь
 const TOKEN_REFUSED: &str = "ListenBrainz отклонил токен.";
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(in crate::integrations) struct ListenBrainzAccount {
+pub(crate) struct ListenBrainzAccount {
     token: String,
     pub(in crate::integrations) name: String,
     #[cfg(test)]
@@ -17,9 +17,7 @@ pub(in crate::integrations) struct ListenBrainzAccount {
     endpoint: Option<String>,
 }
 
-pub(in crate::integrations) fn listenbrainz_connect(
-    token: String,
-) -> Result<ListenBrainzAccount, String> {
+pub(crate) fn listenbrainz_connect(token: String) -> Result<ListenBrainzAccount, String> {
     connect_at(API, token)
 }
 

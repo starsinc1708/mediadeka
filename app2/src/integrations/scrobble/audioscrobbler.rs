@@ -15,7 +15,7 @@ const KEY_REFUSED: [u32; 2] = [10, 26];
 const INVALID_RESPONSE: &str = "Last.fm вернул неожиданный ответ.";
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(in crate::integrations) struct LastFmAccount {
+pub(crate) struct LastFmAccount {
     key: String,
     secret: String,
     session: String,
@@ -25,7 +25,7 @@ pub(in crate::integrations) struct LastFmAccount {
     endpoint: Option<String>,
 }
 
-pub(in crate::integrations) fn last_fm_connect(
+pub(crate) fn last_fm_connect(
     key: String,
     secret: String,
     cancelled: &AtomicBool,

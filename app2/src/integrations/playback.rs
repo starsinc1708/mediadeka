@@ -14,7 +14,7 @@ use super::{
 
 const MAX_START_DRIFT_SECONDS: u64 = 2;
 
-pub(super) struct Listening {
+pub(crate) struct Listening {
     play: Option<Current>,
     discord: Discord,
     shown: Option<(Presence, String)>,
@@ -54,7 +54,7 @@ struct Presence {
 }
 
 impl Listening {
-    pub(super) fn started(&mut self, sound: &SoundStarted) {
+    pub(crate) fn started(&mut self, sound: &SoundStarted) {
         let track = sound.entry.track.clone();
         let at = SystemTime::now();
         let title = track.title.trim();
@@ -77,13 +77,13 @@ impl Listening {
         });
     }
 
-    pub(super) fn sample(&mut self, sample: Option<ListeningSample>) {
+    pub(crate) fn sample(&mut self, sample: Option<ListeningSample>) {
         if let Some(current) = &mut self.play {
             current.sample = sample.filter(|sample| sample.generation == current.generation);
         }
     }
 
-    pub(super) fn reconcile(
+    pub(crate) fn reconcile(
         &mut self,
         preferences: &Preferences,
         rows: &mut [Row],

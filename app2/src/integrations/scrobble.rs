@@ -9,8 +9,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::de::DeserializeOwned;
 use ureq::{Body, http::Response};
 
-pub(super) use audioscrobbler::{LastFmAccount, last_fm_connect};
-pub(super) use listenbrainz::{ListenBrainzAccount, listenbrainz_connect};
+pub(crate) use audioscrobbler::{LastFmAccount, last_fm_connect};
+pub(crate) use listenbrainz::{ListenBrainzAccount, listenbrainz_connect};
 
 const MIN_LENGTH: Duration = Duration::from_secs(30);
 const FULL_PLAY: Duration = Duration::from_secs(240);

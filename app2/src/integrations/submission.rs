@@ -6,8 +6,6 @@ use std::{
     thread,
 };
 
-use gpui::Task;
-
 use crate::storage::Store;
 
 use super::{
@@ -18,13 +16,13 @@ use super::{
 const QUEUE_CAPACITY: usize = 16;
 
 #[derive(Clone)]
-pub(super) enum Account {
+pub(crate) enum Account {
     LastFm(LastFmAccount),
     ListenBrainz(ListenBrainzAccount),
 }
 
 impl Account {
-    pub(super) fn load(store: &Store, service: Service) -> Result<Option<Self>, String> {
+    pub(crate) fn load(store: &Store, service: Service) -> Result<Option<Self>, String> {
         match service {
             Service::LastFm => store
                 .listening_account(service)
@@ -36,7 +34,7 @@ impl Account {
         .map_err(|error| error.to_string())
     }
 
-    pub(super) fn save(
+    pub(crate) fn save(
         store: &Store,
         service: Service,
         account: Option<&Self>,
@@ -84,36 +82,34 @@ struct Submission {
     play: Play,
 }
 
-pub(super) struct Delivery {
+pub(crate) struct Delivery {
     pub service: Service,
     permit: Arc<AtomicBool>,
     result: Result<(), String>,
 }
 
-pub(super) struct Row {
+pub(crate) struct Row {
     pub service: Service,
     pub status: AccountStatus,
     pub account: Option<Account>,
     pub cancelled: Option<Arc<AtomicBool>>,
-    pub task: Option<Task<()>>,
     permit: Option<Arc<AtomicBool>>,
     worker: Option<async_channel::Sender<Submission>>,
 }
 
 impl Row {
-    pub(super) fn new(service: Service) -> Self {
+    pub(crate) fn new(service: Service) -> Self {
         Self {
             service,
             status: AccountStatus::Disconnected,
             account: None,
             cancelled: None,
-            task: None,
             permit: None,
             worker: None,
         }
     }
 
-    pub(super) fn connected_status(&self) -> AccountStatus {
+    pub(crate) fn connected_status(&self) -> AccountStatus {
         self.account
             .as_ref()
             .map_or(AccountStatus::Disconnected, |account| {
@@ -121,13 +117,13 @@ impl Row {
             })
     }
 
-    pub(super) fn set_account(&mut self, account: Option<Account>) {
+    pub(crate) fn set_account(&mut self, account: Option<Account>) {
         self.set_enabled(false);
         self.account = account;
         self.status = self.connected_status();
     }
 
-    pub(super) fn set_enabled(&mut self, enabled: bool) {
+    pub(crate) fn set_enabled(&mut self, enabled: bool) {
         if enabled && self.account.is_some() {
             self.permit
                 .get_or_insert_with(|| Arc::new(AtomicBool::new(true)));
@@ -181,12 +177,11 @@ impl Row {
         true
     }
 
-    pub(super) fn delivered(&mut self, delivery: Delivery) -> bool {
-        if self.task.is_some()
-            || self
-                .permit
-                .as_ref()
-                .is_none_or(|permit| !Arc::ptr_eq(permit, &delivery.permit))
+    pub(crate) fn delivered(&mut self, delivery: Delivery) -> bool {
+        if self
+            .permit
+            .as_ref()
+            .is_none_or(|permit| !Arc::ptr_eq(permit, &delivery.permit))
         {
             return false;
         }
