@@ -211,48 +211,90 @@ pub(crate) enum Service {
     PublicLinks,
 }
 
+impl Service {
+    const ALL: [Self; 5] = [
+        Self::Genius,
+        Self::Lrclib,
+        Self::LastFm,
+        Self::ListenBrainz,
+        Self::PublicLinks,
+    ];
+
+    const fn index(self) -> usize {
+        match self {
+            Self::Genius => 0,
+            Self::Lrclib => 1,
+            Self::LastFm => 2,
+            Self::ListenBrainz => 3,
+            Self::PublicLinks => 4,
+        }
+    }
+}
+
+fn service_limits(service: Service) -> Limits {
+    match service {
+        Service::Genius => Limits {
+            concurrent: 1,
+            background: 0,
+            burst: 1.0,
+            per_second: 1.0,
+        },
+        Service::Lrclib => Limits {
+            concurrent: 2,
+            background: 0,
+            burst: 4.0,
+            per_second: 4.0,
+        },
+        Service::LastFm => Limits {
+            concurrent: 1,
+            background: 0,
+            burst: 1.0,
+            per_second: 1.0,
+        },
+        Service::ListenBrainz => Limits {
+            concurrent: 1,
+            background: 0,
+            burst: 1.0,
+            per_second: 1.0,
+        },
+        Service::PublicLinks => Limits {
+            concurrent: 4,
+            background: 1,
+            burst: 8.0,
+            per_second: 8.0,
+        },
+    }
+}
+
 pub(crate) fn service(service: Service) -> &'static Budget {
+    #[cfg(test)]
+    {
+        test_service(service)
+    }
+    #[cfg(not(test))]
+    {
+        global_service(service)
+    }
+}
+
+#[cfg(not(test))]
+fn global_service(service: Service) -> &'static Budget {
     static BUDGETS: OnceLock<[Budget; 5]> = OnceLock::new();
     &BUDGETS.get_or_init(|| {
-        [
-            Budget::new(Limits {
-                concurrent: 1,
-                background: 0,
-                burst: 1.0,
-                per_second: 1.0,
-            }),
-            Budget::new(Limits {
-                concurrent: 2,
-                background: 0,
-                burst: 4.0,
-                per_second: 4.0,
-            }),
-            Budget::new(Limits {
-                concurrent: 1,
-                background: 0,
-                burst: 1.0,
-                per_second: 1.0,
-            }),
-            Budget::new(Limits {
-                concurrent: 1,
-                background: 0,
-                burst: 1.0,
-                per_second: 1.0,
-            }),
-            Budget::new(Limits {
-                concurrent: 4,
-                background: 1,
-                burst: 8.0,
-                per_second: 8.0,
-            }),
-        ]
-    })[match service {
-        Service::Genius => 0,
-        Service::Lrclib => 1,
-        Service::LastFm => 2,
-        Service::ListenBrainz => 3,
-        Service::PublicLinks => 4,
-    }]
+        std::array::from_fn(|index| Budget::new(service_limits(Service::ALL[index])))
+    })[service.index()]
+}
+
+#[cfg(test)]
+fn test_service(service: Service) -> &'static Budget {
+    thread_local! {
+        static BUDGETS: [&'static Budget; 5] = std::array::from_fn(|index| {
+            let budget: &'static Budget =
+                Box::leak(Box::new(Budget::new(service_limits(Service::ALL[index]))));
+            budget
+        });
+    }
+    BUDGETS.with(|budgets| budgets[service.index()])
 }
 
 #[cfg(test)]
@@ -303,6 +345,15 @@ mod tests {
         assert!(b.acquire(Priority::Interactive, None).is_ok());
         drop(first);
         assert!(a.acquire(Priority::Interactive, None).is_ok());
+    }
+
+    #[test]
+    fn service_budgets_are_isolated_between_test_threads() {
+        let here = service(Service::LastFm) as *const Budget as usize;
+        let there = thread::spawn(|| service(Service::LastFm) as *const Budget as usize)
+            .join()
+            .unwrap();
+        assert_ne!(here, there);
     }
 
     #[test]

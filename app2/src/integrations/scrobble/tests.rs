@@ -13,6 +13,8 @@ use url::Url;
 
 use super::{LastFmAccount, ListenBrainzAccount, Play, audioscrobbler, listenbrainz};
 
+const SERVER_DEADLINE: Duration = Duration::from_secs(15);
+
 #[test]
 fn sonoras_listen_threshold_uses_half_the_track_or_four_minutes() {
     let mut play = played();
@@ -284,7 +286,7 @@ fn server(replies: &'static [(u16, &'static str)]) -> (String, JoinHandle<Vec<Re
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let worker = thread::spawn(move || {
         replies.iter().map(|(status, response)| {
-            let deadline = Instant::now() + Duration::from_secs(6);
+            let deadline = Instant::now() + SERVER_DEADLINE;
             let mut connection = loop {
                 match listener.accept() {
                     Ok((connection, _)) => break connection,
