@@ -11,8 +11,11 @@ use ureq::{
     middleware::MiddlewareNext,
 };
 
+use crate::telemetry;
+
 pub(in crate::providers) const DEFAULT_DELAY: Duration = Duration::from_secs(30);
 const MIN_DELAY: Duration = Duration::from_secs(1);
+const MAX_DELAY: Duration = Duration::from_secs(60 * 60);
 
 static COOLDOWNS: LazyLock<Mutex<HashMap<Origin, Limit>>> = LazyLock::new(Mutex::default);
 
@@ -47,7 +50,7 @@ impl Limit {
         })
     }
 
-    fn remaining(self) -> Duration {
+    pub(super) fn remaining(self) -> Duration {
         self.delay.saturating_sub(self.observed.elapsed())
     }
 }
@@ -65,6 +68,13 @@ impl fmt::Display for Limit {
 
 impl std::error::Error for Limit {}
 
+pub(super) fn limit_from_error(error: &ureq::Error) -> Option<Limit> {
+    let ureq::Error::Other(error) = error else {
+        return None;
+    };
+    error.downcast_ref::<Limit>().copied()
+}
+
 pub(crate) fn http_cooldown(
     request: Request<SendBody>,
     next: MiddlewareNext<'_>,
@@ -78,10 +88,12 @@ pub(crate) fn http_cooldown(
         .get(&origin)
         .filter(|limit| !limit.remaining().is_zero())
     {
+        telemetry::cooldown_blocked();
         return Err(ureq::Error::Other(Box::new(*limit)));
     }
     let mut response = next.handle(request)?;
     if let Some(limit) = Limit::from_response(&response) {
+        telemetry::rate_limited();
         let mut active = COOLDOWNS.lock().unwrap_or_else(PoisonError::into_inner);
         active.retain(|_, limit| !limit.remaining().is_zero());
         let current = active.entry(origin).or_insert(limit);
@@ -100,7 +112,13 @@ pub(crate) fn retry_delay(
 ) -> Option<Duration> {
     if !matches!(
         status,
-        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
+        StatusCode::REQUEST_TIMEOUT
+            | StatusCode::TOO_EARLY
+            | StatusCode::TOO_MANY_REQUESTS
+            | StatusCode::INTERNAL_SERVER_ERROR
+            | StatusCode::BAD_GATEWAY
+            | StatusCode::SERVICE_UNAVAILABLE
+            | StatusCode::GATEWAY_TIMEOUT
     ) {
         return None;
     }
@@ -109,9 +127,9 @@ pub(crate) fn retry_delay(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| parse_retry_after(value, now));
     if status == StatusCode::TOO_MANY_REQUESTS {
-        Some(delay.unwrap_or(DEFAULT_DELAY))
+        Some(delay.unwrap_or(DEFAULT_DELAY).min(MAX_DELAY))
     } else {
-        delay
+        delay.map(|delay| delay.min(MAX_DELAY))
     }
 }
 

@@ -279,7 +279,7 @@ impl Render for Diagnostics {
             .artwork_bytes
             .saturating_sub(self.received_at_open.artwork_bytes);
         let network = format!(
-            "С открытия получено {} · запросы HTTP {} · объединённые чтения {}",
+            "С открытия получено {} · запросы HTTP {} · объединённые чтения {} · лимиты {} · паузы {}",
             byte_count(incoming_api.saturating_add(incoming_artwork)),
             self.last_received
                 .api_requests
@@ -287,6 +287,12 @@ impl Render for Diagnostics {
             self.last_received
                 .joined_reads
                 .saturating_sub(self.received_at_open.joined_reads),
+            self.last_received
+                .rate_limits
+                .saturating_sub(self.received_at_open.rate_limits),
+            self.last_received
+                .cooldown_blocks
+                .saturating_sub(self.received_at_open.cooldown_blocks),
         );
         let history_seconds = SAMPLE_PERIOD.as_millis() * HISTORY_POINTS as u128 / 1_000;
 

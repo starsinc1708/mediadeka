@@ -91,10 +91,7 @@ pub(crate) fn response_limit(name: &str, response: &Response<Body>) -> Option<St
 }
 
 pub(crate) fn request_limit(name: &str, error: &ureq::Error) -> Option<String> {
-    let ureq::Error::Other(error) = error else {
-        return None;
-    };
-    let limit = error.downcast_ref::<Limit>()?;
+    let limit = cooldown::limit_from_error(error)?;
     Some(format!("{name} вернул {limit}"))
 }
 
@@ -522,6 +519,40 @@ mod tests {
         let third = serve_once(&listener, "GET /catalog HTTP/1.1", "200 OK", None, "{}");
         assert_eq!(read().unwrap(), json!({}));
         third.join().unwrap();
+    }
+
+    #[test]
+    fn retry_after_is_capped_and_honored_for_server_errors() {
+        use ureq::http::{HeaderMap, StatusCode, header::RETRY_AFTER};
+
+        let now = SystemTime::now();
+        let mut headers = HeaderMap::new();
+        headers.insert(RETRY_AFTER, "999999999".parse().unwrap());
+        assert_eq!(
+            retry_delay(StatusCode::INTERNAL_SERVER_ERROR, &headers, now),
+            Some(Duration::from_secs(60 * 60))
+        );
+        assert_eq!(
+            retry_delay(StatusCode::BAD_GATEWAY, &headers, now),
+            Some(Duration::from_secs(60 * 60))
+        );
+        assert_eq!(
+            retry_delay(StatusCode::TOO_MANY_REQUESTS, &headers, now),
+            Some(Duration::from_secs(60 * 60))
+        );
+        assert_eq!(
+            retry_delay(StatusCode::REQUEST_TIMEOUT, &headers, now),
+            Some(Duration::from_secs(60 * 60))
+        );
+        let empty = HeaderMap::new();
+        assert_eq!(
+            retry_delay(StatusCode::INTERNAL_SERVER_ERROR, &empty, now),
+            None
+        );
+        assert_eq!(
+            retry_delay(StatusCode::TOO_MANY_REQUESTS, &empty, now),
+            Some(DEFAULT_DELAY)
+        );
     }
 
     #[test]

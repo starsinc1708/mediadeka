@@ -34,7 +34,8 @@ pub(crate) use index::{
 pub(super) use local::like_change as local_like_change;
 pub(crate) use local::playlist_entry;
 pub(crate) use playlist_source::{
-    PlaylistCache, PlaylistReceipt, PlaylistScope, SavedPlaylist, playlist_snapshot_fresh,
+    PlaylistCache, PlaylistReceipt, PlaylistScope, SavedPlaylist, clear as clear_playlist_failures,
+    invalidate_account as invalidate_playlist_account, playlist_snapshot_fresh,
 };
 
 #[derive(Debug)]

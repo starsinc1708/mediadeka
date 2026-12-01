@@ -54,6 +54,13 @@ fn recording(index: usize) -> QueueEntry {
 }
 
 #[test]
+fn failed_preparation_retries_are_bounded() {
+    assert_eq!(retry_delay(1), Some(RETRY_DELAY));
+    assert_eq!(retry_delay(MAX_ATTEMPTS - 1), Some(RETRY_DELAY));
+    assert_eq!(retry_delay(MAX_ATTEMPTS), None);
+}
+
+#[test]
 fn audio_prefetch_only_tracks_the_first_upcoming_occurrence() {
     let (mut prefetch, requests, _wake) = test_prefetch();
     prefetch.replace(vec![recording(1), recording(2)], false);

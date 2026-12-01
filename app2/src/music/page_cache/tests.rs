@@ -5,6 +5,13 @@ use crate::{
 };
 
 const REGION: &str = "ZZ";
+static NEGATIVE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn negative_test_guard() -> std::sync::MutexGuard<'static, ()> {
+    NEGATIVE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 fn album() -> ObjectRef {
     ObjectRef {
@@ -73,6 +80,86 @@ fn stale_snapshot_remains_available_when_revalidation_fails() {
         &query.cached().unwrap().unwrap().data,
         &cached.data
     ));
+}
+
+#[test]
+fn failed_page_load_is_negative_cached_until_its_short_ttl_expires() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let _guard = negative_test_guard();
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let object = album();
+    let query = PageQuery::resolve(&store, &object, None, REGION).unwrap();
+    let flag = AtomicBool::new(false);
+    let calls = AtomicUsize::new(0);
+    let failing = |_: Option<&Credentials>| {
+        calls.fetch_add(1, Ordering::Relaxed);
+        Err(access_error(ErrorKind::Unavailable, "Каталог недоступен."))
+    };
+    let first = query.refresh_with(&flag, failing).unwrap_err();
+    assert_eq!(first.kind, ErrorKind::Unavailable);
+    let second = query
+        .refresh_with(&flag, |_| {
+            panic!("a cached provider failure started another request")
+        })
+        .unwrap_err();
+    assert_eq!(second, first);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+    NEGATIVE.expire_all();
+    let page = query
+        .refresh_with(&flag, |_| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok(MusicPage::new(object.clone(), "Снова доступен".into()))
+        })
+        .unwrap();
+    assert_eq!(page.data.title, "Снова доступен");
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn an_explicit_retry_clears_the_negative_entry_for_the_object() {
+    let _guard = negative_test_guard();
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let object = album();
+    let query = PageQuery::resolve(&store, &object, None, REGION).unwrap();
+    let flag = AtomicBool::new(false);
+    query
+        .refresh_with(&flag, |_| {
+            Err(access_error(ErrorKind::Network, "Нет соединения."))
+        })
+        .unwrap_err();
+    clear_negative_for(&object);
+    let page = query
+        .refresh_with(&flag, |_| {
+            Ok(MusicPage::new(object.clone(), "Повтор удался".into()))
+        })
+        .unwrap();
+    assert_eq!(page.data.title, "Повтор удался");
+}
+
+#[test]
+fn sign_in_failures_are_not_negative_cached() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let _guard = negative_test_guard();
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let query = PageQuery::resolve(&store, &album(), None, REGION).unwrap();
+    let flag = AtomicBool::new(false);
+    let calls = AtomicUsize::new(0);
+    for _ in 0..2 {
+        let error = query
+            .refresh_with(&flag, |_| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Err(access_error(ErrorKind::Expired, "Подтвердите вход."))
+            })
+            .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Expired);
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
 }
 
 #[test]
@@ -532,6 +619,11 @@ fn production_catalog_prefetch_remains_available_offline() {
     assert!(metrics.resident_bytes > 0);
     let latency = metrics.source_latency.unwrap();
     assert!(latency.p95 >= latency.mean);
+
+    invalidate_account(object.provider, &session.profile.id);
+    assert!(lock_resident().entries.is_empty());
+    assert!(NEGATIVE.is_empty());
+
     println!(
         "catalog cold prefetch {:.2} ms, warm to model {:.2} ms, successful source requests 1",
         cold_elapsed.as_secs_f64() * 1_000.,

@@ -2,18 +2,19 @@ use std::{
     collections::{BTreeMap, VecDeque},
     path::PathBuf,
     sync::{Arc, Mutex, PoisonError, atomic::AtomicBool},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use crate::{
     playlist::PlaylistTrack,
-    providers::{Credentials, ErrorKind, HomeItem, ProviderError, catalog},
+    providers::{Credentials, ErrorKind, HomeItem, ProviderError, ProviderId, catalog},
     storage::{Account, CatalogSave, MusicSnapshot, Store, StoreError},
     telemetry,
 };
 
 use super::{
     ArtistDetails, MusicPage, ObjectKind, ObjectRef,
+    negative_cache::NegativeCache,
     shared_reads::{SharedReads, cache_cleared, trace_source},
 };
 
@@ -27,6 +28,7 @@ const DAY_MS: u64 = 24 * HOUR_MS;
 static PENDING: SharedReads<(Key, i64), CachedPage> = SharedReads::new();
 static PENDING_ARTIST: SharedReads<(Key, i64), Option<CachedPage>> = SharedReads::new();
 const ESTIMATED_COUNT_ENTRY_BYTES: usize = size_of::<(String, u64)>() * 2;
+static NEGATIVE: NegativeCache<(Key, i64)> = NegativeCache::new();
 
 pub(crate) fn clear_catalog_cache() -> Result<i64, StoreError> {
     let store = Store::open_default()?;
@@ -34,8 +36,29 @@ pub(crate) fn clear_catalog_cache() -> Result<i64, StoreError> {
     let mut resident = lock_resident();
     resident.retire(store.directory(), generation);
     telemetry::catalog_resident(resident.entries.len(), resident.bytes);
+    NEGATIVE.clear_all();
+    super::search_cache::clear();
+    super::library::clear_playlist_failures();
     telemetry::catalog_invalidated(telemetry::CatalogInvalidation::CacheCleared);
     Ok(generation)
+}
+
+pub(crate) fn invalidate_account(provider: ProviderId, profile_id: &str) {
+    let mut resident = lock_resident();
+    resident.entries.retain(|entry| {
+        !matches!(
+            &entry.key.account,
+            Some(account) if account.provider == provider && account.profile.id == profile_id
+        )
+    });
+    resident.bytes = resident.entries.iter().map(|entry| entry.bytes).sum();
+    telemetry::catalog_resident(resident.entries.len(), resident.bytes);
+    NEGATIVE.retain(|(key, _)| {
+        !matches!(
+            &key.account,
+            Some(account) if account.provider == provider && account.profile.id == profile_id
+        )
+    });
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -233,20 +256,35 @@ impl<'a> PageQuery<'a> {
     ) -> Result<CachedPage, ProviderError> {
         let generation = self.store.catalog_generation().map_err(storage_error)?;
         PENDING.read(&(self.key.clone(), generation), cancelled, || {
-            // A request can reach this slot after another worker has already
-            // committed and finished. Check freshness inside the shared flight.
-            let previous = self.cached().ok().flatten();
-            if let Some(page) = &previous
-                && page.fresh(self.key.object.kind)
-            {
-                return Ok(page.clone());
+            let mut from_negative = false;
+            let result = (|| {
+                let previous = self.cached().ok().flatten();
+                if let Some(page) = &previous
+                    && page.fresh(self.key.object.kind)
+                {
+                    return Ok(page.clone());
+                }
+                if let Some(error) = NEGATIVE.get(&(self.key.clone(), generation), Instant::now()) {
+                    from_negative = true;
+                    return Err(error);
+                }
+                let credentials = self.credentials()?;
+                let mut value = self.read(cancelled, || load(credentials.as_ref()))?;
+                if let Some(previous) = &previous {
+                    retained::retain_existing(&mut value, &previous.data);
+                }
+                self.persist(value, generation)
+            })();
+            match &result {
+                Ok(_) => NEGATIVE.clear(&(self.key.clone(), generation)),
+                Err(error)
+                    if !from_negative && !cancelled.load(std::sync::atomic::Ordering::Relaxed) =>
+                {
+                    NEGATIVE.remember((self.key.clone(), generation), error);
+                }
+                Err(_) => {}
             }
-            let credentials = self.credentials()?;
-            let mut value = self.read(cancelled, || load(credentials.as_ref()))?;
-            if let Some(previous) = &previous {
-                retained::retain_existing(&mut value, &previous.data);
-            }
-            self.persist(value, generation)
+            result
         })
     }
 
@@ -412,6 +450,10 @@ fn lock_resident() -> std::sync::MutexGuard<'static, ResidentCache> {
         generations: BTreeMap::new(),
     });
     CACHE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) fn clear_negative_for(object: &ObjectRef) {
+    NEGATIVE.retain(|(key, _)| key.object != *object);
 }
 
 struct ResidentPage {

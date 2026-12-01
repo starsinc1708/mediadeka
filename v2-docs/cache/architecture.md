@@ -3,10 +3,17 @@ id: cache.architecture
 status: implemented
 type: architecture
 sources:
-  - app2/src/ui/components/artwork/cache.rs
-  - app2/src/ui/components/artwork/cache/refresh.rs
+  - app2/src/music/negative_cache.rs
+  - app2/src/music/page_cache.rs
+  - app2/src/music/search_cache.rs
+  - app2/src/music/library/playlist_source.rs
+  - app2/src/storage/home_cache.rs
   - app2/src/storage/sound_cache.rs
   - app2/src/storage/sound_cache/publish.rs
+  - app2/src/ui/components/artwork/cache.rs
+  - app2/src/ui/components/artwork/cache/refresh.rs
+  - app2/src/ui/components/artwork/disk.rs
+  - app2/src/ui/music/prefetch.rs
 depends_on:
   - persistence.database
   - integrations.authentication
@@ -31,15 +38,24 @@ const ORIGINAL_ENTRIES: usize = 24;
 const ORIGINAL_BYTE_BUDGET: usize = 20 * 1024 * 1024;
 const STALE_ENTRIES: usize = 16;
 const STALE_BYTE_BUDGET: usize = 8 * 1024 * 1024;
+
+const MAX_ENTRIES: usize = 64;
+const NETWORK_FAILURE_TTL: Duration = Duration::from_secs(15);
+const PROVIDER_FAILURE_TTL: Duration = Duration::from_secs(60);
 ```
 
 ## Layers
 
 | Кэш | Владелец | Ключ | Предел |
 | --- | --- | --- | --- |
-| Метаданные провайдера | `music::page_cache` | provider/object/region | TTL и LRU |
+| Метаданные провайдера | `music::page_cache` | provider/object/region/account | TTL и LRU 64 / 16 MiB |
+| Негативные результаты страниц и плейлистов | `music::negative_cache` | scope + generation | 15 с сеть, 60 с площадка, 64 записи |
+| Результаты поиска | `music::search_cache` | provider/account/query | 5 мин свежие, 30 мин stale, 60 с пустые, 64 / 8 MiB |
+| Домашняя подборка | `storage::home_cache` | guest или provider/profile | одна строка на scope, TTL у вызывающего |
+| Снимки плейлистов | `music::library::playlist_source` / SQLite | provider/account/id/generation | 5 мин, 256 слотов / 128 MiB на диске |
+| Тексты | `music::lyrics::request` и SQLite | запись или текст | 30 мин локальные, 15 мин отсутствие, 128 / 8 MiB |
 | HTTP-соединения | `providers::transport` | агент | пул ureq |
-| Обложки на диске | `ui::components::artwork::disk` | source URL | бюджет диска |
+| Обложки на диске | `ui::components::artwork::disk` | source URL | 160 обложек на площадку, 96 MiB |
 | Декодированные варианты | `ArtworkCache::recent` | `ArtworkRequest` | 64 записи / 24 MiB |
 | Сжатые оригиналы | `ArtworkCache::originals` | `ArtworkSource` | 24 / 20 MiB после обработки загрузки |
 | Устаревшие варианты | `ArtworkCache::stale_variants` | `ArtworkRequest` | 16 / 8 MiB |
@@ -62,9 +78,36 @@ const STALE_BYTE_BUDGET: usize = 8 * 1024 * 1024;
 - Prefetch обрабатывает связанные объекты отдельно от ближайших строк.
   Окно опережающего чтения пересчитывается при изменении видимого диапазона,
   включая resize с неизменной первой строкой.
+- Негативный кэш один для страниц и плейлистов: `Network` помнится 15 с,
+  `Rejected`/`InvalidResponse`/`Unavailable` — 60 с; `Expired`, `Revoked`,
+  `Cancelled` и `InvalidInput` не кэшируются. Кнопка «Повторить» снимает
+  запись страницы; явное обновление плейлиста (`force`) обходит кэш.
+- `clear_catalog_cache` очищает resident-страницы, оба негативных кэша и
+  результаты поиска. Отключение или повторное подключение аккаунта удаляет
+  его resident/negative/search/playlist-записи; общие обложки и аудио,
+  на которые ссылается другой профиль, сохраняются.
+- Опережающее чтение каталога выполняется на сетевом пуле с
+  `Priority::Background`; пользовательские загрузки идут как `Interactive`
+  и разбираются первыми. Планировщик отменяет потерявший актуальность полёт
+  при смене маршрута, намерения или видимого окна.
+- Предзагрузка текстов ограничена четырьмя ближайшими записями и
+  приостанавливается, когда панель скрыта. Предзагрузка следующего аудио
+  повторяется не более трёх раз с задержкой 5 с и отменяется при смене
+  очереди.
+- Повторные `Retry-After` ограничены одним часом; cooldown применяется к
+  408, 425, 429, 500, 502, 503 и 504. Счётчики `rate_limits` и
+  `cooldown_blocks` входят в `telemetry::Received`.
 
 ## Implementation
 
+- `app2/src/music/negative_cache.rs`
+- `app2/src/music/page_cache.rs`
+- `app2/src/music/search_cache.rs`
+- `app2/src/music/library/playlist_source.rs`
+- `app2/src/storage/home_cache.rs`
+- `app2/src/ui/music/prefetch.rs`
+- `app2/src/ui/lyrics/prefetch.rs`
+- `app2/src/playback/worker/driver/resolve/prefetch.rs`
 - `app2/src/ui/components/artwork/cache.rs`
 - `app2/src/ui/components/artwork/cache/refresh.rs`
 - `app2/src/storage/sound_cache.rs`

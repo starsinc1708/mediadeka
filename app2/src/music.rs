@@ -6,6 +6,7 @@ pub(crate) mod likes;
 pub(crate) mod links;
 pub(crate) mod lyrics;
 mod matching;
+mod negative_cache;
 mod page_cache;
 pub(crate) mod recommendations;
 pub(crate) mod recording;
@@ -31,6 +32,16 @@ pub use crate::model::{ObjectKind, ObjectRef};
 pub(crate) use artist::{ArtistProfile, ArtistRelease, ArtistReleaseSource};
 pub(crate) use catalog_identity::{CatalogBinding, CatalogEntity, CatalogId};
 pub(crate) use page_cache::{PageReceipt, clear_catalog_cache};
+
+pub(crate) fn clear_page_failure(object: &ObjectRef) {
+    page_cache::clear_negative_for(object);
+}
+
+pub(crate) fn invalidate_account_cache(provider: crate::providers::ProviderId, profile_id: &str) {
+    page_cache::invalidate_account(provider, profile_id);
+    search_cache::invalidate_account(provider, profile_id);
+    library::invalidate_playlist_account(provider, profile_id);
+}
 pub(crate) use service::{
     PageUpdate, PublicInput, ReleaseProfile, ScopedPage, is_soundcloud_set, load_catalog_page,
     load_page, prefetch_page, resolve_public_input,

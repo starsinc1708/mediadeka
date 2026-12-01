@@ -31,6 +31,172 @@ fn folder_worker_wakes_from_empty_profile_and_stops_when_owner_drops() {
 }
 
 #[test]
+fn a_full_rescan_after_a_large_batch_preserves_every_entry() {
+    const COUNT: usize = 200;
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("Music");
+    fs::create_dir(&folder).unwrap();
+    let store = Store::open(directory.path().join("profile")).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let (id, _) = store
+        .connect_local_folder(&folder, &cancelled, |_| {})
+        .unwrap();
+    let root = store.connected_local_folders().unwrap()[0].1.clone();
+    for index in 0..COUNT {
+        fs::write(folder.join(format!("Track {index:03}.wav")), []).unwrap();
+    }
+    assert!(matches!(
+        store.rescan_local_folder(id, &root, &cancelled).unwrap(),
+        FolderScan::Changed
+    ));
+    let copied = store.local_playlist(id).unwrap().unwrap();
+    assert_eq!(copied.tracks.len(), COUNT);
+
+    for index in 0..COUNT {
+        fs::rename(
+            folder.join(format!("Track {index:03}.wav")),
+            folder.join(format!("Moved {index:03}.wav")),
+        )
+        .unwrap();
+    }
+    assert!(matches!(
+        store.rescan_local_folder(id, &root, &cancelled).unwrap(),
+        FolderScan::Changed
+    ));
+    let renamed = store.local_playlist(id).unwrap().unwrap();
+    assert_eq!(renamed.tracks.len(), COUNT);
+    assert!(
+        renamed
+            .tracks
+            .iter()
+            .all(|track| track.title.starts_with("Moved "))
+    );
+
+    for index in (0..COUNT).step_by(2) {
+        fs::remove_file(folder.join(format!("Moved {index:03}.wav"))).unwrap();
+    }
+    assert!(matches!(
+        store.rescan_local_folder(id, &root, &cancelled).unwrap(),
+        FolderScan::Changed
+    ));
+    assert_eq!(
+        store.local_playlist(id).unwrap().unwrap().tracks.len(),
+        COUNT / 2
+    );
+    assert!(matches!(
+        store.rescan_local_folder(id, &root, &cancelled).unwrap(),
+        FolderScan::Unchanged
+    ));
+}
+
+#[test]
+fn repeated_events_keep_the_first_debounce_deadline() {
+    let start = Instant::now();
+    let mut folder = Folder::new(PathBuf::from("fixture"));
+    folder.queue_changes([PathBuf::from("a.wav")], start);
+    let deadline = folder.apply_at.unwrap();
+    folder.queue_changes([PathBuf::from("b.wav")], start + DEBOUNCE / 2);
+    folder.queue_changes([PathBuf::from("c.wav")], start + DEBOUNCE);
+    assert_eq!(folder.apply_at, Some(deadline));
+    assert_eq!(folder.pending.len(), 3);
+}
+
+#[test]
+fn windows_watch_applies_a_large_copy_delete_and_rename_batch() {
+    const COUNT: usize = 400;
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("Music");
+    fs::create_dir(&folder).unwrap();
+    let store = Store::open(directory.path().join("profile")).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let (id, _) = store
+        .connect_local_folder(&folder, &cancelled, |_| {})
+        .unwrap();
+    let mut monitor = FolderMonitor::new(store.clone());
+    monitor.reload().unwrap();
+    monitor.poll(&cancelled);
+
+    for index in 0..COUNT {
+        fs::write(folder.join(format!("Track {index:03}.wav")), []).unwrap();
+    }
+    wait_for_change_within(&mut monitor, &cancelled, id, Duration::from_secs(30));
+    let copied = store.local_playlist_snapshot(id).unwrap().unwrap();
+    assert_eq!(copied.playlist.tracks.len(), COUNT);
+
+    for index in (0..COUNT).step_by(2) {
+        fs::remove_file(folder.join(format!("Track {index:03}.wav"))).unwrap();
+    }
+    wait_for_change_within(&mut monitor, &cancelled, id, Duration::from_secs(30));
+    let trimmed = store.local_playlist_snapshot(id).unwrap().unwrap();
+    assert_eq!(trimmed.playlist.tracks.len(), COUNT / 2);
+    assert!(
+        trimmed
+            .playlist
+            .tracks
+            .iter()
+            .all(|track| track.title.contains("Track"))
+    );
+
+    for index in (1..COUNT).step_by(2) {
+        fs::rename(
+            folder.join(format!("Track {index:03}.wav")),
+            folder.join(format!("Moved {index:03}.wav")),
+        )
+        .unwrap();
+    }
+    wait_for_change_within(&mut monitor, &cancelled, id, Duration::from_secs(30));
+    let renamed = store.local_playlist_snapshot(id).unwrap().unwrap();
+    assert_eq!(renamed.playlist.tracks.len(), COUNT / 2);
+    assert!(
+        renamed
+            .playlist
+            .tracks
+            .iter()
+            .all(|track| track.title.starts_with("Moved "))
+    );
+}
+
+#[test]
+fn windows_watch_recovers_after_a_large_event_burst() {
+    const COUNT: usize = 2_000;
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("Music");
+    fs::create_dir(&folder).unwrap();
+    let store = Store::open(directory.path().join("profile")).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let (id, _) = store
+        .connect_local_folder(&folder, &cancelled, |_| {})
+        .unwrap();
+    let mut monitor = FolderMonitor::new(store.clone());
+    monitor.reload().unwrap();
+    monitor.poll(&cancelled);
+
+    let stem = "a".repeat(120);
+    for index in 0..COUNT {
+        fs::write(folder.join(format!("{stem}{index:04}.wav")), []).unwrap();
+    }
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        monitor.poll(&cancelled);
+        let count = store
+            .local_playlist_snapshot(id)
+            .unwrap()
+            .unwrap()
+            .playlist
+            .tracks
+            .len();
+        if count == COUNT {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the watcher recovered only {count} of {COUNT} tracks"
+        );
+        thread::sleep(WATCH_INTERVAL);
+    }
+}
+
+#[test]
 fn windows_watch_updates_added_moved_and_removed_tracks_and_recovers() {
     let directory = tempfile::tempdir().unwrap();
     let folder = directory.path().join("Music");
@@ -74,7 +240,16 @@ fn windows_watch_updates_added_moved_and_removed_tracks_and_recovers() {
 }
 
 fn wait_for_change(monitor: &mut FolderMonitor, cancelled: &AtomicBool, id: i64) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    wait_for_change_within(monitor, cancelled, id, Duration::from_secs(5));
+}
+
+fn wait_for_change_within(
+    monitor: &mut FolderMonitor,
+    cancelled: &AtomicBool,
+    id: i64,
+    timeout: Duration,
+) {
+    let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         if monitor.poll(cancelled).contains(&id) {
             return;

@@ -2,7 +2,10 @@ use std::{
     collections::VecDeque,
     io::{self, Write},
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicBool},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -31,10 +34,24 @@ const MAX_BYTES: usize = 8 * 1024 * 1024;
 
 type Pages = Arc<[ScopedPage]>;
 static PENDING: SharedReads<Key, Pages> = SharedReads::new();
+static EPOCH: AtomicU64 = AtomicU64::new(0);
 static CACHE: Mutex<Cache> = Mutex::new(Cache {
     entries: VecDeque::new(),
     bytes: 0,
 });
+
+pub(crate) fn clear() {
+    EPOCH.fetch_add(1, Ordering::Relaxed);
+    *lock_cache() = Cache {
+        entries: VecDeque::new(),
+        bytes: 0,
+    };
+}
+
+pub(crate) fn invalidate_account(provider: ProviderId, profile_id: &str) {
+    EPOCH.fetch_add(1, Ordering::Relaxed);
+    lock_cache().retain_account(provider, profile_id);
+}
 
 pub(crate) enum Dispatch {
     Submitted(Instant),
@@ -166,6 +183,7 @@ impl<'a> Search<'a> {
         if let Some(ready_at) = ready_at {
             wait(ready_at, cancelled)?;
         }
+        let epoch = EPOCH.load(Ordering::Relaxed);
         let pages = PENDING.read(&self.key, cancelled, || {
             // Another window may have filled the cache while this query waited.
             if let Some((pages, true)) = lock_cache().read(&self.key, Instant::now()) {
@@ -193,7 +211,9 @@ impl<'a> Search<'a> {
                 .map(|page| scoped(page, Some(account)))
                 .collect();
             let bytes = batch_bytes(&self.key, &pages);
-            lock_cache().insert(self.key.clone(), pages.clone(), bytes, Instant::now());
+            if EPOCH.load(Ordering::Relaxed) == epoch {
+                lock_cache().insert(self.key.clone(), pages.clone(), bytes, Instant::now());
+            }
             Ok(pages)
         })?;
         self.ensure_current()?;
@@ -272,6 +292,13 @@ struct Cache {
 }
 
 impl Cache {
+    fn retain_account(&mut self, provider: ProviderId, profile_id: &str) {
+        self.entries.retain(|entry| {
+            !(entry.key.account.provider == provider && entry.key.account.profile.id == profile_id)
+        });
+        self.bytes = self.entries.iter().map(|entry| entry.bytes).sum();
+    }
+
     fn read(&mut self, key: &Key, now: Instant) -> Option<(Pages, bool)> {
         let index = self.entries.iter().position(|entry| &entry.key == key)?;
         let entry = self.entries.remove(index)?;

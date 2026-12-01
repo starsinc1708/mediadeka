@@ -121,6 +121,16 @@ impl Folder {
         }
     }
 
+    fn queue_changes(&mut self, paths: impl IntoIterator<Item = PathBuf>, now: Instant) {
+        let mut queued = false;
+        for path in paths {
+            queued |= self.pending.insert(path);
+        }
+        if queued {
+            self.apply_at.get_or_insert(now + DEBOUNCE);
+        }
+    }
+
     fn poll(&mut self, store: &Store, id: i64, cancelled: &AtomicBool) -> bool {
         let now = Instant::now();
         let online = self.root.is_dir();
@@ -138,12 +148,7 @@ impl Folder {
         if let Some(watch) = &mut self.watch {
             match watch.poll() {
                 Ok(WatchEvent::Quiet) => {}
-                Ok(WatchEvent::Changed(paths)) => {
-                    if !paths.is_empty() {
-                        self.pending.extend(paths);
-                        self.apply_at = Some(now + DEBOUNCE);
-                    }
-                }
+                Ok(WatchEvent::Changed(paths)) => self.queue_changes(paths, now),
                 Ok(WatchEvent::Overflow) => reconcile = true,
                 Err(_) => {
                     self.watch = None;

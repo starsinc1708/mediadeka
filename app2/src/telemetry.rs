@@ -14,6 +14,8 @@ use crate::model::{ProviderId, provider_index};
 static API_BYTES: AtomicU64 = AtomicU64::new(0);
 static ARTWORK_BYTES: AtomicU64 = AtomicU64::new(0);
 static API_REQUESTS: AtomicU64 = AtomicU64::new(0);
+static RATE_LIMITS: AtomicU64 = AtomicU64::new(0);
+static COOLDOWN_BLOCKS: AtomicU64 = AtomicU64::new(0);
 static JOINED_READS: AtomicU64 = AtomicU64::new(0);
 static CATALOG_FRESH: AtomicU64 = AtomicU64::new(0);
 static CATALOG_STALE: AtomicU64 = AtomicU64::new(0);
@@ -42,6 +44,8 @@ pub(crate) struct Received {
     pub api_bytes: u64,
     pub artwork_bytes: u64,
     pub api_requests: u64,
+    pub rate_limits: u64,
+    pub cooldown_blocks: u64,
     pub joined_reads: u64,
 }
 
@@ -50,8 +54,18 @@ pub(crate) fn received() -> Received {
         api_bytes: API_BYTES.load(Ordering::Relaxed),
         artwork_bytes: ARTWORK_BYTES.load(Ordering::Relaxed),
         api_requests: API_REQUESTS.load(Ordering::Relaxed),
+        rate_limits: RATE_LIMITS.load(Ordering::Relaxed),
+        cooldown_blocks: COOLDOWN_BLOCKS.load(Ordering::Relaxed),
         joined_reads: JOINED_READS.load(Ordering::Relaxed),
     }
+}
+
+pub(crate) fn rate_limited() {
+    RATE_LIMITS.fetch_add(1, Ordering::Relaxed);
+}
+
+pub(crate) fn cooldown_blocked() {
+    COOLDOWN_BLOCKS.fetch_add(1, Ordering::Relaxed);
 }
 
 pub(crate) fn api_request(

@@ -1078,6 +1078,7 @@ impl MainView {
                     )
                     .tab_order(39)
                     .on_click(cx.listener(move |view, _, _, cx| {
+                        crate::music::clear_page_failure(&target.object);
                         view.load_music_object(target.clone(), cx);
                     }))
                 };

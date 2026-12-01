@@ -18,6 +18,24 @@ use super::{Resolved, speculative};
 
 const PREPARED_LIFETIME: Duration = Duration::from_secs(45);
 const RENEW_AFTER: Duration = PREPARED_LIFETIME.saturating_sub(PREFETCH_TAIL);
+const RETRY_DELAY: Duration = Duration::from_secs(5);
+const MAX_ATTEMPTS: usize = 3;
+const CANCELLATION_POLL: Duration = Duration::from_millis(250);
+
+fn retry_delay(attempts: usize) -> Option<Duration> {
+    (attempts < MAX_ATTEMPTS).then_some(RETRY_DELAY)
+}
+
+fn wait_for_retry(cancelled: &AtomicBool) -> bool {
+    let deadline = Instant::now() + RETRY_DELAY;
+    while Instant::now() < deadline {
+        if cancelled.load(Ordering::Acquire) {
+            return false;
+        }
+        thread::sleep(CANCELLATION_POLL.min(deadline.saturating_duration_since(Instant::now())));
+    }
+    !cancelled.load(Ordering::Acquire)
+}
 
 #[derive(Clone, Default)]
 pub(in crate::playback::worker::driver) struct Ticket(Arc<SharedTicket>);
@@ -91,12 +109,23 @@ impl Prefetch {
                     else {
                         continue;
                     };
-                    if !ticket.0.cancelled.load(Ordering::Acquire)
-                        && let Some(stream) = speculative(&entry, &ticket.0.cancelled)
-                        && let Ok(mut value) = ticket.0.value.lock()
-                        && !ticket.0.cancelled.load(Ordering::Acquire)
-                    {
-                        *value = Some((Instant::now(), stream));
+                    let mut attempts = 0;
+                    loop {
+                        if ticket.0.cancelled.load(Ordering::Acquire) {
+                            break;
+                        }
+                        if let Some(stream) = speculative(&entry, &ticket.0.cancelled) {
+                            if let Ok(mut value) = ticket.0.value.lock()
+                                && !ticket.0.cancelled.load(Ordering::Acquire)
+                            {
+                                *value = Some((Instant::now(), stream));
+                            }
+                            break;
+                        }
+                        attempts += 1;
+                        if retry_delay(attempts).is_none() || !wait_for_retry(&ticket.0.cancelled) {
+                            break;
+                        }
                     }
                     ticket.0.finished.store(true, Ordering::Release);
                     #[cfg(test)]

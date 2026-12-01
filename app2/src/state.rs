@@ -532,6 +532,7 @@ impl Request {
                     self.check_cancelled()?;
                     return Err(missing_account());
                 };
+                crate::music::invalidate_account_cache(session.provider, &session.profile.id);
                 if self.selected_account.is_some()
                     && matches!(&route, Startup::Account(account) if account.provider == session.provider && account.profile.id == session.profile.id)
                 {
@@ -547,6 +548,7 @@ impl Request {
             )? {
                 return Ok(Screen::Cancelled(self.intent));
             }
+            crate::music::invalidate_account_cache(session.provider, &session.profile.id);
             let result = providers::load_home(&session, self.cancel_flag());
             Ok(self.account_home(store, session, result))
         })
@@ -577,6 +579,7 @@ impl Request {
             self.check_cancelled()?;
             return Err(missing_account());
         };
+        crate::music::invalidate_account_cache(provider, id);
         if provider == ProviderId::SoundCloud
             && let Err(error) = providers::clear_soundcloud_browser_session(
                 store.directory(),

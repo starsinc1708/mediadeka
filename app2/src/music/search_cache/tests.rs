@@ -205,6 +205,14 @@ fn catalog_search_coalesces_warm_spelling_and_preserves_stale_offline() {
     cache.insert(next.clone(), cold.pages.clone(), MAX_BYTES / 2 + 1, now);
     assert!(cache.read(&cold_key, now).is_none());
     assert!(cache.read(&next, now).is_some());
+    drop(cache);
+
+    invalidate_account(ProviderId::YandexMusic, "83160");
+    assert!(lock_cache().entries.is_empty());
+    let epoch = EPOCH.load(Ordering::Relaxed);
+    clear();
+    assert!(lock_cache().entries.is_empty());
+    assert_eq!(EPOCH.load(Ordering::Relaxed), epoch + 1);
 
     println!(
         "search cold with debounce {:.2} ms, warm {:.2} ms, one successful catalog request",

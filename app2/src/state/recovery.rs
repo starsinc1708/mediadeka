@@ -145,7 +145,12 @@ pub(super) fn restore_connection(
                     credentials: credentials.clone(),
                     capabilities: account.capabilities,
                 };
-                let _ = store.update_account(&rotated, &account, || Some(()))?;
+                if store
+                    .update_account(&rotated, &account, || Some(()))
+                    .unwrap_or(false)
+                {
+                    crate::music::invalidate_account_cache(provider, &rotated.profile.id);
+                }
             }
             if error.kind == ErrorKind::Revoked && !cancelled.load(Ordering::Relaxed) {
                 store.forget_music_account(&account)?;
@@ -190,6 +195,7 @@ pub(super) fn restore_connection(
         if !store.update_account(&session, &account, || Some(()))? {
             return Err(missing_account());
         }
+        crate::music::invalidate_account_cache(provider, &session.profile.id);
     } else if store.account(provider, &account.profile.id)?.as_ref() != Some(&account) {
         return Err(missing_account());
     }
