@@ -81,6 +81,10 @@ pub(super) struct MusicUi {
 }
 
 impl MusicUi {
+    pub(in crate::ui) fn is_saving_collection_display(&self) -> bool {
+        self.collection_views.is_saving()
+    }
+
     pub(super) fn new(cx: &mut Context<MainView>) -> Self {
         let filter = cx.new(|cx| {
             search_input::editor("music-filter", "Название, исполнитель или ссылка", 30, cx)

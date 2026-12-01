@@ -421,9 +421,6 @@ impl MainView {
                 cx.notify();
             })
         });
-        let (track_density, track_column_visibility) = crate::storage::Store::open_default()
-            .and_then(|store| store.track_display())
-            .unwrap_or_default();
         let mut view = Self {
             state: State::default(),
             workspace: Workspace::new(window, cx),
@@ -471,8 +468,8 @@ impl MainView {
             connection_focus_pending: false,
             settings_focus_pending: None,
             appearance,
-            track_density,
-            track_column_visibility,
+            track_density: Default::default(),
+            track_column_visibility: Default::default(),
             appearance_error: None,
             appearance_notice: None,
             gallery_open: false,
@@ -564,7 +561,27 @@ impl MainView {
             })
             .detach();
         }
+        view.load_track_display(cx);
         view
+    }
+
+    fn load_track_display(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |view, cx| {
+            let (density, columns) = cx
+                .background_executor()
+                .spawn(async {
+                    crate::storage::Store::open_default()
+                        .and_then(|store| store.track_display())
+                        .unwrap_or_default()
+                })
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                view.track_density = density;
+                view.track_column_visibility = columns;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     #[cfg(feature = "capture")]

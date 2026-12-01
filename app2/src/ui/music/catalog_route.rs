@@ -24,6 +24,7 @@ pub(in crate::ui) fn binding(target: &MusicTarget) -> Option<CatalogBinding> {
 
 /// Known aliases converge before history comparison. New bindings are written
 /// by the page's background request so opening a page does not wait on a writer.
+#[cfg(test)]
 pub(in crate::ui) fn resolve_route(store: &Store, route: Route) -> Route {
     match route {
         Route::Object(target) if is_catalogue_kind(target.object.kind) => {
@@ -44,19 +45,6 @@ pub(in crate::ui) fn resolve_route(store: &Store, route: Route) -> Route {
             hint,
         },
         other => other,
-    }
-}
-
-pub(in crate::ui) fn canonical_route(route: Route) -> Route {
-    if route
-        .music_target()
-        .is_none_or(|target| !is_catalogue_kind(target.object.kind))
-    {
-        return route;
-    }
-    match Store::open_default() {
-        Ok(store) => resolve_route(&store, route),
-        Err(_) => route,
     }
 }
 
@@ -94,26 +82,44 @@ impl MainView {
     ) -> bool {
         let value = value.trim();
         let link = catalog_address(value);
-        if link.is_none() && !value.starts_with("http://") && !value.starts_with("https://") {
+        let url = value.starts_with("http://") || value.starts_with("https://");
+        if link.is_none() && !url {
             return false;
         }
-        let entity = match (Store::open_default(), link) {
-            (Ok(store), Some((kind, id))) => store
-                .catalog_entity(&id)
-                .ok()
-                .flatten()
-                .filter(|entity| entity.kind == kind),
-            (Ok(store), None) if value.starts_with("http://") || value.starts_with("https://") => {
-                let profile = self.connected_provider_profile(ProviderId::Jellyfin);
-                store.catalog_by_address(value, profile).ok().flatten()
-            }
-            _ => None,
-        };
-        if let Some(route) = entity.and_then(route_to_entity) {
-            self.navigate(route, window, cx);
-            return true;
-        }
-        false
+        let profile = self
+            .connected_provider_profile(ProviderId::Jellyfin)
+            .map(str::to_owned);
+        let query = value.to_owned();
+        let selection = self.workspace.routes.selection().0;
+        cx.spawn_in(window, async move |view, cx| {
+            let entity = cx
+                .background_executor()
+                .spawn(async move {
+                    let store = Store::open_default().ok()?;
+                    match link {
+                        Some((kind, id)) => store
+                            .catalog_entity(&id)
+                            .ok()
+                            .flatten()
+                            .filter(|entity| entity.kind == kind),
+                        None => store
+                            .catalog_by_address(&query, profile.as_deref())
+                            .ok()
+                            .flatten(),
+                    }
+                })
+                .await;
+            let Some(route) = entity.and_then(route_to_entity) else {
+                return;
+            };
+            let _ = view.update_in(cx, |view, window, cx| {
+                if view.workspace.routes.selection().0 == selection {
+                    view.navigate(route, window, cx);
+                }
+            });
+        })
+        .detach();
+        true
     }
 
     pub(in crate::ui) fn catalog_permalink(&self) -> Option<String> {

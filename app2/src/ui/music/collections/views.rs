@@ -19,6 +19,16 @@ pub(in crate::ui::music) struct CollectionViews {
     albums: Option<CollectionDisplay>,
     playlists: Option<CollectionDisplay>,
     error: Option<String>,
+    loading: [bool; 2],
+    saving: [bool; 2],
+    pending: [Option<CollectionDisplayChange>; 2],
+}
+
+fn slot_index(kind: CollectionKind) -> usize {
+    match kind {
+        CollectionKind::Albums => 0,
+        CollectionKind::Playlists => 1,
+    }
 }
 
 impl LibraryTab {
@@ -47,17 +57,102 @@ impl CollectionViews {
         }
     }
 
-    pub(super) fn load(&mut self, kind: CollectionKind) {
-        if self.slot(kind).is_some() {
+    pub(super) fn load(&mut self, kind: CollectionKind, cx: &mut Context<MainView>) {
+        let index = slot_index(kind);
+        if self.slot(kind).is_some() || self.loading[index] {
             return;
         }
-        match Store::open_default().and_then(|store| store.collection_display(kind)) {
-            Ok(display) => {
-                *self.slot(kind) = Some(display);
-                self.error = None;
+        self.loading[index] = true;
+        cx.spawn(async move |view, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    Store::open_default().and_then(|store| store.collection_display(kind))
+                })
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                let views = &mut view.music.collection_views;
+                views.loading[index] = false;
+                match result {
+                    // A save may have filled the slot while this read was in flight.
+                    Ok(display) if views.slot(kind).is_none() => {
+                        *views.slot(kind) = Some(display);
+                        views.error = None;
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        views.error = Some(format!("Не удалось прочитать вид коллекции. {error}"))
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Save the latest view change in the background; pointer drags coalesce into
+    /// one pending write per collection kind.
+    fn save(
+        &mut self,
+        kind: CollectionKind,
+        change: CollectionDisplayChange,
+        cx: &mut Context<MainView>,
+    ) {
+        let index = slot_index(kind);
+        if let Some(display) = self.slot(kind) {
+            match change {
+                CollectionDisplayChange::View(view) => display.view = view,
+                CollectionDisplayChange::CardEdge(edge) => display.card_edge = edge,
             }
-            Err(error) => self.error = Some(format!("Не удалось прочитать вид коллекции. {error}")),
         }
+        self.pending[index] = Some(change);
+        if self.saving[index] {
+            return;
+        }
+        self.saving[index] = true;
+        cx.spawn(async move |view, cx| {
+            loop {
+                let change = view
+                    .update(cx, |view, _| {
+                        view.music.collection_views.pending[index].take()
+                    })
+                    .ok()
+                    .flatten();
+                let Some(change) = change else {
+                    break;
+                };
+                let result = cx
+                    .background_executor()
+                    .spawn(async move {
+                        Store::open_default()
+                            .and_then(|store| store.save_collection_display(kind, change))
+                    })
+                    .await;
+                let _ = view.update(cx, |view, cx| {
+                    let views = &mut view.music.collection_views;
+                    match result {
+                        Ok(display) => {
+                            *views.slot(kind) = Some(display);
+                            views.error = None;
+                        }
+                        Err(error) => {
+                            views.error =
+                                Some(format!("Не удалось сохранить вид коллекции. {error}"))
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+            let _ = view.update(cx, |view, cx| {
+                view.music.collection_views.saving[index] = false;
+                view.finish_shutdown(cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::ui) fn is_saving(&self) -> bool {
+        (0..2).any(|index| self.saving[index] || self.pending[index].is_some())
     }
 }
 
@@ -77,15 +172,7 @@ impl MainView {
         if same {
             return;
         }
-        match Store::open_default().and_then(|store| store.save_collection_display(kind, change)) {
-            Ok(display) => {
-                *views.slot(kind) = Some(display);
-                views.error = None;
-            }
-            Err(error) => {
-                views.error = Some(format!("Не удалось сохранить вид коллекции. {error}"))
-            }
-        }
+        self.music.collection_views.save(kind, change, cx);
         cx.notify();
     }
 

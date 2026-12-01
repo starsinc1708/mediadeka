@@ -23,10 +23,7 @@ use super::{
     components::scrollbar::scroll_offset,
     design_system::adaptive_layout::{AdaptiveContent, LayoutBand},
     fluid_glass::ShellGeometry,
-    music::{
-        catalog_route::canonical_route,
-        detail::hero_motion::{HERO_ARTWORK_SPAN, HeroMotion},
-    },
+    music::detail::hero_motion::{HERO_ARTWORK_SPAN, HeroMotion},
 };
 pub(super) use content_timing::ContentSample;
 use routes::Routes;
@@ -464,10 +461,8 @@ impl MainView {
         if self.workspace.startup.loading {
             return;
         }
-        let route = canonical_route(route);
-        if route.catalog_id().is_some() {
-            self.normalize_catalog_route();
-        }
+        // Catalogue aliases are resolved by the page's background request,
+        // which promotes the route when the canonical entity arrives.
         if self.workspace.routes.current().same_destination(&route) {
             return;
         }
@@ -608,7 +603,6 @@ impl MainView {
     }
 
     fn show_route_with(&mut self, immediate: bool, cx: &mut Context<Self>) {
-        self.normalize_catalog_route();
         self.cancel_fluid_row_launch(cx);
         self.persist_workspace_route(cx);
         let page = self.music_page();
@@ -639,11 +633,6 @@ impl MainView {
             self.open_history_route(cx);
         }
         cx.notify();
-    }
-
-    fn normalize_catalog_route(&mut self) {
-        let route = canonical_route(self.workspace.routes.current().clone());
-        self.workspace.routes.replace_current(route);
     }
 
     fn restore_scroll_state(&mut self) {

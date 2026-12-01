@@ -224,7 +224,7 @@ impl MainView {
         });
         self.music.collections.init(location, cx);
         if let Some(kind) = tab.collection_kind() {
-            self.music.collection_views.load(kind);
+            self.music.collection_views.load(kind, cx);
         }
         self.sync_library_local_playlists(cx);
         self.load_music_collections(tab, cx);

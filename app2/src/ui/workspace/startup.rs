@@ -275,6 +275,7 @@ impl MainView {
             || self.pins.is_writing()
             || self.panel.is_saving()
             || self.likes.is_writing()
+            || self.music.is_saving_collection_display()
     }
 
     fn start_shutdown_timer(&mut self, cx: &mut Context<Self>) {
