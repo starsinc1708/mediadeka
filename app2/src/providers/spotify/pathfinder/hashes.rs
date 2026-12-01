@@ -1,5 +1,5 @@
 use std::{
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -18,7 +18,7 @@ const PAGE_LIMIT: u64 = 1024 * 1024;
 const BUNDLE_LIMIT: u64 = 12 * 1024 * 1024;
 const REGISTRY_MAX_OPERATIONS: usize = 32;
 
-static BUNDLE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+static BUNDLE: Mutex<Option<(Instant, Arc<String>)>> = Mutex::new(None);
 static HOME: Mutex<Option<Discovered>> = Mutex::new(None);
 static BROWSE: Mutex<Option<Discovered>> = Mutex::new(None);
 static SEARCH: Mutex<Option<Discovered>> = Mutex::new(None);
@@ -79,7 +79,7 @@ fn discover(operation: Operation) -> Option<String> {
     registry_hash(&value, operation.name())
 }
 
-fn bundle_script(agent: &Agent) -> Option<String> {
+fn bundle_script(agent: &Agent) -> Option<Arc<String>> {
     let cached = BUNDLE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -88,8 +88,9 @@ fn bundle_script(agent: &Agent) -> Option<String> {
         return Some(script);
     }
     let page = public_text(agent, SPOTIFY_WEB, PAGE_LIMIT)?;
-    let script = public_text(agent, desktop_bundle(&page)?, BUNDLE_LIMIT)?;
-    *BUNDLE.lock().unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), script.clone()));
+    let script = Arc::new(public_text(agent, desktop_bundle(&page)?, BUNDLE_LIMIT)?);
+    *BUNDLE.lock().unwrap_or_else(PoisonError::into_inner) =
+        Some((Instant::now(), Arc::clone(&script)));
     Some(script)
 }
 
