@@ -65,7 +65,7 @@ const COMPACT: Probes = Probes {
     player_artist: [70, 358, 192, 372],
     queue_text: [120, 175, 255, 197],
     search_field_border: [240, 8, 350, 14],
-    search_focus: [370, 169, 670, 182],
+    search_focus: [370, 158, 670, 169],
 };
 
 pub(super) fn verify(

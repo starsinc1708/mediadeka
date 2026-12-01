@@ -891,18 +891,24 @@ fn press(raw: AnyWindowHandle, id: &str, cx: &mut AsyncApp) -> gpui::Result<()> 
 }
 
 fn focus(raw: AnyWindowHandle, id: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
-    let tree = snapshot(raw, cx)?;
+    let mut tree = snapshot(raw, cx)?;
     require(
         by_element(&tree, id).is_some(),
         &format!("В дереве GPUI отсутствует {id}."),
     )?;
-    for _ in 0..=tree["frame"]["tab_stop_count"].as_u64().unwrap_or(64) {
-        if focused(&snapshot(raw, cx)?) == Some(id) {
+    let mut visited = std::collections::HashSet::new();
+    loop {
+        let current = focused(&tree);
+        if current == Some(id) {
             return Ok(());
         }
+        let position = current.or_else(|| tree["gpui_focus"].as_str());
+        if !visited.insert(position.map(str::to_owned)) {
+            return Err(io::Error::other(format!("Фокус GPUI не дошёл до {id}.")).into());
+        }
         key(raw, "tab", cx)?;
+        tree = snapshot(raw, cx)?;
     }
-    Err(io::Error::other(format!("Фокус GPUI не дошёл до {id}.")).into())
 }
 
 fn key(raw: AnyWindowHandle, value: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
