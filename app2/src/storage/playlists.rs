@@ -21,6 +21,8 @@ pub(crate) use imports::{ImportProgress, is_m3u_path};
 pub(super) const TAG_CACHE_MIGRATION: &str = imports::TAG_CACHE_MIGRATION;
 pub(super) const LIBRARY_LOOKUP_MIGRATION: &str =
     "CREATE INDEX local_playlist_track_path ON local_playlist_track(path);";
+pub(super) const LIBRARY_ORDER_MIGRATION: &str =
+    "CREATE INDEX local_playlist_track_added ON local_playlist_track(added, playlist_id, ordinal);";
 pub(super) const LOCAL_PLAYLIST_REVISION_MIGRATION: &str = "ALTER TABLE local_playlist ADD COLUMN revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0);";
 
 pub(super) const MIGRATION: &str = "CREATE TABLE local_playlist (

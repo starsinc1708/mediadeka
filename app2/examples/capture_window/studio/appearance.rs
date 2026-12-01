@@ -1,9 +1,8 @@
-//! Native acceptance of the in-app shell and palette choice.
+//! Native acceptance of the in-app palette choice.
 //!
-//! The palette is selected through the keyboard in the settings page. The
-//! shell and palette are then reopened in a separate process that reads the
-//! same profile without `MEDIADEKA_GUI`, proving the saved choice survives a
-//! restart.
+//! The palette is selected through the keyboard in the settings page. It is
+//! then reopened in a separate process that reads the same profile, proving
+//! the saved choice survives a restart.
 
 use std::{
     env, fs, io,
@@ -26,8 +25,6 @@ use super::{
     focus, focused, frame, key, named, node, node_label, press, require, snapshot, wait,
 };
 
-const SHELL_FLUID: &str = "fluid-glass";
-const SHELL_CLASSIC: &str = "classic";
 const ARTWORK: &str = "https://i.scdn.co/image/fluid-scroll-album";
 
 pub(super) async fn verify(
@@ -100,15 +97,14 @@ pub(super) async fn verify(
         cx,
     )?;
     require_node(&tree, "settings-appearance")?;
-    for id in ["appearance-shell-fluid", "appearance-shell-classic"] {
-        require_node(&tree, id)?;
-    }
     for palette in GlassPalette::ALL {
         require_node(&tree, &format!("appearance-palette-{}", palette.as_str()))?;
     }
     require(
-        node(&tree, "appearance-restart-notice").is_none(),
-        "Без смены оболочки предложение перезапуска не показывается.",
+        node(&tree, "appearance-shell-fluid").is_none()
+            && node(&tree, "appearance-shell-classic").is_none()
+            && node(&tree, "appearance-restart-notice").is_none(),
+        "В настройках не должно остаться выбора оболочки и перезапуска.",
     )?;
     verify_track_display(raw, scene, output, profile, cx)?;
 
@@ -165,50 +161,18 @@ pub(super) async fn verify(
         "Авто не восстановило палитру текущей обложки без перехода.",
     )?;
 
-    // Saving a different shell exposes the restart action.
-    focus(raw, &named("appearance-shell-classic"), cx)?;
-    key(raw, "enter", cx)?;
-    wait(cx, "предложение перезапуска", |cx| {
-        let tree = snapshot(raw, cx)?;
-        Ok((node(&tree, "appearance-restart-notice").is_some()
-            && node(&tree, "appearance-restart").is_some())
-        .then_some(()))
-    })
-    .await?;
-    draw(
-        raw,
-        scene,
-        Some(&output.join(format!("restart-{}.png", scene.name))),
-        cx,
-    )?;
-    require(
-        window
-            .update(cx, |view, _, _| view.saved_appearance_for_capture())?
-            .0
-            == SHELL_CLASSIC,
-        "Выбранная классическая оболочка не попала в состояние профиля.",
-    )?;
-    wait_for_saved(profile, SHELL_CLASSIC, "auto", cx).await?;
-    let classic = reopen_saved(output, profile, SHELL_CLASSIC, "auto", cx).await?;
-    require(
-        classic["active_fluid_glass"] == false,
-        "Перезапуск с сохранённой классической оболочкой открыл Fluid Glass.",
-    )?;
-
-    // Choose Fluid Glass and a fixed palette, then reopen again.
-    focus(raw, &named("appearance-shell-fluid"), cx)?;
-    key(raw, "enter", cx)?;
+    // Choose a fixed palette, then reopen the profile to prove it persists.
     focus(raw, &named("appearance-palette-ultraviolet"), cx)?;
     key(raw, "enter", cx)?;
     require(
         theme(window, cx)? == Some("ultraviolet"),
-        "Палитра Ultraviolet не применилась после возврата Fluid Glass.",
+        "Палитра Ultraviolet не применилась.",
     )?;
-    wait_for_saved(profile, SHELL_FLUID, "ultraviolet", cx).await?;
-    let fluid = reopen_saved(output, profile, SHELL_FLUID, "ultraviolet", cx).await?;
+    wait_for_saved(profile, "ultraviolet", cx).await?;
+    let fluid = reopen_saved(output, profile, "ultraviolet", cx).await?;
     require(
         fluid["active_fluid_glass"] == true && fluid["theme"] == "ultraviolet",
-        "Перезапуск не восстановил Fluid Glass с сохранённой палитрой.",
+        "Перезапуск не восстановил сохранённую палитру Fluid Glass.",
     )?;
 
     focus(raw, &named("appearance-palette-auto"), cx)?;
@@ -273,15 +237,12 @@ pub(super) async fn verify(
             "scene": scene.name,
             "keyboard_palettes": GlassPalette::ALL.map(GlassPalette::as_str),
             "editorial_menus": true,
-            "restart_notice": true,
-            "saved_shell": SHELL_FLUID,
             "saved_palette": "auto",
-            "reopened_classic": classic,
             "reopened_fluid": fluid,
         }))?,
     )?;
     println!(
-        "{}: палитры с клавиатуры, перезапуск классической и Fluid Glass оболочек проверены",
+        "{}: палитры с клавиатуры и перезапуск сохранённой палитры проверены",
         scene.name
     );
     Ok(())
@@ -535,33 +496,25 @@ fn theme(window: WindowHandle<MainView>, cx: &mut AsyncApp) -> gpui::Result<Opti
     window.update(cx, |view, _, cx| view.fluid_glass_theme_for_capture(cx))
 }
 
-fn saved(profile: &Path) -> Option<(String, String)> {
+fn saved(profile: &Path) -> Option<String> {
     let connection = Connection::open(profile.join("mediadeka.sqlite3")).ok()?;
     connection
         .query_row(
-            "SELECT shell, glass_palette FROM appearance WHERE id = 1",
+            "SELECT glass_palette FROM appearance WHERE id = 1",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.get(0),
         )
         .ok()
 }
 
-async fn wait_for_saved(
-    profile: &Path,
-    shell: &str,
-    palette: &str,
-    cx: &mut AsyncApp,
-) -> gpui::Result<()> {
+async fn wait_for_saved(profile: &Path, palette: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        if saved(profile).is_some_and(|value| value == (shell.to_owned(), palette.to_owned())) {
+        if saved(profile).is_some_and(|value| value == palette) {
             return Ok(());
         }
         if Instant::now() >= deadline {
-            return Err(io::Error::other(format!(
-                "Профиль не сохранил оболочку {shell} и палитру {palette}."
-            ))
-            .into());
+            return Err(io::Error::other(format!("Профиль не сохранил палитру {palette}.")).into());
         }
         cx.background_executor()
             .timer(Duration::from_millis(40))
@@ -572,22 +525,19 @@ async fn wait_for_saved(
 async fn reopen_saved(
     output: &Path,
     profile: &Path,
-    shell: &str,
     palette: &str,
     cx: &mut AsyncApp,
 ) -> gpui::Result<Value> {
     let executable = env::current_exe()?;
-    let directory = output.join(format!("reopen-{shell}"));
+    let directory = output.join(format!("reopen-{palette}"));
     fs::create_dir_all(&directory)?;
     let mut command = Command::new(executable);
     command
         .arg("--appearance-reopen")
         .arg(profile)
         .arg(&directory)
-        .arg(shell)
         .arg(palette);
     for name in [
-        "MEDIADEKA_GUI",
         "MEDIADEKA_GLASS_THEME",
         "MEDIADEKA_GLASS_EFFECTS",
         "MEDIADEKA_GLASS_QUALITY",
@@ -601,17 +551,16 @@ async fn reopen_saved(
     require(
         result.status.success(),
         &format!(
-            "Перезапуск {shell} завершился с {}: {}",
+            "Перезапуск с палитрой {palette} завершился с {}: {}",
             result.status,
             String::from_utf8_lossy(&result.stderr)
         ),
     )?;
     let report: Value = serde_json::from_slice(&fs::read(directory.join("reopen.json"))?)?;
     require(
-        report["saved_shell"] == shell
-            && report["saved_palette"] == palette
-            && report["active_fluid_glass"] == (shell == SHELL_FLUID)
-            && (shell != SHELL_FLUID || report["theme"] == palette),
+        report["saved_palette"] == palette
+            && report["active_fluid_glass"] == true
+            && report["theme"] == palette,
         "Перезапущенный процесс не восстановил сохранённое оформление.",
     )?;
     cx.background_executor()
@@ -620,19 +569,13 @@ async fn reopen_saved(
     Ok(report)
 }
 
-/// A normal launch of the capture executable without `MEDIADEKA_GUI` on the
-/// same profile. The window is hidden; the report is the restart evidence.
+/// A normal launch of the capture executable on the same profile. The window
+/// is hidden; the report is the restart evidence.
 pub(crate) fn reopen(args: impl Iterator<Item = std::ffi::OsString>) -> gpui::Result<()> {
     let mut args = args;
-    let usage = || {
-        io::Error::other("--appearance-reopen <профиль> <каталог> <fluid-glass|classic> <палитра>")
-    };
+    let usage = || io::Error::other("--appearance-reopen <профиль> <каталог> <палитра>");
     let profile = args.next().map(PathBuf::from).ok_or_else(usage)?;
     let output = args.next().map(PathBuf::from).ok_or_else(usage)?;
-    let shell = args
-        .next()
-        .and_then(|value| value.into_string().ok())
-        .ok_or_else(usage)?;
     let palette = args
         .next()
         .and_then(|value| value.into_string().ok())
@@ -654,10 +597,9 @@ pub(crate) fn reopen(args: impl Iterator<Item = std::ffi::OsString>) -> gpui::Re
         .unwrap_or_else(|error| fail(error));
         cx.spawn(async move |cx| {
             let result = (|| -> gpui::Result<Value> {
-                let (saved_shell, saved_palette) =
+                let saved_palette =
                     window.update(cx, |view, _, _| view.saved_appearance_for_capture())?;
-                let active_fluid_glass =
-                    window.update(cx, |view, _, _| view.uses_fluid_glass_for_capture())?;
+                let active_fluid_glass = true;
                 let theme =
                     window.update(cx, |view, _, cx| view.fluid_glass_theme_for_capture(cx))?;
                 let visual = window.update(cx, |view, _, _| view.visual_for_capture())?;
@@ -675,7 +617,6 @@ pub(crate) fn reopen(args: impl Iterator<Item = std::ffi::OsString>) -> gpui::Re
                     cx,
                 )?;
                 let report = json!({
-                    "saved_shell": saved_shell,
                     "saved_palette": saved_palette,
                     "active_fluid_glass": active_fluid_glass,
                     "theme": theme,
@@ -687,7 +628,6 @@ pub(crate) fn reopen(args: impl Iterator<Item = std::ffi::OsString>) -> gpui::Re
                         "quality": visual.quality.as_str(),
                         "surface": { "opacity": visual.surface.opacity, "blur": visual.surface.blur, "neutral": visual.surface.neutral },
                     },
-                    "expected_shell": shell,
                     "expected_palette": palette,
                 });
                 fs::write(
@@ -695,10 +635,9 @@ pub(crate) fn reopen(args: impl Iterator<Item = std::ffi::OsString>) -> gpui::Re
                     serde_json::to_vec_pretty(&report)?,
                 )?;
                 require(
-                    saved_shell == shell
-                        && saved_palette == palette
-                        && active_fluid_glass == (shell == SHELL_FLUID)
-                        && (shell != SHELL_FLUID || theme == Some(palette.as_str())),
+                    saved_palette == palette
+                        && active_fluid_glass
+                        && theme == Some(palette.as_str()),
                     &format!("Новый процесс не совпал с сохранённым оформлением: {report}"),
                 )?;
                 Ok(report)

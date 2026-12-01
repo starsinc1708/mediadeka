@@ -41,8 +41,7 @@ impl MainView {
     ) -> Option<CollapsingMediaHero> {
         let detail = self.displayed_music_object()?;
         let page = &detail.data.as_ref()?.page;
-        if !self.uses_fluid_glass()
-            || detail.hidden
+        if detail.hidden
             || !matches!(
                 page.reference.kind,
                 ObjectKind::Album
@@ -230,17 +229,19 @@ impl MainView {
         let mut secondary = Vec::new();
         if playable {
             secondary.push(
-                control(
-                    "music-object-shuffle",
-                    "Перемешать и слушать",
-                    IconName::Shuffle,
-                    38,
-                    true,
-                    false,
-                    false,
+                detail_style::secondary_icon(
+                    control(
+                        "music-object-shuffle",
+                        "Перемешать и слушать",
+                        IconName::Shuffle,
+                        38,
+                        true,
+                        false,
+                        false,
+                    )
+                    .pixel_size(px(32.)),
+                    controls,
                 )
-                .pixel_size(px(32.))
-                .when_some(controls, detail_style::secondary_icon)
                 .on_click(
                     cx.listener(|view, _, _, cx| {
                         view.play_object(None, PlaybackAction::Shuffle, cx)
@@ -288,16 +289,12 @@ impl MainView {
                     }),
                 )
             });
-        let actions = if let Some(material) = controls {
-            actions.child(controls::action_cluster(
-                "music-object-secondary-actions",
-                material,
-                compact,
-                secondary,
-            ))
-        } else {
-            actions.children(secondary)
-        };
+        let actions = actions.child(controls::action_cluster(
+            "music-object-secondary-actions",
+            controls,
+            compact,
+            secondary,
+        ));
         let ink = detail_style::Ink::new(true, high_contrast);
         let facts = page
             .year

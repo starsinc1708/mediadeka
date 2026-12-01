@@ -302,13 +302,14 @@ impl MainView {
                     .py(px(3.))
                     .child(self.track_lyrics_action(entry, cx))
                     .child(
-                        button("release-track-info", "Сведения о треке", 42)
-                            .h(px(28.))
-                            .px(px(7.))
-                            .text_size(px(13.))
-                            .when_some(self.glass_controls(cx), |control, material| {
-                                material.paint(control, Tone::Quiet)
-                            })
+                        self.glass_controls(cx)
+                            .paint(
+                                button("release-track-info", "Сведения о треке", 42)
+                                    .h(px(28.))
+                                    .px(px(7.))
+                                    .text_size(px(13.)),
+                                Tone::Quiet,
+                            )
                             .child("Сведения о треке")
                             .on_toggle(
                                 album.info_open,
@@ -382,7 +383,7 @@ impl MainView {
         let metadata = original
             .and_then(|detail| detail.data.as_ref())
             .map(|data| &data.page);
-        let ink = Ink::new(self.uses_fluid_glass(), self.fluid_high_contrast(cx));
+        let ink = Ink::new(true, self.fluid_high_contrast(cx));
         let facts = metadata
             .and_then(|page| page.version.clone())
             .into_iter()

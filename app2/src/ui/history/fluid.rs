@@ -7,9 +7,10 @@ use crate::ui::{
     design_system::controls::{ControlState, ControlVariant},
     fluid_glass::tokens,
     labels::{counted, month_name},
+    music::status,
 };
 
-use super::{Activate, HEADER_ITEMS, HistoryRow, MainView, Page, button, status};
+use super::{Activate, HEADER_ITEMS, HistoryRow, MainView, Page, button};
 
 #[derive(Clone, Copy)]
 pub(super) struct RowStyle {
@@ -135,13 +136,11 @@ impl MainView {
                         .rounded(px(6.))
                         .child(Icon::new(IconName::Music).pixel_size(px(16.)))
                         .child("Открыть медиатеку");
-                    let open = if let Some(material) = self.glass_controls(cx) {
-                        ControlVariant::SecondaryButton.paint(
-                            open, material, ControlState::default(),
-                        )
-                    } else {
-                        open
-                    };
+                    let open = ControlVariant::SecondaryButton.paint(
+                        open,
+                        self.glass_controls(cx),
+                        ControlState::default(),
+                    );
                     page.child(
                         crate::ui::components::content_state::empty_state(
                             "history-empty", "Здесь появятся прослушанные записи.",

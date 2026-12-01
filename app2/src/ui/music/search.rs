@@ -378,7 +378,6 @@ impl MainView {
     ) -> impl IntoElement {
         let search = &self.music.search;
         let pending = self.music.request.is_some();
-        let glass = self.uses_fluid_glass();
         let row_style = track_row::Style::new(cx, self.fluid_high_contrast(cx));
         let controls = self.glass_controls(cx);
         let title_size = if compact {
@@ -406,13 +405,11 @@ impl MainView {
             .max_w(px(1040.))
             .gap(px(8.))
             .child(div().flex().items_center().gap(px(tokens::space::SM))
-                .child(heading("music-search-title", "Поиск").pb(px(5.)).when(glass, |title| title.text_size(px(title_size))))
-                .when(glass, |heading| {
-                    heading.child(div().w(px(tokens::size::XS)).flex_none().children(
-                        (pending && has_results).then(|| refresh_indicator("music-search-refreshing", "Обновляем результаты…", cx)),
-                    ))
-                }))
-            .when(!catalogs && search.unresolved.is_none() && (!glass || query.trim().is_empty() || search.saved.is_empty()), |page| {
+                .child(heading("music-search-title", "Поиск").pb(px(5.)).text_size(px(title_size)))
+                .child(div().w(px(tokens::size::XS)).flex_none().children(
+                    (pending && has_results).then(|| refresh_indicator("music-search-refreshing", "Обновляем результаты…", cx)),
+                )))
+            .when(!catalogs && search.unresolved.is_none() && (query.trim().is_empty() || search.saved.is_empty()), |page| {
                 page.child(
                     div()
                         .flex()
@@ -424,12 +421,12 @@ impl MainView {
                             "По названиям ищем в медиатеке. Публичные ссылки тоже можно открыть.",
                         ))
                         .child(
-                            Button::new("music-search-connect", "Подключить площадку")
-                                .variant(Variant::Default)
-                                .tab_order(23)
-                                .when_some(controls, |button, material| {
-                                    ControlVariant::TextAction.text_button(button, material)
-                                })
+                            ControlVariant::TextAction.text_button(
+                                Button::new("music-search-connect", "Подключить площадку")
+                                    .variant(Variant::Default)
+                                    .tab_order(23),
+                                controls,
+                            )
                                 .on_click(cx.listener(|view, _, window, cx| {
                                     view.show_music_page(Page::Settings, window, cx);
                                 })),
@@ -506,15 +503,15 @@ impl MainView {
             .when_some(search.direct.clone(), |page, (object, url)| {
                 page.child(
                     div().flex().child(
-                        Button::new(
-                            "music-search-open-url",
-                            format!("Открыть в Mediadeka · {}", object.provider.display_name()),
+                        ControlVariant::SecondaryButton.text_button(
+                            Button::new(
+                                "music-search-open-url",
+                                format!("Открыть в Mediadeka · {}", object.provider.display_name()),
+                            )
+                            .variant(Variant::Light)
+                            .tab_order(42),
+                            controls,
                         )
-                        .variant(Variant::Light)
-                        .tab_order(42)
-                        .when_some(controls, |button, material| {
-                            ControlVariant::SecondaryButton.text_button(button, material)
-                        })
                         .on_click(cx.listener(
                             move |view, _, window, cx| {
                                 if view.music_page() == Page::Search
@@ -539,13 +536,13 @@ impl MainView {
             })
             .children(search.saved.iter().enumerate().map(|(index, saved)| {
                 let entry = &saved.entry;
-                let current = glass && self.music_entry_is_current(&entry.action, cx);
+                let current = self.music_entry_is_current(&entry.action, cx);
                 let subtitle = [entry.subtitle.as_str(), entry.key.0.label()]
                     .into_iter()
                     .filter(|part| !part.is_empty())
                     .collect::<Vec<_>>()
                     .join(" · ");
-                let playable = glass && matches!(&entry.action,
+                let playable = matches!(&entry.action,
                     EntryAction::Track(key, track) if can_resolve(key, track));
                 let play = playable.then(|| {
                     let entry = entry.clone();
@@ -580,7 +577,7 @@ impl MainView {
                         play,
                     },
                     entry.key.0.provider(),
-                    if glass { SearchRowStyle::Fluid { current: current.then_some(&self.player_snapshot.status), row_style } } else { SearchRowStyle::Classic },
+                    SearchRowStyle::Fluid { current: current.then_some(&self.player_snapshot.status), row_style },
                 )
                 .relative()
                 .children(self.prefetch_visibility_probe(entry_target(entry)))
@@ -625,14 +622,12 @@ impl MainView {
                 let candidate = &entry.candidate;
                 let page = &candidate.page;
                 let provider = page.reference.provider;
-                let current = glass.then(|| {
-                    self.player.read(cx).catalogue_track_status(
-                        &page.reference,
-                        candidate.profile.as_deref(),
-                    )
-                }).flatten();
+                let current = self.player.read(cx).catalogue_track_status(
+                    &page.reference,
+                    candidate.profile.as_deref(),
+                );
                 let order = search.saved.len() + index;
-                let play = if glass && page.reference.kind == ObjectKind::Track {
+                let play = if page.reference.kind == ObjectKind::Track {
                     let key = playlist_key(candidate);
                     page.tracks.first().filter(|track| can_resolve(&key, track)).map(|track| {
                         let candidate = candidate.clone();
@@ -661,7 +656,7 @@ impl MainView {
                     candidate_label(page, provider),
                     SearchArtwork { url: page.artwork.as_deref(), seed: None, play },
                     Some(provider),
-                    if glass { SearchRowStyle::Fluid { current, row_style } } else { SearchRowStyle::Classic },
+                    SearchRowStyle::Fluid { current, row_style },
                 )
                 .relative()
                 .children(self.prefetch_visibility_probe([Destination::Object(candidate_target(candidate))]))
@@ -686,18 +681,10 @@ impl MainView {
                     } else {
                         "Ищем в медиатеке…"
                     };
-                if glass {
-                    page.child(loading_state("music-search-loading", label, cx))
-                } else {
-                    page.child(status("music-search-loading", label))
-                }
+                page.child(loading_state("music-search-loading", label, cx))
             })
             .children(search.errors.iter().enumerate().map(|(index, error)| {
-                if glass {
-                    error_state(format!("music-search-error-{index}"), error.clone(), None, cx).into_any_element()
-                } else {
-                    div().child(error.clone()).into_any_element()
-                }
+                error_state(format!("music-search-error-{index}"), error.clone(), None, cx).into_any_element()
             }))
     }
 
@@ -736,11 +723,8 @@ impl MainView {
                 link.error.message.clone(),
             ))
             .child(
-                action
-                    .variant(Variant::Light)
-                    .when_some(self.glass_controls(cx), |button, material| {
-                        ControlVariant::TextAction.text_button(button, material)
-                    }),
+                ControlVariant::TextAction
+                    .text_button(action.variant(Variant::Light), self.glass_controls(cx)),
             )
     }
 

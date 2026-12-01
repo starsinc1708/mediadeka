@@ -79,6 +79,50 @@ fn connected_folder_survives_restart_and_a_missing_disk() {
     assert_eq!(store.listening_history().unwrap(), history);
 }
 
+#[test]
+fn an_empty_mount_point_keeps_the_last_folder_scan() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("profile");
+    let folder = directory.path().join("share");
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("Only.wav");
+    write_album_track(&file);
+    let cancelled = AtomicBool::new(false);
+    let store = Store::open(&profile).unwrap();
+    let (id, _) = store
+        .connect_local_folder(&folder, &cancelled, |_| {})
+        .unwrap();
+    let before = store.local_playlist(id).unwrap().unwrap().tracks;
+    assert_eq!(before.len(), 1);
+
+    // A disconnected SMB/NFS share can leave a readable but empty mount point.
+    fs::remove_file(&file).unwrap();
+    assert!(matches!(
+        store.rescan_local_folder(id, &folder, &cancelled).unwrap(),
+        FolderScan::Unchanged
+    ));
+    assert_eq!(store.local_playlist(id).unwrap().unwrap().tracks, before);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_directory_symlink_cycle_is_scanned_once() {
+    use std::os::unix::fs::symlink;
+
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("profile");
+    let folder = directory.path().join("music");
+    fs::create_dir_all(folder.join("Album")).unwrap();
+    write_album_track(&folder.join("Album/Only.wav"));
+    symlink(&folder, folder.join("Album/loop")).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let store = Store::open(&profile).unwrap();
+    let (id, _) = store
+        .connect_local_folder(&folder, &cancelled, |_| {})
+        .unwrap();
+    assert_eq!(store.local_playlist(id).unwrap().unwrap().tracks.len(), 1);
+}
+
 fn write_album_track(file: &Path) {
     use lofty::{
         config::WriteOptions,

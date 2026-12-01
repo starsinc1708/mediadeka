@@ -13,7 +13,17 @@ use super::{
 
 const OAUTH: &str = "https://oauth.yandex.ru";
 const CLIENT_ID: &str = "23cabbbdc6cd418abb4b39c32c41195d";
-const CLIENT_SECRET: &str = "53bc75238f0c4d08a118e51fe9203300";
+/// The shared OAuth client identity of the Yandex Music desktop flow. The
+/// environment override lets a build rotate or replace it without a source
+/// change; this value is not a user credential.
+const DEFAULT_CLIENT_SECRET: &str = "53bc75238f0c4d08a118e51fe9203300";
+
+fn client_secret() -> String {
+    std::env::var("MEDIADEKA_YANDEX_CLIENT_SECRET")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| DEFAULT_CLIENT_SECRET.to_owned())
+}
 const TOKEN_PATH: &str = "/token";
 const VERIFICATION_URL: &str = "https://oauth.yandex.ru/device";
 
@@ -165,13 +175,14 @@ fn exchange(
     grant_type: &str,
     grant_parameter: (&str, &str),
 ) -> Result<(u16, Value), ProviderError> {
+    let secret = client_secret();
     let mut response = agent
         .post(&endpoint(OAUTH, TOKEN_PATH))
         .send_form([
             ("grant_type", grant_type),
             grant_parameter,
             ("client_id", CLIENT_ID),
-            ("client_secret", CLIENT_SECRET),
+            ("client_secret", secret.as_str()),
         ])
         .map_err(|error| network(PROVIDER, error))?;
     let status = response.status().as_u16();

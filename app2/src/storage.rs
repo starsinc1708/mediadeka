@@ -27,7 +27,7 @@ use std::{
     ffi::OsString,
     fmt, fs, io,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -142,6 +142,8 @@ const MIGRATIONS: &[&[&str]] = &[
     &[appearance::SURFACE_MIGRATION],
     &[catalog_identity::MIGRATION],
     &[playlists::LOCAL_FOLDERS_MIGRATION],
+    &[appearance::SHELL_REMOVAL_MIGRATION],
+    &[playlists::LIBRARY_ORDER_MIGRATION],
 ];
 
 #[derive(Clone, Debug)]
@@ -329,11 +331,41 @@ impl Store {
         if !journal_mode.eq_ignore_ascii_case("wal") {
             connection.pragma_update(None, "journal_mode", "WAL")?;
         }
+        store.clean_stale_partials();
         Ok(store)
+    }
+
+    /// Interrupted downloads keep resumable checkpoints, but a profile that
+    /// never resumes them must not grow without bound. A week is long enough
+    /// for a reconnect and short enough to reclaim abandoned transfers.
+    fn clean_stale_partials(&self) {
+        let directory = self.database.with_file_name("sound-cache/partial");
+        let Ok(entries) = fs::read_dir(directory) else {
+            return;
+        };
+        let cutoff = SystemTime::now()
+            .checked_sub(Duration::from_secs(7 * 24 * 60 * 60))
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let stale = entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .is_ok_and(|modified| modified < cutoff);
+            if stale {
+                let _ = fs::remove_file(path);
+            }
+        }
     }
 
     fn connect(&self) -> Result<Connection> {
         let connection = Connection::open(&self.database)?;
+        // The WAL and SHM files inherit the directory's access; 0700 there is
+        // what keeps the whole profile private on a shared Unix host.
+        #[cfg(unix)]
+        if let Some(directory) = self.database.parent() {
+            restrict_profile_permissions(directory, &self.database)?;
+        }
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update(None, "foreign_keys", true)?;
         Ok(connection)
@@ -725,6 +757,16 @@ impl Store {
         report_credential_cleanup(cleanup_credentials(&connection));
         Ok(Some(route))
     }
+}
+
+#[cfg(unix)]
+fn restrict_profile_permissions(directory: &Path, database: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(directory, fs::Permissions::from_mode(0o700))?;
+    if database.exists() {
+        fs::set_permissions(database, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
 }
 
 fn schema_version(connection: &Connection) -> Result<usize> {

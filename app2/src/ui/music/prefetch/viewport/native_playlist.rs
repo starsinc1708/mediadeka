@@ -52,7 +52,6 @@ fn native_playlist_prefetch_uses_the_rendered_rows() {
             .args([TEST, "--exact", "--ignored", "--nocapture"])
             .env(CHILD, "1")
             .env("MEDIADEKA_PROFILE_DIR", profile.path())
-            .env("MEDIADEKA_GUI", "3")
             .status()
             .unwrap();
         assert!(status.success());

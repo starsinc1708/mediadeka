@@ -11,11 +11,7 @@ use super::{MY_WAVE, MusicTarget, Route};
 use crate::ui::{
     MainView,
     assets::provider_mark,
-    components::{
-        Activate,
-        content_state::error_state,
-        music::{cover, fluid_cover},
-    },
+    components::{Activate, content_state::error_state, music::fluid_cover},
     design_system::{
         controls::ControlVariant,
         icons::{self, Glyph, GlyphState},
@@ -90,9 +86,7 @@ impl MainView {
                     ..
                 }
             );
-        let button_label = if loading && controls.is_none() {
-            "Подключаем станцию…"
-        } else if playing {
+        let button_label = if playing {
             "Пауза"
         } else if paused {
             "Продолжить"
@@ -122,22 +116,12 @@ impl MainView {
                     .flex()
                     .items_center()
                     .gap(px(space::LG))
-                    .when(controls.is_some(), |header| {
-                        header.child(fluid_cover(
-                            target.artwork.as_deref(),
-                            Some(Seed::object(&target.object)),
-                            88.,
-                            radius::CONTROL,
-                        ))
-                    })
-                    .when(controls.is_none(), |header| {
-                        header.children(
-                            target
-                                .artwork
-                                .as_deref()
-                                .map(|url| cover(Some(url), 88., 6., false)),
-                        )
-                    })
+                    .child(fluid_cover(
+                        target.artwork.as_deref(),
+                        Some(Seed::object(&target.object)),
+                        88.,
+                        radius::CONTROL,
+                    ))
                     .child(
                         div()
                             .min_w_0()
@@ -156,11 +140,7 @@ impl MainView {
                             )
                             .child(
                                 heading("station-title", title)
-                                    .text_size(px(if controls.is_some() {
-                                        text::PAGE_TITLE
-                                    } else {
-                                        36.
-                                    }))
+                                    .text_size(px(text::PAGE_TITLE))
                                     .line_clamp(2),
                             ),
                     ),
@@ -181,40 +161,27 @@ impl MainView {
                                 view.start_station(play_target.clone(), cx);
                             }
                         });
-                        if controls.is_some() {
-                            icons::hero_play(
-                                "station-play",
-                                button_label,
-                                playing,
-                                size::LG,
-                                32,
-                                if loading {
-                                    GlyphState::Loading
-                                } else {
-                                    GlyphState::Rest
-                                },
-                                cx,
-                            )
-                            .when(!loading, |button| button.on_activate(activate))
-                            .into_any_element()
-                        } else {
-                            Button::new("station-play", button_label)
-                                .variant(Variant::Filled)
-                                .tab_order(32)
-                                .disabled(loading)
-                                .when(!loading, |button| {
-                                    button.on_click(move |_, window, cx| activate(&(), window, cx))
-                                })
-                                .into_any_element()
-                        }
+                        icons::hero_play(
+                            "station-play",
+                            button_label,
+                            playing,
+                            size::LG,
+                            32,
+                            if loading {
+                                GlyphState::Loading
+                            } else {
+                                GlyphState::Rest
+                            },
+                            cx,
+                        )
+                        .when(!loading, |button| button.on_activate(activate))
+                        .into_any_element()
                     }))
                     .children((needs_sign_in && !loading).then(|| {
                         let button = self
                             .provider_recovery_action("station-connect", provider, 35, cx)
                             .variant(Variant::Filled);
-                        button.when_some(controls, |button, material| {
-                            ControlVariant::DialogAction.dialog_button(button, material)
-                        })
+                        ControlVariant::DialogAction.dialog_button(button, controls)
                     }))
                     .children(pin.map(|pin| {
                         let pinned = self.is_pinned(&pin.id);
@@ -224,33 +191,20 @@ impl MainView {
                             "Закрепить"
                         };
                         let notice = self.pin_status(&pin.id);
-                        if controls.is_some() {
-                            icons::secondary_action(
-                                "station-pin",
-                                label,
-                                Some(Glyph::Pin),
-                                pinned,
-                                33,
-                                true,
-                                cx,
-                            )
-                            .when_some(notice, |button, status| button.aria_description(status))
-                            .on_activate(
-                                cx.listener(move |view, _, _, cx| view.toggle_pin(pin.clone(), cx)),
-                            )
-                            .into_any_element()
-                        } else {
-                            Button::new("station-pin", label)
-                                .variant(Variant::Subtle)
-                                .tab_order(33)
-                                .when_some(notice, |button, status| {
-                                    button.accessible_description(status)
-                                })
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.toggle_pin(pin.clone(), cx)
-                                }))
-                                .into_any_element()
-                        }
+                        icons::secondary_action(
+                            "station-pin",
+                            label,
+                            Some(Glyph::Pin),
+                            pinned,
+                            33,
+                            true,
+                            cx,
+                        )
+                        .when_some(notice, |button, status| button.aria_description(status))
+                        .on_activate(
+                            cx.listener(move |view, _, _, cx| view.toggle_pin(pin.clone(), cx)),
+                        )
+                        .into_any_element()
                     }))
                     .when(
                         active.is_some_and(|active| active.radio.is_some()),
@@ -269,7 +223,7 @@ impl MainView {
                     ),
             )
             .children(message.map(|message| {
-                if controls.is_some() && failure.is_some() {
+                if failure.is_some() {
                     error_state("station-status", message.to_owned(), None, cx)
                 } else {
                     status("station-status", message.to_owned())

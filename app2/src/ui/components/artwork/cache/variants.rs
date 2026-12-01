@@ -23,7 +23,7 @@ impl ArtworkCache {
             .originals
             .iter()
             .find(|(key, _)| key == source)
-            .and_then(|(_, slot)| slot.get()?.as_ref())
+            .and_then(|(_, slot)| slot.ready())
             .map(|image| image.content)
             .or_else(|| ready.clone().next().map(|image| image.content))?;
         let required = required.pixels();
@@ -41,11 +41,10 @@ impl ArtworkCache {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Image, ImageFormat, rgb};
+    use gpui::{Image, ImageFormat};
     use image::{Frame, RgbaImage};
-    use std::sync::OnceLock;
 
-    use super::super::{ArtworkImage, ArtworkRequest, OriginalArtwork, glow};
+    use super::super::{ArtworkImage, ArtworkRequest, OriginalArtwork, OriginalSlotState};
     use super::*;
 
     #[test]
@@ -54,8 +53,6 @@ mod tests {
         let other = ArtworkSource::new("https://example.com/other", false);
         let original = OriginalArtwork {
             image: Image::from_bytes(ImageFormat::Png, Vec::new()),
-            tint: rgb(0).into(),
-            glow: glow(rgb(0).into()),
             dimensions: [768, 768],
             colors: None,
             content: [1; 32],
@@ -85,9 +82,10 @@ mod tests {
         insert(&source, Treatment::ArtistFeather, 384, [1; 32]);
         insert(&other, Treatment::Original, 384, [1; 32]);
         insert(&source, Treatment::Original, 512, [2; 32]);
-        cache
-            .originals
-            .push_back((source.clone(), Arc::new(OnceLock::from(Some(original)))));
+        cache.originals.push_back((
+            source.clone(),
+            Arc::new(OriginalSlotState::installed(original)),
+        ));
         let select = |edge| {
             cache
                 .ready_cover(&source, ArtworkEdge::new(edge, 1.))

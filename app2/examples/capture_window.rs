@@ -289,13 +289,7 @@ fn main() -> gpui::Result<()> {
 fn capture_high_contrast(mut args: impl Iterator<Item = std::ffi::OsString>) -> gpui::Result<bool> {
     match args.next() {
         None => Ok(false),
-        Some(option) if option == "--high-contrast" && args.next().is_none() => {
-            if env::var_os("MEDIADEKA_GUI").is_some_and(|gui| gui == "3") {
-                Ok(true)
-            } else {
-                Err(io::Error::other("Для --high-contrast требуется MEDIADEKA_GUI=3.").into())
-            }
-        }
+        Some(option) if option == "--high-contrast" && args.next().is_none() => Ok(true),
         _ => Err(io::Error::other("После каталога кадров допустим только --high-contrast.").into()),
     }
 }

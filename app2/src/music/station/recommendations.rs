@@ -170,7 +170,7 @@ fn load_with(
             })
             .collect::<Vec<_>>();
         for (provider, job) in jobs {
-            let (entries, sessions) = job.join().expect("station provider worker");
+            let (entries, sessions) = job.join().unwrap_or_else(|_| (Vec::new(), Vec::new()));
             if entries.is_empty() {
                 result.unavailable.push(provider);
             }

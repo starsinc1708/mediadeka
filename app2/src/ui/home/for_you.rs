@@ -1,10 +1,6 @@
 use std::collections::HashSet;
 
-use gpui::{
-    Context, Div, FontWeight, Role, Stateful, div, linear_color_stop, linear_gradient, prelude::*,
-    px, relative, rgb,
-};
-use guise::{Button, Icon, IconName, Size, Variant};
+use gpui::{Context, Div, FontWeight, Role, Stateful, div, prelude::*, px, relative, rgb};
 
 use crate::{
     music::{ObjectKind, ObjectRef},
@@ -18,17 +14,13 @@ use crate::{
             icons::{Glyph, animated_glyph},
         },
         fluid_glass::tokens::{SECONDARY, contrast, size, space, text},
-        theme::{
-            YANDEX_WAVE_BORDER, YANDEX_WAVE_BORDER_HOVER, YANDEX_WAVE_END, YANDEX_WAVE_START,
-            secondary,
-        },
+        theme::secondary,
         workspace::MusicTarget,
     },
 };
 
 use super::{
     Activate, FeedSource, Layout, MainView, button,
-    content::section_title,
     listening::{Tile, section, tile, tile_base, tiles},
     open_track,
 };
@@ -76,7 +68,7 @@ impl MainView {
                         .take(PER_SOURCE)
                 })
                 .peekable();
-        let status = self.home.mix.status(layout.glass.is_some(), cx);
+        let status = self.home.mix.status(cx);
         if recommendations.is_none()
             && wave.is_none()
             && candidates.peek().is_none()
@@ -105,21 +97,13 @@ impl MainView {
                     label_elements: None,
                 },
             );
-            if let Some(material) = layout.glass {
-                material.paint(wave, Tone::Outlined)
-            } else {
-                wave.border_color(rgb(YANDEX_WAVE_BORDER))
-                    .bg(linear_gradient(
-                        112.,
-                        linear_color_stop(rgb(YANDEX_WAVE_START), 0.),
-                        linear_color_stop(rgb(YANDEX_WAVE_END), 1.),
-                    ))
-                    .hover(|style| style.border_color(rgb(YANDEX_WAVE_BORDER_HOVER)))
-            }
-            .on_activate(cx.listener(move |view, _, window, cx| {
-                view.open_yandex_wave(profile.clone(), window, cx);
-                view.open_panel(PanelTab::Queue, false, window, cx);
-            }))
+            layout
+                .glass
+                .paint(wave, Tone::Outlined)
+                .on_activate(cx.listener(move |view, _, window, cx| {
+                    view.open_yandex_wave(profile.clone(), window, cx);
+                    view.open_panel(PanelTab::Queue, false, window, cx);
+                }))
         });
         let cards =
             candidates
@@ -165,70 +149,51 @@ impl MainView {
                     }))
                 });
         let preview = next.map(|entry| format!("Далее · {}", entry.track.title));
-        let queue_control = if let Some(material) = layout.glass {
-            let open = self.panel_is_open_on_queue();
-            let detail = rgb(if material.contrast() {
-                contrast::SECONDARY
-            } else {
-                SECONDARY
-            });
-            let control = button(QUEUE, queue_label, QUEUE_ORDER)
-                .track_focus(&self.home.queue_focus)
-                .h(px(size::SM))
-                .flex_none()
-                .gap(px(space::SM))
-                .px(px(space::SM))
-                .text_size(px(text::METADATA))
-                .child(animated_glyph(QUEUE, Glyph::Queue, open, 16., None, cx))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("Очередь"))
-                .child(
-                    div()
-                        .min_w(px(space::LG))
-                        .text_right()
-                        .text_color(detail)
-                        .child(queue_count.to_string()),
-                );
-            ControlVariant::TextAction
-                .paint(
-                    control,
-                    material,
-                    ControlState {
-                        active: open,
-                        expanded: open,
-                        ..ControlState::default()
-                    },
-                )
-                .on_toggle(
-                    open,
-                    cx.listener(|view, _, window, cx| {
-                        if !view.panel_is_open_on_queue() {
-                            window.focus(&view.home.queue_focus, cx);
-                        }
-                        view.toggle_queue_panel_from_home(window, cx);
-                    }),
-                )
-                .into_any_element()
+        let material = layout.glass;
+        let open = self.panel_is_open_on_queue();
+        let detail = rgb(if material.contrast() {
+            contrast::SECONDARY
         } else {
-            Button::new(QUEUE, queue_label)
-                .variant(Variant::Default)
-                .size(Size::Xs)
-                .left_section(
-                    Icon::new(IconName::ListMusic)
-                        .pixel_size(px(14.))
-                        .into_any_element(),
-                )
-                .tab_order(QUEUE_ORDER)
-                .on_click(cx.listener(|view, _, window, cx| {
-                    view.toggle_queue_panel(window, cx);
-                }))
-                .into_any_element()
-        };
+            SECONDARY
+        });
+        let control = button(QUEUE, queue_label, QUEUE_ORDER)
+            .track_focus(&self.home.queue_focus)
+            .h(px(size::SM))
+            .flex_none()
+            .gap(px(space::SM))
+            .px(px(space::SM))
+            .text_size(px(text::METADATA))
+            .child(animated_glyph(QUEUE, Glyph::Queue, open, 16., None, cx))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child("Очередь"))
+            .child(
+                div()
+                    .min_w(px(space::LG))
+                    .text_right()
+                    .text_color(detail)
+                    .child(queue_count.to_string()),
+            );
+        let queue_control = ControlVariant::TextAction
+            .paint(
+                control,
+                material,
+                ControlState {
+                    active: open,
+                    expanded: open,
+                    ..ControlState::default()
+                },
+            )
+            .on_toggle(
+                open,
+                cx.listener(|view, _, window, cx| {
+                    if !view.panel_is_open_on_queue() {
+                        window.focus(&view.home.queue_focus, cx);
+                    }
+                    view.toggle_queue_panel_from_home(window, cx);
+                }),
+            )
+            .into_any_element();
         let group = section("home-for-you", "Для вас");
-        let title = if layout.glass.is_some() {
-            super::fluid::section_heading("Для вас")
-        } else {
-            section_title("Для вас").into_any_element()
-        };
+        let title = super::fluid::section_heading("Для вас");
         #[cfg(feature = "capture")]
         let group = group
             .relative()
@@ -243,15 +208,13 @@ impl MainView {
                         .items_center()
                         .child(div().flex_1().min_w_0().child(title))
                         .children(preview.map(|title| {
-                            queue_preview(title).when_some(layout.glass, |preview, material| {
-                                preview.max_w(relative(0.42)).text_color(rgb(
-                                    if material.contrast() {
-                                        contrast::SECONDARY
-                                    } else {
-                                        SECONDARY
-                                    },
-                                ))
-                            })
+                            queue_preview(title).max_w(relative(0.42)).text_color(rgb(
+                                if material.contrast() {
+                                    contrast::SECONDARY
+                                } else {
+                                    SECONDARY
+                                },
+                            ))
                         }))
                         .child(queue_control),
                 )

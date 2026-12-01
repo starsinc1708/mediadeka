@@ -13,7 +13,6 @@ use crate::ui::{
 };
 
 pub(in crate::ui::workspace) struct TransitionCoordinator {
-    fluid: bool,
     started: Cell<Option<Instant>>,
     pub(in crate::ui::workspace) artwork: Option<HeroMotion>,
     #[cfg(feature = "capture")]
@@ -21,9 +20,8 @@ pub(in crate::ui::workspace) struct TransitionCoordinator {
 }
 
 impl TransitionCoordinator {
-    pub(in crate::ui::workspace) fn new(fluid: bool) -> Self {
+    pub(in crate::ui::workspace) fn new() -> Self {
         Self {
-            fluid,
             started: Cell::new(None),
             artwork: None,
             #[cfg(feature = "capture")]
@@ -33,7 +31,7 @@ impl TransitionCoordinator {
 
     pub(in crate::ui::workspace) fn select(&mut self, previous: Page, next: Page, immediate: bool) {
         self.artwork = None;
-        if self.fluid && transition_motion_configured() && !immediate && previous != next {
+        if transition_motion_configured() && !immediate && previous != next {
             self.started.set(Some(Instant::now()));
         } else {
             self.started.set(None);
@@ -41,10 +39,7 @@ impl TransitionCoordinator {
     }
 
     pub(in crate::ui::workspace) fn permits_artwork(&self, window: &Window, cx: &App) -> bool {
-        self.fluid
-            && transition_motion_configured()
-            && !cx.reduce_motion()
-            && !window.last_input_was_keyboard()
+        transition_motion_configured() && !cx.reduce_motion() && !window.last_input_was_keyboard()
     }
 
     pub(in crate::ui::workspace) fn presentation(

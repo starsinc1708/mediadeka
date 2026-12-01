@@ -15,7 +15,7 @@ use crate::{
         },
         design_system::controls::ControlVariant,
         effects::CONNECTION_RADIUS,
-        theme::{ELEVATED, icon_button_hover, notice_border, notice_surface},
+        theme::{ELEVATED, notice_surface},
         welcome_motion::Flight,
     },
 };
@@ -196,17 +196,15 @@ impl MainView {
                     .child(provider_heading(entry.provider))
                     .when(modal, |header| {
                         header.justify_between().child(
-                            button("settings-close-login", "Закрыть окно входа", 18)
-                                .size(px(32.))
-                                .flex_none()
-                                .justify_center()
-                                .rounded(px(6.))
-                                .when_some(glass, |control, glass| {
-                                    glass.paint(control, Tone::Quiet)
-                                })
-                                .when(glass.is_none(), |control| {
-                                    control.hover(|style| style.bg(icon_button_hover()))
-                                })
+                            glass
+                                .paint(
+                                    button("settings-close-login", "Закрыть окно входа", 18)
+                                        .size(px(32.))
+                                        .flex_none()
+                                        .justify_center()
+                                        .rounded(px(6.)),
+                                    Tone::Quiet,
+                                )
                                 .child(
                                     Icon::new(IconName::X)
                                         .pixel_size(px(18.))
@@ -269,12 +267,15 @@ impl MainView {
                             .enumerate()
                             .map(|(index, profile)| {
                                 let id = profile.id.clone();
-                                Button::new(("youtube-profile", index), profile.name.clone())
-                                    .variant(Variant::Light)
-                                    .when_some(glass, |button, material| {
-                                        ControlVariant::SecondaryButton
-                                            .text_button(button, material)
-                                    })
+                                ControlVariant::SecondaryButton
+                                    .text_button(
+                                        Button::new(
+                                            ("youtube-profile", index),
+                                            profile.name.clone(),
+                                        )
+                                        .variant(Variant::Light),
+                                        glass,
+                                    )
                                     .tab_order(index as isize + 24)
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.choose_youtube(id.clone(), window, cx);
@@ -299,11 +300,11 @@ impl MainView {
                             };
                             banner.child(
                                 actions_row().child(
-                                    Button::new("retry", label)
-                                        .variant(Variant::Light)
-                                        .when_some(glass, |button, material| {
-                                            ControlVariant::TextAction.text_button(button, material)
-                                        })
+                                    ControlVariant::TextAction
+                                        .text_button(
+                                            Button::new("retry", label).variant(Variant::Light),
+                                            glass,
+                                        )
                                         .tab_order(69)
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.retry_connection(window, cx);
@@ -337,7 +338,7 @@ fn connection_surface(
     width: Pixels,
     coverage: f32,
     compact: bool,
-    glass: Option<Material>,
+    glass: Material,
     cx: &Context<MainView>,
 ) -> Div {
     let visible_width = width * coverage;
@@ -346,17 +347,18 @@ fn connection_surface(
     } else {
         px(0.)
     };
-    let surface = div()
-        .absolute()
-        .left(px(0.) - inset)
-        .top_0()
-        .w(width)
-        .h_full()
-        .rounded(px(CONNECTION_RADIUS))
-        .border_1()
-        .border_color(theme(cx).border())
-        .bg(theme(cx).surface().hsla())
-        .when_some(glass, |surface, glass| glass.group(surface));
+    let surface = glass.group(
+        div()
+            .absolute()
+            .left(px(0.) - inset)
+            .top_0()
+            .w(width)
+            .h_full()
+            .rounded(px(CONNECTION_RADIUS))
+            .border_1()
+            .border_color(theme(cx).border())
+            .bg(theme(cx).surface().hsla()),
+    );
 
     div()
         .absolute()
@@ -394,7 +396,7 @@ fn connection_form(
     side_by_side: bool,
     status_rows: usize,
     youtube_error: Option<String>,
-    glass: Option<Material>,
+    glass: Material,
     cx: &Context<MainView>,
 ) -> Stateful<Div> {
     match &entry.form {
@@ -460,25 +462,20 @@ fn connection_form(
     }
 }
 
-fn primary_action(
-    id: &'static str,
-    label: &'static str,
-    order: isize,
-    glass: Option<Material>,
-) -> Button {
-    Button::new(id, label)
-        .variant(Variant::Filled)
-        .tab_order(order)
-        .when_some(glass, |button, material| {
-            ControlVariant::DialogAction.dialog_button(button, material)
-        })
+fn primary_action(id: &'static str, label: &'static str, order: isize, glass: Material) -> Button {
+    ControlVariant::DialogAction.dialog_button(
+        Button::new(id, label)
+            .variant(Variant::Filled)
+            .tab_order(order),
+        glass,
+    )
 }
 
 fn jellyfin_actions(
     server: &Entity<TextInput>,
     username: &Entity<TextInput>,
     password: &Entity<TextInput>,
-    glass: Option<Material>,
+    glass: Material,
     cx: &Context<MainView>,
 ) -> Div {
     actions_row()
@@ -500,11 +497,11 @@ fn jellyfin_actions(
             }),
         )
         .child(
-            Button::new("jellyfin-quick", "Quick Connect")
-                .variant(Variant::Subtle)
-                .when_some(glass, |button, material| {
-                    ControlVariant::TextAction.text_button(button, material)
-                })
+            ControlVariant::TextAction
+                .text_button(
+                    Button::new("jellyfin-quick", "Quick Connect").variant(Variant::Subtle),
+                    glass,
+                )
                 .tab_order(24)
                 .on_click({
                     let server = server.clone();
@@ -524,7 +521,7 @@ fn jellyfin_actions(
 fn browser_form(
     entry: &Connection,
     form: Stateful<Div>,
-    glass: Option<Material>,
+    glass: Material,
     cx: &Context<MainView>,
 ) -> Stateful<Div> {
     let (text, label, input): (&str, &str, fn(&Window) -> LoginInput) = match entry.provider {
@@ -557,11 +554,7 @@ fn browser_form(
     ))
 }
 
-fn waiting_banner(
-    prompt: Option<&LoginPrompt>,
-    glass: Option<Material>,
-    cx: &Context<MainView>,
-) -> Div {
+fn waiting_banner(prompt: Option<&LoginPrompt>, glass: Material, cx: &Context<MainView>) -> Div {
     let status = banner(false, glass, cx);
     match prompt {
         Some(LoginPrompt::Browser { url }) => status
@@ -606,11 +599,12 @@ fn waiting_banner(
                         ControlVariant::DialogAction,
                     ))
                     .child(
-                        Button::new("copy-code", "Скопировать код")
-                            .variant(Variant::Default)
-                            .when_some(glass, |button, material| {
-                                ControlVariant::TextAction.text_button(button, material)
-                            })
+                        ControlVariant::TextAction
+                            .text_button(
+                                Button::new("copy-code", "Скопировать код")
+                                    .variant(Variant::Default),
+                                glass,
+                            )
                             .tab_order(25)
                             .on_click({
                                 let code = code.clone();
@@ -724,25 +718,23 @@ fn youtube_steps(cx: &Context<MainView>) -> Div {
         )
 }
 
-fn banner(warning: bool, glass: Option<Material>, cx: &Context<MainView>) -> Div {
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(7.))
-        .p(px(12.))
-        .rounded(px(6.))
-        .bg(if warning {
-            notice_surface(true)
-        } else {
-            rgb(ELEVATED).into()
-        })
-        .when_some(glass, |banner, glass| glass.group(banner))
+fn banner(warning: bool, glass: Material, cx: &Context<MainView>) -> Div {
+    glass
+        .group(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(7.))
+                .p(px(12.))
+                .rounded(px(6.))
+                .bg(if warning {
+                    notice_surface(true)
+                } else {
+                    rgb(ELEVATED).into()
+                }),
+        )
         .when(warning, |banner| {
-            banner.border_l_2().border_color(if glass.is_some() {
-                theme(cx).primary().hsla()
-            } else {
-                notice_border(true)
-            })
+            banner.border_l_2().border_color(theme(cx).primary().hsla())
         })
 }

@@ -8,11 +8,11 @@ use crate::providers::ProviderId;
 
 use super::{
     MainView,
-    assets::{BRAND_MARKS, mark, provider_index},
+    assets::{BRAND_MARKS, mark},
     components::{Activate, button, fluid_selection_marker, glass_control::Tone},
-    effects::{self, ACCENTS, MotionFrame, Transfer},
+    effects::ACCENTS,
     fluid_glass::tokens,
-    theme::{ELEVATED, SOUNDCLOUD_TILE, SURFACE},
+    theme::SOUNDCLOUD_TILE,
     welcome_motion::ConnectionFrame,
 };
 
@@ -108,7 +108,6 @@ impl Metrics {
 impl MainView {
     pub(super) fn welcome(
         &self,
-        frame: MotionFrame,
         motion: ConnectionFrame,
         window: &Window,
         cx: &Context<Self>,
@@ -117,7 +116,6 @@ impl MainView {
             window.viewport_size().width,
             window.viewport_size().height - px(super::TITLEBAR_HEIGHT),
         );
-        let fluid = self.uses_fluid_glass();
         let m = Metrics::new(viewport.height);
         let wide = split_layout(viewport.width);
         let width = f32::from(viewport.width);
@@ -163,7 +161,7 @@ impl MainView {
                         .left(left)
                         .top(interpolate(intro_y, rail_y, motion.layout))
                         .w(rail_width)
-                        .child(brand(m, Some(1. - motion.layout), fluid, cx)),
+                        .child(brand(m, Some(1. - motion.layout), cx)),
                 )
             });
         let stage = stage.when(wide || !has_pane, |stage| {
@@ -173,7 +171,7 @@ impl MainView {
                     .left(rail_x)
                     .top(if intro_split { card_y } else { rail_y })
                     .w(rail_width)
-                    .child(self.provider_rail(frame, m, show_guest, !intro_split, cx)),
+                    .child(self.provider_rail(m, show_guest, !intro_split, cx)),
             )
         });
 
@@ -222,24 +220,7 @@ impl MainView {
                     .into_any_element()
             },
         );
-        let stage = stage.when(!wide && !fluid, |stage| {
-            stage.children(
-                flight
-                    .filter(|flight| flight.progress < 0.32)
-                    .map(|flight| {
-                        div()
-                            .absolute()
-                            .left(rail_x)
-                            .top(card_y)
-                            .w(rail_width)
-                            .h(m.card_height())
-                            .rounded(px(10.))
-                            .bg(rgb(SURFACE))
-                            .opacity((1. - flight.progress / 0.32).powi(2))
-                    }),
-            )
-        });
-        let stage = stage.child(
+        stage.child(
             div()
                 .id("connection-anchor")
                 .track_focus(&self.connection_focus)
@@ -249,39 +230,16 @@ impl MainView {
                 .w(pane.size.width)
                 .h(pane.size.height)
                 .child(content),
-        );
-        if let Some(flight) = flight.filter(|_| !fluid) {
-            let index = provider_index(flight.provider);
-            let from = point(
-                if wide {
-                    rail_x + rail_width - px(14.)
-                } else {
-                    rail_x + rail_width * 0.5
-                },
-                card_y + m.row_height(index),
-            );
-            stage.child(effects::transfer_fog(Transfer {
-                progress: flight.progress,
-                assembly: flight.assembly,
-                from,
-                to: pane,
-                provider: index,
-                compact: !wide,
-            }))
-        } else {
-            stage
-        }
+        )
     }
 
     fn provider_rail(
         &self,
-        frame: MotionFrame,
         m: Metrics,
         show_guest: bool,
         show_brand: bool,
         cx: &Context<Self>,
     ) -> Div {
-        let fluid = self.uses_fluid_glass();
         let palette = theme(cx);
         let card = div()
             .w_full()
@@ -304,11 +262,7 @@ impl MainView {
                             .accessibility_id("welcome-services")
                             .role(Role::Heading)
                             .aria_label("Подключите сервис")
-                            .text_size(if fluid {
-                                m.span(tokens::text::TRACK_TITLE, 24.)
-                            } else {
-                                m.span(17., 25.)
-                            })
+                            .text_size(m.span(tokens::text::TRACK_TITLE, 24.))
                             .line_height(m.span(21., 32.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Подключите сервис"),
@@ -319,7 +273,7 @@ impl MainView {
                     ProviderId::ALL
                         .into_iter()
                         .enumerate()
-                        .map(|(index, provider)| self.provider_row(index, provider, m, frame, cx)),
+                        .map(|(index, provider)| self.provider_row(index, provider, m, cx)),
                 ),
             );
 
@@ -344,7 +298,7 @@ impl MainView {
             .flex()
             .flex_col()
             .gap(m.gap())
-            .when(show_brand, |rail| rail.child(brand(m, None, fluid, cx)))
+            .when(show_brand, |rail| rail.child(brand(m, None, cx)))
             .child(entries)
     }
 
@@ -353,127 +307,93 @@ impl MainView {
         index: usize,
         provider: ProviderId,
         m: Metrics,
-        frame: MotionFrame,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let selected = self
             .login
             .as_ref()
             .is_some_and(|entry| entry.provider() == provider);
-        let hover = frame.hover(index);
         let glass = self.glass_controls(cx);
         let contrast = self.fluid_high_contrast(cx);
         let palette = theme(cx);
-        button(
-            provider.as_str(),
-            provider.display_name(),
-            index as isize + 1,
-        )
-        .track_focus(&self.provider_focus[index])
-        .relative()
-        .w_full()
-        .h(m.provider_height())
-        .px(m.span(8., 12.))
-        .gap(m.span(11., 15.))
-        .rounded(px(6.))
-        .text_size(m.span(13.5, 16.5))
-        .line_height(m.span(17., 21.))
-        .when_some(glass, |row, glass| {
-            glass
-                .paint(
-                    row,
-                    if selected {
-                        Tone::Selected
-                    } else {
-                        Tone::Quiet
-                    },
+        glass
+            .paint(
+                button(
+                    provider.as_str(),
+                    provider.display_name(),
+                    index as isize + 1,
                 )
-                .text_color(palette.text())
-                .when(selected, |row| row.child(fluid_selection_marker(contrast)))
-        })
-        .when(glass.is_none(), |row| {
-            row.bg(gpui::Hsla::from(rgb(ELEVATED)).alpha(if selected { 1. } else { hover }))
-                .active(|row| row.bg(rgb(ELEVATED)))
-        })
-        .when(selected, |row| row.aria_description("Текущий сервис"))
-        .child(
-            div()
+                .track_focus(&self.provider_focus[index])
                 .relative()
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(m.span(19., 27.))
-                .when(provider == ProviderId::SoundCloud, |tile| {
-                    tile.rounded_full().bg(rgb(SOUNDCLOUD_TILE))
-                })
-                .child(mark(
-                    BRAND_MARKS[index],
-                    if provider == ProviderId::SoundCloud {
-                        m.span(15., 22.)
-                    } else {
-                        m.span(19., 27.)
-                    },
-                )),
-        )
-        .child(
-            div()
-                .relative()
-                .flex_1()
-                .whitespace_nowrap()
-                .child(provider.display_name()),
-        )
-        .child(
-            div()
-                .relative()
-                .left(px(if glass.is_some() {
-                    0.
+                .w_full()
+                .h(m.provider_height())
+                .px(m.span(8., 12.))
+                .gap(m.span(11., 15.))
+                .rounded(px(6.))
+                .text_size(m.span(13.5, 16.5))
+                .line_height(m.span(17., 21.)),
+                if selected {
+                    Tone::Selected
                 } else {
-                    frame.shift(index)
-                }))
-                .child(
+                    Tone::Quiet
+                },
+            )
+            .text_color(palette.text())
+            .when(selected, |row| row.child(fluid_selection_marker(contrast)))
+            .when(selected, |row| row.aria_description("Текущий сервис"))
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(m.span(19., 27.))
+                    .when(provider == ProviderId::SoundCloud, |tile| {
+                        tile.rounded_full().bg(rgb(SOUNDCLOUD_TILE))
+                    })
+                    .child(mark(
+                        BRAND_MARKS[index],
+                        if provider == ProviderId::SoundCloud {
+                            m.span(15., 22.)
+                        } else {
+                            m.span(19., 27.)
+                        },
+                    )),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .whitespace_nowrap()
+                    .child(provider.display_name()),
+            )
+            .child(
+                div().relative().child(
                     Icon::new(IconName::ChevronRight)
                         .pixel_size(m.span(13., 17.))
                         .color(palette.dimmed().hsla()),
                 ),
-        )
-        .when(glass.is_none(), |row| {
-            row.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                let next = if *hovered {
-                    Some(index)
-                } else if this.hovered == Some(index) {
-                    None
-                } else {
-                    return;
-                };
-                if this.hovered != next {
-                    this.hovered = next;
-                    cx.notify();
-                }
-            }))
-        })
-        .on_activate(
-            cx.listener(move |this, _, window, cx| this.select_provider(provider, window, cx)),
-        )
+            )
+            .on_activate(
+                cx.listener(move |this, _, window, cx| this.select_provider(provider, window, cx)),
+            )
     }
 
     fn guest_button(&self, m: Metrics, cx: &Context<Self>) -> impl IntoElement {
         let glass = self.glass_controls(cx);
         let palette = theme(cx);
-        button("guest", "Гостевой вход", ProviderId::ALL.len() as isize + 1)
-            .aria_description("Публичные подборки без аккаунта")
-            .rounded(px(8.))
-            .w_full()
-            .h(m.guest_height())
-            .px(m.span(10., 16.))
-            .gap(px(10.))
-            .when_some(glass, |button, glass| glass.paint(button, Tone::Outlined))
-            .when(glass.is_none(), |button| {
-                button
-                    .bg(rgb(SURFACE))
-                    .hover(|style| style.bg(rgb(ELEVATED)))
-                    .active(|style| style.bg(rgb(ELEVATED)))
-            })
+        glass
+            .paint(
+                button("guest", "Гостевой вход", ProviderId::ALL.len() as isize + 1)
+                    .aria_description("Публичные подборки без аккаунта")
+                    .rounded(px(8.))
+                    .w_full()
+                    .h(m.guest_height())
+                    .px(m.span(10., 16.))
+                    .gap(px(10.)),
+                Tone::Outlined,
+            )
             .child(
                 div()
                     .flex_1()
@@ -518,14 +438,10 @@ fn interpolate(from: Pixels, to: Pixels, progress: f32) -> Pixels {
     from + (to - from) * progress
 }
 
-fn brand(m: Metrics, intro: Option<f32>, fluid: bool, cx: &Context<MainView>) -> Div {
+fn brand(m: Metrics, intro: Option<f32>, cx: &Context<MainView>) -> Div {
     let palette = theme(cx);
     let visibility = intro.unwrap_or_default();
-    let title = if fluid {
-        m.span(26., 43.) + px(12. * visibility)
-    } else {
-        m.span(24., 41.) + px(7. * visibility)
-    };
+    let title = m.span(26., 43.) + px(12. * visibility);
     div()
         .h(m.brand_height())
         .flex()
@@ -544,11 +460,7 @@ fn brand(m: Metrics, intro: Option<f32>, fluid: bool, cx: &Context<MainView>) ->
                         .accessibility_id("brand-name")
                         .role(Role::Heading)
                         .aria_label("Mediadeka")
-                        .line_height(if fluid {
-                            title + px(4.)
-                        } else {
-                            m.span(26., 44.)
-                        })
+                        .line_height(title + px(4.))
                         .text_color(palette.text())
                         .text_size(title)
                         .font_weight(FontWeight(670.))

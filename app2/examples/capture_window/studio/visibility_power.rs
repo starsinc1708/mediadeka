@@ -33,7 +33,6 @@ pub(crate) fn run(output: PathBuf) -> gpui::Result<()> {
     let playlist = mediadeka::seed_playlist_capture(profile.path(), &[wave])?;
     // This capture process changes only its own environment, before GPUI starts.
     unsafe {
-        env::set_var("MEDIADEKA_GUI", "3");
         env::set_var("MEDIADEKA_PROFILE_DIR", profile.path());
         env::set_var("MEDIADEKA_GLASS_AUDIO_TRACE", "1");
         env::set_var("HTTPS_PROXY", "http://127.0.0.1:9");

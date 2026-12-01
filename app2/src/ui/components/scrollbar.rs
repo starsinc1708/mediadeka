@@ -11,14 +11,10 @@ use gpui::{
     fill, point, prelude::*, px, rgb, size,
 };
 
-use crate::ui::{
-    fluid_glass::{ShellGeometry, tokens as fluid},
-    theme::{SCROLLBAR_THUMB, SCROLLBAR_THUMB_HOVER, SCROLLBAR_TROUGH, playlist},
-};
+use crate::ui::fluid_glass::{ShellGeometry, tokens as fluid};
 
 // A 12 DIP hit area around a 4 DIP bar: quiet at rest, easier to grab.
 const TRACK_WIDTH: Pixels = px(14.);
-const TRACK_INSET: Pixels = px(5.);
 const MIN_THUMB_HEIGHT: Pixels = px(26.);
 const VISUAL_WIDTH: f32 = 4.;
 const VISUAL_WIDTH_HOVER: f32 = 6.;
@@ -96,9 +92,8 @@ fn scrollbar_alpha(surface: &ScrollSurface, hover: bool, dragging: bool, window:
     })
 }
 
-/// Placement of the scrollbar inside the safe scroll viewport. The fluid
-/// values come from `ShellGeometry`, so the bar cannot enter the inner elbow
-/// or the player; classic keeps its original five-DIP inset.
+/// Placement of the scrollbar inside the safe scroll viewport. The values come
+/// from `ShellGeometry`, so the bar cannot enter the inner elbow or the player.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::ui) struct ScrollChrome {
     pub(in crate::ui) top: Pixels,
@@ -107,29 +102,12 @@ pub(in crate::ui) struct ScrollChrome {
 }
 
 impl ScrollChrome {
-    pub(in crate::ui) fn new(fluid_glass: bool, window: &Window) -> Self {
-        if fluid_glass {
-            let insets = ShellGeometry::for_window(window).scrollbar_insets();
-            Self {
-                top: insets.top,
-                bottom: insets.bottom,
-                right: insets.right,
-            }
-        } else {
-            Self {
-                top: TRACK_INSET,
-                bottom: TRACK_INSET,
-                right: TRACK_INSET,
-            }
-        }
-    }
-
-    #[cfg(test)]
-    pub(in crate::ui) fn classic() -> Self {
+    pub(in crate::ui) fn new(window: &Window) -> Self {
+        let insets = ShellGeometry::for_window(window).scrollbar_insets();
         Self {
-            top: TRACK_INSET,
-            bottom: TRACK_INSET,
-            right: TRACK_INSET,
+            top: insets.top,
+            bottom: insets.bottom,
+            right: insets.right,
         }
     }
 }
@@ -338,60 +316,22 @@ pub(in crate::ui) fn paint_scrollbar(
     surface: &ScrollSurface,
     chrome: ScrollChrome,
     dragging: bool,
-    on_playlist: bool,
-    fluid_glass: bool,
 ) {
     let Some(track) = surface.track_with(chrome) else {
         return;
     };
     let center = track.bounds.center().x;
     let hover = track.bounds.contains(&window.mouse_position()) || dragging;
-    let fluid_alpha = fluid_glass.then(|| scrollbar_alpha(surface, hover, dragging, window));
-    let (trough_color, thumb_color, thumb_hover) = if fluid_glass {
-        // The glass is darker than the classic shell. A neutral light thumb keeps
-        // the control discoverable over both the bright and the smoked areas,
-        // and it rests quieter than it reads under the pointer.
-        (
-            Hsla::from(rgb(fluid::SURFACE)).alpha(0.0),
-            Hsla::from(rgb(fluid::SECONDARY)).alpha(REST_THUMB_ALPHA),
-            Hsla::from(rgb(fluid::PRIMARY)).alpha(HOVER_THUMB_ALPHA),
-        )
-    } else if on_playlist {
-        (
-            Hsla::from(rgb(playlist::PANEL)),
-            Hsla::from(rgb(playlist::TRACK_LINE)),
-            Hsla::from(rgb(playlist::SIGNAL)),
-        )
+    let alpha = scrollbar_alpha(surface, hover, dragging, window);
+    let progress =
+        ((alpha - REST_THUMB_ALPHA) / (HOVER_THUMB_ALPHA - REST_THUMB_ALPHA)).clamp(0., 1.);
+    let width = px(VISUAL_WIDTH + (VISUAL_WIDTH_HOVER - VISUAL_WIDTH) * progress);
+    let color = Hsla::from(rgb(if alpha > 0.5 {
+        fluid::PRIMARY
     } else {
-        (
-            Hsla::from(rgb(SCROLLBAR_TROUGH)),
-            Hsla::from(rgb(SCROLLBAR_THUMB)),
-            Hsla::from(rgb(SCROLLBAR_THUMB_HOVER)),
-        )
-    };
-    if fluid_alpha.is_none() {
-        let trough = Bounds::new(
-            point(center - px(2.), track.bounds.top()),
-            size(px(4.), track.bounds.size.height),
-        );
-        window.paint_quad(fill(trough, trough_color).corner_radii(px(2.)));
-    }
-    let (width, color) = if let Some(alpha) = fluid_alpha {
-        let progress =
-            ((alpha - REST_THUMB_ALPHA) / (HOVER_THUMB_ALPHA - REST_THUMB_ALPHA)).clamp(0., 1.);
-        let width = px(VISUAL_WIDTH + (VISUAL_WIDTH_HOVER - VISUAL_WIDTH) * progress);
-        let color = Hsla::from(rgb(if alpha > 0.5 {
-            fluid::PRIMARY
-        } else {
-            fluid::SECONDARY
-        }))
-        .alpha(alpha);
-        (width, color)
-    } else if hover {
-        (px(VISUAL_WIDTH_HOVER), thumb_hover)
-    } else {
-        (px(VISUAL_WIDTH), thumb_color)
-    };
+        fluid::SECONDARY
+    }))
+    .alpha(alpha);
     let thumb = Bounds::new(
         point(center - width / 2., track.thumb_top(surface.offset())),
         size(width, track.thumb_height),
@@ -435,9 +375,13 @@ mod tests {
     #[test]
     fn thumb_maps_both_ends_of_vertical_scroll() {
         let viewport = Bounds::new(point(px(20.), px(40.)), size(px(640.), px(500.)));
-        assert!(Track::new(viewport, Pixels::ZERO, ScrollChrome::classic()).is_none());
-        let track =
-            Track::new(viewport, px(2500.), ScrollChrome::classic()).expect("overflowing track");
+        let chrome = ScrollChrome {
+            top: px(5.),
+            bottom: px(5.),
+            right: px(5.),
+        };
+        assert!(Track::new(viewport, Pixels::ZERO, chrome).is_none());
+        let track = Track::new(viewport, px(2500.), chrome).expect("overflowing track");
         assert_eq!(track.thumb_top(Pixels::ZERO), track.bounds.top());
         assert_eq!(
             track.thumb_top(track.extent) + track.thumb_height,

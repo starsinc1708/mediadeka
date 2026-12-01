@@ -23,10 +23,7 @@ pub(super) async fn capture(
     output: &Path,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
-    let fluid = std::env::var_os("MEDIADEKA_GUI").is_some_and(|value| value == "3");
-    if fluid {
-        activate_accessibility(raw, cx)?;
-    }
+    activate_accessibility(raw, cx)?;
     view.update(cx, |view, window, cx| {
         view.open_home_listening_fixture(id, window, cx)
     })?;
@@ -148,19 +145,15 @@ pub(super) async fn capture(
             Some(&output.join(format!("home-{}-for-you.png", scene.name))),
             cx,
         )?;
-        if fluid {
-            let tree = accessibility_tree(raw, cx)?;
-            if node(&tree, QUEUE_TRIGGER).is_none_or(|button| {
-                button["aria"]["label"] != "Очередь · 2" || button["aria"]["expanded"] != false
-            }) {
-                return Err(
-                    io::Error::other("Состояние кнопки «Очередь» на главной недоступно.").into(),
-                );
-            }
-            activate_control(raw, QUEUE_TRIGGER, cx)?;
-        } else {
-            click(raw, MouseButton::Left, point(px(724.), px(74.)), cx)?;
+        let tree = accessibility_tree(raw, cx)?;
+        if node(&tree, QUEUE_TRIGGER).is_none_or(|button| {
+            button["aria"]["label"] != "Очередь · 2" || button["aria"]["expanded"] != false
+        }) {
+            return Err(
+                io::Error::other("Состояние кнопки «Очередь» на главной недоступно.").into(),
+            );
         }
+        activate_control(raw, QUEUE_TRIGGER, cx)?;
         if !view.update(cx, |view, _, _| view.home_fixture_queue_open())? {
             return Err(
                 io::Error::other("Кнопка «Очередь» в блоке «Для вас» не открыла панель.").into(),
@@ -172,48 +165,45 @@ pub(super) async fn capture(
             Some(&output.join(format!("home-{}-for-you-queue.png", scene.name))),
             cx,
         )?;
-        if fluid {
-            for (tab, marker) in [
-                ("right-panel-track", "track"),
-                ("right-panel-lyrics", "lyrics"),
-            ] {
-                activate_control(raw, tab, cx)?;
-                draw(
-                    raw,
-                    scene,
-                    Some(&output.join(format!("home-{}-panel-{marker}.png", scene.name))),
-                    cx,
-                )?;
-                if node(&accessibility_tree(raw, cx)?, tab)
-                    .is_none_or(|node| node["aria"]["selected"] != true)
-                {
-                    return Err(io::Error::other(format!(
-                        "Правая панель не выбрала вкладку {tab}."
-                    ))
-                    .into());
-                }
-            }
-            let escape = Keystroke::parse("escape")?;
-            raw.update(cx, |_, window, cx| {
-                window.dispatch_keystroke(escape.clone(), cx);
-                window.dispatch_event(KeyUpEvent { keystroke: escape }.to_platform_input(), cx);
-                window.draw(cx).clear(cx);
-            })?;
-            let returned = accessibility_tree(raw, cx)?;
-            fs::write(
-                output.join(format!("home-{}-queue-return.json", scene.name)),
-                serde_json::to_vec_pretty(&returned)?,
+        for (tab, marker) in [
+            ("right-panel-track", "track"),
+            ("right-panel-lyrics", "lyrics"),
+        ] {
+            activate_control(raw, tab, cx)?;
+            draw(
+                raw,
+                scene,
+                Some(&output.join(format!("home-{}-panel-{marker}.png", scene.name))),
+                cx,
             )?;
-            let focus = returned["gpui_focus"]
-                .as_str()
-                .and_then(|id| returned["nodes"][id]["element_id"].as_str());
-            let expected = format!("Name({QUEUE_TRIGGER:?})");
-            if node(&returned, "right-panel").is_some() || focus != Some(expected.as_str()) {
-                return Err(io::Error::other(format!(
-                    "Escape не вернул фокус кнопке «Очередь» на главной: {focus:?}."
-                ))
-                .into());
+            if node(&accessibility_tree(raw, cx)?, tab)
+                .is_none_or(|node| node["aria"]["selected"] != true)
+            {
+                return Err(
+                    io::Error::other(format!("Правая панель не выбрала вкладку {tab}.")).into(),
+                );
             }
+        }
+        let escape = Keystroke::parse("escape")?;
+        raw.update(cx, |_, window, cx| {
+            window.dispatch_keystroke(escape.clone(), cx);
+            window.dispatch_event(KeyUpEvent { keystroke: escape }.to_platform_input(), cx);
+            window.draw(cx).clear(cx);
+        })?;
+        let returned = accessibility_tree(raw, cx)?;
+        fs::write(
+            output.join(format!("home-{}-queue-return.json", scene.name)),
+            serde_json::to_vec_pretty(&returned)?,
+        )?;
+        let focus = returned["gpui_focus"]
+            .as_str()
+            .and_then(|id| returned["nodes"][id]["element_id"].as_str());
+        let expected = format!("Name({QUEUE_TRIGGER:?})");
+        if node(&returned, "right-panel").is_some() || focus != Some(expected.as_str()) {
+            return Err(io::Error::other(format!(
+                "Escape не вернул фокус кнопке «Очередь» на главной: {focus:?}."
+            ))
+            .into());
         }
     }
     Ok(())

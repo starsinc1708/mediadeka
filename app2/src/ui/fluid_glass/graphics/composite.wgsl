@@ -224,8 +224,13 @@ fn shade(input: ShaderInput) -> vec4<f32> {
         // shared between nearby samples and the field is evaluated at each ray.
         digital_split = abs(glitch) > 0.05;
         let digital_offset = vec2<f32>(TRACK_GLITCH_SPLIT_RATIO * glitch / input.scale_factor, 0.0) / dimensions;
+        // The page sample, bevel width and guided light are shared by the glass
+        // body and the decorative feather band. Evaluate each once per pixel.
+        let page_sample = atmosphere_sample(displaced, warp, light);
+        let bevel = bevel_width(pixel, surface_normal, junction, right_join);
+        let lamp = guided_light(pixel, junction);
         if glass_mask < 1.0 {
-            color = atmosphere_sample(displaced, warp, light);
+            color = page_sample;
             if digital_split {
                 color = chromatic_edge(color, displaced, digital_offset, warp, light);
             }
@@ -233,7 +238,7 @@ fn shade(input: ShaderInput) -> vec4<f32> {
         caustic_ray = displaced;
         var refraction_offset = vec2<f32>(0.0);
         if glass_mask > 0.0 {
-            let width = bevel_width(pixel, surface_normal, junction, right_join);
+            let width = bevel;
             let depth = max(-surface_distance, 0.0);
             var ray = GlassRay(displaced + vec2<f32>(flutes.x, 0.0) / dimensions, vec2<f32>(0.0), vec2<f32>(0.0), 0.0);
             if visual_flag(context, VISUAL_REFRACTION) {
@@ -254,7 +259,6 @@ fn shade(input: ShaderInput) -> vec4<f32> {
                 let offset = select(vec2<f32>(0.0), dispersion, disperses) + digital_offset;
                 transmitted = chromatic_edge(transmitted, ray.center, offset, warp, light);
             }
-            let lamp = guided_light(pixel, junction);
             if blur > 0.0 && (ray.bevel > 0.07 || lamp > 0.26) {
                 let spread = ray.scatter * (1.0 + 16.0 * blur * blur);
                 let diffuse = atmosphere_sample(ray.center + spread, warp, light)
@@ -279,11 +283,11 @@ fn shade(input: ShaderInput) -> vec4<f32> {
         let feather_band = 1.0 - smoothstep(0.0, feather, max(distance, 0.0));
         if feather_band > 0.0 && glass_mask < 0.999 {
             let edge_glass = glass_tint(
-                atmosphere_sample(displaced, warp, light),
+                page_sample,
                 0.0,
-                bevel_width(pixel, surface_normal, junction, right_join),
+                bevel,
                 surface_normal,
-                guided_light(pixel, junction),
+                lamp,
                 light,
                 dock_grade,
                 header_weight,

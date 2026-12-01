@@ -11,7 +11,7 @@ use crate::{
         assets::provider_mark,
         components::{Activate, button, heading, music::time_label, overlay},
         design_system::controls::{ControlState, ControlVariant},
-        theme::{ACCENT, ACTIVE, ELEVATED, SURFACE, secondary, surface_border},
+        theme::{ACCENT, ELEVATED, secondary, surface_border},
     },
 };
 
@@ -95,8 +95,8 @@ impl MainView {
             .rounded(px(13.))
             .border_1()
             .border_color(surface_border())
-            .bg(rgb(ELEVATED))
-            .when_some(material, overlay::menu_surface)
+            .bg(rgb(ELEVATED));
+        let panel = overlay::menu_surface(panel, material)
             .shadow_lg()
             .child(
                 div()
@@ -189,37 +189,32 @@ impl MainView {
         let subject = dialog.subject.clone();
         let material = self.glass_controls(cx);
         let enabled = pending.is_none() && !searching && !matches!(row.state, State::Error(_));
-        let row_button = button(id, format!("{name} · {caption}"), 760 + index as isize)
-            .role(Role::MenuItem)
-            .when_some(liked, |button, liked| {
-                button.aria_toggled(Toggled::from(liked))
-            })
-            .when(provider.is_none(), |button| {
-                button.debug_selector(|| "like-destination-mediadeka".into())
-            })
-            .when(
-                pending.is_none() && matches!(row.state, State::Ready { liked: None, .. }),
-                |button| button.aria_description("Текущая отметка пока неизвестна"),
+        let row_button = ControlVariant::MenuItem
+            .paint(
+                button(id, format!("{name} · {caption}"), 760 + index as isize)
+                    .role(Role::MenuItem)
+                    .when_some(liked, |button, liked| {
+                        button.aria_toggled(Toggled::from(liked))
+                    })
+                    .when(provider.is_none(), |button| {
+                        button.debug_selector(|| "like-destination-mediadeka".into())
+                    })
+                    .when(
+                        pending.is_none() && matches!(row.state, State::Ready { liked: None, .. }),
+                        |button| button.aria_description("Текущая отметка пока неизвестна"),
+                    )
+                    .px(px(9.))
+                    .gap(px(8.))
+                    .min_h(px(35.))
+                    .justify_between()
+                    .w_full()
+                    .rounded(px(7.)),
+                material,
+                ControlState {
+                    disabled: !enabled,
+                    ..ControlState::default()
+                },
             )
-            .px(px(9.))
-            .gap(px(8.))
-            .min_h(px(35.))
-            .justify_between()
-            .w_full()
-            .rounded(px(7.))
-            .when(material.is_none(), |row| {
-                row.bg(rgb(SURFACE)).hover(|row| row.bg(rgb(ACTIVE)))
-            })
-            .when_some(material, |row, material| {
-                ControlVariant::MenuItem.paint(
-                    row,
-                    material,
-                    ControlState {
-                        disabled: !enabled,
-                        ..ControlState::default()
-                    },
-                )
-            })
             .child(
                 div()
                     .flex()
@@ -325,40 +320,36 @@ impl MainView {
                                 let recording = candidate.clone();
                                 let row = search.clone();
                                 let subject = dialog.subject.clone();
-                                button(
-                                    ("like-candidate", index),
-                                    format!("{title} · {info}"),
-                                    790 + index as isize,
-                                )
-                                .role(Role::MenuItem)
-                                .w_full()
-                                .px(px(7.))
-                                .py(px(5.))
-                                .flex_col()
-                                .items_start()
-                                .gap(px(1.))
-                                .rounded(px(6.))
-                                .when(material.is_none(), |item| {
-                                    item.hover(|state| state.bg(rgb(ACTIVE)))
-                                })
-                                .when_some(material, |item, material| {
-                                    ControlVariant::MenuItem.paint(
-                                        item,
+                                ControlVariant::MenuItem
+                                    .paint(
+                                        button(
+                                            ("like-candidate", index),
+                                            format!("{title} · {info}"),
+                                            790 + index as isize,
+                                        )
+                                        .role(Role::MenuItem)
+                                        .w_full()
+                                        .px(px(7.))
+                                        .py(px(5.))
+                                        .flex_col()
+                                        .items_start()
+                                        .gap(px(1.))
+                                        .rounded(px(6.)),
                                         material,
                                         ControlState::default(),
                                     )
-                                })
-                                .child(div().w_full().truncate().text_size(px(13.)).child(title))
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .truncate()
-                                        .text_color(secondary())
-                                        .text_size(px(11.))
-                                        .child(info),
-                                )
-                                .on_activate(cx.listener(
-                                    move |view, _, window, cx| {
+                                    .child(
+                                        div().w_full().truncate().text_size(px(13.)).child(title),
+                                    )
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .truncate()
+                                            .text_color(secondary())
+                                            .text_size(px(11.))
+                                            .child(info),
+                                    )
+                                    .on_activate(cx.listener(move |view, _, window, cx| {
                                         if let Some(dialog) = view.likes.dialog.as_mut() {
                                             dialog.candidates = None;
                                         }
@@ -373,8 +364,7 @@ impl MainView {
                                             window,
                                             cx,
                                         );
-                                    },
-                                ))
+                                    }))
                             })),
                     )
                 },

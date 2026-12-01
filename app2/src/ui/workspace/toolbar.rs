@@ -2,7 +2,7 @@
 
 use gpui::{
     AnyElement, Context, Div, IntoElement, Role, Stateful, Window, WindowControlArea, deferred,
-    div, prelude::*, px, relative, rgb,
+    div, prelude::*, px, relative,
 };
 use guise::{Icon, IconName, Size, Variant};
 
@@ -21,12 +21,11 @@ use crate::ui::{
         Geometry,
         tokens::{self as fluid, radius, size, space, text},
     },
-    music::status,
-    theme::{CATALOG_SEARCH_BACKGROUND, playlist::metrics, secondary, surface_border},
+    theme::secondary,
     window_controls,
 };
 
-use super::{TOOLBAR_HEIGHT, WorkspaceLayout};
+use super::WorkspaceLayout;
 
 impl MainView {
     pub(super) fn music_toolbar(
@@ -38,77 +37,26 @@ impl MainView {
         let WorkspaceLayout {
             compact, margin, ..
         } = layout;
-        let glass = self.uses_fluid_glass();
         let material = self.glass_controls(cx);
-        let (search_width, gap) = if glass {
-            let geometry = Geometry::for_window(window);
-            (
-                geometry.search_max(),
-                geometry.responsive_width(space::XS, space::MD),
-            )
-        } else if compact {
-            (224., metrics::GAP)
-        } else {
-            (440., 11.)
-        };
-        let search = if let Some(material) = material {
-            SearchInput::new(
-                "home-search",
-                self.workspace.search.field(),
-                material,
-                Scope::Global,
-                12,
-                compact,
-            )
-            .submit(cx.listener(|view, _, window, cx| view.submit_toolbar_search(window, cx)))
-            .into_any_element()
-        } else {
-            let submit = control(
-                "home-catalog-search",
-                "Начать поиск музыки",
-                IconName::Search,
-                11,
-                true,
-                false,
-                false,
-            )
-            .size(Size::Md)
-            .radius(Size::Sm)
-            .variant(Variant::Subtle)
-            .color(secondary())
-            .on_click(cx.listener(|view, _, window, cx| {
-                view.submit_toolbar_search(window, cx);
-            }));
-            div()
-                .h(px(metrics::CONTROL))
-                .flex()
-                .gap(px(3.))
-                .items_center()
-                .pl(px(5.))
-                .pr(px(2.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(surface_border())
-                .bg(rgb(CATALOG_SEARCH_BACKGROUND))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(self.workspace.search.field()),
-                )
-                .child(submit)
-                .into_any_element()
-        };
+        let geometry = Geometry::for_window(window);
+        let search_width = geometry.search_max();
+        let gap = geometry.responsive_width(space::XS, space::MD);
+        let search = SearchInput::new(
+            "home-search",
+            self.workspace.search.field(),
+            material,
+            Scope::Global,
+            12,
+            compact,
+        )
+        .submit(cx.listener(|view, _, window, cx| view.submit_toolbar_search(window, cx)))
+        .into_any_element();
         div()
             .id("workspace-toolbar")
             .accessibility_id("workspace-toolbar")
             .role(Role::Toolbar)
             .aria_label("Панель навигации")
-            .h(px(if glass {
-                fluid::TITLEBAR
-            } else {
-                TOOLBAR_HEIGHT
-            }))
+            .h(px(fluid::TITLEBAR))
             .flex_none()
             .flex()
             .items_center()
@@ -119,7 +67,7 @@ impl MainView {
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap(px(if glass { space::XS } else { gap }))
+                    .gap(px(space::XS))
                     .child(self.history_button(false, cx))
                     .child(self.history_button(true, cx)),
             )
@@ -129,53 +77,22 @@ impl MainView {
                     .flex_1()
                     .min_w(px(if compact { 120. } else { 200. }))
                     .max_w(px(search_width))
-                    .when(glass, |search| {
-                        search.capture_key_down(cx.listener(Self::on_search_suggestion_key))
-                    })
+                    .capture_key_down(cx.listener(Self::on_search_suggestion_key))
                     .child(search)
-                    .children(
-                        material.and_then(|material| self.search_suggestions(window, material, cx)),
-                    ),
+                    .children(self.search_suggestions(window, material, cx)),
             )
-            .when(glass, |toolbar| {
-                toolbar.child(div().size(px(24.)).flex_none().when(
-                    self.global_search_pending(),
-                    |slot| {
+            .child(
+                div()
+                    .size(px(24.))
+                    .flex_none()
+                    .when(self.global_search_pending(), |slot| {
                         slot.child(refresh_indicator(
                             "workspace-search-progress",
                             "Идёт поиск",
                             cx,
                         ))
-                    },
-                ))
-            })
-            .when(!glass, |toolbar| {
-                toolbar.child(
-                    div()
-                        .flex_none()
-                        .text_size(px(11.))
-                        .text_color(secondary())
-                        .child("Ctrl+K"),
-                )
-            })
-            .when(!glass, |toolbar| {
-                toolbar.child(
-                    status(
-                        "workspace-search-scope",
-                        if self.searches_connected_catalogs() {
-                            if compact {
-                                "Каталоги"
-                            } else {
-                                "Медиатека и подключённые каталоги"
-                            }
-                        } else {
-                            "Медиатека и ссылки"
-                        },
-                    )
-                    .text_size(px(11.))
-                    .flex_none(),
-                )
-            })
+                    }),
+            )
             .child(
                 div()
                     .flex_1()
@@ -200,18 +117,15 @@ impl MainView {
             .radius(Size::Sm)
             .variant(Variant::Subtle)
             .color(secondary())
-            .when_some(self.glass_controls(cx), |control, material| {
-                control
-                    .pixel_size(px(size::SM))
-                    .glyph_size(px(18.))
-                    .surface_style(ControlVariant::GhostIcon.surface(
-                        material,
-                        ControlState {
-                            disabled: !enabled,
-                            ..Default::default()
-                        },
-                    ))
-            });
+            .pixel_size(px(size::SM))
+            .glyph_size(px(18.))
+            .surface_style(ControlVariant::GhostIcon.surface(
+                self.glass_controls(cx),
+                ControlState {
+                    disabled: !enabled,
+                    ..Default::default()
+                },
+            ));
         if enabled {
             control.on_click(cx.listener(move |view, _, window, cx| {
                 view.step_workspace_route(forward, window, cx);

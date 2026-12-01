@@ -82,7 +82,7 @@ impl MainView {
             "",
             liked,
             self.music_page() == Page::Playlist,
-            self.uses_fluid_glass().then_some(cx as &App),
+            cx as &App,
             cx.listener(move |view, gesture, window, cx| {
                 if let Some(subject) = &subject {
                     view.like_gesture(subject.clone(), *gesture, window, cx);
@@ -130,7 +130,7 @@ pub(in crate::ui) fn like_button(
     subject_label: &str,
     liked: Option<LikeAction>,
     playlist_presentation: bool,
-    fluid: Option<&App>,
+    fluid: &App,
     action: impl Fn(&Gesture, &mut Window, &mut App) + 'static,
 ) -> Div {
     let enabled = liked.is_some();
@@ -166,28 +166,22 @@ pub(in crate::ui) fn like_button(
                             playlist::INK_SECONDARY
                         })))
                 })
-                .when(pending || fluid.is_some(), |button| button.toggled(active))
-                .when(fluid.is_none(), |button| {
-                    button.glyph_content(icons::settled_like(active, 16.))
-                })
-                .when_some(fluid, |button, cx| {
-                    button
-                        .surface_style(ControlVariant::GhostIcon.surface(
-                            controls::material(cx),
-                            ControlState {
-                                active,
-                                ..ControlState::default()
-                            },
-                        ))
-                        .glyph_content(icons::animated_glyph(
-                            id,
-                            Glyph::Like,
-                            active,
-                            17.,
-                            None,
-                            cx,
-                        ))
-                })
+                .toggled(active)
+                .surface_style(ControlVariant::GhostIcon.surface(
+                    controls::material(fluid),
+                    ControlState {
+                        active,
+                        ..ControlState::default()
+                    },
+                ))
+                .glyph_content(icons::animated_glyph(
+                    id,
+                    Glyph::Like,
+                    active,
+                    17.,
+                    None,
+                    fluid,
+                ))
                 .when(enabled, |button| {
                     button
                         .accessible_description(

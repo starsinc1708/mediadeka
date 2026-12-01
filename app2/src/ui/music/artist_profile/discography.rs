@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use gpui::{
     Context, Div, FontWeight, Pixels, Role, SharedString, Stateful, accesskit::Toggled, div,
-    prelude::*, px, rgb,
+    prelude::*, px,
 };
 use guise::{Icon, IconName};
 
@@ -15,7 +15,7 @@ use crate::{
         components::{Activate, button, glass_control::Tone, music::fluid_cover},
         fluid_glass::artwork::Seed,
         playlist::navigation::Destination,
-        theme::{ACTIVE, ELEVATED, SURFACE, secondary},
+        theme::secondary,
         workspace::MusicTarget,
     },
 };
@@ -208,7 +208,7 @@ impl MainView {
         let selected = filter.selected(state);
         let name = name.to_owned();
         let material = self.glass_controls(cx);
-        button(id.into(), name.clone(), order)
+        let button = button(id.into(), name.clone(), order)
             .h(px(28.))
             .px(px(8.))
             .rounded_full()
@@ -219,20 +219,14 @@ impl MainView {
                 } else {
                     Toggled::False
                 })
-            })
-            .when_some(material, |button, material| {
-                let tone = if selected {
-                    Tone::Selected
-                } else {
-                    Tone::Quiet
-                };
-                material.paint(button, tone)
-            })
-            .when(material.is_none(), |button| {
-                button
-                    .bg(rgb(if selected { ACTIVE } else { SURFACE }))
-                    .hover(|style| style.bg(rgb(ELEVATED)))
-            })
+            });
+        let tone = if selected {
+            Tone::Selected
+        } else {
+            Tone::Quiet
+        };
+        material
+            .paint(button, tone)
             .child(name)
             .on_activate(cx.listener(move |view, _, _, cx| {
                 if let Some(detail) = view.music.object.as_mut() {
@@ -402,15 +396,11 @@ impl MainView {
             profile: target.profile.clone(),
             order,
         };
-        button(id, name, order)
+        let restore_button = button(id, name, order)
             .rounded(px(6.))
-            .when_some(restore_handle, |button, handle| button.track_focus(handle))
-            .when_some(self.glass_controls(cx), |button, material| {
-                material.paint(button, Tone::Quiet)
-            })
-            .when(self.glass_controls(cx).is_none(), |button| {
-                button.hover(|style| style.bg(rgb(ELEVATED)))
-            })
+            .when_some(restore_handle, |button, handle| button.track_focus(handle));
+        self.glass_controls(cx)
+            .paint(restore_button, Tone::Quiet)
             .children(self.prefetch_visibility_probe([intent]))
             .on_activate(cx.listener(move |view, _, window, cx| {
                 let Some(detail) = view.music.object.as_mut() else {

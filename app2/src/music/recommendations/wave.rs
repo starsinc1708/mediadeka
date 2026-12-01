@@ -76,7 +76,11 @@ pub(crate) fn start(
         };
         (
             personal,
-            station_job.join().expect("recommendation station worker"),
+            station_job.join().unwrap_or_else(|_| StationCandidates {
+                entries: Vec::new(),
+                unavailable: Vec::new(),
+                sessions: StationSessions::default(),
+            }),
         )
     });
     Feed {

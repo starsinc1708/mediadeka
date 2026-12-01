@@ -8,11 +8,7 @@ use guise::{Icon, IconName};
 use crate::providers::{
     Home, HomeItem, HomeSection, HomeSectionPage, HomeSectionStyle, HomeTab, ProviderId,
 };
-use crate::ui::theme::{
-    SHELF_ARROW, SHELF_ARROW_ACTIVE, SHELF_ARROW_DISABLED, SHELF_ARROW_HOVER, SHELF_TAB,
-    SHELF_TAB_ACTIVE, SHELF_TAB_ARTWORK, SHELF_TAB_BORDER, SHELF_TAB_HOVER, SHELF_TAB_SELECTED,
-    SHELF_TAB_SELECTED_BORDER, navigation_accent as accent, secondary, surface_border,
-};
+use crate::ui::theme::{SHELF_TAB_ARTWORK, navigation_accent as accent, secondary};
 use crate::ui::{
     components::paint_section_tab,
     design_system::controls::{ControlState, ControlVariant},
@@ -20,7 +16,7 @@ use crate::ui::{
 };
 
 use super::{
-    Activate, FeedContext, ItemStyle, Layout, MainView, artwork, button, section, section_items,
+    Activate, FeedContext, ItemStyle, Layout, MainView, button, section, section_items,
     section_title, track_item,
 };
 
@@ -196,7 +192,7 @@ impl MainView {
         &self,
         viewport: gpui::Size<gpui::Pixels>,
     ) -> Vec<HomeShelfGeometryForCapture> {
-        use crate::ui::workspace::{Page, WorkspaceLayout};
+        use crate::ui::workspace::Page;
         if self.music_page() != Page::Home {
             return Vec::new();
         }
@@ -211,40 +207,32 @@ impl MainView {
         else {
             return Vec::new();
         };
-        self.positioned_shelves(
-            home,
-            provider,
-            surface,
-            Layout::new(
-                WorkspaceLayout::new(f32::from(viewport.width)),
-                viewport.height,
-                None,
-            ),
-        )
-        .map(|placed| {
-            let tab_centers = placed
-                .shelf
-                .valid_tabs()
-                .enumerate()
-                .map(|(position, (index, _))| {
-                    let column = position % placed.tabs.columns;
-                    let row = position / placed.tabs.columns;
-                    let x = column as f32 * (placed.tabs.width + TAB_GAP) + placed.tabs.width / 2.;
-                    let y = SHELF_TITLE_HEIGHT
-                        + SHELF_GAP
-                        + row as f32 * (TAB_HEIGHT + TAB_GAP)
-                        + TAB_HEIGHT / 2.;
-                    (index, x, y)
-                })
-                .collect();
-            (
-                placed.shelf.index,
-                placed.shelf.title.to_owned(),
-                placed.top,
-                tab_centers,
-            )
-        })
-        .collect()
+        self.positioned_shelves(home, provider, surface, capture_layout(viewport))
+            .map(|placed| {
+                let tab_centers = placed
+                    .shelf
+                    .valid_tabs()
+                    .enumerate()
+                    .map(|(position, (index, _))| {
+                        let column = position % placed.tabs.columns;
+                        let row = position / placed.tabs.columns;
+                        let x =
+                            column as f32 * (placed.tabs.width + TAB_GAP) + placed.tabs.width / 2.;
+                        let y = SHELF_TITLE_HEIGHT
+                            + SHELF_GAP
+                            + row as f32 * (TAB_HEIGHT + TAB_GAP)
+                            + TAB_HEIGHT / 2.;
+                        (index, x, y)
+                    })
+                    .collect();
+                (
+                    placed.shelf.index,
+                    placed.shelf.title.to_owned(),
+                    placed.top,
+                    tab_centers,
+                )
+            })
+            .collect()
     }
 
     /// Absolute shelf offsets of the SoundCloud home, where recommendations,
@@ -255,15 +243,10 @@ impl MainView {
         viewport: gpui::Size<gpui::Pixels>,
     ) -> SoundcloudHomeTopsForCapture {
         use crate::ui::components::music::TRACK_ROW_HEIGHT;
-        use crate::ui::workspace::WorkspaceLayout;
         let Some(home) = self.home_snapshot_for_capture() else {
             return (Vec::new(), None, Vec::new());
         };
-        let layout = Layout::new(
-            WorkspaceLayout::new(f32::from(viewport.width)),
-            viewport.height,
-            None,
-        );
+        let layout = capture_layout(viewport);
         let gap = shelf_gap(layout);
         let tops = |surface| {
             let mut tops = Vec::new();
@@ -570,21 +553,13 @@ impl MainView {
                 .aria_description("Недоступно")
                 .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
                 .on_any_mouse_down(|_, window, _| window.prevent_default())
-                .when(glass.is_none(), |arrow| arrow.bg(rgb(SHELF_ARROW_DISABLED)))
                 .child(glyph(secondary().alpha(0.42)))
-        } else if let Some(material) = glass {
+        } else {
             let variant = ControlVariant::GhostIcon;
             let state = ControlState::default();
             variant
-                .paint(control, material, state)
-                .child(glyph(variant.resolve(material, state).fg))
-        } else {
-            control
-                .border_color(surface_border())
-                .bg(rgb(SHELF_ARROW))
-                .hover(|style| style.bg(rgb(SHELF_ARROW_HOVER)))
-                .active(|style| style.bg(rgb(SHELF_ARROW_ACTIVE)))
-                .child(glyph(accent()))
+                .paint(control, glass, state)
+                .child(glyph(variant.resolve(glass, state).fg))
         };
         let control = control.when(enabled, |arrow| {
             arrow.on_activate_at(cx.listener(
@@ -619,6 +594,21 @@ fn shelf_gap(layout: Layout) -> f32 {
     layout.section_gap()
 }
 
+#[cfg(feature = "capture")]
+fn capture_layout(viewport: gpui::Size<gpui::Pixels>) -> Layout {
+    use crate::ui::{
+        components::glass_control::{Kind, Material},
+        design_system::adaptive_layout::AdaptiveContent,
+        workspace::WorkspaceLayout,
+    };
+    let workspace = WorkspaceLayout::new(f32::from(viewport.width));
+    Layout::new(
+        viewport.height,
+        AdaptiveContent::resolve(workspace.content_width, None),
+        Material::new(Kind::SmokedGlass, gpui::transparent_black()),
+    )
+}
+
 fn tile_width(layout: Layout, columns: usize, max_width: f32) -> f32 {
     ((layout.content_width - CARD_GAP * (columns - 1) as f32) / columns as f32).min(max_width)
 }
@@ -650,7 +640,7 @@ fn shelf_tabs(
     source: FeedContext<'_>,
     shelf: &Shelf<'_>,
     layout: TabLayout,
-    glass: Option<super::Material>,
+    glass: super::Material,
     cx: &Context<MainView>,
 ) -> Stateful<Div> {
     let tabs: Vec<_> = shelf.valid_tabs().collect();
@@ -675,7 +665,7 @@ fn shelf_tab(
     index: usize,
     tab: &HomeTab,
     width: f32,
-    glass: Option<super::Material>,
+    glass: super::Material,
     cx: &Context<MainView>,
 ) -> Stateful<Div> {
     let shelf_id = shelf.index;
@@ -690,24 +680,7 @@ fn shelf_tab(
         .gap(px(6.))
         .px(px(8.))
         .flex_none();
-    let control = if let Some(material) = glass {
-        paint_section_tab(control, material, selected)
-    } else {
-        control
-            .rounded(px(9.))
-            .bg(rgb(if selected {
-                SHELF_TAB_SELECTED
-            } else {
-                SHELF_TAB
-            }))
-            .border_color(rgb(if selected {
-                SHELF_TAB_SELECTED_BORDER
-            } else {
-                SHELF_TAB_BORDER
-            }))
-            .hover(|style| style.bg(rgb(SHELF_TAB_HOVER)))
-            .active(|style| style.bg(rgb(SHELF_TAB_ACTIVE)))
-    };
+    let control = paint_section_tab(control, glass, selected);
     control
         .when_some(tab.artwork.as_deref(), |chip, url| {
             chip.child(
@@ -726,7 +699,7 @@ fn shelf_tab(
                             .pixel_size(px(12.))
                             .color(accent()),
                     )
-                    .child(artwork::remote(url, true, false)),
+                    .child(crate::ui::components::artwork::remote(url, true, false)),
             )
         })
         .child(
@@ -821,7 +794,7 @@ impl<'a> Shelf<'a> {
 
     fn rows_height(&self, page: ShelfPage) -> f32 {
         if self.quick {
-            let visible = if page.glass.is_some() && page.count > 1 {
+            let visible = if page.count > 1 {
                 page.size
             } else {
                 page.visible
@@ -836,7 +809,7 @@ impl<'a> Shelf<'a> {
 
 #[derive(Clone, Copy)]
 struct ShelfPage {
-    glass: Option<super::Material>,
+    glass: super::Material,
     width: f32,
     position: usize,
     count: usize,

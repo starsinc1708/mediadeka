@@ -65,11 +65,7 @@ pub(super) fn spotlight(
         .rounded(px(8.))
         .gap(px(if compact { space::LG } else { space::XL }))
         .p(px(if compact { space::XS } else { space::SM }));
-    let control = if let Some(material) = layout.glass {
-        material.paint(control, Tone::Quiet)
-    } else {
-        control
-    };
+    let control = layout.glass.paint(control, Tone::Quiet);
     control
         .child(fluid_cover(content.artwork, content.fallback, edge, 6.))
         .child(
@@ -127,7 +123,7 @@ fn spotlight_action(
     loading: bool,
     layout: Layout,
 ) -> Stateful<Div> {
-    let mut label = div()
+    let label = div()
         .id("home-spotlight-cta-face")
         .self_start()
         .h(px(if compact { 28. } else { 36. }))
@@ -146,34 +142,32 @@ fn spotlight_action(
             .pixel_size(px(16.)),
         )
         .child(action);
-    if let Some(material) = layout.glass {
-        let state = ControlState {
-            loading,
-            ..Default::default()
-        };
-        let rest = ControlVariant::DialogAction.resolve(material, state);
-        let hover = ControlVariant::DialogAction.resolve(
-            material,
-            ControlState {
-                hovered: true,
-                ..state
-            },
-        );
-        let down = ControlVariant::DialogAction.resolve(
-            material,
-            ControlState {
-                pressed: true,
-                ..state
-            },
-        );
-        label = label
-            .rounded(px(rest.radius))
-            .bg(rest.bg)
-            .text_color(rest.fg)
-            .group_hover(SPOTLIGHT_ACTION_GROUP, move |label| label.bg(hover.bg))
-            .group_active(SPOTLIGHT_ACTION_GROUP, move |label| label.bg(down.bg));
-    }
+    let material = layout.glass;
+    let state = ControlState {
+        loading,
+        ..Default::default()
+    };
+    let rest = ControlVariant::DialogAction.resolve(material, state);
+    let hover = ControlVariant::DialogAction.resolve(
+        material,
+        ControlState {
+            hovered: true,
+            ..state
+        },
+    );
+    let down = ControlVariant::DialogAction.resolve(
+        material,
+        ControlState {
+            pressed: true,
+            ..state
+        },
+    );
     label
+        .rounded(px(rest.radius))
+        .bg(rest.bg)
+        .text_color(rest.fg)
+        .group_hover(SPOTLIGHT_ACTION_GROUP, move |label| label.bg(hover.bg))
+        .group_active(SPOTLIGHT_ACTION_GROUP, move |label| label.bg(down.bg))
 }
 
 impl MainView {
@@ -187,11 +181,8 @@ impl MainView {
             .text_size(px(tokens::text::BODY))
             .child(Icon::new(IconName::Music).pixel_size(px(16.)))
             .child("Открыть медиатеку");
-        let open = if let Some(material) = layout.glass {
-            ControlVariant::SecondaryButton.paint(open, material, ControlState::default())
-        } else {
-            open
-        };
+        let open =
+            ControlVariant::SecondaryButton.paint(open, layout.glass, ControlState::default());
         div().flex().child(
             open.flex_none()
                 .on_activate(cx.listener(|view, _, window, cx| {

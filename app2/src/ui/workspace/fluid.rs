@@ -19,12 +19,10 @@ impl WorkspaceLayout {
         let shell = ShellGeometry::for_window(window);
         let geometry = shell.base();
         let compact = geometry.compact();
-        let viewport_width = shell.viewport().width;
         Self {
             compact,
             sidebar_width: geometry.rail(),
             margin: geometry.margin(),
-            width: viewport_width - 2. * geometry.inset(),
             content_width: f32::from(shell.content_bounds().size.width),
         }
     }

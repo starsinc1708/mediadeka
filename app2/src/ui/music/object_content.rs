@@ -15,14 +15,14 @@ use crate::{
         components::{
             Activate, button, entity_link,
             glass_control::Tone,
-            music::{card_title, cover, fluid_cover, time_label},
+            music::{card_title, fluid_cover, time_label},
             paint_section_tab, track_row,
         },
         design_system::adaptive_layout::TrackColumns,
         fluid_glass::{artwork::Seed, tokens::text},
         labels::count_form,
         playlist::{navigation::Destination, popup::MenuKind},
-        theme::{ACTIVE, ELEVATED, SURFACE, secondary, surface_border},
+        theme::{ACTIVE, SURFACE, secondary, surface_border},
         workspace::MusicTarget,
     },
 };
@@ -121,8 +121,6 @@ impl MainView {
                     .aria_label("Колонки треков")
                     .child(object_columns(
                         table,
-                        false,
-                        true,
                         radio,
                         Ink::new(true, self.fluid_high_contrast(cx)),
                     )),
@@ -146,18 +144,17 @@ impl MainView {
         let pinned_columns = pinned_header.is_some();
         let release_selection = self.selected_release_index();
         let controls = self.glass_controls(cx);
-        let glass = controls.is_some();
-        let artist_presentation = artist && glass;
-        let columns = glass.then(|| TrackColumns::playlist(width, self.track_column_visibility));
+        let artist_presentation = artist;
+        let columns = Some(TrackColumns::playlist(width, self.track_column_visibility));
         let table = TrackTable {
             columns,
-            row_height: glass.then(|| self.track_density.row_height()),
+            row_height: Some(self.track_density.row_height()),
             artist_inline: compact
                 && columns.and_then(|columns| columns.artist).is_none()
-                && (!glass || self.track_column_visibility.shows(TrackColumn::Artist)),
+                && self.track_column_visibility.shows(TrackColumn::Artist),
         };
         let high_contrast = self.fluid_high_contrast(cx);
-        let ink = Ink::new(glass, high_contrast);
+        let ink = Ink::new(true, high_contrast);
         let row_style = track_row::Style::new(cx, high_contrast);
         let truncated = artist && page.tracks.len() > ARTIST_PREVIEW_TRACKS;
         let visible = if truncated && !detail.show_all_tracks {
@@ -190,18 +187,14 @@ impl MainView {
             } else {
                 "Показать все треки"
             };
-            button("music-artist-show-tracks", label, 90)
+            let toggle_button = button("music-artist-show-tracks", label, 90)
                 .gap(px(7.))
                 .h(px(30.))
                 .px(px(6.))
                 .rounded(px(6.))
-                .text_size(px(13.))
-                .when(!glass, |toggle| {
-                    toggle.hover(|style| style.bg(rgb(ELEVATED)))
-                })
-                .when_some(controls, |toggle, material| {
-                    material.paint(toggle, Tone::Quiet)
-                })
+                .text_size(px(13.));
+            controls
+                .paint(toggle_button, Tone::Quiet)
                 .child(label)
                 .child(
                     Icon::new(if detail.show_all_tracks {
@@ -226,7 +219,7 @@ impl MainView {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(if glass && compact { 4. } else { 9. }))
+                .gap(px(if compact { 4. } else { 9. }))
                 .when(artist_presentation, |list| {
                     list.w_full().max_w(px(ARTIST_TRACK_LIST_MAX_WIDTH))
                 })
@@ -266,15 +259,12 @@ impl MainView {
                         .overflow_hidden()
                         .border_color(ink.rule)
                         .when(artist_presentation && !compact, |list| list.gap(px(3.)))
-                        .when(!glass, |list| list.rounded(px(10.)).border_1())
                         .when(
-                            !pinned_columns && !artist_presentation && !(glass && compact),
-                            |list| {
-                                list.child(object_columns(table, artist, glass, radio_column, ink))
-                            },
+                            !pinned_columns && !artist_presentation && !compact,
+                            |list| list.child(object_columns(table, radio_column, ink)),
                         )
                         .children(rows.into_iter().map(|(index, track, playable, radio)| {
-                            let active = glass && player.recording_status(key, track).is_some();
+                            let active = player.recording_status(key, track).is_some();
                             let selected = release_selection == Some(index);
                             let play_count = detail
                                 .data
@@ -284,7 +274,7 @@ impl MainView {
                                 .flex()
                                 .items_center()
                                 .relative()
-                                .when(!artist_presentation && (!glass || high_contrast), |row| {
+                                .when(!artist_presentation && high_contrast, |row| {
                                     row.border_t_1().border_color(ink.rule)
                                 })
                                 .child(div().flex_1().min_w_0().child(self.object_track_row(
@@ -370,9 +360,8 @@ impl MainView {
             .map(|seconds| time_label(f64::from(seconds)))
             .unwrap_or_else(|| "—".into());
         let name = format!("{} · {} · {duration}", track.title, track.artist);
-        let controls = self.glass_controls(cx);
         let high_contrast = self.fluid_high_contrast(cx);
-        let mut ink = Ink::new(controls.is_some(), high_contrast);
+        let mut ink = Ink::new(true, high_contrast);
         if active {
             ink.primary = row_style.title(true);
         }
@@ -388,7 +377,7 @@ impl MainView {
                 view.play_object(Some(index), PlaybackAction::Play, cx)
             });
         };
-        let cover = if controls.is_some() {
+        let cover = {
             let edge = if artist_presentation {
                 if compact { 32. } else { 42. }
             } else {
@@ -417,8 +406,6 @@ impl MainView {
                     )
                 }),
             )
-        } else {
-            artwork.then(|| cover(track.artwork.as_deref(), TABLE_COVER, 5., false))
         };
         let body = if artist_presentation {
             artist_track::body(
@@ -467,18 +454,12 @@ impl MainView {
                             self.object_release_link(
                                 div()
                                     .truncate()
-                                    .text_size(px(if controls.is_some() && !compact {
-                                        text::TRACK_TITLE
-                                    } else {
-                                        14.
-                                    }))
+                                    .text_size(px(if !compact { text::TRACK_TITLE } else { 14. }))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .when(controls.is_some(), |title| {
-                                        title.text_color(if playable || active {
-                                            ink.primary
-                                        } else {
-                                            ink.secondary
-                                        })
+                                    .text_color(if playable || active {
+                                        ink.primary
+                                    } else {
+                                        ink.secondary
                                     }),
                                 &title_id,
                                 &track.title,
@@ -508,18 +489,15 @@ impl MainView {
                 )
         };
         if playable {
-            button(("music-track", index), name, 100 + (index as isize) * 2)
-                .p_0()
-                .w_full()
-                .when(artist_presentation, |row| row.rounded(px(7.)))
-                .when(!artist_presentation, |row| row.rounded_none())
-                .when(controls.is_none(), |row| {
-                    row.hover(|style| style.bg(rgb(ELEVATED)))
-                        .active(|style| style.bg(rgb(ACTIVE)))
-                })
-                .when(controls.is_some(), |row| {
-                    row_style.interaction(row).group(track_row::HOVER_GROUP)
-                })
+            row_style
+                .interaction(
+                    button(("music-track", index), name, 100 + (index as isize) * 2)
+                        .p_0()
+                        .w_full()
+                        .when(artist_presentation, |row| row.rounded(px(7.)))
+                        .when(!artist_presentation, |row| row.rounded_none()),
+                )
+                .group(track_row::HOVER_GROUP)
                 .when(active, |row| {
                     row.aria_description(track_row::current_description(status))
                 })
@@ -572,8 +550,7 @@ impl MainView {
         let page = &data.page;
         let provider = page.reference.provider;
         let controls = self.glass_controls(cx);
-        let short_release = controls.is_some()
-            && page.reference.kind == ObjectKind::Album
+        let short_release = page.reference.kind == ObjectKind::Album
             && detail_style::ReleasePresentation::for_page(Some(page))
                 != detail_style::ReleasePresentation::Album;
         let discography = self.music.artist_discography.as_ref().filter(|artist| {
@@ -630,31 +607,27 @@ impl MainView {
                             .enumerate()
                             .map(|(index, (filter, label))| {
                                 let selected = detail.singles_filter == filter;
-                                button(("music-release-filter", index), label, 375 + index as isize)
-                                    .h(px(29.))
-                                    .px(px(11.))
-                                    .rounded_full()
-                                    .bg(rgb(if detail.singles_filter == filter {
-                                        ACTIVE
+                                let tab =
+                                    button(("music-release-filter", index), label, 375 + index as isize)
+                                        .h(px(29.))
+                                        .px(px(11.))
+                                        .rounded_full()
+                                        .bg(rgb(if detail.singles_filter == filter {
+                                            ACTIVE
+                                        } else {
+                                            SURFACE
+                                        }))
+                                        .text_size(px(12.))
+                                        .aria_description(if detail.singles_filter == filter {
+                                            "Выбран"
+                                        } else {
+                                            ""
+                                        });
+                                paint_section_tab(tab, controls, selected)
+                                    .aria_toggled(if selected {
+                                        Toggled::True
                                     } else {
-                                        SURFACE
-                                    }))
-                                    .text_size(px(12.))
-                                    .aria_description(if detail.singles_filter == filter {
-                                        "Выбран"
-                                    } else {
-                                        ""
-                                    })
-                                    .when(controls.is_none(), |tab| {
-                                        tab.hover(|style| style.bg(rgb(ELEVATED)))
-                                    })
-                                    .when_some(controls, |tab, material| {
-                                        paint_section_tab(tab, material, selected)
-                                            .aria_toggled(if selected {
-                                                Toggled::True
-                                            } else {
-                                                Toggled::False
-                                            })
+                                        Toggled::False
                                     })
                                     .child(label)
                                     .on_activate(cx.listener(move |view, _, _, cx| {
@@ -691,7 +664,7 @@ impl MainView {
                                         return None;
                                     }
                                     let album_origin =
-                                        (controls.is_some() && item.artwork.is_some()).then(|| {
+                                        item.artwork.is_some().then(|| {
                                             super::detail::hero_motion::cover_span((
                                                 "release", &object,
                                             ))
@@ -707,11 +680,6 @@ impl MainView {
                                     let visibility =
                                         self.prefetch_visibility_probe([intent.clone()]);
                                     let order = 400 + index as isize;
-                                    let radius = if object.kind == ObjectKind::Artist {
-                                        edge / 2.
-                                    } else {
-                                        8.
-                                    };
                                     let tile =
                                         button(("music-release", index), item.title.clone(), order)
                                         .relative()
@@ -721,15 +689,10 @@ impl MainView {
                                         .items_start()
                                         .gap(px(5.))
                                         .p(px(7.))
-                                        .rounded(px(12.))
-                                        .when(controls.is_none(), |tile| {
-                                            tile.hover(|style| style.bg(rgb(ELEVATED)))
-                                                .active(|style| style.bg(rgb(ACTIVE)))
-                                        })
-                                        .when_some(controls, |tile, material| {
-                                            material.paint(tile, Tone::Quiet)
-                                        })
-                                        .child(if controls.is_some() {
+                                        .rounded(px(12.));
+                                    let tile = controls
+                                        .paint(tile, Tone::Quiet)
+                                        .child({
                                             let artwork = fluid_cover(
                                                 item.artwork.as_deref(),
                                                 Some(Seed::object(&object)),
@@ -742,9 +705,6 @@ impl MainView {
                                                 ),
                                                 None => artwork.into_any_element(),
                                             }
-                                        } else {
-                                            cover(item.artwork.as_deref(), edge, radius, true)
-                                                .into_any_element()
                                         })
                                         .child(card_title(item.title.clone()))
                                         .child(
@@ -817,7 +777,7 @@ impl MainView {
                 .bg(rgb(SURFACE))
                 .border_1()
                 .border_color(surface_border())
-                .when(controls.is_some() && compact, |panel| {
+                .when(compact, |panel| {
                     panel
                         .p_0()
                         .rounded_none()
@@ -852,27 +812,21 @@ impl MainView {
                         &data.page.reference,
                         index,
                     ));
-                    let artwork = if controls.is_some() {
-                        fluid_cover(
-                            item.artwork.as_deref(),
-                            Some(Seed::object(&target.object)),
-                            40.,
-                            20.,
-                        )
-                    } else {
-                        cover(item.artwork.as_deref(), 31., 15.5, false)
-                    };
+                    let artwork = fluid_cover(
+                        item.artwork.as_deref(),
+                        Some(Seed::object(&target.object)),
+                        40.,
+                        20.,
+                    );
                     let row = button(("music-related-artist", index), item.title.clone(), order)
                         .relative()
                         .gap(px(8.))
                         .px(px(5.))
-                        .h(px(if controls.is_some() { 48. } else { 41. }))
-                        .rounded(px(7.))
-                        .when(controls.is_none(), |row| {
-                            row.hover(|style| style.bg(rgb(ELEVATED)))
-                        })
-                        .when_some(controls, |row, material| material.paint(row, Tone::Quiet))
-                        .child(if controls.is_some() && item.artwork.is_some() {
+                        .h(px(48.))
+                        .rounded(px(7.));
+                    let row = controls
+                        .paint(row, Tone::Quiet)
+                        .child(if item.artwork.is_some() {
                             super::detail::hero_motion::shared_artwork(
                                 artwork,
                                 id,
@@ -928,7 +882,7 @@ impl MainView {
             .biography
             .as_ref()
             .filter(|biography| !biography.trim().is_empty())?;
-        let ink = Ink::new(self.uses_fluid_glass(), self.fluid_high_contrast(cx));
+        let ink = Ink::new(true, self.fluid_high_contrast(cx));
         Some(
             div()
                 .id("music-artist-biography")
@@ -1010,9 +964,8 @@ fn track_caption(row: &TrackRow<'_>, credits: Option<Div>, ink: Ink) -> Option<D
 
 const TRACK_COLUMN_PADDING: f32 = 13.;
 
-fn object_columns(table: TrackTable, artist: bool, glass: bool, radio: bool, ink: Ink) -> Div {
+fn object_columns(table: TrackTable, radio: bool, ink: Ink) -> Div {
     track_columns()
-        .when(!glass, |header| header.bg(rgb(SURFACE)))
         .when(radio, |header| {
             header.pr(px(TRACK_MENU_WIDTH + TRACK_COLUMN_PADDING))
         })
@@ -1024,9 +977,7 @@ fn object_columns(table: TrackTable, artist: bool, glass: bool, radio: bool, ink
             div()
                 .flex_1()
                 .min_w_0()
-                .when(glass || artist, |title| {
-                    title.pl(px(TABLE_COVER + TABLE_GAP))
-                })
+                .pl(px(TABLE_COVER + TABLE_GAP))
                 .child("Название"),
         )
         .children(

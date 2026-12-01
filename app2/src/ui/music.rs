@@ -27,7 +27,7 @@ use gpui::{
     AnyElement, AppContext, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, Role,
     SharedString, Stateful, Subscription, Task, Window, div, prelude::*, px, rgb,
 };
-use guise::{Icon, IconName, Size, TextInput};
+use guise::{Icon, IconName, TextInput};
 
 use crate::{
     music::{ObjectKind, ObjectRef, ScopedPage, library::EntryAction},
@@ -44,7 +44,7 @@ use super::{
         music::TRACK_ROW_HEIGHT,
         search_input::{self, Scope, SearchInput},
     },
-    theme::{ELEVATED, SURFACE, secondary, surface_border},
+    theme::secondary,
     workspace::{LibraryTab, MusicTarget, Route, Target},
 };
 
@@ -81,21 +81,10 @@ pub(super) struct MusicUi {
 }
 
 impl MusicUi {
-    pub(super) fn new(fluid: bool, cx: &mut Context<MainView>) -> Self {
+    pub(super) fn new(cx: &mut Context<MainView>) -> Self {
         let filter = cx.new(|cx| {
-            let field = search_input::editor(
-                "music-filter",
-                "Название, исполнитель или ссылка",
-                30,
-                Size::Sm,
-                fluid,
-                cx,
-            );
-            if fluid {
-                field.short_placeholder("Поиск в медиатеке")
-            } else {
-                field
-            }
+            search_input::editor("music-filter", "Название, исполнитель или ссылка", 30, cx)
+                .short_placeholder("Поиск в медиатеке")
         });
         let subscription = cx.observe(&filter, |view, filter, cx| {
             if view.music_page().library_tab().is_some()
@@ -283,7 +272,7 @@ impl MainView {
         let EntryAction::Track(key, track) = action else {
             return None;
         };
-        if !self.uses_fluid_glass() || !can_resolve(key, track) {
+        if !can_resolve(key, track) {
             return None;
         }
         use super::{components::Activate, fluid_glass::tokens};
@@ -394,31 +383,10 @@ pub(in crate::ui) fn status(id: &'static str, label: impl Into<SharedString>) ->
 
 fn search_box(
     field: Entity<TextInput>,
-    controls: Option<components::glass_control::Material>,
+    material: components::glass_control::Material,
     compact: bool,
 ) -> AnyElement {
-    if let Some(material) = controls {
-        return SearchInput::new("music-filter", field, material, Scope::Local, 31, compact)
-            .into_any_element();
-    }
-    div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .min_w_0()
-        .h(px(38.))
-        .px(px(10.))
-        .rounded(px(6.))
-        .bg(rgb(SURFACE))
-        .border_1()
-        .border_color(surface_border())
-        .child(
-            Icon::new(IconName::Search)
-                .pixel_size(px(16.))
-                .color(secondary()),
-        )
-        .child(div().flex_1().min_w_0().child(field))
-        .into_any_element()
+    SearchInput::new("music-filter", field, material, Scope::Local, 31, compact).into_any_element()
 }
 
 const FIRST_RESULT_TAB_INDEX: isize = 100;
@@ -427,7 +395,6 @@ const SEARCH_COVER: f32 = 34.;
 
 #[derive(Clone, Copy)]
 enum SearchRowStyle<'a> {
-    Classic,
     Fluid {
         current: Option<&'a Status>,
         row_style: components::track_row::Style,
@@ -476,7 +443,6 @@ fn row(
     style: SearchRowStyle<'_>,
 ) -> Stateful<Div> {
     use super::{components::track_row, fluid_glass::tokens};
-    let glass = matches!(style, SearchRowStyle::Fluid { .. });
     let control = button(
         id,
         format!("{title} · {subtitle}"),
@@ -487,35 +453,28 @@ fn row(
     .gap(px(10.))
     .px(px(9.))
     .rounded(px(6.));
-    let control = match style {
-        SearchRowStyle::Classic => control.hover(|row| row.bg(rgb(ELEVATED))),
-        SearchRowStyle::Fluid { current, row_style } => row_style
-            .interaction(control)
-            .text_size(px(tokens::text::TRACK_TITLE))
-            .text_color(row_style.title(current.is_some()))
-            .font_weight(if current.is_some() {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::MEDIUM
-            })
-            .when_some(current, |row, status| {
-                row.aria_description(components::track_row::current_description(status))
-            }),
-    };
+    let SearchRowStyle::Fluid { current, row_style } = style;
+    let control = row_style
+        .interaction(control)
+        .text_size(px(tokens::text::TRACK_TITLE))
+        .text_color(row_style.title(current.is_some()))
+        .font_weight(if current.is_some() {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
+        .when_some(current, |row, status| {
+            row.aria_description(components::track_row::current_description(status))
+        });
     control
         .when(artwork.play.is_some(), |row| {
             row.group(track_row::HOVER_GROUP)
         })
-        .child(match style {
-            SearchRowStyle::Fluid { current, row_style } => {
-                components::music::fluid_cover(artwork.url, artwork.seed, SEARCH_COVER, 5.)
-                    .children(current.map(|status| row_style.cover_marker(status)))
-                    .children(artwork.play)
-            }
-            SearchRowStyle::Classic => {
-                components::music::cover(artwork.url, SEARCH_COVER, 5., false)
-            }
-        })
+        .child(
+            components::music::fluid_cover(artwork.url, artwork.seed, SEARCH_COVER, 5.)
+                .children(current.map(|status| row_style.cover_marker(status)))
+                .children(artwork.play),
+        )
         .child(
             div()
                 .flex_1()
@@ -528,11 +487,7 @@ fn row(
                         div()
                             .truncate()
                             .text_size(px(tokens::text::CAPTION))
-                            .when(glass, |label| label.font_weight(FontWeight::NORMAL))
-                            .text_color(match style {
-                                SearchRowStyle::Fluid { row_style, .. } => row_style.secondary(),
-                                SearchRowStyle::Classic => secondary(),
-                            })
+                            .text_color(row_style.secondary())
                             .child(subtitle),
                     )
                 }),

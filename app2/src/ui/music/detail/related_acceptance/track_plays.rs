@@ -145,7 +145,6 @@ fn native_catalogue_track_plays() {
                     .env(PHASE, phase.name())
                     .env("MEDIADEKA_PROFILE_DIR", profile.path())
                     .env("MEDIADEKA_NATIVE_RELATED_EVIDENCE", &evidence)
-                    .env("MEDIADEKA_GUI", "3")
                     .env("HTTP_PROXY", "http://127.0.0.1:1")
                     .env("HTTPS_PROXY", "http://127.0.0.1:1")
                     .status()

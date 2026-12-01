@@ -141,12 +141,7 @@ impl MainView {
     }
 
     pub fn listening_artwork_decoded_for_capture(&self, window: &Window, cx: &mut App) -> bool {
-        let viewport = window.viewport_size();
-        let edge = if self.uses_fluid_glass() {
-            self.fluid_listening_artwork_edge(window)
-        } else {
-            Some(viewport.width.max(viewport.height))
-        };
+        let edge = self.fluid_listening_artwork_edge(window);
         let artwork = self.player.read(cx).current_artwork().map(str::to_owned);
         artwork
             .zip(edge)

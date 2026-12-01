@@ -143,8 +143,7 @@ async fn capture(
     submit_invalid_youtube(view, cx).await?;
     draw(raw, scene, Some(&output.join("youtube-invalid.png")), cx)?;
     let invalid = accessibility(raw, &output.join("youtube-invalid.json"), cx)?;
-    let fluid = env::var_os("MEDIADEKA_GUI").is_some_and(|gui| gui == "3");
-    check_invalid_youtube(&invalid, fluid)?;
+    check_invalid_youtube(&invalid, true)?;
     activate_control(raw, "youtube-help-toggle", cx)?;
     draw(raw, scene, None, cx)?;
     draw(raw, scene, Some(&output.join("youtube-help.png")), cx)?;

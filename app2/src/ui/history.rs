@@ -23,9 +23,8 @@ use crate::{
         },
         fluid_glass::{Geometry, ShellGeometry, artwork::Seed, tokens},
         labels::readable_date_time,
-        music::status,
         playlist::navigation::track_destination,
-        theme::{ELEVATED, PRIMARY, SECONDARY, secondary, surface_border},
+        theme::{ELEVATED, PRIMARY, SECONDARY, secondary},
         workspace::{Page, PageState},
     },
 };
@@ -214,17 +213,17 @@ impl MainView {
         let state = &self.history.list;
         let view = cx.weak_entity();
         let surface = ScrollSurface::VirtualList(state.clone());
-        let chrome = ScrollChrome::new(self.uses_fluid_glass(), window);
+        let chrome = ScrollChrome::new(window);
         let shell = ShellGeometry::for_workspace(window, self.docked_panel_width(window));
         let bottom_padding = shell.scroll_content_padding();
-        let current = self.uses_fluid_glass().then_some(()).and_then(|()| {
+        let current = {
             let player = self.player.read(cx);
             self.history
                 .rows()
                 .iter()
                 .find(|row| player.recording_status(&row.key, &row.track).is_some())
                 .map(|row| row.id)
-        });
+        };
         with_list_height_hints(
             div()
                 .relative()
@@ -242,7 +241,7 @@ impl MainView {
                     .size_full()
                     .pb(px(bottom_padding)),
                     surface.clone(),
-                    self.uses_fluid_glass(),
+                    true,
                     Density::Rows(px(TRACK_ROW_HEIGHT)),
                 ))
                 .child(self.prefetch_after_list_layout(
@@ -335,68 +334,11 @@ impl MainView {
         window: &gpui::Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        if self.uses_fluid_glass() {
-            let layout = Geometry::for_window(window);
-            let width = layout.content_width(window.viewport_size().width.into())
-                - self.docked_panel_width(window);
-            let compact = layout.compact() || window.viewport_size().height < px(500.);
-            return self.fluid_history_item(index, margin, compact, width, current, cx);
-        }
-        let item = if index == 0 {
-            self.history_header().into_any_element()
-        } else {
-            self.history_row(index - HEADER_ITEMS, None, cx)
-                .into_any_element()
-        };
-        div()
-            .w_full()
-            .px(px(margin))
-            .child(
-                div()
-                    .max_w(px(1100.))
-                    .when(index >= HEADER_ITEMS, |row| {
-                        row.border_b_1().border_color(surface_border().alpha(0.55))
-                    })
-                    .child(item),
-            )
-            .into_any_element()
-    }
-
-    fn history_header(&self) -> Div {
-        div()
-            .w_full()
-            .pt(px(12.))
-            .pb(px(12.))
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(
-                div()
-                    .id("history-title")
-                    .accessibility_id("history-title")
-                    .role(Role::Heading)
-                    .aria_label("История")
-                    .text_size(px(32.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("История"),
-            )
-            .children(
-                self.history
-                    .error
-                    .as_ref()
-                    .map(|error| status("history-error", error.clone())),
-            )
-            .when(
-                self.history.rows.is_empty()
-                    && !self.history.loading
-                    && self.history.error.is_none(),
-                |page| {
-                    page.child(status(
-                        "history-empty",
-                        "Здесь появятся прослушанные записи.",
-                    ))
-                },
-            )
+        let layout = Geometry::for_window(window);
+        let width = layout.content_width(window.viewport_size().width.into())
+            - self.docked_panel_width(window);
+        let compact = layout.compact() || window.viewport_size().height < px(500.);
+        self.fluid_history_item(index, margin, compact, width, current, cx)
     }
 
     fn history_row(

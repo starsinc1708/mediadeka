@@ -177,8 +177,6 @@ impl MainView {
                         max: f64::from(CollectionDisplay::MAX_CARD_EDGE),
                         step: f64::from(CollectionDisplay::CARD_EDGE_STEP),
                         enabled: true,
-                        playlist_presentation: false,
-                        fluid: true,
                     },
                     Self::set_collection_card_edge,
                     cx,

@@ -519,9 +519,9 @@ async fn settings(
         .update(cx, |view, _, cx| view.copied_visual_preset_for_capture(cx))?
         .ok_or_else(|| io::Error::other("Команда копирования не сформировала пресет."))?;
     let preset: serde_json::Value = serde_json::from_str(&preset_text)?;
-    let (saved_shell, saved_palette) =
-        saved_appearance(profile).ok_or_else(|| io::Error::other("Нет сохранённой оболочки."))?;
-    let reopened = restart(output, profile, &saved_shell, &saved_palette)?;
+    let saved_palette =
+        saved_appearance(profile).ok_or_else(|| io::Error::other("Нет сохранённой палитры."))?;
+    let reopened = restart(output, profile, &saved_palette)?;
     require(
         reopened["visual"]["pattern"] == "liquid-metal"
             && reopened["visual"]["effects"]
@@ -658,23 +658,18 @@ async fn fraction(
     Ok(())
 }
 
-fn saved_appearance(profile: &Path) -> Option<(String, String)> {
+fn saved_appearance(profile: &Path) -> Option<String> {
     let connection = Connection::open(profile.join("mediadeka.sqlite3")).ok()?;
     connection
         .query_row(
-            "SELECT shell, glass_palette FROM appearance WHERE id = 1",
+            "SELECT glass_palette FROM appearance WHERE id = 1",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.get(0),
         )
         .ok()
 }
 
-fn restart(
-    output: &Path,
-    profile: &Path,
-    shell: &str,
-    palette: &str,
-) -> gpui::Result<serde_json::Value> {
+fn restart(output: &Path, profile: &Path, palette: &str) -> gpui::Result<serde_json::Value> {
     let directory = output.join("reopen-visual");
     fs::create_dir_all(&directory)?;
     let mut command = Command::new(env::current_exe()?);
@@ -682,10 +677,8 @@ fn restart(
         .arg("--appearance-reopen")
         .arg(profile)
         .arg(&directory)
-        .arg(shell)
         .arg(palette);
     for name in [
-        "MEDIADEKA_GUI",
         "MEDIADEKA_GLASS_THEME",
         "MEDIADEKA_GLASS_EFFECTS",
         "MEDIADEKA_GLASS_QUALITY",

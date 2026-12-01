@@ -7,7 +7,7 @@ use crate::ui::{
     theme::playlist::metrics::{CONTROL, CONTROL_SMALL, GAP_SMALL},
 };
 
-use super::super::{LibraryTab, Page, TOOLBAR_HEIGHT};
+use super::super::{LibraryTab, Page};
 
 #[derive(Clone, Copy)]
 pub(super) struct Destination {
@@ -45,17 +45,13 @@ pub(super) const SETTINGS: Destination = Destination::new(
     "Настройки",
     IconName::Settings,
 );
-const CLASSIC_LIBRARY: [Destination; 2] = [
-    Destination::new(Page::Tracks, "home-liked", "Медиатека", IconName::Library),
-    PLAYLISTS,
-];
-const COMPACT_LIBRARY: [Destination; 2] = [
-    Destination {
-        id: "studio-library",
-        ..CLASSIC_LIBRARY[0]
-    },
-    PLAYLISTS,
-];
+const TRACKS_COMPACT: Destination = Destination::new(
+    Page::Tracks,
+    "studio-library",
+    "Медиатека",
+    IconName::Library,
+);
+const COMPACT_LIBRARY: [Destination; 2] = [TRACKS_COMPACT, PLAYLISTS];
 const FULL_LIBRARY: [Destination; 4] = [
     Destination::library(LibraryTab::Tracks, "studio-library", IconName::Music2),
     Destination::library(LibraryTab::Albums, "studio-library-albums", IconName::Disc3),
@@ -69,57 +65,51 @@ const FULL_LIBRARY: [Destination; 4] = [
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(in crate::ui::workspace) enum SidebarLayout {
-    Classic,
-    FluidDense,
-    FluidShort,
-    FluidFull,
+    Dense,
+    Short,
+    Full,
 }
 
 impl SidebarLayout {
     pub(super) fn library(self) -> &'static [Destination] {
         match self {
-            Self::Classic => &CLASSIC_LIBRARY,
-            Self::FluidDense | Self::FluidShort => &COMPACT_LIBRARY,
-            Self::FluidFull => &FULL_LIBRARY,
+            Self::Dense | Self::Short => &COMPACT_LIBRARY,
+            Self::Full => &FULL_LIBRARY,
         }
     }
 
     pub(super) fn current(self, page: Page) -> Page {
         match page {
-            Page::Albums | Page::Artists if self != Self::FluidFull => Page::Tracks,
+            Page::Albums | Page::Artists if self != Self::Full => Page::Tracks,
             Page::Playlist => Page::Playlists,
             page => page,
         }
     }
 
     pub(super) fn titlebar_height(self) -> f32 {
-        if self == Self::Classic {
-            TOOLBAR_HEIGHT
-        } else {
-            fluid::TITLEBAR
-        }
+        fluid::TITLEBAR
     }
 
     pub(super) fn row(self) -> f32 {
         match self {
-            Self::FluidFull => fluid::NAV_ROW,
-            Self::FluidDense => fluid::NAV_DENSE_ROW,
-            Self::Classic | Self::FluidShort => CONTROL,
+            Self::Full => fluid::NAV_ROW,
+            Self::Dense => fluid::NAV_DENSE_ROW,
+            Self::Short => CONTROL,
         }
     }
 
     pub(super) fn gap(self) -> f32 {
         match self {
-            Self::FluidFull => fluid::NAV_GAP,
-            Self::FluidDense => fluid::NAV_DENSE_GAP,
-            Self::Classic | Self::FluidShort => GAP_SMALL,
+            Self::Full => fluid::NAV_GAP,
+            Self::Dense => fluid::NAV_DENSE_GAP,
+            Self::Short => GAP_SMALL,
         }
     }
 
     pub(super) fn separator_height(self) -> f32 {
         match self {
-            Self::FluidDense | Self::FluidShort => fluid::NAV_SHORT_SEPARATOR,
-            Self::Classic | Self::FluidFull => CONTROL_SMALL,
+            Self::Dense | Self::Short => fluid::NAV_SHORT_SEPARATOR,
+            Self::Full => CONTROL_SMALL,
         }
     }
 
@@ -134,10 +124,6 @@ impl SidebarLayout {
     }
 
     pub(super) fn duration(self) -> Duration {
-        if self == Self::Classic {
-            Duration::from_millis(160)
-        } else {
-            fluid::NAV_DURATION
-        }
+        fluid::NAV_DURATION
     }
 }

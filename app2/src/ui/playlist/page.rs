@@ -1,8 +1,5 @@
-use super::{
-    Content, MainView, OpenPlaylist, SourceFailure, artwork::collection_cover, labels::status_label,
-};
+use super::{Content, MainView, OpenPlaylist, SourceFailure, labels::status_label};
 use crate::ui::components::{
-    artwork::{HeroBackdrop, hero_backdrop},
     content_state::{empty_state, error_state, loading_state},
     scroll_viewport::{Density, FluidScrollViewport},
     scrollbar::{ScrollChrome, ScrollSurface, with_list_height_hints},
@@ -12,7 +9,7 @@ use crate::ui::design_system::controls::ControlVariant;
 use crate::ui::fluid_glass::ShellGeometry;
 use crate::ui::music::detail::sticky_hero::CollapsingMediaHero;
 use crate::ui::music::detail_style::HeroSize;
-use crate::ui::theme::playlist::{INK_SECONDARY, PAPER, metrics};
+use crate::ui::theme::playlist::{INK_SECONDARY, metrics};
 use crate::{
     appearance::TrackDensity,
     playlist::PlaylistKey,
@@ -26,19 +23,8 @@ use guise::{Button, IconName, Size, Variant};
 pub(super) const PREFIX_ROWS: usize = 2;
 pub(super) const TOOLBAR_ITEM: usize = 1;
 pub(super) const ROW_HEIGHT: f32 = metrics::ROW;
-const COVER_COLUMN_WIDTH: f32 = 288.;
-const COLUMN_GAP: f32 = 48.;
-const DESKTOP_INSET_EXTRA: f32 = 16.;
-const DESKTOP_TOP: f32 = 32.;
-const BACKDROP_HEIGHT: f32 = 540.;
-const COVER_COLUMN_MIN_WIDTH: f32 = 1700.;
 const COMPACT_HEIGHT: f32 = 560.;
 pub(super) const PINNED_SEARCH_ROW: f32 = 42.;
-
-fn cover_column(window: &Window, glass: bool) -> bool {
-    let viewport = window.viewport_size();
-    !glass && viewport.width >= px(COVER_COLUMN_MIN_WIDTH) && viewport.height >= px(COMPACT_HEIGHT)
-}
 
 fn compact_workspace(window: &Window, adaptive: Option<AdaptiveContent>) -> bool {
     window.viewport_size().height < px(COMPACT_HEIGHT)
@@ -66,7 +52,6 @@ pub(super) struct Layout {
     pub(super) date_available: bool,
     pub(super) duration: f32,
     pub(super) compact: bool,
-    pub(super) cover_column: bool,
     pub(super) fluid_hero: Option<HeroSize>,
     pub(super) fluid_ledger: bool,
     pub(super) row_height: f32,
@@ -75,21 +60,10 @@ pub(super) struct Layout {
 }
 
 impl Layout {
-    /// Fluid Glass uses the current content width. Classic retains column
-    /// availability based on `columns_width`, the undocked page width.
+    /// Fluid Glass uses the current content width for its column availability.
     fn new(width: f32, columns_width: f32, margin: f32, window: &Window, view: &MainView) -> Self {
-        let preferences = view.playlist.columns;
-        let glass = view.uses_fluid_glass();
-        let cover_column = cover_column(window, glass);
-        let adaptive = glass.then(|| view.adaptive_content(window));
+        let adaptive = Some(view.adaptive_content(window));
         let compact = compact_workspace(window, adaptive);
-        let column_inset = if cover_column {
-            COVER_COLUMN_WIDTH + COLUMN_GAP + 2. * DESKTOP_INSET_EXTRA
-        } else {
-            0.
-        };
-        let width = width - column_inset;
-        let columns_width = columns_width - column_inset;
         let columns =
             adaptive.map(|layout| TrackColumns::playlist(layout.table_width(), Default::default()));
         let album_available =
@@ -117,52 +91,23 @@ impl Layout {
             columns.date
         });
         Self {
-            margin: if cover_column { 0. } else { margin },
+            margin,
             width,
-            cover: if let Some(hero) = fluid_hero {
-                hero.cover
-            } else if cover_column {
-                COVER_COLUMN_WIDTH
-            } else if compact {
-                84.
-            } else if width >= 1000. {
-                192.
-            } else {
-                136.
-            },
-            title_size: if let Some(hero) = fluid_hero {
-                hero.title
-            } else if cover_column {
-                38.
-            } else if compact {
-                23.
-            } else if width >= 1000. {
-                46.
-            } else {
-                32.
-            },
+            cover: fluid_hero.map_or(0., |hero| hero.cover),
+            title_size: fluid_hero.map_or(0., |hero| hero.title),
             artist,
-            album: album.filter(|_| album_available && (glass || preferences.album)),
-            added: added.filter(|_| date_available && (glass || preferences.added)),
+            album: album.filter(|_| album_available),
+            added: added.filter(|_| date_available),
             album_available,
             date_available,
             duration: columns.map_or(if width >= 920. { 87. } else { 57. }, |columns| {
                 columns.duration
             }),
             compact,
-            cover_column,
             fluid_hero,
             fluid_ledger,
-            row_height: if glass {
-                view.track_density.row_height()
-            } else {
-                ROW_HEIGHT
-            },
-            row_cover: if glass {
-                view.track_density.cover()
-            } else {
-                metrics::THUMB
-            },
+            row_height: view.track_density.row_height(),
+            row_cover: view.track_density.cover(),
             table_width: adaptive.map(|layout| layout.table_width()),
         }
     }
@@ -237,8 +182,6 @@ impl MainView {
                     item_ix: 0,
                     offset_in_item: offset,
                 });
-            } else if !self.uses_fluid_glass() && !cover_column(window, false) {
-                self.playlist.list.scroll_to_reveal_item(TOOLBAR_ITEM);
             }
             self.playlist
                 .search
@@ -257,80 +200,26 @@ impl MainView {
     ) -> impl IntoElement {
         let layout = Layout::new(width, columns_width, margin, window, self);
         let open = self.playlist.open.as_ref();
-        let show_toolbar =
-            layout.cover_column && open.is_some_and(OpenPlaylist::shows_track_toolbar);
         let collapsing =
             layout.fluid_hero.is_some() && open.is_some_and(OpenPlaylist::shows_track_toolbar);
-        div()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .relative()
-            .when(layout.fluid_hero.is_none(), |workspace| {
-                workspace.bg(rgb(PAPER))
-            })
-            .when_some(open.filter(|_| layout.cover_column), |workspace, open| {
-                workspace
-                    .px(px(margin + DESKTOP_INSET_EXTRA))
-                    .pt(px(DESKTOP_TOP))
-                    .gap(px(COLUMN_GAP))
-                    .when_some(collection_cover(open), |workspace, url| {
-                        workspace.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .right_0()
-                                .h(px(BACKDROP_HEIGHT))
-                                .max_h(gpui::relative(1.))
-                                .child(hero_backdrop(
-                                    Some(url),
-                                    None,
-                                    rgb(PAPER).into(),
-                                    HeroBackdrop::Collection,
-                                )),
-                        )
-                    })
-                    .child(
-                        div()
-                            .id("playlist-collection")
-                            .accessibility_id("playlist-collection")
-                            .role(Role::Group)
-                            .aria_label("Плейлист")
-                            .w(px(COVER_COLUMN_WIDTH))
-                            .flex_none()
-                            .max_h(gpui::relative(1.))
-                            .self_start()
-                            .overflow_y_scroll()
-                            .child(self.playlist_hero(open, layout, None, cx)),
+        div().flex().flex_1().min_h_0().w_full().relative().child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .when(collapsing, |column| {
+                    column.children(self.local_editor(cx).map(|editor| editor.pb(px(12.))))
+                })
+                .when_some(open.filter(|_| collapsing), |column, open| {
+                    column.children(
+                        self.playlist_hero_notices(open, cx)
+                            .map(|notices| layout.inset(notices)),
                     )
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .when(layout.cover_column || collapsing, |column| {
-                        column.children(self.local_editor(cx).map(|editor| editor.pb(px(12.))))
-                    })
-                    .when_some(open.filter(|_| collapsing), |column, open| {
-                        column.children(
-                            self.playlist_hero_notices(open, cx)
-                                .map(|notices| layout.inset(notices)),
-                        )
-                    })
-                    .when(show_toolbar, |column| {
-                        column.child(
-                            div()
-                                .flex_none()
-                                .child(self.playlist_toolbar(layout, window, cx)),
-                        )
-                    })
-                    .child(self.playlist_table(layout, window, cx)),
-            )
+                })
+                .child(self.playlist_table(layout, window, cx)),
+        )
     }
 
     fn playlist_table(
@@ -349,11 +238,10 @@ impl MainView {
                 .map(|hero| hero.expanded_height() - hero.height()),
         );
         let surface = ScrollSurface::VirtualList(state.clone());
-        let chrome = ScrollChrome::new(self.uses_fluid_glass(), window);
+        let chrome = ScrollChrome::new(window);
         let shell = ShellGeometry::for_workspace(window, self.docked_panel_width(window));
         let mut bottom_padding = shell.scroll_content_padding();
-        if self.uses_fluid_glass()
-            && !self.playlist.query.is_empty()
+        if !self.playlist.query.is_empty()
             && let Some(open) = self.playlist.open.as_ref()
         {
             // A short result set must not pull the hidden hero back above the
@@ -384,7 +272,7 @@ impl MainView {
                     .size_full()
                     .pb(px(bottom_padding)),
                     surface.clone(),
-                    self.uses_fluid_glass(),
+                    true,
                     Density::Rows(px(layout.row_height)),
                 )
                 .under_header(top_inset),
@@ -490,7 +378,7 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Option<CollapsingMediaHero> {
         let metrics = metrics?;
-        if !self.uses_fluid_glass() || !self.playlist.open.as_ref()?.shows_track_toolbar() {
+        if !self.playlist.open.as_ref()?.shows_track_toolbar() {
             return None;
         }
         let height = metrics.cover + 2. * metrics.vertical_inset;
@@ -522,8 +410,6 @@ impl MainView {
         if index == 0 {
             return if let Some(hero) = hero {
                 div().h(hero.expanded_height()).into_any_element()
-            } else if layout.cover_column {
-                div().h(px(6.)).into_any_element()
             } else {
                 layout
                     .inset(self.playlist_hero(open, layout, None, cx))
@@ -570,20 +456,15 @@ impl MainView {
         };
         let track = &playlist.tracks[original];
         let player = &self.player_snapshot;
-        let active = if !self.uses_fluid_glass() {
-            player.highlights(&open.target.key, snapshot.revision, original)
-        } else {
-            let matching_recording = self
-                .player
-                .read(cx)
-                .recording_status(&open.target.key, track)
-                .is_some();
-            let same_snapshot = player.key.as_ref() == Some(&open.target.key)
-                && player.playlist_revision == snapshot.revision;
-            matching_recording
-                && (!same_snapshot
-                    || player.identifies(&open.target.key, snapshot.revision, original))
-        };
+        let matching_recording = self
+            .player
+            .read(cx)
+            .recording_status(&open.target.key, track)
+            .is_some();
+        let same_snapshot = player.key.as_ref() == Some(&open.target.key)
+            && player.playlist_revision == snapshot.revision;
+        let active = matching_recording
+            && (!same_snapshot || player.identifies(&open.target.key, snapshot.revision, original));
         let selected = open.selected == Some(original);
         layout
             .table_inset(self.playlist_row(original, track, layout, active, selected, cx))
@@ -610,17 +491,16 @@ impl MainView {
                 cx,
             ),
             Content::Loaded(_) | Content::Partial { .. } => div()
-                .when(!layout.cover_column && !pinned_toolbar, |intro| {
+                .when(!pinned_toolbar, |intro| {
                     intro.children(self.local_editor(cx).map(|editor| editor.pb(px(8.))))
                 })
-                .when(
-                    !layout.cover_column && !pinned_toolbar && open.shows_track_toolbar(),
-                    |intro| intro.child(self.playlist_toolbar(layout, window, cx)),
-                )
+                .when(!pinned_toolbar && open.shows_track_toolbar(), |intro| {
+                    intro.child(self.playlist_toolbar(layout, window, cx))
+                })
                 .when(
                     open.request.is_some()
                         && open.complete_snapshot().is_some()
-                        && (!self.uses_fluid_glass() || !open.shows_track_toolbar()),
+                        && !open.shows_track_toolbar(),
                     |intro| intro.child(status_label("playlist-refreshing", "Обновляем плейлист…")),
                 )
                 .when_some(open.refresh_error.as_ref(), |intro, error| {
@@ -653,11 +533,8 @@ impl MainView {
                 .tab_order(34)
                 .on_click(cx.listener(|view, _, _, cx| view.refresh_playlist(cx)))
         };
-        let action = action
-            .size(Size::Xs)
-            .when_some(self.glass_controls(cx), |button, material| {
-                ControlVariant::TextAction.text_button(button, material)
-            });
+        let action =
+            ControlVariant::TextAction.text_button(action.size(Size::Xs), self.glass_controls(cx));
         div().child(error_state(status_id, error.message.clone(), None, cx).child(action))
     }
 }

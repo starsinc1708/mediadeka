@@ -11,10 +11,10 @@ use crate::{
     },
     storage::Store,
     ui::{
-        components::{Activate, button, music::compact_control},
+        components::{Activate, button},
         design_system::controls::{self, ControlState, ControlVariant},
         fluid_glass::tokens::{size, space, text},
-        theme::{ACCENT, ELEVATED, primary, secondary},
+        theme::{ELEVATED, primary, secondary},
     },
 };
 
@@ -165,7 +165,7 @@ impl LyricsView {
                     });
                     let element_id = format!("lyrics-note-{row}-{id}");
                     const LABEL: &str = "Пояснение Genius";
-                    Some(if self.fluid {
+                    Some(
                         ControlVariant::GhostIcon
                             .paint(
                                 button(element_id, LABEL, 570)
@@ -180,19 +180,8 @@ impl LyricsView {
                             )
                             .child(Icon::new(IconName::MessageSquareText).pixel_size(px(space::LG)))
                             .on_toggle(!opens, toggle)
-                            .into_any_element()
-                    } else {
-                        compact_control(
-                            element_id,
-                            LABEL,
-                            IconName::MessageSquareText,
-                            570,
-                            true,
-                            !opens,
-                        )
-                        .on_click(move |_, window, cx| toggle(&(), window, cx))
-                        .into_any_element()
-                    })
+                            .into_any_element(),
+                    )
                 }),
         )
     }
@@ -371,20 +360,16 @@ impl LyricsView {
     }
 
     fn paint_genius_action(&self, action: Stateful<Div>, cx: &App) -> Stateful<Div> {
-        if self.fluid {
-            ControlVariant::TextAction.paint(
-                action
-                    .flex_none()
-                    .self_start()
-                    .h(px(size::XS))
-                    .px(px(space::SM))
-                    .text_size(px(text::CAPTION)),
-                controls::material(cx),
-                ControlState::default(),
-            )
-        } else {
-            action.text_color(rgb(ACCENT))
-        }
+        ControlVariant::TextAction.paint(
+            action
+                .flex_none()
+                .self_start()
+                .h(px(size::XS))
+                .px(px(space::SM))
+                .text_size(px(text::CAPTION)),
+            controls::material(cx),
+            ControlState::default(),
+        )
     }
 }
 

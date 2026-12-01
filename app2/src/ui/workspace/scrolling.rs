@@ -60,7 +60,7 @@ impl MainView {
     ) -> impl IntoElement {
         let view = cx.weak_entity();
         let surface = ScrollSurface::Area(self.scroll.clone());
-        let chrome = ScrollChrome::new(self.uses_fluid_glass(), window);
+        let chrome = ScrollChrome::new(window);
         let increment = view.clone();
         let decrement = view.clone();
         let set_value = view.clone();
@@ -120,13 +120,11 @@ impl MainView {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let mode = self.workspace.scrolling.mode.clone();
-        let on_playlist = self.music_page() == crate::ui::workspace::Page::Playlist;
-        let fluid_glass = self.uses_fluid_glass();
         let view = cx.weak_entity();
         canvas(
             |_, _, _| (),
             move |_, (), window, _| {
-                paint_guide(window, &surface, chrome, mode, on_playlist, fluid_glass);
+                paint_guide(window, &surface, chrome, mode);
                 register_pointer_handlers(window, view, surface, on_scroll);
             },
         )
@@ -164,7 +162,7 @@ impl MainView {
         {
             return false;
         }
-        let chrome = ScrollChrome::new(self.uses_fluid_glass(), window);
+        let chrome = ScrollChrome::new(window);
         let Some(track) = surface.track_with(chrome) else {
             return false;
         };
@@ -214,7 +212,6 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let fluid_glass = self.uses_fluid_glass();
         match &mut self.workspace.scrolling.mode {
             Mode::Idle => false,
             Mode::Thumb {
@@ -225,9 +222,7 @@ impl MainView {
                 if event.pressed_button != Some(MouseButton::Left) {
                     self.stop_workspace_scrolling();
                     cx.notify();
-                } else if let Some(track) =
-                    surface.track_with(ScrollChrome::new(fluid_glass, window))
-                {
+                } else if let Some(track) = surface.track_with(ScrollChrome::new(window)) {
                     let (surface, target, on_scroll) = (
                         surface.clone(),
                         track.offset_at(event.position.y, *grab),
@@ -326,7 +321,7 @@ impl MainView {
         let is_capture = self.capture_time.is_some();
         if (!window.is_window_active() && !is_capture)
             || ScrollSurface::Area(self.scroll.clone())
-                .track_with(ScrollChrome::new(self.uses_fluid_glass(), window))
+                .track_with(ScrollChrome::new(window))
                 .is_none()
         {
             self.stop_workspace_scrolling();
@@ -379,8 +374,7 @@ impl MainView {
 
     #[cfg(feature = "capture")]
     pub fn home_scrollbar_for_capture(&self, window: &Window) -> Option<(Bounds<Pixels>, Pixels)> {
-        ScrollSurface::Area(self.scroll.clone())
-            .track_for_capture(ScrollChrome::new(self.uses_fluid_glass(), window))
+        ScrollSurface::Area(self.scroll.clone()).track_for_capture(ScrollChrome::new(window))
     }
 }
 
@@ -430,22 +424,8 @@ fn can_scroll_towards(offset: Pixels, extent: Pixels, speed: f32) -> bool {
     (speed > 0. && offset < extent) || (speed < 0. && offset > Pixels::ZERO)
 }
 
-fn paint_guide(
-    window: &mut Window,
-    surface: &ScrollSurface,
-    chrome: ScrollChrome,
-    mode: Mode,
-    on_playlist: bool,
-    fluid_glass: bool,
-) {
-    paint_scrollbar(
-        window,
-        surface,
-        chrome,
-        matches!(mode, Mode::Thumb { .. }),
-        on_playlist,
-        fluid_glass,
-    );
+fn paint_guide(window: &mut Window, surface: &ScrollSurface, chrome: ScrollChrome, mode: Mode) {
+    paint_scrollbar(window, surface, chrome, matches!(mode, Mode::Thumb { .. }));
     if let Mode::Auto(auto) = mode {
         paint_anchor(window, auto.anchor);
     }

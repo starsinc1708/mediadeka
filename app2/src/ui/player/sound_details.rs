@@ -112,11 +112,11 @@ impl PlayerBar {
         window: &Window,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.fluid_chrome() || !self.sound_popover.open {
+        if !self.sound_popover.open {
             return None;
         }
         let material = controls::material(cx);
-        let layout = MenuLayout::new(window, 290., None);
+        let layout = MenuLayout::new(window, 290.);
         let (source, details) = self.sound_report();
         let mut fields = vec![(
             "Источник",
@@ -131,7 +131,7 @@ impl PlayerBar {
         }
         let items = fields.len() + 1;
         let panel = layout
-            .frame("player-sound-popover", QUALITY_LABEL, Some(material))
+            .frame("player-sound-popover", QUALITY_LABEL, material)
             .role(Role::Dialog)
             .track_focus(&self.sound_popover.focus)
             .tab_stop(false)

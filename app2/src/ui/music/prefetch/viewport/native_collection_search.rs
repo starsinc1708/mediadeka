@@ -52,7 +52,6 @@ fn collection_and_search_prefetch_follow_the_native_viewport() {
                 .args(["--exact", TEST, "--ignored", "--nocapture"])
                 .env(CHILD, "1")
                 .env("MEDIADEKA_PROFILE_DIR", profile.path())
-                .env("MEDIADEKA_GUI", "3")
                 .status()
                 .unwrap()
                 .success()

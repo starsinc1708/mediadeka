@@ -17,7 +17,7 @@ use gpui::{
     Point, Role, SharedString, Stateful, Window, div, point, prelude::*, px, rgb,
 };
 
-use super::theme::{ACCENT, ELEVATED, focus_ring, primary, secondary, transparent};
+use super::theme::{focus_ring, transparent};
 
 // Adapted from the Guise button at 9ad9588ad11dcdcf31337f3c6b9c1e09573085a5.
 // GPUI supplies keyboard activation. See assets/SOURCES.md for provenance.
@@ -47,7 +47,7 @@ pub(super) fn section_tab(
     label: &'static str,
     selected: bool,
     order: isize,
-    glass: Option<glass_control::Material>,
+    glass: glass_control::Material,
 ) -> Stateful<Div> {
     use super::fluid_glass::tokens;
     let tab = button(id, label, order)
@@ -57,32 +57,15 @@ pub(super) fn section_tab(
         .h(px(31.))
         .px(px(8.))
         .rounded(px(4.));
-    if let Some(material) = glass {
-        return paint_section_tab(tab, material, selected)
-            .h(px(tokens::size::SM))
-            .text_size(px(tokens::text::BODY))
-            .font_weight(if selected {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::MEDIUM
-            })
-            .child(label);
-    }
-    tab.text_size(px(13.))
-        .text_color(if selected { primary() } else { secondary() })
-        .hover(|style| style.bg(rgb(ELEVATED)).text_color(primary()))
-        .child(label)
-        .when(selected, |tab| {
-            tab.child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left(px(8.))
-                    .right(px(8.))
-                    .h(px(2.))
-                    .bg(rgb(ACCENT)),
-            )
+    paint_section_tab(tab, glass, selected)
+        .h(px(tokens::size::SM))
+        .text_size(px(tokens::text::BODY))
+        .font_weight(if selected {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
         })
+        .child(label)
 }
 
 pub(in crate::ui) fn paint_section_tab(

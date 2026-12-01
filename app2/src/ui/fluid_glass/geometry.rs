@@ -124,7 +124,6 @@ impl Geometry {
 #[derive(Clone, Copy, Debug)]
 pub(in crate::ui) struct ShellGeometry {
     base: Geometry,
-    viewport: Size<f32>,
     content: Bounds<Pixels>,
     safe_content: Bounds<Pixels>,
 }
@@ -171,7 +170,6 @@ impl ShellGeometry {
         );
         Self {
             base,
-            viewport,
             content,
             safe_content: safe,
         }
@@ -193,10 +191,6 @@ impl ShellGeometry {
 
     pub(in crate::ui) fn safe_content_bounds(self) -> Bounds<Pixels> {
         self.safe_content
-    }
-
-    pub(in crate::ui) fn viewport(self) -> Size<f32> {
-        self.viewport
     }
 
     /// The decorative band where glass density bleeds into the page. It is
@@ -275,7 +269,6 @@ mod tests {
     #[test]
     fn compact_shell_keeps_the_same_safe_contour() {
         let compact = ShellGeometry::for_size(size(800., 400.), 0.);
-        assert_eq!(compact.viewport(), size(800., 400.));
         assert_eq!(
             f32::from(compact.safe_content_bounds().left()),
             f32::from(compact.content_bounds().left()) + 8.

@@ -228,38 +228,27 @@ impl MainView {
 
     pub(in crate::ui) fn local_playlist_actions(&self, cx: &Context<Self>) -> impl IntoElement {
         let ui = &self.playlist;
-        let create = if let Some(material) = self.glass_controls(cx) {
-            ControlVariant::TextAction
-                .paint(
-                    button("playlist-create", "Создать плейлист", 25)
-                        .h(px(32.))
-                        .px(px(8.))
-                        .gap(px(6.))
-                        .text_size(px(13.))
-                        .child(Icon::new(IconName::Plus).pixel_size(px(16.)))
-                        .child("Создать"),
-                    material,
-                    ControlState {
-                        disabled: ui.local_busy,
-                        ..ControlState::default()
-                    },
-                )
-                .when(!ui.local_busy, |control| {
-                    control.on_activate(cx.listener(|view, _, window, cx| {
-                        view.edit_local_playlist(Edit::Create, window, cx);
-                    }))
-                })
-                .into_any_element()
-        } else {
-            Button::new("playlist-create", "Создать плейлист")
-                .variant(Variant::Default)
-                .disabled(ui.local_busy)
-                .tab_order(25)
-                .on_click(cx.listener(|view, _, window, cx| {
-                    view.edit_local_playlist(Edit::Create, window, cx)
+        let create = ControlVariant::TextAction
+            .paint(
+                button("playlist-create", "Создать плейлист", 25)
+                    .h(px(32.))
+                    .px(px(8.))
+                    .gap(px(6.))
+                    .text_size(px(13.))
+                    .child(Icon::new(IconName::Plus).pixel_size(px(16.)))
+                    .child("Создать"),
+                self.glass_controls(cx),
+                ControlState {
+                    disabled: ui.local_busy,
+                    ..ControlState::default()
+                },
+            )
+            .when(!ui.local_busy, |control| {
+                control.on_activate(cx.listener(|view, _, window, cx| {
+                    view.edit_local_playlist(Edit::Create, window, cx);
                 }))
-                .into_any_element()
-        };
+            })
+            .into_any_element();
         div()
             .flex()
             .flex_col()
@@ -272,12 +261,11 @@ impl MainView {
                     .items_center()
                     .gap(px(8.))
                     .child(create)
-                    .child(
-                        Button::new("playlist-connect-folder", "Подключить папку")
-                            .variant(Variant::Default)
-                            .when_some(self.glass_controls(cx), |button, material| {
-                                ControlVariant::DialogAction.dialog_button(button, material)
-                            })
+                    .child({
+                        let button = Button::new("playlist-connect-folder", "Подключить папку")
+                            .variant(Variant::Default);
+                        ControlVariant::DialogAction
+                            .dialog_button(button, self.glass_controls(cx))
                             .disabled(ui.local_busy)
                             .tab_order(26)
                             .on_click(cx.listener(|view, _, _, cx| {
@@ -285,8 +273,8 @@ impl MainView {
                                     super::actions::ImportPaths::ConnectedFolder,
                                     cx,
                                 );
-                            })),
-                    )
+                            }))
+                    })
                     .child(self.playlist_menu_trigger(
                         "playlist-import",
                         "Импорт",
@@ -442,8 +430,8 @@ impl MainView {
                         .flex_wrap()
                         .items_center()
                         .gap(px(8.))
-                        .child(
-                            Button::new(
+                        .child({
+                            let button = Button::new(
                                 "playlist-confirm-edit",
                                 if ui.local_busy {
                                     match edit {
@@ -456,14 +444,15 @@ impl MainView {
                                     label
                                 },
                             )
-                            .variant(Variant::Light)
-                            .when_some(self.glass_controls(cx), |button, material| {
-                                ControlVariant::DialogAction.dialog_button(button, material)
-                            })
-                            .disabled(ui.local_busy)
-                            .tab_order(27)
-                            .on_click(cx.listener(|view, _, _, cx| view.submit_local_change(cx))),
-                        )
+                            .variant(Variant::Light);
+                            ControlVariant::DialogAction
+                                .dialog_button(button, self.glass_controls(cx))
+                                .disabled(ui.local_busy)
+                                .tab_order(27)
+                                .on_click(
+                                    cx.listener(|view, _, _, cx| view.submit_local_change(cx)),
+                                )
+                        })
                         .child(
                             Button::new("playlist-cancel-edit", "Отмена")
                                 .variant(Variant::Default)

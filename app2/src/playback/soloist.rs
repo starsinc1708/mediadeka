@@ -162,6 +162,9 @@ impl SoloistAudio {
                 Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
                     thread::sleep(POLL_INTERVAL);
                 }
+                // A panic in one session must not disable Soloist for the rest
+                // of the process.
+                Err(TryLockError::Poisoned(poisoned)) => break poisoned.into_inner(),
                 Err(_) => return Err(COMMAND_ERROR.into()),
             }
         };

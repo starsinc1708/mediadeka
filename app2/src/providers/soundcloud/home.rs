@@ -69,14 +69,28 @@ pub(crate) fn load(
                     .and_then(|value| collect_items(&value, item::artist))
             });
             (
-                activity.join().expect("SoundCloud activity worker"),
-                discover.join().expect("SoundCloud discovery worker"),
-                buzzing.join().expect("SoundCloud Buzzing worker"),
+                activity
+                    .join()
+                    .unwrap_or_else(|_| Err(crate::providers::worker_stopped())),
+                discover
+                    .join()
+                    .unwrap_or_else(|_| Err(crate::providers::worker_stopped())),
+                buzzing
+                    .join()
+                    .unwrap_or_else(|_| Err(crate::providers::worker_stopped())),
                 [
-                    recent.join().expect("SoundCloud recent contexts worker"),
-                    history.join().expect("SoundCloud history worker"),
-                    likes.join().expect("SoundCloud likes worker"),
-                    following.join().expect("SoundCloud following worker"),
+                    recent
+                        .join()
+                        .unwrap_or_else(|_| Err(crate::providers::worker_stopped())),
+                    history
+                        .join()
+                        .unwrap_or_else(|_| Err(crate::providers::worker_stopped())),
+                    likes
+                        .join()
+                        .unwrap_or_else(|_| Err(crate::providers::worker_stopped())),
+                    following
+                        .join()
+                        .unwrap_or_else(|_| Err(crate::providers::worker_stopped())),
                 ],
             )
         });

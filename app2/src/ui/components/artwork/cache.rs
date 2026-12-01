@@ -5,13 +5,14 @@ use std::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 
-use gpui::{App, Asset, Background, Global, Hsla, Image, RenderImage, Task, rgb};
+use gpui::{App, Asset, Global, Image, RenderImage, Task};
 
 use crate::storage::Store;
 
-use super::{ArtworkColors, ArtworkEdge, ArtworkSource, decode, disk, glow, palette, source};
+use super::{ArtworkColors, ArtworkEdge, ArtworkSource, decode, disk, palette, source};
 
 mod refresh;
 mod variants;
@@ -32,8 +33,6 @@ pub(super) enum Artwork {}
 #[derive(Clone)]
 pub(super) struct ArtworkImage {
     pub(super) image: Arc<RenderImage>,
-    pub(super) tint: Hsla,
-    pub(super) glow: Background,
     pub(super) bytes: usize,
     pub(super) dimensions: [u32; 2],
     pub(super) colors: Option<ArtworkColors>,
@@ -46,8 +45,6 @@ impl ArtworkImage {
         let bytes = image.as_bytes(0).map_or(0, <[u8]>::len);
         Self {
             image,
-            tint: original.tint,
-            glow: original.glow,
             bytes,
             dimensions: original.dimensions,
             colors: original.colors,
@@ -59,8 +56,6 @@ impl ArtworkImage {
 
 struct OriginalArtwork {
     image: Image,
-    tint: Hsla,
-    glow: Background,
     dimensions: [u32; 2],
     colors: Option<ArtworkColors>,
     content: disk::ContentId,
@@ -83,13 +78,10 @@ impl OriginalArtwork {
             .as_ref()
             .map(|check| (check.path.as_path(), check.generation));
         let palette = palette::resolve(store, location, &content, &decoded, cancelled)?;
-        let tint = rgb(palette.tint).into();
         let watch = revalidation.map(|check| Arc::new(Mutex::new(refresh::Watch::new(check))));
         Some((
             Self {
                 image,
-                tint,
-                glow: glow(tint),
                 dimensions,
                 colors: palette.colors,
                 content,
@@ -100,7 +92,42 @@ impl OriginalArtwork {
     }
 }
 
-type OriginalSlot = Arc<OnceLock<Option<OriginalArtwork>>>;
+/// A failed download must not poison the source for the whole session. The
+/// original is cached on success; a failure is remembered only for a short
+/// retry window, and concurrent variants load it once.
+const ORIGINAL_RETRY: Duration = Duration::from_secs(20);
+
+#[derive(Default)]
+struct OriginalSlotState {
+    value: OnceLock<Option<OriginalArtwork>>,
+    failed_at: Mutex<Option<Instant>>,
+    loading: Mutex<()>,
+}
+
+impl OriginalSlotState {
+    fn ready(&self) -> Option<&OriginalArtwork> {
+        self.value.get().and_then(Option::as_ref)
+    }
+
+    fn installed(original: OriginalArtwork) -> Self {
+        let value = OnceLock::new();
+        let _ = value.set(Some(original));
+        Self {
+            value,
+            ..Self::default()
+        }
+    }
+
+    fn failure_is_fresh(&self) -> bool {
+        self.failed_at
+            .lock()
+            .ok()
+            .and_then(|failed| *failed)
+            .is_some_and(|at| at.elapsed() < ORIGINAL_RETRY)
+    }
+}
+
+type OriginalSlot = Arc<OriginalSlotState>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::ui) enum ArtworkClearStatus {
@@ -199,7 +226,7 @@ impl ArtworkCache {
             .iter()
             .position(|(entry, _)| entry == source)
             .and_then(|index| self.originals.remove(index))
-            .map_or_else(|| Arc::new(OnceLock::new()), |(_, slot)| slot);
+            .map_or_else(|| Arc::new(OriginalSlotState::default()), |(_, slot)| slot);
         self.originals
             .push_back((source.clone(), Arc::clone(&slot)));
         if self.originals.len() > ORIGINAL_ENTRIES {
@@ -223,7 +250,7 @@ pub(super) fn cover_revision(url: &str, cx: &App) -> Option<disk::ContentId> {
         .originals
         .iter()
         .find(|(source, _)| source.larger.is_none() && source.url.as_ref() == url)?;
-    Some(slot.get()?.as_ref()?.content)
+    Some(slot.ready()?.content)
 }
 
 pub(in crate::ui) fn artwork_clear_status(cx: &App) -> ArtworkClearStatus {
@@ -339,26 +366,50 @@ impl Asset for Artwork {
                 return None;
             }
             let mut first_variant = None;
-            let original = slot
-                .get_or_init(|| {
-                    let ready =
-                        source::load(&request.source, profile_directory.as_deref(), &cancelled)?;
-                    if palette_store.get().is_none()
-                        && let Some(store) = profile_directory
-                            .as_deref()
-                            .and_then(|profile| Store::open(profile).ok())
-                    {
-                        let _ = palette_store.set(store);
+            if slot.ready().is_none() {
+                let _loading = slot
+                    .loading
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if slot.ready().is_none() {
+                    if slot.failure_is_fresh() {
+                        return None;
                     }
-                    let (original, decoded) =
-                        OriginalArtwork::prepare(ready, palette_store.get(), &cancelled)?;
-                    first_variant = Some(ArtworkImage::new(
-                        request.edge.render(decoded, request.treatment),
-                        &original,
-                    ));
-                    Some(original)
-                })
-                .as_ref()?;
+                    let loaded = (|| {
+                        let ready = source::load(
+                            &request.source,
+                            profile_directory.as_deref(),
+                            &cancelled,
+                        )?;
+                        if palette_store.get().is_none()
+                            && let Some(store) = profile_directory
+                                .as_deref()
+                                .and_then(|profile| Store::open(profile).ok())
+                        {
+                            let _ = palette_store.set(store);
+                        }
+                        let (original, decoded) =
+                            OriginalArtwork::prepare(ready, palette_store.get(), &cancelled)?;
+                        first_variant = Some(ArtworkImage::new(
+                            request.edge.render(decoded, request.treatment),
+                            &original,
+                        ));
+                        Some(original)
+                    })();
+                    match loaded {
+                        Some(original) => {
+                            let _ = slot.value.set(Some(original));
+                        }
+                        None => {
+                            if let Ok(mut failed) = slot.failed_at.lock() {
+                                *failed = Some(Instant::now());
+                            }
+                            return None;
+                        }
+                    }
+                }
+            }
+            let original = slot.ready()?;
             let result = first_variant.or_else(|| {
                 let decoded = decode::decode(&original.image)?;
                 Some(ArtworkImage::new(

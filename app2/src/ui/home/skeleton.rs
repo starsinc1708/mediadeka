@@ -5,10 +5,7 @@ use gpui::{Div, Hsla, Role, Stateful, div, prelude::*, px, rgb};
 use crate::providers::ProviderId;
 
 use super::Layout;
-use crate::ui::{
-    fluid_glass::tokens,
-    theme::{SKELETON_BLOCK, SKELETON_CARD, SKELETON_ROW},
-};
+use crate::ui::fluid_glass::tokens;
 
 const GAP: f32 = 12.;
 const PULSE: Duration = Duration::from_millis(1400);
@@ -24,11 +21,7 @@ pub(super) fn loading(
         let phase = (time.as_secs_f32() / PULSE.as_secs_f32()).fract();
         0.77 + (1. - (phase * TAU).cos()) * 0.115
     });
-    let block_color = if layout.glass.is_some() {
-        tokens::ELEVATED
-    } else {
-        SKELETON_BLOCK
-    };
+    let block_color = tokens::ELEVATED;
     let block = |element: Div| element.bg(Hsla::from(rgb(block_color)).alpha(opacity));
     let title = |width| block(div()).w(px(width)).h(px(17.)).rounded(px(5.));
     let skeleton = div()
@@ -63,9 +56,6 @@ pub(super) fn loading(
                                         .gap(px(9.))
                                         .px(px(6.))
                                         .rounded(px(8.))
-                                        .when(layout.glass.is_none(), |row| {
-                                            row.bg(rgb(SKELETON_ROW))
-                                        })
                                         .child(block(div()).size(px(42.)).rounded(px(5.)))
                                         .child(block(div()).h(px(9.)).w(px(62.)).rounded(px(4.)))
                                 }),
@@ -94,7 +84,6 @@ pub(super) fn loading(
                                 .flex_col()
                                 .rounded(px(9.))
                                 .overflow_hidden()
-                                .when(layout.glass.is_none(), |card| card.bg(rgb(SKELETON_CARD)))
                                 .child(block(div()).w_full().aspect_ratio(1.))
                                 .child(
                                     div()

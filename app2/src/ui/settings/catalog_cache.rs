@@ -30,7 +30,7 @@ struct Operation {
 
 impl Global for Operation {}
 
-pub(super) fn section(interactive: bool, glass: Option<Material>, cx: &Context<MainView>) -> Div {
+pub(super) fn section(interactive: bool, glass: Material, cx: &Context<MainView>) -> Div {
     let phase = cx
         .try_global::<Operation>()
         .map_or(Phase::Idle, |operation| operation.phase);
@@ -52,17 +52,18 @@ pub(super) fn section(interactive: bool, glass: Option<Material>, cx: &Context<M
                 .items_center()
                 .gap(px(8.))
                 .child(
-                    Button::new(
-                        "settings-clear-catalog",
-                        "Очистить снимки страниц и плейлистов",
-                    )
-                    .variant(Variant::Default)
-                    .when_some(glass, |button, material| {
-                        ControlVariant::SecondaryButton.text_button(button, material)
-                    })
-                    .tab_order(709)
-                    .disabled(!interactive || matches!(phase, Phase::Clearing))
-                    .on_click(cx.listener(|view, _, _, cx| request(view, cx))),
+                    ControlVariant::SecondaryButton
+                        .text_button(
+                            Button::new(
+                                "settings-clear-catalog",
+                                "Очистить снимки страниц и плейлистов",
+                            )
+                            .variant(Variant::Default),
+                            glass,
+                        )
+                        .tab_order(709)
+                        .disabled(!interactive || matches!(phase, Phase::Clearing))
+                        .on_click(cx.listener(|view, _, _, cx| request(view, cx))),
                 )
                 .when_some(hint, |row, hint| {
                     row.child(status("settings-clear-catalog-status", hint).text_size(px(13.)))

@@ -93,8 +93,8 @@ fn local_playlist_actions_work_at_both_window_sizes() {
 fn check_file_prompt(store: &Store, id: i64, audio: &Path) {
     let mut context = TestAppContext::single();
     let window = context.add_window(|window, cx| {
-        crate::ui::theme::install(cx, false);
-        MainView::new(window, cx, false, Some(true), false, Appearance::classic())
+        crate::ui::theme::install(cx);
+        MainView::new(window, cx, false, Some(true), Appearance::default())
     });
     window
         .update(&mut context, |view, window, cx| {

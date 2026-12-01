@@ -37,8 +37,8 @@ fn connected_folder_picker_refreshes_the_open_playlist() {
     fs::create_dir(&folder).unwrap();
     let mut context = TestAppContext::single();
     let window = context.add_window(|window, cx| {
-        crate::ui::theme::install(cx, false);
-        MainView::new(window, cx, false, Some(true), false, Appearance::classic())
+        crate::ui::theme::install(cx);
+        MainView::new(window, cx, false, Some(true), Appearance::default())
     });
     window
         .update(&mut context, |view, window, cx| {

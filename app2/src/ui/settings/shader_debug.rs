@@ -70,10 +70,7 @@ impl MainView {
                 .text_size(px(12.5))
                 .child(label)
                 .tab_stop(interactive);
-            match material {
-                Some(glass) => glass.paint_enabled(item, Tone::Quiet, interactive),
-                None => item,
-            }
+            material.paint_enabled(item, Tone::Quiet, interactive)
         };
         let toggle = control("shader-debug-toggle", "Shader Debug Studio", 920)
             .aria_expanded(studio.expanded)

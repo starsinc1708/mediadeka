@@ -25,7 +25,7 @@ const SORT_MENU: &str = r#"Name("playlist-sort-options")"#;
 const SORT_TITLE: &str = r#"Name("playlist-sort-title")"#;
 
 fn fluid_glass() -> bool {
-    std::env::var_os("MEDIADEKA_GUI").is_some_and(|value| value == "3")
+    true
 }
 
 pub(super) async fn check_filter(

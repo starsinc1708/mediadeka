@@ -2,7 +2,7 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{Result, Store, StoreError};
 use crate::{
-    appearance::{Appearance, GlassPalette, Shell},
+    appearance::{Appearance, GlassPalette},
     visual::{
         AudioProfile, AudioResponse, PatternSelection, QualityChoice, SurfaceAppearance,
         VisualFlags, VisualSettings,
@@ -43,8 +43,52 @@ pub(super) const VISUAL_MIGRATION: &str = "ALTER TABLE appearance RENAME TO appe
     SELECT id, shell, glass_palette, 'auto', 65, 35, 127, 'auto' FROM appearance_old;
     DROP TABLE appearance_old;";
 
-const COLUMNS: &str =
-    "shell, glass_palette, pattern, pattern_intensity, pattern_speed, effects, quality";
+/// The shell column was removed once Fluid Glass became the only shell.
+/// Existing profiles keep their palette and visual choices.
+pub(super) const SHELL_REMOVAL_MIGRATION: &str = "ALTER TABLE appearance RENAME TO appearance_old;
+    CREATE TABLE appearance (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        glass_palette TEXT NOT NULL CHECK (glass_palette IN
+            ('auto', 'solar', 'abyss', 'ultraviolet', 'monochrome',
+             'ember', 'acid', 'glacier', 'rosewood')),
+        pattern TEXT NOT NULL DEFAULT 'auto' CHECK (pattern IN
+            ('auto', 'thermal-flow', 'fluted-glass', 'interference',
+             'signal-distortion', 'optical-caustics', 'light-leak',
+             'gem-smoke', 'swirl', 'liquid-metal')),
+        pattern_intensity INTEGER NOT NULL DEFAULT 65
+            CHECK (pattern_intensity BETWEEN 0 AND 100),
+        pattern_speed INTEGER NOT NULL DEFAULT 35
+            CHECK (pattern_speed BETWEEN 0 AND 100),
+        effects INTEGER NOT NULL DEFAULT 127
+            CHECK (effects BETWEEN 0 AND 127),
+        quality TEXT NOT NULL DEFAULT 'auto' CHECK (quality IN
+            ('auto', 'ultra', 'high', 'balanced', 'eco', 'static')),
+        audio_enabled INTEGER NOT NULL DEFAULT 1
+            CHECK (audio_enabled IN (0, 1)),
+        audio_profile TEXT NOT NULL DEFAULT 'balanced'
+            CHECK (audio_profile IN ('calm', 'balanced', 'immersive')),
+        audio_sensitivity INTEGER NOT NULL DEFAULT 65
+            CHECK (audio_sensitivity BETWEEN 0 AND 100),
+        audio_channels INTEGER NOT NULL DEFAULT 63
+            CHECK (audio_channels BETWEEN 0 AND 63),
+        surface_opacity INTEGER NOT NULL DEFAULT 50
+            CHECK (surface_opacity BETWEEN 0 AND 100),
+        surface_blur INTEGER NOT NULL DEFAULT 50
+            CHECK (surface_blur BETWEEN 0 AND 100),
+        neutral_background INTEGER NOT NULL DEFAULT 0
+            CHECK (neutral_background IN (0, 1))
+    ) STRICT;
+    INSERT INTO appearance
+        (id, glass_palette, pattern, pattern_intensity, pattern_speed, effects, quality,
+         audio_enabled, audio_profile, audio_sensitivity, audio_channels,
+         surface_opacity, surface_blur, neutral_background)
+    SELECT id, glass_palette, pattern, pattern_intensity, pattern_speed, effects, quality,
+           audio_enabled, audio_profile, audio_sensitivity, audio_channels,
+           surface_opacity, surface_blur, neutral_background
+    FROM appearance_old;
+    DROP TABLE appearance_old;";
+
+const COLUMNS: &str = "glass_palette, pattern, pattern_intensity, pattern_speed, effects, quality";
 const AUDIO_COLUMNS: &str = "audio_enabled, audio_profile, audio_sensitivity, audio_channels";
 const SURFACE_COLUMNS: &str = "surface_opacity, surface_blur, neutral_background";
 
@@ -77,19 +121,18 @@ impl Store {
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
+                        row.get::<_, i64>(2)?,
                         row.get::<_, i64>(3)?,
                         row.get::<_, i64>(4)?,
-                        row.get::<_, i64>(5)?,
-                        row.get::<_, String>(6)?,
-                        row.get::<_, bool>(7)?,
-                        row.get::<_, String>(8)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, bool>(6)?,
+                        row.get::<_, String>(7)?,
+                        row.get::<_, u8>(8)?,
                         row.get::<_, u8>(9)?,
-                        row.get::<_, u8>(10)?,
                         SurfaceAppearance {
-                            opacity: row.get(11)?,
-                            blur: row.get(12)?,
-                            neutral: row.get(13)?,
+                            opacity: row.get(10)?,
+                            blur: row.get(11)?,
+                            neutral: row.get(12)?,
                         },
                     ))
                 },
@@ -98,7 +141,6 @@ impl Store {
         saved
             .map(
                 |(
-                    shell,
                     palette,
                     pattern,
                     intensity,
@@ -112,7 +154,6 @@ impl Store {
                     surface,
                 )| {
                     Ok(Appearance {
-                        shell: Shell::parse(&shell).ok_or(StoreError::InvalidData)?,
                         palette: GlassPalette::parse(&palette).ok_or(StoreError::InvalidData)?,
                         visual: VisualSettings {
                             pattern: PatternSelection::parse(&pattern)
@@ -138,48 +179,16 @@ impl Store {
             .transpose()
     }
 
-    /// Writes only the shell. A concurrent palette or visual change from
-    /// another window keeps its columns; the initial values are used only when
-    /// the profile has no row yet.
-    pub(crate) fn save_shell(&self, shell: Shell, initial_palette: GlassPalette) -> Result<()> {
+    /// Writes only the palette. A concurrent visual change from another window
+    /// keeps its columns; the default pattern is used only when the profile has
+    /// no row yet.
+    pub(crate) fn save_glass_palette(&self, palette: GlassPalette) -> Result<()> {
         self.connect()?.execute(
             &format!(
-                "INSERT INTO appearance (id, {COLUMNS}) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                 ON CONFLICT (id) DO UPDATE SET shell = excluded.shell"
-            ),
-            params![
-                shell.as_str(),
-                initial_palette.as_str(),
-                "auto",
-                65,
-                35,
-                127,
-                "auto"
-            ],
-        )?;
-        Ok(())
-    }
-
-    /// Writes only the palette.
-    pub(crate) fn save_glass_palette(
-        &self,
-        palette: GlassPalette,
-        initial_shell: Shell,
-    ) -> Result<()> {
-        self.connect()?.execute(
-            &format!(
-                "INSERT INTO appearance (id, {COLUMNS}) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                "INSERT INTO appearance (id, {COLUMNS}) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT (id) DO UPDATE SET glass_palette = excluded.glass_palette"
             ),
-            params![
-                initial_shell.as_str(),
-                palette.as_str(),
-                "auto",
-                65,
-                35,
-                127,
-                "auto"
-            ],
+            params![palette.as_str(), "auto", 65, 35, 127, "auto"],
         )?;
         Ok(())
     }
@@ -188,13 +197,12 @@ impl Store {
     pub(crate) fn save_visual(
         &self,
         visual: VisualSettings,
-        initial_shell: Shell,
         initial_palette: GlassPalette,
     ) -> Result<()> {
         self.connect()?.execute(
             &format!(
                 "INSERT INTO appearance (id, {COLUMNS}, {AUDIO_COLUMNS}, {SURFACE_COLUMNS})
-                 VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                 VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                  ON CONFLICT (id) DO UPDATE SET
                      pattern = excluded.pattern,
                      pattern_intensity = excluded.pattern_intensity,
@@ -210,7 +218,6 @@ impl Store {
                      neutral_background = excluded.neutral_background"
             ),
             params![
-                initial_shell.as_str(),
                 initial_palette.as_str(),
                 visual.pattern.as_str(),
                 (visual.intensity.clamp(0., 1.) * 100.).round() as u8,
@@ -256,14 +263,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path()).unwrap();
         assert_eq!(store.appearance().unwrap(), None);
-        store
-            .save_shell(Shell::Classic, GlassPalette::Auto)
-            .unwrap();
-        store
-            .save_glass_palette(GlassPalette::Rosewood, Shell::FluidGlass)
-            .unwrap();
+        store.save_glass_palette(GlassPalette::Rosewood).unwrap();
         let expected = Appearance {
-            shell: Shell::Classic,
             palette: GlassPalette::Rosewood,
             visual: VisualSettings::default(),
         };
@@ -279,15 +280,13 @@ mod tests {
             ..expected
         };
         store
-            .save_visual(chosen.visual, Shell::FluidGlass, GlassPalette::Auto)
+            .save_visual(chosen.visual, GlassPalette::Auto)
             .unwrap();
         assert_eq!(
             Store::open(directory.path()).unwrap().appearance().unwrap(),
             Some(chosen)
         );
-        store
-            .save_glass_palette(GlassPalette::Auto, Shell::FluidGlass)
-            .unwrap();
+        store.save_glass_palette(GlassPalette::Auto).unwrap();
         assert_eq!(
             Store::open(directory.path()).unwrap().appearance().unwrap(),
             Some(Appearance {
@@ -295,6 +294,40 @@ mod tests {
                 ..chosen
             })
         );
+    }
+
+    #[test]
+    fn the_legacy_shell_column_is_migrated_away_without_losing_the_profile() {
+        let directory = tempfile::tempdir().unwrap();
+        // A profile written before the shell removal: all earlier migrations
+        // ran, and the row still carries the Classic choice.
+        let shell_removal = crate::storage::MIGRATIONS
+            .iter()
+            .position(|migrations| migrations.contains(&SHELL_REMOVAL_MIGRATION))
+            .expect("the shell removal migration is registered");
+        let previous = Store::versioned_fixture(directory.path(), shell_removal).unwrap();
+        previous
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO appearance (id, shell, glass_palette)
+                 VALUES (1, 'classic', 'abyss')",
+                [],
+            )
+            .unwrap();
+        let migrated = Store::open(directory.path()).unwrap();
+        let saved = migrated.appearance().unwrap().unwrap();
+        assert_eq!(saved.palette, GlassPalette::Abyss);
+        let has_shell: bool = migrated
+            .connect()
+            .unwrap()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('appearance') WHERE name = 'shell')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!has_shell, "the legacy shell column must be gone");
     }
 
     #[test]
@@ -306,8 +339,8 @@ mod tests {
             .unwrap()
             .execute_batch(
                 "PRAGMA ignore_check_constraints = ON;
-                 INSERT INTO appearance (id, shell, glass_palette)
-                 VALUES (1, 'fluid-glass', 'unknown');",
+                 INSERT INTO appearance (id, glass_palette)
+                 VALUES (1, 'unknown');",
             )
             .unwrap();
         assert!(matches!(store.appearance(), Err(StoreError::InvalidData)));

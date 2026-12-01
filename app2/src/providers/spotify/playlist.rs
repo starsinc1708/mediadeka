@@ -15,6 +15,7 @@ use ureq::http::Method;
 
 use crate::providers::{
     ErrorKind, HomeItem, ProviderError,
+    collections::MAX_PAGES,
     playlists::{PlaylistPage, PlaylistProgress, unavailable_track},
     transport::*,
 };
@@ -110,7 +111,15 @@ pub(super) async fn load_with_progress(
         tracks: Vec::new(),
     };
     let mut metadata = HashMap::new();
+    let mut pages = 0usize;
     loop {
+        pages += 1;
+        if pages > MAX_PAGES {
+            return Err(ProviderError::new(
+                ErrorKind::InvalidResponse,
+                "Плейлист Spotify слишком длинный.",
+            ));
+        }
         let offset = list.tracks.len();
         let total = usize::try_from(first.length()).map_err(|_| invalid_response(PROVIDER))?;
         let content = first

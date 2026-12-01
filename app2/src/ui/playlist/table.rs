@@ -1,9 +1,10 @@
 use gpui::{
     AccessibleAction, AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, Role, Window,
-    div, prelude::*, px, rgb,
+    div, prelude::*, px,
 };
-use guise::{Icon, IconName};
+use guise::IconName;
 
+use crate::playlist::PlaylistTrack;
 use crate::ui::{
     components::{
         Activate, activation_position, button,
@@ -15,14 +16,12 @@ use crate::ui::{
     fluid_glass::{artwork::Seed, tokens::text},
     labels::readable_date,
     music::detail_style::Ink,
-    theme::{focus_ring, playlist::*},
+    theme::playlist::*,
 };
-use crate::{playback::Status, playlist::PlaylistTrack};
 
 use super::{
     MainView, Sort,
     actions::QueueAction,
-    artwork::track_cover,
     page::{Layout, PINNED_SEARCH_ROW, column_header_height},
     popup::MenuKind,
 };
@@ -39,45 +38,16 @@ impl MainView {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let controls = self.glass_controls(cx);
-        let ink = Ink::new(controls.is_some(), self.fluid_high_contrast(cx));
-        let search = if let Some(material) = controls {
-            SearchInput::new(
-                "playlist-search",
-                self.playlist.search.clone(),
-                material,
-                Scope::Local,
-                35,
-                layout.compact,
-            )
-            .into_any_element()
-        } else {
-            div()
-                .h(px(if layout.compact { 30. } else { 34. }))
-                .px(px(9.))
-                .gap(px(8.))
-                .flex()
-                .items_center()
-                .border_1()
-                .border_color(ink.rule)
-                .rounded(px(RADIUS))
-                .bg(rgb(PANEL))
-                .child(
-                    Icon::new(IconName::Search)
-                        .pixel_size(px(15.))
-                        .color(ink.secondary),
-                )
-                .child(div().min_w_0().flex_1().child(self.playlist.search.clone()))
-                .when(!layout.compact, |field| {
-                    field.child(
-                        div()
-                            .flex_none()
-                            .text_size(px(11.))
-                            .text_color(ink.secondary)
-                            .child("Ctrl+F"),
-                    )
-                })
-                .into_any_element()
-        };
+        let ink = Ink::new(true, self.fluid_high_contrast(cx));
+        let search = SearchInput::new(
+            "playlist-search",
+            self.playlist.search.clone(),
+            controls,
+            Scope::Local,
+            35,
+            layout.compact,
+        )
+        .into_any_element();
         div()
             .w_full()
             .flex()
@@ -88,12 +58,7 @@ impl MainView {
                     .flex()
                     .items_center()
                     .gap(px(7.))
-                    .when(controls.is_some(), |toolbar| {
-                        toolbar.h(px(PINNED_SEARCH_ROW))
-                    })
-                    .when(controls.is_none(), |toolbar| {
-                        toolbar.pb(px(if layout.compact { 3. } else { 10. }))
-                    })
+                    .h(px(PINNED_SEARCH_ROW))
                     .child(
                         div()
                             .w(px(if layout.compact { 228. } else { 300. }))
@@ -101,37 +66,33 @@ impl MainView {
                             .child(search),
                     )
                     .child(div().min_w_0().flex_1())
-                    .when(controls.is_some(), |toolbar| {
-                        toolbar.child(
-                            div().w(px(24.)).flex_none().children(
-                                self.playlist
-                                    .open
-                                    .as_ref()
-                                    .filter(|open| open.request.is_some())
-                                    .map(|_| {
-                                        crate::ui::components::content_state::refresh_indicator(
-                                            "playlist-refreshing",
-                                            "Обновляем плейлист…",
-                                            cx,
-                                        )
-                                    }),
-                            ),
-                        )
-                    })
+                    .child(
+                        div().w(px(24.)).flex_none().children(
+                            self.playlist
+                                .open
+                                .as_ref()
+                                .filter(|open| open.request.is_some())
+                                .map(|_| {
+                                    crate::ui::components::content_state::refresh_indicator(
+                                        "playlist-refreshing",
+                                        "Обновляем плейлист…",
+                                        cx,
+                                    )
+                                }),
+                        ),
+                    )
                     .child(self.playlist_sort_select(window, cx))
-                    .when(layout.album_available || controls.is_some(), |toolbar| {
-                        toolbar.child(self.playlist_menu_trigger(
-                            "playlist-columns",
-                            "Настройки отображения",
-                            IconName::SlidersHorizontal,
-                            37,
-                            MenuKind::Columns {
-                                album: layout.album_available,
-                                date: layout.date_available,
-                            },
-                            cx,
-                        ))
-                    }),
+                    .child(self.playlist_menu_trigger(
+                        "playlist-columns",
+                        "Настройки отображения",
+                        IconName::SlidersHorizontal,
+                        37,
+                        MenuKind::Columns {
+                            album: layout.album_available,
+                            date: layout.date_available,
+                        },
+                        cx,
+                    )),
             )
             .child(
                 layout
@@ -141,7 +102,6 @@ impl MainView {
                     .role(Role::Group)
                     .aria_label("Колонки треков")
                     .h(px(column_header_height(layout.compact)))
-                    .when(controls.is_none(), |header| header.bg(rgb(PANEL)))
                     .border_b_1()
                     .border_color(ink.rule)
                     .text_size(px(12.))
@@ -161,13 +121,7 @@ impl MainView {
                             .added
                             .map(|width| fixed(width).child("Дата добавления")),
                     )
-                    .child(fixed(layout.duration).text_right().child(
-                        if controls.is_none() && layout.duration > 60. {
-                            "Длительность"
-                        } else {
-                            "Время"
-                        },
-                    ))
+                    .child(fixed(layout.duration).text_right().child("Время"))
                     .child(fixed(ACTION_WIDTH)),
             )
     }
@@ -202,7 +156,7 @@ impl MainView {
                 }
             },
             self.glass_controls(cx),
-            self.uses_fluid_glass() && !self.reduced_motion && !self.fluid_high_contrast(cx),
+            !self.reduced_motion && !self.fluid_high_contrast(cx),
             window,
             cx,
         )
@@ -229,48 +183,41 @@ impl MainView {
         if !available {
             title.push_str(" · аудио недоступно");
         }
-        let paused = active && matches!(self.player_snapshot.status, Status::Paused);
-        let controls = self.glass_controls(cx);
-        let glass = controls.is_some();
         let high_contrast = self.fluid_high_contrast(cx);
         let row_style = track_row::Style::new(cx, high_contrast);
-        let ink = Ink::new(glass, high_contrast);
+        let ink = Ink::new(true, high_contrast);
         let key = &open.target.key;
         let related = super::navigation::row_prefetch_targets(key, track);
         let art_span = crate::ui::panel::playlist_track_artwork_span(key, index);
         let order = 100 + index as isize * 3;
         let title_id = format!("playlist-track-title-{index}");
         let artist_id = format!("playlist-track-artist-{index}");
-        let artwork = if glass {
-            let cover = fluid_cover(
-                track.artwork.as_deref(),
-                Seed::track(track),
-                layout.row_cover,
-                5.,
+        let cover = fluid_cover(
+            track.artwork.as_deref(),
+            Seed::track(track),
+            layout.row_cover,
+            5.,
+        )
+        .when(available, |cover| {
+            cover.child(
+                row_style
+                    .cover_play_button(
+                        format!("playlist-cover-play-{index}"),
+                        format!("Слушать · {}", track.title),
+                        order,
+                        layout.row_cover,
+                    )
+                    .on_activate_at(cx.listener(move |view, origin, window, cx| {
+                        cx.stop_propagation();
+                        view.select_track(index, window, cx);
+                        view.play_from_fluid_row(*origin, window, cx, |view, _, cx| {
+                            view.playlist_queue(QueueAction::Play, Some(index), cx)
+                        });
+                    })),
             )
-            .when(available, |cover| {
-                cover.child(
-                    row_style
-                        .cover_play_button(
-                            format!("playlist-cover-play-{index}"),
-                            format!("Слушать · {}", track.title),
-                            order,
-                            layout.row_cover,
-                        )
-                        .on_activate_at(cx.listener(move |view, origin, window, cx| {
-                            cx.stop_propagation();
-                            view.select_track(index, window, cx);
-                            view.play_from_fluid_row(*origin, window, cx, |view, _, cx| {
-                                view.playlist_queue(QueueAction::Play, Some(index), cx)
-                            });
-                        })),
-                )
-            })
-            .when(self.inspector_is_moving(art_span), |art| art.opacity(0.));
-            crate::ui::music::detail::hero_motion::shared_artwork(cover, art_span, None)
-        } else {
-            track_cover(track.artwork.as_deref(), metrics::THUMB).into_any_element()
-        };
+        })
+        .when(self.inspector_is_moving(art_span), |art| art.opacity(0.));
+        let artwork = crate::ui::music::detail::hero_motion::shared_artwork(cover, art_span, None);
         let activate = cx.listener(move |view, _: &(), window, cx| {
             view.select_track(index, window, cx);
             if available {
@@ -287,7 +234,7 @@ impl MainView {
             .w_full()
             .h(px(layout.row_height))
             .relative()
-            .when(glass && available, |row| row.group(track_row::HOVER_GROUP))
+            .when(available, |row| row.group(track_row::HOVER_GROUP))
             .children(self.prefetch_visibility_probe(related))
             .px(px(metrics::PAD - 1.))
             .gap(px(metrics::PAD))
@@ -301,30 +248,8 @@ impl MainView {
                         .right_0()
                         .bottom_0()
                         .h(px(1.))
-                        .bg(ink
-                            .rule
-                            .opacity(if glass && !high_contrast { 0.40 } else { 1. })),
+                        .bg(ink.rule.opacity(if !high_contrast { 0.40 } else { 1. })),
                 )
-            })
-            .when(!glass, |row| {
-                row.when(active, |row| row.bg(rgb(PLAYING)))
-                    .when(selected && !active, |row| row.bg(rgb(SELECTED)))
-                    .when(selected, |row| row.border_color(rgb(SELECTION_EDGE)))
-                    .focus_visible(|style| style.border_color(focus_ring()))
-                    .hover(move |style| {
-                        style.bg(rgb(if active {
-                            PLAYING
-                        } else if selected {
-                            SELECTED
-                        } else {
-                            HOVER
-                        }))
-                    })
-            })
-            .when(glass, |row| {
-                row_style
-                    .surface(row_style.interaction(row), active)
-                    .when(selected, |row| row_style.selected(row))
             })
             .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
                 view.select_track(index, window, cx);
@@ -348,17 +273,7 @@ impl MainView {
                     .text_size(px(12.))
                     .text_color(ink.secondary)
                     .when(active, |cell| {
-                        cell.child(if glass {
-                            row_style.playback_marker(&self.player_snapshot.status)
-                        } else {
-                            Icon::new(if paused {
-                                IconName::Pause
-                            } else {
-                                IconName::AudioLines
-                            })
-                            .pixel_size(px(metrics::GLYPH))
-                            .color(gpui::Hsla::from(rgb(SIGNAL)))
-                        })
+                        cell.child(row_style.playback_marker(&self.player_snapshot.status))
                     })
                     .when(!active, |cell| cell.child((index + 1).to_string())),
             )
@@ -379,18 +294,14 @@ impl MainView {
                             .child(crate::ui::components::entity_link::track(
                                 div()
                                     .truncate()
-                                    .text_size(px(if glass && !layout.compact {
+                                    .text_size(px(if !layout.compact {
                                         text::TRACK_TITLE
                                     } else {
                                         14.
                                     }))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(if active {
-                                        if glass {
-                                            row_style.title(true)
-                                        } else {
-                                            rgb(SIGNAL).into()
-                                        }
+                                        row_style.title(true)
                                     } else if available {
                                         ink.primary
                                     } else {
@@ -482,6 +393,9 @@ impl MainView {
                         cx,
                     )),
             );
+        let row = row_style
+            .surface(row_style.interaction(row), active)
+            .when(selected, |row| row_style.selected(row));
         row.into_any_element()
     }
 }

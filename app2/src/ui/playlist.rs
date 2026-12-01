@@ -25,7 +25,7 @@ use gpui::{
     App, AppContext, Context, Entity, FocusHandle, ListAlignment, ListOffset, ListState, Pixels,
     Subscription, Task, px,
 };
-use guise::{Size, TextInput};
+use guise::TextInput;
 
 use crate::{
     playback::{QueueEntry, can_resolve},
@@ -70,21 +70,6 @@ impl Sort {
             Self::Title => "title",
             Self::Artist => "artist",
             Self::Added => "added",
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct ColumnsPreference {
-    album: bool,
-    added: bool,
-}
-
-impl Default for ColumnsPreference {
-    fn default() -> Self {
-        Self {
-            album: true,
-            added: true,
         }
     }
 }
@@ -241,7 +226,6 @@ pub(super) struct PlaylistUi {
     pending_offset: Option<ListOffset>,
     pending_selection: Option<(usize, String)>,
     sort: Sort,
-    columns: ColumnsPreference,
     pub(in crate::ui) favorites: favorites::Marks,
     pub(in crate::ui) local: Vec<LocalPlaylistSummary>,
     local_task: Option<Task<()>>,
@@ -301,21 +285,10 @@ impl PlaylistUi {
         }
     }
 
-    pub(super) fn new(fluid: bool, cx: &mut Context<MainView>) -> Self {
+    pub(super) fn new(cx: &mut Context<MainView>) -> Self {
         let search = cx.new(|cx| {
-            let field = search_input::editor(
-                "playlist-search",
-                "Поиск в плейлисте",
-                35,
-                Size::Xs,
-                fluid,
-                cx,
-            );
-            if fluid {
-                field.short_placeholder("Поиск")
-            } else {
-                field
-            }
+            search_input::editor("playlist-search", "Поиск в плейлисте", 35, cx)
+                .short_placeholder("Поиск")
         });
         let subscription = cx.observe(&search, |view, field, cx| {
             let query = field.read(cx).text().trim().to_lowercase();
@@ -350,7 +323,6 @@ impl PlaylistUi {
             pending_offset: None,
             pending_selection: None,
             sort: Sort::default(),
-            columns: ColumnsPreference::default(),
             favorites: favorites::Marks::default(),
             local: Vec::new(),
             local_task: None,

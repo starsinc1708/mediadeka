@@ -1,8 +1,8 @@
 use gpui::{
     AnyElement, App, Context, Div, ElementId, FontWeight, IntoElement, Role, SharedString,
-    Stateful, Toggled, Window, div, prelude::*, px, rgb,
+    Stateful, Toggled, Window, div, prelude::*, px,
 };
-use guise::{Button, Chip, Icon, IconName, Size, Variant};
+use guise::{Icon, IconName, Variant};
 
 use crate::{
     music::library::{LibrarySort, Scope},
@@ -16,7 +16,7 @@ use crate::{
         },
         design_system::controls::{ControlState, ControlVariant},
         fluid_glass::tokens::{size, space, text},
-        theme::{ACCENT, ELEVATED, SURFACE, primary, secondary, surface_border},
+        theme::secondary,
         workspace::LibraryLocation,
     },
 };
@@ -63,7 +63,7 @@ impl MainView {
     ) -> Stateful<Div> {
         let library = &self.music.collections;
         let controls = self.glass_controls(cx);
-        let icon_only = compact && controls.is_some();
+        let icon_only = compact;
         let applied = applied_filters(&library.location);
         let count = applied.iter().flatten().count();
         let label = if count > 0 {
@@ -104,8 +104,8 @@ impl MainView {
                     .pixel_size(px(12.)),
                 )
             });
-        if let Some(controls) = controls {
-            ControlVariant::SecondaryButton.paint(
+        ControlVariant::SecondaryButton
+            .paint(
                 trigger,
                 controls,
                 ControlState {
@@ -114,26 +114,15 @@ impl MainView {
                     ..Default::default()
                 },
             )
-        } else {
-            trigger
-                .text_color(if count > 0 {
-                    rgb(ACCENT).into()
-                } else {
-                    secondary()
-                })
-                .border_color(surface_border())
-                .when(library.filters_open, |trigger| trigger.bg(rgb(ELEVATED)))
-                .hover(|style| style.bg(rgb(ELEVATED)).text_color(primary()))
-        }
-        .on_toggle(
-            library.filters_open,
-            cx.listener(|view, _, window, cx| {
-                if !view.dismiss_library_filters(window, cx) {
-                    view.music.collections.filters_open = true;
-                    cx.notify();
-                }
-            }),
-        )
+            .on_toggle(
+                library.filters_open,
+                cx.listener(|view, _, window, cx| {
+                    if !view.dismiss_library_filters(window, cx) {
+                        view.music.collections.filters_open = true;
+                        cx.notify();
+                    }
+                }),
+            )
     }
 
     pub(super) fn library_applied_filters(&self) -> Option<String> {
@@ -145,8 +134,6 @@ impl MainView {
     pub(super) fn library_filters_panel(
         &self,
         summary: String,
-        albums: bool,
-        list: bool,
         window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement {
@@ -165,11 +152,7 @@ impl MainView {
             .gap(px(7.))
             .rounded(px(7.))
             .border_1();
-        let panel = if let Some(controls) = controls {
-            controls.group(panel)
-        } else {
-            panel.border_color(surface_border()).bg(rgb(SURFACE))
-        };
+        let panel = controls.group(panel);
         panel
             .child(filter_row("Площадка").child(self.library_sources(window, cx)))
             .child(filter_row("Сортировка").child(self.library_sort(window, cx)))
@@ -188,20 +171,6 @@ impl MainView {
                             );
                         }),
                     ))
-                    .when(albums, |row| {
-                        row.child(filter_action(
-                            "library-album-view",
-                            if list {
-                                "Показать плитки"
-                            } else {
-                                "Показать списком"
-                            },
-                            44,
-                            Variant::Default,
-                            controls,
-                            cx.listener(|view, _, _, cx| view.toggle_album_view(cx)),
-                        ))
-                    })
                     .when(self.library_applied_filters().is_some(), |row| {
                         row.child(filter_action(
                             "library-reset-filters",
@@ -305,7 +274,7 @@ impl MainView {
                 }
             },
             self.glass_controls(cx),
-            self.uses_fluid_glass() && !self.reduced_motion && !self.fluid_high_contrast(cx),
+            !self.reduced_motion && !self.fluid_high_contrast(cx),
             window,
             cx,
         )
@@ -330,7 +299,7 @@ impl MainView {
                 view.change_library_filters(|location| location.sort = SORT_OPTIONS[index].0, cx)
             },
             self.glass_controls(cx),
-            self.uses_fluid_glass() && !self.reduced_motion && !self.fluid_high_contrast(cx),
+            !self.reduced_motion && !self.fluid_high_contrast(cx),
             window,
             cx,
         )
@@ -342,41 +311,32 @@ fn filter_choice(
     label: impl Into<SharedString>,
     order: isize,
     selected: bool,
-    controls: Option<Material>,
+    controls: Material,
     change: impl Fn(&(), &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    if let Some(controls) = controls {
-        let label = label.into();
-        let button = button(id, label.clone(), order)
-            .role(Role::CheckBox)
-            .aria_toggled(Toggled::from(selected))
-            .h(px(24.))
-            .px(px(10.))
-            .gap(px(6.))
-            .rounded(px(6.))
-            .text_size(px(11.))
-            .font_weight(FontWeight::MEDIUM);
-        controls
-            .paint(
-                button,
-                if selected {
-                    Tone::Selected
-                } else {
-                    Tone::Quiet
-                },
-            )
-            .children(selected.then_some("✓"))
-            .child(label)
-            .on_activate(change)
-            .into_any_element()
-    } else {
-        Chip::new(id, label)
-            .checked(selected)
-            .size(Size::Xs)
-            .tab_order(order)
-            .on_change(move |_, window, cx| change(&(), window, cx))
-            .into_any_element()
-    }
+    let label = label.into();
+    let button = button(id, label.clone(), order)
+        .role(Role::CheckBox)
+        .aria_toggled(Toggled::from(selected))
+        .h(px(24.))
+        .px(px(10.))
+        .gap(px(6.))
+        .rounded(px(6.))
+        .text_size(px(11.))
+        .font_weight(FontWeight::MEDIUM);
+    controls
+        .paint(
+            button,
+            if selected {
+                Tone::Selected
+            } else {
+                Tone::Quiet
+            },
+        )
+        .children(selected.then_some("✓"))
+        .child(label)
+        .on_activate(change)
+        .into_any_element()
 }
 
 fn filter_action(
@@ -384,34 +344,25 @@ fn filter_action(
     label: &'static str,
     order: isize,
     variant: Variant,
-    controls: Option<Material>,
+    controls: Material,
     activate: impl Fn(&(), &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    if let Some(controls) = controls {
-        let button = button(id, label, order)
-            .h(px(30.))
-            .px(px(14.))
-            .rounded(px(6.))
-            .text_size(px(12.))
-            .font_weight(FontWeight::SEMIBOLD);
-        let action = if variant == Variant::Subtle {
-            ControlVariant::TextAction
-        } else {
-            ControlVariant::SecondaryButton
-        };
-        action
-            .paint(button, controls, ControlState::default())
-            .child(label)
-            .on_activate(activate)
-            .into_any_element()
+    let button = button(id, label, order)
+        .h(px(30.))
+        .px(px(14.))
+        .rounded(px(6.))
+        .text_size(px(12.))
+        .font_weight(FontWeight::SEMIBOLD);
+    let action = if variant == Variant::Subtle {
+        ControlVariant::TextAction
     } else {
-        Button::new(id, label)
-            .size(Size::Xs)
-            .variant(variant)
-            .tab_order(order)
-            .on_click(move |_, window, cx| activate(&(), window, cx))
-            .into_any_element()
-    }
+        ControlVariant::SecondaryButton
+    };
+    action
+        .paint(button, controls, ControlState::default())
+        .child(label)
+        .on_activate(activate)
+        .into_any_element()
 }
 
 fn filter_row(label: &'static str) -> Div {

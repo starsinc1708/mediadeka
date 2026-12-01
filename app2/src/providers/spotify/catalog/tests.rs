@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn spotify_track_search_exposes_a_playable_row() {
+    let entry = serde_json::json!({"item": {"data": {
+        "uri": "spotify:track:0000000000000000000001",
+        "name": "Song",
+        "artists": {"items": [
+            {"profile": {"name": "Artist"}, "uri": "spotify:artist:0000000000000000000002"}
+        ]},
+        "albumOfTrack": {
+            "name": "Album",
+            "uri": "spotify:album:0000000000000000000003",
+            "coverArt": {"sources": []}
+        },
+        "duration": {"totalMilliseconds": 123000}
+    }}});
+    let page = search_entry(&entry, ObjectKind::Track).expect("track search page");
+    assert_eq!(page.tracks.len(), 1);
+    let track = &page.tracks[0];
+    assert_eq!(track.id, "0000000000000000000001");
+    assert_eq!(track.title, "Song");
+    assert_eq!(track.artists, ["Artist"]);
+    assert_eq!(track.duration, Some(123));
+    assert!(matches!(
+        &track.media,
+        Some(Media::Provider { provider: PROVIDER, id })
+            if id == "0000000000000000000001"
+    ));
+}
+
+#[test]
 fn spotify_metadata_miss_keeps_the_known_recording_id() {
     let id = catalog_gid(&[1; 16]).unwrap();
     let row = playlist::unavailable_recording(&format!("spotify:track:{id}"));

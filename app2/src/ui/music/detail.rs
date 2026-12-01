@@ -34,7 +34,7 @@ use crate::{
         design_system::icons,
         fluid_glass::{PageAtmosphere, tokens},
         playlist::{navigation, popup::MenuKind},
-        theme::{DIVIDER, ELEVATED, WINDOW, primary, secondary, surface_border},
+        theme::{ELEVATED, primary, secondary, surface_border},
         workspace::{MusicTarget, PageState, Route, pins::pin_of_object},
     },
 };
@@ -419,12 +419,11 @@ impl MainView {
         };
         let target = &detail.target;
         let kind = target.object.kind;
-        let glass = self.uses_fluid_glass();
         let controls = self.glass_controls(cx);
         let high_contrast = self.fluid_high_contrast(cx);
-        let ink = detail_style::Ink::new(glass, high_contrast);
-        let compact = compact || (glass && short);
-        let glass_compact = glass && compact;
+        let ink = detail_style::Ink::new(true, high_contrast);
+        let compact = compact || short;
+        let glass_compact = compact;
         content = content.when(glass_compact, |content| content.gap(px(8.)));
         let page = detail.data.as_ref().map(|data| data.page.as_ref());
         let recording = (kind == ObjectKind::Track).then_some(page).flatten();
@@ -467,19 +466,11 @@ impl MainView {
             page.and_then(|page| page.artist_details.as_ref())
                 .and_then(|details| details.banner.as_deref())
         });
-        let hero = Hero::new(
-            kind,
-            content_width,
-            compact,
-            short,
-            artwork.is_some() || banner.is_some(),
-            glass,
-            release,
-        );
+        let hero = Hero::new(kind, content_width, compact, short, release);
         let feature = hero.is_feature();
         content = content.when(feature, |content| content.gap(px(22.)));
         let kind_label = match kind {
-            ObjectKind::Artist if glass => "Исполнитель",
+            ObjectKind::Artist => "Исполнитель",
             ObjectKind::Album if !in_release => detail.release_kind_label(),
             _ => self.displayed_kind_label(kind, page),
         };
@@ -506,30 +497,18 @@ impl MainView {
                     )
                 })
                 .map(|target| {
-                    if let Some(material) = controls {
-                        detail_style::radio_action(
-                            "music-object-station",
-                            "Станция Яндекс Музыки",
-                            44,
-                            compact,
-                            material,
-                            Some(crate::providers::ProviderId::YandexMusic),
-                        )
-                        .on_activate(cx.listener(move |view, _, window, cx| {
-                            view.open_and_start_station(target.clone(), window, cx);
-                        }))
-                        .into_any_element()
-                    } else {
-                        Button::new("music-object-station", "Станция Яндекс Музыки")
-                            .variant(Variant::Default)
-                            .when(feature, quiet_action)
-                            .size(Size::Xs)
-                            .tab_order(44)
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.open_and_start_station(target.clone(), window, cx);
-                            }))
-                            .into_any_element()
-                    }
+                    detail_style::radio_action(
+                        "music-object-station",
+                        "Станция Яндекс Музыки",
+                        44,
+                        compact,
+                        controls,
+                        Some(crate::providers::ProviderId::YandexMusic),
+                    )
+                    .on_activate(cx.listener(move |view, _, window, cx| {
+                        view.open_and_start_station(target.clone(), window, cx);
+                    }))
+                    .into_any_element()
                 });
             let mut artist_radio = detail
                 .data
@@ -537,29 +516,19 @@ impl MainView {
                 .filter(|data| kind == ObjectKind::Artist && self.can_start_artist_radio(data))
                 .map(|data| {
                     let data = data.clone();
-                    if let Some(material) = controls {
+                    {
                         detail_style::radio_action(
                             "music-object-artist-radio",
                             "Радио по исполнителю",
                             43,
                             compact,
-                            material,
+                            controls,
                             None,
                         )
                         .on_activate(cx.listener(move |view, _, window, cx| {
                             view.start_artist_radio(data.clone(), window, cx);
                         }))
                         .into_any_element()
-                    } else {
-                        Button::new("music-object-artist-radio", "Радио по исполнителю")
-                            .variant(Variant::Default)
-                            .when(feature, quiet_action)
-                            .size(Size::Xs)
-                            .tab_order(43)
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.start_artist_radio(data.clone(), window, cx);
-                            }))
-                            .into_any_element()
                     }
                 });
             let track_radio = kind == ObjectKind::Track
@@ -611,7 +580,7 @@ impl MainView {
                 let pin =
                     pin.with_title(page.map_or(target.title.as_str(), |page| page.title.as_str()));
                 let pinned = self.is_pinned(&pin.id);
-                button(
+                let pin_button = button(
                     "pin-toggle",
                     if pinned {
                         "Открепить"
@@ -636,58 +605,48 @@ impl MainView {
                 .bg(rgb(ELEVATED))
                 .when(feature, |pin| {
                     pin.bg(gpui::transparent_black()).text_color(secondary())
-                })
-                .when(controls.is_none(), |pin| {
-                    pin.hover(|style| style.bg(rgb(DIVIDER)))
-                })
-                .when_some(controls, |pin, material| {
-                    material.paint(pin, if pinned { Tone::Selected } else { Tone::Quiet })
-                })
-                .when(glass_compact, |pin| {
-                    pin.size(px(tokens::size::SM))
-                        .px_0()
-                        .justify_center()
-                        .tooltip(guise::tooltip(if pinned {
+                });
+                controls
+                    .paint(
+                        pin_button,
+                        if pinned { Tone::Selected } else { Tone::Quiet },
+                    )
+                    .when(glass_compact, |pin| {
+                        pin.size(px(tokens::size::SM))
+                            .px_0()
+                            .justify_center()
+                            .tooltip(guise::tooltip(if pinned {
+                                "Открепить"
+                            } else {
+                                "Закрепить"
+                            }))
+                    })
+                    .child(
+                        icons::animated_glyph(
+                            "music-object-pin-icon",
+                            icons::Glyph::Pin,
+                            pinned,
+                            18.,
+                            None,
+                            cx,
+                        )
+                        .into_any_element(),
+                    )
+                    .when(!glass_compact, |pin| {
+                        pin.child(div().text_size(px(12.)).child(if pinned {
                             "Открепить"
                         } else {
                             "Закрепить"
                         }))
-                })
-                .child(if glass {
-                    icons::animated_glyph(
-                        "music-object-pin-icon",
-                        icons::Glyph::Pin,
-                        pinned,
-                        18.,
-                        None,
-                        cx,
-                    )
-                    .into_any_element()
-                } else {
-                    Icon::new(if pinned {
-                        IconName::PinOff
-                    } else {
-                        IconName::Pin
                     })
-                    .pixel_size(px(15.))
-                    .color(gpui::Hsla::from(rgb(crate::ui::theme::ACCENT)))
-                    .into_any_element()
-                })
-                .when(!glass_compact, |pin| {
-                    pin.child(div().text_size(px(12.)).child(if pinned {
-                        "Открепить"
-                    } else {
-                        "Закрепить"
+                    .on_activate(cx.listener(move |view, _, _, cx| {
+                        view.toggle_pin(pin.clone(), cx);
                     }))
-                })
-                .on_activate(cx.listener(move |view, _, _, cx| {
-                    view.toggle_pin(pin.clone(), cx);
-                }))
             });
             let playable = page
                 .zip(key.as_ref())
                 .is_some_and(|(page, key)| page.tracks.iter().any(|track| can_resolve(key, track)));
-            let optical = glass && matches!(kind, ObjectKind::Artist | ObjectKind::Album);
+            let optical = matches!(kind, ObjectKind::Artist | ObjectKind::Album);
             let (inline_pin, pin_control) = if optical && playable {
                 (pin_control, None)
             } else {
@@ -799,11 +758,11 @@ impl MainView {
                             .text_size(px(tokens::text::CAPTION))
                             .text_color(ink.secondary)
                             .when(
-                                glass && matches!(kind, ObjectKind::Artist | ObjectKind::Album),
+                                matches!(kind, ObjectKind::Artist | ObjectKind::Album),
                                 |label| label.letter_spacing(0.12).child(kind_label.to_uppercase()),
                             )
                             .when(
-                                !glass || !matches!(kind, ObjectKind::Artist | ObjectKind::Album),
+                                !matches!(kind, ObjectKind::Artist | ObjectKind::Album),
                                 |label| {
                                     label
                                         .child(
@@ -819,33 +778,29 @@ impl MainView {
                 .child({
                     let title_control =
                         hero.title(heading("music-object-title", title.to_owned()), title);
-                    if glass {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(
-                                title_control
-                                    .min_w_0()
-                                    .text_color(ink.primary)
-                                    .tooltip(guise::tooltip(title.to_owned())),
-                            )
-                            .when(page.is_some(), |title| {
-                                title.child(div().w(px(24.)).flex_none().when(
-                                    self.music.request.is_some(),
-                                    |slot| {
-                                        slot.child(refresh_indicator(
-                                            "music-object-loading",
-                                            "Обновляем данные…",
-                                            cx,
-                                        ))
-                                    },
-                                ))
-                            })
-                            .into_any_element()
-                    } else {
-                        title_control.into_any_element()
-                    }
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(
+                            title_control
+                                .min_w_0()
+                                .text_color(ink.primary)
+                                .tooltip(guise::tooltip(title.to_owned())),
+                        )
+                        .when(page.is_some(), |title| {
+                            title.child(div().w(px(24.)).flex_none().when(
+                                self.music.request.is_some(),
+                                |slot| {
+                                    slot.child(refresh_indicator(
+                                        "music-object-loading",
+                                        "Обновляем данные…",
+                                        cx,
+                                    ))
+                                },
+                            ))
+                        })
+                        .into_any_element()
                 })
                 .children(byline)
                 .children(album_link)
@@ -934,80 +889,48 @@ impl MainView {
                                 3.
                             }))
                             .child({
-                                let click = cx.listener(|view, _, _, cx| {
-                                    view.play_object(None, PlaybackAction::Play, cx)
-                                });
-                                if glass {
-                                    let current = key == self.player_snapshot.key && key.is_some();
-                                    let status = current.then_some(&self.player_snapshot.status);
-                                    let playing =
-                                        matches!(status, Some(crate::playback::Status::Playing));
-                                    let paused =
-                                        matches!(status, Some(crate::playback::Status::Paused));
-                                    let loading =
-                                        matches!(status, Some(crate::playback::Status::Loading));
-                                    let (label, state) = if loading {
-                                        ("Загрузка…", icons::GlyphState::Loading)
-                                    } else if playing {
-                                        ("Пауза", icons::GlyphState::Rest)
-                                    } else {
-                                        ("Слушать", icons::GlyphState::Rest)
-                                    };
-                                    icons::hero_play(
-                                        "music-object-play",
-                                        label,
-                                        playing,
-                                        if compact { 40. } else { 56. },
-                                        37,
-                                        state,
-                                        cx,
-                                    )
-                                    .when(!loading, |button| {
-                                        button.on_activate(cx.listener(move |view, _, _, cx| {
-                                            if playing || paused {
-                                                view.player.update(cx, |bar, cx| {
-                                                    bar.command(
-                                                        cx,
-                                                        crate::playback::Playback::toggle_pause,
-                                                    )
-                                                });
-                                            } else {
-                                                view.play_object(None, PlaybackAction::Play, cx);
-                                            }
-                                        }))
-                                    })
-                                    .into_any_element()
+                                let current = key == self.player_snapshot.key && key.is_some();
+                                let status = current.then_some(&self.player_snapshot.status);
+                                let playing =
+                                    matches!(status, Some(crate::playback::Status::Playing));
+                                let paused =
+                                    matches!(status, Some(crate::playback::Status::Paused));
+                                let loading =
+                                    matches!(status, Some(crate::playback::Status::Loading));
+                                let (label, state) = if loading {
+                                    ("Загрузка…", icons::GlyphState::Loading)
+                                } else if playing {
+                                    ("Пауза", icons::GlyphState::Rest)
                                 } else {
-                                    detail_style::page_primary(
-                                        Button::new("music-object-play", "Слушать")
-                                            .variant(Variant::Light)
-                                            .tab_order(37)
-                                            .when(feature && !glass, |play| {
-                                                play.variant(Variant::Filled)
-                                                    .color(primary())
-                                                    .radius(Size::Sm)
-                                                    .left_section(
-                                                        Icon::new(IconName::Play)
-                                                            .pixel_size(px(15.))
-                                                            .color(gpui::Hsla::from(rgb(WINDOW))),
-                                                    )
-                                            })
-                                            .when(!feature && !glass, |play| {
-                                                play.right_section(
-                                                    Icon::new(IconName::Play)
-                                                        .pixel_size(px(15.))
-                                                        .color(primary()),
+                                    ("Слушать", icons::GlyphState::Rest)
+                                };
+                                icons::hero_play(
+                                    "music-object-play",
+                                    label,
+                                    playing,
+                                    if compact { 40. } else { 56. },
+                                    37,
+                                    state,
+                                    cx,
+                                )
+                                .when(!loading, |button| {
+                                    button.on_activate(cx.listener(move |view, _, _, cx| {
+                                        if playing || paused {
+                                            view.player.update(cx, |bar, cx| {
+                                                bar.command(
+                                                    cx,
+                                                    crate::playback::Playback::toggle_pause,
                                                 )
-                                            })
-                                            .on_click(click),
-                                        false,
-                                        artwork.or(banner),
-                                    )
-                                    .into_any_element()
-                                }
+                                            });
+                                        } else {
+                                            view.play_object(None, PlaybackAction::Play, cx);
+                                        }
+                                    }))
+                                })
+                                .into_any_element()
                             })
                             .when(kind != ObjectKind::Track, |bar| {
-                                let shuffle = if glass && !compact && kind != ObjectKind::Artist {
+                                let shuffle = if !compact && kind != ObjectKind::Artist {
                                     icons::secondary_action(
                                         "music-object-shuffle",
                                         "Перемешать",
@@ -1022,7 +945,7 @@ impl MainView {
                                     }))
                                     .into_any_element()
                                 } else {
-                                    control(
+                                    let control = feature_action(control(
                                         "music-object-shuffle",
                                         "Перемешать и слушать",
                                         IconName::Shuffle,
@@ -1030,28 +953,28 @@ impl MainView {
                                         true,
                                         false,
                                         false,
-                                    )
-                                    .when(feature || glass, feature_action)
-                                    .when_some(controls, detail_style::secondary_icon)
-                                    .on_click(cx.listener(|view, _, _, cx| {
-                                        view.play_object(None, PlaybackAction::Shuffle, cx)
-                                    }))
-                                    .into_any_element()
+                                    ));
+                                    detail_style::secondary_icon(control, controls)
+                                        .on_click(cx.listener(|view, _, _, cx| {
+                                            view.play_object(None, PlaybackAction::Shuffle, cx)
+                                        }))
+                                        .into_any_element()
                                 };
                                 bar.child(shuffle)
                             })
                             .child(
-                                control(
-                                    "music-object-enqueue",
-                                    "Добавить в очередь",
-                                    IconName::ListEnd,
-                                    39,
-                                    true,
-                                    false,
-                                    false,
+                                detail_style::secondary_icon(
+                                    feature_action(control(
+                                        "music-object-enqueue",
+                                        "Добавить в очередь",
+                                        IconName::ListEnd,
+                                        39,
+                                        true,
+                                        false,
+                                        false,
+                                    )),
+                                    controls,
                                 )
-                                .when(feature || glass, feature_action)
-                                .when_some(controls, detail_style::secondary_icon)
                                 .on_click(cx.listener(
                                     |view, _, _, cx| {
                                         view.play_object(None, PlaybackAction::Append, cx)
@@ -1082,9 +1005,8 @@ impl MainView {
                                     cx,
                                 ))
                             })
-                            .when(glass, |bar| {
-                                bar.children(artist_radio.take()).children(station.take())
-                            })
+                            .children(artist_radio.take())
+                            .children(station.take())
                             .children(inline_pin),
                     )
                 })
@@ -1109,7 +1031,7 @@ impl MainView {
                         )
                     },
                 )
-                .when(glass && !detail.hidden && !in_release, |body| {
+                .when(!detail.hidden && !in_release, |body| {
                     if let Some(profile) = artist {
                         body.child(self.artist_sources(profile, detail, cx))
                     } else {
@@ -1130,24 +1052,12 @@ impl MainView {
             );
             content = content.child(hero_frame);
         }
-        let loading = (self.music.request.is_some() && !(glass && page.is_some())).then(|| {
-            if glass {
-                loading_state("music-object-loading", "Загружаем страницу…", cx)
-            } else {
-                status(
-                    "music-object-loading",
-                    if page.is_some() {
-                        "Обновляем данные…"
-                    } else {
-                        "Загружаем страницу…"
-                    },
-                )
-            }
-        });
+        let loading = (self.music.request.is_some() && page.is_none())
+            .then(|| loading_state("music-object-loading", "Загружаем страницу…", cx));
         let error = detail
             .error
             .as_ref()
-            .filter(|error| !glass || detail.hidden || artist.is_some() || !error.needs_sign_in)
+            .filter(|error| detail.hidden || artist.is_some() || !error.needs_sign_in)
             .map(|error| {
                 let message = status("music-object-error", error.message.clone());
                 let action = if error.needs_sign_in {
@@ -1160,15 +1070,15 @@ impl MainView {
                     .variant(Variant::Light)
                 } else {
                     let target = target.clone();
-                    Button::new("music-object-retry", "Повторить")
-                        .variant(Variant::Default)
-                        .when(feature || glass, quiet_action)
-                        .tab_order(39)
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.load_music_object(target.clone(), cx);
-                        }))
+                    quiet_action(
+                        Button::new("music-object-retry", "Повторить").variant(Variant::Default),
+                    )
+                    .tab_order(39)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.load_music_object(target.clone(), cx);
+                    }))
                 };
-                if glass && page.is_none() {
+                if page.is_none() {
                     div().child(
                         error_state("music-object-error", error.message.clone(), None, cx)
                             .child(action.size(Size::Xs)),
@@ -1197,13 +1107,7 @@ impl MainView {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(if glass {
-                    5.
-                } else if feature {
-                    22.
-                } else {
-                    15.
-                }))
+                .gap(px(5.))
                 .children(loading)
                 .children(error)
         });
@@ -1217,9 +1121,6 @@ impl MainView {
         let clearance = collapsing.map_or(gpui::Pixels::ZERO, |_| {
             CollapsingMediaHero::collapsed_height()
         });
-        if !glass && !show_tracks_first && !in_release {
-            content = content.children(self.music_link_actions(detail, title, cx));
-        }
         if let Some((data, key)) = detail.data.as_ref().zip(key) {
             let related = self.related_artists(data, compact, feature, cx);
             let track_width = if related.is_some() && !compact {
@@ -1235,7 +1136,7 @@ impl MainView {
                 collapsing.map(|hero| hero.height() + self.object_hero_columns_height()),
                 cx,
             );
-            if let Some(material) = controls.filter(|_| kind == ObjectKind::Artist) {
+            if kind == ObjectKind::Artist {
                 return content.child(artist_sections::ArtistSections {
                     tracks: tracks.map(IntoElement::into_any_element),
                     related: related.map(IntoElement::into_any_element),
@@ -1258,7 +1159,7 @@ impl MainView {
                     section_gap: px(if feature { 28. } else { 13. }),
                     scroll: self.scroll.clone(),
                     clearance,
-                    material,
+                    material: controls,
                 });
             }
             content = content

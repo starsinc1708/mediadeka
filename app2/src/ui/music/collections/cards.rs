@@ -13,7 +13,7 @@ use crate::{
         MainView,
         components::{
             Activate, button, entity_link,
-            music::{card_title, cover, fluid_cover},
+            music::{card_title, fluid_cover},
         },
         design_system::{
             controls::{ControlState, ControlVariant},
@@ -25,7 +25,7 @@ use crate::{
         },
         labels::track_count,
         playlist::artwork::playlist_cover,
-        theme::{ELEVATED, secondary},
+        theme::secondary,
         workspace::{
             MusicTarget, Target,
             pins::{PinRequest, pin_of_object, pin_of_target},
@@ -144,30 +144,28 @@ impl MainView {
         let hint = entry_target(entry);
         let visibility = self.prefetch_visibility_probe(hint.iter().cloned());
         let material = self.glass_controls(cx);
-        let card = button(SharedString::from(id.clone()), label, order)
-            .flex_none()
-            .opacity(opacity)
-            .flex_col()
-            .items_start()
-            .justify_start()
-            .w(px(edge + 2. * TILE_INSET))
-            .min_w_0()
-            .p(px(TILE_PADDING))
-            .gap(px(4.))
-            .rounded(px(radius::CONTROL))
-            .when(material.is_none(), |card| {
-                card.hover(|style| style.bg(rgb(ELEVATED)))
-            })
-            .when_some(material, |card, material| {
-                ControlVariant::TextAction
-                    .paint(card, material, ControlState::default())
-                    .text_color(rgb(if material.contrast() {
-                        tokens::contrast::PRIMARY
-                    } else {
-                        tokens::PRIMARY
-                    }))
-            })
-            .child(if self.uses_fluid_glass() {
+        let card = ControlVariant::TextAction
+            .paint(
+                button(SharedString::from(id.clone()), label, order)
+                    .flex_none()
+                    .opacity(opacity)
+                    .flex_col()
+                    .items_start()
+                    .justify_start()
+                    .w(px(edge + 2. * TILE_INSET))
+                    .min_w_0()
+                    .p(px(TILE_PADDING))
+                    .gap(px(4.))
+                    .rounded(px(radius::CONTROL)),
+                material,
+                ControlState::default(),
+            )
+            .text_color(rgb(if material.contrast() {
+                tokens::contrast::PRIMARY
+            } else {
+                tokens::PRIMARY
+            }))
+            .child({
                 let cover = self.collection_cover(entry, edge, 6.);
                 if let Some(motion) = self.music_hero_motion() {
                     shared_artwork(cover, origin_id, Some(motion))
@@ -175,8 +173,6 @@ impl MainView {
                     // Reflow stays inside the collection's scroll mask.
                     painted_fragment(cover, origin_id, layout_motion)
                 }
-            } else {
-                cover(entry.artwork.as_deref(), edge, 6., false).into_any_element()
             })
             .child(card_title(entry.title.clone()).flex_none().h(px(19.)))
             .child(
@@ -196,10 +192,7 @@ impl MainView {
                     view.activate_library_entry(&action, &title, artwork.as_deref(), window, cx);
                 });
             }));
-        let pin = self
-            .uses_fluid_glass()
-            .then(|| self.collection_pin_control(entry, index, order + 1, cx))
-            .flatten();
+        let pin = self.collection_pin_control(entry, index, order + 1, cx);
         div()
             .id(("collection-card", index))
             .group("collection-card")
@@ -238,7 +231,7 @@ impl MainView {
                         .aria_toggled(Toggled::from(pinned))
                         .when_some(status, |button, status| button.aria_description(status))
                         .child(animated_glyph(id, Glyph::Pin, pinned, 16., None, cx)),
-                    self.glass_controls(cx)?,
+                    self.glass_controls(cx),
                     ControlState {
                         active: pinned,
                         ..ControlState::default()

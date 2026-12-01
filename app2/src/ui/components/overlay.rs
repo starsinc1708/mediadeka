@@ -18,7 +18,6 @@ use crate::ui::{
         motion::{MOTION, out_cubic},
     },
     fluid_glass::tokens::{contrast, radius, size, space},
-    theme::{ELEVATED, primary, secondary},
 };
 
 use super::{Activate, button};
@@ -120,16 +119,14 @@ pub(in crate::ui) struct MenuLayout {
 }
 
 impl MenuLayout {
-    pub(in crate::ui) fn new(window: &Window, width: f32, classic_height: Option<f32>) -> Self {
+    pub(in crate::ui) fn new(window: &Window, width: f32) -> Self {
         let viewport = window.viewport_size();
         Self {
-            item_height: classic_height.unwrap_or_else(|| {
-                if viewport.height < px(500.) {
-                    COMPACT_ITEM_HEIGHT
-                } else {
-                    MENU_ITEM_HEIGHT
-                }
-            }),
+            item_height: if viewport.height < px(500.) {
+                COMPACT_ITEM_HEIGHT
+            } else {
+                MENU_ITEM_HEIGHT
+            },
             padding: MENU_PADDING,
             width: width.min(f32::from(viewport.width - px(2. * WINDOW_INSET)).max(1.)),
             viewport,
@@ -140,7 +137,7 @@ impl MenuLayout {
         self,
         id: &'static str,
         label: &'static str,
-        material: Option<Material>,
+        material: Material,
     ) -> Stateful<Div> {
         let panel = div()
             .id(id)
@@ -157,11 +154,7 @@ impl MenuLayout {
             .flex()
             .flex_col()
             .overflow_y_scroll();
-        if let Some(material) = material {
-            menu_surface(panel, material)
-        } else {
-            panel
-        }
+        menu_surface(panel, material)
     }
 
     pub(in crate::ui) fn rule(self, color: Hsla) -> Div {
@@ -336,7 +329,7 @@ pub(in crate::ui) fn select_trigger(
     value: impl Into<SharedString>,
     order: isize,
     expanded: bool,
-    material: Option<Material>,
+    material: Material,
     cx: &App,
 ) -> Stateful<Div> {
     let state = ControlState {
@@ -351,32 +344,17 @@ pub(in crate::ui) fn select_trigger(
         .gap(px(6.))
         .text_size(px(13.))
         .child(div().flex_1().min_w_0().truncate().child(value.into()));
-    if let Some(material) = material {
-        let ink = ControlVariant::SelectTrigger.resolve(material, state).fg;
-        ControlVariant::SelectTrigger
-            .paint(trigger, material, state)
-            .child(animated_glyph(
-                id,
-                Glyph::ChevronDown,
-                expanded,
-                14.,
-                ink,
-                cx,
-            ))
-    } else {
-        trigger
-            .rounded(px(6.))
-            .text_color(secondary())
-            .hover(|style| style.bg(rgb(ELEVATED)).text_color(primary()))
-            .child(
-                menu_icon(if expanded {
-                    IconName::ChevronUp
-                } else {
-                    IconName::ChevronDown
-                })
-                .pixel_size(px(14.)),
-            )
-    }
+    let ink = ControlVariant::SelectTrigger.resolve(material, state).fg;
+    ControlVariant::SelectTrigger
+        .paint(trigger, material, state)
+        .child(animated_glyph(
+            id,
+            Glyph::ChevronDown,
+            expanded,
+            14.,
+            ink,
+            cx,
+        ))
 }
 
 pub(in crate::ui) struct SelectChoice {
@@ -545,7 +523,7 @@ impl Select {
         choices: Vec<SelectChoice>,
         state: fn(&mut V) -> &mut Self,
         choose: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) + 'static,
-        material: Option<Material>,
+        material: Material,
         motion: bool,
         window: &Window,
         cx: &Context<V>,
@@ -606,8 +584,7 @@ impl Select {
             .when_some(self.cursor.filter(|_| opened), |select, cursor| {
                 let choose = Rc::new(choose);
                 let key_choose = choose.clone();
-                let layout =
-                    MenuLayout::new(window, self.menu_width, material.is_none().then_some(30.));
+                let layout = MenuLayout::new(window, self.menu_width);
                 let anchor = self.bounds.get();
                 let align_end = anchor.center().x > window.viewport_size().width / 2.;
                 #[cfg(feature = "capture")]
@@ -632,9 +609,7 @@ impl Select {
                     }
                     self.capture.replace(Some(SelectCapture { menu, rows }));
                 }
-                let rule = material.map_or_else(crate::ui::theme::surface_border, |material| {
-                    menu_colors(material).1
-                });
+                let rule = menu_colors(material).1;
                 #[cfg(feature = "capture")]
                 let menu_motion = MenuMotion::from(motion).sampled(self.motion_sample);
                 #[cfg(not(feature = "capture"))]
@@ -642,11 +617,6 @@ impl Select {
                 let panel = layout
                     .frame(label.menu, label.label, material)
                     .track_focus(&self.menu)
-                    .when(material.is_none(), |panel| {
-                        panel
-                            .bg(rgb(ELEVATED))
-                            .border_color(crate::ui::theme::surface_border())
-                    })
                     .on_action(cx.listener(move |view, _: &Escape, window, cx| {
                         state(view).close(window, cx);
                         cx.stop_propagation();
@@ -716,19 +686,7 @@ impl Select {
                                 .role(Role::MenuItem)
                                 .aria_selected(checked)
                                 .when(pointed, |row| row.aria_active_descendant());
-                            let row = if let Some(material) = material {
-                                menu_item(row, layout, material, pointed)
-                            } else {
-                                row.w_full()
-                                    .h(px(layout.item_height))
-                                    .flex_none()
-                                    .px(px(8.))
-                                    .gap(px(8.))
-                                    .rounded(px(6.))
-                                    .text_size(px(13.))
-                                    .when(pointed, |row| row.bg(rgb(crate::ui::theme::ACTIVE)))
-                                    .hover(|style| style.bg(rgb(crate::ui::theme::ACTIVE)))
-                            };
+                            let row = menu_item(row, layout, material, pointed);
                             let choose = choose.clone();
                             elements.push(
                                 menu_value(row, label, checked)
@@ -755,19 +713,7 @@ impl Select {
                                     // where they are; the row has no command.
                                     window.prevent_default();
                                 });
-                            let row = if let Some(material) = material {
-                                menu_item_disabled(row, layout, material)
-                            } else {
-                                row.w_full()
-                                    .h(px(layout.item_height))
-                                    .flex_none()
-                                    .px(px(8.))
-                                    .gap(px(8.))
-                                    .rounded(px(6.))
-                                    .text_size(px(13.))
-                                    .cursor_default()
-                                    .opacity(0.55)
-                            };
+                            let row = menu_item_disabled(row, layout, material);
                             elements.push(menu_value(row, label, checked).into_any_element());
                         }
                         elements

@@ -78,51 +78,6 @@ impl TrackColumnVisibility {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Shell {
-    FluidGlass,
-    Classic,
-}
-
-impl Shell {
-    pub const ALL: [Self; 2] = [Self::FluidGlass, Self::Classic];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::FluidGlass => "fluid-glass",
-            Self::Classic => "classic",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "fluid-glass" => Some(Self::FluidGlass),
-            "classic" => Some(Self::Classic),
-            _ => None,
-        }
-    }
-
-    /// `MEDIADEKA_GUI` selects a shell for this process without touching the profile.
-    pub fn env_override() -> Option<Self> {
-        match std::env::var("MEDIADEKA_GUI").ok()?.as_str() {
-            "3" => Some(Self::FluidGlass),
-            "2" => Some(Self::Classic),
-            _ => None,
-        }
-    }
-}
-
-impl Default for Shell {
-    fn default() -> Self {
-        if cfg!(feature = "fluid-glass-default") {
-            Self::FluidGlass
-        } else {
-            Self::Classic
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GlassPalette {
@@ -207,22 +162,11 @@ impl GlassPalette {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Appearance {
-    pub shell: Shell,
     pub palette: GlassPalette,
     pub visual: VisualSettings,
 }
 
 impl Appearance {
-    /// The control shell used by the non-Fluid-Glass test harnesses.
-    #[cfg(test)]
-    pub const fn classic() -> Self {
-        Self {
-            shell: Shell::Classic,
-            palette: GlassPalette::Auto,
-            visual: VisualSettings::standard(),
-        }
-    }
-
     pub fn load() -> Self {
         match Store::open_default().and_then(|store| store.appearance()) {
             Ok(Some(appearance)) => appearance,
@@ -236,9 +180,6 @@ impl Appearance {
 
     pub fn startup() -> Self {
         let mut appearance = Self::load();
-        if let Some(shell) = Shell::env_override() {
-            appearance.shell = shell;
-        }
         if let Some(palette) = GlassPalette::env_override() {
             appearance.palette = palette;
         }
@@ -253,13 +194,9 @@ mod tests {
 
     #[test]
     fn every_choice_round_trips_through_its_stored_name() {
-        for shell in Shell::ALL {
-            assert_eq!(Shell::parse(shell.as_str()), Some(shell));
-        }
         for palette in GlassPalette::ALL {
             assert_eq!(GlassPalette::parse(palette.as_str()), Some(palette));
         }
-        assert_eq!(Shell::parse("unknown"), None);
         assert_eq!(GlassPalette::parse("unknown"), None);
     }
 }

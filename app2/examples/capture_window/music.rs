@@ -227,7 +227,7 @@ async fn capture_playlist(
         .timer(Duration::from_millis(600))
         .await;
     draw(raw, scene, Some(&output.join("playlist.png")), cx)?;
-    if review_menu && std::env::var_os("MEDIADEKA_GUI").is_some_and(|gui| gui == "3") {
+    if review_menu {
         let tree = super::sound::accessibility(raw, &output.join("playlist-hero-a11y.json"), cx)?;
         visit_controls(
             raw,
@@ -463,10 +463,9 @@ fn visit_controls<'a>(
         .collect();
     let stops = tree["frame"]["tab_stop_count"].as_u64().unwrap_or(64);
     let tab = Keystroke::parse("tab")?;
-    let fluid = std::env::var_os("MEDIADEKA_GUI").is_some_and(|gui| gui == "3");
     let visited = raw.update(cx, |_, window, cx| -> gpui::Result<Vec<&str>> {
         let original_focus = window.focused(cx);
-        let rest = fluid.then(|| window.render_to_image()).transpose()?;
+        let rest = Some(window.render_to_image()?);
         let mut visited = Vec::new();
         for _ in 0..=stops {
             let keystroke = tab.clone();

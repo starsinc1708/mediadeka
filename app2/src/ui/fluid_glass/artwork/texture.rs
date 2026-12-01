@@ -8,8 +8,10 @@ use image::{Frame, Rgba, RgbaImage};
 
 use super::{PALETTES, Seed, optics_enabled, tokens};
 
-const COVER_BUDGET: usize = 18 * 1024 * 1024;
 const COVER_ENTRIES: usize = 80;
+// An entry can be a 320 px square in RGBA. The budget must not be smaller
+// than the entry cap, or covers still on screen are evicted and rebaked.
+const COVER_BUDGET: usize = COVER_ENTRIES * 320 * 320 * 4;
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 struct Request {

@@ -8,12 +8,10 @@ use crate::{
             overlay::{self, MenuLayout},
         },
         design_system::materials,
-        theme::{DIVIDER, ELEVATED, PLAYER_PANEL_CURRENT, PLAYER_PANEL_HOVER, fluid_high_contrast},
+        theme::fluid_high_contrast,
     },
 };
-use gpui::{Context, Div, FontWeight, Role, Stateful, Window, div, prelude::*, px, rgb};
-
-const PANEL_ROW_HEIGHT: f32 = 31.;
+use gpui::{Context, Div, FontWeight, Role, Stateful, Window, div, prelude::*, px};
 
 impl PlayerBar {
     pub(in crate::ui) fn dismiss_devices(
@@ -49,11 +47,10 @@ impl PlayerBar {
         if !self.devices_open {
             return None;
         }
-        let material = self.fluid_chrome().then(|| {
+        let material =
             materials::Material::new(materials::Kind::SmokedGlass, materials::accent(cx))
-                .high_contrast(fluid_high_contrast(cx))
-        });
-        let layout = MenuLayout::new(window, 310., material.is_none().then_some(PANEL_ROW_HEIGHT));
+                .high_contrast(fluid_high_contrast(cx));
+        let layout = MenuLayout::new(window, 310.);
         let empty = self.playback.devices().is_empty();
         let panel = layout
             .frame("player-panel", "Устройство вывода", material)
@@ -62,9 +59,6 @@ impl PlayerBar {
             .tab_index(611)
             .tab_group()
             .tab_stop(false)
-            .when(material.is_none(), |panel| {
-                panel.border_color(rgb(DIVIDER)).bg(rgb(ELEVATED))
-            })
             .child(
                 div()
                     .h(px(layout.item_height))
@@ -109,7 +103,7 @@ impl PlayerBar {
     fn device_rows(
         &self,
         layout: MenuLayout,
-        material: Option<Material>,
+        material: Material,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         div()
@@ -138,18 +132,7 @@ impl PlayerBar {
                         .when(selected, |row| {
                             row.aria_description("Текущее устройство вывода")
                         });
-                        let row = if let Some(material) = material {
-                            overlay::menu_item(row, layout, material, false)
-                        } else {
-                            row.w_full()
-                                .h(px(PANEL_ROW_HEIGHT))
-                                .px(px(8.))
-                                .gap(px(8.))
-                                .rounded(px(6.))
-                                .text_size(px(13.))
-                                .when(selected, |row| row.bg(rgb(PLAYER_PANEL_CURRENT)))
-                                .hover(|row| row.bg(rgb(PLAYER_PANEL_HOVER)))
-                        };
+                        let row = overlay::menu_item(row, layout, material, false);
                         overlay::menu_value(row, title.into(), selected).on_activate(cx.listener(
                             move |bar, _, _, cx| {
                                 bar.command(cx, |playback| playback.select_device(id.clone()))

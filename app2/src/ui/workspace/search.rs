@@ -3,7 +3,7 @@
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, Subscription, Window,
 };
-use guise::{Size, TextInput, TextInputEvent};
+use guise::{TextInput, TextInputEvent};
 
 use crate::{
     music::{ObjectKind, SearchInput},
@@ -27,22 +27,11 @@ pub(in crate::ui) struct SearchBar {
 }
 
 impl SearchBar {
-    pub(super) fn new(window: &Window, fluid: bool, cx: &mut Context<MainView>) -> Self {
+    pub(super) fn new(window: &Window, cx: &mut Context<MainView>) -> Self {
         let field = cx.new(|cx| {
-            search_input::editor(
-                "home-search",
-                if fluid {
-                    "Поиск по всей музыке"
-                } else {
-                    "Название или ссылка"
-                },
-                10,
-                Size::Xs,
-                fluid,
-                cx,
-            )
-            .accessible_name("Поиск музыки")
-            .short_placeholder("Поиск")
+            search_input::editor("home-search", "Поиск по всей музыке", 10, cx)
+                .accessible_name("Поиск музыки")
+                .short_placeholder("Поиск")
         });
         let submit_subscription =
             cx.subscribe_in(&field, window, |view, _, event, window, cx| match event {
@@ -160,9 +149,7 @@ impl SearchBar {
 
 impl MainView {
     pub(super) fn submit_toolbar_search(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.uses_fluid_glass() {
-            self.workspace.search.record_query(cx);
-        }
+        self.workspace.search.record_query(cx);
         self.submit_global_search(window, cx);
         cx.notify();
     }

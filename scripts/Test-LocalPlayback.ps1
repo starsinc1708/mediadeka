@@ -29,12 +29,6 @@ $examples = Join-Path $metadata.target_directory 'debug/examples'
 $runtime = Join-Path $examples 'libmpv-2.dll'
 if ($dll -ne $runtime) { Copy-Item -LiteralPath $dll -Destination $runtime -Force }
 
-$previousGui = $env:MEDIADEKA_GUI
-try {
-    $env:MEDIADEKA_GUI = '3'
-    & (Join-Path $examples 'capture-window.exe') --fluid-glass $output --player-layout
-    if ($LASTEXITCODE -ne 0) { throw 'The native playback check failed.' }
-} finally {
-    $env:MEDIADEKA_GUI = $previousGui
-}
+& (Join-Path $examples 'capture-window.exe') --fluid-glass $output --player-layout
+if ($LASTEXITCODE -ne 0) { throw 'The native playback check failed.' }
 Write-Output $output

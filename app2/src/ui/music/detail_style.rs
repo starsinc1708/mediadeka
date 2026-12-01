@@ -1,7 +1,7 @@
 //! Layout and actions shared by Fluid Glass musical detail pages.
 
-use gpui::{App, Div, FontWeight, Hsla, SharedString, Stateful, Window, div, prelude::*, px, rgb};
-use guise::{Button, IconName};
+use gpui::{Div, FontWeight, Hsla, SharedString, Stateful, div, prelude::*, px, rgb};
+use guise::IconName;
 
 use crate::{
     music::{ArtistDetails, MusicPage, ReleaseKind},
@@ -9,18 +9,13 @@ use crate::{
     ui::{
         assets::provider_mark,
         components::{
-            artwork::cover_colors,
             button,
-            glass_control::{Kind, Material, Tone},
+            glass_control::{Material, Tone},
             music::fluid_cover_slot,
         },
-        design_system::{
-            controls::{ControlState, ControlVariant},
-            materials::{self, Interaction},
-        },
+        design_system::controls::{ControlState, ControlVariant},
         fluid_glass::{
             artwork::{self, Seed},
-            effects_enabled,
             tokens::{self, contrast, size, space, text},
         },
         theme,
@@ -337,45 +332,6 @@ pub(in crate::ui) fn monthly_audience(details: &ArtistDetails) -> Option<String>
         || details.monthly_listeners_caption.clone(),
         |count| Some(format!("{} слушателей за месяц", group_number(count))),
     )
-}
-
-#[derive(IntoElement)]
-pub(super) struct PagePrimary {
-    button: Button,
-    optics: bool,
-    artwork: Option<SharedString>,
-}
-
-pub(super) fn page_primary(button: Button, optics: bool, artwork: Option<&str>) -> PagePrimary {
-    PagePrimary {
-        button,
-        optics,
-        artwork: artwork.map(SharedString::from),
-    }
-}
-
-impl RenderOnce for PagePrimary {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        if !self.optics || !effects_enabled() {
-            return self.button;
-        }
-        // The page's own artwork drives the accent; the palette is the fallback.
-        let accent = self
-            .artwork
-            .as_deref()
-            .and_then(|url| cover_colors(url, window, cx).flatten())
-            .and_then(|colors| colors.swatches().first().copied())
-            .map_or_else(
-                || materials::accent(cx),
-                |(color, _)| Hsla::from(rgb(color)),
-            );
-        let porcelain = Material::new(Kind::Porcelain, accent);
-        self.button.backgrounds(
-            porcelain.style(Interaction::Rest).face,
-            porcelain.style(Interaction::Hover).face,
-            porcelain.style(Interaction::Pressed).face,
-        )
-    }
 }
 
 pub(in crate::ui) fn primary_icon(icon: IconName) -> guise::Icon {

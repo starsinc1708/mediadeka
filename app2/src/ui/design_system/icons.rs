@@ -702,10 +702,6 @@ pub(in crate::ui) fn animated_glyph(
     AnimatedGlyph::new(glyph, frame(cx, id, target, glyph), side, ink.into())
 }
 
-pub(in crate::ui) fn settled_like(active: bool, side: f32) -> AnimatedGlyph {
-    AnimatedGlyph::new(Glyph::Like, GlyphFrame::settled(active), side, None)
-}
-
 pub(in crate::ui) fn repeat_glyph(
     id: &'static str,
     enabled: bool,

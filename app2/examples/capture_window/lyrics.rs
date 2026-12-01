@@ -116,13 +116,6 @@ pub(super) fn run(args: impl Iterator<Item = OsString>) -> gpui::Result<()> {
             .into());
         }
     };
-    if high_contrast && env::var_os("MEDIADEKA_GUI").is_none_or(|value| value != "3") {
-        return Err(io::Error::other("Для --high-contrast требуется MEDIADEKA_GUI=3.").into());
-    }
-    if check == Check::PanelResize && env::var_os("MEDIADEKA_GUI").is_none_or(|value| value != "3")
-    {
-        return Err(io::Error::other("Для --panel-resize требуется MEDIADEKA_GUI=3.").into());
-    }
     let output = PathBuf::from(output);
     fs::create_dir_all(&output)?;
     if check == Check::Prefetch {
@@ -346,9 +339,7 @@ async fn capture(
     ] {
         require_node(&cover_tree, id)?;
     }
-    if env::var_os("MEDIADEKA_GUI").is_some_and(|value| value == "3") {
-        verify_fluid_listening_artwork(&cover_tree)?;
-    }
+    verify_fluid_listening_artwork(&cover_tree)?;
     if node(&cover_tree, "right-panel-lyrics").is_some() {
         return Err(io::Error::other("Панель текста видна поверх режима прослушивания.").into());
     }
@@ -357,15 +348,13 @@ async fn capture(
     press(raw, "listening-text", cx)?;
     let text = wait(view, cx, |value| value["listening_mode"] == "lyrics").await?;
     ensure_same_pause(&paused, &text)?;
-    if artwork.is_some() && env::var_os("MEDIADEKA_GUI").is_some_and(|value| value == "3") {
+    if artwork.is_some() {
         await_artwork(view, cx).await?;
     }
     let lyrics_tree = frame(raw, scene, &output, "fullscreen", cx)?;
     require_node(&lyrics_tree, "lyrics-fullscreen")?;
     require_node(&lyrics_tree, "lyrics-line-1")?;
-    if env::var_os("MEDIADEKA_GUI").is_some_and(|value| value == "3") {
-        verify_fluid_listening_artwork(&lyrics_tree)?;
-    }
+    verify_fluid_listening_artwork(&lyrics_tree)?;
     record(&output, "fullscreen", &text)?;
     if high_contrast {
         contrast::verify(view, scene, &output, cx)?;

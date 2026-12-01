@@ -159,7 +159,7 @@ impl MainView {
     }
 
     pub fn playlist_scrollbar_size_for_capture(&self, window: &Window) -> Option<(f32, f32)> {
-        let chrome = ScrollChrome::new(self.uses_fluid_glass(), window);
+        let chrome = ScrollChrome::new(window);
         ScrollSurface::VirtualList(self.playlist.list.clone()).scrollbar_size_for_capture(chrome)
     }
 
@@ -301,7 +301,7 @@ impl MainView {
         window: &Window,
     ) -> Option<(Bounds<Pixels>, Pixels, bool)> {
         let list = &self.playlist.list;
-        let chrome = ScrollChrome::new(self.uses_fluid_glass(), window);
+        let chrome = ScrollChrome::new(window);
         let (track, thumb_y) =
             ScrollSurface::VirtualList(list.clone()).track_for_capture(chrome)?;
         Some((track, thumb_y, list.is_scrollbar_dragging()))

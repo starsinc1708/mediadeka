@@ -32,11 +32,9 @@ impl Tone {
 }
 
 impl MainView {
-    pub(in crate::ui) fn glass_controls(&self, cx: &App) -> Option<Material> {
-        self.uses_fluid_glass().then(|| {
-            Material::new(Kind::SmokedGlass, materials::accent(cx))
-                .high_contrast(self.fluid_high_contrast(cx))
-        })
+    pub(in crate::ui) fn glass_controls(&self, cx: &App) -> Material {
+        Material::new(Kind::SmokedGlass, materials::accent(cx))
+            .high_contrast(self.fluid_high_contrast(cx))
     }
 }
 

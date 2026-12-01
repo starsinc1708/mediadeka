@@ -1,5 +1,5 @@
 use std::{
-    sync::{Arc, OnceLock, PoisonError, atomic::Ordering},
+    sync::{Arc, PoisonError, atomic::Ordering},
     time::{Duration, Instant},
 };
 
@@ -7,7 +7,7 @@ use gpui::App;
 
 use super::{
     Artwork, ArtworkCache, ArtworkImage, ArtworkRequest, ArtworkSource, ORIGINAL_ENTRIES,
-    OriginalArtwork, source,
+    OriginalArtwork, OriginalSlotState, source,
 };
 
 const RETRY_ON_USE: Duration = Duration::from_secs(60 * 60);
@@ -131,7 +131,7 @@ fn install(
     let mut install_original = true;
     if let Some(index) = existing {
         let current = &cache.originals[index].1;
-        if let Some(newest) = current.get().and_then(Option::as_ref) {
+        if let Some(newest) = current.ready() {
             if newest.content == incoming {
                 install_original = false;
             } else if newest.content != previous {
@@ -143,9 +143,10 @@ fn install(
         }
     }
     if install_original {
-        cache
-            .originals
-            .push_back((source.clone(), Arc::new(OnceLock::from(Some(image)))));
+        cache.originals.push_back((
+            source.clone(),
+            Arc::new(OriginalSlotState::installed(image)),
+        ));
         if cache.originals.len() > ORIGINAL_ENTRIES {
             cache.originals.pop_front();
         }

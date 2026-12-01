@@ -50,7 +50,6 @@ fn optimistic_like_follows_delayed_native_yandex_writes() {
                 .args(["--exact", TEST, "--ignored", "--nocapture"])
                 .env(CHILD, "1")
                 .env("MEDIADEKA_PROFILE_DIR", profile.path())
-                .env("MEDIADEKA_GUI", "3")
                 .status()
                 .unwrap()
                 .success()

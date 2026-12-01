@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, Context, Div, FontWeight, IntoElement, Role, SharedString, Stateful, div,
     prelude::*, px, rgb,
 };
-use guise::{Button, Chip, Icon, IconName, Size, Variant};
+use guise::{Button, Size, Variant};
 
 use crate::{
     providers::ProviderId,
@@ -17,7 +17,6 @@ use crate::{
             icons::{Glyph, animated_glyph},
         },
         fluid_glass::tokens::{SECONDARY, contrast, size, space, text},
-        theme::{ELEVATED, SURFACE, secondary, surface_border},
     },
 };
 
@@ -30,75 +29,51 @@ impl MainView {
         active: &FeedSource,
         sources: &[FeedSource],
         refreshing: bool,
-        heading: Option<Stateful<Div>>,
+        heading: Stateful<Div>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let open = self.home.sources_open;
         let scope = self.home.filter.map_or("Все", ProviderId::display_name);
         let material = self.glass_controls(cx);
-        let show_refresh = material.is_some()
-            && sources.iter().any(|source| {
-                self.home
-                    .filter
-                    .is_none_or(|provider| source.provider == provider)
-                    && {
-                        let feed = self.home.feeds.get(source, active, home, refreshing);
-                        feed.refreshing && feed.snapshot().is_some()
-                    }
-            });
+        let show_refresh = sources.iter().any(|source| {
+            self.home
+                .filter
+                .is_none_or(|provider| source.provider == provider)
+                && {
+                    let feed = self.home.feeds.get(source, active, home, refreshing);
+                    feed.refreshing && feed.snapshot().is_some()
+                }
+        });
         const TOGGLE: &str = "home-source-toggle";
         let toggle = button(TOGGLE, format!("Площадки · {scope}"), 20).self_start();
-        let toggle = if let Some(material) = material {
-            let detail = rgb(if material.contrast() {
-                contrast::SECONDARY
-            } else {
-                SECONDARY
-            });
-            ControlVariant::SelectTrigger
-                .paint(
-                    toggle,
-                    material,
-                    ControlState {
-                        expanded: open,
-                        ..ControlState::default()
-                    },
-                )
-                .h(px(size::SM))
-                .px(px(space::SM))
-                .gap(px(space::SM))
-                .text_size(px(text::METADATA))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("Площадки"))
-                .child(div().text_color(detail).child(scope))
-                .child(animated_glyph(
-                    TOGGLE,
-                    Glyph::ChevronDown,
-                    open,
-                    14.,
-                    None,
-                    cx,
-                ))
+        let detail = rgb(if material.contrast() {
+            contrast::SECONDARY
         } else {
-            toggle
-                .h(px(34.))
-                .px(px(9.))
-                .gap(px(8.))
-                .rounded(px(6.))
-                .bg(rgb(SURFACE))
-                .border_color(surface_border())
-                .hover(|style| style.bg(rgb(ELEVATED)))
-                .text_size(px(13.))
-                .child("Площадки")
-                .child(div().text_color(secondary()).child(scope))
-                .child(
-                    Icon::new(if open {
-                        IconName::ChevronUp
-                    } else {
-                        IconName::ChevronDown
-                    })
-                    .pixel_size(px(14.))
-                    .color(secondary()),
-                )
-        };
+            SECONDARY
+        });
+        let toggle = ControlVariant::SelectTrigger
+            .paint(
+                toggle,
+                material,
+                ControlState {
+                    expanded: open,
+                    ..ControlState::default()
+                },
+            )
+            .h(px(size::SM))
+            .px(px(space::SM))
+            .gap(px(space::SM))
+            .text_size(px(text::METADATA))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child("Площадки"))
+            .child(div().text_color(detail).child(scope))
+            .child(animated_glyph(
+                TOGGLE,
+                Glyph::ChevronDown,
+                open,
+                14.,
+                None,
+                cx,
+            ));
         let toggle = toggle.on_toggle(
             open,
             cx.listener(|view, _, _, cx| {
@@ -115,7 +90,7 @@ impl MainView {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(if let Some(heading) = heading {
+            .child(
                 div()
                     .w_full()
                     .flex()
@@ -137,23 +112,8 @@ impl MainView {
                                 ))
                             })
                             .child(toggle.flex_none()),
-                    )
-                    .into_any_element()
-            } else {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(toggle)
-                    .when(show_refresh, |row| {
-                        row.child(crate::ui::components::content_state::refresh_indicator(
-                            "home-refreshing",
-                            "Обновляем подборку…",
-                            cx,
-                        ))
-                    })
-                    .into_any_element()
-            })
+                    ),
+            )
             .when(open, |group| {
                 group.child(self.source_options(home, active, sources, refreshing, cx))
             })
@@ -183,20 +143,10 @@ impl MainView {
         });
         let glass = self.glass_controls(cx);
         let all_selected = self.home.filter.is_none();
-        let all = if glass.is_some() {
-            section_tab("home-source-all", "Все", all_selected, 21, glass)
-                .text_size(px(text::METADATA))
-                .on_activate(cx.listener(|view, _, _, cx| view.filter_home(None, cx)))
-                .into_any_element()
-        } else {
-            Chip::new("home-source-all", "Все")
-                .as_tab()
-                .checked(all_selected)
-                .size(Size::Sm)
-                .tab_order(21)
-                .on_change(cx.listener(|view, _, _, cx| view.filter_home(None, cx)))
-                .into_any_element()
-        };
+        let all = section_tab("home-source-all", "Все", all_selected, 21, glass)
+            .text_size(px(text::METADATA))
+            .on_activate(cx.listener(|view, _, _, cx| view.filter_home(None, cx)))
+            .into_any_element();
         div()
             .flex()
             .flex_col()
@@ -235,38 +185,43 @@ impl MainView {
                                     provider.as_str()
                                 ));
                                 let label = format!("{} · Нужен вход", provider.display_name());
-                                Button::new(id, label)
-                                    .variant(Variant::Subtle)
-                                    .left_section(provider_mark(provider, 16.).into_any_element())
-                                    .size(Size::Xs)
-                                    .tab_order(first_connect + index as isize)
-                                    .when_some(glass, |button, material| {
-                                        ControlVariant::TextAction.text_button(button, material)
-                                    })
+                                ControlVariant::TextAction
+                                    .text_button(
+                                        Button::new(id, label)
+                                            .variant(Variant::Subtle)
+                                            .left_section(
+                                                provider_mark(provider, 16.).into_any_element(),
+                                            )
+                                            .size(Size::Xs)
+                                            .tab_order(first_connect + index as isize),
+                                        glass,
+                                    )
                                     .on_click(cx.listener(move |view, _, window, cx| {
                                         view.open_provider_recovery(provider, window, cx);
                                     }))
                             }),
                     )
                     .child(
-                        Button::new("refresh", "Обновить подборки")
-                            .variant(Variant::Subtle)
-                            .size(Size::Xs)
-                            .tab_order(27)
-                            .disabled(!can_refresh)
-                            .when_some(glass, |button, material| {
-                                ControlVariant::TextAction.text_button(button, material)
-                            })
+                        ControlVariant::TextAction
+                            .text_button(
+                                Button::new("refresh", "Обновить подборки")
+                                    .variant(Variant::Subtle)
+                                    .size(Size::Xs)
+                                    .tab_order(27)
+                                    .disabled(!can_refresh),
+                                glass,
+                            )
                             .on_click(cx.listener(|view, _, _, cx| view.refresh_visible_home(cx))),
                     )
                     .child(
-                        Button::new("home-add-account", "Подключения")
-                            .variant(Variant::Subtle)
-                            .size(Size::Xs)
-                            .tab_order(28)
-                            .when_some(glass, |button, material| {
-                                ControlVariant::TextAction.text_button(button, material)
-                            })
+                        ControlVariant::TextAction
+                            .text_button(
+                                Button::new("home-add-account", "Подключения")
+                                    .variant(Variant::Subtle)
+                                    .size(Size::Xs)
+                                    .tab_order(28),
+                                glass,
+                            )
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.show_music_page(Page::Settings, window, cx);
                             })),
@@ -310,33 +265,21 @@ impl MainView {
         let selected = self.home.filter == Some(provider);
         let label = format!("{} · {status}", provider.display_name());
         let name = profile_name.map_or(label.clone(), |name| format!("{label} · {name}"));
-        if let Some(material) = self.glass_controls(cx) {
-            paint_section_tab(
-                button(id, name, order)
-                    .role(Role::Tab)
-                    .aria_selected(selected)
-                    .h(px(size::SM))
-                    .gap(px(space::XS))
-                    .px(px(space::SM))
-                    .text_size(px(text::METADATA)),
-                material,
-                selected,
-            )
-            .child(provider_mark(provider, 16.))
-            .child(label)
-            .on_activate(cx.listener(move |view, _, _, cx| view.toggle_home_filter(provider, cx)))
-            .into_any_element()
-        } else {
-            Chip::new(SharedString::from(id), label)
-                .as_tab()
-                .checked(selected)
-                .accessible_name(name)
-                .size(Size::Sm)
-                .tab_order(order)
-                .left_section(provider_mark(provider, 16.).into_any_element())
-                .on_change(cx.listener(move |view, _, _, cx| view.toggle_home_filter(provider, cx)))
-                .into_any_element()
-        }
+        paint_section_tab(
+            button(id, name, order)
+                .role(Role::Tab)
+                .aria_selected(selected)
+                .h(px(size::SM))
+                .gap(px(space::XS))
+                .px(px(space::SM))
+                .text_size(px(text::METADATA)),
+            self.glass_controls(cx),
+            selected,
+        )
+        .child(provider_mark(provider, 16.))
+        .child(label)
+        .on_activate(cx.listener(move |view, _, _, cx| view.toggle_home_filter(provider, cx)))
+        .into_any_element()
     }
 
     pub(super) fn toggle_home_filter(&mut self, provider: ProviderId, cx: &mut Context<Self>) {

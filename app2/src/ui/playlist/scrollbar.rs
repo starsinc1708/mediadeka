@@ -4,7 +4,7 @@ use gpui::{
 
 use crate::ui::components::scrollbar::{ScrollChrome, ScrollSurface, scrollbar_element};
 
-use super::{MainView, page::ROW_HEIGHT};
+use super::MainView;
 
 pub(super) fn scrollbar(
     cx: &Context<MainView>,
@@ -15,11 +15,7 @@ pub(super) fn scrollbar(
     scrollbar_element("playlist-scrollbar", "Прокрутка плейлиста", surface, chrome)
         .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
             let surface = ScrollSurface::VirtualList(view.playlist.list.clone());
-            let row_height = if view.uses_fluid_glass() {
-                view.track_density.row_height()
-            } else {
-                ROW_HEIGHT
-            };
+            let row_height = view.track_density.row_height();
             let Some(target) = surface.offset_for_key(&event.keystroke.key, px(row_height)) else {
                 return;
             };

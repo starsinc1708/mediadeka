@@ -42,7 +42,6 @@ fn a_delayed_station_cannot_replace_the_new_manual_queue() {
             .args([TEST, "--exact", "--ignored", "--nocapture"])
             .env(CHILD, "1")
             .env("MEDIADEKA_PROFILE_DIR", profile.path())
-            .env("MEDIADEKA_GUI", "3")
             .status()
             .unwrap();
         assert!(status.success());

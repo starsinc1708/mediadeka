@@ -150,11 +150,6 @@ async fn capture(
         (ProviderId::SoundCloud, &["escape"][..], "Esc"),
         (ProviderId::YouTubeMusic, &["escape"][..], "Esc"),
     ] {
-        if provider == ProviderId::YouTubeMusic
-            && env::var_os("MEDIADEKA_GUI").is_none_or(|gui| gui != "3")
-        {
-            continue;
-        }
         let modal_open = window.update(cx, |view, window, cx| {
             view.open_settings_login_for_capture(provider, window, cx);
             view.is_settings_for_capture() && view.is_settings_login_for_capture()
@@ -224,10 +219,9 @@ fn capture_appearance(
     draw(raw, scene, Some(&output.join(format!("{stem}.png"))), cx)?;
     let tree = accessibility(raw, &output.join(format!("{stem}-a11y.json")), cx)?;
     require_node(&tree, "settings-appearance")?;
-    require_node(&tree, "appearance-shell-fluid")?;
     require_ordinary_settings(&tree)?;
 
-    if window.update(cx, |view, _, _| view.uses_fluid_glass_for_capture())? {
+    {
         for id in [
             "appearance-palette-auto",
             "appearance-density-standard",

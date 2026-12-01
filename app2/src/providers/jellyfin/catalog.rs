@@ -137,15 +137,17 @@ pub(in crate::providers) fn search(
     }
     let client = Client::open(credentials, None)?;
     check_cancelled(cancelled)?;
-    let data = client.request(
-        "Items",
-        &[
-            ("IncludeItemTypes", item_type(kind)),
-            ("Recursive", "true"),
-            ("SearchTerm", query),
-            ("Limit", &catalog::SEARCH_LIMIT.to_string()),
-        ],
-    )?;
+    let limit = catalog::SEARCH_LIMIT.to_string();
+    let mut parameters = vec![
+        ("IncludeItemTypes", item_type(kind)),
+        ("Recursive", "true"),
+        ("SearchTerm", query),
+        ("Limit", limit.as_str()),
+    ];
+    if kind == ObjectKind::Playlist {
+        parameters.push(("MediaType", "Audio"));
+    }
+    let data = client.request("Items", &parameters)?;
     Ok(rows(&data)?
         .iter()
         .filter_map(|row| from_entry(row, kind))

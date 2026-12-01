@@ -72,13 +72,13 @@ fn retry_restores_all_saved_favorites_before_enabling_changes() {
         .unwrap();
     let mut context = TestAppContext::single();
     let window = context.add_window(|window, cx| {
-        crate::ui::theme::install(cx, false);
+        crate::ui::theme::install(cx);
         cx.bind_keys([
             gpui::KeyBinding::new("escape", crate::ui::Escape, None),
             gpui::KeyBinding::new("tab", crate::ui::Tab, None),
             gpui::KeyBinding::new("shift-tab", crate::ui::ShiftTab, None),
         ]);
-        MainView::new(window, cx, false, Some(true), false, Appearance::classic())
+        MainView::new(window, cx, false, Some(true), Appearance::default())
     });
     window
         .update(&mut context, |view, window, cx| {
@@ -222,8 +222,8 @@ fn original_online_track_uses_saved_mediadeka_mark_after_reopen() {
 
     let mut context = TestAppContext::single();
     let window = context.add_window(|window, cx| {
-        crate::ui::theme::install(cx, false);
-        MainView::new(window, cx, false, Some(true), false, Appearance::classic())
+        crate::ui::theme::install(cx);
+        MainView::new(window, cx, false, Some(true), Appearance::default())
     });
     window
         .update(&mut context, |view, _, cx| {

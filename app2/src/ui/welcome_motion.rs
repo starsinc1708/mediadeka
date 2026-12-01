@@ -1,7 +1,5 @@
 use std::time::Duration;
 
-use crate::providers::ProviderId;
-
 const LAYOUT_DURATION: Duration = Duration::from_millis(290);
 const OPEN_DURATION: Duration = Duration::from_millis(760);
 const LOCAL_DURATION: Duration = Duration::from_millis(560);
@@ -16,7 +14,6 @@ pub(super) struct ConnectionMotion {
 }
 
 struct Activation {
-    provider: ProviderId,
     started: Duration,
     duration: Duration,
     switching: bool,
@@ -25,9 +22,6 @@ struct Activation {
 
 #[derive(Clone, Copy)]
 pub(super) struct Flight {
-    pub provider: ProviderId,
-    pub progress: f32,
-    pub assembly: f32,
     pub surface: f32,
     pub content: f32,
 }
@@ -48,13 +42,12 @@ impl ConnectionMotion {
         frame.flight.is_some() || frame.layout != f32::from(self.opened)
     }
 
-    pub(super) fn activate(&mut self, now: Duration, provider: ProviderId, compact: bool) {
+    pub(super) fn activate(&mut self, now: Duration, compact: bool) {
         let switching = self.opened;
         let current = self.at(now, false).flight;
         let surface_origin = current.map_or(f32::from(switching), |flight| flight.surface);
         self.set_open(now, true);
         self.flight = Some(Activation {
-            provider,
             started: now,
             duration: if compact || switching {
                 LOCAL_DURATION
@@ -104,13 +97,7 @@ impl ConnectionMotion {
                 } else {
                     ease_between(progress, 0.73, 0.98)
                 };
-                Flight {
-                    provider: activation.provider,
-                    progress,
-                    assembly,
-                    surface,
-                    content,
-                }
+                Flight { surface, content }
             })
         });
         ConnectionFrame {
@@ -151,13 +138,12 @@ mod tests {
     #[test]
     fn replacement_retains_layout_and_retargets_flight() {
         let mut motion = ConnectionMotion::default();
-        motion.activate(Duration::ZERO, ProviderId::Spotify, false);
+        motion.activate(Duration::ZERO, false);
         let interrupt = Duration::from_millis(250);
         let before = motion.at(interrupt, false);
-        motion.activate(interrupt, ProviderId::Jellyfin, false);
+        motion.activate(interrupt, false);
         let changed = motion.at(interrupt, false);
         assert_eq!(before.layout, changed.layout);
-        assert_eq!(changed.flight.unwrap().provider, ProviderId::Jellyfin);
         assert_eq!(
             changed.flight.unwrap().surface,
             before.flight.unwrap().surface
@@ -172,7 +158,7 @@ mod tests {
     #[test]
     fn surface_assembles_before_content_and_compact_finishes_earlier() {
         let mut motion = ConnectionMotion::default();
-        motion.activate(Duration::ZERO, ProviderId::Spotify, false);
+        motion.activate(Duration::ZERO, false);
         let incoming = motion.at(Duration::from_millis(140), false).flight.unwrap();
         assert_eq!((incoming.surface, incoming.content), (0., 0.));
         let assembling = motion.at(Duration::from_millis(370), false).flight.unwrap();
@@ -182,7 +168,7 @@ mod tests {
         assert!(settling.surface > 0.95 && settling.content > 0.5 && settling.content < 1.);
         assert!(motion.at(OPEN_DURATION, false).flight.is_none());
         motion.set_open(OPEN_DURATION, false);
-        motion.activate(OPEN_DURATION, ProviderId::Spotify, true);
+        motion.activate(OPEN_DURATION, true);
         assert!(
             motion
                 .at(OPEN_DURATION + LOCAL_DURATION, false)

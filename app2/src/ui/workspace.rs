@@ -13,7 +13,7 @@ use std::cell::Cell;
 
 use gpui::{
     AnyElement, Context, Div, FocusHandle, IntoElement, Pixels, Role, SpanId, Window, div, point,
-    prelude::*, px, rgb,
+    prelude::*, px,
 };
 
 use crate::state::{HomeContent, HomeView, Intent, Screen};
@@ -27,20 +27,13 @@ use super::{
         catalog_route::canonical_route,
         detail::hero_motion::{HERO_ARTWORK_SPAN, HeroMotion},
     },
-    theme::{WINDOW, playlist::metrics},
 };
 pub(super) use content_timing::ContentSample;
-use navigation::sidebar_width;
 use routes::Routes;
 pub(super) use routes::{
     LibraryLocation, LibraryScroll, LibraryTab, LocalTrackTarget, MusicTarget, Page, PageState,
     PlaylistLocation, Route, Target,
 };
-
-const RAIL_EXPAND_START: f32 = 1040.;
-const RAIL_EXPAND_END: f32 = 1230.;
-const RAIL_LABEL_WIDTH: f32 = 164.;
-const TOOLBAR_HEIGHT: f32 = metrics::CONTROL + 2. * metrics::GAP;
 
 #[derive(Clone, Copy)]
 pub(super) struct WorkspaceLayout {
@@ -48,21 +41,26 @@ pub(super) struct WorkspaceLayout {
     sidebar_width: f32,
     margin: f32,
     pub(super) content_width: f32,
-    pub(super) width: f32,
 }
 
+#[cfg(feature = "capture")]
+const RAIL_EXPAND_START: f32 = 1040.;
+#[cfg(feature = "capture")]
+const RAIL_EXPAND_END: f32 = 1230.;
+#[cfg(feature = "capture")]
+const RAIL_LABEL_WIDTH: f32 = 164.;
+
+#[cfg(feature = "capture")]
 impl WorkspaceLayout {
     pub(super) fn new(width: f32) -> Self {
-        // The rail and both margins grow more slowly than the available width.
         let progress =
             ((width - RAIL_EXPAND_START) / (RAIL_EXPAND_END - RAIL_EXPAND_START)).clamp(0., 1.);
-        let sidebar_width = sidebar_width(progress);
+        let sidebar_width = navigation::sidebar_width(progress);
         let margin = 17. + 12. * progress;
         Self {
             compact: sidebar_width < RAIL_LABEL_WIDTH,
             sidebar_width,
             margin,
-            width,
             content_width: width - sidebar_width - margin * 2.,
         }
     }
@@ -88,20 +86,16 @@ pub(super) struct Workspace {
 }
 
 impl Workspace {
-    pub(super) fn new(window: &Window, cx: &mut Context<MainView>, fluid: bool) -> Self {
+    pub(super) fn new(window: &Window, cx: &mut Context<MainView>) -> Self {
         Self {
-            routes: if fluid {
-                Routes::starting_at(Route::Library(LibraryTab::Tracks))
-            } else {
-                Routes::default()
-            },
-            search: search::SearchBar::new(window, fluid, cx),
+            routes: Routes::starting_at(Route::Library(LibraryTab::Tracks)),
+            search: search::SearchBar::new(window, cx),
             scrolling: scrolling::WorkspaceScrolling::default(),
             nav_at: Page::Home,
             nav_motion: None,
-            nav_layout: Cell::new(navigation::SidebarLayout::Classic),
+            nav_layout: Cell::new(navigation::SidebarLayout::Full),
             nav_visible: Cell::new(None),
-            transitions: fluid::page_motion::TransitionCoordinator::new(fluid),
+            transitions: fluid::page_motion::TransitionCoordinator::new(),
             content_band: Cell::new(None),
             mounted: false,
             page_focus: cx.focus_handle(),
@@ -208,22 +202,13 @@ impl MainView {
 
     pub(super) fn prepare_library_view(&mut self, window: &Window) {
         if self.music_page().library_tab().is_some() {
-            let layout = self.workspace_layout(window);
-            let width = if self.uses_fluid_glass() {
-                self.adaptive_content(window).width
-            } else {
-                layout.content_width - self.docked_panel_width(window) - 2. * layout.margin
-            };
+            let width = self.adaptive_content(window).width;
             self.set_library_layout(width);
         }
     }
 
     fn workspace_layout(&self, window: &Window) -> WorkspaceLayout {
-        if self.uses_fluid_glass() {
-            WorkspaceLayout::fluid(window)
-        } else {
-            WorkspaceLayout::new(f32::from(window.viewport_size().width))
-        }
+        WorkspaceLayout::fluid(window)
     }
 
     pub(in crate::ui) fn adaptive_content(&self, window: &Window) -> AdaptiveContent {
@@ -248,34 +233,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let layout = self.workspace_layout(window);
-        if self.uses_fluid_glass() {
-            return self
-                .fluid_workspace(home, refreshing, layout, window, cx)
-                .into_any_element();
-        }
-        let panel_replaces_page = self.panel_replaces_page(window);
-        div()
-            .size_full()
-            .relative()
-            .flex()
-            .bg(rgb(WINDOW))
-            .child(self.music_navigation(home, layout, window, cx))
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .child(self.music_toolbar(layout, window, cx))
-                    .child(self.workspace_body(home, refreshing, layout, window, cx))
-                    .child(div().w_full().flex_none().child(self.player.clone())),
-            )
-            .when(
-                !panel_replaces_page || self.now_playing_menu_open(),
-                |workspace| workspace.children(self.playlist_overlay(window, cx)),
-            )
+        self.fluid_workspace(home, refreshing, layout, window, cx)
             .into_any_element()
     }
 
@@ -316,7 +274,7 @@ impl MainView {
                 .library_view(
                     margin,
                     content_width,
-                    !self.uses_fluid_glass() || !self.has_full_fluid_navigation(layout, window),
+                    !self.has_full_fluid_navigation(layout, window),
                     window,
                     cx,
                 )
@@ -369,14 +327,9 @@ impl MainView {
     ) -> Div {
         let page = self.music_page();
         let short = window.viewport_size().height < px(560.);
-        let adaptive = self
-            .uses_fluid_glass()
-            .then(|| self.adaptive_content(window));
-        let width = adaptive.map_or_else(
-            || layout.content_width - self.docked_panel_width(window),
-            |content| content.width,
-        );
-        let compact = adaptive.map_or(layout.compact, AdaptiveContent::compact);
+        let adaptive = self.adaptive_content(window);
+        let width = adaptive.width;
+        let compact = adaptive.compact();
         let shell = ShellGeometry::for_workspace(window, self.docked_panel_width(window));
         let bottom_padding = shell.scroll_content_padding();
         let hero = (page == Page::Object)
@@ -395,7 +348,7 @@ impl MainView {
                 .connections_settings(home, refreshing, compact, window, cx)
                 .into_any_element(),
             _ => self
-                .home_feed(home, layout, window, refreshing, cx)
+                .home_feed(home, window, refreshing, cx)
                 .into_any_element(),
         };
         let scroll_content = div()
@@ -411,10 +364,9 @@ impl MainView {
             .child(
                 div()
                     .w_full()
-                    .when_some(
-                        adaptive.filter(|_| page == Page::Search),
-                        |body, geometry| body.max_w(px(geometry.reading_width())),
-                    )
+                    .when(page == Page::Search, |body| {
+                        body.max_w(px(adaptive.reading_width()))
+                    })
                     .child(content),
             );
         div()
@@ -624,10 +576,7 @@ impl MainView {
         if leaving_panel {
             self.leave_panel_page(cx);
         }
-        self.show_route_with(
-            self.reduced_motion || (window.last_input_was_keyboard() && !self.uses_fluid_glass()),
-            cx,
-        );
+        self.show_route_with(self.reduced_motion, cx);
     }
 
     /// Route changes that happen after a background operation reopen the
@@ -744,28 +693,5 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.navigate(Route::Playlist(target), window, cx);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn expanding_the_rail_never_steals_content_width() {
-        for width in 800..=1500 {
-            let at_width = WorkspaceLayout::new(width as f32);
-            let next_width = WorkspaceLayout::new(width as f32 + 1.);
-            assert!(next_width.content_width >= at_width.content_width);
-        }
-    }
-
-    #[test]
-    fn workspace_navigation_has_compact_and_expanded_widths() {
-        for (width, expected, compact) in [(800., 67., true), (1500., 195., false)] {
-            let layout = WorkspaceLayout::new(width);
-            assert_eq!(layout.sidebar_width, expected);
-            assert_eq!(layout.compact, compact);
-        }
     }
 }

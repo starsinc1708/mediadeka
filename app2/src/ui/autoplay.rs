@@ -1,4 +1,4 @@
-use gpui::{Context, Div, Role, Toggled, div, prelude::*, px, rgb};
+use gpui::{Context, Div, Role, Toggled, div, prelude::*, px};
 
 use crate::{
     music::recommendations::radio::{self, Seed},
@@ -11,7 +11,7 @@ use super::{
     components::{Activate, button},
     design_system::controls::{ControlState, ControlVariant},
     station::{Job, run},
-    theme::{ACCENT, ELEVATED, secondary},
+    theme::secondary,
 };
 
 #[cfg(all(test, windows))]
@@ -47,26 +47,15 @@ impl MainView {
         let enabled = self.autoplay.enabled();
         let controls = self.glass_controls(cx);
         let variant = ControlVariant::TextAction;
-        let ink = controls.map_or_else(
-            || {
-                if enabled {
-                    rgb(ACCENT).into()
-                } else {
-                    secondary()
-                }
-            },
-            |material| {
-                variant
-                    .resolve(
-                        material,
-                        ControlState {
-                            active: enabled,
-                            ..ControlState::default()
-                        },
-                    )
-                    .fg
-            },
-        );
+        let ink = variant
+            .resolve(
+                controls,
+                ControlState {
+                    active: enabled,
+                    ..ControlState::default()
+                },
+            )
+            .fg;
         let toggle = button("queue-autoplay", "Автопродолжение", 609)
             .role(Role::Switch)
             .aria_toggled(if enabled {
@@ -86,11 +75,7 @@ impl MainView {
                     .text_color(ink)
                     .child(if enabled { "Вкл." } else { "Выкл." }),
             );
-        let toggle = if let Some(controls) = controls {
-            variant.paint(toggle, controls, ControlState::default())
-        } else {
-            toggle.hover(|style| style.bg(rgb(ELEVATED)))
-        };
+        let toggle = variant.paint(toggle, controls, ControlState::default());
         div()
             .flex()
             .flex_col()
@@ -231,8 +216,8 @@ mod tests {
     fn turning_autoplay_off_cancels_the_pending_worker_and_ignores_its_result() {
         let mut context = TestAppContext::single();
         let window = context.add_window(|window, cx| {
-            crate::ui::theme::install(cx, false);
-            MainView::new(window, cx, false, Some(true), false, Appearance::classic())
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
         });
         let cancelled = window
             .update(&mut context, |view, _, cx| {

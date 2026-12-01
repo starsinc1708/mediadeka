@@ -67,7 +67,6 @@ pub(super) struct LyricsView {
     visible: bool,
     presented: bool,
     fullscreen: bool,
-    fluid: bool,
     follow: bool,
     follow_scroll: FollowScroll,
     seekable: bool,
@@ -81,7 +80,7 @@ pub(super) struct LyricsView {
 impl EventEmitter<FullscreenRequested> for LyricsView {}
 
 impl LyricsView {
-    pub(super) fn new(player: Entity<PlayerBar>, fluid: bool, cx: &mut App) -> Entity<Self> {
+    pub(super) fn new(player: Entity<PlayerBar>, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             let playback = cx.observe(&player, |view: &mut Self, _, cx| view.player_changed(cx));
             let position = cx.subscribe(
@@ -122,7 +121,6 @@ impl LyricsView {
                 visible: false,
                 presented: false,
                 fullscreen: false,
-                fluid,
                 follow: true,
                 follow_scroll: FollowScroll::default(),
                 seekable: false,
@@ -405,7 +403,7 @@ impl LyricsView {
         if self.highlight == next {
             return;
         }
-        if self.fluid && self.highlight.line != next.line {
+        if self.highlight.line != next.line {
             self.emphasis.select(next.line, Instant::now());
         }
         if self.follow && self.highlight.line != next.line {

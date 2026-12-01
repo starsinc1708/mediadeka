@@ -352,7 +352,7 @@ impl Default for SurfaceAppearance {
 }
 
 impl VisualSettings {
-    /// Usable from `const` contexts such as the classic test appearance.
+    /// Usable from const contexts such as the default appearance.
     pub const fn standard() -> Self {
         Self {
             pattern: PatternSelection::Auto,

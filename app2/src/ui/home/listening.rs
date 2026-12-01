@@ -16,14 +16,12 @@ use crate::{
         components::{
             entity_link,
             glass_control::Tone,
-            music::{cover, fluid_cover, time_label},
+            music::{fluid_cover, time_label},
             track_row,
         },
         fluid_glass::{artwork::Seed, tokens},
         playlist::navigation::{self, Destination},
-        theme::{
-            HOME_ITEM_HOVER, HOME_ROW_BACKGROUND, navigation_accent, secondary, surface_border,
-        },
+        theme::{secondary, surface_border},
         workspace::Target,
     },
 };
@@ -54,7 +52,7 @@ impl MainView {
             .take(layout.quick_columns)
             .collect();
         let mut additional = unfinished.iter().copied().enumerate().peekable();
-        let featured_collection = layout.glass.and_then(|_| additional.next());
+        let featured_collection = additional.next();
         let mut spotlight = featured_collection
             .map(|(index, record)| self.continue_tile(index, record, layout, true, cx));
         let continuation = (additional.peek().is_some()).then(|| {
@@ -100,7 +98,7 @@ impl MainView {
             .take(layout.quick_columns)
             .enumerate()
             .peekable();
-        if layout.glass.is_some() && spotlight.is_none() {
+        if spotlight.is_none() {
             spotlight = recent
                 .next()
                 .map(|(index, row)| self.recent_track_tile(index, row, layout, true, cx));
@@ -167,9 +165,7 @@ impl MainView {
     ) -> Stateful<Div> {
         let key = row.key.clone();
         let track = row.track.clone();
-        let current = layout
-            .glass
-            .and_then(|_| self.player.read(cx).recording_status(&key, &track));
+        let current = self.player.read(cx).recording_status(&key, &track);
         let visibility = self.prefetch_visibility_probe(
             navigation::track_target(&key, &track).map(Destination::Object),
         );
@@ -273,12 +269,10 @@ impl MainView {
             ),
             div().truncate().child(detail.clone()).into_any_element(),
         ));
-        let color = if self.fluid_high_contrast(cx) {
+        let color: gpui::Hsla = if self.fluid_high_contrast(cx) {
             rgb(tokens::contrast::ACCENT).into()
-        } else if layout.glass.is_some() {
-            rgb(tokens::control::SLIDER_LEVEL).into()
         } else {
-            navigation_accent()
+            rgb(tokens::control::SLIDER_LEVEL).into()
         };
         let meter = div()
             .id(format!("home-continue-progress-{index}"))
@@ -443,7 +437,7 @@ fn collection_destination(record: &CollectionRecord) -> Option<Destination> {
     }))
 }
 
-fn collection_tile(record: &CollectionRecord, layout: Layout) -> Tile<'_> {
+fn collection_tile(record: &CollectionRecord, _layout: Layout) -> Tile<'_> {
     Tile {
         title: &record.title,
         detail: if record.key.is_album() {
@@ -452,7 +446,7 @@ fn collection_tile(record: &CollectionRecord, layout: Layout) -> Tile<'_> {
             "Плейлист"
         },
         artwork: record.artwork.as_deref(),
-        fallback: layout.glass.and_then(|_| match &record.key {
+        fallback: match &record.key {
             CollectionKey::Playlist(PlaylistKey::Local(id)) => Some(Seed::playlist(*id)),
             CollectionKey::LocalAlbum { title, artist } => Seed::entry(
                 &crate::music::library::EntryAction::LocalGroup(LibraryGroup::Album {
@@ -461,7 +455,7 @@ fn collection_tile(record: &CollectionRecord, layout: Layout) -> Tile<'_> {
                 }),
             ),
             _ => None,
-        }),
+        },
         provider: record.key.connected_source().map(|(provider, _)| provider),
         label_elements: None,
     }
@@ -516,11 +510,7 @@ pub(super) fn tile(
     content: Tile<'_>,
 ) -> Stateful<Div> {
     let tile = tile_base(id, label, layout, content);
-    if let Some(material) = layout.glass {
-        material.paint(tile, Tone::Quiet)
-    } else {
-        tile.hover(|style| style.bg(rgb(HOME_ITEM_HOVER)))
-    }
+    layout.glass.paint(tile, Tone::Quiet)
 }
 
 pub(super) fn tile_base(
@@ -538,14 +528,7 @@ pub(super) fn tile_base(
         .gap(px(8.))
         .px(px(7.))
         .rounded(px(8.))
-        .when(layout.glass.is_none(), |tile| {
-            tile.bg(rgb(HOME_ROW_BACKGROUND))
-        })
-        .child(if layout.glass.is_some() {
-            fluid_cover(content.artwork, content.fallback, 36., 5.)
-        } else {
-            cover(content.artwork, 36., 5., false)
-        })
+        .child(fluid_cover(content.artwork, content.fallback, 36., 5.))
         .child(
             div()
                 .flex_1()
@@ -557,14 +540,8 @@ pub(super) fn tile_base(
                     div()
                         .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .when(layout.glass.is_some(), |title| {
-                            title.text_color(rgb(tokens::PRIMARY))
-                        })
-                        .text_size(px(if layout.glass.is_some() {
-                            tokens::text::BODY
-                        } else {
-                            13.
-                        }))
+                        .text_color(rgb(tokens::PRIMARY))
+                        .text_size(px(tokens::text::BODY))
                         .child(title_label),
                 )
                 .child(

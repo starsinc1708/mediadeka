@@ -7,7 +7,7 @@ use crate::{
     playlist::Media,
     ui::{
         MainView,
-        components::{Activate, button, entity_link, music::time_label},
+        components::{Activate, entity_link, music::time_label},
         design_system::icons::{GlyphState, hero_play},
         fluid_glass::artwork::Seed,
         music::{
@@ -49,21 +49,18 @@ impl MainView {
     ) -> Div {
         let key = &target.key;
         let track = &target.track;
-        let glass = self.uses_fluid_glass();
         let kind = match &track.media {
             Some(Media::File(_)) => "Локальный трек",
             Some(Media::Url(_)) => "Импортированный трек",
             _ => "Трек",
         };
         let high_contrast = self.fluid_high_contrast(cx);
-        let ink = Ink::new(glass, high_contrast);
+        let ink = Ink::new(true, high_contrast);
         let hero = Hero::new(
             ObjectKind::Track,
             content_width,
             compact,
             short,
-            track.artwork.is_some(),
-            glass,
             ReleasePresentation::Album,
         );
         let current = self.player.read(cx).recording_status(key, track).is_some();
@@ -76,22 +73,15 @@ impl MainView {
         } else {
             "Слушать"
         };
-        let transport = if glass {
-            hero_play(
-                "music-object-play",
-                label,
-                playing,
-                if compact || short { 40. } else { 56. },
-                37,
-                GlyphState::Rest,
-                cx,
-            )
-        } else {
-            button("music-object-play", label, 37)
-                .h(px(32.))
-                .px(px(8.))
-                .child(label)
-        };
+        let transport = hero_play(
+            "music-object-play",
+            label,
+            playing,
+            if compact || short { 40. } else { 56. },
+            37,
+            GlyphState::Rest,
+            cx,
+        );
         let selection = target.clone();
         let body = hero
             .body()

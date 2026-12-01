@@ -54,7 +54,6 @@ fn confirmed_alternate_snapshot_preserves_native_navigation_and_playback() {
                 .args(["--exact", TEST, "--ignored", "--nocapture"])
                 .env(CHILD, "1")
                 .env("MEDIADEKA_PROFILE_DIR", profile.path())
-                .env("MEDIADEKA_GUI", "3")
                 .env("MEDIADEKA_MUSIC_REGION", "RU")
                 .env("HTTP_PROXY", "http://127.0.0.1:1")
                 .env("HTTPS_PROXY", "http://127.0.0.1:1")

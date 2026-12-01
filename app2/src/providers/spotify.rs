@@ -249,6 +249,12 @@ fn exchange<const N: usize>(
                 "Подтверждение Spotify истекло. Подключите аккаунт заново.",
             ));
         }
+        // The body has been consumed above; do not read it a second time.
+        let reason = error["error"].as_str().unwrap_or("invalid_request");
+        return Err(ProviderError::new(
+            ErrorKind::Rejected,
+            format!("Spotify отклонил авторизацию: {reason}"),
+        ));
     }
     decode(PROVIDER, Ok(response))
 }

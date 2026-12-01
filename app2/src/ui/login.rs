@@ -28,7 +28,6 @@ use super::{
         heading,
     },
     design_system::controls::{ControlState, ControlVariant},
-    theme::{icon_button_hover, primary},
 };
 
 fn soundcloud_input(window: &Window) -> LoginInput {
@@ -181,7 +180,7 @@ impl MainView {
         }
         self.state.reset();
         self.reset_scroll();
-        self.open_connection_motion(provider, window);
+        self.open_connection_motion(window);
         self.start_connection(provider, window, cx);
     }
 
@@ -307,7 +306,6 @@ impl MainView {
         self.login = None;
         self.connection_focus_pending = false;
         self.connection_motion.clear_flight();
-        self.hovered = None;
         if !self.workspace.on_settings() {
             self.reset_scroll();
         }
@@ -464,8 +462,7 @@ impl MainView {
                                 cx.notify();
                             }
                             Outcome::Done(screen) => {
-                                let restore_field = view.uses_fluid_glass()
-                                    && youtube_validation_error(&screen).is_some()
+                                let restore_field = youtube_validation_error(&screen).is_some()
                                     && view.connection_focus.is_focused(window);
                                 view.finish(&request, screen, cx);
                                 if restore_field {
@@ -727,12 +724,13 @@ impl MainView {
             .children(detail.map(|detail| message(detail, cx)))
             .child(
                 actions_row().child(
-                    Button::new("retry", "Повторить")
-                        .variant(Variant::Light)
-                        .when_some(self.glass_controls(cx), |button, material| {
-                            ControlVariant::DialogAction.dialog_button(button, material)
-                        })
-                        .tab_order(1)
+                    ControlVariant::DialogAction
+                        .dialog_button(
+                            Button::new("retry", "Повторить")
+                                .variant(Variant::Light)
+                                .tab_order(1),
+                            self.glass_controls(cx),
+                        )
                         .on_click(
                             cx.listener(move |this, _, window, cx| this.retry(intent, window, cx)),
                         ),
@@ -742,15 +740,15 @@ impl MainView {
 
     fn connection_return(&self, cx: &Context<Self>) -> impl IntoElement {
         let glass = self.glass_controls(cx);
-        button("connection-return", "Вернуться к списку", 18)
-            .size(px(32.))
-            .flex_none()
-            .justify_center()
-            .rounded(px(9.))
-            .when_some(glass, |control, glass| glass.paint(control, Tone::Quiet))
-            .when(glass.is_none(), |control| {
-                control.hover(|style| style.bg(icon_button_hover()))
-            })
+        glass
+            .paint(
+                button("connection-return", "Вернуться к списку", 18)
+                    .size(px(32.))
+                    .flex_none()
+                    .justify_center()
+                    .rounded(px(9.)),
+                Tone::Quiet,
+            )
             .child(
                 Icon::new(IconName::ArrowLeft)
                     .pixel_size(px(19.))
@@ -760,18 +758,18 @@ impl MainView {
     }
 
     fn route_surface(&self, cx: &Context<Self>) -> Div {
-        div()
-            .w_full()
-            .max_w(px(500.))
-            .p(px(24.))
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .rounded(px(10.))
-            .bg(theme(cx).surface().hsla())
-            .when_some(self.glass_controls(cx), |surface, glass| {
-                glass.group(surface.border_1())
-            })
+        self.glass_controls(cx).group(
+            div()
+                .w_full()
+                .max_w(px(500.))
+                .p(px(24.))
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .rounded(px(10.))
+                .bg(theme(cx).surface().hsla())
+                .border_1(),
+        )
     }
 }
 
@@ -835,22 +833,19 @@ fn open_link(
     label: &'static str,
     url: String,
     order: isize,
-    glass: Option<Material>,
+    glass: Material,
     variant: ControlVariant,
 ) -> impl IntoElement {
-    let ink = glass.map_or_else(primary, |material| {
-        variant.resolve(material, ControlState::default()).fg
-    });
-    Button::new(id, label)
+    let ink = variant.resolve(glass, ControlState::default()).fg;
+    let button = Button::new(id, label)
         .variant(Variant::Light)
-        .when_some(glass, |button, material| {
-            if variant == ControlVariant::DialogAction {
-                variant.dialog_button(button, material)
-            } else {
-                variant.text_button(button, material)
-            }
-        })
-        .tab_order(order)
+        .tab_order(order);
+    let button = if variant == ControlVariant::DialogAction {
+        variant.dialog_button(button, glass)
+    } else {
+        variant.text_button(button, glass)
+    };
+    button
         .right_section(
             Icon::new(IconName::ExternalLink)
                 .pixel_size(px(15.))

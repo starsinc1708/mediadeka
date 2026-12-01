@@ -12,7 +12,7 @@ use crate::{
         components::{Activate, button, glass_control::Tone},
         fluid_glass::tokens::text,
         playlist::popup::MenuKind,
-        theme::{ACTIVE, ELEVATED, SURFACE, navigation_accent, secondary, surface_border},
+        theme::{SURFACE, navigation_accent, secondary, surface_border},
     },
 };
 
@@ -50,12 +50,8 @@ impl MainView {
             && detail.target.object.kind != ObjectKind::Collection
             && !fallback.is_empty();
         let controls = self.glass_controls(cx);
-        let glass = controls.is_some();
-        let ink = Ink::new(glass, self.fluid_high_contrast(cx));
-        let needs_sign_in = detail
-            .error
-            .as_ref()
-            .filter(|error| glass && error.needs_sign_in);
+        let ink = Ink::new(true, self.fluid_high_contrast(cx));
+        let needs_sign_in = detail.error.as_ref().filter(|error| error.needs_sign_in);
         if detail.links.is_empty() && !can_search && needs_sign_in.is_none() {
             return None;
         }
@@ -83,48 +79,30 @@ impl MainView {
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap(px(if glass { 5. } else { 8. }))
+                        .gap(px(5.))
                         .when(!detail.links.is_empty(), |row| {
                             row.child(
-                                heading(
-                                    "music-confirmed-links",
-                                    if glass {
-                                        "Доступно на площадках"
-                                    } else {
-                                        "Площадки"
-                                    },
-                                )
-                                .text_size(px(if glass { text::CAPTION } else { 14. }))
-                                .when(glass, |label| label.text_color(ink.secondary))
-                                .aria_label("Подтверждённые ссылки на площадки")
-                                .pr(px(4.)),
+                                heading("music-confirmed-links", "Доступно на площадках")
+                                    .text_size(px(text::CAPTION))
+                                    .text_color(ink.secondary)
+                                    .aria_label("Подтверждённые ссылки на площадки")
+                                    .pr(px(4.)),
                             )
                         })
                         .children(detail.links.iter().enumerate().map(|(index, link)| {
-                            if glass {
-                                div()
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .gap(px(3.))
-                                    .child(self.music_link_label(index, link, kind, cx))
-                                    .when(recovery_anchor == Some(index), |badge| {
-                                        badge.children(recovery.take())
-                                    })
-                                    .into_any_element()
-                            } else {
-                                self.legacy_link_chip(
-                                    index,
-                                    link,
-                                    kind,
-                                    copied == Some(&link.platform),
-                                    cx,
-                                )
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(3.))
+                                .child(self.music_link_label(index, link, kind, cx))
+                                .when(recovery_anchor == Some(index), |badge| {
+                                    badge.children(recovery.take())
+                                })
                                 .into_any_element()
-                            }
                         }))
                         .children(recovery)
-                        .when(glass && !detail.links.is_empty(), |row| {
+                        .when(!detail.links.is_empty(), |row| {
                             let label = copied.map_or_else(
                                 || "Действия со ссылками на площадки".to_owned(),
                                 |platform| {
@@ -147,7 +125,7 @@ impl MainView {
                                 cx,
                             ))
                         })
-                        .when(can_search && (!glass || detail.links.is_empty()), |row| {
+                        .when(can_search && detail.links.is_empty(), |row| {
                             row.child(self.music_search_toggle(detail.search_open, cx))
                         }),
                 )
@@ -158,31 +136,32 @@ impl MainView {
                                 .into_iter()
                                 .enumerate()
                                 .map(|(index, (provider, url))| {
-                                    button(
-                                        ("music-platform-search", index),
-                                        format!("Найти на площадке {}", provider.display_name()),
-                                        75 + index as isize,
-                                    )
-                                    .h(px(35.))
-                                    .gap(px(7.))
-                                    .px(px(9.))
-                                    .rounded(px(8.))
-                                    .bg(rgb(SURFACE))
-                                    .border_color(surface_border())
-                                    .when(controls.is_none(), |link| {
-                                        link.hover(|style| style.bg(rgb(ELEVATED)))
-                                    })
-                                    .when_some(controls, |link, material| {
-                                        material.paint(link, Tone::Outlined)
-                                    })
-                                    .child(provider_mark(provider, 16.))
-                                    .child(provider.display_name())
-                                    .child(
-                                        Icon::new(IconName::ExternalLink)
-                                            .pixel_size(px(13.))
-                                            .color(secondary()),
-                                    )
-                                    .on_activate(move |_, _, cx| cx.open_url(&url))
+                                    controls
+                                        .paint(
+                                            button(
+                                                ("music-platform-search", index),
+                                                format!(
+                                                    "Найти на площадке {}",
+                                                    provider.display_name()
+                                                ),
+                                                75 + index as isize,
+                                            )
+                                            .h(px(35.))
+                                            .gap(px(7.))
+                                            .px(px(9.))
+                                            .rounded(px(8.))
+                                            .bg(rgb(SURFACE))
+                                            .border_color(surface_border()),
+                                            Tone::Outlined,
+                                        )
+                                        .child(provider_mark(provider, 16.))
+                                        .child(provider.display_name())
+                                        .child(
+                                            Icon::new(IconName::ExternalLink)
+                                                .pixel_size(px(13.))
+                                                .color(secondary()),
+                                        )
+                                        .on_activate(move |_, _, cx| cx.open_url(&url))
                                 }),
                         ),
                     )
@@ -192,17 +171,17 @@ impl MainView {
 
     fn music_search_toggle(&self, expanded: bool, cx: &Context<Self>) -> impl IntoElement {
         let controls = self.glass_controls(cx);
-        button("music-search-platforms", "Найти на площадке", 74)
-            .h(px(35.))
-            .px(px(8.))
-            .gap(px(7.))
-            .rounded(px(8.))
-            .text_color(secondary())
-            .text_size(px(13.))
-            .when(controls.is_none(), |link| {
-                link.hover(|style| style.bg(rgb(ELEVATED)))
-            })
-            .when_some(controls, |link, material| material.paint(link, Tone::Quiet))
+        controls
+            .paint(
+                button("music-search-platforms", "Найти на площадке", 74)
+                    .h(px(35.))
+                    .px(px(8.))
+                    .gap(px(7.))
+                    .rounded(px(8.))
+                    .text_color(secondary())
+                    .text_size(px(13.)),
+                Tone::Quiet,
+            )
             .child(
                 Icon::new(IconName::Search)
                     .pixel_size(px(15.))
@@ -226,63 +205,6 @@ impl MainView {
             )
     }
 
-    fn legacy_link_chip(
-        &self,
-        index: usize,
-        link: &ConfirmedLink,
-        kind: ObjectKind,
-        copied: bool,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let name = platform_name(&link.platform);
-        let copy = link.url.clone();
-        let platform = link.platform.clone();
-        let order = 44 + index as isize * 2;
-        let ink = Ink::new(false, false);
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(1.))
-            .rounded(px(10.))
-            .border_1()
-            .border_color(surface_border())
-            .bg(rgb(SURFACE))
-            .child(self.music_link_label(index, link, kind, cx))
-            .child(div().w(px(1.)).h(px(19.)).bg(ink.rule))
-            .child(
-                button(
-                    ("music-copy-link", index),
-                    if copied {
-                        format!("Ссылка на {name} скопирована")
-                    } else {
-                        format!("Копировать ссылку на {name}")
-                    },
-                    order + 1,
-                )
-                .role(Role::Button)
-                .size(px(36.))
-                .justify_center()
-                .rounded(px(8.))
-                .hover(|style| style.bg(rgb(ELEVATED)))
-                .active(|style| style.bg(rgb(ACTIVE)))
-                .child(if copied {
-                    Icon::new(IconName::Check)
-                        .pixel_size(px(15.))
-                        .color(navigation_accent())
-                        .into_any_element()
-                } else {
-                    Icon::new(IconName::Copy)
-                        .pixel_size(px(15.))
-                        .color(secondary())
-                        .into_any_element()
-                })
-                .on_activate(cx.listener(move |view, _, _, cx| {
-                    view.copy_music_link(platform.clone(), copy.clone(), cx);
-                })),
-            )
-    }
-
     fn music_link_label(
         &self,
         index: usize,
@@ -298,40 +220,38 @@ impl MainView {
             }
             (object.kind == kind && object.is_valid()).then_some(object)
         });
-        let glass = self.glass_controls(cx);
-        let ink = Ink::new(glass.is_some(), self.fluid_high_contrast(cx));
-        button(
-            ("music-confirmed-link", index),
-            if native.is_some() {
-                format!("Открыть в Mediadeka · {name}")
-            } else {
-                format!("Открыть на площадке · {name}")
-            },
-            44 + index as isize * 2,
-        )
-        .role(Role::Link)
-        .h(px(if glass.is_some() { 32. } else { 36. }))
-        .gap(px(if glass.is_some() { 6. } else { 7. }))
-        .px(px(if glass.is_some() { 6. } else { 9. }))
-        .rounded(px(if glass.is_some() { 6. } else { 8. }))
-        .text_size(px(13.))
-        .aria_description(link.evidence.clone())
-        .when(glass.is_none(), |link| {
-            link.hover(|style| style.bg(rgb(ELEVATED)))
-                .active(|style| style.bg(rgb(ACTIVE)))
-        })
-        .when_some(glass, |link, material| {
-            material.paint(link, Tone::Quiet).text_color(ink.primary)
-        })
-        .child(platform_icon(&link.platform))
-        .child(name.to_owned())
-        .on_activate(cx.listener(move |view, _, window, cx| {
-            if let Some(object) = &native {
-                view.open_search_address(object.clone(), open.clone(), window, cx);
-            } else if let Some(link) = public_link(&open) {
-                cx.open_url(&link.url);
-            }
-        }))
+        let material = self.glass_controls(cx);
+        let ink = Ink::new(true, self.fluid_high_contrast(cx));
+        material
+            .paint(
+                button(
+                    ("music-confirmed-link", index),
+                    if native.is_some() {
+                        format!("Открыть в Mediadeka · {name}")
+                    } else {
+                        format!("Открыть на площадке · {name}")
+                    },
+                    44 + index as isize * 2,
+                )
+                .role(Role::Link)
+                .h(px(32.))
+                .gap(px(6.))
+                .px(px(6.))
+                .rounded(px(6.))
+                .text_size(px(13.))
+                .aria_description(link.evidence.clone()),
+                Tone::Quiet,
+            )
+            .text_color(ink.primary)
+            .child(platform_icon(&link.platform))
+            .child(name.to_owned())
+            .on_activate(cx.listener(move |view, _, window, cx| {
+                if let Some(object) = &native {
+                    view.open_search_address(object.clone(), open.clone(), window, cx);
+                } else if let Some(link) = public_link(&open) {
+                    cx.open_url(&link.url);
+                }
+            }))
     }
 
     pub(in crate::ui) fn music_link_copy_entries(

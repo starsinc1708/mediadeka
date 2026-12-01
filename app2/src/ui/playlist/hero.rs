@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, Context, Div, FontWeight, IntoElement, Role, StyledText, accesskit::Toggled,
-    canvas, div, point, prelude::*, px, rgb, size,
+    AnyElement, Context, Div, FontWeight, IntoElement, Role, StyledText, accesskit::Toggled, div,
+    prelude::*, px, rgb,
 };
 use guise::{Button, Icon, IconName, Size, Variant};
 
@@ -56,9 +56,8 @@ impl MainView {
             playlist.map_or(open.target.name.as_str(), |playlist| playlist.name.as_str());
         let art = collection_cover(open);
         let controls = self.glass_controls(cx);
-        let glass = controls.is_some();
         let high_contrast = self.fluid_high_contrast(cx);
-        let ink = detail_style::Ink::new(glass, high_contrast);
+        let ink = detail_style::Ink::new(true, high_contrast);
         let provider = open.target.key.provider();
         let local = match open.target.key {
             PlaylistKey::Local(id) => Some(id),
@@ -86,70 +85,37 @@ impl MainView {
             "Пауза"
         } else if loading {
             "Загрузка…"
-        } else if glass && paused {
+        } else if paused {
             "Продолжить"
         } else if has_audio {
             "Слушать"
         } else {
             "Воспроизведение недоступно"
         };
-        let play_icon = if playing {
-            IconName::Pause
-        } else if loading {
-            IconName::LoaderCircle
-        } else {
-            IconName::Play
-        };
         let play_enabled = (has_audio || playing) && !loading;
-        let play = Button::new("playlist-play", play_label)
-            .variant(Variant::Filled)
-            .color(gpui::Hsla::from(rgb(SIGNAL)))
-            .radius(Size::Sm)
-            .size(if layout.compact || layout.cover_column {
-                Size::Sm
-            } else {
-                Size::Md
-            })
-            .tab_order(30)
-            .left_section(Icon::new(play_icon).pixel_size(px(16.)))
-            .disabled(!play_enabled)
-            .when(!play_enabled, |button| {
-                button.accessible_description("Недоступно")
-            })
-            .when(play_enabled, |button| {
-                button.on_click(cx.listener(|view, _, _, cx| view.activate_playlist(cx)))
-            });
-        let play = if glass {
-            let state = if loading {
-                icons::GlyphState::Loading
-            } else if play_enabled {
-                icons::GlyphState::Rest
-            } else {
-                icons::GlyphState::Disabled
-            };
-            let render_play = if collapsing.is_some() {
-                icons::hero_play_icon
-            } else {
-                icons::hero_play
-            };
-            let edge = collapsing.map_or_else(
-                || {
-                    if layout.compact || layout.cover_column {
-                        44.
-                    } else {
-                        56.
-                    }
-                },
-                |hero| hero.play_size(),
-            );
-            render_play("playlist-play", play_label, playing, edge, 30, state, cx)
-                .when(play_enabled, |button| {
-                    button.on_activate(cx.listener(|view, _, _, cx| view.activate_playlist(cx)))
-                })
-                .into_any_element()
+        let state = if loading {
+            icons::GlyphState::Loading
+        } else if play_enabled {
+            icons::GlyphState::Rest
         } else {
-            play.into_any_element()
+            icons::GlyphState::Disabled
         };
+        let render_play = if collapsing.is_some() {
+            icons::hero_play_icon
+        } else {
+            icons::hero_play
+        };
+        let edge = collapsing.map_or_else(
+            || {
+                if layout.compact { 44. } else { 56. }
+            },
+            |hero| hero.play_size(),
+        );
+        let play = render_play("playlist-play", play_label, playing, edge, 30, state, cx)
+            .when(play_enabled, |button| {
+                button.on_activate(cx.listener(|view, _, _, cx| view.activate_playlist(cx)))
+            })
+            .into_any_element();
         let shuffle = compact_control(
             "playlist-shuffle",
             "Перемешать и слушать",
@@ -158,15 +124,13 @@ impl MainView {
             has_audio,
             false,
         )
-        .when_some(controls, |shuffle, material| {
-            shuffle.surface_style(ControlVariant::SecondaryButton.surface(
-                material,
-                ControlState {
-                    disabled: !has_audio,
-                    ..Default::default()
-                },
-            ))
-        })
+        .surface_style(ControlVariant::SecondaryButton.surface(
+            controls,
+            ControlState {
+                disabled: !has_audio,
+                ..Default::default()
+            },
+        ))
         .when(collapsing.is_some(), |shuffle| {
             shuffle.pixel_size(px(metrics::CONTROL))
         });
@@ -243,7 +207,7 @@ impl MainView {
                 ink,
             )
         });
-        let title = playlist_title(title_text, layout, provider.filter(|_| !glass), ink.primary);
+        let title = playlist_title(title_text, layout, ink.primary);
         let pin = pin_of_target(&open.target).with_title(title_text);
         let pinned = self.is_pinned(&pin.id);
         let pin_status = self.pin_status(&pin.id);
@@ -252,7 +216,7 @@ impl MainView {
         } else {
             "Закрепить"
         };
-        let pin_toggle = button("pin-toggle", pin_label, 42)
+        let pin_control = button("pin-toggle", pin_label, 42)
             .when_some(pin_status, |pin, status| pin.aria_description(status))
             .aria_toggled(if pinned {
                 Toggled::True
@@ -271,43 +235,27 @@ impl MainView {
                     .justify_center()
                     .flex_none()
             })
-            .when(!glass, |pin| pin.hover(|style| style.bg(rgb(HOVER))))
-            .when_some(controls, |pin, material| {
-                material.paint(pin, if pinned { Tone::Selected } else { Tone::Quiet })
-            })
-            .child(if glass {
-                icons::animated_glyph(
-                    "playlist-pin-icon",
-                    icons::Glyph::Pin,
-                    pinned,
-                    18.,
-                    None,
-                    cx,
-                )
-                .into_any_element()
-            } else {
-                Icon::new(if pinned {
-                    IconName::PinOff
-                } else {
-                    IconName::Pin
-                })
-                .pixel_size(px(16.))
-                .color(gpui::Hsla::from(rgb(if pinned {
-                    SIGNAL
-                } else {
-                    INK_SECONDARY
-                })))
-                .into_any_element()
-            })
-            .when(layout.cover_column || collapsing.is_some(), |pin| {
+            .child(icons::animated_glyph(
+                "playlist-pin-icon",
+                icons::Glyph::Pin,
+                pinned,
+                18.,
+                None,
+                cx,
+            ))
+            .when(collapsing.is_some(), |pin| {
                 pin.tooltip(guise::tooltip(pin_status.unwrap_or(pin_label)))
             })
-            .when(!layout.cover_column && collapsing.is_none(), |pin| {
+            .when(collapsing.is_none(), |pin| {
                 pin.child(div().text_size(px(13.)).child(pin_label))
             })
             .on_activate(cx.listener(move |view, _, _, cx| {
                 view.toggle_pin(pin.clone(), cx);
             }));
+        let pin_toggle = controls.paint(
+            pin_control,
+            if pinned { Tone::Selected } else { Tone::Quiet },
+        );
         let more = self.playlist_menu_trigger(
             "playlist-more",
             "Действия плейлиста",
@@ -336,16 +284,12 @@ impl MainView {
                 .items_center()
                 .gap(px(GAP))
                 .when(show_play, |row| row.child(play));
-            let actions = if let Some(material) = controls {
-                actions.child(controls::action_cluster(
-                    "playlist-hero-secondary-actions",
-                    material,
-                    true,
-                    secondary,
-                ))
-            } else {
-                actions.children(secondary)
-            };
+            let actions = actions.child(controls::action_cluster(
+                "playlist-hero-secondary-actions",
+                controls,
+                true,
+                secondary,
+            ));
             let edge = hero.artwork_size();
             let radius = hero.artwork_radius();
             let art = blend_hero_artwork(
@@ -454,25 +398,17 @@ impl MainView {
                 .into_any_element();
         }
         div()
-            .when(!layout.cover_column, |hero| {
-                hero.pt(px(if layout.compact { 6. } else { 24. }))
-                    .pb(px(if layout.compact { 5. } else { 26. }))
-            })
+            .pt(px(if layout.compact { 6. } else { 24. }))
+            .pb(px(if layout.compact { 5. } else { 26. }))
             .when_some(layout.fluid_hero, |hero, metrics| {
                 hero.py(px(metrics.vertical_inset))
             })
             .w_full()
             .relative()
             .flex()
-            .when(layout.compact || glass, |hero| hero.items_center())
-            .when(!layout.compact && !layout.cover_column && !glass, |hero| {
-                hero.items_end()
-            })
+            .items_center()
             .gap(px(if layout.compact { 14. } else { 32. }))
             .when_some(layout.fluid_hero, |hero, metrics| hero.gap(px(metrics.gap)))
-            .when(layout.cover_column, |hero| {
-                hero.flex_col().items_start().gap(px(22.))
-            })
             .child(shared_artwork(
                 div()
                     .id("playlist-hero-artwork")
@@ -498,49 +434,44 @@ impl MainView {
             .child(
                 div()
                     .when_some(motion, |details, motion| details.opacity(motion.opacity()))
-                    .when(!layout.cover_column, |details| details.flex_1())
-                    .when(layout.cover_column, |details| details.w_full())
+                    .flex_1()
                     .when(layout.fluid_ledger, |details| details.max_w(px(730.)))
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(if layout.compact { 2. } else { 8. }))
-                    .when(glass, |details| {
-                        details
-                            .gap(px(if layout.compact { 5. } else { 10. }))
-                            .child(
+                    .gap(px(if layout.compact { 5. } else { 10. }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .text_size(px(if layout.compact { 10. } else { 11. }))
+                            .line_height(px(if layout.compact { 12. } else { 14. }))
+                            .font_weight(FontWeight::MEDIUM)
+                            .letter_spacing(if layout.compact { 0.12 } else { 0.18 })
+                            .text_color(ink.secondary)
+                            .when(!layout.compact, |row| {
+                                row.child(
+                                    div()
+                                        .w(px(20.))
+                                        .h(px(1.))
+                                        .flex_none()
+                                        .bg(ink.secondary.opacity(0.55)),
+                                )
+                            })
+                            .children(provider.map(|provider| {
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .text_size(px(if layout.compact { 10. } else { 11. }))
-                                    .line_height(px(if layout.compact { 12. } else { 14. }))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .letter_spacing(if layout.compact { 0.12 } else { 0.18 })
-                                    .text_color(ink.secondary)
-                                    .when(!layout.compact, |row| {
-                                        row.child(
-                                            div()
-                                                .w(px(20.))
-                                                .h(px(1.))
-                                                .flex_none()
-                                                .bg(ink.secondary.opacity(0.55)),
-                                        )
-                                    })
-                                    .children(provider.map(|provider| {
-                                        div()
-                                            .id("playlist-source-logo")
-                                            .accessibility_id("playlist-source-logo")
-                                            .role(Role::Image)
-                                            .aria_label(provider.display_name())
-                                            .child(provider_mark(
-                                                provider,
-                                                if layout.compact { 12. } else { 14. },
-                                            ))
-                                    }))
-                                    .child(kind.to_uppercase()),
-                            )
-                    })
+                                    .id("playlist-source-logo")
+                                    .accessibility_id("playlist-source-logo")
+                                    .role(Role::Image)
+                                    .aria_label(provider.display_name())
+                                    .child(provider_mark(
+                                        provider,
+                                        if layout.compact { 12. } else { 14. },
+                                    ))
+                            }))
+                            .child(kind.to_uppercase()),
+                    )
                     .child(div().max_w(px(820.)).child(title))
                     .when_some(
                         stage_byline.filter(|_| stage || owner.is_some()),
@@ -583,26 +514,25 @@ impl MainView {
                                 5.
                             }))
                             .flex()
-                            .when(layout.cover_column || glass, |actions| actions.flex_wrap())
+                            .flex_wrap()
                             .items_center()
                             .gap(px(8.))
                             .when_some(add_files, |actions, id| {
+                                let button = Button::new("playlist-add-files", "Добавить файлы")
+                                    .variant(Variant::Filled)
+                                    .color(gpui::Hsla::from(rgb(SIGNAL)))
+                                    .radius(Size::Sm)
+                                    .size(Size::Sm)
+                                    .tab_order(30)
+                                    .left_section(Icon::new(IconName::Plus).pixel_size(px(16.)));
                                 actions.child(
-                                    Button::new("playlist-add-files", "Добавить файлы")
-                                        .variant(Variant::Filled)
-                                        .color(gpui::Hsla::from(rgb(SIGNAL)))
-                                        .radius(Size::Sm)
-                                        .size(Size::Sm)
-                                        .tab_order(30)
-                                        .left_section(Icon::new(IconName::Plus).pixel_size(px(16.)))
-                                        .when_some(controls, |button, material| {
-                                            ControlVariant::DialogAction.dialog_button(
-                                                button.left_section(detail_style::primary_icon(
-                                                    IconName::Plus,
-                                                )),
-                                                material,
-                                            )
-                                        })
+                                    ControlVariant::DialogAction
+                                        .dialog_button(
+                                            button.left_section(detail_style::primary_icon(
+                                                IconName::Plus,
+                                            )),
+                                            controls,
+                                        )
                                         .disabled(self.playlist.local_busy)
                                         .on_click(cx.listener(move |view, _, _, cx| {
                                             view.add_files_to_playlist(id, cx)
@@ -619,15 +549,12 @@ impl MainView {
                                 pin_toggle.into_any_element(),
                                 more.into_any_element(),
                             ];
-                            match controls {
-                                Some(material) => actions.child(controls::action_cluster(
-                                    "playlist-hero-secondary-actions",
-                                    material,
-                                    layout.compact,
-                                    secondary,
-                                )),
-                                None => actions.children(secondary),
-                            }
+                            actions.child(controls::action_cluster(
+                                "playlist-hero-secondary-actions",
+                                controls,
+                                layout.compact,
+                                secondary,
+                            ))
                         } else {
                             actions.child(pin_toggle).child(more)
                         }
@@ -707,88 +634,38 @@ impl MainView {
     }
 }
 
-fn playlist_title(
-    title: &str,
-    presentation: Layout,
-    provider: Option<crate::providers::ProviderId>,
-    ink: gpui::Hsla,
-) -> impl IntoElement {
+fn playlist_title(title: &str, presentation: Layout, ink: gpui::Hsla) -> impl IntoElement {
     let font_size = presentation.title_size;
     let line_height = px(font_size * 1.03);
     let text = StyledText::new(title.to_owned());
-    let layout = text.layout().clone();
-    let end = title.len();
-    let edge = px(24.);
-    let gap = px(11.);
-    div()
-        .relative()
-        .w_full()
-        .min_w_0()
-        .child(
-            div()
-                .id("playlist-title")
-                .accessibility_id("playlist-title")
-                .role(Role::Heading)
-                .aria_label(title.to_owned())
-                .w_full()
-                .min_w_0()
-                .whitespace_normal()
-                .font_family(DISPLAY_FACE)
-                .text_size(px(font_size))
-                .line_height(line_height)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(PRIMARY))
-                .when(provider.is_some(), |heading| heading.pr(edge + gap))
-                .when(presentation.cover_column && provider.is_none(), |heading| {
-                    heading
-                        .line_clamp(4)
-                        .text_ellipsis()
-                        .tooltip(guise::tooltip(title.to_owned()))
-                })
-                .when_some(presentation.fluid_hero, |heading, metrics| {
-                    let lines = if !presentation.compact && title.chars().count() > 70 {
-                        3
-                    } else {
-                        2
-                    };
-                    detail_style::title(
-                        heading,
-                        detail_style::title_size(metrics.title, title),
-                        lines,
-                    )
-                    .text_color(ink)
-                    .tooltip(guise::tooltip(title.to_owned()))
-                })
-                .child(text),
-        )
-        .children(provider.map(|provider| {
-            // The title has already been prepainted. Place the logo after the final glyph,
-            // including when the last line is much shorter than the longest line.
-            canvas(
-                move |bounds, window, cx| {
-                    let end = layout.position_for_index(end)?;
-                    let origin = point(
-                        (end.x + gap).min(bounds.right() - edge),
-                        end.y + (line_height - edge) / 2.,
-                    );
-                    let mut logo = div()
-                        .id("playlist-source-logo")
-                        .accessibility_id("playlist-source-logo")
-                        .role(Role::Image)
-                        .aria_label(provider.display_name())
-                        .size(edge)
-                        .child(provider_mark(provider, f32::from(edge)))
-                        .into_any_element();
-                    logo.prepaint_as_root(origin, size(edge.into(), edge.into()), window, cx);
-                    Some(logo)
-                },
-                |_, logo, window, cx| {
-                    if let Some(mut logo) = logo {
-                        logo.paint(window, cx);
-                    }
-                },
-            )
-            .absolute()
-            .inset_0()
-        }))
+    div().relative().w_full().min_w_0().child(
+        div()
+            .id("playlist-title")
+            .accessibility_id("playlist-title")
+            .role(Role::Heading)
+            .aria_label(title.to_owned())
+            .w_full()
+            .min_w_0()
+            .whitespace_normal()
+            .font_family(DISPLAY_FACE)
+            .text_size(px(font_size))
+            .line_height(line_height)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(PRIMARY))
+            .when_some(presentation.fluid_hero, |heading, metrics| {
+                let lines = if !presentation.compact && title.chars().count() > 70 {
+                    3
+                } else {
+                    2
+                };
+                detail_style::title(
+                    heading,
+                    detail_style::title_size(metrics.title, title),
+                    lines,
+                )
+                .text_color(ink)
+                .tooltip(guise::tooltip(title.to_owned()))
+            })
+            .child(text),
+    )
 }

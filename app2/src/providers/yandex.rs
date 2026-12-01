@@ -83,8 +83,12 @@ pub fn home(token: &str, user: &str, cancelled: &AtomicBool) -> Result<Home, Pro
         });
         let editorial = editorial::Editorial::fetch(&agent, token, cancelled);
         (
-            playlists.join().expect("Yandex playlists request"),
-            wheel.join().expect("Yandex wheel request"),
+            playlists
+                .join()
+                .unwrap_or_else(|_| Err(super::worker_stopped())),
+            wheel
+                .join()
+                .unwrap_or_else(|_| Err(super::worker_stopped())),
             editorial,
         )
     });

@@ -2,7 +2,7 @@ use gpui::{
     AppContext as _, Context, Div, Entity, FocusHandle, Role, Stateful, Toggled, Window, div,
     prelude::*, px,
 };
-use guise::{Button, ColorName, Size, Switch, TextInput, Variant, theme};
+use guise::{Button, Size, Switch, TextInput, Variant, theme};
 
 use crate::{
     integrations::{AccountStatus, Preferences, Service},
@@ -419,32 +419,31 @@ impl MainView {
     ) -> Stateful<Div> {
         let name = name.into();
         let glass = self.glass_controls(cx);
-        button(id, name.clone(), order)
-            .role(Role::Switch)
-            .tab_stop(interactive)
-            .aria_toggled(if enabled {
-                Toggled::True
-            } else {
-                Toggled::False
-            })
-            .min_h(px(30.))
-            .w_full()
-            .max_w(px(320.))
-            .justify_between()
-            .gap(px(12.))
-            .px(px(3.))
-            .rounded(px(5.))
-            .when_some(glass, |control, glass| {
-                glass.paint_enabled(control, Tone::Quiet, interactive)
-            })
+        glass
+            .paint_enabled(
+                button(id, name.clone(), order)
+                    .role(Role::Switch)
+                    .tab_stop(interactive)
+                    .aria_toggled(if enabled {
+                        Toggled::True
+                    } else {
+                        Toggled::False
+                    })
+                    .min_h(px(30.))
+                    .w_full()
+                    .max_w(px(320.))
+                    .justify_between()
+                    .gap(px(12.))
+                    .px(px(3.))
+                    .rounded(px(5.)),
+                Tone::Quiet,
+                interactive,
+            )
             .child(name)
             .child(
                 Switch::new("appearance")
                     .size(Size::Sm)
-                    .color(glass.map_or_else(
-                        || ColorName::Orange.into(),
-                        crate::ui::design_system::controls::switch_color,
-                    ))
+                    .color(crate::ui::design_system::controls::switch_color(glass))
                     .checked(enabled)
                     .disabled(!interactive),
             )
@@ -523,15 +522,16 @@ fn action(
     name: &'static str,
     order: isize,
     interactive: bool,
-    glass: Option<Material>,
+    glass: Material,
     variant: ControlVariant,
 ) -> Button {
-    Button::new(id, name)
-        .tab_order(order)
-        .variant(Variant::Default)
-        .when_some(glass, |button, material| {
-            variant.text_button(button, material)
-        })
+    variant
+        .text_button(
+            Button::new(id, name)
+                .tab_order(order)
+                .variant(Variant::Default),
+            glass,
+        )
         .size(Size::Xs)
         .disabled(!interactive)
 }

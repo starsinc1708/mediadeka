@@ -1,13 +1,12 @@
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use gpui::{
-    App, Background, Bounds, Corners, Hsla, IntoElement, ObjectFit, Pixels, RenderImage,
-    SharedString, Styled, Window, canvas, fill, linear_color_stop, linear_gradient, px, rgb,
+    App, Bounds, Corners, IntoElement, ObjectFit, Pixels, RenderImage, SharedString, Styled,
+    Window, canvas,
 };
 
-use crate::{providers::soundcloud_card_artwork, ui::theme::ARTWORK_TINT};
+use crate::providers::soundcloud_card_artwork;
 
-pub(in crate::ui) use backdrop::{HeroBackdrop, artist_backdrop, hero_backdrop};
 use cache::{Artwork, ArtworkCache, ArtworkImage, ArtworkRequest};
 pub(in crate::ui) use cache::{
     ArtworkClearStatus, artwork_clear_status, artwork_disk_usage, clear_artwork_cache,
@@ -16,7 +15,6 @@ pub(in crate::ui) use colors::ArtworkColors;
 use decode::ArtworkEdge;
 
 const RESPONSE_LIMIT: u64 = 1024 * 1024;
-static DEFAULT_GLOW: LazyLock<Background> = LazyLock::new(|| glow(rgb(ARTWORK_TINT).into()));
 
 pub(in crate::ui) fn remote(url: &str, circular: bool, card: bool) -> impl IntoElement {
     remote_rounded(url, circular, Pixels::ZERO, card)
@@ -120,40 +118,6 @@ fn rounded_image(
     .top_0()
     .left_0()
     .size_full()
-}
-
-pub(in crate::ui) fn ambilight(url: Option<&str>, edge: Pixels, large: bool) -> impl IntoElement {
-    let source = url.map(|url| ArtworkSource::new(url, large));
-    canvas(
-        move |bounds, window, cx| {
-            if !bounds.intersects(&window.content_mask().bounds) {
-                return None;
-            }
-            let edge = ArtworkEdge::for_render(edge, window);
-            let background = source
-                .as_ref()
-                .and_then(|source| use_artwork(source, edge, window, cx))
-                .map_or(*DEFAULT_GLOW, |artwork| artwork.glow);
-            Some(background)
-        },
-        |bounds, background, window, _| {
-            let Some(background) = background else {
-                return;
-            };
-            let mut glow = fill(bounds, background);
-            glow.corner_radii = Corners::all(px(10.));
-            window.paint_quad(glow);
-        },
-    )
-    .size_full()
-}
-
-fn glow(tint: Hsla) -> Background {
-    linear_gradient(
-        103.,
-        linear_color_stop(tint.alpha(0.23), 0.),
-        linear_color_stop(tint.alpha(0.), 0.7),
-    )
 }
 
 fn use_artwork(
@@ -364,7 +328,6 @@ impl ArtworkSource {
     }
 }
 
-mod backdrop;
 mod cache;
 mod colors;
 mod decode;

@@ -72,7 +72,6 @@ fn live_artist_profile_navigation() {
                     .args(["--exact", TEST, "--ignored", "--nocapture"])
                     .env(CHILD, mode)
                     .env("MEDIADEKA_PROFILE_DIR", profile.path())
-                    .env("MEDIADEKA_GUI", "3")
                     .env("MEDIADEKA_NATIVE_RELATED_LOCAL", local.to_string())
                     .status()
                     .unwrap()

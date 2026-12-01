@@ -136,7 +136,6 @@ impl MainView {
         if toggle {
             let items = self.pins.projected();
             if let Some(id) = departing.as_ref()
-                && self.uses_fluid_glass()
                 && !self.reduced_motion
                 && !cx.reduce_motion()
             {

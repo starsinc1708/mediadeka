@@ -16,11 +16,9 @@ use crate::ui::{
         motion::MOTION,
     },
     fluid_glass::tokens,
-    theme::playlist::metrics,
 };
 
 // Match the large play button in the transport row.
-const HEIGHT: f32 = 34.;
 pub(super) const LISTENING_COVER_ORDER: isize = 599;
 const LISTENING_TOOL_ORDER: isize = 612;
 const LISTENING_TOOLTIP: &str = "Полноэкранное прослушивание · Ctrl+L";
@@ -133,8 +131,7 @@ impl ControlKind {
 
 impl PlayerBar {
     pub(super) fn place_listening_control(&mut self, window: &Window) -> bool {
-        let in_tools = self.fluid_chrome()
-            && window.viewport_size().width >= px(tokens::LISTENING_TOOL_MIN_WIDTH);
+        let in_tools = window.viewport_size().width >= px(tokens::LISTENING_TOOL_MIN_WIDTH);
         let order = if in_tools {
             LISTENING_TOOL_ORDER
         } else {
@@ -220,9 +217,7 @@ impl PlayerBar {
         side: f32,
         cx: &App,
     ) -> ActionIcon {
-        button.when(self.fluid_chrome(), |button| {
-            button.glyph_content(icons::animated_glyph(id, glyph, target, side, None, cx))
-        })
+        button.glyph_content(icons::animated_glyph(id, glyph, target, side, None, cx))
     }
 
     pub(super) fn control_feedback(
@@ -232,9 +227,6 @@ impl PlayerBar {
         compact: bool,
         cx: &App,
     ) -> ActionIcon {
-        if !self.fluid_chrome() {
-            return control;
-        }
         kind.editorial_style(control, compact, self.fluid_motion, cx)
     }
 }
@@ -252,16 +244,10 @@ impl Controls {
         }
     }
 
-    pub(super) fn style(playlist: bool, fluid_compact: Option<bool>) -> StyleRefinement {
+    pub(super) fn style(compact: bool) -> StyleRefinement {
         StyleRefinement::default()
             .w_full()
-            .h(px(if let Some(compact) = fluid_compact {
-                ControlKind::Primary.dimensions(compact).0
-            } else if playlist {
-                metrics::CONTROL_SMALL
-            } else {
-                HEIGHT
-            }))
+            .h(px(ControlKind::Primary.dimensions(compact).0))
             .flex_none()
     }
 }
@@ -270,11 +256,7 @@ impl Render for Controls {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.player
             .update(cx, |player, cx| {
-                let compact = if player.fluid_chrome() {
-                    Layout::for_window(window).compact
-                } else {
-                    window.viewport_size().height < px(600.)
-                };
+                let compact = Layout::for_window(window).compact;
                 player.transport_controls(compact, cx)
             })
             .unwrap_or_else(|_| div())

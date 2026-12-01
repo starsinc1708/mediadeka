@@ -32,20 +32,17 @@ impl MainView {
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
-        let glass = self.uses_fluid_glass();
         let controls = self.glass_controls(cx);
         let library = &self.music.collections;
-        let local_group = library.location.group.as_ref().filter(|_| glass);
+        let local_group = library.location.group.as_ref();
         let tab = self
             .music_page()
             .library_tab()
             .unwrap_or(LibraryTab::Tracks);
         let tracks = tab == LibraryTab::Tracks;
-        let albums = tab == LibraryTab::Albums;
         let list = self.shows_library_rows();
         let filter_controls = library.shows_filter_controls();
-        let show_filter_row = !glass
-            || library.filters_open
+        let show_filter_row = library.filters_open
             || !library.location.query.is_empty()
             || library.location.group.is_some()
             || self.library_applied_filters().is_some();
@@ -80,11 +77,10 @@ impl MainView {
         } else {
             "Медиатека"
         };
-        let title_size = match (glass, wide) {
-            (true, true) => text::PAGE_TITLE,
-            (true, false) => text::PAGE_TITLE_COMPACT,
-            (false, true) => 36.,
-            (false, false) => 25.,
+        let title_size = if wide {
+            text::PAGE_TITLE
+        } else {
+            text::PAGE_TITLE_COMPACT
         };
         div()
             .flex()
@@ -92,10 +88,8 @@ impl MainView {
             .w_full()
             .pt(px(if group_hero_height.is_some() {
                 0.
-            } else if wide && glass {
-                28.
             } else if wide {
-                14.
+                28.
             } else {
                 7.
             }))
@@ -124,7 +118,7 @@ impl MainView {
                                     status("library-counts", count_label)
                                         .text_size(px(text::CAPTION)),
                                 )
-                                .when(glass && filter_controls, |title| {
+                                .when(filter_controls, |title| {
                                     title
                                         .child(div().flex_1())
                                         .child(self.library_filters_trigger(!wide, cx))
@@ -173,7 +167,7 @@ impl MainView {
                         .flex_wrap()
                         .gap(px(8.))
                         .when(
-                            !glass || library.filters_open || !library.location.query.is_empty(),
+                            library.filters_open || !library.location.query.is_empty(),
                             |row| {
                                 row.child(
                                     div()
@@ -187,7 +181,7 @@ impl MainView {
                                 )
                             },
                         )
-                        .when(!glass || local_group.is_some(), |row| {
+                        .when(local_group.is_some(), |row| {
                             row.child(self.library_filters_trigger(!wide, cx))
                         })
                         .children(self.library_applied_filters().map(|labels| {
@@ -195,26 +189,17 @@ impl MainView {
                                 .min_w_0()
                                 .text_size(px(12.))
                         }))
-                        .when_some(library.location.group.as_ref(), |row, group| {
+                        .when_some(library.location.group.as_ref(), |row, _group| {
                             row.child(
-                                Button::new(
-                                    "library-group",
-                                    if glass {
-                                        "Все локальные треки".to_owned()
-                                    } else {
-                                        format!("{} ×", group.title())
-                                    },
-                                )
-                                .size(Size::Xs)
-                                .tab_order(46)
-                                .on_click(cx.listener(
-                                    |view, _, _, cx| {
+                                Button::new("library-group", "Все локальные треки".to_owned())
+                                    .size(Size::Xs)
+                                    .tab_order(46)
+                                    .on_click(cx.listener(|view, _, _, cx| {
                                         view.change_library_filters(
                                             |location| location.group = None,
                                             cx,
                                         );
-                                    },
-                                )),
+                                    })),
                             )
                         })
                         .when(local_group.is_some(), |row| {
@@ -224,17 +209,9 @@ impl MainView {
             })
             .when(
                 library.filters_open && library.shows_filter_controls(),
-                |header| {
-                    header.child(self.library_filters_panel(
-                        summary(),
-                        albums && !glass,
-                        list,
-                        window,
-                        cx,
-                    ))
-                },
+                |header| header.child(self.library_filters_panel(summary(), window, cx)),
             )
-            .when_some(tab.collection_kind().filter(|_| glass), |header, kind| {
+            .when_some(tab.collection_kind(), |header, kind| {
                 header.child(self.collection_view_controls(kind, cx))
             })
             .when(tab == LibraryTab::Playlists, |header| {
@@ -250,7 +227,7 @@ impl MainView {
                     header.child(div().h(px(COLUMN_HEADER_HEIGHT)).flex_none())
                 } else {
                     header.child(
-                        columns(self.library_table(width, wide, tracks), tracks, glass)
+                        columns(self.library_table(width, tracks), tracks)
                             .border_b_1()
                             .border_color(surface_border()),
                     )
@@ -266,10 +243,9 @@ impl MainView {
         };
         if self.music.collections.narrows_results() {
             return div()
-                .when(
-                    self.uses_fluid_glass() && !self.reduced_motion && !cx.reduce_motion(),
-                    |state| state.opacity(self.music.collections.list.reflow.empty_opacity()),
-                )
+                .when(!self.reduced_motion && !cx.reduce_motion(), |state| {
+                    state.opacity(self.music.collections.list.reflow.empty_opacity())
+                })
                 .child(empty_state(
                     id,
                     "Ничего не найдено",
@@ -309,26 +285,28 @@ impl MainView {
                     .gap(px(8.))
                     .when(tab != LibraryTab::Playlists, |actions| {
                         actions.child(
-                            Button::new("library-empty-import", "Перейти к импорту")
-                                .variant(Variant::Light)
-                                .size(Size::Sm)
-                                .tab_order(47)
-                                .when_some(self.glass_controls(cx), |button, material| {
-                                    ControlVariant::TextAction.text_button(button, material)
-                                })
+                            ControlVariant::TextAction
+                                .text_button(
+                                    Button::new("library-empty-import", "Перейти к импорту")
+                                        .variant(Variant::Light)
+                                        .size(Size::Sm)
+                                        .tab_order(47),
+                                    self.glass_controls(cx),
+                                )
                                 .on_click(cx.listener(|view, _, window, cx| {
                                     view.show_music_page(Page::Playlists, window, cx);
                                 })),
                         )
                     })
                     .child(
-                        Button::new("library-empty-connect", "Подключить площадку")
-                            .variant(Variant::Default)
-                            .size(Size::Sm)
-                            .tab_order(49)
-                            .when_some(self.glass_controls(cx), |button, material| {
-                                ControlVariant::SecondaryButton.text_button(button, material)
-                            })
+                        ControlVariant::SecondaryButton
+                            .text_button(
+                                Button::new("library-empty-connect", "Подключить площадку")
+                                    .variant(Variant::Default)
+                                    .size(Size::Sm)
+                                    .tab_order(49),
+                                self.glass_controls(cx),
+                            )
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.show_music_page(Page::Settings, window, cx);
                             })),
@@ -337,6 +315,7 @@ impl MainView {
         )
     }
 
+    #[cfg(feature = "capture")]
     pub(super) fn toggle_album_view(&mut self, cx: &mut Context<Self>) {
         let location = &mut self.music.collections.location;
         location.album_list = !location.album_list;
@@ -395,13 +374,14 @@ impl MainView {
                                 .text_size(px(12.)),
                             )
                             .child(
-                                Button::new("collection-settings", "Подключения")
-                                    .variant(Variant::Subtle)
-                                    .tab_order(48)
-                                    .size(Size::Xs)
-                                    .when_some(controls, |button, material| {
-                                        ControlVariant::TextAction.text_button(button, material)
-                                    })
+                                ControlVariant::TextAction
+                                    .text_button(
+                                        Button::new("collection-settings", "Подключения")
+                                            .variant(Variant::Subtle)
+                                            .tab_order(48)
+                                            .size(Size::Xs),
+                                        controls,
+                                    )
                                     .on_click(cx.listener(|view, _, window, cx| {
                                         view.show_music_page(Page::Settings, window, cx)
                                     })),
@@ -433,13 +413,14 @@ impl MainView {
                     |group| {
                         group.child(
                             div().flex().child(
-                                Button::new("collection-retry", "Повторить обновление")
-                                    .variant(Variant::Default)
-                                    .tab_order(47)
-                                    .size(Size::Xs)
-                                    .when_some(controls, |button, material| {
-                                        ControlVariant::TextAction.text_button(button, material)
-                                    })
+                                ControlVariant::TextAction
+                                    .text_button(
+                                        Button::new("collection-retry", "Повторить обновление")
+                                            .variant(Variant::Default)
+                                            .tab_order(47)
+                                            .size(Size::Xs),
+                                        controls,
+                                    )
                                     .on_click(cx.listener(move |view, _, _, cx| {
                                         view.load_music_collections(tab, cx)
                                     })),

@@ -32,11 +32,7 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Option<CollapsingMediaHero> {
         let library = &self.music.collections;
-        let group = library
-            .location
-            .group
-            .as_ref()
-            .filter(|_| self.uses_fluid_glass())?;
+        let group = library.location.group.as_ref()?;
         let size = match group {
             LibraryGroup::Album { .. } => HeroSize::album(width, compact),
             LibraryGroup::Artist(_) => HeroSize::fluid(width, compact, false),

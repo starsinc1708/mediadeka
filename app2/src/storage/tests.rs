@@ -1161,6 +1161,25 @@ fn live_saved_youtube_home() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn the_profile_directory_and_database_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("profile");
+    let store = Store::open(&profile).unwrap();
+    let _ = store.connect().unwrap();
+    let directory_mode = std::fs::metadata(&profile).unwrap().permissions().mode() & 0o777;
+    let database_mode = std::fs::metadata(profile.join("mediadeka.sqlite3"))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(directory_mode, 0o700);
+    assert_eq!(database_mode, 0o600);
+}
+
 #[cfg(windows)]
 fn capture_connected_home(profile: &Path, evidence: &Path, mode: &str) {
     let Some(capture) = std::env::var_os("MEDIADEKA_TEST_CAPTURE_WINDOW") else {

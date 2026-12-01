@@ -136,35 +136,35 @@ impl MainView {
                             .flex_wrap()
                             .gap(px(6.))
                             .child(
-                                Button::new(
-                                    "settings-genius-connect",
-                                    if connected {
-                                        "Заменить токен"
-                                    } else {
-                                        "Подключить"
-                                    },
-                                )
-                                .size(Size::Xs)
-                                .variant(Variant::Default)
-                                .when_some(glass, |button, material| {
-                                    ControlVariant::SecondaryButton.text_button(button, material)
-                                })
-                                .tab_order(721)
-                                .disabled(!interactive || busy)
-                                .on_click(cx.listener(
-                                    |view, _, _, cx| {
+                                ControlVariant::SecondaryButton
+                                    .text_button(
+                                        Button::new(
+                                            "settings-genius-connect",
+                                            if connected {
+                                                "Заменить токен"
+                                            } else {
+                                                "Подключить"
+                                            },
+                                        )
+                                        .size(Size::Xs)
+                                        .variant(Variant::Default),
+                                        glass,
+                                    )
+                                    .tab_order(721)
+                                    .disabled(!interactive || busy)
+                                    .on_click(cx.listener(|view, _, _, cx| {
                                         view.submit_genius_settings(cx);
-                                    },
-                                )),
+                                    })),
                             )
                             .when(connected, |actions| {
                                 actions.child(
-                                    Button::new("settings-genius-disconnect", "Отключить")
-                                        .size(Size::Xs)
-                                        .variant(Variant::Default)
-                                        .when_some(glass, |button, material| {
-                                            ControlVariant::TextAction.text_button(button, material)
-                                        })
+                                    ControlVariant::TextAction
+                                        .text_button(
+                                            Button::new("settings-genius-disconnect", "Отключить")
+                                                .size(Size::Xs)
+                                                .variant(Variant::Default),
+                                            glass,
+                                        )
                                         .tab_order(722)
                                         .disabled(!interactive || busy)
                                         .on_click(cx.listener(|view, _, _, cx| {
@@ -188,12 +188,13 @@ impl MainView {
                     .child(status("settings-genius-error", error.clone()))
                     .when(settings.connected.is_none(), |group| {
                         group.child(
-                            Button::new("settings-genius-retry", "Повторить")
-                                .size(Size::Xs)
-                                .variant(Variant::Default)
-                                .when_some(glass, |button, material| {
-                                    ControlVariant::TextAction.text_button(button, material)
-                                })
+                            ControlVariant::TextAction
+                                .text_button(
+                                    Button::new("settings-genius-retry", "Повторить")
+                                        .size(Size::Xs)
+                                        .variant(Variant::Default),
+                                    glass,
+                                )
                                 .tab_order(720)
                                 .disabled(!interactive || busy)
                                 .on_click(cx.listener(|view, _, _, cx| {

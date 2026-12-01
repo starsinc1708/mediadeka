@@ -36,7 +36,6 @@ fn native_jellyfin_playlist_shows_received_rows() {
             .args(["--exact", TEST, "--ignored", "--nocapture"])
             .env(CHILD, "1")
             .env("MEDIADEKA_PROFILE_DIR", directory.path())
-            .env("MEDIADEKA_GUI", "3")
             .status()
             .unwrap();
         assert!(result.success());

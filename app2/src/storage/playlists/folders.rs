@@ -97,6 +97,22 @@ impl Store {
         if current != revision {
             return Ok(FolderScan::Retry);
         }
+        // A network share can disappear while its mount point stays readable
+        // and empty. Do not turn that transient state into a playlist wipe;
+        // a later scan with files republishes the real contents.
+        let staged_empty: bool = transaction.query_row(
+            "SELECT NOT EXISTS (SELECT 1 FROM temp.import_track)",
+            [],
+            |row| row.get(0),
+        )?;
+        let existing: i64 = transaction.query_row(
+            "SELECT COUNT(*) FROM local_playlist_track WHERE playlist_id = ?1",
+            [id],
+            |row| row.get(0),
+        )?;
+        if staged_empty && existing > 0 && fs::read_dir(root)?.next().is_none() {
+            return Ok(FolderScan::Unchanged);
+        }
         let changed: bool = transaction.query_row(
             "SELECT (SELECT COUNT(*) FROM temp.import_track) <>
                     (SELECT COUNT(*) FROM local_playlist_track WHERE playlist_id = ?1)

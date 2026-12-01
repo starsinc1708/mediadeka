@@ -11,7 +11,7 @@ use crate::ui::{
     music::status,
 };
 
-pub(super) fn section(interactive: bool, glass: Option<Material>, cx: &App) -> Div {
+pub(super) fn section(interactive: bool, glass: Material, cx: &App) -> Div {
     let label = match artwork_clear_status(cx) {
         ArtworkClearStatus::Idle => None,
         ArtworkClearStatus::Clearing => Some("Очищаем кэш обложек…"),
@@ -30,11 +30,12 @@ pub(super) fn section(interactive: bool, glass: Option<Material>, cx: &App) -> D
                 .items_center()
                 .gap(px(8.))
                 .child(
-                    Button::new("settings-clear-artwork", "Очистить кэш обложек")
-                        .variant(Variant::Default)
-                        .when_some(glass, |button, material| {
-                            ControlVariant::SecondaryButton.text_button(button, material)
-                        })
+                    ControlVariant::SecondaryButton
+                        .text_button(
+                            Button::new("settings-clear-artwork", "Очистить кэш обложек")
+                                .variant(Variant::Default),
+                            glass,
+                        )
                         .tab_order(708)
                         .disabled(!interactive)
                         .on_click(|_, _, cx| clear_artwork_cache(cx)),

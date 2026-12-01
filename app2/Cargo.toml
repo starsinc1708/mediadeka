@@ -69,7 +69,6 @@ resvg = { version = "0.46", default-features = false }
 
 [features]
 capture = ["gpui_platform/test-support"]
-fluid-glass-default = []
 
 [[example]]
 name = "capture-window"
@@ -80,7 +79,7 @@ required-features = ["capture"]
 debug = 0
 
 [workspace]
-members = [".", "vendor/guise"]
+members = [".", "vendor/guise", "xtask"]
 default-members = ["."]
 
 [workspace.dependencies]

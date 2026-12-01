@@ -2,7 +2,7 @@ mod cache;
 
 use std::{
     borrow::Cow,
-    collections::{HashMap, hash_map::Entry},
+    collections::{HashMap, HashSet, hash_map::Entry},
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
@@ -22,6 +22,9 @@ use super::{Result, StoreError};
 const M3U_BYTES_LIMIT: u64 = 8 * 1024 * 1024;
 const BATCH_SIZE: usize = 64;
 const PREVIEW_TITLES: usize = 3;
+/// A junction or directory symlink may point back to an ancestor. Canonical
+/// paths are visited once, and this cap stops pathological trees as well.
+const MAX_FOLDER_DEPTH: usize = 64;
 const AUDIO_EXTENSIONS: &[&str] = &[
     "aac", "aif", "aiff", "flac", "m4a", "mka", "mp3", "ogg", "opus", "wav", "wma",
 ];
@@ -157,17 +160,43 @@ struct Scan<'a> {
 impl Scan<'_> {
     fn read_folder(&mut self, root: &Path, allow_empty: bool) -> Result<()> {
         let mut files = Vec::new();
-        let mut directories = vec![root.to_path_buf()];
-        while let Some(directory) = directories.pop() {
+        let mut directories = vec![(root.to_path_buf(), 0usize)];
+        let mut visited = HashSet::new();
+        while let Some((directory, depth)) = directories.pop() {
             check_cancelled(self.cancelled)?;
-            for entry in fs::read_dir(directory)? {
+            let directory = fs::canonicalize(&directory).unwrap_or(directory);
+            if !visited.insert(directory.clone()) || depth >= MAX_FOLDER_DEPTH {
+                continue;
+            }
+            // A media root may contain protected system folders or a share
+            // that drops mid-walk. Only the root itself is required; an
+            // unreadable subtree is skipped instead of aborting the library.
+            let entries = match fs::read_dir(&directory) {
+                Ok(entries) => entries,
+                Err(_) if depth == 0 => {
+                    return Err(input_error(root, "не удалось прочитать папку"));
+                }
+                Err(_) => continue,
+            };
+            for entry in entries {
                 check_cancelled(self.cancelled)?;
-                let entry = entry?;
-                let kind = entry.file_type()?;
+                let Ok(entry) = entry else { continue };
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
                 let path = entry.path();
-                if kind.is_dir() {
-                    directories.push(path);
-                } else if kind.is_file() && has_extension(&path, AUDIO_EXTENSIONS) {
+                // Follow file and directory links; the canonical-path set
+                // above breaks directory cycles such as junctions.
+                let followed = kind
+                    .is_symlink()
+                    .then(|| fs::metadata(&path).ok())
+                    .flatten();
+                let is_dir = kind.is_dir() || followed.as_ref().is_some_and(fs::Metadata::is_dir);
+                let is_file =
+                    kind.is_file() || followed.as_ref().is_some_and(fs::Metadata::is_file);
+                if is_dir {
+                    directories.push((path, depth + 1));
+                } else if is_file && has_extension(&path, AUDIO_EXTENSIONS) {
                     files.push(path);
                     if files.len().is_multiple_of(BATCH_SIZE) {
                         (self.progress)(ImportProgress::Discovering { found: files.len() });
@@ -181,8 +210,11 @@ impl Scan<'_> {
         files.sort_unstable();
         for path in files {
             check_cancelled(self.cancelled)?;
-            let track = self.read_track(&path, false)?;
-            self.push(track, &path, None)?;
+            // One file that vanished or cannot be opened must not discard the
+            // rest of the folder.
+            if let Ok(track) = self.read_track(&path, false) {
+                self.push(track, &path, None)?;
+            }
         }
         Ok(())
     }

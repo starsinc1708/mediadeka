@@ -252,8 +252,7 @@ async fn capture(
     history_only: bool,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
-    let fluid_history =
-        history_only && std::env::var_os("MEDIADEKA_GUI").is_some_and(|value| value == "3");
+    let fluid_history = history_only;
     let mut scene = entry.scene;
     if fluid_history && matches!(entry.kind, Kind::HistoryDesktop) {
         scene.reduced = false;

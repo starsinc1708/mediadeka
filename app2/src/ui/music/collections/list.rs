@@ -16,7 +16,7 @@ use crate::{
         assets::{mark, provider_mark},
         components::{
             Activate, button,
-            music::{TRACK_ROW_HEIGHT, cover, time_label},
+            music::{TRACK_ROW_HEIGHT, time_label},
             scroll_viewport::{Density, FluidScrollViewport, ReadAhead},
             scrollbar::{ScrollChrome, ScrollSurface, scrollbar_element, with_list_height_hints},
             track_row,
@@ -25,7 +25,7 @@ use crate::{
         fluid_glass::{ShellGeometry, tokens as fluid},
         music::{PlaybackAction, QUEUE_CONTROL, detail::sticky_hero::scroll_to_hero_top},
         playlist::popup::MenuKind,
-        theme::{ELEVATED, secondary, surface_border},
+        theme::{secondary, surface_border},
         workspace::{LibraryLocation, LibraryScroll, MusicTarget, Page, Target},
     },
 };
@@ -42,12 +42,6 @@ const HEADER_ITEMS: usize = 1;
 pub(super) const COLUMN_HEADER_HEIGHT: f32 = 24.;
 const WIDE_TABLE: f32 = 990.;
 const LIKE_WIDTH: f32 = 74.;
-const ARTIST_WIDTH: f32 = 144.;
-const ALBUM_WIDTH: f32 = 170.;
-const COVER_WIDTH: f32 = 32.;
-const SOURCES_WIDTH: f32 = 122.;
-const COMPACT_SOURCES_WIDTH: f32 = 106.;
-const DATE_WIDTH: f32 = 80.;
 const DURATION_WIDTH: f32 = 40.;
 const ROW_INSET: f32 = 7.;
 const BUTTON_BORDER: f32 = 1.;
@@ -57,7 +51,7 @@ const COLLECTION_LIST_COVER: f32 = 40.;
 const COLLECTION_COMPACT_COVER: f32 = 28.;
 const COLLECTION_LIST_WIDTH: f32 = 940.;
 const COLLECTION_COMPACT_WIDTH: f32 = 850.;
-const CLASSIC_ALBUM_EDGE: u16 = 140;
+const DEFAULT_ALBUM_EDGE: u16 = 140;
 const COMPACT_GRID_SCALE: f32 = 0.66;
 const COVER_RADIUS: f32 = 5.;
 
@@ -362,7 +356,7 @@ impl MainView {
         window: &Window,
         cx: &Context<Self>,
     ) -> (Option<HeroMotion>, f32) {
-        if !self.uses_fluid_glass() || self.reduced_motion || cx.reduce_motion() {
+        if self.reduced_motion || cx.reduce_motion() {
             return (None, 1.);
         }
         self.music.collections.list.reflow.at(span, surface, window)
@@ -388,25 +382,7 @@ impl MainView {
         matches!(self.music.collections.list.layout, Layout::Rows(_))
     }
 
-    pub(super) fn library_table(&self, width: f32, wide: bool, tracks: bool) -> Table {
-        let glass = self.uses_fluid_glass();
-        if !glass {
-            return Table {
-                width,
-                cover: COVER_WIDTH,
-                columns: TrackColumns {
-                    artist: wide.then_some(ARTIST_WIDTH),
-                    album: wide.then_some(ALBUM_WIDTH),
-                    date: Some(DATE_WIDTH),
-                    source: Some(if wide {
-                        SOURCES_WIDTH
-                    } else {
-                        COMPACT_SOURCES_WIDTH
-                    }),
-                    duration: DURATION_WIDTH,
-                },
-            };
-        }
+    pub(super) fn library_table(&self, width: f32, tracks: bool) -> Table {
         let display = self
             .music_page()
             .library_tab()
@@ -438,10 +414,8 @@ impl MainView {
 
     pub(in crate::ui) fn set_library_layout(&mut self, width: f32) {
         let tab = self.music_page().library_tab();
-        let display = self
-            .uses_fluid_glass()
-            .then(|| tab.and_then(|tab| tab.collection_kind()))
-            .flatten()
+        let display = tab
+            .and_then(|tab| tab.collection_kind())
             .map(|kind| self.music.collection_views.get(kind));
         let layout = if let Some(display) = display {
             match display.view {
@@ -458,11 +432,9 @@ impl MainView {
                 CollectionView::Compact => Layout::Rows(COLLECTION_COMPACT_HEIGHT),
             }
         } else if self.music_page() == Page::Albums && !self.music.collections.location.album_list {
-            Layout::Grid(Grid::new(width, CLASSIC_ALBUM_EDGE))
-        } else if self.uses_fluid_glass() {
-            Layout::Rows(self.track_density.row_height() as u16)
+            Layout::Grid(Grid::new(width, DEFAULT_ALBUM_EDGE))
         } else {
-            Layout::Rows(TRACK_ROW_HEIGHT as u16)
+            Layout::Rows(self.track_density.row_height() as u16)
         };
         let loading = self.music.request.is_some();
         self.music.collections.set_layout(layout, loading);
@@ -471,22 +443,18 @@ impl MainView {
     pub(in crate::ui) fn library_view(
         &self,
         margin: f32,
-        width: f32,
+        _width: f32,
         show_tabs: bool,
         window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let page = self.music_page();
         let layout = self.music.collections.list.layout;
-        let width = if self.uses_fluid_glass() {
-            self.adaptive_content(window).width
-        } else {
-            width - 2. * margin
-        };
+        let width = self.adaptive_content(window).width;
         let state = &self.music.collections.list.state;
         let view = cx.weak_entity();
         let surface = ScrollSurface::VirtualList(state.clone());
-        let chrome = ScrollChrome::new(self.uses_fluid_glass(), window);
+        let chrome = ScrollChrome::new(window);
         let id = if page == Page::Tracks {
             "music-liked-page"
         } else {
@@ -525,7 +493,7 @@ impl MainView {
                                 .collections
                                 .list
                                 .reflow
-                                .paint_exits(self.uses_fluid_glass() && !self.reduced_motion),
+                                .paint_exits(!self.reduced_motion),
                         )
                     },
                 )
@@ -547,7 +515,7 @@ impl MainView {
                     .pb(px(bottom_padding)),
                 ),
             surface.clone(),
-            self.uses_fluid_glass(),
+            true,
             Density::Rows(layout.height()),
         );
         let scrolling = if group_hero.is_some() {
@@ -591,13 +559,9 @@ impl MainView {
                             .left(px(margin))
                             .right(px(margin))
                             .child(
-                                columns(
-                                    self.library_table(width, width >= WIDE_TABLE, true),
-                                    true,
-                                    true,
-                                )
-                                .border_b_1()
-                                .border_color(surface_border()),
+                                columns(self.library_table(width, true), true)
+                                    .border_b_1()
+                                    .border_color(surface_border()),
                             ),
                     )
                 })
@@ -690,7 +654,7 @@ impl MainView {
         let wide = width >= WIDE_TABLE;
         let item = if let Some(index) = index.checked_sub(HEADER_ITEMS) {
             match self.music.collections.list.layout {
-                Layout::Rows(_) => self.library_row(index, width, wide, window, cx),
+                Layout::Rows(_) => self.library_row(index, width, window, cx),
                 Layout::Grid(grid) => self
                     .collection_tiles(index, grid, window, cx)
                     .into_any_element(),
@@ -706,11 +670,9 @@ impl MainView {
         &self,
         index: usize,
         width: f32,
-        wide: bool,
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let glass = self.uses_fluid_glass();
         let library = &self.music.collections;
         let row = &library.index.rows[library.results.visible[index]];
         let entry = row.entry(library.location.source.as_ref());
@@ -725,11 +687,10 @@ impl MainView {
             EntryAction::Track(key, track) => Some((key, track)),
             _ => None,
         };
-        let table = self.library_table(width, wide, track.is_some());
+        let table = self.library_table(width, track.is_some());
         let cols = table.columns;
-        let inline_source = glass
-            && cols.source.is_none()
-            && self.track_column_visibility.shows(TrackColumn::Source);
+        let inline_source =
+            cols.source.is_none() && self.track_column_visibility.shows(TrackColumn::Source);
         let downloaded = track.is_some() && row.downloaded;
         let marks = row
             .scopes()
@@ -778,7 +739,7 @@ impl MainView {
             EntryAction::LocalPlaylist { id, .. } => format!("local-playlist-{id}"),
             _ => format!("library-row-{index}"),
         };
-        let order = 100 + index as isize * if glass { 4 } else { 3 };
+        let order = 100 + index as isize * 4;
         let play_download = downloaded && library.location.downloaded;
         let activation = if play_download {
             // A filtered row may display another platform's metadata. Its
@@ -789,7 +750,7 @@ impl MainView {
         };
         let title = entry.title.clone();
         let artwork = entry.artwork.clone();
-        let current = glass && self.music_entry_is_current(&activation, cx);
+        let current = self.music_entry_is_current(&activation, cx);
         let high_contrast = self.fluid_high_contrast(cx);
         let row_style = track_row::Style::new(cx, high_contrast);
         let playable =
@@ -806,22 +767,18 @@ impl MainView {
             cx,
         );
         use crate::ui::{components::entity_link, playlist::navigation};
-        let title_style = div().min_w_0().truncate().when(glass, |title| {
-            title
-                .text_size(px(fluid::text::TRACK_TITLE))
-                .text_color(row_style.title(current))
-                .font_weight(if current {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
-                })
-        });
-        let edge = if glass { table.cover } else { COVER_WIDTH };
-        let cover = if glass {
-            self.collection_cover(entry, edge, COVER_RADIUS)
-        } else {
-            cover(artwork.as_deref(), edge, COVER_RADIUS, false)
-        };
+        let title_style = div()
+            .min_w_0()
+            .truncate()
+            .text_size(px(fluid::text::TRACK_TITLE))
+            .text_color(row_style.title(current))
+            .font_weight(if current {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::MEDIUM
+            });
+        let edge = table.cover;
+        let cover = self.collection_cover(entry, edge, COVER_RADIUS);
         let cover = cover
             .when(current, |cover| {
                 cover.child(row_style.cover_marker(&self.player_snapshot.status))
@@ -829,16 +786,12 @@ impl MainView {
             .when(playable, |cover| {
                 row_style.cover_play_preview(("library-cover-play", index), cover, edge)
             });
-        let cover = if glass {
-            painted_fragment(
-                cover,
-                artwork_span,
-                self.collection_motion(artwork_span, Surface::Cover, window, cx)
-                    .0,
-            )
-        } else {
-            cover.into_any_element()
-        };
+        let cover = painted_fragment(
+            cover,
+            artwork_span,
+            self.collection_motion(artwork_span, Surface::Cover, window, cx)
+                .0,
+        );
         let album_link = |node: Div, key, track| {
             if let Some((name, target)) = navigation::album(key, track) {
                 entity_link::text(
@@ -853,152 +806,145 @@ impl MainView {
                 node.into_any_element()
             }
         };
-        let row_button = button(
-            SharedString::from(local_id),
-            description,
-            order + if glass { 0 } else { 2 },
-        )
-        .flex_1()
-        .min_w_0()
-        .h_full()
-        .px(px(ROW_INSET))
-        .gap(px(8.))
-        .rounded(px(6.))
-        .when(glass, |button| row_style.interaction(button))
-        .when(current, |button| {
-            button.aria_description(track_row::current_description(&self.player_snapshot.status))
-        })
-        .when(!glass, |button| {
-            button.hover(|style| style.bg(rgb(ELEVATED)))
-        })
-        .when(playable, |button| button.cursor_pointer())
-        .when(play_download && !current, |button| {
-            button.aria_description("Слушать без сети")
-        })
-        .child(cover)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(5.))
-                        .child(title_style.child(entry.title.clone()))
-                        .when(downloaded, |text| {
-                            text.child(
-                                div()
-                                    .id(("library-download-mark", index))
-                                    .flex_none()
-                                    .tooltip(guise::tooltip("Скачано"))
-                                    .child(
-                                        Icon::new(IconName::Download)
-                                            .pixel_size(px(12.))
-                                            .color(secondary()),
-                                    ),
-                            )
-                        }),
-                )
-                .when(!inline_attribution.is_empty(), |text| {
-                    let body = div()
-                        .text_size(px(if glass { fluid::text::CAPTION } else { 11. }))
-                        .text_color(secondary())
-                        .truncate();
-                    text.child(if let Some((key, track)) = track {
-                        body.flex()
-                            .gap(px(7.))
-                            .min_w_0()
-                            .when(cols.artist.is_none(), |body| {
-                                body.child(entity_link::artist_names(
-                                    div(),
-                                    &format!("library-track-artist-{index}"),
-                                    key,
-                                    track,
-                                    order,
-                                    cx,
-                                ))
-                            })
-                            .when(cols.album.is_none() && !album.is_empty(), |body| {
-                                body.child(album_link(div().truncate().min_w_0(), key, track))
-                            })
-                    } else {
-                        body.child(inline_attribution)
-                    })
-                }),
-        )
-        .when_some(track, |button, (key, track)| {
-            let size = if glass { fluid::text::BODY } else { 12. };
-            button
-                .children(cols.artist.map(|width| {
-                    entity_link::artist_names(
-                        column(width, "", size),
-                        &format!("library-track-artist-{index}"),
-                        key,
-                        track,
-                        order,
-                        cx,
-                    )
-                }))
-                .children(
-                    cols.album
-                        .map(|width| album_link(column(width, "", size), key, track)),
-                )
-        })
-        .children(
-            cols.source
-                .map(|width| source_marks(row).flex_none().w(px(width)).overflow_hidden()),
-        )
-        .when(inline_source, |button| {
-            button.children(track.map(|(key, _)| {
-                let (mark, label) = match key.provider() {
-                    Some(provider) => (
-                        provider_mark(provider, 14.).into_any_element(),
-                        provider.display_name(),
-                    ),
-                    None => (
-                        mark("mediadeka.svg", px(14.)).into_any_element(),
-                        "Локальные файлы",
-                    ),
-                };
-                div()
-                    .id(("library-inline-source", index))
-                    .flex_none()
-                    .tooltip(guise::tooltip(label))
-                    .child(mark)
-            }))
-        })
-        .children(
-            cols.date
-                .map(|width| column(width, added, fluid::text::CAPTION)),
-        )
-        .when(track.is_some(), |button| {
-            button.child(
-                column(cols.duration, duration, fluid::text::CAPTION)
-                    .when(glass, |cell| cell.text_right()),
+        let row_button = row_style
+            .interaction(
+                button(SharedString::from(local_id), description, order)
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .px(px(ROW_INSET))
+                    .gap(px(8.))
+                    .rounded(px(6.)),
             )
-        })
-        .on_activate_at(cx.listener(move |view, origin, window, cx| {
-            if let EntryAction::Track(key, track) = &activation {
-                if playable {
-                    view.play_from_fluid_row(*origin, window, cx, |view, _, cx| {
-                        view.play_library_track(key, track, cx);
+            .when(current, |button| {
+                button
+                    .aria_description(track_row::current_description(&self.player_snapshot.status))
+            })
+            .when(playable, |button| button.cursor_pointer())
+            .when(play_download && !current, |button| {
+                button.aria_description("Слушать без сети")
+            })
+            .child(cover)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .child(title_style.child(entry.title.clone()))
+                            .when(downloaded, |text| {
+                                text.child(
+                                    div()
+                                        .id(("library-download-mark", index))
+                                        .flex_none()
+                                        .tooltip(guise::tooltip("Скачано"))
+                                        .child(
+                                            Icon::new(IconName::Download)
+                                                .pixel_size(px(12.))
+                                                .color(secondary()),
+                                        ),
+                                )
+                            }),
+                    )
+                    .when(!inline_attribution.is_empty(), |text| {
+                        let body = div()
+                            .text_size(px(fluid::text::CAPTION))
+                            .text_color(secondary())
+                            .truncate();
+                        text.child(if let Some((key, track)) = track {
+                            body.flex()
+                                .gap(px(7.))
+                                .min_w_0()
+                                .when(cols.artist.is_none(), |body| {
+                                    body.child(entity_link::artist_names(
+                                        div(),
+                                        &format!("library-track-artist-{index}"),
+                                        key,
+                                        track,
+                                        order,
+                                        cx,
+                                    ))
+                                })
+                                .when(cols.album.is_none() && !album.is_empty(), |body| {
+                                    body.child(album_link(div().truncate().min_w_0(), key, track))
+                                })
+                        } else {
+                            body.child(inline_attribution)
+                        })
+                    }),
+            )
+            .when_some(track, |button, (key, track)| {
+                let size = fluid::text::BODY;
+                button
+                    .children(cols.artist.map(|width| {
+                        entity_link::artist_names(
+                            column(width, "", size),
+                            &format!("library-track-artist-{index}"),
+                            key,
+                            track,
+                            order,
+                            cx,
+                        )
+                    }))
+                    .children(
+                        cols.album
+                            .map(|width| album_link(column(width, "", size), key, track)),
+                    )
+            })
+            .children(
+                cols.source
+                    .map(|width| source_marks(row).flex_none().w(px(width)).overflow_hidden()),
+            )
+            .when(inline_source, |button| {
+                button.children(track.map(|(key, _)| {
+                    let (mark, label) = match key.provider() {
+                        Some(provider) => (
+                            provider_mark(provider, 14.).into_any_element(),
+                            provider.display_name(),
+                        ),
+                        None => (
+                            mark("mediadeka.svg", px(14.)).into_any_element(),
+                            "Локальные файлы",
+                        ),
+                    };
+                    div()
+                        .id(("library-inline-source", index))
+                        .flex_none()
+                        .tooltip(guise::tooltip(label))
+                        .child(mark)
+                }))
+            })
+            .children(
+                cols.date
+                    .map(|width| column(width, added, fluid::text::CAPTION)),
+            )
+            .when(track.is_some(), |button| {
+                button.child(column(cols.duration, duration, fluid::text::CAPTION).text_right())
+            })
+            .on_activate_at(cx.listener(move |view, origin, window, cx| {
+                if let EntryAction::Track(key, track) = &activation {
+                    if playable {
+                        view.play_from_fluid_row(*origin, window, cx, |view, _, cx| {
+                            view.play_library_track(key, track, cx);
+                        });
+                    }
+                } else {
+                    view.navigate_from_artwork(artwork_span, window, cx, |view, window, cx| {
+                        view.activate_library_entry(
+                            &activation,
+                            &title,
+                            artwork.as_deref(),
+                            window,
+                            cx,
+                        );
                     });
                 }
-            } else {
-                view.navigate_from_artwork(artwork_span, window, cx, |view, window, cx| {
-                    view.activate_library_entry(
-                        &activation,
-                        &title,
-                        artwork.as_deref(),
-                        window,
-                        cx,
-                    );
-                });
-            }
-        }));
+            }));
         let likes = track.map(|(key, track)| {
             div()
                 .flex()
@@ -1007,7 +953,7 @@ impl MainView {
                 .flex_none()
                 .child(self.like_control_with_mark(
                     SharedString::from(format!("library-like-{index}")),
-                    order + if glass { 1 } else { 0 },
+                    order + 1,
                     key,
                     track,
                     liked.as_slice(),
@@ -1017,12 +963,11 @@ impl MainView {
                     SharedString::from(format!("library-track-menu-{index}")),
                     format!("Действия с треком · {}", track.title),
                     IconName::Ellipsis,
-                    order + if glass { 2 } else { 1 },
+                    order + 2,
                     MenuKind::LibraryTrack(index),
                     cx,
                 ))
         });
-        let (before, after) = if glass { (None, likes) } else { (likes, None) };
         let row = div()
             .relative()
             .when(playable, |row| row.group(track_row::HOVER_GROUP))
@@ -1031,26 +976,17 @@ impl MainView {
             .h(library.list.layout.height())
             .w_full()
             .opacity(row_opacity)
-            .when(glass, |row| row.max_w(px(table.width)))
+            .max_w(px(table.width))
             .border_b_1()
-            .border_color(if glass {
-                gpui::Hsla::from(rgb(fluid::RULE)).alpha(0.40)
-            } else {
-                surface_border().alpha(0.55)
-            })
-            .children(before)
+            .border_color(gpui::Hsla::from(rgb(fluid::RULE)).alpha(0.40))
             .child(row_button)
-            .children(after)
-            .when(glass && track.is_some(), |row| {
+            .children(likes)
+            .when(track.is_some(), |row| {
                 row.child(div().w(px(QUEUE_CONTROL)).flex_none().children(queue))
             })
             .children(self.prefetch_visibility_probe(entry_target(entry)));
         let row = row_style.surface(row, current);
-        if glass {
-            painted_fragment(row, row_span, row_motion)
-        } else {
-            row.into_any_element()
-        }
+        painted_fragment(row, row_span, row_motion)
     }
 
     pub(in crate::ui) fn library_recording(&self, index: usize) -> Option<QueueEntry> {
@@ -1153,10 +1089,10 @@ pub(super) struct Table {
     columns: TrackColumns,
 }
 
-pub(super) fn columns(table: Table, tracks: bool, glass: bool) -> Div {
+pub(super) fn columns(table: Table, tracks: bool) -> Div {
     let cols = table.columns;
-    let inset = ROW_INSET + if glass { BUTTON_BORDER } else { 0. };
-    let action_width = if tracks && glass {
+    let inset = ROW_INSET + BUTTON_BORDER;
+    let action_width = if tracks {
         LIKE_WIDTH + QUEUE_CONTROL
     } else {
         0.
@@ -1165,15 +1101,12 @@ pub(super) fn columns(table: Table, tracks: bool, glass: bool) -> Div {
     div()
         .h(px(COLUMN_HEADER_HEIGHT))
         .w_full()
-        .when(glass, |row| row.max_w(px(table.width)))
+        .max_w(px(table.width))
         .flex()
         .items_center()
         .gap(px(8.))
         .pl(px(inset))
         .pr(px(inset + action_width))
-        .when(tracks && !glass, |row| {
-            row.child(div().w(px(LIKE_WIDTH)).flex_none())
-        })
         .child(div().w(px(table.cover)).flex_none())
         .child(
             div()
@@ -1193,7 +1126,7 @@ pub(super) fn columns(table: Table, tracks: bool, glass: bool) -> Div {
         .children(cols.source.map(|width| column(width, "Площадки", caption)))
         .children(cols.date.map(|width| column(width, "Добавлено", caption)))
         .when(tracks, |row| {
-            row.child(column(cols.duration, "Время", caption).when(glass, |cell| cell.text_right()))
+            row.child(column(cols.duration, "Время", caption).text_right())
         })
 }
 
@@ -1211,7 +1144,7 @@ impl MainView {
         window: &Window,
     ) -> Option<(gpui::Bounds<Pixels>, Pixels)> {
         ScrollSurface::VirtualList(self.music.collections.list.state.clone())
-            .track_for_capture(ScrollChrome::new(self.uses_fluid_glass(), window))
+            .track_for_capture(ScrollChrome::new(window))
     }
 
     pub fn first_library_row_for_capture(&self) -> Option<gpui::Point<Pixels>> {

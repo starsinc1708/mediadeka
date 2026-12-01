@@ -2,7 +2,7 @@ mod shelf;
 
 use gpui::{
     AnyElement, Context, Div, FontWeight, Hsla, IntoElement, Role, SharedString, Stateful, div,
-    linear_color_stop, linear_gradient, prelude::*, px, rgb,
+    prelude::*, px, rgb,
 };
 use guise::{Icon, IconName};
 
@@ -22,17 +22,14 @@ use crate::{
         fluid_glass::{artwork as fluid_artwork, tokens},
         music::detail::hero_motion::{cover_span, shared_artwork},
         playlist::navigation::Destination,
-        theme::{
-            HOME_COVER_PALETTE, HOME_COVER_SHADE, HOME_ITEM_HOVER, HOME_ROW_BACKGROUND,
-            NOTICE_BACKGROUND, navigation_accent as accent, secondary,
-        },
+        theme::secondary,
         workspace::MusicTarget,
     },
 };
 
 use super::{
-    Activate, Feed, FeedContext, Layout, MainView, SOUNDCLOUD_ACTIVITY, artwork, button,
-    open_track, openable,
+    Activate, Feed, FeedContext, Layout, MainView, SOUNDCLOUD_ACTIVITY, button, open_track,
+    openable,
 };
 use shelf::ShelfSurface;
 
@@ -87,17 +84,13 @@ impl MainView {
         content.when(
             collection.is_some_and(|home| home.items.is_empty()),
             |body| {
-                if layout.glass.is_some() {
-                    body.child(crate::ui::components::content_state::empty_state(
-                        "home-empty-tracks",
-                        "В подборке пока ничего нет",
-                        None,
-                        IconName::Music2,
-                        cx,
-                    ))
-                } else {
-                    body.child(label("home-empty-tracks", "В подборке пока ничего нет."))
-                }
+                body.child(crate::ui::components::content_state::empty_state(
+                    "home-empty-tracks",
+                    "В подборке пока ничего нет",
+                    None,
+                    IconName::Music2,
+                    cx,
+                ))
             },
         )
     }
@@ -186,7 +179,7 @@ impl MainView {
         let issue = feed.issue();
         let rule = self.home_notice_rule(cx);
         if !source.combined && feed.refreshing && issue.is_none() {
-            if self.uses_fluid_glass() && feed.snapshot().is_some() {
+            if feed.snapshot().is_some() {
                 return None;
             }
             return Some(notice(
@@ -230,14 +223,15 @@ impl MainView {
         };
         Some(notice(id, detail, rule).when(!feed.refreshing, |row| {
             row.child(
-                guise::Button::new(SharedString::from(retry_id), label)
-                    .variant(guise::Variant::Default)
-                    .accessible_name(label)
-                    .size(guise::Size::Xs)
-                    .tab_order(31)
-                    .when_some(self.glass_controls(cx), |button, material| {
-                        ControlVariant::TextAction.text_button(button, material)
-                    })
+                ControlVariant::TextAction
+                    .text_button(
+                        guise::Button::new(SharedString::from(retry_id), label)
+                            .variant(guise::Variant::Default)
+                            .accessible_name(label)
+                            .size(guise::Size::Xs)
+                            .tab_order(31),
+                        self.glass_controls(cx),
+                    )
                     .on_click(cx.listener(move |view, _, window, cx| {
                         if reconnect {
                             view.show_music_page(crate::ui::workspace::Page::Settings, window, cx);
@@ -250,37 +244,34 @@ impl MainView {
         }))
     }
 
-    fn home_notice_rule(&self, cx: &Context<Self>) -> Option<Hsla> {
-        self.uses_fluid_glass().then(|| {
-            rgb(if self.fluid_high_contrast(cx) {
-                tokens::contrast::RULE
-            } else {
-                tokens::RULE
-            })
-            .into()
+    fn home_notice_rule(&self, cx: &Context<Self>) -> Hsla {
+        rgb(if self.fluid_high_contrast(cx) {
+            tokens::contrast::RULE
+        } else {
+            tokens::RULE
         })
+        .into()
     }
 }
 
-fn home_section(view: &HomeView, rule: Option<Hsla>) -> Div {
+fn home_section(view: &HomeView, rule: Hsla) -> Div {
     section().when_some(view.switch_issue.as_ref(), |body, issue| {
         body.child(notice("home-switch-notice".into(), issue.to_string(), rule))
     })
 }
 
-fn notice(id: String, detail: String, rule: Option<Hsla>) -> Div {
-    let row = div()
+fn notice(id: String, detail: String, rule: Hsla) -> Div {
+    div()
         .w_full()
         .flex()
         .flex_wrap()
         .items_center()
         .gap(px(9.))
-        .child(label(SharedString::from(id), detail).min_w_0().flex_1());
-    if let Some(rule) = rule {
-        row.pl(px(11.)).py(px(7.)).border_l_1().border_color(rule)
-    } else {
-        row.p(px(11.)).rounded(px(6.)).bg(rgb(NOTICE_BACKGROUND))
-    }
+        .pl(px(11.))
+        .py(px(7.))
+        .border_l_1()
+        .border_color(rule)
+        .child(label(SharedString::from(id), detail).min_w_0().flex_1())
 }
 
 fn section_items<'a>(home: &'a Home, group: &HomeSection) -> Option<&'a [HomeItem]> {
@@ -304,7 +295,7 @@ fn soundcloud_activity(
     view: &MainView,
     home: &Home,
     source: FeedContext<'_>,
-    glass: Option<Material>,
+    glass: Material,
     cx: &Context<MainView>,
 ) -> Stateful<Div> {
     let legacy = home.sections.is_empty().then_some(home.items.as_slice());
@@ -375,21 +366,21 @@ fn track_item(
     source: FeedContext<'_>,
     index: usize,
     item: &HomeItem,
-    (style, glass): (ItemStyle, Option<Material>),
+    (style, glass): (ItemStyle, Material),
     interactive: bool,
     cx: &Context<MainView>,
 ) -> AnyElement {
     let identity = source.id("home-item", index);
     let order = (40 + index) as isize;
     let object = ObjectRef::from_item(source.provider, item);
-    let current = glass.and_then(|_| {
+    let current = object.as_ref().and_then(|object| {
         view.player
             .read(cx)
-            .catalogue_track_status(object.as_ref()?, source.profile)
+            .catalogue_track_status(object, source.profile)
     });
-    let origin_span = glass
-        .filter(|_| interactive)
-        .and(object.as_ref())
+    let origin_span = interactive
+        .then_some(object.as_ref())
+        .flatten()
         .filter(|object| {
             matches!(
                 object.kind,
@@ -398,16 +389,8 @@ fn track_item(
         })
         .map(|_| cover_span(("home-feed-artwork", &identity, &item.id)));
     let opens_page = openable(source.provider, item);
-    let card = style.square_cover();
-    let body = track_layout(
-        source,
-        index,
-        item,
-        style,
-        opens_page,
-        glass.is_some(),
-        origin_span,
-    );
+    let _card = style.square_cover();
+    let body = track_layout(source, index, item, style, opens_page, origin_span);
     let control = if !interactive {
         div().id(identity.clone()).border_1()
     } else if opens_page {
@@ -416,20 +399,17 @@ fn track_item(
         let control = button(identity.clone(), item.title.clone(), order).aria_description(
             format!("Открыть в Mediadeka · {}", source.provider.display_name()),
         );
-        if let Some(material) = glass {
-            material.paint(control, Tone::Quiet)
-        } else {
-            control.hover(|style| style.bg(rgb(HOME_ITEM_HOVER)))
-        }
-        .on_activate(cx.listener(move |view, _, window, cx| {
-            if let Some(span) = origin_span {
-                view.navigate_from_artwork(span, window, cx, |view, window, cx| {
+        glass
+            .paint(control, Tone::Quiet)
+            .on_activate(cx.listener(move |view, _, window, cx| {
+                if let Some(span) = origin_span {
+                    view.navigate_from_artwork(span, window, cx, |view, window, cx| {
+                        open_track(&origin, item.clone(), view, window, cx)
+                    });
+                } else {
                     open_track(&origin, item.clone(), view, window, cx)
-                });
-            } else {
-                open_track(&origin, item.clone(), view, window, cx)
-            }
-        }))
+                }
+            }))
     } else {
         div()
             .id(identity.clone())
@@ -449,9 +429,6 @@ fn track_item(
         .w_full()
         .rounded(px(6.))
         .overflow_hidden()
-        .when(!card && glass.is_none(), |item| {
-            item.bg(rgb(HOME_ROW_BACKGROUND))
-        })
         .child(body);
     if !interactive {
         return control.into_any_element();
@@ -474,16 +451,9 @@ fn track_layout(
     item: &HomeItem,
     style: ItemStyle,
     opens_page: bool,
-    glass: bool,
     origin: Option<gpui::SpanId>,
 ) -> Div {
     let feature_tile = matches!(style, ItemStyle::Release | ItemStyle::Collection);
-    let centered = !glass && matches!(style, ItemStyle::Artist);
-    let title_size = match style {
-        ItemStyle::Release => 15.,
-        ItemStyle::Collection => 14.,
-        _ => 13.,
-    };
     let description = div()
         .min_w_0()
         .flex_1()
@@ -492,14 +462,10 @@ fn track_layout(
         .gap(px(2.))
         .child(
             card_title(item.title.clone())
-                .when(!glass, |title| {
-                    title.text_size(px(title_size)).line_height(px(17.))
-                })
-                .when(glass && !style.square_cover(), |title| {
+                .when(!style.square_cover(), |title| {
                     title.text_size(px(tokens::text::BODY))
                 })
-                .when(glass, |title| title.text_color(rgb(tokens::PRIMARY)))
-                .when(centered, |title| title.text_center()),
+                .text_color(rgb(tokens::PRIMARY)),
         )
         .when(!item.subtitle.is_empty(), |body| {
             body.child(
@@ -508,7 +474,6 @@ fn track_layout(
                     .text_size(px(12.))
                     .line_height(px(16.))
                     .text_color(secondary())
-                    .when(centered, |subtitle| subtitle.text_center())
                     .child(item.subtitle.clone()),
             )
         });
@@ -528,7 +493,7 @@ fn track_layout(
                     .color(secondary()),
             )
         });
-    let art = cover(source, index, item, style, glass);
+    let art = cover(source, index, item, style);
     let art = if let Some(span) = origin {
         shared_artwork(art, span, None)
     } else {
@@ -559,13 +524,10 @@ fn cover(
     index: usize,
     item: &HomeItem,
     style: ItemStyle,
-    glass: bool,
 ) -> Stateful<Div> {
-    let palette = HOME_COVER_PALETTE;
     let card = style.square_cover();
     let is_wave = item.id.starts_with("wave:");
     let artist_tile = matches!(style, ItemStyle::Artist);
-    let circular = !glass && (artist_tile || item.is_artist() || is_wave);
     let edge = if matches!(style, ItemStyle::Quick) {
         42.
     } else {
@@ -584,16 +546,7 @@ fn cover(
         .overflow_hidden()
         .when(card, |art| art.w_full().aspect_ratio(1.).rounded(px(6.)))
         .when(!card, |art| art.size(px(edge)).rounded(px(5.)))
-        .when(circular, |art| art.rounded_full());
-    let art = if glass {
-        art.bg(rgb(tokens::SURFACE))
-    } else {
-        art.bg(linear_gradient(
-            140.,
-            linear_color_stop(rgb(palette[index % palette.len()]), 0.),
-            linear_color_stop(rgb(HOME_COVER_SHADE), 1.),
-        ))
-    };
+        .bg(rgb(tokens::SURFACE));
     art.when(!is_wave || item.artwork.is_none(), |art| {
         art.child(
             Icon::new(if artist_tile {
@@ -602,30 +555,16 @@ fn cover(
                 IconName::Headphones
             })
             .pixel_size(px(if card { 31. } else { 15. }))
-            .color(if glass {
-                rgb(tokens::SECONDARY).into()
-            } else {
-                accent()
-            }),
+            .color(gpui::Hsla::from(rgb(tokens::SECONDARY))),
         )
     })
-    .when(glass, |art| {
-        art.child(fluid_artwork::thumbnail(
-            item.artwork.as_deref(),
-            card.then(|| ObjectRef::from_item(source.provider, item))
-                .flatten()
-                .as_ref()
-                .map(fluid_artwork::Seed::object),
-            px(if card { 6. } else { 5. }),
-            card,
-        ))
-    })
-    .when_some(item.artwork.as_deref().filter(|_| !glass), |art, url| {
-        art.child(artwork::remote_rounded(
-            url,
-            circular,
-            px(if card { 6. } else { 5. }),
-            card,
-        ))
-    })
+    .child(fluid_artwork::thumbnail(
+        item.artwork.as_deref(),
+        card.then(|| ObjectRef::from_item(source.provider, item))
+            .flatten()
+            .as_ref()
+            .map(fluid_artwork::Seed::object),
+        px(if card { 6. } else { 5. }),
+        card,
+    ))
 }

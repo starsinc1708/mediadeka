@@ -6,7 +6,7 @@ use gpui::{
     App, ClipboardItem, Context, Div, FontWeight, IntoElement, Role, SharedString, Stateful,
     Toggled, WeakEntity, Window, div, prelude::*, px,
 };
-use guise::{ColorName, Size, Switch, theme};
+use guise::{Size, Switch, theme};
 
 use crate::{
     storage::Store,
@@ -92,7 +92,7 @@ impl MainView {
                 })
                 .h(px(32.))
                 .px(px(12.))
-                .rounded(px(if glass.is_some() { 9. } else { 5. }))
+                .rounded(px(9.))
                 .text_size(px(12.5))
                 .font_weight(if selected {
                     FontWeight::SEMIBOLD
@@ -101,18 +101,15 @@ impl MainView {
                 })
                 .child(label)
                 .tab_stop(interactive);
-            match glass {
-                Some(glass) => glass.paint_enabled(
-                    control,
-                    if selected {
-                        Tone::Selected
-                    } else {
-                        Tone::Quiet
-                    },
-                    interactive,
-                ),
-                None => control,
-            }
+            glass.paint_enabled(
+                control,
+                if selected {
+                    Tone::Selected
+                } else {
+                    Tone::Quiet
+                },
+                interactive,
+            )
         };
 
         let mut pattern_row = div()
@@ -229,16 +226,13 @@ impl MainView {
                 .h(px(34.))
                 .gap(px(10.))
                 .px(px(11.))
-                .rounded(px(if glass.is_some() { 9. } else { 5. }))
+                .rounded(px(9.))
                 .text_size(px(12.5))
                 .child(label)
                 .child(
                     Switch::new(format!("appearance-visual-{flag}"))
                         .size(Size::Sm)
-                        .color(glass.map_or_else(
-                            || ColorName::Orange.into(),
-                            crate::ui::design_system::controls::switch_color,
-                        ))
+                        .color(crate::ui::design_system::controls::switch_color(glass))
                         .checked(enabled)
                         .disabled(!editable),
                 )
@@ -249,10 +243,7 @@ impl MainView {
                         view.update_visual(visual, window, cx);
                     }))
                 });
-            let control = match glass {
-                Some(glass) => glass.paint_enabled(control, Tone::Quiet, editable),
-                None => control,
-            };
+            let control = glass.paint_enabled(control, Tone::Quiet, editable);
             effects_row = effects_row.child(control.when(missing_refraction, |control| {
                 control.aria_description("Доступна при включённом преломлении")
             }));
@@ -313,18 +304,15 @@ impl MainView {
                     visual.pattern = PatternSelection::Fixed(pattern);
                     view.update_visual(visual, window, cx);
                 }));
-                let card = match glass {
-                    Some(glass) => glass.paint_enabled(
-                        card,
-                        if selected {
-                            Tone::Selected
-                        } else {
-                            Tone::Quiet
-                        },
-                        interactive,
-                    ),
-                    None => card,
-                };
+                let card = glass.paint_enabled(
+                    card,
+                    if selected {
+                        Tone::Selected
+                    } else {
+                        Tone::Quiet
+                    },
+                    interactive,
+                );
                 grid = grid.child(card);
             }
             #[cfg(feature = "capture")]
@@ -352,8 +340,8 @@ impl MainView {
             .flex_col()
             .gap(px(12.))
             .child(pattern_row)
-            .child(Percentage::Intensity.row(visual, material_editable, glass.is_some(), cx))
-            .child(Percentage::Speed.row(visual, material_editable, glass.is_some(), cx))
+            .child(Percentage::Intensity.row(visual, material_editable, cx))
+            .child(Percentage::Speed.row(visual, material_editable, cx))
             .when(
                 material_editable || (interactive && visual.audio.enabled),
                 |panel| {
@@ -374,36 +362,33 @@ impl MainView {
             .child(div().flex_1().min_w_0().child(Percentage::Opacity.row(
                 visual,
                 material_editable,
-                glass.is_some(),
                 cx,
             )))
             .child(div().flex_1().min_w_0().child(Percentage::Blur.row(
                 visual,
                 material_editable && visual.effects.enabled(VisualFlags::REFRACTION),
-                glass.is_some(),
                 cx,
             )));
-        let neutral_control = button("appearance-neutral-background", "Нейтральный фон", 830)
-            .role(Role::Switch)
-            .aria_toggled(Toggled::from(neutral))
-            .h(px(36.))
-            .px(px(12.))
-            .gap(px(8.))
-            .tab_stop(interactive)
-            .child("Нейтральный фон")
-            .child(
-                Switch::new("appearance-neutral-background-state")
-                    .size(Size::Sm)
-                    .color(glass.map_or_else(
-                        || ColorName::Orange.into(),
-                        crate::ui::design_system::controls::switch_color,
-                    ))
-                    .checked(neutral)
-                    .disabled(!interactive),
+        let neutral_control = glass
+            .paint_enabled(
+                button("appearance-neutral-background", "Нейтральный фон", 830)
+                    .role(Role::Switch)
+                    .aria_toggled(Toggled::from(neutral))
+                    .h(px(36.))
+                    .px(px(12.))
+                    .gap(px(8.))
+                    .tab_stop(interactive)
+                    .child("Нейтральный фон")
+                    .child(
+                        Switch::new("appearance-neutral-background-state")
+                            .size(Size::Sm)
+                            .color(crate::ui::design_system::controls::switch_color(glass))
+                            .checked(neutral)
+                            .disabled(!interactive),
+                    ),
+                Tone::Quiet,
+                interactive,
             )
-            .when_some(glass, |control, glass| {
-                glass.paint_enabled(control, Tone::Quiet, interactive)
-            })
             .when(interactive, |control| {
                 control.on_activate(cx.listener(move |view, _, window, cx| {
                     let mut visual = view.appearance.visual;
@@ -444,8 +429,8 @@ impl MainView {
                     .items_center()
                     .gap(px(12.))
                     .child(
-                        match glass {
-                            Some(glass) => glass.paint_enabled(
+                        glass
+                            .paint_enabled(
                                 button("appearance-copy-preset", "Скопировать пресет", 870)
                                     .h(px(32.))
                                     .px(px(14.))
@@ -455,14 +440,8 @@ impl MainView {
                                     .child("Скопировать пресет JSON"),
                                 Tone::Outlined,
                                 interactive,
-                            ),
-                            None => button("appearance-copy-preset", "Скопировать пресет", 870)
-                                .h(px(32.))
-                                .px(px(14.))
-                                .rounded(px(5.))
-                                .child("Скопировать пресет JSON"),
-                        }
-                        .on_activate(cx.listener(|view, _, _, cx| view.copy_visual_preset(cx))),
+                            )
+                            .on_activate(cx.listener(|view, _, _, cx| view.copy_visual_preset(cx))),
                     )
                     .when_some(self.appearance_notice.as_ref(), |row, notice| {
                         row.child(
@@ -471,7 +450,7 @@ impl MainView {
                                 .accessibility_id("appearance-notice")
                                 .role(Role::Alert)
                                 .text_size(px(12.))
-                                .text_color(if glass.is_some_and(|material| !material.contrast()) {
+                                .text_color(if !glass.contrast() {
                                     gpui::Hsla::from(gpui::rgb(
                                         crate::ui::fluid_glass::tokens::SUCCESS,
                                     ))
@@ -482,8 +461,8 @@ impl MainView {
                         )
                     })
                     .child(
-                        match glass {
-                            Some(glass) => glass.paint_enabled(
+                        glass
+                            .paint_enabled(
                                 button("appearance-gallery-toggle", "Галерея шейдеров", 871)
                                     .role(Role::Button)
                                     .h(px(32.))
@@ -498,24 +477,14 @@ impl MainView {
                                     }),
                                 Tone::Outlined,
                                 interactive,
-                            ),
-                            None => button("appearance-gallery-toggle", "Галерея шейдеров", 871)
-                                .h(px(32.))
-                                .px(px(14.))
-                                .rounded(px(5.))
-                                .child(if gallery_open {
-                                    "Скрыть галерею"
-                                } else {
-                                    "Галерея шейдеров"
+                            )
+                            .on_toggle(
+                                gallery_open,
+                                cx.listener(|view, _, _, cx| {
+                                    view.gallery_open = !view.gallery_open;
+                                    cx.notify();
                                 }),
-                        }
-                        .on_toggle(
-                            gallery_open,
-                            cx.listener(|view, _, _, cx| {
-                                view.gallery_open = !view.gallery_open;
-                                cx.notify();
-                            }),
-                        ),
+                            ),
                     ),
             )
             .when(gallery_open, |section| section.child(gallery))
@@ -541,15 +510,11 @@ impl MainView {
     }
 
     fn persist_visual(&mut self) {
-        // The active shell and palette become the initial row values when the
-        // profile has none. On an existing row only the visual columns change.
-        match Store::open_default().and_then(|store| {
-            store.save_visual(
-                self.appearance.visual,
-                self.appearance.shell,
-                self.appearance.palette,
-            )
-        }) {
+        // The active palette becomes the initial row value when the profile has
+        // none. On an existing row only the visual columns change.
+        match Store::open_default()
+            .and_then(|store| store.save_visual(self.appearance.visual, self.appearance.palette))
+        {
             Ok(()) => self.appearance_error = None,
             Err(error) => {
                 self.appearance_error = Some(format!("Не удалось сохранить оформление: {error}"))

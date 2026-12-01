@@ -13,7 +13,7 @@ use crate::{
         design_system::controls::{ControlState, ControlVariant},
         fluid_glass::tokens::{self as fluid, size, space, text},
         labels::{connection_count, counted},
-        theme::{SOURCE_CHIP_BACKGROUND, SOURCE_ROW_HOVER, playlist, secondary},
+        theme::{playlist, secondary},
     },
 };
 
@@ -32,14 +32,13 @@ impl MainView {
             return div();
         };
         let accounts = home.accounts.as_slice();
-        let glass = self.uses_fluid_glass();
         let guest = matches!(home.session, ActiveSession::Guest);
         let full_text = if guest {
             "Гостевой вход".to_owned()
         } else {
             connection_count(accounts.len())
         };
-        let state = if glass { active_connection(home) } else { None };
+        let state = active_connection(home);
         let name = if let Some((provider, status, _)) = state {
             format!(
                 "Подключения · {full_text} · {}: {status}",
@@ -53,23 +52,17 @@ impl MainView {
         } else {
             counted(accounts.len(), "сервис", "сервиса", "сервисов")
         };
-        let card = button("home-accounts", name.clone(), 18)
-            .h(px(if glass {
-                size::SM
-            } else {
-                playlist::metrics::CONTROL
-            }))
-            .flex_none()
-            .gap(px(space::XS))
-            .px(px(if compact { 0. } else { space::SM }))
-            .rounded(px(playlist::RADIUS))
-            .when(!glass, |card| card.bg(rgb(SOURCE_CHIP_BACKGROUND)))
-            .when(!glass, |card| {
-                card.hover(|style| style.bg(rgb(SOURCE_ROW_HOVER)))
-            })
-            .when_some(self.glass_controls(cx), |card, material| {
-                ControlVariant::TextAction.paint(card, material, ControlState::default())
-            })
+        let card = ControlVariant::TextAction
+            .paint(
+                button("home-accounts", name.clone(), 18)
+                    .h(px(size::SM))
+                    .flex_none()
+                    .gap(px(space::XS))
+                    .px(px(if compact { 0. } else { space::SM }))
+                    .rounded(px(playlist::RADIUS)),
+                self.glass_controls(cx),
+                ControlState::default(),
+            )
             .when(compact || state.is_some(), |card| {
                 card.tooltip(guise::tooltip(name))
             })

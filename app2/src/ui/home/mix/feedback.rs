@@ -1,7 +1,6 @@
 use gpui::{
     AnyElement, App, Context, Div, IntoElement, Role, Stateful, Task, Window, div, prelude::*, px,
 };
-use guise::{Button, Size, Variant};
 
 use crate::{
     music::{
@@ -27,24 +26,14 @@ fn queue_action(
     label: &'static str,
     order: isize,
     enabled: bool,
-    fluid: bool,
     cx: &App,
     activate: impl Fn(&(), &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    if fluid {
-        return icons::text_action(id, label, None, false, text::CAPTION, order, enabled, cx)
-            .when(!enabled, |button| {
-                button.a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
-            })
-            .when(enabled, |button| button.on_activate(activate))
-            .into_any_element();
-    }
-    Button::new(id, label)
-        .size(Size::Xs)
-        .variant(Variant::Default)
-        .tab_order(order)
-        .disabled(!enabled)
-        .on_click(move |_, window, cx| activate(&(), window, cx))
+    icons::text_action(id, label, None, false, text::CAPTION, order, enabled, cx)
+        .when(!enabled, |button| {
+            button.a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
+        })
+        .when(enabled, |button| button.on_activate(activate))
         .into_any_element()
 }
 
@@ -84,7 +73,6 @@ impl MainView {
         }
         let mix = &self.home.mix;
         let busy = mix.feedback.is_saving() || mix.starting.is_some();
-        let fluid = self.uses_fluid_glass();
         let actions = recommended.into_iter().flat_map(|entry| {
             [
                 (
@@ -103,7 +91,6 @@ impl MainView {
                     label,
                     610 + index as isize,
                     !busy,
-                    fluid,
                     cx,
                     cx.listener(move |view, _, _, cx| {
                         view.save_queue_reaction(target.clone(), reaction, cx)
@@ -129,7 +116,6 @@ impl MainView {
                                 "Остановить волну",
                                 612,
                                 true,
-                                fluid,
                                 cx,
                                 cx.listener(|view, _, window, cx| {
                                     view.stop_recommendation_wave(cx);
@@ -143,7 +129,6 @@ impl MainView {
                                 "Остановить радио",
                                 613,
                                 true,
-                                fluid,
                                 cx,
                                 cx.listener(|view, _, window, cx| {
                                     view.stop_contextual_radio(cx);

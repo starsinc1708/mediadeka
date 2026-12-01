@@ -30,7 +30,7 @@ trap cleanup EXIT
 
 mkdir "$work/extracted" "$work/gui-profile" "$work/audio-profile" \
     "$work/soloist-profile" "$work/jellyfin-profile" "$work/soundcloud-profile"
-unset MEDIADEKA_GUI MEDIADEKA_LIBMPV_PATH
+unset MEDIADEKA_LIBMPV_PATH
 export MEDIADEKA_PROFILE_DIR="$work/gui-profile"
 
 check_gui_profile() {

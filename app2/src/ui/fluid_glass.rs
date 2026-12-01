@@ -523,10 +523,14 @@ impl Render for Backdrop {
         let trace = self.audio.waveform();
         #[cfg(feature = "capture")]
         let trace = trace.filter(|_| !self.hide_waveform_for_capture);
+        // f32 seconds lose frame-level precision after a few days. Wrap the
+        // shader clock at an hour so grain and glitch keep stepping.
+        const SHADER_TIME_WRAP: f64 = 3600.;
+        let shader_time = (shader_phase.as_secs_f64() % SHADER_TIME_WRAP) as f32;
         div().size_full().child(graphics::layer(
             geometry,
             dock,
-            shader_phase.as_secs_f32(),
+            shader_time,
             motion,
             palette,
             if optics {

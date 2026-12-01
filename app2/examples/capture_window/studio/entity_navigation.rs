@@ -74,10 +74,7 @@ pub(crate) fn run_known_release(
     )?;
     fs::create_dir_all(&output)?;
     // The acceptance process exclusively owns the supplied isolated profile.
-    unsafe {
-        env::set_var("MEDIADEKA_GUI", "3");
-        env::set_var("MEDIADEKA_PROFILE_DIR", profile);
-    }
+    unsafe { env::set_var("MEDIADEKA_PROFILE_DIR", profile) };
     let scene = super::HERO_SCENES[0];
     mediadeka::application().run(move |cx| {
         let view = mediadeka::open_capture_window(cx, super::layout(scene))

@@ -17,8 +17,8 @@ pub(crate) fn check_automatic_queue(entries: Vec<QueueEntry>, peak: impl FnOnce(
     let unlinked = entries[0].clone();
     let mut cx = TestAppContext::single();
     let window = cx.add_window(|window, cx| {
-        crate::ui::theme::install(cx, false);
-        MainView::new(window, cx, false, Some(true), false, Appearance::classic())
+        crate::ui::theme::install(cx);
+        MainView::new(window, cx, false, Some(true), Appearance::default())
     });
     window
         .update(&mut cx, |view, _, cx| {

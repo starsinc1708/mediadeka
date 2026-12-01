@@ -31,19 +31,14 @@ pub(in crate::ui) fn editor(
     id: &'static str,
     placeholder: &'static str,
     tab_order: isize,
-    classic_size: Size,
-    fluid: bool,
     cx: &mut Context<TextInput>,
 ) -> TextInput {
-    let field = TextInput::new(cx)
+    TextInput::new(cx)
         .id(id)
         .placeholder(placeholder)
-        .tab_order(tab_order);
-    if fluid {
-        field.size(Size::Sm).embedded()
-    } else {
-        field.size(classic_size).bare(true)
-    }
+        .tab_order(tab_order)
+        .size(Size::Sm)
+        .embedded()
 }
 
 #[derive(Clone, Copy)]
@@ -233,19 +228,11 @@ impl GalleryInputs {
     pub(in crate::ui) fn new(cx: &mut Context<MainView>) -> Self {
         Self {
             global: cx.new(|cx| {
-                editor(
-                    GALLERY_GLOBAL,
-                    "Поиск по всей музыке",
-                    140,
-                    Size::Xs,
-                    true,
-                    cx,
-                )
-                .short_placeholder("Поиск музыки")
+                editor(GALLERY_GLOBAL, "Поиск по всей музыке", 140, cx)
+                    .short_placeholder("Поиск музыки")
             }),
             local: cx.new(|cx| {
-                editor(GALLERY_LOCAL, "Поиск в плейлисте", 142, Size::Xs, true, cx)
-                    .short_placeholder("Поиск")
+                editor(GALLERY_LOCAL, "Поиск в плейлисте", 142, cx).short_placeholder("Поиск")
             }),
         }
     }

@@ -1,15 +1,8 @@
-use gpui::{
-    Div, FontWeight, Pixels, Role, Stateful, div, linear_color_stop, linear_gradient, prelude::*,
-    px, rgb,
-};
+use gpui::{Div, FontWeight, Role, Stateful, div, prelude::*, px};
 
 use crate::{
     music::ObjectKind,
-    ui::{
-        components::{artwork, music::cover},
-        fluid_glass::{artist_portrait::ArtistPortrait, artwork::Seed, tokens},
-        theme::{ELEVATED, WINDOW, surface_border},
-    },
+    ui::fluid_glass::{artist_portrait::ArtistPortrait, artwork::Seed, tokens},
 };
 
 use super::super::detail_style::{self, HeroSize, ReleasePresentation};
@@ -19,20 +12,11 @@ fn reveal(body: Div, motion: Option<HeroMotion>) -> Div {
     body.when_some(motion, |body, motion| body.opacity(motion.opacity()))
 }
 
-const FEATURE_MIN_WIDTH: f32 = 900.;
-const FEATURE_HEIGHT: f32 = 316.;
-const FEATURE_INSET: f32 = 24.;
-const FEATURE_GAP: f32 = 32.;
-const FEATURE_CONTENT_SHARE: f32 = 0.56;
-const FEATURE_TEXT_MAX_WIDTH: f32 = 620.;
-
 pub(super) struct Hero {
     compact: bool,
     artist: bool,
     content_width: f32,
-    hide_portrait: bool,
-    feature_body_width: Option<f32>,
-    fluid: Option<HeroSize>,
+    size: HeroSize,
     stage: bool,
     short_release: bool,
 }
@@ -58,57 +42,33 @@ impl Hero {
         content_width: f32,
         compact: bool,
         short: bool,
-        has_image: bool,
-        glass: bool,
         release: ReleasePresentation,
     ) -> Self {
-        let fluid = glass.then(|| match kind {
-            ObjectKind::Album => HeroSize::release(content_width, compact || short, release),
-            ObjectKind::Artist => HeroSize::fluid(content_width, compact || short, true),
-            ObjectKind::Track | ObjectKind::Station => {
-                HeroSize::detail(content_width, compact || short)
-            }
-            _ => HeroSize::fluid(content_width, compact || short, false),
-        });
-        let mut hero = Self {
+        let compact = compact || short;
+        let size = match kind {
+            ObjectKind::Album => HeroSize::release(content_width, compact, release),
+            ObjectKind::Artist => HeroSize::fluid(content_width, compact, true),
+            ObjectKind::Track | ObjectKind::Station => HeroSize::detail(content_width, compact),
+            _ => HeroSize::fluid(content_width, compact, false),
+        };
+        Self {
             compact,
             artist: kind == ObjectKind::Artist,
             content_width,
-            hide_portrait: false,
-            feature_body_width: None,
-            fluid,
-            stage: fluid.is_some()
-                && matches!(
-                    kind,
-                    ObjectKind::Album
-                        | ObjectKind::Artist
-                        | ObjectKind::Playlist
-                        | ObjectKind::Collection
-                ),
+            size,
+            stage: matches!(
+                kind,
+                ObjectKind::Album
+                    | ObjectKind::Artist
+                    | ObjectKind::Playlist
+                    | ObjectKind::Collection
+            ),
             short_release: kind == ObjectKind::Album && release != ReleasePresentation::Album,
-        };
-        if glass {
-            hero.compact = compact || short;
-            return hero;
         }
-        if !short
-            && content_width >= FEATURE_MIN_WIDTH
-            && matches!(kind, ObjectKind::Artist | ObjectKind::Album)
-        {
-            hero.hide_portrait = hero.artist && has_image;
-            let artwork_room = if hero.hide_portrait {
-                0.
-            } else {
-                hero.feature_edge() + FEATURE_GAP
-            };
-            let body_width = content_width * FEATURE_CONTENT_SHARE - FEATURE_INSET - artwork_room;
-            hero.feature_body_width = Some(body_width.min(FEATURE_TEXT_MAX_WIDTH));
-        }
-        hero
     }
 
     pub(super) fn is_feature(&self) -> bool {
-        self.feature_body_width.is_some() || (self.fluid.is_some() && !self.compact)
+        !self.compact
     }
 
     pub(super) fn stage(&self) -> bool {
@@ -116,29 +76,12 @@ impl Hero {
     }
 
     pub(super) fn title(&self, title: Stateful<Div>, full_title: &str) -> Stateful<Div> {
-        if let Some(size) = self.fluid {
-            detail_style::title(title, detail_style::title_size(size.title, full_title), 2)
-                .when(self.artist, |title| title.font_weight(FontWeight::BOLD))
-        } else if self.is_feature() {
-            let (size, line) = if self.hide_portrait {
-                (64., 66.)
-            } else if self.artist {
-                (52., 56.)
-            } else {
-                (50., 54.)
-            };
-            title
-                .text_size(px(size))
-                .line_height(px(line))
-                .line_clamp(2)
-        } else {
-            let size = match (self.compact, self.artist) {
-                (true, _) => 27.,
-                (false, true) => 40.,
-                (false, false) => 35.,
-            };
-            title.text_size(px(size))
-        }
+        detail_style::title(
+            title,
+            detail_style::title_size(self.size.title, full_title),
+            2,
+        )
+        .when(self.artist, |title| title.font_weight(FontWeight::BOLD))
     }
 
     pub(super) fn body(&self) -> Div {
@@ -148,14 +91,9 @@ impl Hero {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .when(self.fluid.is_some() && !self.compact, |body| {
-                body.gap(px(10.))
-            })
+            .when(!self.compact, |body| body.gap(px(10.)))
             .when(self.stage, |body| {
                 body.gap(px(if self.compact { 4. } else { 12. }))
-            })
-            .when_some(self.feature_body_width, |body, width| {
-                body.max_w(px(width)).gap(px(8.))
             })
     }
 
@@ -167,46 +105,13 @@ impl Hero {
         high_contrast: bool,
         motion: Option<HeroMotion>,
     ) -> Div {
-        let HeroArtwork {
-            image,
-            banner,
-            fallback,
-            ..
-        } = art;
-        if let Some(size) = self.fluid {
-            if self.stage {
-                return self.stage_frame(size, art, body, aside, high_contrast, motion);
-            }
-            return self.fluid_frame(size, image, fallback, body, motion);
+        if self.stage {
+            return self.stage_frame(self.size, art, body, aside, high_contrast, motion);
         }
-        let edge = self.artwork_edge();
-        let frame = div().flex().items_center().relative().overflow_hidden();
-        let frame = if self.is_feature() {
-            frame
-                .min_h(px(FEATURE_HEIGHT))
-                .gap(px(FEATURE_GAP))
-                .px(px(FEATURE_INSET))
-                .py(px(28.))
-                .bg(rgb(WINDOW))
-                .child(artwork::hero_backdrop(
-                    image,
-                    banner,
-                    rgb(WINDOW).into(),
-                    if self.artist {
-                        artwork::HeroBackdrop::Portrait
-                    } else {
-                        artwork::HeroBackdrop::Feature
-                    },
-                ))
-        } else {
-            self.panel(frame, image, banner, px(edge))
-        };
-        let radius = if self.artist { edge / 2. } else { 12. };
-        frame
-            .when(!self.hide_portrait, |frame| {
-                frame.child(cover(image, edge, radius, true))
-            })
-            .child(body)
+        let HeroArtwork {
+            image, fallback, ..
+        } = art;
+        self.fluid_frame(self.size, image, fallback, body, motion)
     }
 
     fn stage_frame(
@@ -317,45 +222,5 @@ impl Hero {
             .py(px(size.vertical_inset))
             .child(artwork)
             .child(reveal(body, motion))
-    }
-
-    fn panel(&self, frame: Div, image: Option<&str>, banner: Option<&str>, edge: Pixels) -> Div {
-        let radius = px(16.);
-        frame
-            .gap(px(if self.compact { 13. } else { 23. }))
-            .p(px(if self.compact { 12. } else { 20. }))
-            .rounded(radius)
-            .border_1()
-            .border_color(surface_border())
-            .bg(linear_gradient(
-                115.,
-                linear_color_stop(rgb(ELEVATED), 0.),
-                linear_color_stop(rgb(WINDOW), 0.9),
-            ))
-            .when(self.artist, |hero| {
-                hero.bg(rgb(WINDOW)).child(artwork::artist_backdrop(
-                    image,
-                    banner,
-                    edge,
-                    self.compact,
-                    radius,
-                ))
-            })
-    }
-
-    fn artwork_edge(&self) -> f32 {
-        if self.is_feature() {
-            self.feature_edge()
-        } else {
-            match (self.compact, self.artist) {
-                (true, _) => 96.,
-                (false, true) => 166.,
-                (false, false) => 142.,
-            }
-        }
-    }
-
-    fn feature_edge(&self) -> f32 {
-        if self.artist { 184. } else { 176. }
     }
 }

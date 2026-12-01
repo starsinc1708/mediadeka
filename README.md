@@ -37,7 +37,7 @@ rustup toolchain install 1.100.0 --profile minimal --component rustfmt --compone
 rustup target add --toolchain 1.100.0 x86_64-pc-windows-msvc
 rustup override set 1.100.0
 Push-Location app2
-cargo build --locked --features fluid-glass-default
+cargo build --locked
 Pop-Location
 ```
 
@@ -108,7 +108,7 @@ ZIP содержит `Mediadeka.app` с собственным libmpv и зав�
 ```sh
 runtime="$PWD/dist/runtime-linux-x64/libmpv.so.2"
 cd app2
-cargo +1.100.0 build --locked --bin mediadeka --features fluid-glass-default
+cargo +1.100.0 build --locked --bin mediadeka
 MEDIADEKA_PROFILE_DIR="$(mktemp -d)" cargo +1.100.0 test --locked --features capture --lib
 MEDIADEKA_LIBMPV_PATH="$runtime" MEDIADEKA_PROFILE_DIR="$(mktemp -d)" ./target/debug/mediadeka
 ```
@@ -121,7 +121,7 @@ MEDIADEKA_LIBMPV_PATH="$runtime" MEDIADEKA_PROFILE_DIR="$(mktemp -d)" ./target/d
 pwsh -File scripts/Build-Release.ps1
 ```
 
-Скрипт компилирует оптимизированную сборку с `--locked` и `fluid-glass-default`, скачивает закреплённую сборку libmpv и проверяет её SHA-256. В `dist/` появляются ZIP с `mediadeka.exe` и `libmpv-2.dll` и файл `SHA256SUMS.txt`. Файл `build-info.json` внутри ZIP указывает исходный коммит, версию Rust, хеши EXE и DLL и источник libmpv.
+Скрипт компилирует оптимизированную сборку с `--locked`, скачивает закреплённую сборку libmpv и проверяет её SHA-256. В `dist/` появляются ZIP с `mediadeka.exe` и `libmpv-2.dll` и файл `SHA256SUMS.txt`. Файл `build-info.json` внутри ZIP указывает исходный коммит, версию Rust, хеши EXE и DLL и источник libmpv.
 
 Для Linux и macOS готовые пакеты, команды и системные зависимости перечислены в разделе сборки выше. На каждой платформе CI проверяет её нативный пакет. [Нативный CI](.github/workflows/linux-macos.yml)
 

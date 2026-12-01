@@ -27,7 +27,7 @@ try {
     if (!$version) { throw 'Mediadeka version missing from Cargo metadata.' }
     $compiler = & rustc --version
     if ($LASTEXITCODE -ne 0) { throw 'Could not identify rustc.' }
-    & cargo build --release --locked --target $target --features fluid-glass-default
+    & cargo build --release --locked --target $target
     if ($LASTEXITCODE -ne 0) { throw 'Mediadeka build failed.' }
 } finally {
     Pop-Location
@@ -56,7 +56,7 @@ $buildInfo = Join-Path $package 'build-info.json'
     version = $version
     target = $target
     profile = 'release'
-    features = @('fluid-glass-default')
+    features = @()
     git_commit = $revision
     working_tree_dirty = $dirty
     rustc = $compiler

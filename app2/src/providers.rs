@@ -313,6 +313,15 @@ pub struct ProviderError {
     pub message: String,
 }
 
+/// A scoped provider worker panicked. Callers turn this into a normal error
+/// instead of re-panicking on the UI executor.
+pub(crate) fn worker_stopped() -> ProviderError {
+    ProviderError::new(
+        ErrorKind::Unavailable,
+        "Обработчик источника остановился. Повторите запрос.",
+    )
+}
+
 impl ProviderError {
     fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         Self {

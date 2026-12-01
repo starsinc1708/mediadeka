@@ -4,7 +4,7 @@ use crate::ui::{
     components::glass_control::{Kind, Material},
     design_system::materials::{self, Interaction, action as editorial},
     fluid_glass::tokens as fluid,
-    theme::{ACCENT, DIVIDER, PRIMARY, SLIDER_TRACK, fluid_high_contrast, focus_ring, playlist},
+    theme::fluid_high_contrast,
 };
 use gpui::{
     AccessibleAction, Background, Bounds, Context, Hsla, KeyDownEvent, Orientation, Pixels, Role,
@@ -25,8 +25,6 @@ pub(in crate::ui) struct Slider {
     pub max: f64,
     pub step: f64,
     pub enabled: bool,
-    pub playlist_presentation: bool,
-    pub fluid: bool,
 }
 
 pub(in crate::ui) struct SliderPreview<T: 'static> {
@@ -123,7 +121,7 @@ fn slider_view<T: 'static>(
         PointerInput::Preview(preview) => (Some(preview), None),
         PointerInput::LiveDrag(drag) => (None, Some(drag)),
     };
-    let high_contrast = settings.fluid && fluid_high_contrast(cx);
+    let high_contrast = fluid_high_contrast(cx);
     let accent = materials::accent(cx);
     let preview_color = if high_contrast {
         Hsla::from(rgb(fluid::contrast::ACCENT))
@@ -143,29 +141,15 @@ fn slider_view<T: 'static>(
                 rgb(fluid::contrast::ACCENT).into(),
                 Hsla::from(rgb(fluid::contrast::PRIMARY)),
             )
-        } else if settings.fluid {
+        } else {
             (
                 Hsla::from(rgb(editorial::HOVER)).alpha(0.16),
                 Hsla::from(rgb(editorial::HOVER)).alpha(0.10),
                 rgb(editorial::SURFACE).into(),
                 Hsla::from(rgb(editorial::SURFACE)),
             )
-        } else if settings.playlist_presentation {
-            (
-                Hsla::from(rgb(playlist::TRACK_LINE)),
-                Hsla::from(rgb(playlist::RULE)),
-                rgb(playlist::SIGNAL).into(),
-                Hsla::from(rgb(PRIMARY)),
-            )
-        } else {
-            (
-                Hsla::from(rgb(SLIDER_TRACK)),
-                Hsla::from(rgb(DIVIDER)),
-                rgb(ACCENT).into(),
-                Hsla::from(rgb(PRIMARY)),
-            )
         };
-    let thumb_size = if settings.fluid { 10. } else { 8. };
+    let thumb_size = 10.;
     let span = settings.max - settings.min;
     let ratio = if span > 0. {
         ((settings.value - settings.min) / span).clamp(0., 1.) as f32
@@ -228,7 +212,7 @@ fn slider_view<T: 'static>(
         .rounded(px(4.))
         .flex()
         .items_center()
-        .when(settings.enabled && settings.fluid, |track| {
+        .when(settings.enabled, |track| {
             track.group(FLUID_SLIDER_GROUP).active(move |style| {
                 style.bg(if high_contrast {
                     rgb(fluid::contrast::SURFACE).into()
@@ -262,13 +246,10 @@ fn slider_view<T: 'static>(
                                 .size(px(thumb_size))
                                 .rounded_full()
                                 .bg(thumb)
-                                .when(settings.fluid, |thumb| {
-                                    thumb
-                                        .border_1()
-                                        .border_color(state_accent)
-                                        .group_hover(FLUID_SLIDER_GROUP, move |style| {
-                                            style.bg(state_accent)
-                                        })
+                                .border_1()
+                                .border_color(state_accent)
+                                .group_hover(FLUID_SLIDER_GROUP, move |style| {
+                                    style.bg(state_accent)
                                 }),
                         )
                         .children(preview.as_ref().and_then(|preview| preview.fraction).map(
@@ -292,11 +273,9 @@ fn slider_view<T: 'static>(
                 .cursor_pointer()
                 .focus_visible(move |track| {
                     track.border_color(if high_contrast {
-                        rgb(fluid::contrast::ACCENT).into()
-                    } else if settings.fluid {
-                        rgb(fluid::control::FOCUS).into()
+                        Hsla::from(rgb(fluid::contrast::ACCENT))
                     } else {
-                        focus_ring()
+                        Hsla::from(rgb(fluid::control::FOCUS))
                     })
                 })
                 .when(drag.is_none(), |track| {

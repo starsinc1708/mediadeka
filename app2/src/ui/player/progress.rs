@@ -8,7 +8,7 @@ use crate::{
     ui::{
         components::{
             music::time_label,
-            slider::{Slider, SliderPreview, slider, slider_with_preview},
+            slider::{Slider, SliderPreview, slider_with_preview},
         },
         design_system::materials,
         fluid_glass::tokens::{contrast, space, text},
@@ -92,11 +92,10 @@ impl Render for Progress {
             duration,
             seekable,
         } = self.state;
-        let (playlist_presentation, fluid) =
-            self.player.upgrade().map_or((false, false), |player| {
-                let player = player.read(cx);
-                (player.compact_chrome(), player.fluid_chrome())
-            });
+        let playlist_presentation = self
+            .player
+            .upgrade()
+            .is_some_and(|player| player.read(cx).compact_chrome());
         let duration_label = duration.map_or_else(|| "—".to_owned(), time_label);
         let time_width = (duration_label.len() as f32 * 7.).max(34.);
         let seek = Slider {
@@ -104,59 +103,46 @@ impl Render for Progress {
             value: position,
             max: duration.unwrap_or(0.),
             step: 5.,
-            enabled: seekable && (!fluid || duration.is_some_and(|duration| duration > 0.)),
-            playlist_presentation,
-            fluid,
+            enabled: seekable && duration.is_some_and(|duration| duration > 0.),
         };
         let seek_id = "player-progress";
         let seek_title = "Позиция воспроизведения";
         let position_preview = self
             .preview
             .zip(duration)
-            .filter(|_| fluid && seek.enabled)
+            .filter(|_| seek.enabled)
             .map(|(fraction, duration)| f64::from(fraction) * duration);
-        let slider = if fluid {
-            slider_with_preview(
-                seek_id,
-                seek_title,
-                606,
-                seek,
-                Self::seek,
-                SliderPreview {
-                    fraction: self.preview,
-                    update: Self::set_preview,
-                },
-                cx,
-            )
-            .into_any_element()
-        } else {
-            slider(seek_id, seek_title, 606, seek, Self::seek, cx).into_any_element()
-        };
+        let slider = slider_with_preview(
+            seek_id,
+            seek_title,
+            606,
+            seek,
+            Self::seek,
+            SliderPreview {
+                fraction: self.preview,
+                update: Self::set_preview,
+            },
+            cx,
+        )
+        .into_any_element();
         let row = div()
             .w_full()
             .min_w_0()
             .flex()
             .items_center()
-            .gap(px(if fluid { space::XS } else { 6. }))
+            .gap(px(space::XS))
             .text_color(rgb(if playlist_presentation {
                 playlist::INK_SECONDARY
             } else {
                 SECONDARY
             }))
-            .text_size(px(if fluid {
-                text::CAPTION
-            } else if playlist_presentation {
-                11.
-            } else {
-                10.
-            }))
-            .when(fluid, |progress| {
-                progress.font_features(TABULAR_NUMERALS.clone())
-            })
+            .text_size(px(text::CAPTION))
+            .font_features(TABULAR_NUMERALS.clone())
             .child(
                 div()
                     .flex_none()
-                    .when(fluid, |time| time.w(px(time_width)).text_right())
+                    .w(px(time_width))
+                    .text_right()
                     .when(position_preview.is_some(), |time| {
                         let color = if fluid_high_contrast(cx) {
                             rgb(contrast::ACCENT).into()
@@ -168,12 +154,7 @@ impl Render for Progress {
                     .child(time_label(position_preview.unwrap_or(position))),
             )
             .child(slider)
-            .child(
-                div()
-                    .flex_none()
-                    .when(fluid, |time| time.w(px(time_width)))
-                    .child(duration_label),
-            );
+            .child(div().flex_none().w(px(time_width)).child(duration_label));
         #[cfg(feature = "capture")]
         let row = {
             let bounds = self.track_bounds.clone();

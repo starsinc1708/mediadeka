@@ -95,7 +95,6 @@ fn native_genius_credits_warm_and_follow_the_recording() {
             .args([TEST, "--exact", "--ignored", "--nocapture"])
             .env(CHILD, "1")
             .env("MEDIADEKA_PROFILE_DIR", profile.path())
-            .env("MEDIADEKA_GUI", "3")
             .status()
             .unwrap();
         assert!(status.success());

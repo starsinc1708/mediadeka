@@ -144,7 +144,7 @@ impl MainView {
         ]
         .into_iter()
         .filter(|(_, _, names)| !names.is_empty());
-        let ink = Ink::new(self.uses_fluid_glass(), self.fluid_high_contrast(cx));
+        let ink = Ink::new(true, self.fluid_high_contrast(cx));
         Some(
             div().child(
                 div()

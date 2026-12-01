@@ -121,16 +121,14 @@ impl MainView {
             let revision = player.queue_revision();
             let label = "Очистить предстоящие";
             let id = "queue-clear-upcoming";
-            let action = if let Some(material) = self.glass_controls(cx) {
-                panel_icon_action(id, label, IconName::ListX, 610, material, true)
-            } else {
-                button(id, label, 610)
-                    .size(px(fluid::size::XS))
-                    .flex_none()
-                    .justify_center()
-                    .hover(|style| style.bg(rgb(ELEVATED)))
-                    .child(Icon::new(IconName::ListX).pixel_size(px(16.)))
-            };
+            let action = panel_icon_action(
+                id,
+                label,
+                IconName::ListX,
+                610,
+                self.glass_controls(cx),
+                true,
+            );
             action
                 .aria_description("Текущий трек и прослушанное сохранятся")
                 .tooltip(guise::tooltip(label))
@@ -145,7 +143,6 @@ impl MainView {
                 }))
         });
         let on_playlist = self.music_page() == Page::Playlist;
-        let glass = self.uses_fluid_glass();
         let mut body = div()
             .id("right-panel-queue-body")
             .flex()
@@ -153,20 +150,8 @@ impl MainView {
             .flex_1()
             .min_h_0()
             .w_full()
-            .px(px(if glass {
-                fluid::space::MD
-            } else if on_playlist {
-                metrics::GAP
-            } else {
-                10.
-            }))
-            .pb(px(if glass {
-                fluid::space::SM
-            } else if on_playlist {
-                metrics::PAD
-            } else {
-                10.
-            }))
+            .px(px(fluid::space::MD))
+            .pb(px(fluid::space::SM))
             .child(
                 div()
                     .flex()
@@ -204,9 +189,7 @@ impl MainView {
         let list_state = self.panel.queue_list.clone();
         let panel_focus = self.panel.focus.clone();
         let row_focuses = Rc::new(RefCell::new(HashMap::new()));
-        let style = self
-            .uses_fluid_glass()
-            .then(|| track_row::Style::new(cx, self.fluid_high_contrast(cx)));
+        let style = track_row::Style::new(cx, self.fluid_high_contrast(cx));
         motion
             .borrow_mut()
             .prepare(now, cx.has_active_drag(), revision, current_index);
@@ -310,7 +293,7 @@ impl MainView {
                             count,
                             current,
                             on_playlist,
-                            style,
+                            Some(style),
                             Some(cx),
                         )
                         .on_activate(cx.listener(move |bar, _, _, cx| {
@@ -319,8 +302,8 @@ impl MainView {
                         .relative()
                         .top(offset - px(8. * (1. - appearance)))
                         .opacity(0.30 + 0.70 * appearance)
-                        .when(lifted, |row| row.opacity(0.))
-                        .when(style.is_some(), |row| {
+                        .when(lifted, |row| row.opacity(0.));
+                        let row = {
                             let state =
                                 window.use_keyed_state(("queue-row-focus", id), cx, |_, cx| {
                                     cx.focus_handle().tab_stop(true)
@@ -328,8 +311,8 @@ impl MainView {
                             let handle = state.read(cx).clone().tab_index(620 + index as isize);
                             row_focuses.borrow_mut().insert(id, handle.clone());
                             row.track_focus(&handle)
-                        })
-                        .when(style.is_some() && data.can_move(), |row| {
+                        };
+                        let row = row.when(data.can_move(), |row| {
                             let deletion = DeleteUpcoming {
                                 motion: motion.clone(),
                                 list: list_state.clone(),
@@ -347,7 +330,7 @@ impl MainView {
                                 width: Pixels::ZERO,
                                 height: px(FLUID_QUEUE_ROW_HEIGHT),
                                 shift: Pixels::ZERO,
-                                style: style.expect("Fluid queue row"),
+                                style,
                                 reduced,
                             };
                             row.aria_keyshortcuts("Alt+ArrowUp Alt+ArrowDown Delete")
@@ -396,14 +379,12 @@ impl MainView {
                                     },
                                 ))
                         });
-                        let row = if style.is_some() && !reduced && data.can_move() {
+                        let row = if !reduced && data.can_move() {
                             painted_fragment(row, queue_span(id), None)
                         } else {
                             row.into_any_element()
                         };
-                        let heading = if style.is_none() {
-                            None
-                        } else if current {
+                        let heading = if current {
                             Some(("queue-now-playing", "Сейчас играет"))
                         } else if current_index.is_some_and(|current| index == current + 1) {
                             Some(("queue-up-next", "Далее"))
@@ -426,9 +407,7 @@ impl MainView {
                                     .flex()
                                     .items_center()
                                     .text_size(px(fluid::text::CAPTION))
-                                    .text_color(
-                                        style.map_or_else(secondary, track_row::Style::secondary),
-                                    )
+                                    .text_color(track_row::Style::secondary(style))
                                     .child(label)
                             }))
                             .child(row)
@@ -438,7 +417,7 @@ impl MainView {
                 })
                 .size_full(),
                 ScrollSurface::VirtualList(self.panel.queue_list.clone()),
-                self.uses_fluid_glass(),
+                true,
                 Density::Panel,
             ))
             .children(outro)
@@ -451,7 +430,7 @@ impl MainView {
                         .right(px(8.))
                         .h(px(2.))
                         .rounded(px(1.))
-                        .bg(style.map_or_else(|| rgb(ACCENT).into(), |style| style.title(true))),
+                        .bg(style.title(true)),
                 )
             })
     }

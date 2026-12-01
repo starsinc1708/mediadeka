@@ -245,7 +245,12 @@ pub(super) fn home(
     let (audio, playlists) = std::thread::scope(|scope| {
         let audio = scope.spawn(|| home_items(&agent, &server, &header, user, "Audio"));
         let playlists = home_items(&agent, &server, &header, user, "Playlist");
-        (audio.join().expect("Jellyfin audio shelf"), playlists)
+        (
+            audio
+                .join()
+                .unwrap_or_else(|_| Err(super::worker_stopped())),
+            playlists,
+        )
     });
     let title = "Недавно добавленная музыка";
     let mut items = audio?;
@@ -296,19 +301,20 @@ fn home_items(
     user: &str,
     kind: &str,
 ) -> Result<Vec<HomeItem>, ProviderError> {
-    let value: Value = decode(
-        PROVIDER,
-        agent
-            .get(at(server, "Items").as_str())
-            .header("Authorization", header)
-            .query("UserId", user)
-            .query("Recursive", "true")
-            .query("IncludeItemTypes", kind)
-            .query("SortBy", "DateCreated")
-            .query("SortOrder", "Descending")
-            .query("Limit", HOME_LIMIT.to_string())
-            .call(),
-    )?;
+    let mut request = agent
+        .get(at(server, "Items").as_str())
+        .header("Authorization", header)
+        .query("UserId", user)
+        .query("Recursive", "true")
+        .query("IncludeItemTypes", kind)
+        .query("SortBy", "DateCreated")
+        .query("SortOrder", "Descending")
+        .query("Limit", HOME_LIMIT.to_string());
+    if kind == "Playlist" {
+        // A video playlist has no audio rows and cannot be played here.
+        request = request.query("MediaType", "Audio");
+    }
+    let value: Value = decode(PROVIDER, request.call())?;
     Ok(value["Items"]
         .as_array()
         .ok_or_else(|| invalid_response(PROVIDER))?

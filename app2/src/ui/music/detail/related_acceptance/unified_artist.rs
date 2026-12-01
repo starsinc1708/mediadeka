@@ -135,7 +135,6 @@ fn run_child(
         .env(CHILD, scene.name)
         .env(REOPEN, if reopen { "1" } else { "0" })
         .env("MEDIADEKA_PROFILE_DIR", profile)
-        .env("MEDIADEKA_GUI", "3")
         .env("HTTP_PROXY", "http://127.0.0.1:1")
         .env("HTTPS_PROXY", "http://127.0.0.1:1")
         .env("MEDIADEKA_NATIVE_RELATED_EVIDENCE", evidence)

@@ -1,5 +1,5 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
-use gpui::{Context, Image, ImageFormat, ParentElement, Render, TestAppContext, div};
+use gpui::{Context, Image, ImageFormat, ParentElement, Render, TestAppContext, div, px};
 use std::sync::Arc;
 
 use super::cache::CACHE_ENTRIES;
@@ -119,6 +119,4 @@ fn different_visible_sizes_share_original_after_the_disk_file_disappears() {
     context.run_until_parked();
     let large = context.update(|cx| cx.fetch_asset::<Artwork>(&card).flatten().unwrap());
     assert_eq!(large.image.size(0).width.0, 320);
-    assert_eq!(small.tint, large.tint);
-    assert_eq!(small.glow, large.glow);
 }

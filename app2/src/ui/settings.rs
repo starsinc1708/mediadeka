@@ -30,7 +30,7 @@ use super::{
     },
     design_system::controls::ControlVariant,
     fluid_glass::tokens::{self, radius, size, space, text},
-    theme::{ELEVATED, SETTINGS_ERROR_BACKGROUND},
+    theme::SETTINGS_ERROR_BACKGROUND,
 };
 #[cfg(feature = "capture")]
 pub(super) use appearance::menus::Samples as EditorialMenuSamples;
@@ -65,26 +65,14 @@ impl MainView {
     ) -> impl IntoElement {
         let interactive = !busy && !self.is_settings_login() && !self.soloist.is_open();
         let glass = self.glass_controls(cx);
-        let fluid = glass.is_some();
         let palette = theme(cx);
-        let gap = px(match (fluid, compact) {
-            (true, true) => space::LG,
-            (true, false) => space::SECTION,
-            (false, true) => 20.,
-            (false, false) => 38.,
-        });
+        let gap = px(if compact { space::LG } else { space::SECTION });
         let anchors: [SectionOffset; 4] = std::array::from_fn(|_| SectionOffset::default());
-        let section_size = match (fluid, compact) {
-            (true, true) => 20.,
-            (true, false) => text::SECTION_TITLE,
-            (false, true) => 19.,
-            (false, false) => 24.,
-        };
-        let title_size = match (fluid, compact) {
-            (true, true) => tokens::text::PAGE_TITLE_COMPACT,
-            (true, false) => tokens::text::PAGE_TITLE,
-            (false, true) => 29.,
-            (false, false) => 48.,
+        let section_size = if compact { 20. } else { text::SECTION_TITLE };
+        let title_size = if compact {
+            tokens::text::PAGE_TITLE_COMPACT
+        } else {
+            tokens::text::PAGE_TITLE
         };
         let title = div()
             .id("settings-title")
@@ -92,106 +80,90 @@ impl MainView {
             .role(Role::Heading)
             .aria_label("Настройки")
             .text_size(px(title_size))
-            .when(fluid, |title| title.line_height(px(title_size * 1.12)))
-            .font_weight(if fluid {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight(670.)
-            })
+            .line_height(px(title_size * 1.12))
+            .font_weight(FontWeight::SEMIBOLD)
             .child("Настройки");
-        div()
-            .w_full()
-            .flex()
-            .when(!fluid, |page| page.justify_center())
-            .child(
-                div()
-                    .id("settings-page")
-                    .accessibility_id("settings-page")
-                    .role(Role::Group)
-                    .aria_label("Настройки")
-                    .w_full()
-                    .max_w(px(if fluid { 1180. } else { 1080. }))
-                    .flex()
-                    .flex_col()
-                    .gap(if fluid && !compact {
-                        px(space::BLOCK)
-                    } else {
-                        gap
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .gap(gap)
-                            .when(!fluid, |header| header.flex_col())
-                            .when(fluid, |header| {
-                                header
-                                    .flex_wrap()
-                                    .items_end()
-                                    .justify_between()
-                                    .pb(px(if compact { 8. } else { 14. }))
-                                    .border_b_1()
-                                    .border_color(palette.border())
-                            })
-                            .child(title)
-                            .child(self.settings_shortcuts(&anchors, cx)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(gap)
-                            .items_start()
-                            .when(compact, |columns| columns.flex_col())
-                            .child(self.connection_services(
-                                home,
-                                interactive,
-                                compact,
-                                self.settings_section_heading(0, section_size, &anchors[0], cx),
-                                cx,
-                            ))
-                            .child(
-                                div()
-                                    .w_full()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(if compact { 16. } else { 24. }))
-                                    .when(!compact, |column| column.flex_1())
-                                    .child(self.settings_section_heading(
-                                        1,
-                                        section_size,
-                                        &anchors[1],
-                                        cx,
-                                    ))
-                                    .child(self.sound_download_settings(interactive, cx))
-                                    .child(artwork_cache::section(interactive, glass, cx))
-                                    .child(catalog_cache::section(interactive, glass, cx))
-                                    .child(self.like_settings(home, interactive, cx))
-                                    .child(self.genius_settings(interactive, cx)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .border_t_1()
-                            .border_color(palette.border())
-                            .pt(px(if compact { 14. } else { 24. }))
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.))
-                            .child(self.settings_section_heading(2, section_size, &anchors[2], cx))
-                            .child(self.listening_integration_settings(interactive, cx)),
-                    )
-                    .child(
-                        div()
-                            .border_t_1()
-                            .border_color(palette.border())
-                            .pt(px(if compact { 14. } else { 24. }))
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.))
-                            .child(self.settings_section_heading(3, section_size, &anchors[3], cx))
-                            .child(self.appearance_settings(compact, window, cx)),
-                    ),
-            )
+        div().w_full().flex().child(
+            div()
+                .id("settings-page")
+                .accessibility_id("settings-page")
+                .role(Role::Group)
+                .aria_label("Настройки")
+                .w_full()
+                .max_w(px(1180.))
+                .flex()
+                .flex_col()
+                .gap(if compact { gap } else { px(space::BLOCK) })
+                .child(
+                    div()
+                        .flex()
+                        .gap(gap)
+                        .flex_wrap()
+                        .items_end()
+                        .justify_between()
+                        .pb(px(if compact { 8. } else { 14. }))
+                        .border_b_1()
+                        .border_color(palette.border())
+                        .child(title)
+                        .child(self.settings_shortcuts(&anchors, cx)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(gap)
+                        .items_start()
+                        .when(compact, |columns| columns.flex_col())
+                        .child(self.connection_services(
+                            home,
+                            interactive,
+                            compact,
+                            self.settings_section_heading(0, section_size, &anchors[0], cx),
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(if compact { 16. } else { 24. }))
+                                .when(!compact, |column| column.flex_1())
+                                .child(self.settings_section_heading(
+                                    1,
+                                    section_size,
+                                    &anchors[1],
+                                    cx,
+                                ))
+                                .child(self.sound_download_settings(interactive, cx))
+                                .child(artwork_cache::section(interactive, glass, cx))
+                                .child(catalog_cache::section(interactive, glass, cx))
+                                .child(self.like_settings(home, interactive, cx))
+                                .child(self.genius_settings(interactive, cx)),
+                        ),
+                )
+                .child(
+                    div()
+                        .border_t_1()
+                        .border_color(palette.border())
+                        .pt(px(if compact { 14. } else { 24. }))
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(self.settings_section_heading(2, section_size, &anchors[2], cx))
+                        .child(self.listening_integration_settings(interactive, cx)),
+                )
+                .child(
+                    div()
+                        .border_t_1()
+                        .border_color(palette.border())
+                        .pt(px(if compact { 14. } else { 24. }))
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(self.settings_section_heading(3, section_size, &anchors[3], cx))
+                        .child(self.appearance_settings(compact, window, cx)),
+                ),
+        )
     }
 
     fn settings_shortcuts(
@@ -209,12 +181,6 @@ impl MainView {
             .flex()
             .flex_wrap()
             .gap(px(8.))
-            .when(glass.is_none(), |links| {
-                links
-                    .pb(px(10.))
-                    .border_b_1()
-                    .border_color(palette.border())
-            })
             .children(
                 SETTINGS_SECTIONS
                     .into_iter()
@@ -222,28 +188,27 @@ impl MainView {
                     .map(|(index, (id, title, _))| {
                         let anchor = anchors[index].clone();
                         let focus = self.settings_sections[index].clone();
-                        button(
-                            format!("{id}-shortcut"),
-                            format!("Перейти к разделу «{title}»"),
-                            20 + index as isize,
-                        )
-                        .h(px(if glass.is_some() { size::SM } else { 30. }))
-                        .px(px(space::SM))
-                        .gap(px(space::XS))
-                        .rounded(px(radius::CONTROL))
-                        .text_size(px(text::METADATA))
-                        .when_some(glass, |control, glass| glass.paint(control, Tone::Quiet))
-                        .when(glass.is_none(), |control| {
-                            control.hover(|style| style.bg(rgb(ELEVATED)))
-                        })
-                        .child(title)
-                        .child(
-                            Icon::new(IconName::ArrowDown)
-                                .pixel_size(px(text::METADATA))
-                                .color(palette.dimmed().hsla()),
-                        )
-                        .on_activate(cx.listener(
-                            move |view, _, window, cx| {
+                        glass
+                            .paint(
+                                button(
+                                    format!("{id}-shortcut"),
+                                    format!("Перейти к разделу «{title}»"),
+                                    20 + index as isize,
+                                )
+                                .h(px(size::SM))
+                                .px(px(space::SM))
+                                .gap(px(space::XS))
+                                .rounded(px(radius::CONTROL))
+                                .text_size(px(text::METADATA)),
+                                Tone::Quiet,
+                            )
+                            .child(title)
+                            .child(
+                                Icon::new(IconName::ArrowDown)
+                                    .pixel_size(px(text::METADATA))
+                                    .color(palette.dimmed().hsla()),
+                            )
+                            .on_activate(cx.listener(move |view, _, window, cx| {
                                 let Some(offset) = anchor.get() else {
                                     return;
                                 };
@@ -251,8 +216,7 @@ impl MainView {
                                 set_handle_offset(&view.scroll, offset);
                                 window.focus(&focus, cx);
                                 cx.notify();
-                            },
-                        ))
+                            }))
                     }),
             )
     }
@@ -313,7 +277,7 @@ impl MainView {
             .gap(px(8.))
             .when(!compact, |column| column.flex_1())
             .child(heading)
-            .when(glass.is_some() && home.accounts.is_empty(), |column| {
+            .when(home.accounts.is_empty(), |column| {
                 column.child(empty_state(
                     "settings-accounts-empty",
                     "Аккаунты не подключены",
@@ -332,14 +296,12 @@ impl MainView {
                         .py(px(9.))
                         .rounded(px(6.))
                         .bg(rgb(SETTINGS_ERROR_BACKGROUND))
-                        .when_some(glass, |alert, glass| {
-                            let ink = if glass.contrast() {
-                                tokens::contrast::PRIMARY
-                            } else {
-                                tokens::ERROR
-                            };
-                            glass.group(alert.border_1()).text_color(rgb(ink))
-                        })
+                        .border_1()
+                        .text_color(rgb(if glass.contrast() {
+                            tokens::contrast::PRIMARY
+                        } else {
+                            tokens::ERROR
+                        }))
                         .text_size(px(text::METADATA))
                         .child(issue.to_string()),
                 )
@@ -378,7 +340,6 @@ impl MainView {
         let connected = profile.is_some();
         let palette = theme(cx);
         let glass = self.glass_controls(cx);
-        let fluid = glass.is_some();
         let is_primary = matches!(self.state.home_view().map(|(view, _)| &view.session),
             Some(ActiveSession::Account { provider: current, .. }) if *current == provider);
         let operation = if connected { "sign-out" } else { "sign-in" };
@@ -389,17 +350,15 @@ impl MainView {
         };
         let name = provider.display_name();
         let id = format!("settings-{operation}-{}", provider.as_str());
-        let control = Button::new(id, label)
-            .variant(if connected {
-                Variant::Subtle
-            } else if fluid {
-                Variant::Default
-            } else {
-                Variant::Light
-            })
-            .when_some(glass, |button, material| {
-                ControlVariant::TextAction.text_button(button, material)
-            })
+        let control = ControlVariant::TextAction
+            .text_button(
+                Button::new(id, label).variant(if connected {
+                    Variant::Subtle
+                } else {
+                    Variant::Default
+                }),
+                glass,
+            )
             .tab_order(31 + index as isize)
             .accessible_name(format!("{label} · {name}"))
             .size(guise::Size::Xs)
@@ -409,13 +368,7 @@ impl MainView {
             .accessibility_id(format!("settings-provider-{}", provider.as_str()))
             .role(Role::Group)
             .aria_label(name)
-            .min_h(px(if compact {
-                45.
-            } else if fluid {
-                62.
-            } else {
-                56.
-            }))
+            .min_h(px(if compact { 45. } else { 62. }))
             .flex()
             .gap(px(12.))
             .items_center()
@@ -431,7 +384,7 @@ impl MainView {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(if fluid { text::CARD_TITLE } else { 14. }))
+                            .text_size(px(text::CARD_TITLE))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(palette.text())
                             .child(name),
@@ -439,7 +392,7 @@ impl MainView {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(if fluid { text::CAPTION } else { 12. }))
+                            .text_size(px(text::CAPTION))
                             .text_color(if is_primary {
                                 palette.primary()
                             } else {
@@ -456,21 +409,22 @@ impl MainView {
             )
             .children(profile.filter(|_| !is_primary).map(|profile| {
                 let profile_id = profile.id.clone();
-                Button::new(
-                    format!("settings-primary-{}", provider.as_str()),
-                    "Сделать основной",
-                )
-                .variant(Variant::Subtle)
-                .when_some(glass, |button, material| {
-                    ControlVariant::TextAction.text_button(button, material)
-                })
-                .accessible_name(format!("Сделать основной · {name}"))
-                .size(guise::Size::Xs)
-                .tab_order(36 + index as isize)
-                .disabled(!interactive)
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.run_account(provider, profile_id.clone(), cx)
-                }))
+                ControlVariant::TextAction
+                    .text_button(
+                        Button::new(
+                            format!("settings-primary-{}", provider.as_str()),
+                            "Сделать основной",
+                        )
+                        .variant(Variant::Subtle),
+                        glass,
+                    )
+                    .accessible_name(format!("Сделать основной · {name}"))
+                    .size(guise::Size::Xs)
+                    .tab_order(36 + index as isize)
+                    .disabled(!interactive)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.run_account(provider, profile_id.clone(), cx)
+                    }))
             }))
             .child(div().w(px(86.)).flex_none().child(if interactive {
                 control

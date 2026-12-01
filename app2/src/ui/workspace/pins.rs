@@ -315,7 +315,7 @@ impl MainView {
                         .size_full(),
                     ),
                 ScrollSurface::VirtualList(self.pins.list.clone()),
-                self.uses_fluid_glass(),
+                true,
                 Density::Panel,
             ))
             .map(|list| {
@@ -385,8 +385,7 @@ impl MainView {
             .departure
             .as_ref()
             .filter(|departure| {
-                self.uses_fluid_glass()
-                    && !self.reduced_motion
+                !self.reduced_motion
                     && !cx.reduce_motion()
                     && sample.unwrap_or_else(|| departure.started.elapsed()) < MOTION.normal()
             })
@@ -414,7 +413,6 @@ impl MainView {
         let appearing = self.pins.appearing.as_ref().filter(|(id, started)| {
             id == &pin.id
                 && started.elapsed() < MOTION.normal()
-                && self.uses_fluid_glass()
                 && !self.reduced_motion
                 && !cx.reduce_motion()
         });
@@ -509,11 +507,7 @@ impl MainView {
         };
         #[cfg(not(feature = "capture"))]
         let item = item.into_any_element();
-        if self.uses_fluid_glass() {
-            painted_fragment(item, span, motion)
-        } else {
-            item
-        }
+        painted_fragment(item, span, motion)
     }
 
     fn open_pinned(&mut self, id: PinId, window: &mut Window, cx: &mut Context<Self>) {

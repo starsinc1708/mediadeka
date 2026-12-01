@@ -30,7 +30,7 @@ pub fn run_linux_soundcloud_browser_helper() -> Result<(), String> {
 }
 
 #[cfg(feature = "capture")]
-pub use appearance::{GlassPalette, Shell};
+pub use appearance::GlassPalette;
 #[cfg(feature = "capture")]
 pub use ui::{
     CaptureLayout, MainView, open_capture_window, open_capture_window_visible,

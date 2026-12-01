@@ -198,15 +198,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
     };
     let high_contrast = match args.next() {
         None => false,
-        Some(flag) if flag == "--high-contrast" => {
-            let fluid = std::env::var_os("MEDIADEKA_GUI").is_some_and(|value| value == "3");
-            if !fluid {
-                return Err(
-                    io::Error::other("Для --high-contrast требуется MEDIADEKA_GUI=3.").into(),
-                );
-            }
-            true
-        }
+        Some(flag) if flag == "--high-contrast" => true,
         Some(_) => {
             return Err(io::Error::other(
                 "После режима проверки плейлиста допустим только --high-contrast.",
@@ -312,10 +304,6 @@ async fn capture(
         format!("Первый трек не в области просмотра: {before:?}"),
     )?;
     if mode == Mode::Viewport {
-        require(
-            window.update(cx, |view, _, _| view.uses_fluid_glass_for_capture())?,
-            "Проверка маски плейлиста требует Fluid Glass.".to_owned(),
-        )?;
         super::scroll_viewport::verify(
             window,
             scene,

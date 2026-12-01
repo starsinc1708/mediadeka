@@ -321,15 +321,8 @@ impl MainView {
             .update(cx, |player, cx| player.set_artwork_for_capture(url, cx));
     }
 
-    pub fn uses_fluid_glass_for_capture(&self) -> bool {
-        self.uses_fluid_glass()
-    }
-
-    pub fn saved_appearance_for_capture(&self) -> (&'static str, &'static str) {
-        (
-            self.appearance.shell.as_str(),
-            self.appearance.palette.as_str(),
-        )
+    pub fn saved_appearance_for_capture(&self) -> &'static str {
+        self.appearance.palette.as_str()
     }
 
     pub fn fluid_glass_theme_for_capture(&self, cx: &gpui::App) -> Option<&'static str> {

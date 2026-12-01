@@ -223,9 +223,7 @@ impl MainView {
             field.set_placeholder("Поиск в медиатеке", cx);
         });
         self.music.collections.init(location, cx);
-        if self.uses_fluid_glass()
-            && let Some(kind) = tab.collection_kind()
-        {
+        if let Some(kind) = tab.collection_kind() {
             self.music.collection_views.load(kind);
         }
         self.sync_library_local_playlists(cx);
@@ -460,14 +458,11 @@ impl MainView {
     }
 
     pub(in crate::ui) fn reveal_library_filter(&mut self) -> bool {
-        let glass = self.uses_fluid_glass();
         let library = &mut self.music.collections;
         if !library.shows_filter_controls() {
             return false;
         }
-        if glass {
-            library.filters_open = true;
-        }
+        library.filters_open = true;
         library.reveal();
         true
     }

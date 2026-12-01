@@ -238,7 +238,6 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
     }
     // This process owns the profile and proxy configuration. Set them before it starts GPUI.
     unsafe {
-        env::set_var("MEDIADEKA_GUI", "3");
         env::set_var("MEDIADEKA_PROFILE_DIR", profile.path());
         if matches!(
             checks,

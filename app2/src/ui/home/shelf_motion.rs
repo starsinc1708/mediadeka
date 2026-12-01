@@ -20,8 +20,7 @@ pub(super) struct ShelfTurn {
 
 impl MainView {
     pub(super) fn shelf_motion_enabled(&self, cx: &App) -> bool {
-        self.uses_fluid_glass()
-            && transition_motion_configured()
+        transition_motion_configured()
             && !self.reduced_motion
             && !cx.reduce_motion()
             && !self.fluid_high_contrast(cx)

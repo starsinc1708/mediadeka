@@ -30,7 +30,6 @@ fn verified_playlist_owner_uses_native_route() {
                     .args(["--exact", TEST, "--ignored", "--nocapture"])
                     .env(CHILD, mode)
                     .env("MEDIADEKA_PROFILE_DIR", profile.path())
-                    .env("MEDIADEKA_GUI", "3")
                     .status()
                     .unwrap()
                     .success()

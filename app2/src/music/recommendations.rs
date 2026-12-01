@@ -145,16 +145,22 @@ fn assemble_with(
             .map(|(provider, selections)| {
                 let region = &region;
                 let read = &read;
-                scope.spawn(move || {
-                    (
-                        provider,
-                        load_source(store, region, selections, cancelled, read),
-                    )
-                })
+                (
+                    provider,
+                    scope.spawn(move || {
+                        (
+                            provider,
+                            load_source(store, region, selections, cancelled, read),
+                        )
+                    }),
+                )
             })
             .collect::<Vec<_>>();
         jobs.into_iter()
-            .map(|job| job.join().expect("recommendation provider worker"))
+            .map(|(provider, job)| {
+                job.join()
+                    .unwrap_or_else(|_| (provider, Err(StoreError::InvalidData)))
+            })
             .collect::<Vec<_>>()
     });
     let mut playlists = Vec::new();

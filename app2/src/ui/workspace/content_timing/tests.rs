@@ -44,7 +44,6 @@ fn native_route_timing_waits_for_visible_catalog_data() {
             .args([TEST, "--exact", "--ignored", "--nocapture"])
             .env(CHILD, "1")
             .env("MEDIADEKA_PROFILE_DIR", profile.path())
-            .env("MEDIADEKA_GUI", "3")
             .status()
             .unwrap();
         assert!(status.success());

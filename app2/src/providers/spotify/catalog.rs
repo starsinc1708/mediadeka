@@ -15,7 +15,7 @@ use crate::{
         ArtistDetails, ArtistReleaseMetadata, MusicPage, ObjectKind, ObjectRef, ReleaseDetails,
         ReleaseKind, musicbrainz_artist_from_url,
     },
-    playlist::{ArtistCredit, PlaylistTrack},
+    playlist::{ArtistCredit, Media, PlaylistTrack},
     providers::{Credentials, ErrorKind, HomeItem, ProviderError, catalog, transport::*},
 };
 
@@ -730,6 +730,29 @@ fn search_entry(entry: &Value, kind: ObjectKind) -> Option<MusicPage> {
     ]
     .into_iter()
     .find_map(|images| artwork_from_images(PROVIDER, images));
+    if kind == ObjectKind::Track {
+        // The destination picker and cross-service match search consume the
+        // first track row; a page with only metadata is invisible to them.
+        page.tracks.push(PlaylistTrack {
+            id: page.reference.id.clone(),
+            title: page.title.clone(),
+            artist: page.artists.join(", "),
+            artists: page.artists.clone(),
+            artist_credits: page.artist_credits.clone(),
+            album: page.album.clone(),
+            album_ref: page.album_ref.clone(),
+            artwork: page.artwork.clone(),
+            added: None,
+            duration: page
+                .duration
+                .map(|millis| millis / 1000)
+                .filter(|secs| *secs > 0),
+            media: Some(Media::Provider {
+                provider: PROVIDER,
+                id: page.reference.id.clone(),
+            }),
+        });
+    }
     Some(page)
 }
 

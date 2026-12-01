@@ -22,9 +22,9 @@ use crate::{
 
 use super::{
     MainView,
-    components::{Activate, artwork, button},
+    components::{Activate, button},
     design_system::adaptive_layout::{AdaptiveContent, LayoutBand},
-    workspace::{Page, WorkspaceLayout},
+    workspace::Page,
 };
 use feeds::{Feed, FeedSource, Feeds};
 
@@ -32,7 +32,7 @@ pub(super) const SOUNDCLOUD_ACTIVITY: &str = "Лента подписок";
 
 #[derive(Clone, Copy)]
 struct Layout {
-    glass: Option<super::components::glass_control::Material>,
+    glass: super::components::glass_control::Material,
     compact: bool,
     short: bool,
     content_width: f32,
@@ -44,74 +44,41 @@ struct Layout {
 
 impl Layout {
     fn new(
-        workspace: WorkspaceLayout,
         height: gpui::Pixels,
-        adaptive: Option<AdaptiveContent>,
+        adaptive: AdaptiveContent,
+        glass: super::components::glass_control::Material,
     ) -> Self {
-        let WorkspaceLayout {
-            compact,
-            content_width,
-            width,
-            ..
-        } = workspace;
-        let content_width = adaptive.map_or(content_width, |layout| layout.width);
-        let compact = adaptive.map_or(compact, AdaptiveContent::compact);
+        let content_width = adaptive.width;
+        let compact = adaptive.compact();
         let short = compact && height < px(500.);
-        let columns = if let Some(layout) = adaptive {
-            match layout.band {
-                LayoutBand::Narrow => 3,
-                LayoutBand::Compact if short => 5,
-                LayoutBand::Compact => 4,
-                LayoutBand::Single => 5,
-                LayoutBand::Standard => 6,
-                LayoutBand::Expanded => 7,
-            }
-        } else if short {
-            5
-        } else if width >= 1470. {
-            7
-        } else if compact {
-            4
-        } else {
-            6
+        let columns = match adaptive.band {
+            LayoutBand::Narrow => 3,
+            LayoutBand::Compact if short => 5,
+            LayoutBand::Compact => 4,
+            LayoutBand::Single => 5,
+            LayoutBand::Standard => 6,
+            LayoutBand::Expanded => 7,
         };
         let quick_columns = if compact { 3 } else { 4 };
         let cell_width = |count| (content_width - 12. * (count - 1) as f32) / count as f32;
         Self {
-            glass: None,
+            glass,
             compact,
             short,
             content_width,
             columns,
             card_width: cell_width(columns).min(if short { 112. } else { 186. }),
             quick_columns,
-            quick_width: cell_width(quick_columns),
+            quick_width: cell_width(quick_columns).min(252.),
         }
-    }
-
-    fn with_glass(mut self, glass: Option<super::components::glass_control::Material>) -> Self {
-        if glass.is_some() {
-            self.quick_width = self.quick_width.min(252.);
-        }
-        self.glass = glass;
-        self
     }
 
     fn section_gap(self) -> f32 {
-        if self.glass.is_some() {
-            return if self.short { 16. } else { 32. };
-        }
-        if self.short {
-            9.
-        } else if self.compact {
-            18.
-        } else {
-            27.
-        }
+        if self.short { 16. } else { 32. }
     }
 
     fn continuation_rail(self) -> bool {
-        self.glass.is_some() && !self.short && self.content_width >= 1050.
+        !self.short && self.content_width >= 1050.
     }
 }
 
@@ -215,29 +182,23 @@ impl MainView {
     pub(super) fn home_feed(
         &self,
         home: Option<&crate::state::HomeView>,
-        workspace: WorkspaceLayout,
         window: &Window,
         refreshing: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         let glass = self.glass_controls(cx);
-        let adaptive = glass.map(|_| self.adaptive_content(window));
-        let layout =
-            Layout::new(workspace, window.viewport_size().height, adaptive).with_glass(glass);
+        let adaptive = self.adaptive_content(window);
+        let layout = Layout::new(window.viewport_size().height, adaptive, glass);
         let Some(home) = home else {
             let pending = skeleton::loading(
                 layout,
                 None,
                 (!self.reduced_motion).then(|| self.presentation_time()),
             );
-            return if layout.glass.is_some() {
-                div()
-                    .child(fluid::heading(layout).mb(px(layout.section_gap())))
-                    .child(pending)
-                    .into_any_element()
-            } else {
-                pending.into_any_element()
-            };
+            return div()
+                .child(fluid::heading(layout).mb(px(layout.section_gap())))
+                .child(pending)
+                .into_any_element();
         };
         let active = FeedSource::active(home);
         let sources = FeedSource::available(home);
@@ -282,9 +243,9 @@ impl MainView {
             self.combined_music_content(home, feeds, layout, cx)
                 .into_any_element()
         };
-        let heading = glass.map(|_| fluid::heading(layout));
+        let heading = fluid::heading(layout);
         let header = self.source_row(home, &active, &sources, refreshing, heading, cx);
-        let show_intro = layout.glass.is_some() && spotlight.is_none();
+        let show_intro = spotlight.is_none();
         let has_listening = spotlight.is_some() || continuation.is_some();
         let listening =
             if layout.continuation_rail() && spotlight.is_some() && continuation.is_some() {

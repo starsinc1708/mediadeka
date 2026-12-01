@@ -1,6 +1,6 @@
 use gpui::{
     ClipboardItem, Context, Div, ElementId, FocusHandle, KeyDownEvent, Role, SharedString, Window,
-    div, prelude::*, px, rgb,
+    div, prelude::*, px,
 };
 use guise::IconName;
 
@@ -18,7 +18,7 @@ use crate::ui::{
         controls::{ControlState, ControlVariant},
         icons::{Glyph, animated_glyph},
     },
-    theme::{ACCENT, DIVIDER, ELEVATED, PLAYLIST_MENU_HOVER, PLAYLIST_MENU_SELECTED, playlist},
+    theme::playlist,
 };
 
 use super::{
@@ -30,7 +30,6 @@ use crate::ui::components::{Activate, button};
 
 const WIDTH: f32 = 235.;
 const LINKS_WIDTH: f32 = 278.;
-const ITEM_HEIGHT: f32 = 33.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::ui) enum MenuKind {
@@ -165,23 +164,14 @@ impl MainView {
                 .size(px(size))
                 .flex_none()
                 .justify_center();
-            if let Some(material) = material {
-                let trigger = if matches!(glyph, IconName::Ellipsis | IconName::EllipsisVertical) {
-                    trigger.child(animated_glyph(id, Glyph::More, expanded, 18., None, cx))
-                } else {
-                    trigger.child(overlay::menu_icon(glyph))
-                };
-                ControlVariant::GhostIcon
-                    .paint(trigger, material, ControlState::default())
-                    .when(!expanded, |trigger| trigger.tooltip(guise::tooltip(title)))
+            let trigger = if matches!(glyph, IconName::Ellipsis | IconName::EllipsisVertical) {
+                trigger.child(animated_glyph(id, Glyph::More, expanded, 18., None, cx))
             } else {
-                trigger
-                    .rounded(px(playlist::RADIUS))
-                    .text_color(rgb(playlist::INK_SECONDARY))
-                    .hover(|style| style.bg(rgb(playlist::HOVER)))
-                    .child(overlay::menu_icon(glyph))
-                    .when(!expanded, |trigger| trigger.tooltip(guise::tooltip(title)))
-            }
+                trigger.child(overlay::menu_icon(glyph))
+            };
+            ControlVariant::GhostIcon
+                .paint(trigger, material, ControlState::default())
+                .when(!expanded, |trigger| trigger.tooltip(guise::tooltip(title)))
         };
         let trigger = if kind == MenuKind::Import && self.playlist.local_busy {
             trigger
@@ -274,10 +264,6 @@ impl MainView {
     ) -> Option<Div> {
         let menu = self.playlist.menu.as_ref()?;
         let material = self.glass_controls(cx);
-        let playlist_menu = !matches!(
-            menu.kind,
-            MenuKind::ObjectTrack(_) | MenuKind::ObjectLinks { .. } | MenuKind::ObjectHero { .. }
-        );
         let width = if matches!(menu.kind, MenuKind::ObjectLinks { .. }) {
             LINKS_WIDTH
         } else {
@@ -285,21 +271,7 @@ impl MainView {
         };
         let focused = self.playlist.menu_focus.is_focused(window);
         let items = self.menu_items(menu);
-        let viewport = window.viewport_size();
-        let classic_height =
-            material
-                .is_none()
-                .then_some(if playlist_menu && viewport.height <= px(500.) {
-                    29.
-                } else {
-                    ITEM_HEIGHT
-                });
-        let layout = MenuLayout::new(window, width, classic_height);
-        let (selected, hover, rule) = if playlist_menu {
-            (playlist::SELECTED, playlist::HOVER, playlist::RULE)
-        } else {
-            (PLAYLIST_MENU_SELECTED, PLAYLIST_MENU_HOVER, DIVIDER)
-        };
+        let layout = MenuLayout::new(window, width);
         let count = items.len();
         let rules = items.iter().filter(|item| item.separator).count();
         let cursor = menu.selected.min(count.saturating_sub(1));
@@ -323,13 +295,6 @@ impl MainView {
             .on_key_down(
                 cx.listener(|view, event, window, cx| view.playlist_menu_key(event, window, cx)),
             )
-            .when(material.is_none(), |panel| {
-                panel.border_color(rgb(rule)).bg(rgb(if playlist_menu {
-                    playlist::POPOVER
-                } else {
-                    ELEVATED
-                }))
-            })
             .when(items.is_empty(), |panel| {
                 panel.child(
                     div()
@@ -363,43 +328,15 @@ impl MainView {
                     .role(Role::MenuItem)
                     .when(pointed && focused, |row| row.aria_active_descendant())
                     .when_some(checked, |row, checked| row.aria_selected(checked));
-                let row = if let Some(material) = material {
-                    overlay::menu_item(row, layout, material, pointed && focused)
-                } else {
-                    row.w_full()
-                        .h(px(layout.item_height))
-                        .flex_none()
-                        .px(px(7.))
-                        .gap(px(8.))
-                        .rounded(px(5.))
-                        .text_size(px(13.))
-                        .hover(move |style| style.bg(rgb(hover)))
-                        .when(pointed, |row| {
-                            row.bg(rgb(selected)).when(playlist_menu && focused, |row| {
-                                row.border_color(rgb(playlist::SELECTION_EDGE))
-                            })
-                        })
-                };
+                let row = overlay::menu_item(row, layout, material, pointed && focused);
                 let row = row.when(checked.is_none(), |row| {
-                    row.child(
-                        overlay::menu_icon(item.glyph).when(material.is_none(), |icon| {
-                            icon.color(gpui::Hsla::from(rgb(if playlist_menu {
-                                playlist::SIGNAL
-                            } else {
-                                ACCENT
-                            })))
-                        }),
-                    )
+                    row.child(overlay::menu_icon(item.glyph))
                 });
-                let rule = if let Some(material) = material {
-                    material
-                        .kind(crate::ui::design_system::materials::Kind::SmokedGlass)
-                        .style(crate::ui::design_system::materials::Interaction::Rest)
-                        .edge
-                        .unwrap_or_else(gpui::transparent_black)
-                } else {
-                    rgb(rule).into()
-                };
+                let rule = material
+                    .kind(crate::ui::design_system::materials::Kind::SmokedGlass)
+                    .style(crate::ui::design_system::materials::Interaction::Rest)
+                    .edge
+                    .unwrap_or_else(gpui::transparent_black);
                 div()
                     .when(item.separator, |group| group.child(layout.rule(rule)))
                     .child(
@@ -422,7 +359,7 @@ impl MainView {
             ),
             (count, rules),
             panel,
-            material.is_some() && !self.reduced_motion && !self.fluid_high_contrast(cx),
+            !self.reduced_motion && !self.fluid_high_contrast(cx),
             cx.listener(|view, _, window, cx| {
                 view.dismiss_playlist_overlay(window, cx);
                 cx.stop_propagation();
@@ -642,15 +579,10 @@ impl MainView {
             }
             (_, None) => radio.into_iter().collect(),
             (MenuKind::Columns { album, date }, Some(_)) => {
-                let glass = self.uses_fluid_glass();
-                let (show_album, added) = if glass {
-                    (
-                        self.track_column_visibility.shows(TrackColumn::Album),
-                        self.track_column_visibility.shows(TrackColumn::Date),
-                    )
-                } else {
-                    (ui.columns.album, ui.columns.added)
-                };
+                let (show_album, added) = (
+                    self.track_column_visibility.shows(TrackColumn::Album),
+                    self.track_column_visibility.shows(TrackColumn::Date),
+                );
                 let mut items = Vec::new();
                 if album {
                     items.push(Item::new(
@@ -674,15 +606,16 @@ impl MainView {
                         Command::Date,
                     ));
                 }
-                if glass {
-                    let separate = !items.is_empty();
-                    items.extend(TrackDensity::ALL.into_iter().enumerate().map(
-                        |(index, density)| {
+                let separate = !items.is_empty();
+                items.extend(
+                    TrackDensity::ALL
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, density)| {
                             Item::new(density.label(), IconName::List, Command::Density(density))
                                 .separated(index == 0 && separate)
-                        },
-                    ));
-                }
+                        }),
+                );
                 items
             }
             (MenuKind::Playlist | MenuKind::Track(_), Some(open)) => {
@@ -868,7 +801,7 @@ impl MainView {
                     self.playlist.notice = Some(format!("Не удалось сохранить плотность: {error}"));
                 }
             }
-            Command::Album | Command::Date if self.uses_fluid_glass() => {
+            Command::Album | Command::Date => {
                 let column = if matches!(command, Command::Album) {
                     TrackColumn::Album
                 } else {
@@ -878,8 +811,6 @@ impl MainView {
                     self.playlist.notice = Some(format!("Не удалось сохранить колонки: {error}"));
                 }
             }
-            Command::Album => self.playlist.columns.album = !self.playlist.columns.album,
-            Command::Date => self.playlist.columns.added = !self.playlist.columns.added,
         }
         cx.notify();
     }

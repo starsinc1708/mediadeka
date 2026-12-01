@@ -63,18 +63,11 @@ pub(super) fn check(
     }
     let filtered = frame(view, scene, directory, "tracks-filtered", cx)?;
     let tree = accessibility(raw, &directory.join("tracks-filtered-a11y.json"), cx)?;
-    let search_reveals_filters =
-        view.update(cx, |view, _, _| view.uses_fluid_glass_for_capture())?;
-    panel_state(&tree, search_reveals_filters)?;
+    panel_state(&tree, true)?;
     if !focused(&tree, "music-filter") {
         return Err(io::Error::other("Ctrl+F не сфокусировал поиск по медиатеке.").into());
     }
     require_applied(&filtered, QUERY, 1)?;
-
-    if !search_reveals_filters {
-        activate_control(raw, FILTERS, cx)?;
-        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
-    }
     activate_control(raw, RESET, cx)?;
     let reset = frame(view, scene, directory, "tracks-filters-reset", cx)?;
     if reset["query"] != QUERY
@@ -115,7 +108,7 @@ pub(super) fn check(
         "navigation_restored": restored,
         "reset": reset,
         "escape_restored_filter_focus": true,
-        "ctrl_f_revealed_filters": search_reveals_filters,
+        "ctrl_f_revealed_filters": true,
     }))
 }
 

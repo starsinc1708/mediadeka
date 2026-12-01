@@ -13,7 +13,6 @@ use crate::{
             Activate, button,
             content_state::{empty_state, error_state, loading_state, refresh_indicator},
             fluid_current_track_fill,
-            music::compact_control,
             overlay::{SelectChoice, SelectLabel},
             scroll_viewport::{Density, FluidScrollViewport},
             scrollbar::ScrollSurface,
@@ -24,7 +23,7 @@ use crate::{
         },
         fluid_glass::{ShellGeometry, tokens as fluid},
         panel,
-        theme::{ACCENT, ACTIVE, primary, secondary},
+        theme::secondary,
     },
 };
 
@@ -71,9 +70,7 @@ impl Render for LyricsView {
 
 impl LyricsView {
     pub(super) fn accent(&self, cx: &App) -> u32 {
-        if !self.fluid {
-            ACCENT
-        } else if crate::ui::theme::fluid_high_contrast(cx) {
+        if crate::ui::theme::fluid_high_contrast(cx) {
             fluid::contrast::ACCENT
         } else {
             fluid::selection::LIGHT
@@ -81,8 +78,7 @@ impl LyricsView {
     }
 
     fn header(&self, window: &Window, cx: &Context<Self>) -> Div {
-        let show_track = !self.fullscreen
-            || (!self.fluid && window.viewport_size().width < px(crate::ui::listening::WIDE_TEXT));
+        let show_track = !self.fullscreen;
         let player_track = self.entry.as_ref().map(|entry| &entry.track);
         div()
             .flex_none()
@@ -130,30 +126,24 @@ impl LyricsView {
                 const ID: &str = "lyrics-fullscreen-toggle";
                 const LABEL: &str = "Текст во весь экран";
                 let expand = cx.listener(|_, _: &(), _, cx| cx.emit(FullscreenRequested));
-                let action = if self.fluid {
-                    icons::ghost_icon_button(
-                        ID,
-                        LABEL,
-                        Glyph::Fullscreen,
-                        false,
-                        fluid::size::SM,
-                        561,
-                        true,
-                        cx,
-                    )
-                    .on_activate(expand)
-                    .into_any_element()
-                } else {
-                    compact_control(ID, LABEL, IconName::Maximize2, 561, true, self.fullscreen)
-                        .on_click(move |_, window, cx| expand(&(), window, cx))
-                        .into_any_element()
-                };
+                let action = icons::ghost_icon_button(
+                    ID,
+                    LABEL,
+                    Glyph::Fullscreen,
+                    false,
+                    fluid::size::SM,
+                    561,
+                    true,
+                    cx,
+                )
+                .on_activate(expand)
+                .into_any_element();
                 header.child(action)
             })
     }
 
     fn has_picker_footer(&self) -> bool {
-        self.fluid && !self.fullscreen && self.entry.is_some()
+        !self.fullscreen && self.entry.is_some()
     }
 
     fn picker_footer(&self, window: &Window, cx: &Context<Self>) -> Div {
@@ -194,9 +184,8 @@ impl LyricsView {
 
     fn source_picker(&self, window: &Window, cx: &Context<Self>) -> Div {
         let contrast = crate::ui::theme::fluid_high_contrast(cx);
-        let material = self.fluid.then(|| {
-            Material::new(Kind::SmokedGlass, materials::accent(cx)).high_contrast(contrast)
-        });
+        let material =
+            Material::new(Kind::SmokedGlass, materials::accent(cx)).high_contrast(contrast);
         let plain_source = self.plain_source();
         let plain_selected = self.display_plain && plain_source.is_some();
         let plain_label = plain_source.map(|source| format!("{} · Обычный текст", source.label()));
@@ -257,7 +246,7 @@ impl LyricsView {
                 }
             },
             material,
-            self.fluid && !cx.reduce_motion() && !contrast,
+            !cx.reduce_motion() && !contrast,
             window,
             cx,
         )
@@ -291,27 +280,17 @@ impl LyricsView {
             .pb(px(if compact { 4. } else { 12. }))
             .when(!self.follow, |list| {
                 const LABEL: &str = "К текущей строке";
-                let action = if self.fluid {
-                    icons::text_action(
-                        "lyrics-follow",
-                        LABEL,
-                        None,
-                        false,
-                        fluid::text::CAPTION,
-                        571,
-                        true,
-                        cx,
-                    )
-                    .self_start()
-                } else {
-                    button("lyrics-follow", LABEL, 571)
-                        .w_full()
-                        .h(px(25.))
-                        .px(px(7.))
-                        .text_size(px(11.))
-                        .text_color(rgb(self.accent(cx)))
-                        .child(LABEL)
-                };
+                let action = icons::text_action(
+                    "lyrics-follow",
+                    LABEL,
+                    None,
+                    false,
+                    fluid::text::CAPTION,
+                    571,
+                    true,
+                    cx,
+                )
+                .self_start();
                 list.child(action.on_activate(cx.listener(|view, _, window, cx| {
                     view.picker.focus_trigger(window, cx);
                     view.follow_current_line(cx);
@@ -361,7 +340,7 @@ impl LyricsView {
                     )
                     .children(self.genius_footer(cx)),
                 ScrollSurface::Area(self.scroll.clone()),
-                self.fluid,
+                true,
                 Density::Panel,
             ))
     }
@@ -413,9 +392,7 @@ impl LyricsView {
                 cx,
             )
         };
-        let material = self
-            .fluid
-            .then(|| crate::ui::design_system::controls::material(cx));
+        let material = Some(crate::ui::design_system::controls::material(cx));
         let action = |id, label, order, glyph: IconName| {
             button(id, label, order)
                 .h(px(if compact { 25. } else { 27. }))
@@ -481,49 +458,38 @@ impl LyricsView {
         let reduced = self.reduced_motion(cx);
         let sweep = active.then(|| self.active_sweep(reduced)).flatten();
         let accent = rgb(self.accent(cx));
-        let distance = self
+        let _distance = self
             .highlight
             .line
             .map_or(0, |current| current.abs_diff(index));
-        let depth = !self.fluid && self.fullscreen && self.follow && !active && !reduced;
-        let contrast = self.fluid && crate::ui::theme::fluid_high_contrast(cx);
+        let contrast = crate::ui::theme::fluid_high_contrast(cx);
         let primary: Hsla = if contrast {
             rgb(fluid::contrast::PRIMARY).into()
-        } else if self.fluid {
-            rgb(fluid::PRIMARY).into()
         } else {
-            primary()
+            rgb(fluid::PRIMARY).into()
         };
         let tone: Hsla = if contrast {
             rgb(fluid::contrast::SECONDARY).into()
-        } else if self.fluid {
-            rgb(fluid::SECONDARY).into()
-        } else if depth {
-            secondary()
-                .blend(gpui::Hsla::from(rgb(0x766b62)).alpha((distance.min(5) as f32) * 0.073))
         } else {
-            secondary()
+            rgb(fluid::SECONDARY).into()
         };
         let within_view = self.scroll.bounds_for_item(index).is_some_and(|bounds| {
             let mut onscreen = bounds;
             onscreen.origin += self.scroll.offset();
             onscreen.intersects(&self.scroll.bounds())
         });
-        let emphasis = if self.fluid && (within_view || active) {
+        let emphasis = if within_view || active {
             self.emphasis.amount(index, Instant::now(), reduced)
         } else {
             f32::from(u8::from(active))
         };
         let content = div()
             .min_w_0()
-            .when(
-                self.fluid && self.fullscreen && emphasis > 0. && !reduced,
-                |content| {
-                    content
-                        .layer_scale(1. + emphasis * 0.028)
-                        .layer_scale_origin(point(0., 0.5))
-                },
-            )
+            .when(self.fullscreen && emphasis > 0. && !reduced, |content| {
+                content
+                    .layer_scale(1. + emphasis * 0.028)
+                    .layer_scale_origin(point(0., 0.5))
+            })
             .child(karaoke::text(label.clone().into(), sweep, accent.into()));
         let style = |row: Div| {
             row.flex_1()
@@ -541,17 +507,10 @@ impl LyricsView {
         let ink = |row: Stateful<Div>| {
             let contrast_mix = if line.words.is_empty() {
                 emphasis
-            } else if self.fluid {
-                emphasis * 0.35
             } else {
-                0.
+                emphasis * 0.35
             };
             row.text_color(tone.blend(primary.alpha(contrast_mix)))
-                .when(depth && within_view && distance >= 2, |row| {
-                    row.blur(px((distance.min(5) - 1) as f32 * 0.28))
-                        .hover(|state| state.blur(px(0.)).text_color(secondary()))
-                        .focus(|state| state.blur(px(0.)).text_color(secondary()))
-                })
         };
         let row = if let Some(time_ms) = line.time_ms.filter(|_| seekable) {
             style(div())
@@ -584,11 +543,7 @@ impl LyricsView {
             .relative()
             .rounded(px(8.))
             .when(active && !self.fullscreen, |row| {
-                if self.fluid {
-                    row.bg(fluid_current_track_fill(contrast))
-                } else {
-                    row.bg(rgb(ACTIVE))
-                }
+                row.bg(fluid_current_track_fill(contrast))
             })
             .when(active && self.fullscreen, |row| {
                 row.child(

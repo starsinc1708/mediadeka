@@ -11,8 +11,8 @@ mod sound_details;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt, App, AppContext, Context, Div, Entity, EventEmitter, FocusHandle,
-    FontWeight, KeyDownEvent, Role, Stateful, Task, Window, div, prelude::*, px, relative, rgb,
+    App, AppContext, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, KeyDownEvent,
+    Role, Stateful, Task, Window, div, prelude::*, px, rgb,
 };
 use guise::{ActionIcon, IconName};
 
@@ -21,18 +21,15 @@ use super::listening::reveal;
 use super::music::detail::hero_motion::paint_offset;
 use super::{
     components::{
-        artwork, entity_link,
-        music::{compact_control, control, cover},
+        entity_link,
+        music::{compact_control, control},
         overlay::TriggerBounds,
     },
     design_system::icons::{self, Glyph},
     fluid_glass::{Geometry, artwork::Seed, tokens as fluid},
     likes::{Gesture, LikeAction, like_button},
-    playlist::{
-        artwork::track_cover,
-        navigation::{self, Destination},
-    },
-    theme::{DIVIDER, PRIMARY, SECONDARY, SURFACE, playlist, playlist::metrics},
+    playlist::navigation::{self, Destination},
+    theme::{SECONDARY, playlist, playlist::metrics},
 };
 pub(super) use controls::ControlKind;
 use controls::{Controls, LISTENING_COVER_ORDER};
@@ -53,9 +50,7 @@ use crate::{
 };
 
 pub(super) const PLAYBACK_POLL_INTERVAL: Duration = Duration::from_millis(150);
-const COVER_TRANSITION: Duration = Duration::from_millis(240);
 const AMBILIGHT_TRANSITION: Duration = Duration::from_millis(300);
-const LISTENING_SEEK_MAX: f32 = 900.;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Snapshot {
@@ -74,6 +69,7 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
+    #[cfg(test)]
     pub(super) fn highlights(
         &self,
         key: &PlaylistKey,
@@ -113,8 +109,6 @@ pub(super) struct PositionChanged(pub f64);
 pub(super) struct ListeningChanged(pub Option<ListeningSample>);
 
 struct CoverTransition {
-    previous: Option<String>,
-    revision: usize,
     started: Option<Instant>,
 }
 
@@ -151,7 +145,6 @@ pub(super) struct PlayerBar {
     listening_artwork_motion: Option<super::music::detail::hero_motion::HeroMotion>,
     listening_reveal: Option<super::music::detail::hero_motion::HeroMotion>,
     listening_reveal_frames: Option<Task<()>>,
-    fluid: bool,
     fluid_motion: bool,
     #[cfg(feature = "capture")]
     layout_probe: acceptance::LayoutProbe,
@@ -184,8 +177,8 @@ impl PlayerBar {
         }
     }
 
-    pub(super) fn new(reduced_motion: bool, fluid: bool, cx: &mut App) -> Entity<Self> {
-        let fluid_motion = fluid && super::fluid_glass::transition_motion_configured();
+    pub(super) fn new(reduced_motion: bool, cx: &mut App) -> Entity<Self> {
+        let fluid_motion = super::fluid_glass::transition_motion_configured();
         cx.new(|cx| Self {
             playback: Playback::new(),
             media: None,
@@ -228,7 +221,6 @@ impl PlayerBar {
             listening_artwork_motion: None,
             listening_reveal: None,
             listening_reveal_frames: None,
-            fluid,
             fluid_motion,
             #[cfg(feature = "capture")]
             layout_probe: acceptance::LayoutProbe::default(),
@@ -624,10 +616,6 @@ impl PlayerBar {
         self.playlist_presentation || self.listening_presentation
     }
 
-    fn fluid_chrome(&self) -> bool {
-        self.fluid
-    }
-
     fn skip_button(&self, forward: bool, compact: bool, cx: &Context<Self>) -> ActionIcon {
         let (id, label, icon, order) = if forward {
             ("player-next", "Следующий трек", IconName::SkipForward, 604)
@@ -662,14 +650,10 @@ impl PlayerBar {
             return button;
         }
         let index = usize::from(forward);
-        let button = button.when(self.fluid_chrome(), |button| {
-            button.track_focus(&self.skip_focus[index])
-        });
+        let button = button.track_focus(&self.skip_focus[index]);
         button.on_click(cx.listener(move |bar, _, window, cx| {
-            let focused = bar.fluid_chrome() && bar.skip_focus[index].is_focused(window);
-            if bar.fluid_chrome() {
-                icons::pulse(window, cx, id);
-            }
+            let focused = bar.skip_focus[index].is_focused(window);
+            icons::pulse(window, cx, id);
             bar.command(cx, skip);
             if focused && !available(&bar.playback) {
                 window.focus(&bar.queue_focus, cx);
@@ -777,75 +761,57 @@ impl PlayerBar {
             .and_then(|entry| entry.track.artwork.as_ref());
         if next != self.current_cover.as_ref() {
             let next = next.cloned();
-            let previous = std::mem::replace(&mut self.current_cover, next);
+            self.current_cover = next;
             self.cover_revision = self.cover_revision.wrapping_add(1);
-            self.cover_transition = (!self.reduced_motion).then_some(CoverTransition {
-                previous,
-                revision: self.cover_revision,
-                started: None,
-            });
+            self.cover_transition =
+                (!self.reduced_motion).then_some(CoverTransition { started: None });
         }
     }
 
     fn track_details(
         &mut self,
         compact: bool,
-        glass: Option<Geometry>,
-        layout: Option<Layout>,
+        geometry: Geometry,
+        layout: Layout,
         listening_tool: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let edge = glass.map_or_else(
-            || match (self.compact_chrome(), compact) {
-                (true, true) => metrics::THUMB,
-                (true, false) => metrics::ROW,
-                _ => cover_edge(compact),
-            },
-            Geometry::player_cover,
-        );
+        let edge = geometry.player_cover();
         let current = self.playback.current();
         let title = current.map_or("Сейчас ничего не играет", |entry| {
             entry.track.title.as_str()
         });
-        let detail = current.map_or(
-            if glass.is_some() {
-                "Выберите трек"
-            } else {
-                "Выберите трек в плейлисте"
+        let detail = current.map_or("Выберите трек", |entry| {
+            entry.track.artist.as_str()
+        });
+        let frame = self.fluid_cover.render(
+            fluid_cover::Source {
+                revision: self.cover_revision,
+                track: self
+                    .playback
+                    .current_index()
+                    .and_then(|index| self.playback.queued(index).map(|(id, _)| id)),
+                url: self.current_cover.as_deref(),
+                fallback: current.and_then(|entry| Seed::track(&entry.track)),
+                title,
+                artist: detail,
             },
-            |entry| entry.track.artist.as_str(),
+            edge,
+            self.reduced_motion,
+            window,
+            cx,
         );
-        let (image, labels) = if glass.is_some() {
-            let frame = self.fluid_cover.render(
-                fluid_cover::Source {
-                    revision: self.cover_revision,
-                    track: self
-                        .playback
-                        .current_index()
-                        .and_then(|index| self.playback.queued(index).map(|(id, _)| id)),
-                    url: self.current_cover.as_deref(),
-                    fallback: current.and_then(|entry| Seed::track(&entry.track)),
-                    title,
-                    artist: detail,
-                },
-                edge,
-                self.reduced_motion,
-                window,
-                cx,
-            );
-            (frame.cover, Some(frame.labels))
-        } else {
-            (self.legacy_cover(edge), None)
-        };
-        let image = if glass.is_some() && !self.listening_presentation {
+        let image = frame.cover;
+        let labels = frame.labels;
+        let image = if !self.listening_presentation {
             use super::music::detail::hero_motion::{PLAYER_ARTWORK_SPAN, shared_artwork};
             div().size(px(edge)).child(shared_artwork(
                 image,
                 PLAYER_ARTWORK_SPAN,
                 self.listening_artwork_motion,
             ))
-        } else if glass.is_some() {
+        } else {
             let replacement = div().size(px(edge)).flex().items_center().justify_center();
             replacement.when(!listening_tool, |replacement| {
                 replacement.child(
@@ -854,8 +820,6 @@ impl PlayerBar {
                         .color(gpui::Hsla::from(rgb(fluid::PRIMARY))),
                 )
             })
-        } else {
-            image
         };
         let artwork = self.listening_cover(image, edge, listening_tool, cx);
         let favorite = self.current().map(|_| {
@@ -865,7 +829,7 @@ impl PlayerBar {
                 "текущий трек ",
                 self.liked,
                 self.compact_chrome(),
-                self.fluid_chrome().then_some(cx as &App),
+                cx as &App,
                 cx.listener(|bar, gesture, _, cx| {
                     if let Some(entry) = bar.current()
                         && let Some(subject) = Subject::new(&entry.playlist, &entry.track)
@@ -878,11 +842,10 @@ impl PlayerBar {
                 }),
             )
         });
-        let title_size = match (self.fluid_chrome(), compact) {
-            (true, true) => fluid::text::BODY,
-            (true, false) => fluid::text::TRACK_TITLE,
-            (false, true) => 12.,
-            (false, false) => 14.,
+        let title_size = if compact {
+            fluid::text::BODY
+        } else {
+            fluid::text::TRACK_TITLE
         };
         let mut headline = div()
             .id("player-track")
@@ -892,30 +855,28 @@ impl PlayerBar {
             .min_w_0()
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(title_size));
-        let settled = labels.as_ref().is_none_or(|labels| {
-            matches!(labels.as_slice(), [(visible_title, visible_artist, opacity)]
-                if visible_title == title && visible_artist == detail && *opacity >= 0.999)
-        });
+        let settled = matches!(labels.as_slice(), [(visible_title, visible_artist, opacity)]
+                if visible_title == title && visible_artist == detail && *opacity >= 0.999);
         let current_link = settled.then_some(current).flatten();
-        let mut subtitle = if let Some(labels) = labels {
-            let title_height = if compact { 18. } else { 20. };
-            let detail_height = 15.;
-            headline = headline
-                .relative()
-                .h(px(title_height))
-                .overflow_hidden()
-                .line_height(px(title_height))
-                // Keep the link and the like control adjacent while the visible
-                // title crossfades in the same box.
-                .child(div().truncate().opacity(0.).child(title.to_owned()))
-                .children(labels.iter().map(|(title, _, opacity)| {
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .truncate()
-                        .opacity(*opacity)
-                        .child(title.clone())
-                }));
+        let title_height = if compact { 18. } else { 20. };
+        let detail_height = 15.;
+        headline = headline
+            .relative()
+            .h(px(title_height))
+            .overflow_hidden()
+            .line_height(px(title_height))
+            // Keep the link and the like control adjacent while the visible
+            // title crossfades in the same box.
+            .child(div().truncate().opacity(0.).child(title.to_owned()))
+            .children(labels.iter().map(|(title, _, opacity)| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .truncate()
+                    .opacity(*opacity)
+                    .child(title.clone())
+            }));
+        let mut subtitle =
             (!labels.iter().all(|(_, artist, _)| artist.trim().is_empty())).then(|| {
                 div()
                     .relative()
@@ -934,17 +895,7 @@ impl PlayerBar {
                                 .child(artist)
                         })
                     }))
-            })
-        } else {
-            headline = headline.truncate().child(title.to_owned());
-            (!detail.trim().is_empty()).then(|| {
-                div()
-                    .truncate()
-                    .text_size(px(11.))
-                    .text_color(rgb(SECONDARY))
-                    .child(detail.to_owned())
-            })
-        };
+            });
         if let Some(entry) = current_link {
             let open = Self::navigation_handler(cx);
             if let Some(target) = navigation::track_destination(&entry.playlist, &entry.track) {
@@ -957,11 +908,7 @@ impl PlayerBar {
             if !detail.trim().is_empty() {
                 subtitle = Some(entity_link::artist_list(
                     div()
-                        .text_size(px(if glass.is_some() {
-                            fluid::text::CAPTION
-                        } else {
-                            11.
-                        }))
+                        .text_size(px(fluid::text::CAPTION))
                         .line_height(px(15.))
                         .h(px(15.))
                         .text_color(rgb(SECONDARY)),
@@ -981,84 +928,59 @@ impl PlayerBar {
                 ));
             }
         }
-        let (headline, trailing_favorite) = if glass.is_some() || self.compact_chrome() {
-            (
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(match (glass.is_some(), compact) {
-                        (true, true) => 22.,
-                        (true, false) => fluid::size::SM,
-                        (false, true) => 18.,
-                        (false, false) => 20.,
-                    }))
-                    .gap(px(metrics::GAP_SMALL))
-                    .child(headline.tooltip(guise::tooltip(title.to_owned())))
-                    .children(favorite)
-                    .into_any_element(),
-                None,
-            )
+        let headline = div()
+            .flex()
+            .items_center()
+            .h(px(if compact { 22. } else { fluid::size::SM }))
+            .gap(px(metrics::GAP_SMALL))
+            .child(headline.tooltip(guise::tooltip(title.to_owned())))
+            .children(favorite)
+            .into_any_element();
+        let album = current_link
+            .and_then(|entry| navigation::album(&entry.playlist, &entry.track))
+            .map(|(name, destination)| {
+                entity_link::text_with(
+                    div().min_w_0().flex_1().truncate(),
+                    "player-album",
+                    name,
+                    Some(destination),
+                    599,
+                    Self::navigation_handler(cx),
+                )
+            });
+        let status = if layout.compact {
+            self.transport_status(compact, cx)
         } else {
-            (headline.into_any_element(), favorite)
+            None
         };
-        let metadata = layout.and_then(|layout| {
-            let album = current_link
-                .and_then(|entry| navigation::album(&entry.playlist, &entry.track))
-                .map(|(name, destination)| {
-                    entity_link::text_with(
-                        div().min_w_0().flex_1().truncate(),
-                        "player-album",
-                        name,
-                        Some(destination),
-                        599,
-                        Self::navigation_handler(cx),
-                    )
-                });
-            let status = if layout.compact {
-                self.transport_status(compact, cx)
-            } else {
-                None
-            };
-            let sound = self.sound_control(
-                layout.labeled_metadata || (album.is_none() && status.is_none()),
-                cx,
-            );
-            (album.is_some() || status.is_some() || sound.is_some()).then(|| {
-                div()
-                    .flex()
-                    .min_w_0()
-                    .h(px(fluid::space::XL))
-                    .items_center()
-                    .gap(px(fluid::space::SM))
-                    .text_size(px(fluid::text::CAPTION))
-                    .text_color(super::theme::secondary())
-                    .children(sound)
-                    .children(
-                        status
-                            .map(|status| status.flex_1().into_any_element())
-                            .or(album),
-                    )
-            })
+        let sound = self.sound_control(
+            layout.labeled_metadata || (album.is_none() && status.is_none()),
+            cx,
+        );
+        let metadata = (album.is_some() || status.is_some() || sound.is_some()).then(|| {
+            div()
+                .flex()
+                .min_w_0()
+                .h(px(fluid::space::XL))
+                .items_center()
+                .gap(px(fluid::space::SM))
+                .text_size(px(fluid::text::CAPTION))
+                .text_color(super::theme::secondary())
+                .children(sound)
+                .children(
+                    status
+                        .map(|status| status.flex_1().into_any_element())
+                        .or(album),
+                )
         });
         div()
             .min_w_0()
-            .when(glass.is_some() || self.compact_chrome(), |wing| {
-                wing.flex_1()
-            })
-            .when(glass.is_none() && !self.compact_chrome(), |wing| {
-                wing.w(relative(0.28)).flex_none()
-            })
+            .flex_1()
             .flex()
-            .gap(px(if glass.is_some() {
-                if compact {
-                    fluid::space::SM
-                } else {
-                    fluid::space::MD
-                }
-            } else if self.compact_chrome() {
-                metrics::COVER_GAP
+            .gap(px(if compact {
+                fluid::space::SM
             } else {
-                8.
+                fluid::space::MD
             }))
             .items_center()
             .child(artwork)
@@ -1068,17 +990,11 @@ impl PlayerBar {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .when_some(layout, |labels, layout| {
-                        labels.max_w(px(layout.metadata_width()))
-                    })
+                    .max_w(px(layout.metadata_width()))
                     .child(headline)
                     .children(subtitle)
-                    .children(metadata)
-                    .when(glass.is_none(), |labels| {
-                        labels.children(self.sound_details(true))
-                    }),
+                    .children(metadata),
             )
-            .children(trailing_favorite)
     }
 
     fn transport_controls(&self, compact: bool, cx: &Context<Self>) -> Div {
@@ -1143,9 +1059,7 @@ impl PlayerBar {
             Playback::toggle_shuffle,
             cx,
         )
-        .when(self.fluid_chrome() || self.compact_chrome(), |button| {
-            button.toggled(shuffle)
-        });
+        .toggled(shuffle);
         let repeat_button = player_button(
             "player-repeat",
             repeat_label,
@@ -1155,19 +1069,15 @@ impl PlayerBar {
             Playback::cycle_repeat,
             cx,
         )
-        .when(self.fluid_chrome() || self.compact_chrome(), |button| {
-            button.toggled(repeat)
-        });
+        .toggled(repeat);
         let repeat_one = self.playback.repeat() == Repeat::One;
-        let repeat_button = repeat_button.when(self.fluid_chrome(), |button| {
-            button.glyph_content(icons::repeat_glyph(
-                "player-repeat",
-                repeat,
-                repeat_one,
-                tool_glyph_size,
-                cx,
-            ))
-        });
+        let repeat_button = repeat_button.glyph_content(icons::repeat_glyph(
+            "player-repeat",
+            repeat,
+            repeat_one,
+            tool_glyph_size,
+            cx,
+        ));
         let buttons = [
             (
                 self.control_glyph(
@@ -1199,52 +1109,20 @@ impl PlayerBar {
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(if self.fluid_chrome() {
-                if compact {
-                    fluid::space::XS
-                } else {
-                    fluid::space::SM
-                }
-            } else if self.compact_chrome() {
-                metrics::GAP
-            } else if compact {
-                6.
+            .gap(px(if compact {
+                fluid::space::XS
             } else {
-                10.
+                fluid::space::SM
             }))
             .children(buttons.map(|(button, muted, kind)| {
                 let button = button.when(self.compact_chrome(), |button| {
                     playlist_player_icon(button, metrics::CONTROL_SMALL, muted)
                 });
                 self.control_feedback(button, kind, compact, cx).when(
-                    self.fluid_chrome()
-                        && matches!(kind, ControlKind::Tool | ControlKind::Selected),
+                    matches!(kind, ControlKind::Tool | ControlKind::Selected),
                     |button| button.pixel_size(px(ControlKind::Transport.dimensions(compact).0)),
                 )
             }))
-    }
-
-    fn legacy_cover(&self, edge: f32) -> Div {
-        let artwork = |url| {
-            if self.compact_chrome() {
-                track_cover(url, edge).bg(rgb(playlist::PAPER))
-            } else {
-                cover(url, edge, 7., false)
-            }
-        };
-        let image = artwork(self.current_cover.as_deref());
-        let frame = div().size(px(edge)).flex_none().relative();
-        if let Some(transition) = &self.cover_transition {
-            frame.child(artwork(transition.previous.as_deref())).child(
-                image.absolute().top_0().left_0().with_animation(
-                    ("player-cover", transition.revision),
-                    Animation::new(COVER_TRANSITION),
-                    |image, value| image.opacity(value),
-                ),
-            )
-        } else {
-            frame.child(image)
-        }
     }
 
     fn transport_status(&self, compact: bool, cx: &Context<Self>) -> Option<Stateful<Div>> {
@@ -1262,17 +1140,10 @@ impl PlayerBar {
                 .tooltip(guise::tooltip(message.to_owned()))
                 .min_w_0()
                 .truncate()
-                .text_size(px(if self.fluid_chrome() {
-                    fluid::text::CAPTION
-                } else {
-                    10.
-                }))
-                .when(self.fluid_chrome() && compact, |status| {
-                    status.line_height(px(15.))
-                })
+                .text_size(px(fluid::text::CAPTION))
+                .when(compact, |status| status.line_height(px(15.)))
                 .text_color(
-                    if self.fluid_chrome()
-                        && matches!(self.playback.status(), Status::Failed(_))
+                    if matches!(self.playback.status(), Status::Failed(_))
                         && !super::theme::fluid_high_contrast(cx)
                     {
                         rgb(fluid::ERROR).into()
@@ -1284,12 +1155,9 @@ impl PlayerBar {
         )
     }
 
-    fn transport(&self, compact: bool, layout: Option<Layout>, cx: &Context<Self>) -> Div {
+    fn transport(&self, compact: bool, layout: Layout, cx: &Context<Self>) -> Div {
         let reveal = self.listening_reveal.filter(|motion| motion.active());
-        let controls = self.controls.clone().cached(Controls::style(
-            self.compact_chrome(),
-            layout.map(|_| compact),
-        ));
+        let controls = self.controls.clone().cached(Controls::style(compact));
         let controls = if let Some(motion) = reveal {
             let (opacity, _) = reveal::transport(Some(motion));
             // Opacity only: the transport keeps its working coordinates while
@@ -1311,52 +1179,33 @@ impl PlayerBar {
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(if layout.is_some() {
-                if compact { 0. } else { fluid::space::XS }
-            } else {
-                2.
-            }))
-            .when(layout.is_none() && self.compact_chrome(), |transport| {
-                let width = if self.listening_presentation {
-                    LISTENING_SEEK_MAX
-                } else {
-                    metrics::SEEK_MAX
-                };
-                transport.max_w(px(width)).gap(px(metrics::GAP_SMALL))
-            })
+            .gap(px(if compact { 0. } else { fluid::space::XS }))
             .child(controls)
             .child(progress);
-        if let Some(layout) = layout {
-            div()
-                .relative()
-                .w(px(layout.transport_width))
-                .h_full()
-                .flex_none()
-                .flex()
-                .items_center()
-                .child(stack)
-                .when(!compact, |transport| {
-                    transport.children(self.transport_status(compact, cx).map(|status| {
-                        status
-                            .absolute()
-                            .bottom_0()
-                            .left_0()
-                            .right_0()
-                            .text_center()
-                    }))
-                })
-        } else {
-            stack.flex_1().children(
-                self.transport_status(compact, cx)
-                    .map(|status| status.w_full().text_center()),
-            )
-        }
+        div()
+            .relative()
+            .w(px(layout.transport_width))
+            .h_full()
+            .flex_none()
+            .flex()
+            .items_center()
+            .child(stack)
+            .when(!compact, |transport| {
+                transport.children(self.transport_status(compact, cx).map(|status| {
+                    status
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .text_center()
+                }))
+            })
     }
 
     fn tools(
         &self,
         compact: bool,
-        layout: Option<Layout>,
+        layout: Layout,
         listening_tool: bool,
         cx: &Context<Self>,
     ) -> Div {
@@ -1421,7 +1270,7 @@ impl PlayerBar {
             self.lyrics_active,
         )
         .on_click(cx.listener(|_, _, _, cx| cx.emit(LyricsRequested)));
-        let inspector = (self.fluid_chrome() && !self.listening_presentation).then(|| {
+        let inspector = (!self.listening_presentation).then(|| {
             compact_control(
                 "player-track-inspector",
                 "Информация о треке",
@@ -1434,37 +1283,17 @@ impl PlayerBar {
                 button.on_click(cx.listener(|_, _, _, cx| cx.emit(TrackRequested)))
             })
         });
-        let volume_width = layout.map_or_else(
-            || match (self.compact_chrome(), compact) {
-                (true, true) => metrics::VOLUME_COMPACT,
-                (true, false) => metrics::VOLUME,
-                _ => 101.,
-            },
-            Layout::volume_width,
-        );
+        let volume_width = layout.volume_width();
         div()
             .min_w_0()
-            .when(self.fluid_chrome() || self.compact_chrome(), |wing| {
-                wing.flex_1()
-            })
-            .when(!self.fluid_chrome() && !self.compact_chrome(), |wing| {
-                wing.w(relative(0.28)).flex_none()
-            })
+            .flex_1()
             .flex()
             .items_center()
             .justify_end()
-            .gap(px(if self.fluid_chrome() {
-                if compact {
-                    fluid::space::XS
-                } else {
-                    fluid::space::SM
-                }
-            } else if self.compact_chrome() {
-                metrics::GAP_SMALL
-            } else if compact {
-                3.
+            .gap(px(if compact {
+                fluid::space::XS
             } else {
-                8.
+                fluid::space::SM
             }))
             .child(style(
                 glyph(mute, "player-mute", Glyph::Volume, volume == 0.),
@@ -1486,8 +1315,6 @@ impl PlayerBar {
                             max: 1.,
                             step: 0.05,
                             enabled: true,
-                            playlist_presentation: self.compact_chrome(),
-                            fluid: self.fluid_chrome(),
                         },
                         Self::set_volume,
                         self.volume_drag.clone(),
@@ -1519,9 +1346,7 @@ impl PlayerBar {
                             },
                         ),
                     )
-                    .when(self.fluid_chrome(), |devices| {
-                        devices.mr(px(fluid::space::XS))
-                    }),
+                    .mr(px(fluid::space::XS)),
             )
             .child(style(
                 glyph(queue, "player-queue", Glyph::Queue, self.queue_active),
@@ -1566,72 +1391,23 @@ impl Render for PlayerBar {
                 self.cover_transition = None;
             }
         }
-        let glass = self.fluid_chrome();
-        let geometry = glass.then(|| Geometry::for_window(window));
-        let layout = glass.then(|| Layout::for_window(window));
-        let compact = layout.map_or_else(
-            || window.viewport_size().height < px(600.),
-            |layout| layout.compact,
-        );
-        let edge = px(cover_edge(compact));
+        let geometry = Geometry::for_window(window);
+        let layout = Layout::for_window(window);
+        let compact = layout.compact;
         let listening_tool = self.place_listening_control(window);
         let row = div()
             .relative()
             .flex()
             .items_center()
             .w_full()
-            .gap(px(9.))
-            .when(layout.is_none() && self.compact_chrome(), |row| {
-                row.gap(px(if compact {
-                    metrics::GAP
-                } else {
-                    metrics::GAP_WIDE
-                }))
-            })
-            .when_some(layout, |row, layout| row.h_full().gap(px(layout.gap())))
+            .h_full()
+            .gap(px(layout.gap()))
             .child(self.track_details(compact, geometry, layout, listening_tool, window, cx))
             .child(self.transport(compact, layout, cx))
             .child(self.tools(compact, layout, listening_tool, cx));
         #[cfg(feature = "capture")]
         let row = self.layout_probe.record(row);
-        let glow = self
-            .current()
-            .filter(|_| !self.compact_chrome() && !glass)
-            .map(|_| {
-                let glow = div().absolute().inset_0().child(artwork::ambilight(
-                    self.current_cover.as_deref(),
-                    edge,
-                    false,
-                ));
-                if let Some(transition) = &self.cover_transition {
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .child(artwork::ambilight(
-                                    transition.previous.as_deref(),
-                                    edge,
-                                    false,
-                                ))
-                                .with_animation(
-                                    ("player-ambilight-out", transition.revision),
-                                    Animation::new(AMBILIGHT_TRANSITION),
-                                    |glow, progress| glow.opacity(1. - progress),
-                                ),
-                        )
-                        .child(glow.with_animation(
-                            ("player-ambilight-in", transition.revision),
-                            Animation::new(AMBILIGHT_TRANSITION),
-                            |glow, progress| glow.opacity(progress),
-                        ))
-                        .into_any_element()
-                } else {
-                    glow.into_any_element()
-                }
-            });
+        let height = px(geometry.player());
         div()
             .id("home-transport")
             .accessibility_id("home-transport")
@@ -1658,56 +1434,23 @@ impl Render for PlayerBar {
                     }))
                 },
             )
-            .min_h(px(if compact { 58. } else { 76. }))
             .relative()
             .flex_none()
-            .px(px(if compact { 9. } else { 14. }))
-            .py(px(if compact { 3.5 } else { 6. }))
+            .h(height)
+            .min_h(height)
+            .px(px(layout.inset()))
+            .py_0()
             .gap(px(3.))
             .flex()
             .flex_col()
             .justify_center()
-            .when(self.compact_chrome(), |bar| {
-                bar.min_h(px(if compact {
-                    metrics::PLAYER_COMPACT
-                } else {
-                    metrics::PLAYER
-                }))
-                .px(px(metrics::PLAYER_INSET))
-                .border_t_1()
-                .border_color(rgb(playlist::RULE))
-            })
-            .when(!self.compact_chrome(), |bar| {
-                bar.border_t_1().border_color(rgb(DIVIDER))
-            })
-            .text_color(rgb(PRIMARY))
-            .bg(rgb(if self.compact_chrome() {
-                playlist::PANEL
-            } else {
-                SURFACE
-            }))
-            .when(self.listening_presentation, |bar| {
-                bar.bg(gpui::Hsla::from(rgb(playlist::PANEL)).alpha(0.82))
-            })
-            .when_some(geometry.zip(layout), |bar, (geometry, layout)| {
-                let height = px(geometry.player());
-                bar.h(height)
-                    .min_h(height)
-                    .px(px(layout.inset()))
-                    .py_0()
-                    .border_t_0()
-                    .text_color(rgb(fluid::PRIMARY))
-                    .bg(gpui::transparent_black())
-            })
-            .children(glow)
+            .border_t_0()
+            .text_color(rgb(fluid::PRIMARY))
+            .bg(gpui::transparent_black())
             .child(row)
             .children(self.sound_popover_panel(window, cx))
             .children(self.devices_panel(window, cx))
     }
-}
-
-pub(super) fn cover_edge(compact: bool) -> f32 {
-    if compact { 37. } else { 47. }
 }
 
 fn playlist_player_icon(button: ActionIcon, size: f32, muted: bool) -> ActionIcon {

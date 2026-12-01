@@ -14,26 +14,25 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, Context, Div, FocusHandle, FontWeight, IntoElement,
-    ListAlignment, ListState, Role, ScrollHandle, SharedString, Stateful, Task, Window, div,
-    prelude::*, px, relative, rgb,
+    ListAlignment, ListState, Role, ScrollHandle, Stateful, Task, Window, div, prelude::*, px,
+    relative, rgb,
 };
-use guise::{Chip, Icon, IconName, Size, Variant};
+use guise::{Icon, IconName};
 
 use crate::{
     storage::{PanelState, PanelTab, Store},
     ui::{
         MainView,
-        components::{Activate, button, music::control},
+        components::{Activate, button},
         design_system::{
             controls::{ControlState, ControlVariant, paint_page_tab, tab_selection_marker},
-            materials::{self, Material},
+            materials::Material,
             motion::{MOTION, out_quad},
         },
         fluid_glass::{
             Dock, DockSurface,
             tokens::{self, size, space, text},
         },
-        theme::{SURFACE, playlist, playlist::metrics, surface_border},
         workspace::Page,
     },
 };
@@ -111,13 +110,7 @@ fn panel_icon_action(
 impl MainView {
     /// The width an open docked panel takes from the page.
     pub(super) fn docked_panel_width(&self, window: &Window) -> f32 {
-        if self.uses_fluid_glass() {
-            self.docked_panel_surface(window).width
-        } else if self.panel.open && inline(window) {
-            self.right_panel_width(window)
-        } else {
-            0.
-        }
+        self.docked_panel_surface(window).width
     }
 
     pub(super) fn docked_panel_surface(&self, window: &Window) -> DockSurface {
@@ -129,9 +122,6 @@ impl MainView {
     }
 
     pub(super) fn prepare_panel_geometry(&mut self, window: &Window, cx: &Context<Self>) {
-        if !self.uses_fluid_glass() {
-            return;
-        }
         #[cfg(feature = "capture")]
         let sample = self.panel.dock_sample;
         #[cfg(not(feature = "capture"))]
@@ -160,22 +150,11 @@ impl MainView {
         cx.notify();
     }
 
-    fn default_right_panel_width(&self) -> f32 {
-        if self.uses_fluid_glass() {
-            WIDTH
-        } else if self.music_page() == Page::Playlist {
-            metrics::PANEL_WIDTH
-        } else {
-            WIDTH
-        }
-    }
-
     fn right_panel_width(&self, window: &Window) -> f32 {
-        let fallback = self.default_right_panel_width();
-        if self.uses_fluid_glass() && inline(window) {
-            self.panel.resize.width(window, fallback)
+        if inline(window) {
+            self.panel.resize.width(window, WIDTH)
         } else {
-            fallback
+            WIDTH
         }
     }
 }
@@ -297,10 +276,7 @@ impl MainView {
     }
 
     pub(super) fn panel_replaces_page(&self, window: &Window) -> bool {
-        self.panel.open
-            && !inline(window)
-            && !self.panel.compact_suspended
-            && (self.uses_fluid_glass() || self.panel_is_open_on_queue())
+        self.panel.open && !inline(window) && !self.panel.compact_suspended
     }
 
     pub(super) fn suspend_panel_for_entity(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -583,7 +559,6 @@ impl MainView {
 
     pub(super) fn right_panel(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let inline = inline(window);
-        let glass = self.uses_fluid_glass();
         let dock_width = self.docked_panel_width(window);
         let dock_wrapper = || {
             div()
@@ -594,7 +569,7 @@ impl MainView {
                 .overflow_hidden()
         };
         if !self.panel.open || (!inline && self.panel.compact_suspended) {
-            return (glass && dock_width > 0.).then(|| dock_wrapper().into_any_element());
+            return (dock_width > 0.).then(|| dock_wrapper().into_any_element());
         }
         let page_panel = self.panel_replaces_page(window);
         let on_playlist = self.music_page() == Page::Playlist;
@@ -615,7 +590,7 @@ impl MainView {
         if motion.is_some() && window.is_visible() && window.is_window_active() {
             window.request_animation_frame();
         }
-        if glass && !inline {
+        if !inline {
             self.reset_unavailable_panel_resize(window, cx);
         }
         let body = match self.panel.tab {
@@ -635,39 +610,22 @@ impl MainView {
             .id("right-panel")
             .accessibility_id("right-panel")
             .role(Role::Group)
-            .aria_label(if page_panel && !glass {
-                "Очередь и сведения о треке"
-            } else {
-                "Правая панель"
-            })
+            .aria_label("Правая панель")
             .track_focus(&self.panel.focus)
             .tab_index(TAB_GROUP)
             .tab_group()
             .tab_stop(false)
             .flex_none()
             .when(page_panel, |panel| panel.w_full())
-            .when(page_panel && glass, |panel| {
-                panel.min_w_0().overflow_hidden()
-            })
+            .when(page_panel, |panel| panel.min_w_0().overflow_hidden())
             .when(!page_panel, |panel| {
                 panel.w(px(self.right_panel_width(window)))
             })
             .h_full()
             .flex()
             .flex_col()
-            .bg(rgb(SURFACE))
-            .border_color(surface_border())
-            .when(on_playlist, |panel| {
-                panel
-                    .bg(rgb(playlist::PANEL))
-                    .border_color(rgb(playlist::RULE))
-            })
-            .when(glass, |panel| {
-                panel
-                    .bg(gpui::transparent_black())
-                    .border_color(rgb(tokens::RULE))
-            })
-            .when(!page_panel && !glass, |panel| panel.border_l_1())
+            .bg(gpui::transparent_black())
+            .border_color(rgb(tokens::RULE))
             .when(!inline && !page_panel, |panel| {
                 panel
                     .absolute()
@@ -679,10 +637,10 @@ impl MainView {
             })
             .child(self.panel_header(tab_position, cx))
             .child(body)
-            .when(glass && inline, |panel| {
+            .when(inline, |panel| {
                 panel.relative().child(self.resize_handle(window, cx))
             });
-        if glass && inline {
+        if inline {
             let content_alpha =
                 out_quad((dock_width - DOCK_MIN_CONTENT_WIDTH) / DOCK_CONTENT_REVEAL_WIDTH);
             return Some(
@@ -713,37 +671,21 @@ impl MainView {
     }
 
     fn panel_header(&self, tab_position: f32, cx: &Context<Self>) -> Div {
-        let glass = self.uses_fluid_glass();
-        let on_playlist = !glass && self.music_page() == Page::Playlist;
+        let divider = if self.fluid_high_contrast(cx) {
+            gpui::Hsla::from(rgb(tokens::contrast::RULE))
+        } else {
+            gpui::Hsla::from(rgb(tokens::RULE)).alpha(0.55)
+        };
         div()
             .flex_none()
             .flex()
             .items_center()
-            .when(on_playlist, |header| {
-                header
-                    .h(px(metrics::HEADER))
-                    .gap(px(metrics::GAP))
-                    .px(px(metrics::GAP))
-                    .border_b_1()
-                    .border_color(rgb(playlist::RULE))
-            })
-            .when(glass, |header| {
-                let divider = if self.fluid_high_contrast(cx) {
-                    gpui::Hsla::from(rgb(tokens::contrast::RULE))
-                } else {
-                    gpui::Hsla::from(rgb(tokens::RULE)).alpha(0.55)
-                };
-                header
-                    .h(px(size::LG + space::XS))
-                    .gap(px(space::SM))
-                    .px(px(space::MD))
-                    .justify_between()
-                    .border_b_1()
-                    .border_color(divider)
-            })
-            .when(!glass && !on_playlist, |header| {
-                header.gap(px(6.)).px(px(10.)).pt(px(10.)).pb(px(6.))
-            })
+            .h(px(size::LG + space::XS))
+            .gap(px(space::SM))
+            .px(px(space::MD))
+            .justify_between()
+            .border_b_1()
+            .border_color(divider)
             .child(
                 div()
                     .id("right-panel-tabs")
@@ -755,9 +697,8 @@ impl MainView {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .when(glass, |tabs| {
-                        tabs.h(px(size::SM)).max_w(px(FLUID_TAB_WIDTH * TABS))
-                    })
+                    .h(px(size::SM))
+                    .max_w(px(FLUID_TAB_WIDTH * TABS))
                     .child(
                         div()
                             .flex()
@@ -788,68 +729,37 @@ impl MainView {
                     )
                     .child(self.panel_underline(tab_position, cx)),
             )
-            .child(self.panel_close(on_playlist, cx))
+            .child(self.panel_close(cx))
     }
 
     /// One underline for the whole tab row: it travels between the labels
     /// instead of every tab carrying its own container or bar.
     fn panel_underline(&self, tab_position: f32, cx: &Context<Self>) -> Div {
-        let slot = div()
+        div()
             .absolute()
-            .bottom_0()
+            .bottom(px(1.))
             .left(relative(tab_position / TABS))
-            .w(relative(1. / TABS));
-        if let Some(material) = self.glass_controls(cx) {
-            slot.bottom(px(1.))
-                .flex()
-                .justify_center()
-                .child(tab_selection_marker(material))
-        } else {
-            slot.px(px(space::MD)).child(
-                div()
-                    .h(px(2.))
-                    .rounded_full()
-                    .w_full()
-                    .bg(materials::accent(cx)),
-            )
-        }
+            .w(relative(1. / TABS))
+            .flex()
+            .justify_center()
+            .child(tab_selection_marker(self.glass_controls(cx)))
     }
 
-    fn panel_close(&self, on_playlist: bool, cx: &Context<Self>) -> AnyElement {
+    fn panel_close(&self, cx: &Context<Self>) -> AnyElement {
         let close = cx.listener(|view, _event: &(), window, cx| {
             view.close_panel(window, cx);
         });
-        if let Some(material) = self.glass_controls(cx) {
-            panel_icon_action(
-                "right-panel-close",
-                "Закрыть панель",
-                IconName::X,
-                594,
-                material,
-                true,
-            )
-            .tooltip(guise::tooltip("Закрыть панель · Esc"))
-            .on_activate(close)
-            .into_any_element()
-        } else {
-            control(
-                "right-panel-close",
-                "Закрыть панель",
-                IconName::X,
-                594,
-                true,
-                false,
-                false,
-            )
-            .when(on_playlist, |close| {
-                close
-                    .pixel_size(px(metrics::CONTROL_SMALL))
-                    .variant(Variant::Subtle)
-                    .color(gpui::Hsla::from(rgb(playlist::INK_SECONDARY)))
-            })
-            .on_click(move |_, window, cx| close(&(), window, cx))
-            .into_any_element()
-        }
+        panel_icon_action(
+            "right-panel-close",
+            "Закрыть панель",
+            IconName::X,
+            594,
+            self.glass_controls(cx),
+            true,
+        )
+        .tooltip(guise::tooltip("Закрыть панель · Esc"))
+        .on_activate(close)
+        .into_any_element()
     }
 
     fn panel_tab(
@@ -861,46 +771,23 @@ impl MainView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let selected = self.panel.tab == tab;
-        let on_playlist = self.music_page() == Page::Playlist;
-        let material = self.glass_controls(cx);
-        if material.is_some() || on_playlist {
-            let tab_button = button(id, label, order)
-                .role(Role::Tab)
-                .aria_selected(selected)
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .justify_center()
-                .text_size(px(text::METADATA))
-                .font_weight(if selected {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
-                });
-            let tab_button = if let Some(material) = material {
-                paint_page_tab(tab_button, material, selected)
+        let tab_button = button(id, label, order)
+            .role(Role::Tab)
+            .aria_selected(selected)
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .justify_center()
+            .text_size(px(text::METADATA))
+            .font_weight(if selected {
+                FontWeight::SEMIBOLD
             } else {
-                tab_button
-                    .text_color(rgb(if selected {
-                        playlist::SLEEVE_LABEL
-                    } else {
-                        playlist::INK_SECONDARY
-                    }))
-                    .hover(|style| style.text_color(rgb(playlist::SLEEVE_LABEL)))
-            };
-            tab_button
-                .child(label)
-                .on_activate(cx.listener(move |view, _, _, cx| view.activate_panel_tab(tab, cx)))
-                .into_any_element()
-        } else {
-            Chip::new(SharedString::from(id), label)
-                .as_tab()
-                .checked(selected)
-                .size(Size::Sm)
-                .tab_order(order)
-                .on_change(cx.listener(move |view, _, _, cx| view.activate_panel_tab(tab, cx)))
-                .into_any_element()
-        }
+                FontWeight::MEDIUM
+            });
+        paint_page_tab(tab_button, self.glass_controls(cx), selected)
+            .child(label)
+            .on_activate(cx.listener(move |view, _, _, cx| view.activate_panel_tab(tab, cx)))
+            .into_any_element()
     }
 
     fn activate_panel_tab(&mut self, tab: PanelTab, cx: &mut Context<Self>) {

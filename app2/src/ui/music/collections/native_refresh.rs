@@ -87,7 +87,6 @@ fn collection_refresh_keeps_native_rows_and_scroll_stable() {
                 .args(["--exact", TEST, "--ignored", "--nocapture"])
                 .env(CHILD, "1")
                 .env("MEDIADEKA_PROFILE_DIR", profile.path())
-                .env("MEDIADEKA_GUI", "3")
                 .status()
                 .unwrap()
                 .success()

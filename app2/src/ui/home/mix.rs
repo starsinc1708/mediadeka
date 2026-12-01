@@ -4,7 +4,7 @@ use std::sync::{
 };
 
 use gpui::{Context, Div, IntoElement, Role, Stateful, Task, Window, div, prelude::*, px};
-use guise::{Button, Chip, Size, Variant};
+use guise::{Button, Size, Variant};
 
 use crate::{
     music::{
@@ -84,9 +84,9 @@ impl MixUi {
         wave::Access::Live
     }
 
-    pub(super) fn status(&self, fluid: bool, cx: &Context<MainView>) -> Option<Stateful<Div>> {
+    pub(super) fn status(&self, cx: &Context<MainView>) -> Option<Stateful<Div>> {
         let message = self.notice.as_ref()?;
-        if fluid && message == MIX_EMPTY {
+        if message == MIX_EMPTY {
             return Some(crate::ui::components::content_state::empty_state(
                 "home-mix-status",
                 MIX_EMPTY,
@@ -226,52 +226,42 @@ impl MainView {
                                     view.home.mix.mode = option;
                                     cx.notify();
                                 };
-                                if glass.is_some() {
-                                    section_tab(id, label, mode == option, order, glass)
-                                        .on_activate(
-                                            cx.listener(move |view, _, _, cx| activate(view, cx)),
-                                        )
-                                        .into_any_element()
-                                } else {
-                                    Chip::new(id, label)
-                                        .as_tab()
-                                        .size(Size::Sm)
-                                        .checked(mode == option)
-                                        .tab_order(order)
-                                        .on_change(
-                                            cx.listener(move |view, _, _, cx| activate(view, cx)),
-                                        )
-                                        .into_any_element()
-                                }
+                                section_tab(id, label, mode == option, order, glass)
+                                    .on_activate(
+                                        cx.listener(move |view, _, _, cx| activate(view, cx)),
+                                    )
+                                    .into_any_element()
                             },
                         )),
                 )
                 .child(
-                    Button::new("home-build-mix", mix_label)
-                        .variant(Variant::Default)
-                        .size(Size::Xs)
-                        .tab_order(36)
-                        .disabled(busy || !personal)
-                        .when_some(glass, |button, material| {
-                            ControlVariant::TextAction.text_button(button, material)
-                        })
+                    ControlVariant::TextAction
+                        .text_button(
+                            Button::new("home-build-mix", mix_label)
+                                .variant(Variant::Default)
+                                .size(Size::Xs)
+                                .tab_order(36)
+                                .disabled(busy || !personal),
+                            glass,
+                        )
                         .on_click(cx.listener(|view, _, window, cx| {
                             view.start_home_mix(Start::Mix, window, cx)
                         })),
                 )
                 .child(
-                    Button::new("home-general-wave", wave_label)
-                        .size(Size::Xs)
-                        .variant(if running {
-                            Variant::Default
-                        } else {
-                            Variant::Light
-                        })
-                        .tab_order(37)
-                        .disabled(!running && (busy || !wave))
-                        .when_some(glass, |button, material| {
-                            ControlVariant::SecondaryButton.text_button(button, material)
-                        })
+                    ControlVariant::SecondaryButton
+                        .text_button(
+                            Button::new("home-general-wave", wave_label)
+                                .size(Size::Xs)
+                                .variant(if running {
+                                    Variant::Default
+                                } else {
+                                    Variant::Light
+                                })
+                                .tab_order(37)
+                                .disabled(!running && (busy || !wave)),
+                            glass,
+                        )
                         .on_click(cx.listener(|view, _, window, cx| {
                             if view.recommendation_wave_running() {
                                 view.stop_recommendation_wave(cx);

@@ -56,13 +56,10 @@ impl Samples {
 
     pub(in crate::ui) fn render(
         &self,
-        material: Option<Material>,
+        material: Material,
         window: &Window,
         cx: &Context<MainView>,
     ) -> Div {
-        let Some(material) = material else {
-            return div();
-        };
         let motion = !cx.reduce_motion() && !material.contrast();
         let expanded = self.menu_open;
         let trigger = ControlVariant::GhostIcon
@@ -111,7 +108,7 @@ impl Samples {
                 .collect(),
             |view| &mut view.editorial_menu_samples.select,
             |view, index, _, _| view.editorial_menu_samples.value = index,
-            Some(material),
+            material,
             motion,
             window,
             cx,
@@ -124,7 +121,7 @@ impl Samples {
             .child(select)
             .child(self.action_bounds.capture(trigger))
             .when(expanded, |gallery| {
-                let layout = MenuLayout::new(window, 224., None);
+                let layout = MenuLayout::new(window, 224.);
                 let copy =
                     |view: &mut MainView, window: &mut Window, cx: &mut Context<MainView>| {
                         cx.write_to_clipboard(ClipboardItem::new_string(
@@ -147,7 +144,7 @@ impl Samples {
                 )
                 .on_activate(cx.listener(move |view, _, window, cx| copy(view, window, cx)));
                 let panel = layout
-                    .frame("editorial-menu", "Действия", Some(material))
+                    .frame("editorial-menu", "Действия", material)
                     .track_focus(&self.menu_focus)
                     .on_action(cx.listener(|view, _: &Escape, window, cx| {
                         view.editorial_menu_samples.close_menu(window, cx);

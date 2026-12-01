@@ -16,19 +16,15 @@ use crate::{
         components::{Activate, button, fluid_selection_marker},
         design_system::controls::{ControlState, ControlVariant},
         fluid_glass::tokens::{self as fluid, radius, space, text},
-        theme::{
-            ACTIVE, ELEVATED, SIDEBAR_BACKGROUND, navigation_accent, playlist, primary, secondary,
-            surface_border,
-        },
     },
 };
 
 use super::{Page, Workspace, WorkspaceLayout};
+use crate::ui::theme::playlist::metrics::{CONTROL, CONTROL_SMALL, GAP, NAV_INSET, NAV_LABEL_GAP};
+#[cfg(feature = "capture")]
+use crate::ui::theme::playlist::metrics::{NAV_COMPACT, NAV_WIDTH};
 pub(super) use layout::SidebarLayout;
 use layout::{Destination, PRIMARY, SETTINGS};
-use playlist::metrics::{
-    CONTROL, CONTROL_SMALL, COVER_GAP, GAP, GLYPH, NAV_COMPACT, NAV_INSET, NAV_LABEL_GAP, NAV_WIDTH,
-};
 
 const FULL_NAV_TOP_PADDING: f32 = 14.;
 const FULL_NAV_LINK_MARGIN: f32 = 20.;
@@ -103,15 +99,10 @@ impl MainView {
         window: &Window,
     ) -> [(gpui::Point<gpui::Pixels>, f32); 2] {
         let layout = self.workspace.nav_layout.get();
-        let glass = layout != SidebarLayout::Classic;
         let workspace = self.workspace_layout(window);
-        let inset = if glass {
-            crate::ui::fluid_glass::Geometry::for_window(window).inset()
-        } else {
-            0.
-        };
+        let inset = crate::ui::fluid_glass::Geometry::for_window(window).inset();
         let mut top = inset + layout.titlebar_height();
-        if layout == SidebarLayout::FluidFull {
+        if layout == SidebarLayout::Full {
             top += FULL_NAV_TOP_PADDING + FULL_NAV_LINK_MARGIN;
         }
         [Page::Tracks, Page::Playlists].map(|page| {
@@ -132,36 +123,23 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let compact = layout.compact;
-        let glass = self.uses_fluid_glass();
-        let sidebar = if !glass {
-            SidebarLayout::Classic
-        } else if self.has_full_fluid_navigation(layout, window) {
-            SidebarLayout::FluidFull
+        let sidebar = if self.has_full_fluid_navigation(layout, window) {
+            SidebarLayout::Full
         } else if self.has_pins()
             && window.viewport_size().height < px(fluid::NAV_DENSE_PINNED_MAX_HEIGHT)
         {
-            SidebarLayout::FluidDense
+            SidebarLayout::Dense
         } else {
-            SidebarLayout::FluidShort
+            SidebarLayout::Short
         };
-        let full = sidebar == SidebarLayout::FluidFull;
-        let dense = sidebar == SidebarLayout::FluidDense;
+        let full = sidebar == SidebarLayout::Full;
+        let dense = sidebar == SidebarLayout::Dense;
         self.workspace.nav_layout.set(sidebar);
-        let outer_inset = if glass && !compact {
-            space::LG
-        } else if compact {
-            GAP
-        } else {
-            COVER_GAP
-        };
-        let brand_name = if glass {
-            !compact
-        } else {
-            layout.sidebar_width >= NAV_WIDTH - 2. * GAP
-        };
+        let outer_inset = if !compact { space::LG } else { GAP };
+        let brand_name = !compact;
         // Keep compact icons near the existing control column as the glass
         // widens. Their neighbouring space can then fit the full labels.
-        let trailing_inset = if glass && compact {
+        let trailing_inset = if compact {
             outer_inset + layout.sidebar_width - fluid::RAIL_COMPACT
         } else {
             outer_inset
@@ -196,11 +174,6 @@ impl MainView {
             .flex_col()
             .pl(px(outer_inset))
             .pr(px(trailing_inset))
-            .when(!glass, |nav| {
-                nav.border_r_1()
-                    .border_color(surface_border())
-                    .bg(rgb(SIDEBAR_BACKGROUND))
-            })
             .when(full, |nav| nav.pt(px(FULL_NAV_TOP_PADDING)))
             .child(brand)
             .child(
@@ -314,24 +287,14 @@ impl MainView {
                 .right_0()
                 .top(px(position))
                 .h(px(layout.row()))
-                .rounded(px(if layout == SidebarLayout::Classic {
-                    playlist::RADIUS
-                } else {
-                    radius::CONTROL
-                }))
-                .when(layout == SidebarLayout::Classic, |highlight| {
-                    highlight.bg(rgb(ELEVATED))
-                })
-                .when(layout != SidebarLayout::Classic, |highlight| {
+                .rounded(px(radius::CONTROL))
+                .bg(fluid_highlight(high_contrast))
+                .when(high_contrast, |highlight| {
                     highlight
-                        .bg(fluid_highlight(high_contrast))
-                        .when(high_contrast, |highlight| {
-                            highlight
-                                .border_1()
-                                .border_color(rgb(fluid::contrast::ACCENT))
-                        })
-                        .child(fluid_selection_marker(high_contrast))
-                }),
+                        .border_1()
+                        .border_color(rgb(fluid::contrast::ACCENT))
+                })
+                .child(fluid_selection_marker(high_contrast)),
         )
     }
 
@@ -350,7 +313,6 @@ impl MainView {
             glyph,
         } = destination;
         let current = layout.current(self.music_page());
-        let glass = layout != SidebarLayout::Classic;
         let high_contrast = self.fluid_high_contrast(cx);
         let pinned_current = self.pinned_current().is_some();
         let selected = current == page && !(pinned_current && page == Page::Playlists);
@@ -361,7 +323,7 @@ impl MainView {
                 Toggled::False
             })
             .when(selected, |link| link.aria_description("Текущий раздел"))
-            .when(layout == SidebarLayout::FluidFull, |link| {
+            .when(layout == SidebarLayout::Full, |link| {
                 link.when_some(page.library_tab(), |link, tab| {
                     link.track_focus(self.library_tab_focus(tab))
                 })
@@ -369,74 +331,65 @@ impl MainView {
             .h(px(layout.row()))
             .flex_none()
             .gap(px(NAV_LABEL_GAP))
-            .rounded(px(if glass {
-                radius::CONTROL
-            } else {
-                playlist::RADIUS
-            }))
+            .rounded(px(radius::CONTROL))
             .when(compact, |link| {
                 link.justify_center().tooltip(guise::tooltip(label))
             })
             .when(!compact, |link| link.px(px(NAV_INSET)))
-            .when(!glass && selected && page == Page::Settings, |link| {
-                link.bg(rgb(ACTIVE))
-            })
-            .when(glass && selected && page == Page::Settings, |link| {
+            .when(selected && page == Page::Settings, |link| {
                 link.relative()
                     .bg(fluid_highlight(high_contrast))
                     .child(fluid_selection_marker(high_contrast))
             })
-            .text_color(match (glass, selected) {
-                (true, true) if high_contrast => rgb(fluid::contrast::PRIMARY).into(),
-                (true, false) if high_contrast => rgb(fluid::contrast::SECONDARY).into(),
-                (true, true) => rgb(fluid::PRIMARY).into(),
-                (true, false) => rgb(fluid::SECONDARY).into(),
-                (false, true) => primary(),
-                (false, false) => secondary(),
+            .text_color(if selected {
+                if high_contrast {
+                    gpui::Hsla::from(rgb(fluid::contrast::PRIMARY))
+                } else {
+                    gpui::Hsla::from(rgb(fluid::PRIMARY))
+                }
+            } else if high_contrast {
+                gpui::Hsla::from(rgb(fluid::contrast::SECONDARY))
+            } else {
+                gpui::Hsla::from(rgb(fluid::SECONDARY))
             })
-            .text_size(px(if glass { text::NAVIGATION } else { 14. }))
+            .text_size(px(text::NAVIGATION))
             .font_weight(if selected {
                 FontWeight::SEMIBOLD
-            } else if glass {
-                FontWeight::MEDIUM
             } else {
-                FontWeight::NORMAL
+                FontWeight::MEDIUM
             });
         let link = link
-            .child(
-                Icon::new(glyph)
-                    .pixel_size(px(if glass { 18. } else { GLYPH }))
-                    .color(match (glass, selected) {
-                        (true, true) if high_contrast => rgb(fluid::contrast::ACCENT).into(),
-                        (true, false) if high_contrast => rgb(fluid::contrast::SECONDARY).into(),
-                        (true, true) => rgb(fluid::ACCENT).into(),
-                        (true, false) => rgb(fluid::SECONDARY).into(),
-                        (false, true) => navigation_accent(),
-                        (false, false) => secondary(),
-                    }),
-            )
+            .child(Icon::new(glyph).pixel_size(px(18.)).color(if selected {
+                if high_contrast {
+                    gpui::Hsla::from(rgb(fluid::contrast::ACCENT))
+                } else {
+                    gpui::Hsla::from(rgb(fluid::ACCENT))
+                }
+            } else if high_contrast {
+                gpui::Hsla::from(rgb(fluid::contrast::SECONDARY))
+            } else {
+                gpui::Hsla::from(rgb(fluid::SECONDARY))
+            }))
             .when(!compact, |link| link.child(div().truncate().child(label)));
-        let link = if let Some(material) = self.glass_controls(cx) {
-            let style = |hovered, pressed, focused| {
-                ControlVariant::TextAction.resolve(
-                    material,
-                    ControlState {
-                        hovered,
-                        pressed,
-                        focused,
-                        ..ControlState::default()
-                    },
-                )
-            };
-            let hover = style(true, false, false);
-            let press = style(false, true, false);
-            let focus = style(false, false, true);
-            link.hover(move |style| style.bg(hover.bg))
-                .active(move |style| style.bg(press.bg))
-                .focus_visible(move |style| style.border_color(focus.border))
-        } else {
-            link.hover(|style| style.bg(rgb(ELEVATED)))
+        let material = self.glass_controls(cx);
+        let style = |hovered, pressed, focused| {
+            ControlVariant::TextAction.resolve(
+                material,
+                ControlState {
+                    hovered,
+                    pressed,
+                    focused,
+                    ..ControlState::default()
+                },
+            )
         };
+        let hover = style(true, false, false);
+        let press = style(false, true, false);
+        let focus = style(false, false, true);
+        let link = link
+            .hover(move |style| style.bg(hover.bg))
+            .active(move |style| style.bg(press.bg))
+            .focus_visible(move |style| style.border_color(focus.border));
         link.on_activate(
             cx.listener(move |this, _, window, cx| this.show_music_page(page, window, cx)),
         )
@@ -471,21 +424,18 @@ fn library_separator(compact: bool, layout: SidebarLayout) -> Div {
         .items_center()
         .justify_center()
         .px(px(NAV_INSET))
-        .when(!compact || layout == SidebarLayout::Classic, |separator| {
+        .when(!compact, |separator| {
             separator.child(
                 div()
                     .h(px(1.))
-                    .bg(if layout == SidebarLayout::Classic {
-                        surface_border()
-                    } else {
-                        rgb(fluid::RULE).into()
-                    })
+                    .bg(rgb(fluid::RULE))
                     .when(compact, |line| line.w(px(24.)))
                     .when(!compact, |line| line.w_full()),
             )
         })
 }
 
+#[cfg(feature = "capture")]
 pub(super) fn sidebar_width(progress: f32) -> f32 {
     NAV_COMPACT + (NAV_WIDTH - NAV_COMPACT) * progress
 }

@@ -222,12 +222,7 @@ pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result
     };
     fs::create_dir_all(&output)?;
     // The CLI owns the process. Configure the isolated store before starting GPUI.
-    unsafe {
-        std::env::set_var("MEDIADEKA_PROFILE_DIR", profile);
-        if matches!(mode, CaptureMode::ShelfMotion { .. }) {
-            std::env::set_var("MEDIADEKA_GUI", "3");
-        }
-    }
+    unsafe { std::env::set_var("MEDIADEKA_PROFILE_DIR", profile) };
 
     mediadeka::application().run(move |cx| {
         let anchor = mediadeka::open_capture_window(
@@ -615,9 +610,7 @@ fn capture_combined(
     window.update(cx, |view, window, cx| {
         view.start_home_skeleton_for_capture(window, cx);
         view.show_combined_home_for_capture(cx);
-        if std::env::var_os("MEDIADEKA_GUI").is_some_and(|value| value == "3") {
-            view.return_home_from_listening_fixture(window, cx);
-        }
+        view.return_home_from_listening_fixture(window, cx);
     })?;
     let all = window.update(cx, |view, _, _| view.combined_home_semantics_for_capture())?;
     if all["visible"].as_array().is_none_or(|sources| {

@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, Context, Div, FontWeight, IntoElement, Role, SpanId, Stateful, Window, div,
-    prelude::*, px, rgb,
+    prelude::*, px,
 };
 use guise::{Icon, IconName};
 
@@ -22,7 +22,7 @@ use crate::{
             content_state::empty_state,
             entity_link,
             glass_control::Material,
-            music::{cover, fluid_cover, time_label},
+            music::{fluid_cover, time_label},
             scroll_viewport::{Density, FluidScrollViewport},
             scrollbar::ScrollSurface,
         },
@@ -39,13 +39,8 @@ use crate::{
             detail::hero_motion::{HeroMotion, cover_span, shared_artwork},
             detail_style::Ink,
         },
-        playlist::{
-            artwork::track_cover,
-            navigation::{self, Destination, track_target},
-        },
-        theme::{
-            ACCENT, ELEVATED, SURFACE, playlist, playlist::metrics, secondary, surface_border,
-        },
+        playlist::navigation::{self, Destination, track_target},
+        theme::playlist::metrics,
         workspace::Page,
     },
 };
@@ -74,7 +69,6 @@ impl MainView {
         self.panel.follow_playing_track = false;
         if self.reduced_motion
             || cx.reduce_motion()
-            || !self.uses_fluid_glass()
             || self.fluid_high_contrast(cx)
             || self.capture_time.is_some()
         {
@@ -115,8 +109,7 @@ impl MainView {
         let player = self.player.read(cx);
         let playlist_view = self.music_page() == Page::Playlist;
         let controls = self.glass_controls(cx);
-        let glass = controls.is_some();
-        let ink = Ink::new(glass, self.fluid_high_contrast(cx));
+        let ink = Ink::new(true, self.fluid_high_contrast(cx));
         let selected = if self.panel.follow_playing_track {
             None
         } else {
@@ -173,36 +166,19 @@ impl MainView {
             track: track.clone(),
         });
         let compact = window.viewport_size().height < px(500.);
-        let (artwork_edge, title_size, title_line) = match (playlist_view && !glass, compact) {
-            (true, true) => (metrics::COVER / 2., 16., 20.),
-            (true, false) => (metrics::COVER, 19., 24.),
-            (false, true) => (76., 19., 24.),
-            (false, false) => (155., 23., 30.),
-        };
-        let artwork = if glass {
-            fluid_cover(
-                track.artwork.as_deref(),
-                Seed::track(track),
-                artwork_edge,
-                8.,
-            )
-        } else if playlist_view && track.artwork.is_none() {
-            track_cover(None, artwork_edge).bg(rgb(playlist::PAPER))
+        let (artwork_edge, title_size, title_line) = if compact {
+            (76., 19., 24.)
         } else {
-            cover(
-                track.artwork.as_deref(),
-                artwork_edge,
-                if playlist_view { playlist::RADIUS } else { 12. },
-                true,
-            )
-            .when(playlist_view, |art| art.bg(rgb(playlist::PAPER)))
+            (155., 23., 30.)
         };
+        let artwork = fluid_cover(
+            track.artwork.as_deref(),
+            Seed::track(track),
+            artwork_edge,
+            8.,
+        );
         let transition = &self.panel.inspector;
-        let artwork = if glass {
-            shared_artwork(artwork, INSPECTOR_ARTWORK_SPAN, transition.artwork)
-        } else {
-            artwork.into_any_element()
-        };
+        let artwork = shared_artwork(artwork, INSPECTOR_ARTWORK_SPAN, transition.artwork);
         let artwork_target = navigation::album(key, track)
             .filter(|(_, target)| matches!(target, Destination::Object(_)))
             .or_else(|| {
@@ -215,7 +191,7 @@ impl MainView {
                 "playlist-inspector-artwork-link",
                 name,
                 target,
-                glass.then_some(INSPECTOR_ARTWORK_SPAN),
+                Some(INSPECTOR_ARTWORK_SPAN),
                 593,
                 cx,
             )
@@ -229,13 +205,10 @@ impl MainView {
             }
             0.78 + 0.22 * out_quad(phase)
         });
-        let short = glass && compact;
+        let short = compact;
         let artwork = div()
             .flex_none()
             .pt(px(if short { 0. } else { space::XS }))
-            .when(playlist_view && !glass, |art| {
-                art.pt_0().flex().justify_center()
-            })
             .child(artwork);
         let text = div()
             .min_w_0()
@@ -249,7 +222,7 @@ impl MainView {
                     .text_size(px(title_size))
                     .line_height(px(title_line))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .when(glass, |title| title.text_color(ink.primary)),
+                    .text_color(ink.primary),
                 "playlist-inspector-title",
                 &track.title,
                 navigation::track_destination(key, track),
@@ -268,18 +241,15 @@ impl MainView {
                     594,
                     cx,
                 ))
-            })
-            .when(sounding && !glass, |info| {
-                info.children(player.sound_details(false))
             });
         let actions = div()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(if glass { space::SM } else { metrics::GAP }))
-            .child(self.inspector_play(playlist_view, playable, playing, index, entry.as_ref(), cx))
+            .gap(px(space::SM))
+            .child(self.inspector_play(playable, playing, index, entry.as_ref(), cx))
             .child(self.like_control("playlist-inspector-like", 595, key, track, cx))
-            .child(self.inspector_enqueue(playlist_view, playable, entry, index, cx));
+            .child(self.inspector_enqueue(playable, entry, index, cx));
         let overview = div()
             .min_w_0()
             .flex()
@@ -299,12 +269,8 @@ impl MainView {
         let details = div()
             .border_t_1()
             .opacity(opacity)
-            .border_color(surface_border())
+            .border_color(ink.rule)
             .pt(px(space::MD))
-            .when(playlist_view && !glass, |details| {
-                details.border_color(rgb(playlist::RULE))
-            })
-            .when(glass, |details| details.border_color(ink.rule))
             .flex()
             .flex_col()
             .min_w_0()
@@ -346,7 +312,7 @@ impl MainView {
                     ink,
                 )
             }));
-        let audio = if glass && sounding {
+        let audio = if sounding {
             let (source, report) = player.sound_report();
             source.map(|source| current_sound(source, report, ink))
         } else {
@@ -372,55 +338,31 @@ impl MainView {
             .relative()
             .flex()
             .flex_col()
-            .gap(px(if compact { 8. } else { 12. }))
-            .p(px(if compact { 12. } else { 15. }))
+            .gap(px(if compact { space::SM } else { space::LG }))
+            .p(px(space::MD))
             .w_full()
-            .bg(rgb(SURFACE))
-            .rounded(px(14.))
-            .border_1()
-            .border_color(surface_border())
-            .when(playlist_view, |panel| {
-                panel
-                    .gap(px(metrics::PAD))
-                    .p(px(metrics::PAD))
-                    .bg(rgb(playlist::PANEL))
-                    .rounded_none()
-                    .border_0()
-            })
-            .when(glass, |panel| {
-                panel
-                    .gap(px(if compact { space::SM } else { space::LG }))
-                    .p(px(space::MD))
-                    .bg(gpui::transparent_black())
-                    .rounded_none()
-                    .border_0()
-            })
-            .when(glass, |panel| {
-                panel.child(
-                    div()
-                        .text_size(px(text::CAPTION))
-                        .text_color(ink.secondary)
-                        .child(if playing {
-                            "Сейчас играет"
-                        } else {
-                            "Выбранный трек"
-                        }),
-                )
-            })
+            .bg(gpui::transparent_black())
+            .rounded_none()
+            .border_0()
+            .child(
+                div()
+                    .text_size(px(text::CAPTION))
+                    .text_color(ink.secondary)
+                    .child(if playing {
+                        "Сейчас играет"
+                    } else {
+                        "Выбранный трек"
+                    }),
+            )
             .child(overview)
             .child(metadata);
         if let Some(url) = url {
             panel = panel.child(
                 div()
                     .border_t_1()
-                    .border_color(surface_border())
+                    .border_color(ink.rule)
                     .pt(px(5.))
-                    .when(playlist_view, |links| {
-                        links
-                            .pt(px(metrics::GAP_SMALL))
-                            .border_color(rgb(playlist::RULE))
-                    })
-                    .when(glass, |links| links.border_color(ink.rule))
+                    .when(playlist_view, |links| links.pt(px(metrics::GAP_SMALL)))
                     .flex()
                     .flex_col()
                     .gap(px(2.))
@@ -443,25 +385,13 @@ impl MainView {
             .w_full()
             .overflow_y_scroll()
             .track_scroll(&self.panel.track_scroll)
-            .px(px(if glass {
-                space::XS
-            } else if playlist_view {
-                metrics::GAP
-            } else {
-                10.
-            }))
-            .pb(px(if glass {
-                space::MD
-            } else if playlist_view {
-                metrics::PAD
-            } else {
-                10.
-            }))
+            .px(px(space::XS))
+            .pb(px(space::MD))
             .child(panel);
         FluidScrollViewport::new(
             body,
             ScrollSurface::Area(self.panel.track_scroll.clone()),
-            glass,
+            true,
             Density::Panel,
         )
         .into_any_element()
@@ -536,7 +466,7 @@ fn jump(
     label: &'static str,
     glyph: IconName,
     order: isize,
-    controls: Option<Material>,
+    controls: Material,
 ) -> Stateful<Div> {
     let link = button(id, label, order)
         .w_full()
@@ -547,23 +477,11 @@ fn jump(
         .text_size(px(13.));
     let icon = Icon::new(glyph).pixel_size(px(15.));
     let chevron = Icon::new(IconName::ChevronRight).pixel_size(px(14.));
-    let (link, icon, chevron) = if let Some(controls) = controls {
-        (
-            ControlVariant::TextAction.paint(
-                link.h(px(size::SM)).px(px(space::SM)).gap(px(space::SM)),
-                controls,
-                ControlState::default(),
-            ),
-            icon,
-            chevron,
-        )
-    } else {
-        (
-            link.hover(|style| style.bg(rgb(ELEVATED))),
-            icon.color(gpui::Hsla::from(rgb(ACCENT))),
-            chevron.color(secondary()),
-        )
-    };
+    let link = ControlVariant::TextAction.paint(
+        link.h(px(size::SM)).px(px(space::SM)).gap(px(space::SM)),
+        controls,
+        ControlState::default(),
+    );
     link.child(icon)
         .child(div().flex_1().min_w_0().truncate().child(label))
         .child(chevron)

@@ -17,10 +17,7 @@ use crate::ui::{
         controls::{ControlState, ControlVariant},
         materials::Material,
     },
-    theme::{
-        ACCENT, ELEVATED, PRIMARY, SECONDARY, SETTINGS_ERROR_BACKGROUND, SETTINGS_ROW_DIVIDER,
-        SURFACE, secondary, surface_border,
-    },
+    theme::{ACCENT, SECONDARY, SETTINGS_ERROR_BACKGROUND, SETTINGS_ROW_DIVIDER, secondary},
 };
 
 const DASHBOARD: &str = "https://developer.spotify.com/dashboard/soloist";
@@ -141,17 +138,16 @@ impl MainView {
             }
         });
         let dialog_title = "Spotify Soloist";
-        let close = button("soloist-close", "Закрыть настройку Spotify Soloist", 708)
-            .track_focus(&self.soloist.close_focus)
-            .size(px(32.))
-            .justify_center()
-            .rounded(px(7.))
-            .when(material.is_none(), |close| {
-                close.hover(|style| style.bg(rgb(ELEVATED)))
-            })
-            .when_some(material, |close, material| {
-                ControlVariant::GhostIcon.paint(close, material, ControlState::default())
-            })
+        let close = ControlVariant::GhostIcon
+            .paint(
+                button("soloist-close", "Закрыть настройку Spotify Soloist", 708)
+                    .track_focus(&self.soloist.close_focus)
+                    .size(px(32.))
+                    .justify_center()
+                    .rounded(px(7.)),
+                material,
+                ControlState::default(),
+            )
             .child(Icon::new(IconName::X).pixel_size(px(16.)))
             .on_activate(cx.listener(|view, _, window, cx| {
                 view.close_soloist(window, cx);
@@ -200,54 +196,53 @@ impl MainView {
                 .bg(hsla(0., 0., 0., 0.72))
                 .occlude()
                 .child(
-                    div()
-                        .id("soloist-dialog")
-                        .accessibility_id("soloist-dialog")
-                        .role(Role::Dialog)
-                        .aria_label("Настройка Spotify Soloist")
-                        .track_focus(&self.soloist.focus)
-                        .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                            if event.keystroke.key == "escape" {
-                                view.close_soloist(window, cx);
-                                cx.stop_propagation();
-                            } else if event.keystroke.key == "enter"
-                                && view.soloist.focus.is_focused(window)
-                            {
-                                view.submit_soloist(window, cx);
-                                cx.stop_propagation();
-                            }
-                        }))
-                        .w(px(548.))
-                        .max_w_full()
-                        .flex()
-                        .flex_col()
-                        .occlude()
-                        .px(px(19.))
-                        .py(px(14.))
-                        .rounded(px(13.))
-                        .border_1()
-                        .when(material.is_none(), |dialog| {
-                            dialog.border_color(surface_border()).bg(rgb(SURFACE))
-                        })
-                        .when_some(material, overlay::menu_surface)
-                        .shadow_lg()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(10.))
-                                .mb(px(10.))
-                                .child(provider_mark(ProviderId::Spotify, 25.))
-                                .child(div().flex_1().min_w_0().child(heading(dialog_title, 23.)))
-                                .child(close),
-                        )
-                        .child(body)
-                        .child(footer),
+                    overlay::menu_surface(
+                        div()
+                            .id("soloist-dialog")
+                            .accessibility_id("soloist-dialog")
+                            .role(Role::Dialog)
+                            .aria_label("Настройка Spotify Soloist")
+                            .track_focus(&self.soloist.focus)
+                            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                                if event.keystroke.key == "escape" {
+                                    view.close_soloist(window, cx);
+                                    cx.stop_propagation();
+                                } else if event.keystroke.key == "enter"
+                                    && view.soloist.focus.is_focused(window)
+                                {
+                                    view.submit_soloist(window, cx);
+                                    cx.stop_propagation();
+                                }
+                            }))
+                            .w(px(548.))
+                            .max_w_full()
+                            .flex()
+                            .flex_col()
+                            .occlude()
+                            .px(px(19.))
+                            .py(px(14.))
+                            .rounded(px(13.))
+                            .border_1(),
+                        material,
+                    )
+                    .shadow_lg()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .mb(px(10.))
+                            .child(provider_mark(ProviderId::Spotify, 25.))
+                            .child(div().flex_1().min_w_0().child(heading(dialog_title, 23.)))
+                            .child(close),
+                    )
+                    .child(body)
+                    .child(footer),
                 ),
         )
     }
 
-    fn soloist_step(&self, material: Option<Material>) -> Div {
+    fn soloist_step(&self, material: Material) -> Div {
         let mut content = div().flex().flex_col().gap(px(8.));
         match self.soloist.active() {
             Some(Kind::Check) => return content.child(status("Проверяем установку и сопряжение…")),
@@ -294,12 +289,7 @@ impl MainView {
         }
     }
 
-    fn soloist_next(
-        &self,
-        playback: bool,
-        material: Option<Material>,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
+    fn soloist_next(&self, playback: bool, material: Material, cx: &Context<Self>) -> Option<Div> {
         if self.soloist.active().is_some() {
             return None;
         }
@@ -358,63 +348,45 @@ fn dialog_action(
     label: &'static str,
     order: isize,
     primary: bool,
-    material: Option<Material>,
+    material: Material,
     activate: impl Fn(&(), &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    if let Some(material) = material {
-        let variant = if primary {
-            ControlVariant::DialogAction
-        } else {
-            ControlVariant::TextAction
-        };
-        variant
-            .paint(
-                button(id, label, order)
-                    .h(px(34.))
-                    .px(px(11.))
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(label),
-                material,
-                ControlState::default(),
-            )
-            .on_activate(activate)
-            .into_any_element()
+    let variant = if primary {
+        ControlVariant::DialogAction
     } else {
-        Button::new(id, label)
-            .variant(if primary {
-                Variant::Light
-            } else {
-                Variant::Default
-            })
-            .tab_order(order)
-            .size(guise::Size::Xs)
-            .on_click(move |_, window, cx| activate(&(), window, cx))
-            .into_any_element()
-    }
+        ControlVariant::TextAction
+    };
+    variant
+        .paint(
+            button(id, label, order)
+                .h(px(34.))
+                .px(px(11.))
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .child(label),
+            material,
+            ControlState::default(),
+        )
+        .on_activate(activate)
+        .into_any_element()
 }
 
-fn progress(step: usize, material: Option<Material>) -> Div {
+fn progress(step: usize, material: Material) -> Div {
     div().flex().gap(px(6.)).children(
         ["Установка", "Ключ", "Сопряжение"]
             .into_iter()
             .enumerate()
             .map(|(index, title)| {
                 let current = index == step;
-                let ink = material.map_or_else(
-                    || rgb(if current { PRIMARY } else { SECONDARY }).into(),
-                    |material| {
-                        ControlVariant::Tab
-                            .resolve(
-                                material,
-                                ControlState {
-                                    active: current,
-                                    ..ControlState::default()
-                                },
-                            )
-                            .fg
-                    },
-                );
+                let ink = ControlVariant::Tab
+                    .resolve(
+                        material,
+                        ControlState {
+                            active: current,
+                            ..ControlState::default()
+                        },
+                    )
+                    .fg;
                 div()
                     .flex_1()
                     .min_w_0()

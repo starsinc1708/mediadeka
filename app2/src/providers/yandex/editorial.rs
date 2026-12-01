@@ -72,7 +72,8 @@ impl Editorial {
                 .map(|worker| {
                     worker
                         .join()
-                        .expect("Yandex home request")
+                        .ok()
+                        .and_then(Result::ok)
                         .unwrap_or(Value::Null)
                 })
         });

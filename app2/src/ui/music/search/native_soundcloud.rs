@@ -47,7 +47,6 @@ fn public_soundcloud_set_recovers_the_same_url_and_opens_the_confirmed_route() {
                 .args(["--exact", TEST, "--ignored", "--nocapture"])
                 .env(CHILD, "1")
                 .env("MEDIADEKA_PROFILE_DIR", profile.path())
-                .env("MEDIADEKA_GUI", "3")
                 .env("HTTP_PROXY", "http://127.0.0.1:1")
                 .env("HTTPS_PROXY", "http://127.0.0.1:1")
                 .env("NO_PROXY", "127.0.0.1")

@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use crate::playlist::{Playlist, PlaylistOwner, PlaylistTrack};
 use crate::providers::{
     Credentials, ErrorKind, ProviderError,
+    collections::MAX_PAGES,
     playlists::{PlaylistPage, PlaylistProgress, unavailable_track},
     transport::*,
 };
@@ -146,7 +147,15 @@ fn load_track_pages(
 ) -> Result<Vec<PlaylistTrack>, ProviderError> {
     let mut tracks = Vec::new();
     let mut seen = HashSet::new();
+    let mut pages = 0usize;
     loop {
+        pages += 1;
+        if pages > MAX_PAGES {
+            return Err(ProviderError::new(
+                ErrorKind::InvalidResponse,
+                "Плейлист YouTube Music слишком длинный.",
+            ));
+        }
         check_cancelled(cancelled)?;
         let (shelves, entries) = entries(&data);
         let offset = tracks.len();
@@ -415,6 +424,21 @@ mod tests {
         .unwrap();
         assert_eq!(events.into_inner(), ["videoID1234", "next"]);
         assert_eq!(tracks.len(), 2);
+    }
+
+    #[test]
+    fn a_playlist_continuation_chain_is_bounded() {
+        let mut requests = 0usize;
+        let error = load_tracks(empty_page("0"), &AtomicBool::new(false), |_| {
+            requests += 1;
+            Ok(action_page(
+                &format!("videoID{requests:04}"),
+                &format!("{}", requests + 1),
+            ))
+        })
+        .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::InvalidResponse);
+        assert_eq!(requests, MAX_PAGES);
     }
 
     #[test]

@@ -2,15 +2,14 @@ mod fluid;
 pub(super) mod reveal;
 
 use gpui::{
-    AccessibleAction, ClickEvent, Context, Div, FocusHandle, FontWeight, Hsla, Role, Stateful,
-    Task, Window, WindowControlArea, div, linear_color_stop, linear_gradient, point, prelude::*,
-    px, relative, rgb,
+    AccessibleAction, ClickEvent, Context, Div, FocusHandle, FontWeight, Role, Stateful, Task,
+    Window, WindowControlArea, div, point, prelude::*, px, rgb,
 };
 use guise::{Icon, IconName};
 
 use super::{
     MainView,
-    components::{Activate, artwork, button, glass_control::Tone},
+    components::{Activate, button, glass_control::Tone},
     design_system::{
         controls::{paint_page_tab, tab_selection_marker},
         materials::Material,
@@ -21,12 +20,10 @@ use super::{
         transition_motion_configured,
     },
     music::detail::hero_motion::{HeroMotion, IMMERSIVE_ARTWORK_SPAN, PLAYER_ARTWORK_SPAN},
-    theme::{self, playlist},
     window_controls,
 };
 
 pub(super) const WIDE_TEXT: f32 = 1100.;
-const BASE: u32 = 0x110f0e;
 const COVER_TAB_ORDER: isize = 9;
 const LYRICS_TAB_ORDER: isize = 10;
 const LISTENING_TAB_WIDTH: f32 = 76.;
@@ -125,8 +122,7 @@ impl MainView {
     }
 
     fn listening_tabs_animate(&self, cx: &Context<Self>) -> bool {
-        self.uses_fluid_glass()
-            && transition_motion_configured()
+        transition_motion_configured()
             && !self.reduced_motion
             && !cx.reduce_motion()
             && !self.fluid_high_contrast(cx)
@@ -169,8 +165,7 @@ impl MainView {
         let phase = self.listening.artwork_sample;
         #[cfg(not(feature = "capture"))]
         let phase: Option<std::time::Duration> = None;
-        let artwork_motion = (self.uses_fluid_glass()
-            && transition_motion_configured()
+        let artwork_motion = (transition_motion_configured()
             && !self.reduced_motion
             && !self.fluid_high_contrast(cx)
             && (self.capture_time.is_none() || phase.is_some())
@@ -334,68 +329,7 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        if self.uses_fluid_glass() {
-            return self.fluid_listening_view(mode, window, cx);
-        }
-        let player = self.player.read(cx);
-        let track = player.current().map(|entry| &entry.track);
-        let title = track.map_or("Сейчас ничего не играет", |track| {
-            track.title.as_str()
-        });
-        let artist = track
-            .map(|track| track.artist.as_str())
-            .filter(|name| !name.is_empty());
-        let cover = player.current_artwork();
-        let compact = window.viewport_size().width < px(WIDE_TEXT);
-        let lyrics = mode == ListeningMode::Lyrics;
-        let heading =
-            |scale, line, lines| track_heading(title, artist, scale, line, lines, theme::SECONDARY);
-        self.listening_container(mode)
-            .text_color(rgb(theme::PRIMARY))
-            .bg(rgb(BASE))
-            .child(backdrop(cover, lyrics))
-            .child(self.listening_header(mode, compact, window, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .relative()
-                    .flex()
-                    .gap(px(if compact { 18. } else { 56. }))
-                    .px(px(if compact { 22. } else { 68. }))
-                    .when(!lyrics, |stage| {
-                        stage
-                            .items_end()
-                            .pb(px(if compact { 28. } else { 86. }))
-                            .child(div().w_full().max_w(px(1760.)).child(heading(
-                                if compact { 38. } else { 72. },
-                                if compact { 43. } else { 77. },
-                                if compact { 3 } else { 2 },
-                            )))
-                    })
-                    .when(lyrics && !compact, |stage| {
-                        stage.pt(px(26.)).pb(px(18.)).child(
-                            div()
-                                .w(relative(0.34))
-                                .flex_none()
-                                .pt(px(72.))
-                                .child(heading(48., 54., 2)),
-                        )
-                    })
-                    .when(lyrics, |stage| {
-                        stage.child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .min_h_0()
-                                .flex()
-                                .flex_col()
-                                .child(self.lyrics.clone()),
-                        )
-                    }),
-            )
-            .child(div().flex_none().child(self.player.clone()))
+        self.fluid_listening_view(mode, window, cx)
     }
 
     fn listening_container(&self, mode: ListeningMode) -> Stateful<Div> {
@@ -445,17 +379,15 @@ impl MainView {
             .child(
                 header_wing()
                     .child(
-                        button("listening-back", "Вернуться к прежнему экрану", 8)
-                            .h(px(36.))
-                            .px(px(8.))
-                            .gap(px(8.))
-                            .rounded(px(6.))
-                            .map(|control| match glass {
-                                Some(material) => material.paint(control, Tone::Quiet),
-                                None => control
-                                    .text_color(rgb(theme::SECONDARY))
-                                    .hover(|state| state.bg(rgb(playlist::HOVER))),
-                            })
+                        glass
+                            .paint(
+                                button("listening-back", "Вернуться к прежнему экрану", 8)
+                                    .h(px(36.))
+                                    .px(px(8.))
+                                    .gap(px(8.))
+                                    .rounded(px(6.)),
+                                Tone::Quiet,
+                            )
                             .child(Icon::new(IconName::ChevronLeft).pixel_size(px(18.)))
                             .child("Назад")
                             .on_activate(cx.listener(|view, _, window, cx| {
@@ -472,15 +404,7 @@ impl MainView {
                     .aria_label("Вид полноэкранного прослушивания")
                     .flex()
                     .flex_none()
-                    .when(glass.is_some(), |tabs| tabs.gap(px(space::XS)))
-                    .when(glass.is_none(), |tabs| {
-                        tabs.gap(px(3.))
-                            .p(px(3.))
-                            .rounded(px(8.))
-                            .bg(Hsla::from(rgb(BASE)).alpha(0.72))
-                            .border_1()
-                            .border_color(Hsla::from(rgb(theme::DIVIDER)).alpha(0.8))
-                    })
+                    .gap(px(space::XS))
                     .child(self.listening_tab(
                         mode,
                         ListeningMode::Cover,
@@ -497,10 +421,8 @@ impl MainView {
                         LYRICS_TAB_ORDER,
                         cx,
                     ))
-                    .when_some(glass, |tabs, glass| {
-                        tabs.relative()
-                            .child(self.listening_tab_marker(mode, glass, window, cx))
-                    }),
+                    .relative()
+                    .child(self.listening_tab_marker(mode, glass, window, cx)),
             )
             .child(
                 header_wing()
@@ -556,31 +478,16 @@ impl MainView {
             .track_focus(self.listening.tab_focus(tab))
             .role(Role::Tab)
             .aria_selected(selected);
-        let control = if let Some(material) = self.glass_controls(cx) {
-            paint_page_tab(control, material, selected)
-                .w(px(LISTENING_TAB_WIDTH))
-                .h(px(size::SM))
-                .justify_center()
-                .text_size(px(text::BODY))
-                .font_weight(if selected {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
-                })
-        } else {
-            control
-                .h(px(30.))
-                .px(px(13.))
-                .rounded(px(5.))
-                .text_size(px(13.))
-                .text_color(rgb(theme::SECONDARY))
-                .when(selected, |button| {
-                    button
-                        .bg(rgb(theme::ELEVATED))
-                        .text_color(rgb(theme::PRIMARY))
-                })
-                .hover(|state| state.bg(rgb(theme::ELEVATED)))
-        };
+        let control = paint_page_tab(control, self.glass_controls(cx), selected)
+            .w(px(LISTENING_TAB_WIDTH))
+            .h(px(size::SM))
+            .justify_center()
+            .text_size(px(text::BODY))
+            .font_weight(if selected {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::MEDIUM
+            });
         let activate = cx.listener(move |view, _: &(), window, cx| {
             view.set_listening_mode(Some(tab), window, cx);
         });
@@ -641,38 +548,4 @@ fn track_heading(
                 .truncate()
                 .child(name.to_owned())
         }))
-}
-
-fn backdrop(cover: Option<&str>, lyrics: bool) -> Div {
-    let base = Hsla::from(rgb(BASE));
-    div()
-        .absolute()
-        .inset_0()
-        .when_some(cover, |frame, cover| {
-            frame
-                .child(artwork::remote(cover, false, true))
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .bg(base.alpha(if lyrics { 0.82 } else { 0.30 })),
-                )
-                .child(div().absolute().inset_0().bg(linear_gradient(
-                    180.,
-                    linear_color_stop(base.alpha(0.), 0.15),
-                    linear_color_stop(base, 1.),
-                )))
-                .child(div().absolute().inset_0().bg(linear_gradient(
-                    90.,
-                    linear_color_stop(base.alpha(if lyrics { 0.8 } else { 0.9 }), 0.),
-                    linear_color_stop(base.alpha(0.), 0.78),
-                )))
-        })
-        .when(cover.is_none(), |frame| {
-            frame.bg(linear_gradient(
-                148.,
-                linear_color_stop(Hsla::from(rgb(theme::ELEVATED)).alpha(0.66), 0.),
-                linear_color_stop(base, 0.75),
-            ))
-        })
 }

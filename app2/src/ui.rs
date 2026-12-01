@@ -38,14 +38,13 @@ use gpui::{
 use guise::{Icon, IconName};
 
 use crate::{
-    appearance::{Appearance, Shell, TrackColumnVisibility, TrackDensity},
+    appearance::{Appearance, TrackColumnVisibility, TrackDensity},
     integrations::Integrations,
     state::{Intent, Screen, State},
 };
 use assets::provider_index;
 use components::{Activate, button};
 use diagnostics::Diagnostics;
-use effects::Motion;
 use history::HistoryUi;
 use home::HomeUi;
 use listening::{Listening, ListeningMode};
@@ -59,7 +58,7 @@ use player::{
     PlayerBar, QueueRequested, Snapshot, TrackMenuRequested, TrackRequested,
 };
 use playlist::PlaylistUi;
-use theme::{FONT_FAMILY, primary};
+use theme::primary;
 use welcome_motion::{ConnectionMotion, Flight};
 use workspace::Workspace;
 
@@ -174,8 +173,7 @@ fn open_window(
         ..Default::default()
     };
     let appearance = Appearance::startup();
-    let fluid = appearance.shell == Shell::FluidGlass;
-    theme::install(cx, fluid);
+    theme::install(cx);
     appearance::install(cx, appearance);
     design_system::icons::install(cx);
     cx.open_window(options, move |window, cx| {
@@ -183,7 +181,7 @@ fn open_window(
             // Allocate a real D3D11 target for off-screen capture.
             window.resize(requested_size);
         }
-        let view = cx.new(|cx| MainView::new(window, cx, visible, fixed_motion, fluid, appearance));
+        let view = cx.new(|cx| MainView::new(window, cx, visible, fixed_motion, appearance));
         if visible {
             view.update(cx, |view, cx| view.start_desktop(opened, window, cx));
         }
@@ -258,8 +256,6 @@ pub struct MainView {
     integration_controls: settings::IntegrationControls,
     settings_sections: [FocusHandle; 4],
     scroll: ScrollHandle,
-    motion: Motion,
-    hovered: Option<usize>,
     started: Instant,
     /// The first painted frame is the splash; see [`MainView::splash`].
     boot_splash: bool,
@@ -275,23 +271,21 @@ impl MainView {
         cx: &mut Context<Self>,
         visible: bool,
         fixed_motion: Option<bool>,
-        fluid: bool,
         appearance: Appearance,
     ) -> Self {
         let reduced_motion = fixed_motion.unwrap_or_else(native::reduced_motion);
-        let player = PlayerBar::new(reduced_motion, fluid, cx);
+        let player = PlayerBar::new(reduced_motion, cx);
         if visible {
             player.update(cx, |player, cx| player.attach_media_session(window, cx));
         }
-        let fluid_backdrop =
-            fluid.then(|| cx.new(|cx| fluid_glass::Backdrop::new(&player, window, cx)));
+        let fluid_backdrop = Some(cx.new(|cx| fluid_glass::Backdrop::new(&player, window, cx)));
         let integrations = cx.new(|cx| Integrations::new(visible, cx));
         let integrations_subscription = cx.observe(&integrations, |view, _, cx| {
             if view.music_page() == workspace::Page::Settings {
                 cx.notify();
             }
         });
-        let lyrics = LyricsView::new(player.clone(), fluid, cx);
+        let lyrics = LyricsView::new(player.clone(), cx);
         let favorite_subscription = cx.subscribe_in(
             &player,
             window,
@@ -418,12 +412,6 @@ impl MainView {
                 if hidden {
                     view.stop_workspace_scrolling();
                 }
-                view.motion.frame(
-                    view.started.elapsed(),
-                    view.hovered,
-                    view.reduced_motion,
-                    hidden,
-                );
                 cx.notify();
             })
         });
@@ -432,12 +420,12 @@ impl MainView {
             .unwrap_or_default();
         let mut view = Self {
             state: State::default(),
-            workspace: Workspace::new(window, cx, fluid),
+            workspace: Workspace::new(window, cx),
             fluid_backdrop,
             home: HomeUi::new(cx),
-            playlist: PlaylistUi::new(fluid, cx),
+            playlist: PlaylistUi::new(cx),
             likes: likes::LikeUi::default(),
-            music: MusicUi::new(fluid, cx),
+            music: MusicUi::new(cx),
             station: station::StationUi::default(),
             autoplay: autoplay::AutoplayUi::default(),
             history: HistoryUi::default(),
@@ -508,8 +496,6 @@ impl MainView {
             integration_controls: settings::IntegrationControls::new(cx),
             settings_sections: std::array::from_fn(|_| cx.focus_handle()),
             scroll: ScrollHandle::new(),
-            motion: Motion::default(),
-            hovered: None,
             started: Instant::now(),
             boot_splash: visible,
             reduced_motion,
@@ -518,9 +504,7 @@ impl MainView {
             _visibility_subscription: visibility_subscription,
         };
         if visible {
-            if fluid {
-                view.set_fluid_high_contrast(native::high_contrast(), cx);
-            }
+            view.set_fluid_high_contrast(native::high_contrast(), cx);
             // Two frames at 60 Hz: the splash is presented before the frame
             // that compiles the backdrop pipeline.
             cx.spawn_in(window, async move |view, cx| {
@@ -550,9 +534,7 @@ impl MainView {
                     cx.background_executor().timer(Duration::from_secs(1)).await;
                     if view
                         .update(cx, |view, cx| {
-                            if view.uses_fluid_glass() {
-                                view.set_fluid_high_contrast(native::high_contrast(), cx);
-                            }
+                            view.set_fluid_high_contrast(native::high_contrast(), cx);
                             let reduced = native::reduced_motion();
                             if view.reduced_motion != reduced {
                                 view.reduced_motion = reduced;
@@ -578,9 +560,13 @@ impl MainView {
     }
 
     #[cfg(feature = "capture")]
-    pub fn sample_welcome(&mut self, time: Duration, hover: Option<usize>, cx: &mut Context<Self>) {
+    pub fn sample_welcome(
+        &mut self,
+        time: Duration,
+        _hover: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
         self.capture_time = Some(time);
-        self.hovered = hover.filter(|index| *index < effects::ACCENTS.len());
         cx.notify();
     }
 
@@ -599,18 +585,13 @@ impl MainView {
         self.login.is_none() && matches!(self.state.screen(), Screen::Welcome)
     }
 
-    fn uses_fluid_glass(&self) -> bool {
-        self.fluid_backdrop.is_some()
-    }
-
     fn presentation_time(&self) -> Duration {
         self.capture_time.unwrap_or_else(|| self.started.elapsed())
     }
 
-    fn open_connection_motion(&mut self, provider: crate::providers::ProviderId, window: &Window) {
+    fn open_connection_motion(&mut self, window: &Window) {
         self.connection_motion.activate(
             self.presentation_time(),
-            provider,
             !welcome::split_layout(window.viewport_size().width),
         );
         if self.reduced_motion {
@@ -771,11 +752,7 @@ impl MainView {
     /// already visible.
     fn splash(&self) -> impl IntoElement {
         use crate::ui::fluid_glass::tokens;
-        let (background, ink, muted) = if self.uses_fluid_glass() {
-            (tokens::CANVAS, tokens::PRIMARY, tokens::SECONDARY)
-        } else {
-            (theme::WINDOW, theme::PRIMARY, theme::SECONDARY)
-        };
+        let (background, ink, muted) = (tokens::CANVAS, tokens::PRIMARY, tokens::SECONDARY);
         div()
             .id("boot-splash")
             .accessibility_id("boot-splash")
@@ -870,16 +847,8 @@ impl Render for MainView {
             .size_full()
             .flex()
             .flex_col()
-            .text_color(if self.uses_fluid_glass() {
-                rgb(fluid_glass::tokens::PRIMARY).into()
-            } else {
-                primary()
-            })
-            .font_family(if self.uses_fluid_glass() {
-                fluid_glass::tokens::FONT
-            } else {
-                FONT_FAMILY
-            });
+            .text_color(gpui::Hsla::from(rgb(fluid_glass::tokens::PRIMARY)))
+            .font_family(fluid_glass::tokens::FONT);
         if let Some(mode) = self.listening.mode() {
             return base
                 .child(self.listening_view(mode, window, cx))
@@ -920,7 +889,7 @@ impl Render for MainView {
         self.stop_workspace_scrolling();
 
         let welcome = self.is_welcome() || self.login.is_some() || self.guest_status();
-        if !welcome || !self.uses_fluid_glass() {
+        if !welcome {
             self.suspend_fluid_backdrop(cx);
         }
         let animated = welcome && !self.reduced_motion && !native::minimized(window);
@@ -932,32 +901,23 @@ impl Render for MainView {
         {
             self.focus_connection(window, cx);
         }
-        let frame = self.motion.frame(
-            now,
-            self.hovered.filter(|_| welcome),
-            self.reduced_motion,
-            !animated && !self.reduced_motion,
-        );
         // Icon morphs are driven from this frame; a settled icon costs nothing.
         if self.capture_time.is_none() && design_system::icons::active(cx) {
             window.request_animation_frame();
         }
-        if animated
-            && self.capture_time.is_none()
-            && (self.motion.is_active() || self.connection_motion.is_active(&connection))
+        if animated && self.capture_time.is_none() && self.connection_motion.is_active(&connection)
         {
             window.request_animation_frame();
         }
 
         let content = if welcome {
-            self.welcome(frame, connection, window, cx)
-                .into_any_element()
+            self.welcome(connection, window, cx).into_any_element()
         } else {
             self.scroll_area(self.screen(cx), gpui::Pixels::ZERO, window)
                 .into_any_element()
         };
         base.bg(guise::theme(cx).body().hsla())
-            .when(welcome && self.uses_fluid_glass(), |base| {
+            .when(welcome, |base| {
                 base.child(self.fluid_scene_backdrop(
                     cx,
                     fluid_glass::tokens::atmosphere::HOME,
@@ -999,7 +959,7 @@ impl MainView {
         FluidScrollViewport::new(
             area,
             ScrollSurface::Area(self.scroll.clone()),
-            self.uses_fluid_glass(),
+            true,
             Density::Content,
         )
         .side_fade(side)

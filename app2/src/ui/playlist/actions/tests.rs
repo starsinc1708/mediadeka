@@ -49,8 +49,8 @@ fn returning_to_the_library_during_rename_shows_the_committed_name() {
     let mut connection = Connection::open(profile.join("mediadeka.sqlite3")).unwrap();
     let mut context = TestAppContext::single();
     let window = context.add_window(|window, cx| {
-        crate::ui::theme::install(cx, false);
-        MainView::new(window, cx, false, Some(true), false, Appearance::classic())
+        crate::ui::theme::install(cx);
+        MainView::new(window, cx, false, Some(true), Appearance::default())
     });
     window
         .update(&mut context, |view, window, cx| {

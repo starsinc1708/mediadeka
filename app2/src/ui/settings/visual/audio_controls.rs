@@ -2,7 +2,7 @@ use gpui::{
     App, Context, Div, Entity, FontWeight, IntoElement, Role, Toggled, WeakEntity, Window, div,
     prelude::*, px, rgb,
 };
-use guise::{ColorName, Size, Switch, TextInput, TextInputEvent, theme};
+use guise::{Size, Switch, TextInput, TextInputEvent, theme};
 
 use crate::{
     ui::{
@@ -54,7 +54,6 @@ impl Percentage {
         self,
         visual: VisualSettings,
         enabled: bool,
-        fluid: bool,
         cx: &Context<MainView>,
     ) -> impl IntoElement {
         let (group, id, input, label, order) = match self {
@@ -132,8 +131,6 @@ impl Percentage {
                             max: 100.,
                             step: 1.,
                             enabled,
-                            playlist_presentation: false,
-                            fluid,
                         },
                         update,
                         cx,
@@ -305,7 +302,7 @@ impl MainView {
 
     pub(super) fn audio_controls(
         &self,
-        glass: Option<Material>,
+        glass: Material,
         interactive: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement {
@@ -318,7 +315,7 @@ impl MainView {
 
     fn render_audio_controls(
         &self,
-        glass: Option<Material>,
+        glass: Material,
         interactive: bool,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
@@ -373,18 +370,15 @@ impl MainView {
                     view.update_visual(visual, window, cx);
                 }))
             });
-            presets = presets.child(match glass {
-                Some(glass) => glass.paint_enabled(
-                    item,
-                    if selected {
-                        Tone::Selected
-                    } else {
-                        Tone::Quiet
-                    },
-                    active,
-                ),
-                None => item,
-            });
+            presets = presets.child(glass.paint_enabled(
+                item,
+                if selected {
+                    Tone::Selected
+                } else {
+                    Tone::Quiet
+                },
+                active,
+            ));
         }
         let channels = [
             ("patterns", "Движение паттернов"),
@@ -441,12 +435,7 @@ impl MainView {
                 div()
                     .w_full()
                     .max_w(px(320.))
-                    .child(Percentage::Sensitivity.row(
-                        self.appearance.visual,
-                        active,
-                        glass.is_some(),
-                        cx,
-                    )),
+                    .child(Percentage::Sensitivity.row(self.appearance.visual, active, cx)),
             )
             .child(controls);
         #[cfg(feature = "capture")]
@@ -464,7 +453,7 @@ impl MainView {
 
 #[derive(IntoElement)]
 struct AudioControls {
-    glass: Option<Material>,
+    glass: Material,
     interactive: bool,
     owner: WeakEntity<MainView>,
 }
@@ -495,7 +484,7 @@ fn toggle(
     label: &'static str,
     enabled: bool,
     interactive: bool,
-    glass: Option<Material>,
+    glass: Material,
     order: isize,
 ) -> gpui::Stateful<Div> {
     let control = button(id.clone(), label, order)
@@ -511,15 +500,9 @@ fn toggle(
         .child(
             Switch::new(format!("{id}-switch"))
                 .size(Size::Sm)
-                .color(glass.map_or_else(
-                    || ColorName::Orange.into(),
-                    crate::ui::design_system::controls::switch_color,
-                ))
+                .color(crate::ui::design_system::controls::switch_color(glass))
                 .checked(enabled)
                 .disabled(!interactive),
         );
-    match glass {
-        Some(glass) => glass.paint_enabled(control, Tone::Quiet, interactive),
-        None => control,
-    }
+    glass.paint_enabled(control, Tone::Quiet, interactive)
 }
