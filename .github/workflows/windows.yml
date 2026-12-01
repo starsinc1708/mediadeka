@@ -26,6 +26,16 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app2/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('app2/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
       - name: Install Rust
         run: |
           rustup toolchain install $env:RUST_VERSION --profile minimal --component rustfmt --component clippy
@@ -38,7 +48,7 @@ jobs:
       - name: Library tests
         run: cargo test --locked --features capture --lib
       - name: Quality gates
-        run: cargo xtask quality --legacy --architecture --security --gui
+        run: cargo xtask quality --legacy --architecture --security --gui --docs --comments
       - name: Build Windows app
         run: cargo build --locked
 

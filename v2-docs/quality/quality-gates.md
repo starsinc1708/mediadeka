@@ -46,6 +46,10 @@ cargo xtask quality --test
 | `--e2e` | сборка и `scripts/check-window.ps1` на Windows |
 | `--full` или без флагов | статические гейты, fmt, clippy, тесты, providers |
 
+Windows CI кэширует cargo registry, git-зависимости и `app2/target` по хэшу
+`Cargo.lock`, затем выполняет fmt, clippy, библиотечные тесты, статические
+гейты (включая `--docs` и `--comments`) и сборку приложения.
+
 ## Invariants
 
 - `--legacy` запрещает маркеры удалённой Classic-оболочки.
