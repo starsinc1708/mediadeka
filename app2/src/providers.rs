@@ -416,10 +416,13 @@ pub fn guest_home(cancelled: &AtomicBool) -> Result<Home, ProviderError> {
     youtube::home(None, cancelled)
 }
 
+/// Confirm a saved connection. Rotated grants are written back through
+/// `credentials` even when the secondary profile check fails, so the caller can
+/// persist them before returning the error.
 pub fn restore(
     provider: ProviderId,
     previous_profile: &Profile,
-    credentials: Credentials,
+    credentials: &mut Credentials,
     cancelled: &AtomicBool,
 ) -> Result<Session, ProviderError> {
     if provider != credentials.provider() {
@@ -440,7 +443,7 @@ pub fn restore(
 pub(crate) fn restore_in_profile(
     provider: ProviderId,
     previous: &Profile,
-    credentials: Credentials,
+    credentials: &mut Credentials,
     directory: &Path,
     cancelled: &AtomicBool,
 ) -> Result<Session, ProviderError> {
@@ -452,18 +455,17 @@ pub(crate) fn restore_in_profile(
 
 pub(crate) use soundcloud::clear_browser_session as clear_soundcloud_browser_session;
 
-pub(crate) fn renew(
-    mut session: Session,
-    cancelled: &AtomicBool,
-) -> Result<Session, ProviderError> {
+/// Renew the grant in place. A rotated refresh token stays in
+/// `session.credentials` even when a later profile check fails.
+pub(crate) fn renew(session: &mut Session, cancelled: &AtomicBool) -> Result<(), ProviderError> {
     transport::check_cancelled(cancelled)?;
     match session.provider {
-        ProviderId::Spotify => {
-            spotify::refresh_access_token(&mut session.credentials)?;
-            Ok(session)
+        ProviderId::Spotify => spotify::refresh_access_token(&mut session.credentials),
+        ProviderId::YandexMusic => {
+            yandex::renew(&mut session.credentials, cancelled)?;
+            Ok(())
         }
-        ProviderId::YandexMusic => yandex::renew(session.credentials, cancelled),
-        _ => Ok(session),
+        _ => Ok(()),
     }
 }
 

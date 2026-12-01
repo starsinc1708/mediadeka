@@ -100,25 +100,25 @@ pub(in crate::providers) fn sign_in(
 }
 
 pub(in crate::providers) fn restore(
-    credentials: Credentials,
+    credentials: &mut Credentials,
     cancelled: &AtomicBool,
 ) -> Result<Session, ProviderError> {
     check_cancelled(cancelled)?;
-    let Credentials::YandexMusic { access_token, .. } = &credentials else {
+    let Credentials::YandexMusic { access_token, .. } = &*credentials else {
         unreachable!()
     };
     let agent = agent();
     let profile = confirm_profile(&agent, access_token);
     check_cancelled(cancelled)?;
     match profile {
-        Ok(profile) => Ok(Session::new(profile, credentials)),
+        Ok(profile) => Ok(Session::new(profile, credentials.clone())),
         Err(error) if error.kind == ErrorKind::Expired => renew_with_agent(&agent, credentials),
         Err(error) => Err(error),
     }
 }
 
 pub(in crate::providers) fn renew(
-    credentials: Credentials,
+    credentials: &mut Credentials,
     cancelled: &AtomicBool,
 ) -> Result<Session, ProviderError> {
     check_cancelled(cancelled)?;
@@ -127,13 +127,13 @@ pub(in crate::providers) fn renew(
 
 fn renew_with_agent(
     agent: &ureq::Agent,
-    mut credentials: Credentials,
+    credentials: &mut Credentials,
 ) -> Result<Session, ProviderError> {
     let Credentials::YandexMusic {
         access_token,
         refresh_token,
         access_expires_at,
-    } = &mut credentials
+    } = credentials
     else {
         unreachable!()
     };
@@ -142,15 +142,16 @@ fn renew_with_agent(
         .filter(|token| valid_token(token, TOKEN_LIMIT))
         .ok_or_else(expired_connection)?;
     let updated = refresh(agent, saved_refresh)?;
-    // A successful exchange may invalidate the saved token. Confirm the
-    // updated account so the caller can persist it even after cancellation.
-    let profile = confirm_profile(agent, &updated.access_token)?;
+    // A successful exchange may invalidate the saved token. Store the rotated
+    // grant before the secondary profile request so a failure there cannot
+    // discard a refresh token the server already considers current.
     *access_token = updated.access_token;
     *access_expires_at = updated.access_expires_at;
     if let Some(rotated) = updated.refresh_token {
         *refresh_token = Some(rotated);
     }
-    Ok(Session::new(profile, credentials))
+    let profile = confirm_profile(agent, access_token)?;
+    Ok(Session::new(profile, credentials.clone()))
 }
 
 fn refresh(agent: &ureq::Agent, refresh_token: &str) -> Result<Grant, ProviderError> {

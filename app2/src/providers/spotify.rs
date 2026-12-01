@@ -288,7 +288,7 @@ fn confirm_session(
 }
 
 pub fn restore(
-    credentials: Credentials,
+    credentials: &mut Credentials,
     previous_profile: &Profile,
     cancelled: &AtomicBool,
 ) -> Result<Session, ProviderError> {
@@ -302,27 +302,27 @@ pub fn restore(
 }
 
 fn restore_with(
-    mut credentials: Credentials,
+    credentials: &mut Credentials,
     previous_profile: &Profile,
     cancelled: &AtomicBool,
     mut confirm: impl FnMut(&mut Credentials, &AtomicBool, bool) -> Result<Profile, ProviderError>,
     refresh: impl FnOnce(&mut Credentials) -> Result<(), ProviderError>,
 ) -> Result<Session, ProviderError> {
     check_cancelled(cancelled)?;
-    let Credentials::Spotify { librespot, .. } = &credentials else {
+    let Credentials::Spotify { librespot, .. } = &*credentials else {
         unreachable!()
     };
     if librespot.is_none() {
         // Keep the known profile visible for saved grants from before librespot.
         // The home result guides the user to reconnect it with streaming access.
-        return Ok(Session::new(previous_profile.clone(), credentials));
+        return Ok(Session::new(previous_profile.clone(), credentials.clone()));
     }
 
-    let mut profile = match confirm(&mut credentials, cancelled, false) {
+    let mut profile = match confirm(credentials, cancelled, false) {
         Ok(profile) => profile,
         Err(error) if error.kind == ErrorKind::Expired => {
-            let current = has_current_access_token(&credentials)
-                .then(|| confirm(&mut credentials, cancelled, true));
+            let current = has_current_access_token(credentials)
+                .then(|| confirm(credentials, cancelled, true));
             match current {
                 Some(Ok(profile)) => profile,
                 None
@@ -331,9 +331,11 @@ fn restore_with(
                     ..
                 })) => {
                     check_cancelled(cancelled)?;
-                    refresh(&mut credentials)?;
+                    // rotation is written into `credentials` before the bounded
+                    // profile check, so a failure there still returns it to the caller.
+                    refresh(credentials)?;
                     // Finish the bounded check so the caller can save the rotated grant.
-                    confirm(&mut credentials, &AtomicBool::new(false), true)?
+                    confirm(credentials, &AtomicBool::new(false), true)?
                 }
                 Some(Err(error)) => return Err(error),
             }
@@ -343,7 +345,7 @@ fn restore_with(
     if profile.id == previous_profile.id && profile.name == profile.id {
         profile.name.clone_from(&previous_profile.name);
     }
-    Ok(Session::new(profile, credentials))
+    Ok(Session::new(profile, credentials.clone()))
 }
 
 pub(crate) fn refresh_library_access(
@@ -545,8 +547,9 @@ mod tests {
             }),
         };
         let mut attempts = Vec::new();
+        let mut credentials = credentials;
         let restored = restore_with(
-            credentials,
+            &mut credentials,
             &profile,
             &AtomicBool::new(false),
             |credentials, _, use_token| {
@@ -590,5 +593,65 @@ mod tests {
             matches!(restored.credentials, Credentials::Spotify { refresh_token, .. } if refresh_token == "rotated")
         );
         assert_eq!(restored.profile, profile);
+    }
+
+    #[test]
+    fn rotated_grant_survives_a_failed_profile_check() {
+        let profile = Profile {
+            id: "account".into(),
+            name: "Account".into(),
+        };
+        let mut credentials = Credentials::Spotify {
+            client_id: "client".into(),
+            access_token: "old-access".into(),
+            refresh_token: "refresh".into(),
+            access_expires_at: Some(0),
+            librespot: Some(super::super::SpotifySessionCredentials {
+                username: profile.id.clone(),
+                auth_data: vec![1],
+            }),
+        };
+        let Err(error) = restore_with(
+            &mut credentials,
+            &profile,
+            &AtomicBool::new(false),
+            |credentials, _, use_token| {
+                let Credentials::Spotify { access_token, .. } = credentials else {
+                    unreachable!()
+                };
+                if use_token && access_token == "new-access" {
+                    return Err(ProviderError::new(
+                        ErrorKind::Unavailable,
+                        "profile endpoint is temporarily unavailable",
+                    ));
+                }
+                Err(ProviderError::new(
+                    ErrorKind::Expired,
+                    "test credentials expired",
+                ))
+            },
+            |credentials| {
+                let Credentials::Spotify {
+                    access_token,
+                    refresh_token,
+                    ..
+                } = credentials
+                else {
+                    unreachable!()
+                };
+                *access_token = "new-access".into();
+                *refresh_token = "rotated".into();
+                Ok(())
+            },
+        ) else {
+            panic!("expected the profile check to fail");
+        };
+        assert_eq!(error.kind, ErrorKind::Unavailable);
+        // The state layer persists this mutation even though restore failed.
+        assert!(matches!(
+            credentials,
+            Credentials::Spotify { access_token, refresh_token, .. }
+                if access_token == "new-access" && refresh_token == "rotated"
+        ));
     }
 }

@@ -16,7 +16,8 @@ pub(in crate::providers) fn set(
     liked: bool,
     cancelled: &AtomicBool,
 ) -> Result<(), ProviderError> {
-    let session = account::restore(credentials.clone(), profile, cancelled)?;
+    let mut credentials = credentials.clone();
+    let session = account::restore(&mut credentials, profile, cancelled)?;
     check_cancelled(cancelled)?;
     let action = if liked {
         "like/like"

@@ -124,14 +124,14 @@ fn saved_session(provider: ProviderId, variable: &str) -> Session {
         .preferred_account(provider)
         .unwrap()
         .expect("connected account");
-    let credentials = store
+    let mut credentials = store
         .credentials(&account)
         .unwrap()
         .expect("account access");
     restore(
         account.provider,
         &account.profile,
-        credentials,
+        &mut credentials,
         &AtomicBool::new(false),
     )
     .expect("restore profile")

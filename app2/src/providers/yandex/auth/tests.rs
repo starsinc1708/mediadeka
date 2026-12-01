@@ -119,7 +119,8 @@ fn device_grant_recovery_through_http() {
     assert_expiration(&first, first_started, FIRST_LIFETIME);
     assert_eq!(first.credentials.renewal_deadline(), expire_at(&first));
 
-    let restore = |credentials| restore_account(PROVIDER, &first.profile, credentials, &cancelled);
+    let restore =
+        |mut credentials| restore_account(PROVIDER, &first.profile, &mut credentials, &cancelled);
     let second_started = epoch_seconds().unwrap();
     let mut due = first.clone();
     let Credentials::YandexMusic {
@@ -171,15 +172,17 @@ fn device_grant_recovery_through_http() {
     assert_grant(&restored, THIRD_ACCESS, None);
     assert_eq!(expire_at(&restored), None);
     assert_eq!(restored.credentials.renewal_deadline(), None);
+    let mut restored = restored;
     assert!(matches!(
-        renew_account(restored, &cancelled),
+        renew_account(&mut restored, &cancelled),
         Err(error) if error.kind == ErrorKind::Expired
     ));
     assert!(matches!(restore(legacy.clone()), Err(error) if error.kind == ErrorKind::Expired));
     cancelled.store(true, Ordering::Relaxed);
     assert!(matches!(restore(legacy), Err(error) if error.kind == ErrorKind::Cancelled));
+    let mut third = third;
     assert!(matches!(
-        renew_account(third, &cancelled),
+        renew_account(&mut third, &cancelled),
         Err(error) if error.kind == ErrorKind::Cancelled
     ));
     server.join().unwrap();

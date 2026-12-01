@@ -316,11 +316,11 @@ pub(super) fn test_profile(
         .preferred_account(provider)
         .expect("lookup fixture account")
         .expect("saved fixture account");
-    let credentials = store
+    let mut credentials = store
         .credentials(&account)
         .expect("credential storage")
         .expect("fixture credentials");
-    restore(provider, &account.profile, credentials, cancelled)
+    restore(provider, &account.profile, &mut credentials, cancelled)
         .expect("restore saved fixture account")
 }
 

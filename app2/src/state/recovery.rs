@@ -120,23 +120,36 @@ pub(super) fn restore_connection(
     if store.account_revoked(&account)? {
         return Err(revoked_connection(provider).into());
     }
-    let credentials = store.credentials(&account)?.ok_or_else(|| ProviderError {
+    let mut credentials = store.credentials(&account)?.ok_or_else(|| ProviderError {
         kind: ErrorKind::Expired,
         message: format!(
             "Подключение к {} истекло. Войдите снова.",
             provider.display_name()
         ),
     })?;
+    let saved_credentials = credentials.clone();
     let result = providers::restore_in_profile(
         provider,
         &account.profile,
-        credentials.clone(),
+        &mut credentials,
         store.directory(),
         cancelled,
     );
     let mut session = match result {
         Ok(session) => session,
         Err(error) => {
+            // A provider rotates the grant before the secondary profile check.
+            // Persist that grant even when the check failed or the view was left.
+            if credentials != saved_credentials && error.kind != ErrorKind::Revoked {
+                let rotated = Session {
+                    provider,
+                    profile: account.profile.clone(),
+                    credentials: credentials.clone(),
+                    capabilities: account.capabilities,
+                };
+                // A concurrent writer may already have stored a newer grant.
+                let _ = store.update_account(&rotated, &account, || Some(()))?;
+            }
             if error.kind == ErrorKind::Revoked && !cancelled.load(Ordering::Relaxed) {
                 store.forget_music_account(&account)?;
             }
@@ -147,15 +160,14 @@ pub(super) fn restore_connection(
 
     let deadline = session.credentials.renewal_deadline();
     let due = proactive
-        && deadline == credentials.renewal_deadline()
+        && deadline == saved_credentials.renewal_deadline()
         && deadline
             .zip(providers::epoch_seconds())
             .is_some_and(|(expiry, now)| expiry <= now.saturating_add(RENEWAL_LEAD.as_secs()));
     let renewal_error = if due && !cancelled.load(Ordering::Relaxed) {
-        match providers::renew(session.clone(), cancelled) {
-            Ok(renewed) => {
-                check_identity(&account, &renewed)?;
-                session = renewed;
+        match providers::renew(&mut session, cancelled) {
+            Ok(()) => {
+                check_identity(&account, &session)?;
                 None
             }
             // The current session just passed verification. A failed early exchange

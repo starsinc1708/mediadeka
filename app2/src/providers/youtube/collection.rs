@@ -27,7 +27,8 @@ pub(in crate::providers) fn read_collection(
 ) -> Result<Collection, ProviderError> {
     // The account index belongs to a browser session and can move when a different
     // account is signed out. Restore verifies the saved channel before reading it.
-    let session = account::restore(credentials.clone(), profile, cancelled)?;
+    let mut credentials = credentials.clone();
+    let session = account::restore(&mut credentials, profile, cancelled)?;
     let auth = Auth::from_credentials(&session.credentials);
     match kind {
         CollectionKind::Liked => playlist(Some(&session.credentials), LIKED_SONGS, cancelled)

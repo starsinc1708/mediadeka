@@ -83,14 +83,14 @@ pub(in crate::providers) fn sign_in(
 }
 
 pub(in crate::providers) fn restore(
-    credentials: Credentials,
+    credentials: &mut Credentials,
     cancelled: &AtomicBool,
 ) -> Result<Session, ProviderError> {
     restore_credentials(credentials, cancelled, |_| Ok(None))
 }
 
 pub(in crate::providers) fn restore_in_profile(
-    credentials: Credentials,
+    credentials: &mut Credentials,
     previous: &Profile,
     directory: &Path,
     cancelled: &AtomicBool,
@@ -134,7 +134,7 @@ pub(crate) fn clear_browser_session(
 }
 
 fn restore_credentials(
-    credentials: Credentials,
+    credentials: &mut Credentials,
     cancelled: &AtomicBool,
     renew: impl FnOnce(&str) -> Result<Option<String>, ProviderError>,
 ) -> Result<Session, ProviderError> {
@@ -149,28 +149,24 @@ fn restore_credentials(
 }
 
 fn restore_with(
-    credentials: Credentials,
+    credentials: &mut Credentials,
     cancelled: &AtomicBool,
     mut verify: impl FnMut(&str, &str) -> Result<Value, ProviderError>,
     discover: impl FnOnce() -> Result<String, ProviderError>,
     renew: impl FnOnce(&str) -> Result<Option<String>, ProviderError>,
 ) -> Result<Session, ProviderError> {
-    let Credentials::SoundCloud {
-        mut token,
-        mut client_id,
-    } = credentials
-    else {
+    let Credentials::SoundCloud { token, client_id } = credentials else {
         unreachable!()
     };
     check_cancelled(cancelled)?;
-    if !valid_token(&token, TOKEN_LIMIT) {
+    if !valid_token(token, TOKEN_LIMIT) {
         return Err(ProviderError::new(
             ErrorKind::Expired,
             "Данные сеанса SoundCloud недействительны. Войдите снова.",
         ));
     }
 
-    let mut response = verify(&token, &client_id);
+    let mut response = verify(token, client_id);
     check_cancelled(cancelled)?;
     if response
         .as_ref()
@@ -179,25 +175,32 @@ fn restore_with(
         let discovered = discover();
         check_cancelled(cancelled)?;
         let current_client = discovered?;
-        if current_client != client_id {
-            response = verify(&token, &current_client);
+        if current_client != *client_id {
+            response = verify(token, &current_client);
             check_cancelled(cancelled)?;
-            client_id = current_client;
+            *client_id = current_client;
         }
     }
     if response
         .as_ref()
         .is_err_and(|error| error.kind == ErrorKind::Expired)
     {
-        let renewed = renew(&token);
+        let renewed = renew(token);
         check_cancelled(cancelled)?;
-        if let Some(new_token) = renewed?.filter(|new_token| new_token != &token) {
-            response = verify(&new_token, &client_id);
+        if let Some(new_token) = renewed?.filter(|new_token| new_token != token) {
+            // The renewed cookie is written back before verification: the old
+            // token may already be invalid on the server.
+            *token = new_token;
+            response = verify(token, client_id);
             check_cancelled(cancelled)?;
-            token = new_token;
         }
     }
-    profile(response.map_err(profile_error)?, token, client_id).map_err(profile_error)
+    profile(
+        response.map_err(profile_error)?,
+        token.clone(),
+        client_id.clone(),
+    )
+    .map_err(profile_error)
 }
 
 fn profile_error(error: ProviderError) -> ProviderError {

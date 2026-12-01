@@ -264,10 +264,10 @@ mod tests {
             .expect("isolated test profile path");
         let store = Store::open(path).unwrap();
         let account = store.preferred_account(PROVIDER).unwrap().unwrap();
-        let credentials = store.credentials(&account).unwrap().unwrap();
+        let mut credentials = store.credentials(&account).unwrap().unwrap();
         let cancelled = AtomicBool::new(false);
         let session =
-            providers::restore(PROVIDER, &account.profile, credentials, &cancelled).unwrap();
+            providers::restore(PROVIDER, &account.profile, &mut credentials, &cancelled).unwrap();
         let home = providers::home(&session, &cancelled).unwrap();
         if let Some(mix_artwork) = home
             .items

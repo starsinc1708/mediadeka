@@ -203,11 +203,11 @@ pub(in crate::providers) fn sign_in(
 }
 
 pub(in crate::providers) fn restore(
-    credentials: Credentials,
+    credentials: &mut Credentials,
     previous: &Profile,
     cancelled: &AtomicBool,
 ) -> Result<Session, ProviderError> {
-    let auth = Auth::from_credentials(&credentials);
+    let auth = Auth::from_credentials(credentials);
     check_cancelled(cancelled)?;
     if proof(auth.cookies).is_none() {
         return Err(cookie_expired());
@@ -221,7 +221,7 @@ pub(in crate::providers) fn restore(
             id: previous.id.clone(),
             name: identity.profile.name.clone(),
         };
-        return Ok(Session::new(profile, credentials));
+        return Ok(Session::new(profile, credentials.clone()));
     }
     if let Err(error) = &initial
         && matches!(error.kind, ErrorKind::Network | ErrorKind::Cancelled)

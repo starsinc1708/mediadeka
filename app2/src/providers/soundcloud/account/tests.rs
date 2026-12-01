@@ -10,12 +10,12 @@ const CURRENT_CLIENT: &str = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
 const RENEWED_TOKEN: &str = "renewed-test-token";
 
 fn restore_without_renewal(
-    credentials: Credentials,
+    mut credentials: Credentials,
     cancelled: &AtomicBool,
     verify: impl FnMut(&str, &str) -> Result<Value, ProviderError>,
     discover: impl FnOnce() -> Result<String, ProviderError>,
 ) -> Result<Session, ProviderError> {
-    restore_with(credentials, cancelled, verify, discover, |_| Ok(None))
+    restore_with(&mut credentials, cancelled, verify, discover, |_| Ok(None))
 }
 
 fn saved_credentials() -> Credentials {
@@ -156,7 +156,7 @@ fn cancellation_prevents_retry_after_discovery() {
 fn verifies_renewed_token_with_the_current_client_and_preserves_profile() {
     let mut checked = Vec::new();
     let session = restore_with(
-        saved_credentials(),
+        &mut saved_credentials(),
         &AtomicBool::new(false),
         |token, client| {
             checked.push((token.to_owned(), client.to_owned()));
@@ -199,7 +199,7 @@ fn leaves_missing_or_unchanged_renewal_expired() {
     for token in [None, Some(TOKEN.to_owned())] {
         let mut checks = 0;
         let error = restore_with(
-            saved_credentials(),
+            &mut saved_credentials(),
             &AtomicBool::new(false),
             |_, _| {
                 checks += 1;
@@ -220,7 +220,7 @@ fn preserves_temporary_renewal_failure_and_skips_renewal_on_forbidden() {
     let outage = ProviderError::new(ErrorKind::Network, "Renewal unavailable");
     let attempt = |status| {
         restore_with(
-            saved_credentials(),
+            &mut saved_credentials(),
             &AtomicBool::new(false),
             |_, _| Err(response_error(PROVIDER, status)),
             || Ok(OLD_CLIENT.into()),

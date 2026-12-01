@@ -50,10 +50,11 @@ fn live_authenticated_youtube_profile() {
         |_| {},
     )
     .unwrap_or_else(|error| panic!("YouTube Music profile check: {error}"));
+    let mut credentials = session.credentials.clone();
     let verified = restore(
         session.provider,
         &session.profile,
-        session.credentials.clone(),
+        &mut credentials,
         &cancelled,
     )
     .expect("restore YouTube Music session");
@@ -141,13 +142,9 @@ fn live_jellyfin_login_and_restore() {
         |_| {},
     )
     .unwrap_or_else(|error| panic!("Jellyfin password sign-in: {error}"));
-    let restored = restore(
-        provider,
-        &session.profile,
-        session.credentials.clone(),
-        &cancelled,
-    )
-    .unwrap_or_else(|error| panic!("Jellyfin password restore: {error}"));
+    let mut credentials = session.credentials.clone();
+    let restored = restore(provider, &session.profile, &mut credentials, &cancelled)
+        .unwrap_or_else(|error| panic!("Jellyfin password restore: {error}"));
     assert_eq!(session.profile, restored.profile);
     let home = home(&restored, &cancelled).expect("load Jellyfin music");
     assert!(!home.items.is_empty());
@@ -181,10 +178,11 @@ fn live_jellyfin_login_and_restore() {
         );
     })
     .unwrap_or_else(|error| panic!("Jellyfin Quick Connect sign-in: {error}"));
+    let mut credentials = remote_session.credentials;
     let restored = restore(
         provider,
         &remote_session.profile,
-        remote_session.credentials,
+        &mut credentials,
         &cancelled,
     )
     .expect("restore Quick Connect account");
@@ -215,14 +213,12 @@ fn live_existing_soundcloud_sign_in_and_restore() {
         .expect("v1 SoundCloud client format");
     let session = soundcloud::sign_in(token.into(), &cancelled)
         .unwrap_or_else(|error| panic!("SoundCloud profile check: {error}"));
-    let prior = soundcloud::restore(
-        Credentials::SoundCloud {
-            token: token.into(),
-            client_id: client_id.into(),
-        },
-        &cancelled,
-    )
-    .unwrap_or_else(|error| panic!("original SoundCloud session check: {error}"));
+    let mut credentials = Credentials::SoundCloud {
+        token: token.into(),
+        client_id: client_id.into(),
+    };
+    let prior = soundcloud::restore(&mut credentials, &cancelled)
+        .unwrap_or_else(|error| panic!("original SoundCloud session check: {error}"));
     assert_eq!(session.profile, prior.profile);
 
     let directory = tempfile::tempdir().expect("isolated Mediadeka profile");
@@ -239,13 +235,9 @@ fn live_existing_soundcloud_sign_in_and_restore() {
     reopened
         .disconnect_account(provider, &account.profile.id, || Some(()))
         .unwrap();
-    let restored = restore(
-        provider,
-        &account.profile,
-        credentials.unwrap().unwrap(),
-        &cancelled,
-    )
-    .unwrap_or_else(|error| panic!("restore saved SoundCloud session: {error}"));
+    let mut credentials = credentials.unwrap().unwrap();
+    let restored = restore(provider, &account.profile, &mut credentials, &cancelled)
+        .unwrap_or_else(|error| panic!("restore saved SoundCloud session: {error}"));
     assert_eq!(restored.profile, session.profile);
     println!("SoundCloud profile was confirmed and restored from an isolated profile");
 }
@@ -315,15 +307,13 @@ pub(crate) fn existing_yandex_session() -> Session {
         .as_str()
         .expect("v1 Yandex Music session format")
         .into();
-    yandex::restore(
-        Credentials::YandexMusic {
-            access_token,
-            refresh_token: None,
-            access_expires_at: None,
-        },
-        &AtomicBool::new(false),
-    )
-    .unwrap_or_else(|error| panic!("Yandex Music profile check: {error}"))
+    let mut credentials = Credentials::YandexMusic {
+        access_token,
+        refresh_token: None,
+        access_expires_at: None,
+    };
+    yandex::restore(&mut credentials, &AtomicBool::new(false))
+        .unwrap_or_else(|error| panic!("Yandex Music profile check: {error}"))
 }
 
 #[cfg(windows)]

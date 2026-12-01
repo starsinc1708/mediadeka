@@ -1116,13 +1116,14 @@ fn live_saved_youtube_home() {
         .preferred_account(provider)
         .expect("read saved YouTube Music profile")
         .expect("a YouTube Music profile is connected");
-    let credentials = store
+    let mut credentials = store
         .credentials(&account)
         .expect("read the connection through Mediadeka's credential store")
         .expect("YouTube Music credentials are present");
     let cancelled = AtomicBool::new(false);
-    let session = crate::providers::restore(provider, &account.profile, credentials, &cancelled)
-        .unwrap_or_else(|issue| panic!("YouTube Music connection check: {issue}"));
+    let session =
+        crate::providers::restore(provider, &account.profile, &mut credentials, &cancelled)
+            .unwrap_or_else(|issue| panic!("YouTube Music connection check: {issue}"));
     let home = crate::providers::home(&session, &cancelled)
         .unwrap_or_else(|issue| panic!("YouTube Music account feed: {issue}"));
     assert!(home.sections.len() > 1);

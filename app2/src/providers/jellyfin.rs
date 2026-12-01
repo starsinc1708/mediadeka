@@ -166,11 +166,12 @@ pub fn quick_connect(
 
 fn confirmed(server: Url, device: String, result: &Value) -> Result<Session, ProviderError> {
     let access_token = field(result, "AccessToken").ok_or_else(|| invalid_response(PROVIDER))?;
-    restore(Credentials::Jellyfin {
+    let mut credentials = Credentials::Jellyfin {
         server: server.into(),
         device,
         access_token,
-    })
+    };
+    restore(&mut credentials)
 }
 
 fn me(server: &Url, device: &str, token: &str) -> Result<(String, String), ProviderError> {
@@ -217,19 +218,19 @@ fn profile_unavailable() -> ProviderError {
     )
 }
 
-pub fn restore(credentials: Credentials) -> Result<Session, ProviderError> {
+pub fn restore(credentials: &mut Credentials) -> Result<Session, ProviderError> {
     let Credentials::Jellyfin {
         server: address,
         device,
         access_token,
-    } = &credentials
+    } = &*credentials
     else {
         unreachable!()
     };
     let server = server(address)?;
     let (id, name) = me(&server, device, access_token)?;
     let id = format!("{server}#{id}");
-    Ok(Session::new(Profile { id, name }, credentials))
+    Ok(Session::new(Profile { id, name }, credentials.clone()))
 }
 
 pub(super) fn home(
@@ -396,12 +397,12 @@ mod tests {
                     })
                     .collect::<Vec<_>>()
             });
-            let restored = restore(Credentials::Jellyfin {
+            let mut credentials = Credentials::Jellyfin {
                 server: address.clone(),
                 device: "fixture-device".into(),
                 access_token: "fixture-token".into(),
-            })
-            .unwrap();
+            };
+            let restored = restore(&mut credentials).unwrap();
             let home = super::super::home(&restored, &AtomicBool::new(false)).unwrap();
             assert!(home.items.is_empty());
             server.join().unwrap()
@@ -439,11 +440,12 @@ mod tests {
                     )
                     .unwrap();
                 });
-                let restored = restore(Credentials::Jellyfin {
+                let mut credentials = Credentials::Jellyfin {
                     server: address,
                     device: "fixture-device".into(),
                     access_token: "fixture-token".into(),
-                });
+                };
+                let restored = restore(&mut credentials);
                 assert!(matches!(restored, Err(error) if error.kind == expected));
                 probe.join().unwrap();
             });
