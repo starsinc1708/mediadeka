@@ -171,7 +171,7 @@ pub(in crate::ui) fn prefetch(url: &str, edge: ArtworkPrefetch, scale: f32, cx: 
         treatment: decode::Treatment::Original,
     };
     let result = cx.fetch_asset::<Artwork>(&request);
-    retain_variant(request, result, cx);
+    retain_prefetched(request, result, cx);
 }
 
 #[derive(Clone, Copy)]
@@ -185,11 +185,33 @@ fn retain_variant(
     result: Option<Option<ArtworkImage>>,
     cx: &mut App,
 ) -> Option<Option<ArtworkImage>> {
+    retain_variant_with(request, result, false, cx)
+}
+
+fn retain_prefetched(
+    request: ArtworkRequest,
+    result: Option<Option<ArtworkImage>>,
+    cx: &mut App,
+) -> Option<Option<ArtworkImage>> {
+    retain_variant_with(request, result, true, cx)
+}
+
+fn retain_variant_with(
+    request: ArtworkRequest,
+    result: Option<Option<ArtworkImage>>,
+    prefetch: bool,
+    cx: &mut App,
+) -> Option<Option<ArtworkImage>> {
     let ready = result.as_ref().and_then(Option::as_ref).cloned();
     let (presented, bytes) = cache::present_result(&request, result, cx);
-    let evicted = cx
-        .default_global::<ArtworkCache>()
-        .touch(request, bytes, ready);
+    let evicted = {
+        let cache = cx.default_global::<ArtworkCache>();
+        if prefetch {
+            cache.touch_prefetched(request, bytes, ready)
+        } else {
+            cache.touch(request, bytes, ready)
+        }
+    };
     for variant in evicted {
         cache::discard_variant(variant, cx);
     }

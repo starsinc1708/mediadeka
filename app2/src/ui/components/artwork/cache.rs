@@ -204,6 +204,7 @@ pub(super) struct RecentVariant {
     request: ArtworkRequest,
     bytes: usize,
     ready: Option<ArtworkImage>,
+    prefetch: bool,
 }
 
 impl Global for ArtworkCache {}
@@ -237,6 +238,25 @@ impl ArtworkCache {
         bytes: usize,
         ready: Option<ArtworkImage>,
     ) -> Vec<RecentVariant> {
+        self.touch_with(request, bytes, ready, false)
+    }
+
+    pub(super) fn touch_prefetched(
+        &mut self,
+        request: ArtworkRequest,
+        bytes: usize,
+        ready: Option<ArtworkImage>,
+    ) -> Vec<RecentVariant> {
+        self.touch_with(request, bytes, ready, true)
+    }
+
+    fn touch_with(
+        &mut self,
+        request: ArtworkRequest,
+        bytes: usize,
+        ready: Option<ArtworkImage>,
+        prefetch: bool,
+    ) -> Vec<RecentVariant> {
         let previous = self
             .recent
             .iter()
@@ -256,11 +276,20 @@ impl ArtworkCache {
             request,
             bytes,
             ready,
+            prefetch,
         });
         self.decoded_bytes += bytes;
         let mut evicted = Vec::new();
         while self.decoded_bytes > DECODED_BYTE_BUDGET || self.recent.len() > CACHE_ENTRIES {
-            let Some(variant) = self.recent.pop_front() else {
+            let Some(index) = self
+                .recent
+                .iter()
+                .position(|entry| entry.prefetch)
+                .or_else(|| (!self.recent.is_empty()).then_some(0))
+            else {
+                break;
+            };
+            let Some(variant) = self.recent.remove(index) else {
                 break;
             };
             self.decoded_bytes -= variant.bytes;
@@ -665,6 +694,32 @@ mod tests {
         }
         assert_eq!(cache.recent.len(), 2);
         assert!(!cache.recent.iter().any(|entry| entry.request == first));
+        assert!(cache.decoded_bytes <= DECODED_BYTE_BUDGET);
+    }
+
+    #[test]
+    fn prefetched_variants_yield_the_decoded_budget_to_visible_artwork() {
+        let mut cache = ArtworkCache::new(None);
+        let source =
+            |id| ArtworkSource::new(&format!("https://i.scdn.co/image/prefetch-{id}"), true);
+        let edge = ArtworkEdge::new(1500., 1.);
+        let request = |id| ArtworkRequest {
+            source: source(id),
+            edge,
+            treatment: decode::Treatment::Original,
+        };
+        let visible = request(0);
+        assert!(
+            cache
+                .touch(visible.clone(), edge.byte_bound(), None)
+                .is_empty()
+        );
+        let mut evicted = Vec::new();
+        for id in 1..=2 {
+            evicted.extend(cache.touch_prefetched(request(id), edge.byte_bound(), None));
+        }
+        assert!(cache.recent.iter().any(|entry| entry.request == visible));
+        assert!(evicted.iter().any(|entry| entry.prefetch));
         assert!(cache.decoded_bytes <= DECODED_BYTE_BUDGET);
     }
 

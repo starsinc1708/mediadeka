@@ -155,6 +155,7 @@ fn install(
         ));
         cache.trim_originals();
     }
+    let mut released = 0;
     let requests: Vec<_> = cache
         .recent
         .iter_mut()
@@ -167,10 +168,13 @@ fn install(
             {
                 None
             } else {
+                released += variant.bytes;
+                variant.bytes = 0;
                 Some((variant.request.clone(), variant.ready.take()))
             }
         })
         .collect();
+    cache.decoded_bytes = cache.decoded_bytes.saturating_sub(released);
     for (request, image) in requests {
         if let Some(image) = image {
             super::park_stale(request.clone(), image, cx);
