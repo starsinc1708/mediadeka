@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::model::{Media, Playlist, PlaylistOwner, PlaylistTrack};
 use crate::model::{ObjectKind, ObjectRef};
 use crate::providers::{
-    ProviderError,
+    ErrorKind, ProviderError,
     collections::MAX_PAGES,
     playlists::{PlaylistPage, PlaylistProgress, unavailable_track},
     transport::*,
@@ -49,9 +49,7 @@ pub(crate) fn playlist_with_progress(
         if value["kind"] != "playlist" {
             return Err(invalid_response(PROVIDER));
         }
-        return from_response_with_progress(
-            &agent, &value, token, client_id, cancelled, progress, None,
-        );
+        return from_response_with_progress(&agent, &value, token, client_id, cancelled, progress);
     }
     let endpoint = if system_playlist_id(id) {
         "system-playlists"
@@ -64,7 +62,7 @@ pub(crate) fn playlist_with_progress(
         token,
         client_id,
     )?;
-    from_response_with_progress(&agent, &value, token, client_id, cancelled, progress, None)
+    from_response_with_progress(&agent, &value, token, client_id, cancelled, progress)
 }
 
 pub(super) fn from_response(
@@ -75,12 +73,11 @@ pub(super) fn from_response(
     cancelled: &AtomicBool,
 ) -> Result<(Playlist, BTreeMap<String, u64>), ProviderError> {
     let mut counts = BTreeMap::new();
-    let playlist = from_response_with_progress(
-        agent,
+    let playlist = hydrate(
         value,
-        token,
-        client_id,
+        TrackEntries::inline(value)?,
         cancelled,
+        |ids| read_batch(agent, token, client_id, ids),
         &mut |_| Ok(()),
         Some(&mut counts),
     )?;
@@ -94,49 +91,93 @@ fn from_response_with_progress(
     client_id: &str,
     cancelled: &AtomicBool,
     progress: &mut PlaylistProgress<'_>,
-    counts: Option<&mut BTreeMap<String, u64>>,
 ) -> Result<Playlist, ProviderError> {
     let entries = playlist_entries(value, cancelled, |path| {
         get_with(agent, path, token, client_id)
     })?;
     hydrate(
         value,
-        &entries,
+        entries,
         cancelled,
-        |batch| {
-            let ids = batch
-                .iter()
-                .map(u64::to_string)
-                .collect::<Vec<_>>()
-                .join(",");
-            get_with(agent, &format!("/tracks?ids={ids}"), token, client_id)
-        },
+        |ids| read_batch(agent, token, client_id, ids),
         progress,
-        counts,
+        None,
     )
+}
+
+fn read_batch(
+    agent: &ureq::Agent,
+    token: &str,
+    client_id: &str,
+    ids: &[u64],
+) -> Result<Value, ProviderError> {
+    let ids = ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+    get_with(agent, &format!("/tracks?ids={ids}"), token, client_id)
+}
+
+struct TrackEntries<'a> {
+    rows: Cow<'a, [Value]>,
+    incomplete: Option<(usize, ProviderError)>,
+}
+
+impl<'a> TrackEntries<'a> {
+    fn inline(value: &'a Value) -> Result<Self, ProviderError> {
+        let rows = inline_entries(value)
+            .or_else(|| (value["track_count"] == 0).then_some(&[][..]))
+            .ok_or_else(|| invalid_response(PROVIDER))?;
+        Ok(Self {
+            rows: Cow::Borrowed(rows),
+            incomplete: None,
+        })
+    }
 }
 
 fn playlist_entries<'a>(
     value: &'a Value,
     cancelled: &AtomicBool,
     fetch: impl FnMut(&str) -> Result<Value, ProviderError>,
-) -> Result<Cow<'a, [Value]>, ProviderError> {
+) -> Result<TrackEntries<'a>, ProviderError> {
     check_cancelled(cancelled)?;
-    let inline = inline_entries(value);
-    let count = value["track_count"].as_u64();
-    let embedded = inline.unwrap_or_default();
-    if value["kind"] == "playlist" && count.is_some_and(|count| count > embedded.len() as u64) {
+    let embedded = inline_entries(value).unwrap_or_default();
+    if value["kind"] == "playlist"
+        && let Some(count) = value["track_count"]
+            .as_u64()
+            .and_then(|count| usize::try_from(count).ok())
+        && count > embedded.len()
+    {
         let id = value["id"]
             .as_u64()
             .ok_or_else(|| invalid_response(PROVIDER))?;
         let path = format!("/playlists/{id}/tracks");
         let mut rows = Vec::new();
-        let complete = scan_pages(&path, MAX_PAGES, cancelled, fetch, |row| {
+        let result = scan_pages(&path, MAX_PAGES, cancelled, fetch, |row| {
             rows.push(row.clone());
-        })?;
+        });
         check_cancelled(cancelled)?;
-        if !complete || rows.len() < embedded.len() {
-            return Err(invalid_response(PROVIDER));
+        let incomplete = match result {
+            Ok(true) if rows.len() >= count => None,
+            Ok(_) => Some((count, invalid_response(PROVIDER))),
+            Err(error) if error.kind == ErrorKind::Cancelled => return Err(error),
+            Err(error) => {
+                let error = if matches!(
+                    error.kind,
+                    ErrorKind::Expired | ErrorKind::Rejected | ErrorKind::Revoked
+                ) {
+                    ProviderError::new(
+                        ErrorKind::Unavailable,
+                        "SoundCloud не вернул оставшиеся треки плейлиста.",
+                    )
+                } else {
+                    error
+                };
+                Some((count, error))
+            }
+        };
+        if incomplete.is_some() && rows.len() <= embedded.len() {
+            return Ok(TrackEntries {
+                rows: Cow::Borrowed(embedded),
+                incomplete,
+            });
         }
         for (row, embedded) in rows.iter_mut().zip(embedded) {
             if entry_id(row) == entry_id(embedded)
@@ -147,12 +188,12 @@ fn playlist_entries<'a>(
                 row.insert("added_at".into(), added.clone());
             }
         }
-        return Ok(Cow::Owned(rows));
+        return Ok(TrackEntries {
+            rows: Cow::Owned(rows),
+            incomplete,
+        });
     }
-    inline
-        .or_else(|| (count == Some(0)).then_some(&[][..]))
-        .map(Cow::Borrowed)
-        .ok_or_else(|| invalid_response(PROVIDER))
+    TrackEntries::inline(value)
 }
 
 fn inline_entries(value: &Value) -> Option<&[Value]> {
@@ -164,13 +205,20 @@ fn inline_entries(value: &Value) -> Option<&[Value]> {
 
 fn hydrate(
     value: &Value,
-    entries: &[Value],
+    entries: TrackEntries<'_>,
     cancelled: &AtomicBool,
     mut read_batch: impl FnMut(&[u64]) -> Result<Value, ProviderError>,
     progress: &mut PlaylistProgress<'_>,
     mut counts: Option<&mut BTreeMap<String, u64>>,
 ) -> Result<Playlist, ProviderError> {
     check_cancelled(cancelled)?;
+    let TrackEntries {
+        rows: entries,
+        incomplete,
+    } = entries;
+    let total = incomplete
+        .as_ref()
+        .map_or(entries.len(), |(total, _)| (*total).max(entries.len()));
     let card = item::card(value).ok_or_else(|| invalid_response(PROVIDER))?;
     let album = item::is_album(value)
         .then(|| ObjectRef::from_item(PROVIDER, &card))
@@ -206,20 +254,21 @@ fn hydrate(
             playlist.tracks.push(track);
         }
         let received = playlist.tracks.len();
-        if received == entries.len() {
-            break;
-        }
-        if received > offset {
+        if received > offset && (received < entries.len() || incomplete.is_some()) {
             progress(PlaylistPage {
                 playlist: &playlist,
                 tracks: &playlist.tracks[offset..],
                 offset,
-                total: Some(entries.len()),
+                total: Some(total),
             })?;
+        }
+        if received == entries.len() {
+            break;
         }
         batches.load(&entries[received..], &mut read_batch)?;
     }
-    Ok(playlist)
+    check_cancelled(cancelled)?;
+    incomplete.map_or(Ok(playlist), |(_, error)| Err(error))
 }
 
 pub(super) fn playback_count(row: &Value) -> Option<u64> {
@@ -348,11 +397,12 @@ mod tests {
             ]
         );
         assert_eq!(
-            entries.iter().filter_map(entry_id).collect::<Vec<_>>(),
+            entries.rows.iter().filter_map(entry_id).collect::<Vec<_>>(),
             [11, 22, 11]
         );
-        assert_eq!(entries[0]["added_at"], "2026-03-07");
-        assert!(entries[2]["added_at"].is_null());
+        assert_eq!(entries.rows[0]["added_at"], "2026-03-07");
+        assert!(entries.rows[2]["added_at"].is_null());
+        assert!(entries.incomplete.is_none());
     }
 
     #[test]
@@ -366,12 +416,46 @@ mod tests {
                 panic!("unexpected request: {path}")
             })
             .unwrap()
+            .rows
             .into_owned()
         };
         assert_eq!(read(&value), [json!(11)]);
         value["kind"] = json!("system-playlist");
         value["track_count"] = json!(2);
         assert_eq!(read(&value), [json!(11)]);
+    }
+
+    #[test]
+    fn reports_an_inline_prefix_when_the_tracks_endpoint_is_unavailable() {
+        let value = json!({
+            "kind":"playlist", "id":123, "title":"Set", "track_count":3,
+            "tracks":[{"kind":"track","id":11,"title":"First"}]
+        });
+        let cancelled = AtomicBool::new(false);
+        for reply in [
+            Err(response_error(PROVIDER, 404)),
+            Ok(json!({"unexpected":[] })),
+        ] {
+            let entries = playlist_entries(&value, &cancelled, |path| {
+                assert!(path.starts_with("/playlists/123/tracks?"));
+                reply.clone()
+            })
+            .unwrap();
+            let mut observed = Vec::new();
+            let result = hydrate(
+                &value,
+                entries,
+                &cancelled,
+                |_| panic!("inline track is already hydrated"),
+                &mut |page| {
+                    observed.push((page.offset, page.total, page.tracks[0].id.clone()));
+                    Ok(())
+                },
+                None,
+            );
+            assert!(result.is_err());
+            assert_eq!(observed, [(0, Some(3), "11".into())]);
+        }
     }
 
     #[test]
@@ -433,7 +517,7 @@ mod tests {
         let mut counts = BTreeMap::new();
         let playlist = hydrate(
             &value,
-            inline_entries(&value).unwrap(),
+            TrackEntries::inline(&value).unwrap(),
             &AtomicBool::new(false),
             |ids| {
                 assert_eq!(ids, [2]);
@@ -462,7 +546,7 @@ mod tests {
         let events = RefCell::new(Vec::new());
         let result = hydrate(
             &playlist,
-            inline_entries(&playlist).unwrap(),
+            TrackEntries::inline(&playlist).unwrap(),
             &AtomicBool::new(false),
             |ids| {
                 events

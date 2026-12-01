@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use crate::providers::youtube::valid_browse_token;
 
 use super::{
-    ApiEndpoint, ArtistReleaseMetadata, HomeItem, ProviderError, ReleaseKind, check_cancelled,
-    feed, named, release_label, release_metadata, text,
+    ApiEndpoint, ArtistReleaseMetadata, ErrorKind, HomeItem, ProviderError, ReleaseKind,
+    check_cancelled, feed, named, release_label, release_metadata, text,
 };
 
 const MAX_RELEASE_PAGES: usize = 20;
@@ -63,8 +63,13 @@ pub(super) fn read(
                 _ => break,
             };
             remaining -= 1;
-            let answer = browse(request.0, request.1)?;
+            let answer = browse(request.0, request.1);
             check_cancelled(cancelled)?;
+            let answer = match answer {
+                Ok(answer) => answer,
+                Err(error) if error.kind == ErrorKind::Cancelled => return Err(error),
+                Err(_) => break,
+            };
             let mut containers = Vec::new();
             for renderer in [
                 "gridRenderer",
@@ -259,5 +264,42 @@ mod tests {
         assert_eq!(calls, 1);
         assert_eq!(releases.len(), 2);
         assert_eq!(releases[1].1.kind, Some(ReleaseKind::Single));
+    }
+
+    #[test]
+    fn keeps_the_artist_preview_after_optional_failure_and_stops_on_cancellation() {
+        let album = shelf("Альбомы", vec![card("MPREfirst", "2024")]);
+        let singles = shelf("Синглы", vec![card("MPREsecond", "2022")]);
+        let cancelled = AtomicBool::new(false);
+        let mut requests = 0;
+        let releases = read(&[&album, &singles], "UCartist", &cancelled, |_, _| {
+            requests += 1;
+            if requests == 1 {
+                return Err(ProviderError::new(
+                    ErrorKind::Rejected,
+                    "optional shelf rejected",
+                ));
+            }
+            Ok(json!({"contents":{"gridRenderer":{"items":[card("MPREthird","2020")]}}}))
+        })
+        .unwrap();
+        assert_eq!(requests, 2);
+        assert_eq!(
+            releases
+                .iter()
+                .map(|(card, _)| card.id.as_str())
+                .collect::<Vec<_>>(),
+            ["browse:MPREfirst", "browse:MPREsecond", "browse:MPREthird"]
+        );
+        let error = read(&[&album], "UCartist", &cancelled, |_, _| {
+            cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+            Err(ProviderError::new(
+                ErrorKind::Network,
+                "optional shelf unavailable",
+            ))
+        })
+        .err()
+        .unwrap();
+        assert_eq!(error.kind, ErrorKind::Cancelled);
     }
 }
