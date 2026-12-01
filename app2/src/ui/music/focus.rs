@@ -75,7 +75,7 @@ impl RenderOnce for RevealFocusedItem {
                 let offset = scroll_offset(&scroll);
                 let scroll = scroll.clone();
                 let reveal = reveal.clone();
-                window.on_next_frame(move |window, cx| {
+                window.defer(cx, move |window, cx| {
                     if reveal.contains_focused(window, cx)
                         && scroll_offset(&scroll) == offset
                         && set_handle_offset(&scroll, offset + distance)

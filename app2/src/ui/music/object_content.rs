@@ -360,6 +360,10 @@ impl MainView {
                 })
                 .child(
                     div()
+                        .id("object-track-table")
+                        .when(large, |list| {
+                            list.tab_index(100).tab_group().tab_stop(false)
+                        })
                         .flex()
                         .flex_col()
                         .overflow_hidden()

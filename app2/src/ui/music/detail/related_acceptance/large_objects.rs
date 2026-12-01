@@ -32,7 +32,7 @@ fn large_object_scrolls_into_virtual_rows() {
     let completion = result.clone();
     application().run(move |cx| {
         cx.spawn(async move |cx| {
-            *completion.lock().unwrap() = Some(check_objects(cx));
+            *completion.lock().unwrap() = Some(check_objects(cx).await);
             cx.update(|cx| cx.quit());
         })
         .detach();
@@ -40,7 +40,7 @@ fn large_object_scrolls_into_virtual_rows() {
     result.lock().unwrap().take().unwrap().unwrap();
 }
 
-fn check_objects(cx: &mut AsyncApp) -> gpui::Result<()> {
+async fn check_objects(cx: &mut AsyncApp) -> gpui::Result<()> {
     let window = cx.update(|cx| {
         open_capture_window(
             cx,
@@ -109,6 +109,10 @@ fn check_objects(cx: &mut AsyncApp) -> gpui::Result<()> {
         let initial = draw(window, "large-objects", kind.path(), cx)?;
         assert!(initial.contains("Fixture track 00000"));
         assert!(!initial.contains("Fixture track 05000"));
+        window.update(cx, |view, window, cx| window.focus(&view.focus, cx))?;
+        check_tab_scroll(window, cx).await.map_err(|error| {
+            io::Error::other(format!("{} keyboard traversal: {error:#}", kind.path()))
+        })?;
         let extent = window.update(cx, |view, _, _| view.scroll.max_offset().y)?;
         assert!(extent > px(300000.), "extent {extent:?}");
         window.update(cx, |view, _, cx| {
@@ -135,6 +139,66 @@ fn check_objects(cx: &mut AsyncApp) -> gpui::Result<()> {
             assert!(bottom.matches("artist-release-open-").count() < 100);
         } else {
             assert!(bottom.contains("Fixture track 09998"));
+        }
+    }
+    Ok(())
+}
+
+async fn check_tab_scroll(window: WindowHandle<MainView>, cx: &mut AsyncApp) -> gpui::Result<()> {
+    let tab = Keystroke::parse("tab")?;
+    let mut entry = Vec::new();
+    for _ in 0..80 {
+        let tree: Value = serde_json::from_str(&draw(window, "", "", cx)?)?;
+        let focus = unified_artist::focused_control(&tree);
+        if focus == Some("NamedInteger(\"music-track\", 0)") {
+            break;
+        }
+        entry.push(focus.map(str::to_owned));
+        key(window, &tab, cx)?;
+    }
+    assert!(entry.len() < 80, "Could not tab into tracks: {entry:?}");
+    for (stroke, indices) in [
+        ("tab", (1..=16).collect::<Vec<_>>()),
+        ("shift-tab", (0..16).rev().collect()),
+    ] {
+        let stroke = Keystroke::parse(stroke)?;
+        for index in indices {
+            let expected = format!("NamedInteger(\"music-track\", {index})");
+            let mut found = false;
+            let mut trace = Vec::new();
+            for _ in 0..8 {
+                key(window, &stroke, cx)?;
+                cx.background_executor()
+                    .timer(Duration::from_millis(15))
+                    .await;
+                let tree: Value = serde_json::from_str(&draw(window, "", "", cx)?)?;
+                let focus = unified_artist::focused_control(&tree);
+                trace.push((
+                    focus.map(str::to_owned),
+                    window.update(cx, |view, _, _| {
+                        (view.scroll.offset().y, view.scroll.bounds())
+                    })?,
+                ));
+                if focus == Some(&expected) {
+                    found = true;
+                    break;
+                }
+                if let Some(other) =
+                    focus.filter(|id| id.starts_with("NamedInteger(\"music-track\""))
+                {
+                    return Err(
+                        io::Error::other(format!("Expected {expected}, reached {other}")).into(),
+                    );
+                }
+            }
+            assert!(found, "Tab never reached {expected}: {trace:?}");
+            if index == 16 {
+                let offset = window.update(cx, |view, _, _| view.scroll.offset().y)?;
+                assert!(
+                    offset < px(-300.),
+                    "Focused row 16 remains outside viewport at {offset:?}"
+                );
+            }
         }
     }
     Ok(())

@@ -263,7 +263,9 @@ impl MainView {
                 section.child(div().id("artist-discography-empty").accessibility_id("artist-discography-empty")
                     .role(Role::Label).aria_label(message).text_color(secondary()).child(message))
             })
-            .child(cards)))
+            .child(div().id("artist-release-cards")
+                .when(release_count > LARGE_SECTION, |grid| grid.tab_index(400).tab_group().tab_stop(false))
+                .child(cards))))
     }
 
     fn artist_filter(

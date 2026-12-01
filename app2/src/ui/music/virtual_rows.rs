@@ -40,10 +40,17 @@ pub(super) fn virtual_rows(
                     let focused = state.read(cx).take();
                     let mut indices = visible.collect::<Vec<_>>();
                     indices.extend(
-                        [Some(0), count.checked_sub(1), focused, restore]
-                            .into_iter()
-                            .flatten()
-                            .filter(|&i| i < count),
+                        [
+                            Some(0),
+                            count.checked_sub(1),
+                            focused.and_then(|i| i.checked_sub(1)),
+                            focused,
+                            focused.and_then(|i| i.checked_add(1)),
+                            restore,
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .filter(|&i| i < count),
                     );
                     indices.sort_unstable();
                     indices.dedup();
