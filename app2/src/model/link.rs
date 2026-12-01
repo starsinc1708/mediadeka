@@ -397,6 +397,41 @@ fn asin(value: &str) -> bool {
     value.len() == 10 && alphanumeric(value)
 }
 
+pub(crate) fn musicbrainz_artist_from_url(value: &str) -> Option<String> {
+    let url = Url::parse(value).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !matches!(
+            url.host_str(),
+            Some("musicbrainz.org" | "www.musicbrainz.org")
+        )
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return None;
+    }
+    let mut parts = url.path_segments()?;
+    if parts.next()? != "artist" {
+        return None;
+    }
+    let id = parts.next()?;
+    (parts.all(str::is_empty) && valid_mbid(id)).then(|| id.to_ascii_lowercase())
+}
+
+pub(crate) fn valid_mbid(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+        && id
+            .bytes()
+            .any(|byte| matches!(byte, b'1'..=b'9' | b'a'..=b'f' | b'A'..=b'F'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -700,39 +735,4 @@ mod tests {
             assert!(public_link(input).is_none(), "{input}");
         }
     }
-}
-
-pub(crate) fn musicbrainz_artist_from_url(value: &str) -> Option<String> {
-    let url = Url::parse(value).ok()?;
-    if !matches!(url.scheme(), "http" | "https")
-        || !matches!(
-            url.host_str(),
-            Some("musicbrainz.org" | "www.musicbrainz.org")
-        )
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.port().is_some()
-    {
-        return None;
-    }
-    let mut parts = url.path_segments()?;
-    if parts.next()? != "artist" {
-        return None;
-    }
-    let id = parts.next()?;
-    (parts.all(str::is_empty) && valid_mbid(id)).then(|| id.to_ascii_lowercase())
-}
-
-pub(crate) fn valid_mbid(id: &str) -> bool {
-    id.len() == 36
-        && id.bytes().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
-        && id
-            .bytes()
-            .any(|byte| matches!(byte, b'1'..=b'9' | b'a'..=b'f' | b'A'..=b'F'))
 }

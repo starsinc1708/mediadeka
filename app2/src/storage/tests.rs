@@ -1,4 +1,7 @@
-use std::{env, ffi::OsString};
+#[cfg(windows)]
+use std::env;
+#[cfg(any(windows, target_os = "macos"))]
+use std::ffi::OsString;
 
 use super::*;
 use crate::profile;

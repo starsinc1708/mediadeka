@@ -19,12 +19,6 @@ const DOMAIN: &[&str] = &[
     "state",
     "storage",
 ];
-const GPUI_EXCEPTIONS: &[&str] = &[
-    "src/integrations.rs",
-    "src/integrations/submission.rs",
-    "src/soloist.rs",
-];
-
 type Edges = BTreeMap<String, BTreeSet<String>>;
 
 #[derive(Default)]
@@ -57,7 +51,11 @@ pub(super) fn print(app: &Path) -> ExitCode {
         if graph.gpui.contains_key(layer) {
             dependencies.push("gpui (external)");
         }
-        println!("{layer}: {}", dependencies.join(", "));
+        if dependencies.is_empty() {
+            println!("{layer}:");
+        } else {
+            println!("{layer}: {}", dependencies.join(", "));
+        }
     }
     ExitCode::SUCCESS
 }
@@ -148,9 +146,7 @@ impl Graph {
             if let Some(files) = self.gpui.get(*layer) {
                 for file in files {
                     let file = file.to_string_lossy().replace('\\', "/");
-                    if !GPUI_EXCEPTIONS.contains(&file.as_str()) {
-                        errors.push(format!("GPUI import in domain layer {file}"));
-                    }
+                    errors.push(format!("GPUI import in domain layer {file}"));
                 }
             }
         }

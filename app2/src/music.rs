@@ -21,9 +21,11 @@ mod tests;
 use serde::{Deserialize, Serialize};
 
 pub(crate) use crate::model::{
-    ArtistDetails, ArtistReleaseMetadata, MusicPage, ReleaseDetails, ReleaseKind, SearchInput,
-    normalized, qualified_track_title, region, search_url,
+    ArtistDetails, MusicPage, ReleaseKind, SearchInput, normalized, qualified_track_title, region,
+    search_url,
 };
+#[cfg(test)]
+pub(crate) use crate::model::{ArtistReleaseMetadata, ReleaseDetails};
 
 pub use crate::model::{ObjectKind, ObjectRef};
 pub(crate) use artist::{ArtistProfile, ArtistRelease, ArtistReleaseSource};

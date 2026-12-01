@@ -43,7 +43,7 @@ used_by:
 
 ```text
 appearance: storage, visual
-integrations: playback, playlist, providers, runtime, storage, telemetry, gpui (external)
+integrations: playback, playlist, providers, storage, telemetry
 media_session: playback, providers, gpui (external)
 model:
 music: model, playback, playlist, providers, storage, telemetry
@@ -52,7 +52,7 @@ playlist: model, music, providers, storage
 profile:
 providers: model, profile, telemetry
 runtime:
-soloist: playback, providers, storage, gpui (external)
+soloist: playback, providers, storage
 state: music, providers, storage
 storage: appearance, integrations, music, playback, playlist, profile, providers, telemetry, visual
 telemetry: model
@@ -79,9 +79,9 @@ visual:
   Эти модули обращаются к `Store`. Обратного пути из `providers` в них нет.
 - В `providers` есть интеграционные тесты, которые проверяют поведение с
   `Store`, `state` и другими вызывающими модулями.
-- GPUI используется в `integrations.rs`, `integrations/submission.rs` и
-  `soloist.rs` для планирования и доставки уведомлений. Эти три исключения
-  от запрета GPUI перечислены в коде гейта.
+- Задачи GPUI принадлежат интерфейсу. `ui::integrations` связывает жизненный
+  цикл задач с чистым контрактом `integrations`. Десктопный entry point
+  завершает процесс Soloist после выхода из event loop.
 - `storage → appearance/visual`: палитра и визуальные настройки читаются из
   хранилища; это осознанная зависимость данных от токенов оформления.
 

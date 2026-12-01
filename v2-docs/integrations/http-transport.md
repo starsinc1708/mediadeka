@@ -4,6 +4,7 @@ status: implemented
 type: architecture
 sources:
   - app2/src/providers/transport.rs
+  - app2/src/providers/transport/cooldown.rs
   - app2/src/providers/spotify/rate_limit.rs
 depends_on:
   - security.credentials
@@ -16,7 +17,7 @@ used_by:
 ## Responsibility
 
 Единый агент `ureq` с таймаутами, ограничением тела и метриками; точечный
-rate limiting для площадок.
+cooldown по origin для площадок.
 
 ## Contracts
 
@@ -35,14 +36,17 @@ pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 - Тело ответа ограничено 8 MiB; JSON до 2,7 MiB читается в память.
 - Статусы классифицируются: 401 → `Expired`, 403 → `Rejected`,
   408/425/429/5xx → `Network`, остальные → `Unavailable`.
-- Spotify учитывает `Retry-After` и один автоматический повтор задержки.
+- Общий агент учитывает `Retry-After` для 429 и 503 по scheme/host/port.
+  Для 429 без корректного заголовка действует 30 с. Общий агент сообщает
+  оставшееся время и останавливает повторные запросы на этот origin.
+- Spotify OAuth может один раз дождаться короткого cooldown при обмене кода.
 - Логи не содержат заголовков авторизации и тел с токенами.
 - Неидемпотентные операции не повторяются автоматически.
 
 ## Known Debt
 
-- Остальные провайдеры не обрабатывают 429/`Retry-After` общим механизмом.
-- Отдельный ограниченный blocking-пул для сети не выделен.
+- libmpv, librespot и системные WebView используют собственный транспорт.
+  Они не проходят через middleware общего `ureq`-агента.
 
 ## Implementation
 
