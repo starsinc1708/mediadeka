@@ -58,13 +58,14 @@ cargo build --locked --features capture --example capture-window
 
 ### 3.1 Модули и слои
 
-`app2/src/lib.rs` собирает `appearance`, `integrations`, `music`, `playback`, `playlist`, `providers`, `soloist`, `state`, `storage`, `telemetry`, `ui`, `visual`. `main.rs` создаёт GPUI application и главное окно.
+`app2/src/lib.rs` объявляет модули приложения. Команда `cargo xtask architecture-graph` выводит прямые зависимости из исходников. `main.rs` запускает desktop entry point, который загружает оформление до цикла GPUI.
 
 | Слой | Ответственность | Ключевые файлы |
 | --- | --- | --- |
 | UI | GPUI-элементы, фокус, ввод, анимации, доступность | `ui.rs`, `ui/workspace*`, `ui/music*`, `ui/playlist*`, `ui/settings*`, `ui/fluid_glass*` |
 | Состояние | экран входа, сессия, домашняя подборка, запросы | `state.rs`, `state/*` |
-| Домен | объекты, ссылки, сопоставление, тексты, рекомендации | `music*` |
+| Доменная модель | объекты, типы плейлистов и текстов, правила ссылок | `model*` |
+| Сервисы каталога | сопоставление, загрузка текстов, рекомендации | `music*` |
 | Провайдеры | адаптеры площадок, сессии, каталоги, потоки | `providers*` |
 | Воспроизведение | очередь, libmpv, качество, кэш, устройства | `playback*`, `playlist*` |
 | Инфраструктура | SQLite, Windows Credential Manager, сеть | `storage*`, `integrations*`, `soloist*` |
@@ -107,7 +108,7 @@ Route::Settings
 | Интеграции | `listening_preferences`, `listening_connection` |
 | Оформление | `appearance` |
 
-История прослушиваний пишется при первом звуке записи, хранит 1000 последних строк и не создаётся паузой или перемоткой. `right_panel` хранит `is_open`, вкладку `queue|track|lyrics` и `autoplay`. `pinned_object` допускает `playlist|album|artist|station`, уникален по объекту, хранит непрерывную `position`; триггер закрывает разрыв после удаления. `appearance` — одна строка `id = 1`; смена оболочки, палитры и визуальной группы пишет только свои колонки через UPSERT.
+История прослушиваний пишется при первом звуке записи, хранит 1000 последних строк и не создаётся паузой или перемоткой. `right_panel` хранит `is_open`, вкладку `queue|track|lyrics` и `autoplay`. `pinned_object` допускает `playlist|album|artist|station`, уникален по объекту, хранит непрерывную `position`; триггер закрывает разрыв после удаления. `appearance` — одна строка `id = 1`; палитра и визуальная группа пишут только свои колонки через UPSERT. Локальные изменения восстанавливаются из журнала при запуске.
 
 ### 3.4 Воспроизведение
 
@@ -620,7 +621,7 @@ $capture = './target/debug/examples/capture-window.exe'
 & $capture --lyrics-stage6 target/acceptance/fluid-glass-stage-2/listening <audio> <cover>
 ```
 
-Режимы capture: `--fluid-glass <каталог>` (по умолчанию All) с `--controls`, `--high-contrast`, `--details [--high-contrast]`, `--appearance` или `--visual` (81 комбинация палитра × паттерн); `--settings <каталог> [--high-contrast]`; `--login-ux <каталог> [--high-contrast]`; `--lyrics-stage6 [--karaoke | --high-contrast] <каталог> <аудио> [обложка]`; `--shell <каталог> [--history-only]`. Они проверяют реальные кадры GPUI/D3D11, клавиатуру, фокус, сохранение и перезапуск.
+Режимы capture: `--fluid-glass <каталог>` (по умолчанию All) с `--controls`, `--high-contrast`, `--details [--high-contrast]`, `--appearance` или `--visual` (81 комбинация палитра × паттерн), `--performance` (High 1920 × 1080 с GPU и памятью процесса); `--settings <каталог> [--high-contrast]`; `--login-ux <каталог> [--high-contrast]`; `--lyrics-stage6 [--karaoke | --high-contrast] <каталог> <аудио> [обложка]`; `--shell <каталог> [--history-only]`. Они проверяют реальные кадры GPUI/D3D11, клавиатуру, фокус, сохранение и перезапуск.
 
 | Проверка | Текущий результат |
 | --- | --- |

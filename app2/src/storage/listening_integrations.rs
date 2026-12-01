@@ -37,7 +37,7 @@ impl Store {
             .unwrap_or_default())
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     pub(crate) fn set_listening_preferences(&self, preferences: &Preferences) -> Result<()> {
         Self::set_listening_preferences_in(&self.connect()?, preferences)
     }

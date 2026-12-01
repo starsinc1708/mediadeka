@@ -4,6 +4,9 @@
 
 ```powershell
 cargo xtask quality
+cargo xtask quality --e2e
+cargo xtask quality --smoke
+cargo xtask quality --performance
 cargo xtask quality --legacy
 cargo xtask quality --architecture
 cargo xtask quality --security
@@ -46,8 +49,7 @@ cargo xtask quality --comments
 Гейт разбирает Rust-синтаксис из `lib.rs` и объявленных модулей. Он учитывает
 сгруппированные импорты, `crate::` и относительные пути через `super::`.
 Проверка показывает цепочку запрещённых зависимостей. Команда
-`cargo xtask architecture-graph` выводит прямые рёбра. Допустимые исключения
-GPUI перечислены в `app2/xtask/src/architecture.rs` и в
+`cargo xtask architecture-graph` выводит прямые рёбра. Границы и текущие зависимости показывает
 `v2-docs/architecture/module-boundaries.md`.
 
 ## Legacy-политика
@@ -62,14 +64,36 @@ feature `fluid-glass-default` удалены. Старое значение `cla
 
 Блокирующие HTTP, SQLite и файловые операции выполняются на пулах
 `app2/src/runtime.rs` (сеть 4, БД 1, диск 1) с ограниченными очередями.
-`cargo test` выполняет одноразовые задания inline для детерминизма, поэтому
-эти тесты не доказывают работу очередей; очередь проверяет
-`runtime::tests::bounded_pool_runs_work_off_the_calling_thread`.
+Обычные тесты выполняют одноразовые задачи inline для детерминизма. Нативный
+E2E запускает процессы с `MEDIADEKA_NATIVE_E2E=1`, чтобы проверить те же пулы,
+что и приложение. Dispatcher опрашивает задачу до чтения progress-канала.
 
 Незавершённый лайк переживает перезапуск: намерение пишется до сети со
 `state=0`, накладывается только после подтверждения и повторяется
 обслуживанием подключений. Ворота закрытия по-прежнему ждут только локальные
 записи; сеть не блокирует закрытие.
+
+## Нативный E2E на Windows
+
+`cargo xtask quality --e2e` запускает отдельные процессы для сценариев
+навигации с локальным HTTP, виртуализации больших страниц, реального
+воспроизведения libmpv/WASAPI, закрытия
+и повторного открытия очереди, prefetch строк плейлиста. Сценарии используют
+одноразовые профили и записывают логи и кадры в
+`app2/target/acceptance/native-e2e/<run>`. Для звука нужен
+`app2/target/debug/libmpv-2.dll` и работающий WASAPI-выход. Если DLL в другом
+месте или нужен отдельный сценарий, используйте
+`pwsh -File scripts/check-native-e2e.ps1 -Scenario Playback -Mpv <dll>`.
+Опция `-Scenario AudioPrefetch` с установленным FFmpeg создаёт локальный FLAC
+и проверяет отмену и повторное использование потока после редактирования очереди.
+`cargo xtask quality --smoke` отдельно проверяет открытие и закрытие окна.
+
+## Профилирование D3D11
+
+`cargo xtask quality --performance` запускает `capture-window` на Windows.
+В `app2/target/acceptance/d3d11-profile-*/1920x1080` сохраняются прогретые
+выборки render + readback, показатели памяти процесса и два PNG состояния
+High. Их нужно сравнивать при одинаковом адаптере, DPI и размере окна.
 
 ## Что требуют отдельного окружения
 

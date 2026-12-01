@@ -33,6 +33,7 @@ fn main() -> ExitCode {
             let fast = flags.iter().any(|flag| flag == "--fast");
             let integration = flags.iter().any(|flag| flag == "--integration");
             let e2e = flags.iter().any(|flag| flag == "--e2e");
+            let smoke = flags.iter().any(|flag| flag == "--smoke");
             let wants = |name: &str| all || flags.iter().any(|flag| flag == name);
             let static_gates = all || fast;
             if static_gates || wants("--legacy") {
@@ -53,7 +54,7 @@ fn main() -> ExitCode {
             if static_gates || wants("--comments") {
                 failed |= !check_comments(&repository);
             }
-            if all || integration || wants("--integrations") {
+            if !all && !integration && wants("--integrations") {
                 failed |= !run(
                     &app,
                     "cargo",
@@ -67,11 +68,8 @@ fn main() -> ExitCode {
                     ],
                 );
             }
-            if wants("--performance") {
-                println!(
-                    "xtask: performance is measured by the acceptance harness; \
-                     record frame time, RAM and VRAM before and after a change."
-                );
+            if flags.iter().any(|flag| flag == "--performance") {
+                failed |= !run_performance(&app);
             }
             if fast && !env_flag("MEDIADEKA_SKIP_SLOW") {
                 failed |= !run(
@@ -112,8 +110,20 @@ fn main() -> ExitCode {
                     &["test", "--locked", "--features", "capture", "--lib"],
                 );
             }
+            if !env_flag("MEDIADEKA_SKIP_SLOW") && (all || fast || wants("--test")) {
+                failed |= !run(&app, "cargo", &["test", "--locked", "-p", "xtask"]);
+            }
             if e2e {
-                failed |= !run_e2e(&app);
+                failed |= !run_native(&app, "check-native-e2e.ps1");
+            }
+            if smoke {
+                if cfg!(windows) {
+                    failed |= !run(&app, "cargo", &["build", "--locked"])
+                        || !run_native(&app, "check-window.ps1");
+                } else {
+                    eprintln!("xtask: native smoke requires Windows (BLOCKED)");
+                    failed = true;
+                }
             }
         }
         "architecture-graph" => return architecture::print(&app),
@@ -136,21 +146,18 @@ fn main() -> ExitCode {
 fn usage() {
     println!("Usage: cargo xtask architecture-graph");
     println!(
-        "Usage: cargo xtask quality [--all|--full|--fast|--integration|--e2e|--legacy|--architecture|--security|--gui|--integrations|--docs|--comments|--performance|--fmt|--clippy|--test]"
+        "Usage: cargo xtask quality [--all|--full|--fast|--integration|--e2e|--smoke|--legacy|--architecture|--security|--gui|--integrations|--docs|--comments|--performance|--fmt|--clippy|--test]"
     );
 }
 
-fn run_e2e(app: &Path) -> bool {
+fn run_native(app: &Path, script: &str) -> bool {
     if !cfg!(windows) {
-        eprintln!("xtask: native E2E is unavailable on this platform (BLOCKED)");
+        eprintln!("xtask: {script} requires Windows (BLOCKED)");
         return false;
     }
-    let script = app.join("scripts/check-window.ps1");
+    let script = app.join("scripts").join(script);
     if !script.is_file() {
-        eprintln!("xtask: native E2E script is missing (BLOCKED)");
-        return false;
-    }
-    if !run(app, "cargo", &["build", "--locked"]) {
+        eprintln!("xtask: {} is missing", script.display());
         return false;
     }
     let shell = if Command::new("pwsh")
@@ -174,6 +181,45 @@ fn run_e2e(app: &Path) -> bool {
             script.as_str(),
         ],
     )
+}
+
+fn run_performance(app: &Path) -> bool {
+    if !cfg!(windows) {
+        eprintln!("xtask: the D3D11 acceptance profile requires Windows (BLOCKED)");
+        return false;
+    }
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let output = app
+        .join("target/acceptance")
+        .join(format!("d3d11-profile-{timestamp}-{}", std::process::id()));
+    if !run(
+        app,
+        "cargo",
+        &[
+            "run",
+            "--locked",
+            "--features",
+            "capture",
+            "--example",
+            "capture-window",
+            "--",
+            "--fluid-glass",
+            &output.to_string_lossy(),
+            "--performance",
+        ],
+    ) {
+        return false;
+    }
+    let report = output.join("1920x1080/quality-profile.json");
+    if !report.is_file() {
+        eprintln!("xtask: D3D11 report is missing at {}", report.display());
+        return false;
+    }
+    println!("xtask: D3D11 profile {}", report.display());
+    true
 }
 
 fn app_root() -> PathBuf {
@@ -212,6 +258,7 @@ fn run(root: &Path, program: &str, args: &[&str]) -> bool {
 
 fn check_legacy(app: &Path, repository: &Path) -> bool {
     let mut roots = vec![
+        app.join("Cargo.toml"),
         app.join("src"),
         app.join("examples"),
         app.join("scripts"),

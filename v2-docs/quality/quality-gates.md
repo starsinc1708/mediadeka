@@ -25,6 +25,8 @@ cargo xtask quality --full
 cargo xtask quality --fast
 cargo xtask quality --integration
 cargo xtask quality --e2e
+cargo xtask quality --smoke
+cargo xtask quality --performance
 cargo xtask quality --legacy
 cargo xtask quality --architecture
 cargo xtask quality --security
@@ -41,10 +43,12 @@ cargo xtask quality --test
 
 | Режим | Состав |
 | --- | --- |
-| `--fast` | статические гейты, fmt check, `cargo check --all-targets` |
-| `--integration` | provider-тесты и библиотечный набор |
-| `--e2e` | сборка и `scripts/check-window.ps1` на Windows |
-| `--full` или без флагов | статические гейты, fmt, clippy, тесты, providers |
+| `--fast` | Статические гейты, тесты xtask, fmt check, `cargo check --all-targets` |
+| `--integration` | Библиотечный набор с локальными интеграционными сценариями |
+| `--e2e` | Навигация, libmpv/WASAPI, восстановление очереди, prefetch на Windows |
+| `--smoke` | Сборка и нативное открытие и закрытие окна на Windows |
+| `--performance` | D3D11 capture High, кадры и JSON-профиль 1920 × 1080 |
+| `--full` или без флагов | Статические гейты, fmt, Clippy, библиотечный набор и тесты xtask |
 
 Windows CI кэширует cargo registry, git-зависимости и `app2/target` по хэшу
 `Cargo.lock`, затем выполняет fmt, clippy, библиотечные тесты, статические

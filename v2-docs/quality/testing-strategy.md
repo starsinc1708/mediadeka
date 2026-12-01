@@ -5,6 +5,7 @@ type: architecture
 sources:
   - docs/AUDIT-2026-12-01.md
   - docs/QUALITY.md
+  - app2/scripts/check-native-e2e.ps1
 depends_on: []
 used_by:
   - quality.quality-gates
@@ -20,19 +21,24 @@ used_by:
 ## Priorities
 
 1. Интеграционные сценарии.
-2. Компактный E2E/smoke.
+2. Нативный E2E по маршрутам пользователя. Smoke запуска окна выполняется отдельно.
 3. Нативные проверки окна и GPU.
 4. Ручной визуальный аудит.
 5. Единичные unit-тесты для критических преобразований.
 
-## Current Baseline
+## Запуск
 
-- `cargo test --locked --features capture --lib`: 522 прошли, 141 пропущен
-  после regression-тестов ротации credential, очистки аудиокэша и
-  инкрементальной индексации.
-- Пропущенные тесты требуют live-аккаунтов, GPU, окна или внешней сети и
-  вынесены в явно обозначенный режим.
-- Полный прогон библиотеки — около 9–12 секунд на прогретом профиле.
+- `cargo xtask quality --integration` выполняет библиотечные тесты, в том числе
+  офлайн-восстановление YouTube Music, Jellyfin HTTP с Range, координацию
+  Spotify между двумя процессами и SQLite recovery после завершения процесса.
+- `cargo xtask quality --e2e` проверяет нативную навигацию, большие страницы,
+  воспроизведение, восстановление очереди и prefetch. Каждый сценарий получает
+  собственный процесс и профиль. В E2E работают production-пулы задач.
+- `cargo xtask quality --smoke` проверяет запуск и закрытие десктопного процесса.
+- Нативные сценарии за пределами компактного E2E используют
+  `cargo test --locked --features capture --lib <scenario> -- --exact --ignored`
+  с фикстурами, указанными в причине `#[ignore]`. Живые провайдеры требуют
+  разрешённых учётных записей или локального Jellyfin с индексированным медиа.
 
 ## Invariants
 
@@ -46,6 +52,7 @@ used_by:
 - `app2/src/**/tests.rs`
 - `app2/src/**/tests/`
 - `app2/examples/capture_window.rs`
+- `app2/scripts/check-native-e2e.ps1`
 - `app2/scripts/check-window.ps1`
 
 ## Constraints

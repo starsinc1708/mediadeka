@@ -47,6 +47,8 @@ jobs:
         run: cargo clippy --locked --features capture --all-targets -- -D warnings
       - name: Library tests
         run: cargo test --locked --features capture --lib
+      - name: Quality gate tests
+        run: cargo test --locked -p xtask
       - name: Quality gates
         run: cargo xtask quality --legacy --architecture --security --gui --docs --comments
       - name: Build Windows app
