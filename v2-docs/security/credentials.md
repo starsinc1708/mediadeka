@@ -45,7 +45,9 @@ Windows: Credential Manager. Unix: файл профиля с правами `06
 - Jellyfin playback URL с `api_key` локализован в `jellyfin::track_stream`.
   На Windows-сборке токен передаётся только заголовком
   `Authorization: MediaBrowser Token="…"` в
-  per-file опциях libmpv и отсутствует в URL; на остальных платформах
+  per-file опциях libmpv и отсутствует в URL; это канонический заголовок
+  Jellyfin, тогда как legacy `X-Emby-Token` удалён в Jellyfin 12 и, кроме
+  того, пересылается libmpv через редирект. На остальных платформах
   сохраняется `api_key`, пока тот же redirect-тест не подтвердит изоляцию
   заголовка в системном libmpv. Токен проверяется до воспроизведения, URL не
   сохраняется в модели плейлиста и не логируется.

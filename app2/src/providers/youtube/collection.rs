@@ -104,6 +104,7 @@ fn cards(
             Some(auth),
             visitor.as_deref(),
             None,
+            Some(cancelled),
         )?;
         if signed_out(&data) {
             return Err(ProviderError::new(

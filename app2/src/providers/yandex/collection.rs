@@ -29,11 +29,10 @@ pub(in crate::providers) fn read_collection(
     match kind {
         CollectionKind::Liked => liked(&agent, token, user, cancelled).map(Collection::Liked),
         CollectionKind::Albums => {
-            saved(&agent, token, user, "album", catalog::album).map(Collection::Albums)
+            saved(&agent, token, user, "album", catalog::album, cancelled).map(Collection::Albums)
         }
-        CollectionKind::Artists => {
-            saved(&agent, token, user, "artist", catalog::artist).map(Collection::Artists)
-        }
+        CollectionKind::Artists => saved(&agent, token, user, "artist", catalog::artist, cancelled)
+            .map(Collection::Artists),
         CollectionKind::Playlists => {
             playlists(&agent, token, user, cancelled).map(Collection::Playlists)
         }
@@ -46,8 +45,14 @@ fn saved(
     user: &str,
     key: &'static str,
     parse: impl Fn(&serde_json::Value) -> Option<crate::model::MusicPage>,
+    cancelled: &AtomicBool,
 ) -> Result<Vec<SavedItem>, ProviderError> {
-    let data = get(agent, &format!("/users/{user}/likes/{key}s"), token)?;
+    let data = get(
+        agent,
+        &format!("/users/{user}/likes/{key}s"),
+        token,
+        Some(cancelled),
+    )?;
     let rows = data["result"]
         .as_array()
         .ok_or_else(|| invalid_response(PROVIDER))?;
@@ -80,7 +85,12 @@ fn liked(
     user: &str,
     cancelled: &AtomicBool,
 ) -> Result<Vec<PlaylistTrack>, ProviderError> {
-    let data = get(agent, &format!("/users/{user}/likes/tracks"), token)?;
+    let data = get(
+        agent,
+        &format!("/users/{user}/likes/tracks"),
+        token,
+        Some(cancelled),
+    )?;
     let entries = data["result"]["library"]["tracks"]
         .as_array()
         .ok_or_else(|| invalid_response(PROVIDER))?;
@@ -101,6 +111,7 @@ fn liked(
             agent,
             &format!("/tracks?track-ids={}", ids.join(",")),
             token,
+            Some(cancelled),
         )?;
         let full = response["result"]
             .as_array()
@@ -128,9 +139,19 @@ fn playlists(
     user: &str,
     cancelled: &AtomicBool,
 ) -> Result<Vec<HomeItem>, ProviderError> {
-    let owned = get(agent, &format!("/users/{user}/playlists/list"), token)?;
+    let owned = get(
+        agent,
+        &format!("/users/{user}/playlists/list"),
+        token,
+        Some(cancelled),
+    )?;
     check_cancelled(cancelled)?;
-    let liked = get(agent, &format!("/users/{user}/likes/playlists"), token)?;
+    let liked = get(
+        agent,
+        &format!("/users/{user}/likes/playlists"),
+        token,
+        Some(cancelled),
+    )?;
     let mut seen = HashSet::new();
     let owned = owned["result"]
         .as_array()

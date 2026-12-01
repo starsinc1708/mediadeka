@@ -46,6 +46,7 @@ pub fn home(
         auth,
         None,
         None,
+        Some(cancelled),
     )
     .map_err(|error| {
         if auth.is_some()
@@ -88,6 +89,7 @@ pub fn home(
             // Guest continuations belong to the visitor in the initial response.
             visitor.as_deref(),
             Some(remaining),
+            Some(cancelled),
         );
         let Ok(next) = next else { break };
         if auth.is_some() && signed_out(&next) {
@@ -107,6 +109,7 @@ pub fn home(
             auth,
             None,
             Some(remaining),
+            Some(cancelled),
         ) && !signed_out(&library)
         {
             feed.add_library(&library);

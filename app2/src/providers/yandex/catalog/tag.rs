@@ -28,7 +28,12 @@ pub(super) fn read(
     let slug = tag_slug(&reference.id).ok_or_else(|| catalog::invalid_id(PROVIDER))?;
     check_cancelled(cancelled)?;
     let agent = agent();
-    let data = request(&agent, &format!("/tags/{slug}/playlist-ids"), credentials)?;
+    let data = request(
+        &agent,
+        &format!("/tags/{slug}/playlist-ids"),
+        credentials,
+        Some(cancelled),
+    )?;
     check_cancelled(cancelled)?;
     let result = &data["result"];
     let tag = &result["tag"];
@@ -45,7 +50,12 @@ pub(super) fn read(
         let params = Serializer::new(String::new())
             .append_pair("playlistIds", &batch.join(","))
             .finish();
-        let response = request(&agent, &format!("/playlists?{params}"), credentials)?;
+        let response = request(
+            &agent,
+            &format!("/playlists?{params}"),
+            credentials,
+            Some(cancelled),
+        )?;
         check_cancelled(cancelled)?;
         let rows = response["result"]["playlists"]
             .as_array()

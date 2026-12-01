@@ -39,7 +39,7 @@ pub(crate) fn direct_stream(
     }
     check_access(token)?;
     let agent = agent();
-    let status = get(&agent, "/account/status", token)?;
+    let status = get(&agent, "/account/status", token, Some(cancelled))?;
     check_cancelled(cancelled)?;
     require_subscription(&status)?;
     let canonical_id = crate::model::reference::yandex_track_id(id);
@@ -150,6 +150,7 @@ fn download_stream(
         agent,
         &format!("/tracks/{id}/download-info?can_use_streaming=true"),
         token,
+        Some(cancelled),
     )?;
     let rows = data["result"]
         .as_array()

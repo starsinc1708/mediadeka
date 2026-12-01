@@ -38,9 +38,14 @@ fn endpoint(origin: &str, path: &str) -> String {
     format!("{origin}{path}")
 }
 
-fn get(agent: &ureq::Agent, path: &str, token: &str) -> Result<Value, ProviderError> {
+fn get(
+    agent: &ureq::Agent,
+    path: &str,
+    token: &str,
+    cancelled: Option<&AtomicBool>,
+) -> Result<Value, ProviderError> {
     check_access(token)?;
-    fetch(PROVIDER, None, || {
+    fetch(PROVIDER, cancelled, || {
         agent
             .get(&api_endpoint(path))
             .header("Authorization", format!("OAuth {token}"))
@@ -66,8 +71,14 @@ pub fn home(token: &str, user: &str, cancelled: &AtomicBool) -> Result<Home, Pro
     check_access(token)?;
     let agent = agent();
     let (playlists, wheel, editorial) = std::thread::scope(|scope| {
-        let playlists =
-            scope.spawn(|| get(&agent, &format!("/users/{user}/playlists/list"), token));
+        let playlists = scope.spawn(|| {
+            get(
+                &agent,
+                &format!("/users/{user}/playlists/list"),
+                token,
+                Some(cancelled),
+            )
+        });
         let wheel = scope.spawn(|| {
             fetch_once(PROVIDER, Some(cancelled), || {
                 agent

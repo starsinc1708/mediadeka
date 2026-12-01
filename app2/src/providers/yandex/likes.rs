@@ -27,6 +27,7 @@ pub(in crate::providers) fn contains(
         &agent(),
         &format!("/users/{user}/likes/tracks"),
         access_token,
+        Some(cancelled),
     )?;
     let tracks = data["result"]["library"]["tracks"]
         .as_array()
@@ -53,7 +54,7 @@ pub(in crate::providers) fn set(
     };
     check_cancelled(cancelled)?;
     let agent = agent();
-    if confirm_profile(&agent, access_token)?.id != *user {
+    if confirm_profile(&agent, access_token, Some(cancelled))?.id != *user {
         return Err(ProviderError::new(
             ErrorKind::Expired,
             "Подключите нужный профиль Яндекс Музыки.",

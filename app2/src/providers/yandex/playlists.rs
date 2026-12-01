@@ -28,8 +28,8 @@ pub(crate) fn playlist(
         };
     let agent = agent();
     let response: Value = match token {
-        Some(token) => get(&agent, &endpoint, token),
-        None => fetch(PROVIDER, None, || {
+        Some(token) => get(&agent, &endpoint, token, Some(cancelled)),
+        None => fetch(PROVIDER, Some(cancelled), || {
             agent.get(&format!("{API}{endpoint}")).call()
         }),
     }?;

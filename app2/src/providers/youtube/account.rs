@@ -326,6 +326,7 @@ impl<'a> Probe<'a> {
             Some(auth),
             None,
             Some(remaining),
+            Some(self.cancelled),
         )?;
         check_cancelled(self.cancelled)?;
         if signed_out(&response) {

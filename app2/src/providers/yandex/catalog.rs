@@ -38,7 +38,7 @@ pub(in crate::providers) fn read(
         ObjectKind::Artist if digits(id) => format!("/artists/{id}/brief-info"),
         _ => return Err(catalog::invalid_id(PROVIDER)),
     };
-    let response = request(&agent(), &path, credentials)?;
+    let response = request(&agent(), &path, credentials, Some(cancelled))?;
     check_cancelled(cancelled)?;
     let result = &response["result"];
     let mut page = match reference.kind {
@@ -119,7 +119,7 @@ pub(in crate::providers) fn extend_artist_releases(
         let path = format!(
             "/artists/{id}/direct-albums?page={number}&page-size={ARTIST_RELEASE_PAGE_SIZE}"
         );
-        let response = match request(&client, &path, credentials) {
+        let response = match request(&client, &path, credentials, Some(cancelled)) {
             Ok(response) => response,
             Err(error)
                 if error.kind == ErrorKind::Network && page.releases.len() > previous_count =>
@@ -218,7 +218,12 @@ pub(in crate::providers) fn search(
         .append_pair("type", entity)
         .append_pair("page", "0")
         .finish();
-    let result = request(&agent(), &format!("/search?{params}"), Some(credentials))?;
+    let result = request(
+        &agent(),
+        &format!("/search?{params}"),
+        Some(credentials),
+        Some(cancelled),
+    )?;
     check_cancelled(cancelled)?;
     let group = &result["result"][collection];
     if group.is_null() && result["result"].is_object() {
@@ -243,10 +248,15 @@ fn request(
     agent: &ureq::Agent,
     path: &str,
     credentials: Option<&Credentials>,
+    cancelled: Option<&AtomicBool>,
 ) -> Result<Value, ProviderError> {
     match credentials {
-        Some(Credentials::YandexMusic { access_token, .. }) => get(agent, path, access_token),
-        None => fetch(PROVIDER, None, || agent.get(&format!("{API}{path}")).call()),
+        Some(Credentials::YandexMusic { access_token, .. }) => {
+            get(agent, path, access_token, cancelled)
+        }
+        None => fetch(PROVIDER, cancelled, || {
+            agent.get(&format!("{API}{path}")).call()
+        }),
         _ => Err(catalog::missing_access(PROVIDER)),
     }
 }

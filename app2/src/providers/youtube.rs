@@ -1,4 +1,7 @@
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    sync::atomic::AtomicBool,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
@@ -91,6 +94,7 @@ impl ApiEndpoint<'_> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn request_with_agent<'a>(
     agent: &ureq::Agent,
     web: bool,
@@ -99,6 +103,7 @@ fn request_with_agent<'a>(
     auth: Option<Auth<'_>>,
     visitor: Option<&str>,
     timeout: Option<Duration>,
+    cancelled: Option<&AtomicBool>,
 ) -> Result<Value, ProviderError> {
     let (origin, name, version, number) = if web {
         (WEB_ORIGIN, "WEB", "2.20260707.00.00", "1")
@@ -132,7 +137,7 @@ fn request_with_agent<'a>(
             })
         })
         .transpose()?;
-    fetch(PROVIDER, None, || {
+    fetch(PROVIDER, cancelled, || {
         let mut request = agent
             .post(endpoint.url(origin))
             .header("Origin", origin)

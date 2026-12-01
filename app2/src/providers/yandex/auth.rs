@@ -67,7 +67,7 @@ pub(in crate::providers) fn sign_in(
                 access_expires_at,
             } = grant(&token)?;
             check_cancelled(cancelled)?;
-            let profile = confirm_profile(&agent, &access_token)?;
+            let profile = confirm_profile(&agent, &access_token, Some(cancelled))?;
             check_cancelled(cancelled)?;
             return Ok(Session::new(
                 profile,
@@ -107,7 +107,7 @@ pub(in crate::providers) fn restore(
         unreachable!()
     };
     let agent = agent();
-    let profile = confirm_profile(&agent, access_token);
+    let profile = confirm_profile(&agent, access_token, None);
     check_cancelled(cancelled)?;
     match profile {
         Ok(profile) => Ok(Session::new(profile, credentials.clone())),
@@ -146,7 +146,7 @@ fn renew_with_agent(
     if let Some(rotated) = updated.refresh_token {
         *refresh_token = Some(rotated);
     }
-    let profile = confirm_profile(agent, access_token)?;
+    let profile = confirm_profile(agent, access_token, None)?;
     Ok(Session::new(profile, credentials.clone()))
 }
 
@@ -208,12 +208,16 @@ fn grant(response: &Value) -> Result<Grant, ProviderError> {
 pub(super) fn confirm_profile(
     agent: &ureq::Agent,
     access_token: &str,
+    cancelled: Option<&AtomicBool>,
 ) -> Result<Profile, ProviderError> {
-    let data = get(agent, "/account/status", access_token).map_err(|error| match error.kind {
-        ErrorKind::Rejected | ErrorKind::InvalidResponse => unavailable_connection(),
-        ErrorKind::Expired => expired_connection(),
-        _ => error,
-    })?;
+    let data =
+        get(agent, "/account/status", access_token, cancelled).map_err(|error| {
+            match error.kind {
+                ErrorKind::Rejected | ErrorKind::InvalidResponse => unavailable_connection(),
+                ErrorKind::Expired => expired_connection(),
+                _ => error,
+            }
+        })?;
     let account = &data["result"]["account"];
     let id = numeric_id(&account["uid"]).ok_or_else(unavailable_connection)?;
     let name = field(account, "displayName")

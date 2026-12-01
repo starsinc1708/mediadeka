@@ -40,6 +40,7 @@ pub(crate) fn playlist_with_progress(
         auth,
         None,
         None,
+        Some(cancelled),
     )?;
     check_access(auth, &data)?;
     let visitor = field(&data["responseContext"], "visitorData");
@@ -74,6 +75,7 @@ pub(crate) fn playlist_with_progress(
                 auth,
                 visitor.as_deref(),
                 None,
+                Some(cancelled),
             )?;
             check_access(auth, &next)?;
             Ok(next)

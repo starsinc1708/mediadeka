@@ -32,6 +32,7 @@ pub(in crate::providers) fn set(
         Some(Auth::from_credentials(&session.credentials)),
         None,
         None,
+        Some(cancelled),
     )?;
     if signed_out(&response) {
         return Err(ProviderError::new(

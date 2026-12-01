@@ -66,7 +66,8 @@ impl Editorial {
             SECTIONS
                 .map(|path| {
                     scope.spawn(move || {
-                        check_cancelled(cancelled).and_then(|()| get(agent, path, token))
+                        check_cancelled(cancelled)
+                            .and_then(|()| get(agent, path, token, Some(cancelled)))
                     })
                 })
                 .map(|worker| {

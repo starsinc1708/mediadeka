@@ -121,8 +121,16 @@ impl<'a> Client<'a> {
         if region != "ZZ" {
             body["context"]["client"]["gl"] = region.into();
         }
-        let value =
-            request_with_agent(&self.agent, false, endpoint, body, self.auth, visitor, None)?;
+        let value = request_with_agent(
+            &self.agent,
+            false,
+            endpoint,
+            body,
+            self.auth,
+            visitor,
+            None,
+            Some(cancelled),
+        )?;
         check_cancelled(cancelled)?;
         playlist::check_access(self.auth, &value)?;
         Ok(value)
