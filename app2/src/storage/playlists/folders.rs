@@ -1,10 +1,11 @@
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use super::{ImportProgress, Result, Store, StoreError, date_added, imports};
 
@@ -130,9 +131,14 @@ impl Store {
         }
         transaction.execute(
             "CREATE TEMP TABLE folder_tracks AS
-             SELECT staged.*, COALESCE(old.added, ?2) AS added
+             SELECT staged.ordinal, staged.path, staged.title, staged.artist,
+                    staged.album, staged.duration, COALESCE(old.added, ?2) AS added
              FROM temp.import_track staged
-             LEFT JOIN local_playlist_track old ON old.playlist_id = ?1 AND old.path = staged.path",
+             LEFT JOIN (
+                 SELECT path, MIN(added) AS added
+                 FROM local_playlist_track WHERE playlist_id = ?1
+                 GROUP BY path COLLATE NOCASE
+             ) old ON old.path COLLATE NOCASE = staged.path COLLATE NOCASE",
             params![id, date_added()],
         )?;
         transaction.execute(
@@ -154,6 +160,200 @@ impl Store {
         transaction.commit()?;
         Ok(FolderScan::Changed)
     }
+
+    pub(crate) fn apply_local_folder_changes(
+        &self,
+        id: i64,
+        root: &Path,
+        changed: &[PathBuf],
+        cancelled: &AtomicBool,
+    ) -> Result<FolderScan> {
+        let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let key = root.to_str().ok_or(StoreError::InvalidData)?;
+        let mut connection = self.connect()?;
+        let Some(revision) = folder_revision(&connection, id, key)? else {
+            return Ok(FolderScan::Unchanged);
+        };
+        imports::check_cancelled(cancelled)?;
+        let existing: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM local_playlist_track WHERE playlist_id = ?1",
+            [id],
+            |row| row.get(0),
+        )?;
+        let mut entries = fs::read_dir(&root)?;
+        if existing > 0 && entries.next().is_none() {
+            return Ok(FolderScan::Unchanged);
+        }
+        drop(entries);
+
+        let mut missing = Vec::new();
+        let mut directories = Vec::new();
+        let mut files = Vec::new();
+        let mut seen = HashSet::new();
+        for path in changed {
+            match fs::metadata(path) {
+                Ok(metadata) if metadata.is_dir() => {
+                    if seen.insert(path.clone()) {
+                        directories.push(path.clone());
+                    }
+                }
+                Ok(metadata) if metadata.is_file() => {
+                    if seen.insert(path.clone()) {
+                        files.push(path.clone());
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    if let Some(path) = stored_path(path, false)
+                        && seen.insert(PathBuf::from(&path))
+                    {
+                        missing.push(path);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if missing.is_empty() && directories.is_empty() && files.is_empty() {
+            return Ok(FolderScan::Unchanged);
+        }
+
+        let staged = !directories.is_empty() || !files.is_empty();
+        if staged {
+            imports::stage_changes(&mut connection, &directories, &files, cancelled)?;
+            connection.execute(
+                "DELETE FROM temp.import_track
+                 WHERE rowid NOT IN (
+                     SELECT MIN(rowid) FROM temp.import_track GROUP BY path COLLATE NOCASE
+                 )",
+                [],
+            )?;
+        }
+        imports::check_cancelled(cancelled)?;
+        let mut prefixes = Vec::new();
+        for directory in &directories {
+            if let Some(path) = stored_path(directory, true) {
+                prefixes.push(path);
+            }
+        }
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        imports::check_cancelled(cancelled)?;
+        if folder_revision(&transaction, id, key)? != Some(revision) {
+            return Ok(FolderScan::Retry);
+        }
+        let mut changed_rows = 0;
+        for path in &missing {
+            changed_rows += delete_path(&transaction, id, path)?;
+        }
+        if staged {
+            for prefix in &prefixes {
+                changed_rows += prune_staged(&transaction, id, prefix)?;
+            }
+            changed_rows += upsert_staged(&transaction, id)?;
+        }
+        if changed_rows > 0 {
+            transaction.execute(
+                "UPDATE local_playlist SET revision = revision + 1 WHERE id = ?1",
+                [id],
+            )?;
+        }
+        imports::check_cancelled(cancelled)?;
+        transaction.commit()?;
+        Ok(if changed_rows > 0 {
+            FolderScan::Changed
+        } else {
+            FolderScan::Unchanged
+        })
+    }
+}
+
+fn stored_path(path: &Path, existing: bool) -> Option<String> {
+    let absolute = match fs::canonicalize(path) {
+        Ok(absolute) => absolute,
+        Err(_) if !existing => std::path::absolute(path).ok()?,
+        Err(_) => return None,
+    };
+    Some(
+        imports::display_path(&absolute)
+            .to_string_lossy()
+            .into_owned(),
+    )
+}
+
+fn path_is_under(column: &str) -> String {
+    format!(
+        "({column} = ?2 COLLATE NOCASE OR substr({column}, 1, length(?2) + 1) = ?2 || ?3 COLLATE NOCASE)"
+    )
+}
+
+fn delete_path(transaction: &Transaction<'_>, id: i64, path: &str) -> Result<usize> {
+    let tracks = transaction.execute(
+        &format!(
+            "DELETE FROM local_playlist_track WHERE playlist_id = ?1 AND {}",
+            path_is_under("path")
+        ),
+        params![id, path, std::path::MAIN_SEPARATOR_STR],
+    )?;
+    transaction.execute(
+        "DELETE FROM local_tag_cache
+         WHERE path = ?1 COLLATE NOCASE
+            OR substr(path, 1, length(?1) + 1) = ?1 || ?2 COLLATE NOCASE",
+        params![path, std::path::MAIN_SEPARATOR_STR],
+    )?;
+    Ok(tracks)
+}
+
+fn prune_staged(transaction: &Transaction<'_>, id: i64, prefix: &str) -> Result<usize> {
+    let tracks = transaction.execute(
+        &format!(
+            "DELETE FROM local_playlist_track
+             WHERE playlist_id = ?1 AND {}
+               AND NOT EXISTS (
+                   SELECT 1 FROM temp.import_track AS staged
+                   WHERE staged.path COLLATE NOCASE = local_playlist_track.path COLLATE NOCASE)",
+            path_is_under("path")
+        ),
+        params![id, prefix, std::path::MAIN_SEPARATOR_STR],
+    )?;
+    transaction.execute(
+        "DELETE FROM local_tag_cache
+         WHERE (path = ?1 COLLATE NOCASE
+                OR substr(path, 1, length(?1) + 1) = ?1 || ?2 COLLATE NOCASE)
+           AND NOT EXISTS (
+               SELECT 1 FROM temp.import_track AS staged
+               WHERE staged.path COLLATE NOCASE = local_tag_cache.path COLLATE NOCASE)",
+        params![prefix, std::path::MAIN_SEPARATOR_STR],
+    )?;
+    Ok(tracks)
+}
+
+fn upsert_staged(transaction: &Transaction<'_>, id: i64) -> Result<usize> {
+    let updated = transaction.execute(
+        "UPDATE local_playlist_track
+         SET title = staged.title, artist = staged.artist,
+             album = staged.album, duration = staged.duration
+         FROM temp.import_track AS staged
+         WHERE local_playlist_track.playlist_id = ?1
+           AND staged.path COLLATE NOCASE = local_playlist_track.path COLLATE NOCASE",
+        [id],
+    )?;
+    let base: i64 = transaction.query_row(
+        "SELECT COALESCE(MAX(ordinal) + 1, 0) FROM local_playlist_track WHERE playlist_id = ?1",
+        [id],
+        |row| row.get(0),
+    )?;
+    let inserted = transaction.execute(
+        "INSERT INTO local_playlist_track
+         (playlist_id, ordinal, path, title, artist, album, duration, added)
+         SELECT ?1, ?2 + row_number() OVER (ORDER BY staged.path) - 1,
+                staged.path, staged.title, staged.artist, staged.album,
+                staged.duration, ?3
+         FROM temp.import_track AS staged
+         WHERE NOT EXISTS (
+             SELECT 1 FROM local_playlist_track AS old
+             WHERE old.playlist_id = ?1
+               AND old.path COLLATE NOCASE = staged.path COLLATE NOCASE)",
+        params![id, base, date_added()],
+    )?;
+    Ok(updated + inserted)
 }
 
 fn connected_playlist(connection: &Connection, path: &str) -> Result<Option<(i64, String)>> {

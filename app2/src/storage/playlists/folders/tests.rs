@@ -123,7 +123,115 @@ fn a_directory_symlink_cycle_is_scanned_once() {
     assert_eq!(store.local_playlist(id).unwrap().unwrap().tracks.len(), 1);
 }
 
+#[test]
+fn incremental_changes_touch_only_the_reported_paths() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("profile");
+    let folder = directory.path().join("Music");
+    let album = folder.join("Album");
+    fs::create_dir_all(&album).unwrap();
+    let first = album.join("First.wav");
+    let second = album.join("Second.wav");
+    write_titled_track(&first, "First");
+    write_titled_track(&second, "Second");
+    let cancelled = AtomicBool::new(false);
+    let store = Store::open(&profile).unwrap();
+    let (id, _) = store
+        .connect_local_folder(&folder, &cancelled, |_| {})
+        .unwrap();
+    let titles = || {
+        let mut titles = store
+            .local_playlist(id)
+            .unwrap()
+            .unwrap()
+            .tracks
+            .into_iter()
+            .map(|track| track.title)
+            .collect::<Vec<_>>();
+        titles.sort();
+        titles
+    };
+    assert_eq!(titles(), ["First", "Second"]);
+    let revision = store
+        .local_playlist_snapshot(id)
+        .unwrap()
+        .unwrap()
+        .revision
+        .unwrap_or(0);
+
+    write_titled_track(&first, "First renamed");
+    assert!(matches!(
+        store
+            .apply_local_folder_changes(id, &folder, std::slice::from_ref(&first), &cancelled,)
+            .unwrap(),
+        FolderScan::Changed
+    ));
+    assert_eq!(titles(), ["First renamed", "Second"]);
+    assert!(
+        store
+            .local_playlist_snapshot(id)
+            .unwrap()
+            .unwrap()
+            .revision
+            .unwrap_or(0)
+            > revision
+    );
+
+    let third = folder.join("Third.wav");
+    write_titled_track(&third, "Third");
+    assert!(matches!(
+        store
+            .apply_local_folder_changes(id, &folder, &[third], &cancelled)
+            .unwrap(),
+        FolderScan::Changed
+    ));
+    assert_eq!(titles(), ["First renamed", "Second", "Third"]);
+
+    fs::remove_file(&second).unwrap();
+    assert!(matches!(
+        store
+            .apply_local_folder_changes(id, &folder, std::slice::from_ref(&second), &cancelled,)
+            .unwrap(),
+        FolderScan::Changed
+    ));
+    assert_eq!(titles(), ["First renamed", "Third"]);
+    let cached: i64 = store
+        .connect()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM local_tag_cache WHERE path LIKE '%Second.wav'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(cached, 0);
+
+    let moved = folder.join("Moved.wav");
+    fs::rename(&first, &moved).unwrap();
+    assert!(matches!(
+        store
+            .apply_local_folder_changes(id, &folder, &[first, moved.clone()], &cancelled)
+            .unwrap(),
+        FolderScan::Changed
+    ));
+    let tracks = store.local_playlist(id).unwrap().unwrap().tracks;
+    assert_eq!(tracks.len(), 2);
+    assert!(tracks.iter().any(|track| track.title == "First renamed"
+        && matches!(&track.media, Some(Media::File(path)) if path == &moved)));
+
+    assert!(matches!(
+        store
+            .apply_local_folder_changes(id, &folder, &[folder.join("Absent.wav")], &cancelled)
+            .unwrap(),
+        FolderScan::Unchanged
+    ));
+}
+
 fn write_album_track(file: &Path) {
+    write_titled_track(file, "First");
+}
+
+fn write_titled_track(file: &Path, title: &str) {
     use lofty::{
         config::WriteOptions,
         tag::{Accessor as _, Tag, TagExt as _, TagType},
@@ -132,6 +240,6 @@ fn write_album_track(file: &Path) {
     super::super::tests::write_wave(file);
     let mut tag = Tag::new(TagType::RiffInfo);
     tag.set_album("An Album".to_owned());
-    tag.set_title("First".to_owned());
+    tag.set_title(title.to_owned());
     tag.save_to_path(file, WriteOptions::default()).unwrap();
 }

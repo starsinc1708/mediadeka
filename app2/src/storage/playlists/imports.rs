@@ -103,6 +103,31 @@ pub(super) fn stage_tracks(
     })
 }
 
+pub(super) fn stage_changes(
+    connection: &mut Connection,
+    dirs: &[PathBuf],
+    files: &[PathBuf],
+    cancelled: &AtomicBool,
+) -> Result<()> {
+    stage(connection, cancelled, &mut |_| {}, |scan| {
+        for dir in dirs {
+            check_cancelled(cancelled)?;
+            let _ = scan.read_folder(dir, true);
+        }
+        for file in files {
+            check_cancelled(cancelled)?;
+            if !has_extension(file, AUDIO_EXTENSIONS) {
+                continue;
+            }
+            if let Ok(track) = scan.read_track(file, false) {
+                scan.push(track, file, None)?;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
 pub(super) fn stage_folder(
     connection: &mut Connection,
     folder: &Path,
@@ -453,7 +478,7 @@ fn has_extension(path: &Path, choices: &[&str]) -> bool {
         })
 }
 
-fn display_path(path: &Path) -> Cow<'_, Path> {
+pub(super) fn display_path(path: &Path) -> Cow<'_, Path> {
     if let Some(unc) = path
         .to_str()
         .and_then(|path| path.strip_prefix(r"\\?\UNC\"))
