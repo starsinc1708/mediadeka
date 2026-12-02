@@ -1571,10 +1571,24 @@ fn pending_remote_like_survives_restart_and_overlays_only_after_confirmation() {
     assert!(reopened.pending_remote_likes(&account).unwrap().is_empty());
 }
 
+fn pending_like_track() -> crate::playlist::PlaylistTrack {
+    crate::playlist::PlaylistTrack {
+        id: "track".into(),
+        title: "Track".into(),
+        artist: "Artist".into(),
+        artists: Vec::new(),
+        artist_credits: Vec::new(),
+        album: None,
+        album_ref: None,
+        artwork: None,
+        added: None,
+        duration: None,
+        media: None,
+    }
+}
+
 #[test]
 fn pending_remote_like_survives_credential_rotation() {
-    use crate::playlist::PlaylistTrack;
-
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path()).unwrap();
     let provider = ProviderId::SoundCloud;
@@ -1600,19 +1614,7 @@ fn pending_remote_like_survives_credential_rotation() {
         .unwrap()
         .unwrap();
     let _guard = TestCredential(target(provider, &account.credential_ref).unwrap());
-    let track = PlaylistTrack {
-        id: "track".into(),
-        title: "Track".into(),
-        artist: "Artist".into(),
-        artists: Vec::new(),
-        artist_credits: Vec::new(),
-        album: None,
-        album_ref: None,
-        artwork: None,
-        added: None,
-        duration: None,
-        media: None,
-    };
+    let track = pending_like_track();
     let written = store
         .record_remote_like_intent(&account, &track, true)
         .unwrap();
@@ -1646,8 +1648,6 @@ fn pending_remote_like_survives_credential_rotation() {
 
 #[test]
 fn a_stale_confirmation_does_not_clear_a_newer_like_intent() {
-    use crate::playlist::PlaylistTrack;
-
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path()).unwrap();
     let provider = ProviderId::SoundCloud;
@@ -1673,19 +1673,7 @@ fn a_stale_confirmation_does_not_clear_a_newer_like_intent() {
         .unwrap()
         .unwrap();
     let _guard = TestCredential(target(provider, &account.credential_ref).unwrap());
-    let track = PlaylistTrack {
-        id: "track".into(),
-        title: "Track".into(),
-        artist: "Artist".into(),
-        artists: Vec::new(),
-        artist_credits: Vec::new(),
-        album: None,
-        album_ref: None,
-        artwork: None,
-        added: None,
-        duration: None,
-        media: None,
-    };
+    let track = pending_like_track();
     let first = store
         .record_remote_like_intent(&account, &track, true)
         .unwrap();

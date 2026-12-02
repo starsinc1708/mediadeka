@@ -360,6 +360,14 @@ mod tests {
 
     use super::*;
 
+    fn library_paging_scroll() -> ScrollWheelEvent {
+        ScrollWheelEvent {
+            position: point(px(450.), px(400.)),
+            delta: ScrollDelta::Pixels(point(px(0.), -px(18_000.))),
+            ..Default::default()
+        }
+    }
+
     fn isolate_album_test(name: &str) -> bool {
         use std::{
             fs,
@@ -617,15 +625,7 @@ mod tests {
             })
             .unwrap();
         raw.update(&mut cx, |_, window, cx| {
-            window.dispatch_event(
-                ScrollWheelEvent {
-                    position: point(px(450.), px(400.)),
-                    delta: ScrollDelta::Pixels(point(px(0.), -px(18_000.))),
-                    ..Default::default()
-                }
-                .to_platform_input(),
-                cx,
-            );
+            window.dispatch_event(library_paging_scroll().to_platform_input(), cx);
         })
         .unwrap();
         cx.run_until_parked();
@@ -761,15 +761,7 @@ mod tests {
             })
             .unwrap();
         raw.update(&mut cx, |_, window, cx| {
-            window.dispatch_event(
-                ScrollWheelEvent {
-                    position: point(px(450.), px(400.)),
-                    delta: ScrollDelta::Pixels(point(px(0.), -px(18_000.))),
-                    ..Default::default()
-                }
-                .to_platform_input(),
-                cx,
-            );
+            window.dispatch_event(library_paging_scroll().to_platform_input(), cx);
         })
         .unwrap();
         cx.run_until_parked();
@@ -1145,15 +1137,7 @@ mod tests {
             })
             .unwrap();
         raw.update(&mut cx, |_, window, cx| {
-            window.dispatch_event(
-                ScrollWheelEvent {
-                    position: point(px(450.), px(400.)),
-                    delta: ScrollDelta::Pixels(point(px(0.), -px(18_000.))),
-                    ..Default::default()
-                }
-                .to_platform_input(),
-                cx,
-            );
+            window.dispatch_event(library_paging_scroll().to_platform_input(), cx);
         })
         .unwrap();
         cx.run_until_parked();

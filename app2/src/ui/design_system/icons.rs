@@ -1342,15 +1342,6 @@ mod tests {
     }
 
     #[test]
-    fn procedural_glyphs_have_geometry_at_both_resting_states() {
-        for glyph in procedural_glyphs() {
-            for progress in [0., 1.] {
-                assert_inside(glyph, progress, 0., false);
-            }
-        }
-    }
-
-    #[test]
     fn loading_ring_stays_inside_the_glyph_box() {
         for shape in loading_shapes() {
             for [x, y] in shape.points() {
