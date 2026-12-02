@@ -76,6 +76,7 @@ impl MainView {
     ) -> Div {
         let subject = Subject::new(key, track);
         let liked = self.track_like_action(key, track, known_liked);
+        let snapshot = self.library_action_token();
         like_button(
             id,
             order,
@@ -84,7 +85,9 @@ impl MainView {
             self.music_page() == Page::Playlist,
             cx as &App,
             cx.listener(move |view, gesture, window, cx| {
-                if let Some(subject) = &subject {
+                if view.accepts_library_action(snapshot.as_ref())
+                    && let Some(subject) = &subject
+                {
                     view.like_gesture(subject.clone(), *gesture, window, cx);
                 }
             }),
@@ -101,9 +104,13 @@ impl MainView {
         match gesture {
             Gesture::BeginPress => {
                 self.likes.held = None;
+                let snapshot = self.library_action_token();
                 self.likes.pressed = Some(cx.spawn_in(window, async move |view, cx| {
                     cx.background_executor().timer(PRESS_DURATION).await;
                     let _ = view.update_in(cx, |view, window, cx| {
+                        if !view.accepts_library_action(snapshot.as_ref()) {
+                            return;
+                        }
                         view.likes.held = Some(subject.identity.clone());
                         view.open_like_destinations(subject, false, window, cx);
                     });

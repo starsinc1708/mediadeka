@@ -368,6 +368,10 @@ impl PlayerBar {
         self.playback.queue_replacement_revision()
     }
 
+    pub(super) fn queue_playback_revision(&self) -> crate::playback::QueuePlaybackRevision {
+        self.playback.queue_playback_revision()
+    }
+
     pub(super) fn entries(&self) -> impl ExactSizeIterator<Item = &QueueEntry> {
         self.playback.entries()
     }

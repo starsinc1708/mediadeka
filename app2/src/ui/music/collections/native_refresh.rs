@@ -284,7 +284,7 @@ async fn check(
     wait(view, raw, cx, |view| {
         server.received.load(Ordering::Acquire) == 1
             && view.music.request.is_some()
-            && view.music.collections.results.visible.is_empty()
+            && view.music.collections.row_len() == 0
     })
     .await?;
     let cold = capture(raw, cx, evidence, "cold", layout)?;
@@ -384,7 +384,9 @@ async fn check(
 }
 
 fn complete(view: &MainView) -> bool {
-    view.music.request.is_none() && view.music.collections.results.visible.len() == ALBUMS
+    view.music.request.is_none()
+        && !view.music.collections.projection_loading()
+        && view.music.collections.row_len() == ALBUMS
 }
 
 async fn wait_pending(
@@ -397,7 +399,7 @@ async fn wait_pending(
     wait(view, raw, cx, |view| {
         server.received.load(Ordering::Acquire) == request
             && view.music.request.is_some()
-            && view.music.collections.results.visible.len() == ALBUMS
+            && view.music.collections.row_len() == ALBUMS
     })
     .await
 }

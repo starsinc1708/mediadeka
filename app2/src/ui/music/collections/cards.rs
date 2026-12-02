@@ -111,7 +111,7 @@ impl MainView {
     ) -> impl IntoElement {
         let library = &self.music.collections;
         let entry = row.entry(library.row_source());
-        let actions = library.playlist_actions();
+        let actions = library.library_action_token();
         let byline = collection_subtitle(entry);
         let year = entry.year.map(|year| year.to_string()).unwrap_or_default();
         let subtitle = [byline.as_ref(), year.as_str()]
@@ -194,7 +194,7 @@ impl MainView {
                 if !view
                     .music
                     .collections
-                    .accepts_playlist_actions(actions.as_ref())
+                    .accepts_library_action(actions.as_ref())
                 {
                     return;
                 }
@@ -221,7 +221,7 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Option<impl IntoElement> {
         let pin = collection_pin(entry)?;
-        let actions = self.music.collections.playlist_actions();
+        let actions = self.music.collections.library_action_token();
         let pinned = self.is_pinned(&pin.id);
         let label = if pinned {
             "Открепить"
@@ -258,7 +258,7 @@ impl MainView {
                     if view
                         .music
                         .collections
-                        .accepts_playlist_actions(actions.as_ref())
+                        .accepts_library_action(actions.as_ref())
                     {
                         view.toggle_pin(pin.clone(), cx);
                     }

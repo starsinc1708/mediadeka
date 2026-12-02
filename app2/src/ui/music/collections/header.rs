@@ -47,7 +47,7 @@ impl MainView {
             || library.location.group.is_some()
             || self.library_applied_filters().is_some();
         let count = library.row_len();
-        let loading = self.music_request_pending() || library.playlist_loading();
+        let loading = self.music_request_pending() || library.projection_loading();
         let refreshing = count > 0 && loading;
         let count_label = match tab {
             LibraryTab::Tracks => track_count(count),
@@ -316,17 +316,10 @@ impl MainView {
         )
     }
 
-    #[cfg(feature = "capture")]
-    pub(super) fn toggle_album_view(&mut self, cx: &mut Context<Self>) {
-        let location = &mut self.music.collections.location;
-        location.album_list = !location.album_list;
-        cx.notify();
-    }
-
     fn collection_status(&self, tab: LibraryTab, cx: &Context<Self>) -> Option<Div> {
         let library = &self.music.collections;
         let controls = self.glass_controls(cx);
-        let loading = self.music.request.is_some() || library.playlist_loading();
+        let loading = self.music.request.is_some() || library.projection_loading();
         let cold_loading = loading && library.row_len() == 0;
         let error = library.collection_error();
         let errors = || {

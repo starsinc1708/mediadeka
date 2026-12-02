@@ -4,11 +4,11 @@ use gpui::{
     accesskit::ActionData, div, list, prelude::*, px, rgb,
 };
 use guise::{Icon, IconName};
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 use crate::{
     appearance::TrackColumn,
-    music::library::{EntryAction, LibraryResults, LibraryRow, Scope},
+    music::library::{EntryAction, EntryKey, LibraryResults, LibraryRow, Scope},
     playback::{QueueEntry, can_resolve},
     storage::CollectionView,
     ui::{
@@ -58,10 +58,12 @@ const COVER_RADIUS: f32 = 5.;
 pub(super) struct LibraryList {
     state: ListState,
     pending: Option<LibraryScroll>,
+    applied_anchor: Option<(usize, EntryKey)>,
     last_scroll: ListOffset,
     read_ahead: ReadAhead,
     layout: Layout,
     restoring_layout: bool,
+    filter_exits: Option<HashMap<EntryKey, gpui::SpanId>>,
     pub(super) reflow: Reflow,
 }
 
@@ -92,10 +94,12 @@ impl Default for LibraryList {
         Self {
             state: ListState::new(HEADER_ITEMS, ListAlignment::Top, px(180.)),
             pending: None,
+            applied_anchor: None,
             last_scroll: ListOffset::default(),
             read_ahead: ReadAhead::default(),
             layout: Layout::Rows(TRACK_ROW_HEIGHT as u16),
             restoring_layout: false,
+            filter_exits: None,
             reflow: Reflow::default(),
         }
     }
@@ -131,43 +135,27 @@ impl LibraryList {
 
 impl Library {
     pub(super) fn change_filters(&mut self, change: impl FnOnce(&mut LibraryLocation)) {
-        let removed = self.visible_row_spans();
+        self.list.filter_exits = Some(self.visible_row_spans());
         change(&mut self.location);
-        self.list.read_ahead = ReadAhead::default();
-        self.project(Default::default(), false);
-        let mut removed = removed;
-        for row in &self.results.visible {
-            removed.remove(row);
-        }
-        let started = std::time::Instant::now();
-        for span in removed.into_values() {
-            self.list.reflow.exits.start(span, started);
-        }
+        self.reveal();
     }
 
-    fn visible_row_spans(&self) -> std::collections::HashMap<usize, gpui::SpanId> {
+    fn visible_row_spans(&self) -> HashMap<EntryKey, gpui::SpanId> {
         if !matches!(self.list.layout, Layout::Rows(_)) {
             return Default::default();
         }
-        let state = &self.list.state;
-        let viewport = state.viewport_bounds();
-        let top = state.logical_scroll_top().item_ix.max(HEADER_ITEMS);
-        self.results
-            .visible
-            .iter()
-            .copied()
-            .enumerate()
-            .skip(top - HEADER_ITEMS)
-            .take_while(|(index, _)| {
-                state
-                    .bounds_for_item(index + HEADER_ITEMS)
-                    .is_some_and(|bounds| bounds.top() < viewport.bottom())
-            })
-            .map(|(_, index)| {
-                let entry = self.index.rows[index].entry(self.location.source.as_ref());
-                (index, cover_span(("library-row", &entry.key)))
+        self.visible_window()
+            .filter_map(|index| self.row_at(index))
+            .map(|row| {
+                let key = &row.entry(self.row_source()).key;
+                (key.clone(), cover_span(("library-row", key)))
             })
             .collect()
+    }
+
+    pub(super) fn clear_projection_motion(&mut self) {
+        self.list.filter_exits = None;
+        self.list.reflow = Reflow::default();
     }
 
     pub(super) fn group_scroll_offset(&self, expanded_height: Pixels) -> Pixels {
@@ -180,9 +168,10 @@ impl Library {
     }
 
     pub(super) fn init(&mut self, location: LibraryLocation, cx: &Context<MainView>) {
-        self.list.reflow = Reflow::default();
+        self.clear_projection_motion();
         self.list.restoring_layout = true;
         self.list.pending = Some(location.scroll.clone());
+        self.list.applied_anchor = None;
         self.list.remember_scroll(self.row_len());
         self.location = location;
         let view = cx.weak_entity();
@@ -203,37 +192,23 @@ impl Library {
             return pending.clone();
         }
         let offset = self.list.state.logical_scroll_top();
-        let row = offset
-            .item_ix
-            .checked_sub(HEADER_ITEMS)
-            .and_then(|row| self.row_at(row * self.list.layout.columns()))
-            .map(|row| row.entry(self.row_source()).key.clone());
+        let row = self
+            .list
+            .applied_anchor
+            .as_ref()
+            .filter(|(item, _)| *item == offset.item_ix)
+            .map(|(_, key)| key.clone())
+            .or_else(|| {
+                offset
+                    .item_ix
+                    .checked_sub(HEADER_ITEMS)
+                    .and_then(|row| self.row_at(row * self.list.layout.columns()))
+                    .map(|row| row.entry(self.row_source()).key.clone())
+            });
         LibraryScroll { offset, row }
     }
 
-    pub(super) fn project(&mut self, position: LibraryScroll, loading: bool) {
-        let location = &self.location;
-        let results = self.index.project(
-            location.source.as_ref(),
-            location.group.as_ref(),
-            &location.query,
-            location.downloaded,
-            location.sort,
-        );
-        if self.results.visible != results.visible {
-            self.list
-                .reflow
-                .begin(if matches!(self.list.layout, Layout::Grid(_)) {
-                    Surface::Cover
-                } else {
-                    Surface::Row
-                });
-        }
-        self.results = results;
-        self.apply_results_position(position, loading);
-    }
-
-    pub(super) fn install_playlist_results(
+    pub(super) fn install_projected_results(
         &mut self,
         results: LibraryResults,
         position: LibraryScroll,
@@ -241,6 +216,18 @@ impl Library {
     ) {
         self.results = results;
         self.apply_results_position(position, loading);
+        if let Some(exits) = self.list.filter_exits.take() {
+            self.list.reflow.begin(match self.list.layout {
+                Layout::Rows(_) => Surface::Row,
+                Layout::Grid(_) => Surface::Cover,
+            });
+            let started = std::time::Instant::now();
+            for (key, span) in exits {
+                if self.row_rank(&key).is_none() {
+                    self.list.reflow.exits.start(span, started);
+                }
+            }
+        }
     }
 
     fn apply_results_position(&mut self, position: LibraryScroll, loading: bool) {
@@ -262,9 +249,11 @@ impl Library {
             self.list.pending = Some(position);
             return;
         }
+        let mut anchor = None;
         if let Some(key) = &position.row {
             if let Some(index) = self.row_rank(key) {
                 position.offset.item_ix = index / self.list.layout.columns() + HEADER_ITEMS;
+                anchor = position.row;
             } else if loading {
                 self.list.pending = Some(position);
                 return;
@@ -274,6 +263,7 @@ impl Library {
             return;
         }
         position.offset.item_ix = position.offset.item_ix.min(self.row_count());
+        self.list.applied_anchor = anchor.map(|key| (position.offset.item_ix, key));
         self.list.state.scroll_to(position.offset);
         self.list.remember_scroll(self.row_len());
     }
@@ -325,7 +315,7 @@ impl Library {
     }
 
     pub(super) fn finish_position(&mut self) {
-        if self.playlist_position_waiting() {
+        if self.projection_position_waiting() {
             return;
         }
         if let Some(position) = self.list.pending.take() {
@@ -335,6 +325,7 @@ impl Library {
 
     pub(super) fn reveal(&mut self) {
         self.list.pending = None;
+        self.list.applied_anchor = None;
         self.list.restoring_layout = false;
         self.list.state.scroll_to(ListOffset::default());
         self.list.remember_scroll(self.row_len());
@@ -359,6 +350,7 @@ impl MainView {
             return;
         }
         library.list.pending = None;
+        library.list.applied_anchor = None;
         library.list.restoring_layout = false;
         if library.location.group.is_some() {
             cx.notify();
@@ -381,7 +373,7 @@ impl MainView {
             .collect();
         let targets: Vec<_> = entries.into_iter().filter_map(entry_target).collect();
         self.prefetch_list_window(covers, targets, window.scale_factor(), cx);
-        self.request_playlist_window(cx);
+        self.request_library_window(cx);
     }
 
     pub(in crate::ui) fn local_album_hero_light(&self, window: &Window, cx: &Context<Self>) -> f32 {
@@ -480,7 +472,7 @@ impl MainView {
             Layout::Rows(self.track_density.row_height() as u16)
         };
         let loading =
-            self.music.request.is_some() || self.music.collections.playlist_position_waiting();
+            self.music.request.is_some() || self.music.collections.projection_position_waiting();
         self.music
             .collections
             .set_layout(layout, display_ready, loading);
@@ -724,7 +716,7 @@ impl MainView {
             return div().h(library.list.layout.height()).into_any_element();
         };
         let entry = row.entry(library.row_source());
-        let actions = library.playlist_actions();
+        let actions = library.library_action_token();
         let artwork_span = cover_span(("library", &entry.key));
         let row_span = cover_span(("library-row", &entry.key));
         if !library.list.reflow.exits.is_empty() {
@@ -789,7 +781,7 @@ impl MainView {
             _ => format!("library-row-{index}"),
         };
         let order = 100 + index as isize * 4;
-        let play_download = downloaded && library.location.downloaded;
+        let play_download = downloaded && library.row_downloaded_filter();
         let activation = if play_download {
             // A filtered row may display another platform's metadata. Its
             // downloaded member can start without opening a provider page.
@@ -979,7 +971,7 @@ impl MainView {
                 if !view
                     .music
                     .collections
-                    .accepts_playlist_actions(actions.as_ref())
+                    .accepts_library_action(actions.as_ref())
                 {
                     return;
                 }
@@ -1239,7 +1231,7 @@ impl MainView {
         let offset = library.list.state.logical_scroll_top();
         let bounds = library.list.state.viewport_bounds();
         serde_json::json!({
-            "pending": self.music.request.is_some(),
+            "pending": self.music_request_pending() || library.projection_loading(),
             "sources_with_errors": library.errors.keys().map(|provider| provider.as_str()).collect::<Vec<_>>(),
             "tracks": library.row_len(),
             "downloaded": library.results.downloaded,

@@ -10,12 +10,12 @@ use std::{
 use gpui::{Context, Task};
 
 use crate::{
-    music::library::{EntryKey, LibraryIndex, LibraryRow, PlaylistGeneration, Scope},
-    storage::{CollectionKind, StoreError},
-    ui::{
-        MainView,
-        workspace::{LibraryScroll, LibraryTab},
+    music::library::{
+        EntryKey, LIBRARY_PAGE_SIZE, LibraryGeneration, LibraryIndex, LibraryRow, Scope,
     },
+    playback::QueuePlaybackRevision,
+    storage::StoreError,
+    ui::{MainView, music::PlaybackAction, workspace::LibraryScroll},
 };
 
 use super::Library;
@@ -25,7 +25,7 @@ mod tests;
 
 const PAGE_MARGIN: usize = 64;
 const FIRST_WINDOW: usize = 24;
-const CHUNK_SIZE: usize = 128;
+const CHUNK_SIZE: usize = LIBRARY_PAGE_SIZE;
 
 struct Job {
     cancelled: Arc<AtomicBool>,
@@ -44,13 +44,20 @@ impl Drop for Job {
     }
 }
 
+struct GroupPlayback {
+    job: Job,
+    action: PlaybackAction,
+    playback_revision: QueuePlaybackRevision,
+}
+
 #[derive(Default)]
-pub(super) struct PlaylistPages {
-    current: Option<Arc<PlaylistGeneration>>,
-    candidate: Option<Arc<PlaylistGeneration>>,
+pub(super) struct LibraryPages {
+    current: Option<Arc<LibraryGeneration>>,
+    candidate: Option<Arc<LibraryGeneration>>,
     actions: Arc<()>,
     build: Option<Job>,
     read: Option<Job>,
+    group_playback: Option<GroupPlayback>,
     request: Option<Arc<PageRequest>>,
     chunks: BTreeMap<usize, Vec<LibraryRow>>,
     failure: Option<PageFailure>,
@@ -70,7 +77,7 @@ impl PageFailure {
     }
 }
 
-impl PlaylistPages {
+impl LibraryPages {
     fn cancel_read(&mut self) {
         self.read = None;
         self.request = None;
@@ -102,6 +109,36 @@ impl PlaylistPages {
         self.read = None;
         self.request.take()
     }
+
+    fn finish_build(
+        &mut self,
+        token: &Arc<AtomicBool>,
+        result: Result<LibraryGeneration, StoreError>,
+    ) -> bool {
+        if !self.build.as_ref().is_some_and(|job| job.is(token)) {
+            return false;
+        }
+        self.build = None;
+        match result {
+            Ok(generation) => self.candidate = Some(Arc::new(generation)),
+            Err(error) => self.failure = Some(PageFailure::Projection(error.to_string())),
+        }
+        true
+    }
+
+    fn finish_group_playback(
+        &mut self,
+        token: &Arc<AtomicBool>,
+        playback_revision: QueuePlaybackRevision,
+    ) -> Option<PlaybackAction> {
+        self.group_playback
+            .as_ref()
+            .filter(|pending| pending.job.is(token))?;
+        let pending = self.group_playback.take()?;
+        (matches!(pending.action, PlaybackAction::Append)
+            || pending.playback_revision == playback_revision)
+            .then_some(pending.action)
+    }
 }
 
 fn chunk_start(rank: usize) -> usize {
@@ -124,7 +161,7 @@ fn chunk_window(viewport: &Range<usize>, total: usize) -> Range<usize> {
 }
 
 struct PageRequest {
-    generation: Arc<PlaylistGeneration>,
+    generation: Arc<LibraryGeneration>,
     range: Range<usize>,
     position: Option<LibraryScroll>,
     fallback: usize,
@@ -197,33 +234,34 @@ struct Page {
 }
 
 impl Library {
-    pub(super) fn playlist_actions(&self) -> Option<Arc<()>> {
-        self.playlist_pages
+    pub(super) fn library_action_token(&self) -> Option<Arc<()>> {
+        self.library_pages
             .as_ref()
             .map(|pages| pages.actions.clone())
     }
 
-    pub(super) fn accepts_playlist_actions(&self, rendered: Option<&Arc<()>>) -> bool {
+    pub(super) fn accepts_library_action(&self, rendered: Option<&Arc<()>>) -> bool {
         rendered.is_none_or(|rendered| {
-            self.playlist_pages
+            self.library_pages
                 .as_ref()
                 .is_some_and(|pages| Arc::ptr_eq(&pages.actions, rendered))
         })
     }
 
-    pub(super) fn revoke_playlist_projection(&mut self) -> bool {
-        if self.playlist_pages.is_none() {
+    pub(super) fn revoke_library_projection(&mut self) -> bool {
+        if self.library_pages.is_none() {
             return false;
         }
         let position = self.scroll();
-        self.playlist_pages = Some(PlaylistPages::default());
-        self.install_playlist_results(Default::default(), position, true);
+        self.library_pages = Some(LibraryPages::default());
+        self.clear_projection_motion();
+        self.install_projected_results(Default::default(), position, true);
         true
     }
 
     pub(super) fn row_source(&self) -> Option<&Scope> {
         if let Some(source) = self
-            .playlist_pages
+            .library_pages
             .as_ref()
             .and_then(|pages| pages.current.as_ref())
         {
@@ -232,56 +270,71 @@ impl Library {
         self.location.source.as_ref()
     }
 
+    pub(super) fn row_downloaded_filter(&self) -> bool {
+        self.library_pages
+            .as_ref()
+            .and_then(|pages| pages.current.as_ref())
+            .map_or(self.location.downloaded, |generation| {
+                generation.only_downloaded
+            })
+    }
+
     pub(super) fn row_len(&self) -> usize {
-        self.playlist_pages.as_ref().map_or_else(
-            || self.results.visible.len(),
-            |pages| pages.current.as_ref().map_or(0, |source| source.total),
-        )
+        self.library_pages
+            .as_ref()
+            .and_then(|pages| pages.current.as_ref())
+            .map_or(0, |source| source.total)
     }
 
     pub(super) fn row_at(&self, rank: usize) -> Option<&LibraryRow> {
-        if let Some(pages) = self.playlist_pages.as_ref() {
-            return pages.chunks.get(&chunk_start(rank))?.get(rank % CHUNK_SIZE);
-        }
-        self.index.rows.get(*self.results.visible.get(rank)?)
+        let pages = self.library_pages.as_ref()?;
+        pages.chunks.get(&chunk_start(rank))?.get(rank % CHUNK_SIZE)
     }
 
     pub(super) fn row_rank(&self, key: &EntryKey) -> Option<usize> {
         let contains = |row: &LibraryRow| row.entries().any(|entry| &entry.key == key);
-        if let Some(pages) = self.playlist_pages.as_ref() {
-            return pages
-                .restored_anchor
-                .as_ref()
-                .filter(|(candidate, _)| candidate == key)
-                .map(|(_, rank)| *rank)
-                .or_else(|| {
-                    pages.chunks.iter().find_map(|(&start, rows)| {
-                        rows.iter().position(contains).map(|row| row + start)
-                    })
-                });
-        }
-        self.results
-            .visible
-            .iter()
-            .position(|&index| contains(&self.index.rows[index]))
+        let pages = self.library_pages.as_ref()?;
+        pages
+            .restored_anchor
+            .as_ref()
+            .filter(|(candidate, _)| candidate == key)
+            .map(|(_, rank)| *rank)
+            .or_else(|| {
+                pages.chunks.iter().find_map(|(&start, rows)| {
+                    rows.iter().position(contains).map(|row| row + start)
+                })
+            })
     }
 
-    pub(super) fn playlist_loading(&self) -> bool {
-        self.playlist_pages
+    pub(super) fn projection_loading(&self) -> bool {
+        self.library_pages
             .as_ref()
             .is_some_and(|pages| pages.build.is_some() || pages.candidate.is_some())
     }
 
-    pub(super) fn playlist_position_waiting(&self) -> bool {
-        self.playlist_loading()
-            || self.playlist_pages.as_ref().is_some_and(|pages| {
+    pub(super) fn local_group_projection(&self) -> Option<&Arc<LibraryGeneration>> {
+        let group = self.location.group.as_ref()?;
+        let pages = self.library_pages.as_ref()?;
+        if self.projection_loading() || matches!(pages.failure, Some(PageFailure::Projection(_))) {
+            return None;
+        }
+        pages.current.as_ref().filter(|generation| {
+            generation.group.as_ref() == Some(group)
+                && generation.scope == self.location.source
+                && generation.only_downloaded == self.location.downloaded
+        })
+    }
+
+    pub(super) fn projection_position_waiting(&self) -> bool {
+        self.projection_loading()
+            || self.library_pages.as_ref().is_some_and(|pages| {
                 pages.current.is_none() && matches!(pages.failure, Some(PageFailure::Projection(_)))
             })
     }
 
     pub(super) fn collection_error(&self) -> Option<&String> {
         self.error.as_ref().or_else(|| {
-            self.playlist_pages
+            self.library_pages
                 .as_ref()?
                 .failure
                 .as_ref()
@@ -289,15 +342,15 @@ impl Library {
         })
     }
 
-    pub(super) fn retry_playlist_window(&mut self) -> bool {
-        self.playlist_pages
+    pub(super) fn retry_library_projection(&mut self) -> bool {
+        self.library_pages
             .as_mut()
             .and_then(|pages| pages.failure.take())
             .is_some_and(|failure| matches!(failure, PageFailure::Projection(_)))
     }
 
-    fn apply_playlist_page(&mut self, request: &PageRequest, page: Page, loading: bool) {
-        let Some(pages) = self.playlist_pages.as_mut() else {
+    fn apply_library_page(&mut self, request: &PageRequest, page: Page, loading: bool) {
+        let Some(pages) = self.library_pages.as_mut() else {
             return;
         };
         if request.position.is_some() {
@@ -309,9 +362,10 @@ impl Library {
         pages.chunks.extend(page.chunks);
         if let Some(position) = request.position.as_ref() {
             pages.candidate = None;
+            pages.actions = Arc::new(());
             pages.current = Some(request.generation.clone());
             pages.restored_anchor = page.anchor;
-            self.install_playlist_results(
+            self.install_projected_results(
                 request.generation.results.clone(),
                 position.clone(),
                 loading,
@@ -319,20 +373,20 @@ impl Library {
         }
     }
 
-    fn finish_playlist_read(
+    fn finish_library_read(
         &mut self,
         token: &Arc<AtomicBool>,
         result: Result<Page, StoreError>,
         loading: bool,
     ) -> bool {
-        let Some(pages) = self.playlist_pages.as_mut() else {
+        let Some(pages) = self.library_pages.as_mut() else {
             return false;
         };
         let Some(request) = pages.finish_read(token) else {
             return false;
         };
         match result {
-            Ok(page) => self.apply_playlist_page(&request, page, loading),
+            Ok(page) => self.apply_library_page(&request, page, loading),
             Err(error) if request.position.is_some() => {
                 pages.candidate = None;
                 pages.failure = Some(PageFailure::Projection(error.to_string()));
@@ -343,7 +397,7 @@ impl Library {
     }
 
     #[cfg(test)]
-    pub(super) fn publish_test_playlist_snapshot(&mut self, loading: bool) {
+    pub(super) fn publish_test_library_snapshot(&mut self, loading: bool) {
         let mut index = LibraryIndex::build_with_changes(
             std::iter::once(self.local.clone())
                 .chain(self.sources.values().map(|source| source.entries.clone())),
@@ -351,15 +405,16 @@ impl Library {
             &self.changes,
         );
         index.apply_downloads(&self.downloads);
-        let generation = PlaylistGeneration::new(
+        let generation = LibraryGeneration::new(
             index,
             self.location.source.as_ref(),
+            self.location.group.as_ref(),
             &self.location.query,
             self.location.downloaded,
             self.location.sort,
         )
         .unwrap();
-        self.playlist_pages.as_mut().unwrap().build = None;
+        self.library_pages.as_mut().unwrap().build = None;
         let position = self.scroll();
         let request = PageRequest {
             generation: Arc::new(generation),
@@ -370,20 +425,84 @@ impl Library {
             loading,
         };
         let page = request.load(Vec::new()).unwrap();
-        self.apply_playlist_page(&request, page, loading);
+        self.apply_library_page(&request, page, loading);
     }
 }
 
 impl MainView {
-    pub(super) fn rebuild_active_library(&mut self, cx: &mut Context<Self>) {
-        let loading = self.music_request_pending();
+    pub(in crate::ui) fn library_action_token(&self) -> Option<Arc<()>> {
+        self.music.collections.library_action_token()
+    }
+
+    pub(in crate::ui) fn accepts_library_action(&self, rendered: Option<&Arc<()>>) -> bool {
+        self.music.collections.accepts_library_action(rendered)
+    }
+
+    pub(super) fn play_local_group(&mut self, action: PlaybackAction, cx: &mut Context<Self>) {
         let library = &mut self.music.collections;
-        let Some(pages) = library.playlist_pages.as_mut() else {
-            library.rebuild(loading);
+        let Some(generation) = library.local_group_projection().cloned() else {
+            return;
+        };
+        let Some(pages) = library.library_pages.as_mut() else {
+            return;
+        };
+        let playback_revision = self.player.read(cx).queue_playback_revision();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let token = cancelled.clone();
+        let task = cx.spawn(async move |view, cx| {
+            let check = token.clone();
+            let result = crate::runtime::database()
+                .spawn(move || generation.local_group_tracks(&check))
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                let revision = view.player.read(cx).queue_playback_revision();
+                let library = &mut view.music.collections;
+                let Some(action) = library
+                    .library_pages
+                    .as_mut()
+                    .and_then(|pages| pages.finish_group_playback(&token, revision))
+                else {
+                    return;
+                };
+                let tracks = match result {
+                    Ok(tracks) => tracks,
+                    Err(error) => {
+                        library.error = Some(error.to_string());
+                        cx.notify();
+                        return;
+                    }
+                };
+                if matches!(action, PlaybackAction::Play)
+                    && let Some((_, first)) = tracks.first()
+                    && view.play_local_album_track(first, cx)
+                {
+                    return;
+                }
+                view.play_music_tracks(
+                    tracks.iter().map(|(key, track)| (key.clone(), track)),
+                    action,
+                    cx,
+                );
+            });
+        });
+        pages.group_playback = Some(GroupPlayback {
+            job: Job {
+                cancelled,
+                _task: task,
+            },
+            action,
+            playback_revision,
+        });
+    }
+
+    pub(super) fn rebuild_active_library(&mut self, cx: &mut Context<Self>) {
+        let library = &mut self.music.collections;
+        let Some(pages) = library.library_pages.as_mut() else {
             return;
         };
         pages.candidate = None;
         pages.cancel_read();
+        pages.group_playback = None;
         let batches: Vec<_> = std::iter::once(library.local.clone())
             .chain(
                 library
@@ -411,9 +530,10 @@ impl MainView {
                     if check.load(Ordering::Acquire) {
                         return None;
                     }
-                    Some(PlaylistGeneration::new(
+                    Some(LibraryGeneration::new(
                         index,
                         location.source.as_ref(),
+                        location.group.as_ref(),
                         &location.query,
                         location.downloaded,
                         location.sort,
@@ -428,20 +548,13 @@ impl MainView {
                     return;
                 }
                 let library = &mut view.music.collections;
-                let Some(pages) = library
-                    .playlist_pages
-                    .as_mut()
-                    .filter(|pages| pages.build.as_ref().is_some_and(|job| job.is(&token)))
-                else {
+                let Some(pages) = library.library_pages.as_mut() else {
                     return;
                 };
-                pages.build = None;
-                match result {
-                    Ok(generation) => pages.candidate = Some(Arc::new(generation)),
-                    Err(error) => pages.failure = Some(PageFailure::Projection(error.to_string())),
+                if pages.finish_build(&token, result) {
+                    view.request_library_window(cx);
+                    cx.notify();
                 }
-                view.request_playlist_window(cx);
-                cx.notify();
             });
         });
         pages.build = Some(Job {
@@ -450,21 +563,20 @@ impl MainView {
         });
     }
 
-    pub(in crate::ui) fn request_playlist_window(&mut self, cx: &mut Context<Self>) {
-        if self.music_page().library_tab() != Some(LibraryTab::Playlists) {
+    pub(in crate::ui) fn request_library_window(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.music_page().library_tab() else {
             return;
-        }
+        };
         let loading = self.music_request_pending();
-        let display_ready = self
-            .music
-            .collection_views
-            .layout_ready(CollectionKind::Playlists);
+        let display_ready = tab
+            .collection_kind()
+            .is_none_or(|kind| self.music.collection_views.layout_ready(kind));
         let library = &mut self.music.collections;
         let visible = library.visible_window();
         let position = library.scroll();
         let fallback = library.absolute_index(position.offset);
         let ready = library.layout_ready() || display_ready;
-        let Some(pages) = library.playlist_pages.as_mut() else {
+        let Some(pages) = library.library_pages.as_mut() else {
             return;
         };
         let replace = pages.candidate.is_some();
@@ -511,11 +623,15 @@ impl MainView {
                     return;
                 }
                 let loading = view.music_request_pending();
+                let actions = view.library_action_token();
                 if view
                     .music
                     .collections
-                    .finish_playlist_read(&token, result, loading)
+                    .finish_library_read(&token, result, loading)
                 {
+                    if !view.accepts_library_action(actions.as_ref()) {
+                        view.refresh_library_track_menu(cx);
+                    }
                     cx.notify();
                 }
             });

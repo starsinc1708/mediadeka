@@ -119,6 +119,7 @@ async fn capture_library(
         view.start_home_skeleton_for_capture(window, cx);
         view.sample_library_for_capture(sound, window, cx);
     })?;
+    wait_library_snapshot(view, cx).await?;
     let all = frame(view, scene, &directory, "tracks", cx)?;
     if all["tracks"] != 13
         || all["downloaded"] != 2
@@ -129,7 +130,7 @@ async fn capture_library(
     {
         return Err(io::Error::other(format!("Счётчики не согласованы: {all}")).into());
     }
-    let evidence = filters::check(view, scene, &directory, all, cx)?;
+    let evidence = filters::check(view, scene, &directory, all, cx).await?;
     fs::write(
         directory.join("semantics.json"),
         serde_json::to_vec_pretty(&evidence)?,
@@ -157,7 +158,7 @@ async fn capture_spotify_albums(
     })?
     .map_err(io::Error::other)?;
     draw(view.into(), scene, None, cx)?;
-    cx.background_executor().timer(Duration::from_secs(2)).await;
+    wait_library_snapshot(view, cx).await?;
     let tiles = frame(view, scene, output, "spotify-albums-tiles", cx)?;
     if tiles["album_view"] != "tiles"
         || tiles["columns"].as_u64().unwrap_or_default() < 2
@@ -328,6 +329,22 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     )?;
     println!("{} {evidence}", scene.name);
     view.update(cx, |_, window, _| window.remove_window())?;
+    Ok(())
+}
+
+pub(super) async fn wait_library_snapshot(
+    view: WindowHandle<MainView>,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while view.update(cx, |view, _, _| view.liked_audit_for_capture())?["pending"] == true {
+        if Instant::now() >= deadline {
+            return Err(io::Error::other("Не удалось загрузить окно медиатеки.").into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(20))
+            .await;
+    }
     Ok(())
 }
 

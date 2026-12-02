@@ -93,7 +93,7 @@ const ANCHOR: &str = "
     WHERE member.provider = ?1 AND member.profile = ?2 AND member.entry_id = ?3
 ";
 
-pub(crate) struct PlaylistProjection(Connection);
+pub(crate) struct LibraryProjection(Connection);
 
 pub(crate) struct ProjectionMember<'a> {
     pub provider: &'a str,
@@ -124,14 +124,14 @@ fn sql_rank(value: usize) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
 
-impl PlaylistProjection {
+impl LibraryProjection {
     pub(crate) fn new<'a, Members>(
-        rows: impl IntoIterator<Item = (Option<i64>, bool, Members)>,
+        rows: impl IntoIterator<Item = (usize, Option<i64>, bool, Members)>,
     ) -> rusqlite::Result<Self>
     where
         Members: IntoIterator<Item = ProjectionMember<'a>>,
     {
-        crate::runtime::assert_not_foreground("SQLite playlist projection");
+        crate::runtime::assert_not_foreground("SQLite library projection");
         let mut connection = Connection::open_in_memory()?;
         connection.execute_batch(SCHEMA)?;
         let transaction = connection.transaction()?;
@@ -141,7 +141,7 @@ impl PlaylistProjection {
             let mut member_insert = transaction.prepare(
                 "INSERT INTO library_member VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             )?;
-            for (row_id, (added, downloaded, members)) in rows.into_iter().enumerate() {
+            for (row_id, added, downloaded, members) in rows {
                 row_insert.execute(params![sql_rank(row_id), added, downloaded])?;
                 for (ordinal, member) in members.into_iter().enumerate() {
                     member_insert.execute(params![
@@ -169,7 +169,7 @@ impl PlaylistProjection {
         downloaded: bool,
         sort: &str,
     ) -> rusqlite::Result<ProjectionSummary> {
-        crate::runtime::assert_not_foreground("SQLite playlist rank");
+        crate::runtime::assert_not_foreground("SQLite library rank");
         let transaction = self.0.transaction()?;
         transaction.execute_batch(
             "DELETE FROM query_word; DELETE FROM eligible_row; DELETE FROM ranked_row;",
@@ -208,7 +208,7 @@ impl PlaylistProjection {
     }
 
     pub(crate) fn page(&self, range: Range<usize>) -> rusqlite::Result<Vec<(usize, usize, usize)>> {
-        crate::runtime::assert_not_foreground("SQLite playlist page");
+        crate::runtime::assert_not_foreground("SQLite library page");
         self.0
             .prepare_cached(PAGE)?
             .query_map(params![sql_rank(range.start), sql_rank(range.end)], |row| {
@@ -227,7 +227,7 @@ impl PlaylistProjection {
         profile: &str,
         id: &str,
     ) -> rusqlite::Result<Option<usize>> {
-        crate::runtime::assert_not_foreground("SQLite playlist anchor");
+        crate::runtime::assert_not_foreground("SQLite library anchor");
         self.0
             .prepare_cached(ANCHOR)?
             .query_row(params![provider, profile, id], |row| rank_value(row, 0))

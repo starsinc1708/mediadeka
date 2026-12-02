@@ -49,6 +49,12 @@ pub(crate) struct QueueEntry {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct QueuePlaybackRevision {
+    replacement: u64,
+    selection: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ContinuationPoint {
     pub queue: u64,
     generation: u64,
@@ -186,6 +192,7 @@ pub(crate) enum Repeat {
 pub(crate) struct Playback {
     worker: Option<Worker>,
     queue: Queue,
+    queued_selection_revision: u64,
     frame: Frame,
     generation: u64,
     sequence: u64,
@@ -291,6 +298,13 @@ impl Playback {
 
     pub(crate) fn queue_replacement_revision(&self) -> u64 {
         self.queue.replacement_revision()
+    }
+
+    pub(crate) fn queue_playback_revision(&self) -> QueuePlaybackRevision {
+        QueuePlaybackRevision {
+            replacement: self.queue_replacement_revision(),
+            selection: self.queued_selection_revision,
+        }
     }
 
     pub(crate) fn position(&self) -> f64 {
@@ -440,10 +454,18 @@ impl Playback {
     }
 
     pub(crate) fn play_queued(&mut self, index: usize) {
-        self.report_collection_progress(false, true);
-        if self.queue.select(index) {
-            self.start_current(0.);
+        if self.start_queued(index) {
+            self.queued_selection_revision = self.queued_selection_revision.wrapping_add(1);
         }
+    }
+
+    fn start_queued(&mut self, index: usize) -> bool {
+        self.report_collection_progress(false, true);
+        if !self.queue.select(index) {
+            return false;
+        }
+        self.start_current(0.);
+        true
     }
 
     pub(crate) fn insert_next(&mut self, entries: Vec<QueueEntry>) {
@@ -540,7 +562,7 @@ impl Playback {
 
     pub(crate) fn previous(&mut self) {
         if let Some(previous) = self.queue.previous(self.repeat == Repeat::All) {
-            self.play_queued(previous);
+            self.start_queued(previous);
         } else {
             self.seek(0.);
         }
@@ -551,13 +573,13 @@ impl Playback {
             if !self.frame.completed {
                 self.report_station_end(true);
             }
-            self.play_queued(next);
+            self.start_queued(next);
         }
     }
 
     fn advance(&mut self) {
         if let Some(next) = self.queue.next(self.repeat == Repeat::All) {
-            self.play_queued(next);
+            self.start_queued(next);
         }
     }
 

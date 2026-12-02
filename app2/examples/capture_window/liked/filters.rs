@@ -9,7 +9,7 @@ use super::{
         home::activate_control,
         sound::{accessibility, node},
     },
-    Scene, frame,
+    Scene, frame, wait_library_snapshot,
 };
 
 const FILTERS: &str = "library-filters";
@@ -22,7 +22,7 @@ const FILTER_CONTROLS: &[&str] = &[
 ];
 const QUERY: &str = "вечер";
 
-pub(super) fn check(
+pub(super) async fn check(
     view: WindowHandle<MainView>,
     scene: Scene,
     directory: &Path,
@@ -42,6 +42,7 @@ pub(super) fn check(
     }
 
     apply_choices(raw, cx)?;
+    wait_library_snapshot(view, cx).await?;
     let applied = frame(view, scene, directory, "tracks-filters-applied", cx)?;
     require_applied(&applied, "", 2)?;
     let tree = accessibility(raw, &directory.join("tracks-filters-applied-a11y.json"), cx)?;
@@ -61,6 +62,7 @@ pub(super) fn check(
     for character in QUERY.chars() {
         key(raw, Keystroke::parse(&character.to_string())?, cx)?;
     }
+    wait_library_snapshot(view, cx).await?;
     let filtered = frame(view, scene, directory, "tracks-filtered", cx)?;
     let tree = accessibility(raw, &directory.join("tracks-filtered-a11y.json"), cx)?;
     panel_state(&tree, true)?;
@@ -69,6 +71,7 @@ pub(super) fn check(
     }
     require_applied(&filtered, QUERY, 1)?;
     activate_control(raw, RESET, cx)?;
+    wait_library_snapshot(view, cx).await?;
     let reset = frame(view, scene, directory, "tracks-filters-reset", cx)?;
     if reset["query"] != QUERY
         || !reset["source"].is_null()

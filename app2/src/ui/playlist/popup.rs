@@ -1,6 +1,6 @@
 use gpui::{
-    ClipboardItem, Context, Div, ElementId, FocusHandle, KeyDownEvent, Role, SharedString, Window,
-    div, prelude::*, px,
+    AnyWindowHandle, ClipboardItem, Context, Div, ElementId, FocusHandle, KeyDownEvent, Role,
+    SharedString, Window, div, prelude::*, px,
 };
 use guise::IconName;
 
@@ -19,6 +19,7 @@ use crate::ui::{
         icons::{Glyph, animated_glyph},
     },
     theme::playlist,
+    workspace::LibraryTab,
 };
 
 use super::{
@@ -46,6 +47,7 @@ pub(in crate::ui) enum MenuKind {
 
 pub(super) struct Menu {
     kind: MenuKind,
+    window: AnyWindowHandle,
     bounds: TriggerBounds,
     restore: Option<FocusHandle>,
     selected: usize,
@@ -126,8 +128,25 @@ impl MainView {
             .menu
             .as_ref()
             .is_some_and(|menu| menu.kind == kind);
+        let recording = if let MenuKind::LibraryTrack(index) = kind {
+            self.library_recording(index)
+        } else {
+            None
+        };
+        let snapshot = self.library_action_token();
         let activate = cx.listener(move |view, _, window, cx| {
             cx.stop_propagation();
+            if let MenuKind::LibraryTrack(index) = kind
+                && (!view.accepts_library_action(snapshot.as_ref())
+                    || !recording.as_ref().is_some_and(|rendered| {
+                        view.library_recording(index).is_some_and(|current| {
+                            current.playlist == rendered.playlist
+                                && current.track.id == rendered.track.id
+                        })
+                    }))
+            {
+                return;
+            }
             if view
                 .playlist
                 .menu
@@ -219,6 +238,7 @@ impl MainView {
         let selected = 0;
         ui.menu = Some(Menu {
             kind,
+            window: window.window_handle(),
             bounds,
             restore,
             selected,
@@ -250,6 +270,48 @@ impl MainView {
         self.playlist.menu.is_some()
     }
 
+    pub(in crate::ui) fn dismiss_library_track_menu(&mut self, cx: &mut Context<Self>) {
+        let Some(menu) = self
+            .playlist
+            .menu
+            .take_if(|menu| matches!(menu.kind, MenuKind::LibraryTrack(_)))
+        else {
+            return;
+        };
+        let owner = menu.window;
+        let view = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = owner.update(cx, |_, window, cx| {
+                let _ = view.update(cx, |view, cx| {
+                    if view.playlist.menu.is_none() && view.playlist.menu_focus.is_focused(window) {
+                        window.focus(view.library_tab_focus(LibraryTab::Tracks), cx);
+                    }
+                });
+            });
+        });
+    }
+
+    pub(in crate::ui) fn refresh_library_track_menu(&mut self, cx: &mut Context<Self>) {
+        let Some(Menu {
+            kind: MenuKind::LibraryTrack(rank),
+            recording: Some(recording),
+            ..
+        }) = self.playlist.menu.as_ref()
+        else {
+            return;
+        };
+        let updated = self
+            .library_recording(*rank)
+            .filter(|row| row.playlist == recording.playlist && row.track.id == recording.track.id);
+        if let Some(updated) = updated {
+            if let Some(menu) = self.playlist.menu.as_mut() {
+                menu.recording = Some(updated);
+            }
+        } else {
+            self.dismiss_library_track_menu(cx);
+        }
+    }
+
     pub(in crate::ui) fn now_playing_menu_open(&self) -> bool {
         self.playlist
             .menu
@@ -275,6 +337,12 @@ impl MainView {
         let count = items.len();
         let rules = items.iter().filter(|item| item.separator).count();
         let cursor = menu.selected.min(count.saturating_sub(1));
+        let actions = if matches!(menu.kind, MenuKind::LibraryTrack(_)) {
+            self.library_action_token()
+        } else {
+            None
+        };
+        let keyboard_actions = actions.clone();
         let panel = layout
             .frame(
                 "playlist-menu",
@@ -292,9 +360,11 @@ impl MainView {
             .on_action(cx.listener(|view, _: &ShiftTab, window, cx| {
                 view.dismiss_playlist_overlay(window, cx);
             }))
-            .on_key_down(
-                cx.listener(|view, event, window, cx| view.playlist_menu_key(event, window, cx)),
-            )
+            .on_key_down(cx.listener(move |view, event, window, cx| {
+                if view.accepts_library_action(keyboard_actions.as_ref()) {
+                    view.playlist_menu_key(event, window, cx);
+                }
+            }))
             .when(items.is_empty(), |panel| {
                 panel.child(
                     div()
@@ -305,6 +375,7 @@ impl MainView {
                 )
             })
             .children(items.into_iter().enumerate().map(|(index, item)| {
+                let actions = actions.clone();
                 let id: ElementId = match (menu.kind, &item.command) {
                     (_, Command::TrackRadio) => "track-radio-action".into(),
                     (_, Command::Import(ImportPaths::Files)) => "playlist-import-files".into(),
@@ -342,7 +413,9 @@ impl MainView {
                     .child(
                         overlay::menu_value(row, item.title, checked == Some(true)).on_activate(
                             cx.listener(move |view, _, window, cx| {
-                                view.execute_menu(item.command.clone(), window, cx)
+                                if view.accepts_library_action(actions.as_ref()) {
+                                    view.execute_menu(item.command.clone(), window, cx);
+                                }
                             }),
                         ),
                     )

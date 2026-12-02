@@ -82,7 +82,9 @@ impl MainView {
             .aria_label("Обложка локальной коллекции")
             .child(artwork);
         let cover = shared_artwork(cover, HERO_ARTWORK_SPAN, self.music_hero_motion());
-        let available = library.results.downloaded > 0;
+        let available = library
+            .local_group_projection()
+            .is_some_and(|generation| generation.results.downloaded > 0);
         let current = self.player.read(cx).current_entry().is_some_and(|entry| {
             matches!(&entry.playlist, PlaylistKey::Local(_)) && group.contains(&entry.track)
         });
@@ -162,7 +164,7 @@ impl MainView {
         let details = div()
             .text_size(px(13.))
             .text_color(detail_style::Ink::new(true, high_contrast).secondary)
-            .child(track_count(library.results.visible.len()));
+            .child(track_count(library.row_len()));
         Some(hero.render(
             HeroHeader {
                 id: "library-group-hero",
@@ -184,35 +186,5 @@ impl MainView {
             cx.listener(|view, _, window, cx| view.scroll_library_hero_to_top(window, cx)),
             cx,
         ))
-    }
-
-    fn play_local_group(&mut self, action: PlaybackAction, cx: &mut Context<Self>) {
-        let library = &self.music.collections;
-        let source = library.location.source.as_ref();
-        let entries: Vec<_> = library
-            .results
-            .visible
-            .iter()
-            .filter_map(|&index| {
-                let entry = library.index.rows[index].entry(source);
-                match &entry.action {
-                    EntryAction::Track(key @ PlaylistKey::Local(_), track) if entry.downloaded => {
-                        Some((key.clone(), track.clone()))
-                    }
-                    _ => None,
-                }
-            })
-            .collect();
-        if matches!(action, PlaybackAction::Play)
-            && let Some((_, first)) = entries.first()
-            && self.play_local_album_track(first, cx)
-        {
-            return;
-        }
-        self.play_music_tracks(
-            entries.iter().map(|(key, track)| (key.clone(), track)),
-            action,
-            cx,
-        );
     }
 }

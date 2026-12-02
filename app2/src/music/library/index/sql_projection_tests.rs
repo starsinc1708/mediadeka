@@ -1,5 +1,6 @@
 use crate::{
     music::library::playlist_entry,
+    providers::collections::SavedItem,
     storage::{LocalPlaylistSummary, library_projection::ProjectionSummary},
 };
 
@@ -13,7 +14,7 @@ struct Query<'a> {
     sort: LibrarySort,
 }
 
-impl PlaylistProjection {
+impl LibraryProjection {
     fn rank_query(&mut self, query: &Query<'_>) -> rusqlite::Result<ProjectionSummary> {
         self.rank(
             query.scope.map(scope_fields),
@@ -72,7 +73,7 @@ fn provider_playlists(provider: ProviderId, profile: &str, ids: Range<usize>) ->
 }
 
 fn assert_equal_queries(index: &LibraryIndex, queries: &[Query<'_>]) {
-    let mut sql = index.playlist_projection().unwrap();
+    let mut sql = index.library_projection(None).unwrap();
     for query in queries {
         let expected = index.project(query.scope, None, query.text, query.downloaded, query.sort);
         let summary = ProjectionSummary {
@@ -199,8 +200,8 @@ fn playlist_sql_pages_match_the_combined_projection_across_generations() {
     );
     assert_equal_queries(&current, &queries);
 
-    let mut before = cached.playlist_projection().unwrap();
-    let mut after = current.playlist_projection().unwrap();
+    let mut before = cached.library_projection(None).unwrap();
+    let mut after = current.library_projection(None).unwrap();
     before.rank_query(&queries[0]).unwrap();
     after.rank_query(&queries[0]).unwrap();
     let saved = &alternate[0].key;
@@ -218,7 +219,7 @@ fn playlist_sql_pages_match_the_combined_projection_across_generations() {
 #[test]
 fn playlist_window_and_anchor_use_indexed_seeks() {
     let index = LibraryIndex::build([local_playlists()], &MatchLinks::default());
-    let mut projection = index.playlist_projection().unwrap();
+    let mut projection = index.library_projection(None).unwrap();
     let query = Query {
         scope: None,
         text: "",
@@ -248,5 +249,218 @@ fn playlist_window_and_anchor_use_indexed_seeks() {
             .iter()
             .any(|plan| plan.contains("SEARCH ranked USING COVERING INDEX")),
         "{anchor_plan:?}"
+    );
+}
+
+#[test]
+fn artist_sql_pages_match_local_groups_and_linked_provider_members() {
+    let local: Arc<[_]> = (0..LOCAL_COUNT)
+        .map(|id| {
+            let item = HomeItem {
+                id: String::new(),
+                title: format!("Ёлка {:04}", id % 401),
+                subtitle: String::new(),
+                artwork: None,
+                url: None,
+            };
+            let group = LibraryGroup::Artist(format!("{} {id}", item.title));
+            Entry::item(
+                EntryKey(Scope::Local, EntryId::LocalGroup(group.clone())),
+                &item,
+                None,
+                id % 5 == 0,
+                EntryAction::LocalGroup(group),
+            )
+        })
+        .collect();
+    let make_artist = |provider: ProviderId, profile: &str, id: &str, title: &str| {
+        Arc::<[Entry]>::from(source_entries(
+            provider,
+            profile,
+            Collection::Artists(vec![SavedItem {
+                item: HomeItem {
+                    id: id.into(),
+                    title: title.into(),
+                    subtitle: provider.display_name().into(),
+                    artwork: None,
+                    url: None,
+                },
+                added: Some("2026-03-02".into()),
+                year: None,
+            }]),
+        ))
+    };
+    let spotify = make_artist(
+        ProviderId::Spotify,
+        "active",
+        "spotify:artist:Artist0000000000000001",
+        "Полночь",
+    );
+    let yandex = make_artist(ProviderId::YandexMusic, "active", "artist:42", "Рассвет");
+    let matches = MatchLinks {
+        native: vec![(spotify[0].object().unwrap(), yandex[0].object().unwrap())],
+        ..Default::default()
+    };
+    let spotify_scope = spotify[0].key.0.clone();
+    let yandex_scope = yandex[0].key.0.clone();
+    let index = LibraryIndex::build([local, spotify, yandex], &matches);
+    let all = Query {
+        scope: None,
+        text: "",
+        downloaded: false,
+        sort: LibrarySort::Recent,
+    };
+    assert_equal_queries(
+        &index,
+        &[
+            all,
+            Query {
+                scope: Some(&Scope::Local),
+                text: "елка 001",
+                downloaded: true,
+                ..all
+            },
+            Query {
+                scope: Some(&spotify_scope),
+                text: "полночь рассвет",
+                ..all
+            },
+            Query {
+                scope: Some(&yandex_scope),
+                sort: LibrarySort::Artist,
+                ..all
+            },
+        ],
+    );
+}
+
+#[test]
+fn album_group_keys_keep_the_title_and_artist_boundary() {
+    let entries: Arc<[_]> = [("C", "AB"), ("BC", "A")]
+        .into_iter()
+        .map(|(title, artist)| {
+            let group = LibraryGroup::Album {
+                title: title.into(),
+                artist: artist.into(),
+            };
+            Entry::item(
+                EntryKey(Scope::Local, EntryId::LocalGroup(group.clone())),
+                &HomeItem {
+                    id: String::new(),
+                    title: title.into(),
+                    subtitle: artist.into(),
+                    artwork: None,
+                    url: None,
+                },
+                None,
+                true,
+                EntryAction::LocalGroup(group),
+            )
+        })
+        .collect();
+    let index = LibraryIndex::build([entries.clone()], &MatchLinks::default());
+    let generation =
+        LibraryGeneration::new(index, None, None, "", true, LibrarySort::Title).unwrap();
+    assert_eq!(generation.anchor_rank(&entries[0].key).unwrap(), Some(1));
+    assert_eq!(generation.anchor_rank(&entries[1].key).unwrap(), Some(0));
+    assert_eq!(
+        generation.window(0..1).unwrap()[0].entry(None).action,
+        entries[1].action
+    );
+}
+
+#[test]
+fn track_group_window_and_playable_order_match_the_local_projection() {
+    let rows: Arc<[_]> = (0..LOCAL_COUNT)
+        .map(|id| {
+            let mut entry = Entry::track(
+                Scope::Local,
+                PlaylistKey::Local(id as i64),
+                PlaylistTrack {
+                    id: format!("track-{id}"),
+                    title: format!("Вечер {:05}", LOCAL_COUNT - id),
+                    artist: if id % 3 == 0 {
+                        "Other".into()
+                    } else {
+                        "Artist".into()
+                    },
+                    artists: Vec::new(),
+                    artist_credits: Vec::new(),
+                    album_ref: None,
+                    album: Some("Album".into()),
+                    artwork: None,
+                    added: None,
+                    duration: None,
+                    media: None,
+                },
+                true,
+            );
+            entry.downloaded = id % 2 == 0;
+            entry
+        })
+        .collect();
+    let index = LibraryIndex::build([rows], &MatchLinks::default());
+    let scope = Scope::Local;
+    let group = LibraryGroup::Album {
+        title: "Album".into(),
+        artist: "Artist".into(),
+    };
+    let expected = index.project(
+        Some(&scope),
+        Some(&group),
+        "вечер",
+        false,
+        LibrarySort::Title,
+    );
+    let expected_tracks: Vec<_> = expected
+        .visible
+        .iter()
+        .filter_map(|&row| {
+            let entry = index.rows[row].entry(Some(&scope));
+            match &entry.action {
+                EntryAction::Track(key, track) if entry.downloaded => {
+                    Some((key.clone(), track.id.clone()))
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    let key = index.rows[expected.visible[300]]
+        .entry(Some(&scope))
+        .key
+        .clone();
+    let generation = LibraryGeneration::new(
+        index,
+        Some(&scope),
+        Some(&group),
+        "вечер",
+        false,
+        LibrarySort::Title,
+    )
+    .unwrap();
+    assert_eq!(generation.total, expected.visible.len());
+    assert_eq!(generation.results.downloaded, expected.downloaded);
+    assert_eq!(generation.anchor_rank(&key).unwrap(), Some(300));
+    assert_eq!(
+        generation.window(300..301).unwrap()[0]
+            .entry(Some(&scope))
+            .key,
+        key
+    );
+    let queue = generation
+        .local_group_tracks(&AtomicBool::new(false))
+        .unwrap();
+    assert_eq!(
+        queue
+            .into_iter()
+            .map(|(key, track)| (key, track.id))
+            .collect::<Vec<_>>(),
+        expected_tracks
+    );
+    assert!(
+        generation
+            .local_group_tracks(&AtomicBool::new(true))
+            .unwrap()
+            .is_empty()
     );
 }

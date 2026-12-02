@@ -202,13 +202,8 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         let library = &mut self.music.collections;
-        if library.playlist_pages.is_some() {
-            change(&mut library.location);
-            library.reveal();
-            self.rebuild_active_library(cx);
-        } else {
-            library.change_filters(change);
-        }
+        library.change_filters(change);
+        self.rebuild_active_library(cx);
         self.reset_list_prefetch(cx);
         cx.notify();
     }

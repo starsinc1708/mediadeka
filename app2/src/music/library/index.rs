@@ -2,7 +2,10 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, HashSet},
     ops::Range,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use chrono::{DateTime, NaiveDate};
@@ -13,7 +16,7 @@ use crate::{
     providers::{HomeItem, ProviderId, collections::Collection},
     storage::{
         StoreError,
-        library_projection::{PlaylistProjection, ProjectionMember},
+        library_projection::{LibraryProjection, ProjectionMember},
     },
 };
 
@@ -21,6 +24,8 @@ use super::MatchLinks;
 
 #[cfg(test)]
 mod sql_projection_tests;
+
+pub(crate) const LIBRARY_PAGE_SIZE: usize = 128;
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Scope {
@@ -311,6 +316,13 @@ impl LibraryRow {
         self.members.iter().map(Member::entry)
     }
 
+    fn in_group(&self, group: &LibraryGroup) -> bool {
+        self.entries().any(|entry| {
+            entry.key.0 == Scope::Local
+                && matches!(&entry.action, EntryAction::Track(_, track) if group.contains(track))
+        })
+    }
+
     pub(crate) fn entry(&self, scope: Option<&Scope>) -> &Entry {
         let in_scope = |entry: &&Entry| scope.is_none_or(|scope| *scope == entry.key.0);
         self.members
@@ -340,6 +352,7 @@ pub(crate) struct LibraryIndex {
 
 #[derive(Clone, Default)]
 pub(crate) struct LibraryResults {
+    #[cfg(test)]
     pub visible: Vec<usize>,
     pub counts: BTreeMap<Option<ProviderId>, usize>,
     pub visible_sources: usize,
@@ -358,9 +371,13 @@ fn scope_fields(scope: &Scope) -> (&str, &str) {
 fn key_fields(key: &EntryKey) -> (&str, &str, Cow<'_, str>) {
     let (provider, profile) = scope_fields(&key.0);
     let id = match &key.1 {
+        EntryId::Source(id) if provider.is_empty() => Cow::Owned(format!("track:{id}")),
         EntryId::Source(id) => Cow::Borrowed(id.as_str()),
-        EntryId::LocalPlaylist(id) => Cow::Owned(id.to_string()),
-        EntryId::LocalGroup(_) => unreachable!("playlist projection excludes track groups"),
+        EntryId::LocalPlaylist(id) => Cow::Owned(format!("playlist:{id}")),
+        EntryId::LocalGroup(LibraryGroup::Artist(artist)) => Cow::Owned(format!("artist:{artist}")),
+        EntryId::LocalGroup(LibraryGroup::Album { title, artist }) => {
+            Cow::Owned(format!("album:{}:{artist}{title}", artist.len()))
+        }
     };
     (provider, profile, id)
 }
@@ -375,23 +392,26 @@ impl LibrarySort {
     }
 }
 
-pub(crate) struct PlaylistGeneration {
+pub(crate) struct LibraryGeneration {
     index: LibraryIndex,
-    projection: Mutex<PlaylistProjection>,
+    projection: Mutex<LibraryProjection>,
     pub scope: Option<Scope>,
+    pub group: Option<LibraryGroup>,
+    pub only_downloaded: bool,
     pub total: usize,
     pub results: LibraryResults,
 }
 
-impl PlaylistGeneration {
+impl LibraryGeneration {
     pub(crate) fn new(
         index: LibraryIndex,
         scope: Option<&Scope>,
+        group: Option<&LibraryGroup>,
         text: &str,
         downloaded: bool,
         sort: LibrarySort,
     ) -> Result<Self, StoreError> {
-        let mut projection = index.playlist_projection()?;
+        let mut projection = index.library_projection(group)?;
         let summary = projection.rank(
             scope.map(scope_fields),
             normalized(text).split_whitespace(),
@@ -416,8 +436,11 @@ impl PlaylistGeneration {
             index,
             projection: Mutex::new(projection),
             scope: scope.cloned(),
+            group: group.cloned(),
+            only_downloaded: downloaded,
             total: summary.total,
             results: LibraryResults {
+                #[cfg(test)]
                 visible: Vec::new(),
                 counts,
                 visible_sources: summary.visible_sources,
@@ -448,26 +471,58 @@ impl PlaylistGeneration {
         let (provider, profile, id) = key_fields(key);
         Ok(projection.anchor_rank(provider, profile, &id)?)
     }
+
+    pub(crate) fn local_group_tracks(
+        &self,
+        cancelled: &AtomicBool,
+    ) -> Result<Vec<(PlaylistKey, PlaylistTrack)>, StoreError> {
+        let mut tracks = Vec::new();
+        for start in (0..self.total).step_by(LIBRARY_PAGE_SIZE) {
+            if cancelled.load(Ordering::Acquire) {
+                return Ok(Vec::new());
+            }
+            let end = start.saturating_add(LIBRARY_PAGE_SIZE).min(self.total);
+            tracks.extend(self.window(start..end)?.into_iter().filter_map(|row| {
+                let entry = row.entry(self.scope.as_ref());
+                match &entry.action {
+                    EntryAction::Track(key @ PlaylistKey::Local(_), track) if entry.downloaded => {
+                        Some((key.clone(), track.clone()))
+                    }
+                    _ => None,
+                }
+            }));
+        }
+        Ok(tracks)
+    }
 }
 
 impl LibraryIndex {
-    fn playlist_projection(&self) -> rusqlite::Result<PlaylistProjection> {
-        PlaylistProjection::new(self.rows.iter().map(|row| {
-            let members = row.members.iter().map(|member| {
-                let entry = member.entry();
-                let (provider, profile, entry_id) = key_fields(&entry.key);
-                ProjectionMember {
-                    provider,
-                    profile,
-                    entry_id,
-                    tokens: &entry.tokens,
-                    title_sort: &entry.title_sort,
-                    artist_sort: &entry.subtitle_sort,
-                    downloaded: member.downloaded(),
-                }
-            });
-            (row.added, row.downloaded, members)
-        }))
+    fn library_projection(
+        &self,
+        group: Option<&LibraryGroup>,
+    ) -> rusqlite::Result<LibraryProjection> {
+        LibraryProjection::new(
+            self.rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| group.is_none_or(|group| row.in_group(group)))
+                .map(|(index, row)| {
+                    let members = row.members.iter().map(|member| {
+                        let entry = member.entry();
+                        let (provider, profile, entry_id) = key_fields(&entry.key);
+                        ProjectionMember {
+                            provider,
+                            profile,
+                            entry_id,
+                            tokens: &entry.tokens,
+                            title_sort: &entry.title_sort,
+                            artist_sort: &entry.subtitle_sort,
+                            downloaded: member.downloaded(),
+                        }
+                    });
+                    (index, row.added, row.downloaded, members)
+                }),
+        )
     }
     #[cfg(test)]
     pub(crate) fn build(
@@ -550,6 +605,7 @@ impl LibraryIndex {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn project(
         &self,
         scope: Option<&Scope>,
@@ -572,12 +628,7 @@ impl LibraryIndex {
             {
                 continue;
             }
-            if let Some(group) = group
-                && !row.entries().any(|entry| {
-                    entry.key.0 == Scope::Local
-                        && matches!(&entry.action, EntryAction::Track(_, track) if group.contains(track))
-                })
-            {
+            if group.is_some_and(|group| !row.in_group(group)) {
                 continue;
             }
             result.unfiltered += 1;

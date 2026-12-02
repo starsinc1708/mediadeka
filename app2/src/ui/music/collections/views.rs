@@ -52,6 +52,11 @@ impl LibraryTab {
 }
 
 impl CollectionViews {
+    #[cfg(feature = "capture")]
+    pub(super) fn set_album_view_for_capture(&mut self, view: CollectionView) {
+        self.albums.get_or_insert_with(Default::default).view = view;
+    }
+
     pub(super) fn get(&self, kind: CollectionKind) -> CollectionDisplay {
         self.saved(kind).unwrap_or_default()
     }
@@ -320,21 +325,31 @@ impl MainView {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::{sync::Arc, time::Duration};
 
     use gpui::{
-        AnyWindowHandle, InputEvent, ListOffset, ScrollDelta, ScrollWheelEvent, TestAppContext,
-        point, size,
+        AnyWindowHandle, InputEvent, ListOffset, MouseButton, MouseDownEvent, ScrollDelta,
+        ScrollWheelEvent, TestAppContext, point, size,
     };
 
     use crate::{
         appearance::Appearance,
-        music::library::{Entry, source_entries},
-        providers::{Home, HomeItem, ProviderId, collections::Collection},
+        music::library::{
+            Entry, EntryAction, EntryId, EntryKey, LibraryGroup, LikeChange, Scope, source_entries,
+        },
+        music::likes::Subject,
+        playlist::{PlaylistKey, PlaylistTrack},
+        providers::{
+            Home, HomeItem, ProviderId,
+            collections::{Collection, SavedItem},
+        },
         state::{ActiveSession, HomeContent, HomeView, Intent, Screen},
         storage::{LocalPlaylistSummary, Snapshot},
         ui::{
-            music::collections::Source,
+            likes::Gesture,
+            music::collections::{CollectionUpdate, Source},
+            music::detail::hero_motion::cover_span,
+            playlist::popup::MenuKind,
             workspace::{LibraryLocation, LibraryScroll, PageState, Route},
         },
     };
@@ -421,7 +436,7 @@ mod tests {
                 }];
                 view.restore_library(LibraryTab::Playlists, cx);
                 let library = &mut view.music.collections;
-                library.publish_test_playlist_snapshot(true);
+                library.publish_test_library_snapshot(true);
                 assert_eq!(library.row_len(), 1);
                 let waiting = library.scroll();
                 assert_eq!(waiting.row, Some(anchor.clone()));
@@ -434,7 +449,7 @@ mod tests {
                             entries: entries.clone(),
                         },
                     );
-                    library.publish_test_playlist_snapshot(true);
+                    library.publish_test_library_snapshot(true);
                 }
             })
             .unwrap();
@@ -486,7 +501,7 @@ mod tests {
                     assert_eq!(waiting.row, Some(expected.clone()));
                     assert_eq!(waiting.offset.offset_in_item, px(7.));
                     library.sources.insert(provider, Source { entries });
-                    library.publish_test_playlist_snapshot(true);
+                    library.publish_test_library_snapshot(true);
                 }
                 library.finish_position();
                 view.music.request.take();
@@ -589,7 +604,7 @@ mod tests {
             .update(&mut cx, |view, _, _| {
                 let library = &view.music.collections;
                 let restored = library.scroll();
-                assert_eq!(restored.row, saved.row, "restored offset {:?}, saved offset {:?}, rows {}, ready {}, loading {}, row at saved rank {}", restored.offset, saved.offset, library.row_len(), library.layout_ready(), library.playlist_loading(), library.row_at(saved.offset.item_ix.saturating_sub(1)).is_some());
+                assert_eq!(restored.row, saved.row, "restored offset {:?}, saved offset {:?}, rows {}, ready {}, loading {}, row at saved rank {}", restored.offset, saved.offset, library.row_len(), library.layout_ready(), library.projection_loading(), library.row_at(saved.offset.item_ix.saturating_sub(1)).is_some());
                 assert_eq!(restored.offset.item_ix, saved.offset.item_ix);
                 assert_eq!(restored.offset.offset_in_item, saved.offset.offset_in_item);
             })
@@ -610,6 +625,720 @@ mod tests {
                     "Playlist 0999"
                 );
                 assert!(library.results.visible.is_empty());
+            })
+            .unwrap();
+    }
+
+    fn local_group_entries(tab: LibraryTab, insert_first: bool) -> Vec<Entry> {
+        let albums = tab == LibraryTab::Albums;
+        let items = (0..1_000 + usize::from(insert_first))
+            .map(|id| SavedItem {
+                item: HomeItem {
+                    id: if albums {
+                        format!("spotify:album:Album{id:017}")
+                    } else {
+                        format!("spotify:artist:Artist{id:016}")
+                    },
+                    title: if id == 1_000 {
+                        "00 New group".into()
+                    } else {
+                        let label = if albums { "Album" } else { "Artist" };
+                        format!("{label} {id:04}")
+                    },
+                    subtitle: String::new(),
+                    artwork: None,
+                    url: None,
+                },
+                added: None,
+                year: None,
+            })
+            .collect();
+        let collection = if albums {
+            Collection::Albums(items)
+        } else {
+            Collection::Artists(items)
+        };
+        let mut entries = source_entries(ProviderId::Spotify, "fixture", collection);
+        for (index, entry) in entries.iter_mut().enumerate() {
+            let group = if albums {
+                LibraryGroup::Album {
+                    title: entry.title.clone(),
+                    artist: "Fixture Artist".into(),
+                }
+            } else {
+                LibraryGroup::Artist(entry.title.clone())
+            };
+            entry.key = EntryKey(Scope::Local, EntryId::LocalGroup(group.clone()));
+            entry.action = EntryAction::LocalGroup(group);
+            entry.downloaded = index % 2 == 0;
+        }
+        entries
+    }
+
+    #[test]
+    fn artists_route_pages_group_actions_and_restores_rank_after_refresh() {
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        let raw = AnyWindowHandle::from(window);
+        window
+            .update(&mut cx, |view, _, cx| {
+                show_guest_workspace(view, cx);
+                view.workspace
+                    .routes
+                    .push(Route::Library(LibraryTab::Artists));
+                view.open_music_route(cx);
+                view.music.request.take();
+                assert!(view.receive_library_update(
+                    LibraryTab::Artists,
+                    CollectionUpdate::Local(local_group_entries(LibraryTab::Artists, false)),
+                    cx,
+                ));
+                view.rebuild_active_library(cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        window
+            .update(&mut cx, |view, _, _| {
+                let library = &view.music.collections;
+                assert_eq!(library.row_len(), 1_000);
+                assert!(library.results.visible.is_empty());
+                assert!(library.row_at(0).is_some());
+                assert!(library.row_at(300).is_none());
+            })
+            .unwrap();
+        raw.update(&mut cx, |_, window, cx| {
+            window.dispatch_event(
+                ScrollWheelEvent {
+                    position: point(px(450.), px(400.)),
+                    delta: ScrollDelta::Pixels(point(px(0.), -px(18_000.))),
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let saved = window
+            .update(&mut cx, |view, window, cx| {
+                let library = &view.music.collections;
+                let saved = library.scroll();
+                assert!(saved.offset.item_ix > 128);
+                let key = saved.row.as_ref().unwrap();
+                let rank = library.row_rank(key).unwrap();
+                let entry = library.row_at(rank).unwrap().entry(library.row_source());
+                let action = entry.action.clone();
+                let title = entry.title.clone();
+                view.activate_library_entry(&action, &title, None, window, cx);
+                assert!(view.music_page().library_tab() == Some(LibraryTab::Tracks));
+                assert_eq!(
+                    view.music.collections.location.group,
+                    Some(LibraryGroup::Artist(title))
+                );
+                view.music.request.take();
+                view.workspace.routes.step(false);
+                view.open_music_route(cx);
+                view.music.request.take();
+                assert!(view.receive_library_update(
+                    LibraryTab::Artists,
+                    CollectionUpdate::Local(local_group_entries(LibraryTab::Artists, true)),
+                    cx,
+                ));
+                view.rebuild_active_library(cx);
+                saved
+            })
+            .unwrap();
+        cx.run_until_parked();
+        raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(&mut cx, |view, _, cx| {
+                let library = &view.music.collections;
+                let restored = library.scroll();
+                assert_eq!(restored.row, saved.row);
+                assert_eq!(restored.offset.item_ix, saved.offset.item_ix + 1);
+                assert_eq!(restored.offset.offset_in_item, saved.offset.offset_in_item);
+                view.change_library_filters(|location| location.downloaded = true, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(&mut cx, |view, _, _| {
+                let library = &view.music.collections;
+                assert_eq!(library.row_len(), 501);
+                assert!(library.row_at(0).unwrap().downloaded);
+                assert!(library.results.visible.is_empty());
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn albums_route_keeps_the_rank_across_grid_list_and_compact() {
+        let rank = 307;
+        let key = EntryKey(
+            Scope::Local,
+            EntryId::LocalGroup(LibraryGroup::Album {
+                title: format!("Album {rank:04}"),
+                artist: "Fixture Artist".into(),
+            }),
+        );
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        let raw = AnyWindowHandle::from(window);
+        window
+            .update(&mut cx, |view, _, cx| {
+                show_guest_workspace(view, cx);
+                view.music.collection_views.albums = Some(CollectionDisplay {
+                    view: CollectionView::List,
+                    card_edge: 112,
+                });
+                view.workspace
+                    .routes
+                    .push(Route::Library(LibraryTab::Albums));
+                view.workspace
+                    .routes
+                    .remember(PageState::Library(LibraryLocation {
+                        scroll: LibraryScroll {
+                            row: Some(key.clone()),
+                            offset: ListOffset {
+                                item_ix: rank + 1,
+                                offset_in_item: px(7.),
+                            },
+                        },
+                        ..LibraryLocation::default()
+                    }));
+                view.open_music_route(cx);
+                view.music.request.take();
+                assert!(view.receive_library_update(
+                    LibraryTab::Albums,
+                    CollectionUpdate::Local(local_group_entries(LibraryTab::Albums, false)),
+                    cx,
+                ));
+                view.rebuild_active_library(cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        window
+            .update(&mut cx, |view, _, _| {
+                let library = &view.music.collections;
+                assert_eq!(library.row_len(), 1_000);
+                assert!(library.results.visible.is_empty());
+                assert!(library.row_at(0).is_none());
+                assert_eq!(library.scroll().row.as_ref(), Some(&key));
+                assert_eq!(library.scroll().offset.item_ix, rank + 1);
+                assert!(view.shows_library_rows());
+            })
+            .unwrap();
+        for mode in [
+            CollectionView::Grid,
+            CollectionView::Compact,
+            CollectionView::Grid,
+        ] {
+            window
+                .update(&mut cx, |view, _, cx| {
+                    view.update_collection_display(
+                        CollectionKind::Albums,
+                        CollectionDisplayChange::View(mode),
+                        cx,
+                    )
+                })
+                .unwrap();
+            cx.run_until_parked();
+            raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+            cx.run_until_parked();
+            window
+                .update(&mut cx, |view, _, _| {
+                    let library = &view.music.collections;
+                    let entry = library.row_at(rank).unwrap().entry(library.row_source());
+                    let position = library.scroll();
+                    let leading = library.absolute_index(position.offset);
+                    if mode == CollectionView::Grid {
+                        assert!(leading < rank);
+                    } else {
+                        assert_eq!(leading, rank);
+                    }
+                    assert_eq!(position.row.as_ref(), Some(&key));
+                    assert_eq!(library.row_rank(&key), Some(rank));
+                    assert!(matches!(
+                        &entry.action,
+                        EntryAction::LocalGroup(LibraryGroup::Album { .. })
+                    ));
+                    assert_eq!(view.shows_library_rows(), mode != CollectionView::Grid);
+                    assert!(library.results.visible.is_empty());
+                })
+                .unwrap();
+        }
+        raw.update(&mut cx, |_, window, cx| {
+            window.dispatch_event(
+                ScrollWheelEvent {
+                    position: point(px(450.), px(400.)),
+                    delta: ScrollDelta::Pixels(point(px(0.), -px(725.))),
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let (scrolled, leading) = window
+            .update(&mut cx, |view, _, cx| {
+                let library = &view.music.collections;
+                let position = library.scroll();
+                let scrolled = position.row.unwrap();
+                let leading = library.absolute_index(position.offset);
+                assert_ne!(scrolled, key);
+                assert_eq!(library.row_rank(&scrolled), Some(leading));
+                view.update_collection_display(
+                    CollectionKind::Albums,
+                    CollectionDisplayChange::View(CollectionView::List),
+                    cx,
+                );
+                (scrolled, leading)
+            })
+            .unwrap();
+        cx.run_until_parked();
+        raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        window
+            .update(&mut cx, |view, _, _| {
+                let library = &view.music.collections;
+                assert_eq!(library.scroll().row, Some(scrolled));
+                assert_eq!(library.scroll().offset.item_ix, leading + 1);
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn albums_grid_uses_the_new_leading_row_after_height_clamps_scroll() {
+        let rank = 991;
+        let previous = EntryKey(
+            Scope::Local,
+            EntryId::LocalGroup(LibraryGroup::Album {
+                title: format!("Album {rank:04}"),
+                artist: "Fixture Artist".into(),
+            }),
+        );
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(400.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        let raw = AnyWindowHandle::from(window);
+        window
+            .update(&mut cx, |view, _, cx| {
+                show_guest_workspace(view, cx);
+                view.music.collection_views.albums = Some(CollectionDisplay {
+                    view: CollectionView::Grid,
+                    card_edge: 112,
+                });
+                view.workspace
+                    .routes
+                    .push(Route::Library(LibraryTab::Albums));
+                view.workspace
+                    .routes
+                    .remember(PageState::Library(LibraryLocation {
+                        scroll: LibraryScroll {
+                            row: Some(previous.clone()),
+                            offset: ListOffset {
+                                item_ix: rank + 1,
+                                offset_in_item: px(0.),
+                            },
+                        },
+                        ..LibraryLocation::default()
+                    }));
+                view.open_music_route(cx);
+                view.music.request.take();
+                assert!(view.receive_library_update(
+                    LibraryTab::Albums,
+                    CollectionUpdate::Local(local_group_entries(LibraryTab::Albums, false)),
+                    cx,
+                ));
+                view.rebuild_active_library(cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        cx.run_until_parked();
+        let before = window
+            .update(&mut cx, |view, _, _| {
+                let library = &view.music.collections;
+                let saved = library.scroll();
+                assert_eq!(saved.row.as_ref(), Some(&previous));
+                assert!(library.absolute_index(saved.offset) < rank);
+                saved.offset.item_ix
+            })
+            .unwrap();
+
+        cx.simulate_window_resize(raw, size(px(900.), px(1_250.)));
+        raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        cx.run_until_parked();
+        let (leading, key) = window
+            .update(&mut cx, |view, _, cx| {
+                let library = &view.music.collections;
+                let now = library.scroll();
+                assert!(now.offset.item_ix < before);
+                let leading = library.absolute_index(now.offset);
+                let key = library
+                    .row_at(leading)
+                    .unwrap()
+                    .entry(library.row_source())
+                    .key
+                    .clone();
+                assert_ne!(key, previous);
+                assert_eq!(now.row.as_ref(), Some(&key));
+                view.update_collection_display(
+                    CollectionKind::Albums,
+                    CollectionDisplayChange::View(CollectionView::Compact),
+                    cx,
+                );
+                (leading, key)
+            })
+            .unwrap();
+        cx.run_until_parked();
+        raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        window
+            .update(&mut cx, |view, _, _| {
+                let position = view.music.collections.scroll();
+                assert_eq!(position.row, Some(key));
+                assert_eq!(position.offset.item_ix, leading + 1);
+            })
+            .unwrap();
+    }
+
+    fn fixture_tracks() -> Vec<Entry> {
+        let tracks = (0..800)
+            .map(|id| PlaylistTrack {
+                id: format!("track-{id:04}"),
+                title: format!("Track {id:04}"),
+                artist: "Artist".into(),
+                artists: Vec::new(),
+                artist_credits: Vec::new(),
+                album_ref: None,
+                album: Some("Album".into()),
+                artwork: None,
+                added: None,
+                duration: None,
+                media: None,
+            })
+            .collect();
+        let mut entries = source_entries(ProviderId::Spotify, "fixture", Collection::Liked(tracks));
+        for (index, entry) in entries.iter_mut().enumerate() {
+            entry.key.0 = Scope::Local;
+            let EntryAction::Track(key, _) = &mut entry.action else {
+                panic!("expected track entry");
+            };
+            *key = PlaylistKey::Local(index as i64);
+            entry.liked = false;
+            entry.downloaded = index % 2 == 0;
+        }
+        entries
+    }
+
+    #[test]
+    fn tracks_route_pages_queue_identity_and_preserves_a_like_update() {
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        let raw = AnyWindowHandle::from(window);
+        window
+            .update(&mut cx, |view, _, cx| {
+                show_guest_workspace(view, cx);
+                view.workspace
+                    .routes
+                    .push(Route::Library(LibraryTab::Tracks));
+                view.open_music_route(cx);
+                view.music.request.take();
+                assert!(view.receive_library_update(
+                    LibraryTab::Tracks,
+                    CollectionUpdate::Local(fixture_tracks()),
+                    cx,
+                ));
+                view.rebuild_active_library(cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        window
+            .update(&mut cx, |view, _, _| {
+                let library = &view.music.collections;
+                assert_eq!(library.row_len(), 800);
+                assert!(library.results.visible.is_empty());
+                assert!(view.library_recording(300).is_none());
+            })
+            .unwrap();
+        raw.update(&mut cx, |_, window, cx| {
+            window.dispatch_event(
+                ScrollWheelEvent {
+                    position: point(px(450.), px(400.)),
+                    delta: ScrollDelta::Pixels(point(px(0.), -px(18_000.))),
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let (saved, rank) = window
+            .update(&mut cx, |view, window, cx| {
+                let library = &view.music.collections;
+                let saved = library.scroll();
+                let key = saved.row.as_ref().unwrap();
+                let rank = library.row_rank(key).unwrap();
+                assert!(rank > 128);
+                let queue = view.library_recording(rank).unwrap();
+                assert_eq!(queue.playlist, PlaylistKey::Local(rank as i64));
+                assert_eq!(queue.track.id, format!("track-{rank:04}"));
+                let mut entry = fixture_tracks().into_iter().nth(rank).unwrap();
+                assert_eq!(&entry.key, key);
+                entry.liked = true;
+                let return_focus = view.library_tab_focus(LibraryTab::Tracks).clone();
+                window.focus(&return_focus, cx);
+                view.show_playlist_menu(
+                    MenuKind::LibraryTrack(rank),
+                    Default::default(),
+                    window,
+                    cx,
+                );
+                assert!(view.playlist_menu_open());
+                assert_ne!(window.focused(cx).as_ref(), Some(&return_focus));
+                view.apply_library_like(
+                    LikeChange {
+                        key: key.clone(),
+                        entry: Some(entry),
+                        link: None,
+                    },
+                    cx,
+                );
+                (saved, rank)
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(&mut cx, |view, _, cx| {
+                let library = &view.music.collections;
+                let restored = library.scroll();
+                assert_eq!(restored.row, saved.row);
+                assert_eq!(restored.offset.item_ix, saved.offset.item_ix);
+                assert_eq!(restored.offset.offset_in_item, saved.offset.offset_in_item);
+                assert!(
+                    library
+                        .row_at(rank)
+                        .unwrap()
+                        .entry(library.row_source())
+                        .liked
+                );
+                assert!(view.playlist_menu_open());
+                view.change_library_filters(|location| location.downloaded = true, cx);
+                assert!(!view.music.collections.row_downloaded_filter());
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(&mut cx, |view, window, cx| {
+                let library = &view.music.collections;
+                assert_eq!(library.row_len(), 400);
+                assert!(library.row_downloaded_filter());
+                assert!(!view.playlist_menu_open());
+                assert_eq!(
+                    window.focused(cx).as_ref(),
+                    Some(view.library_tab_focus(LibraryTab::Tracks))
+                );
+                assert_eq!(view.library_recording(0).unwrap().track.id, "track-0000");
+                assert_eq!(view.library_recording(1).unwrap().track.id, "track-0002");
+                view.show_playlist_menu(MenuKind::LibraryTrack(0), Default::default(), window, cx);
+                assert!(view.playlist_menu_open());
+                let newer_focus = view.library_tab_focus(LibraryTab::Albums).clone();
+                window.focus(&newer_focus, cx);
+                view.filter_library("Track 0002".into(), cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(&mut cx, |view, window, cx| {
+                assert!(!view.playlist_menu_open());
+                assert_eq!(
+                    window.focused(cx).as_ref(),
+                    Some(view.library_tab_focus(LibraryTab::Albums))
+                );
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn replacing_track_projection_cancels_the_held_like_subject() {
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut cx, |view, _, cx| {
+                show_guest_workspace(view, cx);
+                view.workspace
+                    .routes
+                    .push(Route::Library(LibraryTab::Tracks));
+                view.open_music_route(cx);
+                view.music.request.take();
+                assert!(view.receive_library_update(
+                    LibraryTab::Tracks,
+                    CollectionUpdate::Local(fixture_tracks().into_iter().take(2).collect()),
+                    cx,
+                ));
+                view.rebuild_active_library(cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(&mut cx, |view, window, cx| {
+                let entry = view.library_recording(0).unwrap();
+                assert_eq!(entry.track.id, "track-0000");
+                let subject = Subject::new(&entry.playlist, &entry.track).unwrap();
+                view.like_gesture(subject, Gesture::BeginPress, window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(&mut cx, |view, _, cx| {
+                view.filter_library("Track 0001".into(), cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(&mut cx, |view, _, _| {
+                assert_eq!(view.music.collections.row_len(), 1);
+                assert_eq!(view.library_recording(0).unwrap().track.id, "track-0001");
+            })
+            .unwrap();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        window
+            .update(&mut cx, |view, window, cx| {
+                assert!(view.like_menu_focus().is_none());
+                let entry = view.library_recording(0).unwrap();
+                let subject = Subject::new(&entry.playlist, &entry.track).unwrap();
+                view.like_gesture(subject, Gesture::BeginPress, window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        window
+            .update(&mut cx, |view, _, _| {
+                assert!(view.like_menu_focus().is_some())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn async_menu_dismissal_focuses_the_tab_when_the_focused_track_row_is_removed() {
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        let raw = AnyWindowHandle::from(window);
+        window
+            .update(&mut cx, |view, window, cx| {
+                show_guest_workspace(view, cx);
+                view.workspace
+                    .routes
+                    .push(Route::Library(LibraryTab::Tracks));
+                view.open_music_route(cx);
+                view.music.request.take();
+                assert!(view.receive_library_update(
+                    LibraryTab::Tracks,
+                    CollectionUpdate::Local(fixture_tracks().into_iter().take(2).collect()),
+                    cx,
+                ));
+                view.rebuild_active_library(cx);
+                let tab = view.library_tab_focus(LibraryTab::Tracks).clone();
+                window.focus(&tab, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let span = window
+            .update(&mut cx, |view, _, _| {
+                let entry = view.music.collections.row_at(0).unwrap().entry(None);
+                assert_eq!(entry.title, "Track 0000");
+                assert!(!view.library_recording(0).unwrap().is_playable());
+                cover_span(("library-row", &entry.key))
+            })
+            .unwrap();
+        let position = raw
+            .update(&mut cx, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.rendered_span(span).unwrap().center()
+            })
+            .unwrap();
+        raw.update(&mut cx, |_, window, cx| {
+            window.dispatch_event(
+                MouseDownEvent {
+                    button: MouseButton::Left,
+                    position,
+                    click_count: 1,
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })
+        .unwrap();
+        let removed = window
+            .update(&mut cx, |view, window, cx| {
+                let removed = window.focused(cx).unwrap();
+                assert_ne!(&removed, view.library_tab_focus(LibraryTab::Tracks));
+                view.show_playlist_menu(MenuKind::LibraryTrack(0), Default::default(), window, cx);
+                assert!(view.playlist_menu_open());
+                assert_ne!(window.focused(cx).as_ref(), Some(&removed));
+                view.filter_library("Track 0001".into(), cx);
+                removed
+            })
+            .unwrap();
+        cx.run_until_parked();
+        raw.update(&mut cx, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.rendered_span(span).is_none());
+        })
+        .unwrap();
+        let reopened = window
+            .update(&mut cx, |view, window, cx| {
+                assert!(!view.playlist_menu_open());
+                assert_ne!(window.focused(cx).as_ref(), Some(&removed));
+                assert_eq!(
+                    window.focused(cx).as_ref(),
+                    Some(view.library_tab_focus(LibraryTab::Tracks))
+                );
+                view.show_playlist_menu(MenuKind::LibraryTrack(0), Default::default(), window, cx);
+                view.dismiss_library_track_menu(cx);
+                view.show_playlist_menu(MenuKind::LibraryTrack(0), Default::default(), window, cx);
+                window.focused(cx).unwrap()
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(&mut cx, |view, window, cx| {
+                assert!(view.playlist_menu_open());
+                assert_eq!(window.focused(cx), Some(reopened));
             })
             .unwrap();
     }

@@ -152,6 +152,9 @@ async fn capture(
         view.close_right_panel_for_capture(window, cx);
         view.sample_library_for_capture(audio, window, cx);
         view.set_library_filters_for_capture(cx);
+    })?;
+    super::liked::wait_library_snapshot(view, cx).await?;
+    view.update(cx, |view, _, cx| {
         view.reveal_album_rows_for_capture(true, cx);
     })?;
     draw(raw, scene, Some(&output.join("downloaded.png")), cx)?;
@@ -187,6 +190,7 @@ async fn capture_cached_row(
     view.update(cx, |view, _, cx| {
         view.sample_cached_track_for_capture(audio, duration, cx)
     })??;
+    super::liked::wait_library_snapshot(view, cx).await?;
     view.update(cx, |view, _, cx| {
         view.reveal_album_rows_for_capture(true, cx)
     })?;

@@ -4,11 +4,11 @@ mod cards;
 mod filters;
 mod group;
 mod header;
+mod library_pages;
 mod list;
 mod motion;
 #[cfg(all(test, windows, feature = "capture"))]
 mod native_refresh;
-mod playlist_pages;
 mod views;
 pub(super) use views::CollectionViews;
 
@@ -23,9 +23,8 @@ use crate::{
     music::{
         ObjectKind,
         library::{
-            CollectionUpdate, Entry, EntryAction, EntryKey, LibraryGroup, LibraryIndex,
-            LibraryResults, LikeChange, MatchLinks, Scope, load_collections, playlist_entry,
-            read_local_library,
+            CollectionUpdate, Entry, EntryAction, EntryKey, LibraryGroup, LibraryResults,
+            LikeChange, MatchLinks, Scope, load_collections, playlist_entry, read_local_library,
         },
         likes::LikeIdentity,
     },
@@ -58,14 +57,13 @@ pub(super) struct Library {
     download_refresh: Option<Task<()>>,
     folder_refresh: Option<Task<()>>,
     local_read: u64,
-    index: LibraryIndex,
     results: LibraryResults,
     errors: BTreeMap<ProviderId, (String, bool)>,
     error: Option<String>,
     location: LibraryLocation,
     filters_open: bool,
     list: list::LibraryList,
-    playlist_pages: Option<playlist_pages::PlaylistPages>,
+    library_pages: Option<library_pages::LibraryPages>,
 }
 
 impl LibraryTab {
@@ -113,18 +111,6 @@ impl Library {
             let expected = change.as_ref().map(|changed| changed[0].liked);
             actual != expected
         });
-    }
-
-    fn rebuild(&mut self, loading: bool) {
-        let position = self.scroll();
-        self.index = LibraryIndex::build_with_changes(
-            std::iter::once(self.local.clone())
-                .chain(self.sources.values().map(|source| source.entries.clone())),
-            &self.matches,
-            &self.changes,
-        );
-        self.index.apply_downloads(&self.downloads);
-        self.project(position, loading);
     }
 
     fn local_album_plan(&self, selected: &PlaylistTrack) -> Option<(CollectionPlan, usize)> {
@@ -218,9 +204,7 @@ impl MainView {
             field.set_placeholder("Поиск в медиатеке", cx);
         });
         self.music.collections.init(location, cx);
-        if tab == LibraryTab::Playlists {
-            self.music.collections.playlist_pages = Some(Default::default());
-        }
+        self.music.collections.library_pages = Some(Default::default());
         if let Some(kind) = tab.collection_kind() {
             self.music.collection_views.load(kind, cx);
         }
@@ -259,7 +243,7 @@ impl MainView {
                 match result {
                     Ok(entries) => {
                         if view.receive_library_update(tab, CollectionUpdate::Local(entries), cx) {
-                            view.music.collections.rebuild(view.music.request.is_some());
+                            view.rebuild_active_library(cx);
                         }
                     }
                     Err(error) => view.music.collections.error = Some(error.to_string()),
@@ -269,14 +253,13 @@ impl MainView {
         }));
     }
 
-    pub(in crate::ui) fn apply_library_like(&mut self, change: LikeChange) {
+    pub(in crate::ui) fn apply_library_like(&mut self, change: LikeChange, cx: &mut Context<Self>) {
         if self.music_page() != Page::Tracks
             || matches!(&change.key.0, Scope::Provider { provider, profile }
                 if !self.library_profile_is_current(*provider, profile))
         {
             return;
         }
-        let loading = self.music.request.is_some();
         let library = &mut self.music.collections;
         if let Some(link) = change.link
             && !library.matches.choices.contains(&link)
@@ -286,7 +269,7 @@ impl MainView {
         library
             .changes
             .insert(change.key, change.entry.map(|entry| Arc::from([entry])));
-        library.rebuild(loading);
+        self.rebuild_active_library(cx);
     }
 
     pub(in crate::ui) fn refresh_library_downloads(&mut self, cx: &mut Context<Self>) {
@@ -301,12 +284,11 @@ impl MainView {
                 let library = &mut view.music.collections;
                 library.download_refresh = None;
                 match downloaded {
-                    Ok(downloaded) => {
-                        let position = library.scroll();
+                    Ok(downloaded) if library.downloads != downloaded => {
                         library.downloads = downloaded;
-                        library.index.apply_downloads(&library.downloads);
-                        library.project(position, view.music.request.is_some());
+                        view.rebuild_active_library(cx);
                     }
+                    Ok(_) => {}
                     Err(error) => library.error = Some(error.to_string()),
                 }
                 cx.notify();
@@ -328,7 +310,7 @@ impl MainView {
         }
         let library = &mut self.music.collections;
         library.error = None;
-        let rebuild = library.retry_playlist_window();
+        let rebuild = library.retry_library_projection();
         library.folder_refresh = None;
         library.local_read += 1;
         let read = library.local_read;
@@ -357,7 +339,7 @@ impl MainView {
                     library.error = Some(error);
                 }
                 library.finish_position();
-                view.request_playlist_window(cx);
+                view.request_library_window(cx);
             },
         ));
         if rebuild {
@@ -444,8 +426,9 @@ impl MainView {
                     if selected {
                         library.location.source = None;
                     }
-                    if (removed || selected) && library.revoke_playlist_projection() {
+                    if (removed || selected) && library.revoke_library_projection() {
                         self.reset_list_prefetch(cx);
+                        self.dismiss_library_track_menu(cx);
                     }
                     self.forget_account_playlists(provider, Some(&profile), cx);
                 }
@@ -483,7 +466,7 @@ impl MainView {
         let library = &mut self.music.collections;
         library.location.group = Some(group);
         library.location.source = Some(Scope::Local);
-        library.project(Default::default(), self.music.request.is_some());
+        self.rebuild_active_library(cx);
         self.reset_list_prefetch(cx);
         cx.notify();
     }

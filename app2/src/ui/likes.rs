@@ -560,7 +560,7 @@ impl MainView {
                             .favorites
                             .changed_local_record(&tracked.0, liked);
                     }
-                    view.apply_library_like(change);
+                    view.apply_library_like(change, cx);
                 }
                 view.update_player_favorite(cx);
                 view.finish_shutdown(cx);

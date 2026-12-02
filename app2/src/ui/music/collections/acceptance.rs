@@ -7,6 +7,7 @@ use crate::{
     },
     playlist::{Media, PlaylistTrack},
     providers::{ProviderId, collections::Collection},
+    storage::{CollectionKind, CollectionView},
     ui::{
         MainView,
         music::detail::hero_motion::cover_span,
@@ -41,6 +42,9 @@ impl MainView {
             .ok_or("Снимок альбомов Spotify не найден.")?;
         self.show_music_page(Page::Albums, window, cx);
         self.music.request = None;
+        self.music
+            .collection_views
+            .set_album_view_for_capture(CollectionView::Grid);
         let profile = format!("capture-{}", provider.as_str());
         let entries = source_entries(provider, &profile, albums).into();
         self.receive_library_update(
@@ -52,13 +56,20 @@ impl MainView {
             },
             cx,
         );
-        self.music.collections.rebuild(false);
+        self.rebuild_active_library(cx);
         cx.notify();
         Ok(())
     }
 
     pub fn toggle_album_view_for_capture(&mut self, cx: &mut Context<Self>) {
-        self.toggle_album_view(cx);
+        let kind = CollectionKind::Albums;
+        let view = match self.music.collection_views.get(kind).view {
+            CollectionView::Grid => CollectionView::List,
+            CollectionView::List | CollectionView::Compact => CollectionView::Grid,
+        };
+        self.music.collections.reset_pending_row_offset();
+        self.music.collection_views.set_album_view_for_capture(view);
+        cx.notify();
     }
 
     pub fn sample_library_for_capture(
@@ -183,7 +194,7 @@ impl MainView {
             })
             .collect();
         self.receive_library_update(LibraryTab::Tracks, CollectionUpdate::Local(local), cx);
-        self.music.collections.rebuild(false);
+        self.rebuild_active_library(cx);
         cx.notify();
     }
 
@@ -267,7 +278,7 @@ impl MainView {
             .filter
             .update(cx, |input, cx| input.set_text("огни", cx));
         library.location.query = "огни".into();
-        library.rebuild(false);
+        self.rebuild_active_library(cx);
         cx.notify();
         Ok(())
     }

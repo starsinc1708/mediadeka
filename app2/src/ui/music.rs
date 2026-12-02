@@ -286,6 +286,7 @@ impl MainView {
         use super::{components::Activate, fluid_glass::tokens};
         let label = format!("Добавить в очередь · {}", track.title);
         let (key, track) = (key.clone(), track.clone());
+        let snapshot = self.library_action_token();
         Some(
             button(SharedString::from(id), label, order)
                 .size(px(QUEUE_CONTROL))
@@ -301,6 +302,9 @@ impl MainView {
                 .tooltip(guise::tooltip("Добавить в очередь"))
                 .child(Icon::new(IconName::ListPlus).pixel_size(px(16.)))
                 .on_activate(cx.listener(move |view, _, _, cx| {
+                    if !view.accepts_library_action(snapshot.as_ref()) {
+                        return;
+                    }
                     view.play_music_tracks([(key.clone(), &track)], PlaybackAction::Append, cx);
                     view.player.update(cx, |bar, cx| {
                         bar.show_notice("Добавлено в очередь".into(), cx)
