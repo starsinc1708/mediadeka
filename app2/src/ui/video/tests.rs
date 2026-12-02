@@ -18,7 +18,7 @@ use crate::{
     playlist::{Media, PlaylistKey, PlaylistTrack},
     ui::{CaptureLayout, application, open_capture_window},
 };
-pub(super) use visual::take_visual_selection;
+pub(super) use visual::{take_visual_selection, visual_open_active};
 
 const TEST: &str = "ui::video::tests::native_local_video_restores_after_close";
 const QUIT_TEST: &str = "ui::video::tests::native_local_video_restores_after_app_quit";
@@ -175,20 +175,12 @@ async fn check_app_quit(cx: &mut AsyncApp, fixture: PathBuf, reopen: bool) -> gp
 }
 
 fn main_window(cx: &mut AsyncApp) -> gpui::Result<WindowHandle<MainView>> {
-    capture_main(cx, 800., 400.)
-}
-
-fn capture_main(
-    cx: &mut AsyncApp,
-    width: f32,
-    height: f32,
-) -> gpui::Result<WindowHandle<MainView>> {
     cx.update(|cx| {
         open_capture_window(
             cx,
             CaptureLayout {
-                width,
-                height,
+                width: 800.,
+                height: 400.,
                 reduced_motion: true,
             },
         )

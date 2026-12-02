@@ -124,6 +124,11 @@ impl MainView {
                     Err(error) => {
                         view.player
                             .update(cx, |bar, cx| bar.release_video(handoff, cx));
+                        #[cfg(all(test, feature = "capture", windows))]
+                        if tests::visual_open_active() {
+                            eprintln!("Offscreen video opening failed: {error}");
+                            return;
+                        }
                         open_error(window, cx, &error);
                     }
                 }
@@ -168,18 +173,28 @@ impl VideoWindow {
             VideoSource::TorrServer(_) => "TorrServer",
         };
         let bounds = Bounds::centered(None, size(px(880.), px(560.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(520.), px(310.))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(title.to_owned().into()),
-                    ..Default::default()
-                }),
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(520.), px(310.))),
+            titlebar: Some(TitlebarOptions {
+                title: Some(title.to_owned().into()),
                 ..Default::default()
-            },
-            move |window, cx| cx.new(|cx| Self::new(source, player, handoff, window, cx)),
-        )
+            }),
+            ..Default::default()
+        };
+        #[cfg(all(test, feature = "capture", windows))]
+        let options = if tests::visual_open_active() {
+            WindowOptions {
+                show: false,
+                focus: false,
+                ..options
+            }
+        } else {
+            options
+        };
+        cx.open_window(options, move |window, cx| {
+            cx.new(|cx| Self::new(source, player, handoff, window, cx))
+        })
     }
 
     fn new(

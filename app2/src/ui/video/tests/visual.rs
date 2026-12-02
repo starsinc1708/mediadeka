@@ -1,8 +1,14 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use gpui::{InputEvent as _, KeyUpEvent, Keystroke};
 use serde_json::{Value, json};
-use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_GETOBJECT};
+use windows_sys::Win32::{
+    Foundation::{HWND, RECT},
+    UI::WindowsAndMessaging::{
+        GetClientRect, GetForegroundWindow, GetWindowRect, IsWindowVisible, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetWindowPos, WM_GETOBJECT,
+    },
+};
 
 use super::*;
 
@@ -15,10 +21,23 @@ const UIA_ROOT_OBJECT_ID: isize = -25;
 
 thread_local! {
     static SELECTION: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    static OFFSCREEN_OPEN: Cell<bool> = const { Cell::new(false) };
 }
 
 pub(in crate::ui::video) fn take_visual_selection() -> Option<PathBuf> {
     SELECTION.take()
+}
+
+pub(in crate::ui::video) fn visual_open_active() -> bool {
+    OFFSCREEN_OPEN.get()
+}
+
+struct OffscreenOpen;
+
+impl Drop for OffscreenOpen {
+    fn drop(&mut self) {
+        OFFSCREEN_OPEN.set(false);
+    }
 }
 
 #[test]
@@ -104,8 +123,18 @@ async fn check(
     width: f32,
     height: f32,
 ) -> gpui::Result<()> {
-    let main = capture_main(cx, width, height)?;
+    let main = cx.update(|cx| {
+        crate::ui::open_capture_window_for_native_resize(
+            cx,
+            CaptureLayout {
+                width,
+                height,
+                reduced_motion: true,
+            },
+        )
+    })?;
     let shell = AnyWindowHandle::from(main);
+    resize_hidden(shell, width, height, cx)?;
     main.update(cx, |view, window, cx| {
         view.start_home_skeleton_for_capture(window, cx)
     })?;
@@ -229,6 +258,7 @@ async fn check(
             "error_message": error,
             "error_text_pixels": error_text_pixels,
             "error_play_and_seek_unavailable": true,
+            "capture_windows_hidden_and_unfocused": true,
             "returned_to_idle_shell_after_both_closes": true,
         }))?,
     )?;
@@ -241,6 +271,8 @@ async fn open_from_toolbar(
     cx: &mut AsyncApp,
     deadline: Instant,
 ) -> gpui::Result<WindowHandle<VideoWindow>> {
+    assert!(!OFFSCREEN_OPEN.replace(true));
+    let _offscreen = OffscreenOpen;
     assert!(SELECTION.replace(Some(path)).is_none());
     let activation = activate(main.into(), OPEN, cx);
     let remaining = take_visual_selection();
@@ -259,14 +291,47 @@ async fn size_video(
     cx: &mut AsyncApp,
     deadline: Instant,
 ) -> gpui::Result<()> {
-    video.update(cx, |_, window, _| {
-        window.resize(size(px(width), px(height)))
-    })?;
+    resize_hidden(video.into(), width, height, cx)?;
     wait(cx, deadline, "video viewport size", |cx| {
         video.update(cx, |_, window, _| matches_viewport(window, width, height))
     })
     .await?;
     enable_accessibility(video.into(), cx)
+}
+
+fn resize_hidden(
+    raw: AnyWindowHandle,
+    width: f32,
+    height: f32,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let (hwnd, scale) = raw.update(cx, |_, window, _| {
+        hidden_hwnd(window).map(|hwnd| (hwnd, window.scale_factor()))
+    })??;
+    let mut outer = RECT::default();
+    let mut client = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut outer) == 0 || GetClientRect(hwnd, &mut client) == 0 } {
+        return Err(io::Error::last_os_error().into());
+    }
+    let width =
+        (width * scale).round() as i32 + (outer.right - outer.left) - (client.right - client.left);
+    let height =
+        (height * scale).round() as i32 + (outer.bottom - outer.top) - (client.bottom - client.top);
+    if unsafe {
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            0,
+            0,
+            width,
+            height,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error().into());
+    }
+    Ok(())
 }
 
 fn matches_viewport(window: &Window, width: f32, height: f32) -> bool {
@@ -341,15 +406,28 @@ fn error_text_pixels(image: &image::RgbaImage, viewport_height: f32) -> usize {
 }
 
 fn enable_accessibility(raw: AnyWindowHandle, cx: &mut AsyncApp) -> gpui::Result<()> {
-    let hwnd = raw.update(cx, |_, window, _| -> gpui::Result<_> {
-        let handle = window.window_handle().map_err(io::Error::other)?;
-        let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-            return Err(io::Error::other("expected a Win32 video capture window").into());
-        };
-        Ok(handle.hwnd.get())
-    })??;
-    unsafe { SendMessageW(hwnd as _, WM_GETOBJECT, 0, UIA_ROOT_OBJECT_ID) };
+    let hwnd = raw.update(cx, |_, window, _| hidden_hwnd(window))??;
+    unsafe { SendMessageW(hwnd, WM_GETOBJECT, 0, UIA_ROOT_OBJECT_ID) };
     Ok(())
+}
+
+fn hidden_hwnd(window: &Window) -> gpui::Result<HWND> {
+    let handle = window.window_handle().map_err(io::Error::other)?;
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return Err(io::Error::other("expected a Win32 video capture window").into());
+    };
+    let hwnd = handle.hwnd.get() as HWND;
+    assert_eq!(
+        unsafe { IsWindowVisible(hwnd) },
+        0,
+        "capture window was shown"
+    );
+    assert_ne!(
+        unsafe { GetForegroundWindow() },
+        hwnd,
+        "capture window took foreground"
+    );
+    Ok(hwnd)
 }
 
 fn key(raw: AnyWindowHandle, name: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
@@ -398,6 +476,7 @@ fn has_action(tree: &Value, id: &str, action: &str) -> bool {
 
 fn read_tree(raw: AnyWindowHandle, cx: &mut AsyncApp) -> gpui::Result<(String, Value)> {
     raw.update(cx, |_, window, cx| {
+        hidden_hwnd(window)?;
         window.draw(cx).clear(cx);
         tree(window)
     })?
@@ -418,6 +497,7 @@ fn record(
     cx: &mut AsyncApp,
 ) -> gpui::Result<(image::RgbaImage, Value)> {
     raw.update(cx, |_, window, cx| {
+        hidden_hwnd(window)?;
         window.draw(cx).clear(cx);
         let (source, tree) = tree(window)?;
         let image = window.render_to_image()?;
