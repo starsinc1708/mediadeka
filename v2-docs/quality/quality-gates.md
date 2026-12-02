@@ -5,6 +5,8 @@ type: architecture
 sources:
   - app2/xtask/src/main.rs
   - app2/examples/capture_window/studio/visibility_power.rs
+  - app2/examples/capture_window/startup_timing.rs
+  - app2/src/ui/workspace/startup.rs
   - docs/QUALITY.md
 depends_on:
   - quality.testing-strategy
@@ -62,6 +64,14 @@ Windows CI кэширует cargo registry, git-зависимости и `app2/
 Скрытая и свёрнутая фазы проверяют отсутствие Draw/Present при продолжающемся
 воспроизведении. Полное время offscreen рендера с readback измеряет
 отдельный режим `--performance`.
+
+`capture-window --startup-timing <каталог>` открывает видимое окно. JSON
+содержит первый GPUI Present, момент готовности локальных данных и первый
+Present экрана Welcome или рабочей области после готовности данных и
+заставки. Отсчёт начинается перед инициализацией приложения внутри
+процесса. Первый запуск создаёт профиль в `<каталог>/startup-profile`,
+повторные используют этот же профиль. Метрики относятся к кадрам GPUI до
+вывода композитором Windows.
 
 ## Invariants
 

@@ -62,6 +62,9 @@ mod soloist;
 #[path = "capture_window/sound.rs"]
 mod sound;
 #[cfg(windows)]
+#[path = "capture_window/startup_timing.rs"]
+mod startup_timing;
+#[cfg(windows)]
 #[path = "capture_window/studio.rs"]
 mod studio;
 
@@ -241,6 +244,17 @@ fn main() -> gpui::Result<()> {
             return Err(io::Error::other("Лишний аргумент после каталога проверки.").into());
         }
         return studio::visibility_power::run(evidence);
+    }
+    #[cfg(windows)]
+    if output.as_os_str() == "--startup-timing" {
+        let evidence = arguments
+            .next()
+            .map(PathBuf::from)
+            .ok_or_else(|| io::Error::other("Укажите каталог измерений запуска."))?;
+        if arguments.next().is_some() {
+            return Err(io::Error::other("Лишний аргумент измерения запуска.").into());
+        }
+        return startup_timing::run(evidence);
     }
     #[cfg(windows)]
     if output.as_os_str() == "--shell" {

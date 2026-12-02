@@ -896,6 +896,8 @@ impl Render for MainView {
         if self.boot_splash {
             return self.splash().into_any_element();
         }
+        #[cfg(feature = "capture")]
+        self.mark_startup_screen_draw();
         if let Some(provider) = self.settings_focus_pending.take() {
             window.focus(&self.provider_focus[provider_index(provider)], cx);
         }

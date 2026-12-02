@@ -24,6 +24,10 @@ pub(super) struct Startup {
     pending_route: Option<String>,
     writer: Option<Task<()>>,
     first_action: Option<Duration>,
+    #[cfg(feature = "capture")]
+    local_ready_at: Option<Instant>,
+    #[cfg(feature = "capture")]
+    first_screen_draw_at: Option<Instant>,
     network_grace_elapsed: bool,
 }
 
@@ -91,6 +95,10 @@ impl MainView {
                     }
                     view.show_route_with(true, cx);
                 }
+                #[cfg(feature = "capture")]
+                {
+                    view.workspace.startup.local_ready_at = Some(Instant::now());
+                }
                 cx.notify();
                 // GPUI runs a next-frame callback before drawing that frame.
                 // The second callback runs after the local workspace was drawn.
@@ -135,6 +143,23 @@ impl MainView {
 
     pub(in crate::ui) fn startup_first_action(&self) -> Option<Duration> {
         self.workspace.startup.first_action
+    }
+
+    #[cfg(feature = "capture")]
+    pub fn startup_screen_timing_for_capture(&self) -> Option<(Instant, Instant)> {
+        let startup = &self.workspace.startup;
+        Some((startup.local_ready_at?, startup.first_screen_draw_at?))
+    }
+
+    #[cfg(feature = "capture")]
+    pub(in crate::ui) fn mark_startup_screen_draw(&mut self) {
+        let startup = &self.workspace.startup;
+        if startup.local_ready_at.is_some()
+            && startup.first_screen_draw_at.is_none()
+            && (self.state.home_view().is_some() || self.is_welcome())
+        {
+            self.workspace.startup.first_screen_draw_at = Some(Instant::now());
+        }
     }
 
     pub(in crate::ui) fn persist_workspace_route(&mut self, cx: &mut Context<Self>) {
