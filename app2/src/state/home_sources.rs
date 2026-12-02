@@ -1,8 +1,12 @@
 //! A single account or guest feed refresh, independent of the active session.
 
+use std::sync::atomic::AtomicBool;
+
+use async_channel::Sender;
+
 use crate::{
-    providers::{self, HomeUpdate, ProviderId},
-    storage::{Account, Snapshot, Store},
+    providers::{self, Home, HomeUpdate, ProviderError, ProviderId},
+    storage::{Account, Snapshot, Store, StoreError},
 };
 
 use super::{
@@ -65,6 +69,69 @@ impl HomeSourceRequest {
     }
 }
 
+pub(crate) async fn refresh_guest_feed(
+    request: HomeSourceRequest,
+    cached: Sender<Snapshot>,
+) -> Result<HomeContent, Issue> {
+    refresh_guest_feed_with(
+        request,
+        cached,
+        Store::open_default,
+        providers::guest_home,
+        || {},
+    )
+    .await
+}
+
+async fn refresh_guest_feed_with(
+    request: HomeSourceRequest,
+    cached: Sender<Snapshot>,
+    open: impl FnOnce() -> Result<Store, StoreError> + Send + 'static,
+    fetch: impl FnOnce(&AtomicBool) -> Result<Home, ProviderError> + Send + 'static,
+    before_finish: impl FnOnce() + Send + 'static,
+) -> Result<HomeContent, Issue> {
+    let prepare = request.clone();
+    let prepared = crate::runtime::database()
+        .spawn(move || {
+            let store = open().map_err(Issue::Storage)?;
+            let snapshot = prepare
+                .cached(&store, ProviderId::YouTubeMusic, None)
+                .ok()
+                .flatten();
+            prepare.0.check_cancelled()?;
+            current_account(&store, ProviderId::YouTubeMusic, None)?;
+            Ok::<_, Issue>((store, snapshot))
+        })
+        .await;
+    if let Ok((_, Some(snapshot))) = &prepared {
+        let _ = cached.try_send(snapshot.clone());
+    }
+    drop(cached);
+    let (store, _) = prepared?;
+    let network_request = request.clone();
+    let result = crate::runtime::network()
+        .spawn(move || {
+            network_request.0.check_cancelled()?;
+            let result = fetch(network_request.0.cancel_flag()).map(HomeUpdate::Complete);
+            network_request.0.check_cancelled()?;
+            Ok::<_, Issue>(result)
+        })
+        .await?;
+    crate::runtime::database()
+        .spawn(move || {
+            before_finish();
+            request.0.check_cancelled()?;
+            current_account(&store, ProviderId::YouTubeMusic, None)?;
+            let content = request
+                .0
+                .home_content(&store, &ActiveSession::Guest, result);
+            current_account(&store, ProviderId::YouTubeMusic, None)?;
+            request.0.check_cancelled()?;
+            Ok(content)
+        })
+        .await
+}
+
 fn current_account(
     store: &Store,
     provider: ProviderId,
@@ -105,6 +172,131 @@ mod tests {
             },
             received_at_ms,
         }
+    }
+
+    #[test]
+    fn guest_feed_keeps_network_capacity_while_sqlite_writer_is_blocked() {
+        use std::{process::Command, sync::mpsc, thread, time::Duration};
+
+        const CHILD: &str = "MEDIADEKA_TEST_GUEST_FEED_POOLS";
+        const TEST: &str = "state::home_sources::tests::guest_feed_keeps_network_capacity_while_sqlite_writer_is_blocked";
+        if std::env::var_os(CHILD).is_none() {
+            let profile = tempfile::tempdir().unwrap();
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([TEST, "--exact", "--nocapture"])
+                .env(CHILD, "1")
+                .env("MEDIADEKA_NATIVE_E2E", "1")
+                .env("MEDIADEKA_PROFILE_DIR", profile.path())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        assert!(store.use_guest(|| Some(())).unwrap());
+        let previous = snapshot("cached", 1);
+        store
+            .save_session_cache(CacheScope::Guest, &previous, || Some(()))
+            .unwrap();
+        let writer = Connection::open(directory.path().join("mediadeka.sqlite3")).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let (ready, ready_rx) = mpsc::channel();
+        let (release, releases) = async_channel::bounded::<()>(3);
+        let mut blockers = Vec::new();
+        for _ in 0..3 {
+            let ready = ready.clone();
+            let releases = releases.clone();
+            blockers.push(thread::spawn(move || {
+                crate::runtime::wait(crate::runtime::network().spawn(move || {
+                    ready.send(()).unwrap();
+                    let _ = releases.recv_blocking();
+                }));
+            }));
+        }
+        for _ in 0..3 {
+            ready_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        }
+        let request = HomeSourceRequest::default();
+        let run_request = request.clone();
+        let worker_store = store.clone();
+        let (cached, cached_rx) = async_channel::bounded(1);
+        let (fetch_started, fetch_rx) = mpsc::channel();
+        let (finish_started, finish_rx) = mpsc::channel();
+        let (done, done_rx) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let result = crate::runtime::wait(refresh_guest_feed_with(
+                run_request,
+                cached,
+                move || Ok(worker_store),
+                move |_| {
+                    fetch_started.send(()).unwrap();
+                    Ok(Home {
+                        title: "fresh".into(),
+                        items: Vec::new(),
+                        sections: Vec::new(),
+                    })
+                },
+                move || {
+                    finish_started.send(()).unwrap();
+                },
+            ));
+            done.send(result).unwrap();
+        });
+        let (cached_result, cached_done) = mpsc::channel();
+        let cache_reader = thread::spawn(move || {
+            let _ = cached_result.send(cached_rx.recv_blocking());
+        });
+        assert_eq!(
+            cached_done
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap()
+                .unwrap(),
+            previous
+        );
+        fetch_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        finish_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let (marker, observed) = mpsc::channel();
+        let marker_thread = thread::spawn(move || {
+            crate::runtime::wait(crate::runtime::network().spawn(move || {
+                marker.send(()).unwrap();
+            }));
+        });
+        observed
+            .recv_timeout(Duration::from_secs(2))
+            .expect("guest database wait must not occupy the network worker");
+        let (db_marker, db_observed) = mpsc::channel();
+        let db_thread = thread::spawn(move || {
+            crate::runtime::wait(crate::runtime::database().spawn(move || {
+                db_marker.send(()).unwrap();
+            }));
+        });
+        assert!(matches!(
+            db_observed.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        request.cancel();
+        writer.execute_batch("ROLLBACK").unwrap();
+        assert!(
+            matches!(done_rx.recv_timeout(Duration::from_secs(3)).unwrap(), Err(Issue::Provider(error)) if error.kind == ErrorKind::Cancelled)
+        );
+        db_observed.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(store.cache(CacheScope::Guest).unwrap(), Some(previous));
+        for _ in 0..3 {
+            release.send_blocking(()).unwrap();
+        }
+        for blocker in blockers {
+            blocker.join().unwrap();
+        }
+        marker_thread.join().unwrap();
+        db_thread.join().unwrap();
+        cache_reader.join().unwrap();
+        worker.join().unwrap();
     }
 
     #[test]

@@ -4,6 +4,8 @@ status: implemented
 type: architecture
 sources:
   - app2/src/runtime.rs
+  - app2/src/state/home_sources.rs
+  - app2/src/ui/home/feeds.rs
   - app2/src/ui.rs
   - app2/src/ui/history/jobs.rs
   - app2/src/ui/music.rs
@@ -60,6 +62,10 @@ cx.background_executor().spawn(async move { work() }).await;
   в нём; воркер продолжает принимать следующие задачи.
 - `cx.background_executor()` — только таймеры, ожидание каналов и короткие
   вычисления; блокирующий HTTP, SQLite, файлы и процессы там не выполняются.
+- Неактивная гостевая лента YouTube Music выполняет чтение кэша и проверку
+  источника в пуле БД, запрос провайдера в сетевом пуле и проверку источника,
+  fallback и запись результата снова в пуле БД. Отмена и разрешение фиксации
+  действуют на всех этапах; активная и подключённые ленты сохраняют прежний путь.
 - Долгие подсистемы имеют собственные потоки: `playback::worker`, загрузки,
   scrobble, SoundCloud browser, монитор локальных папок и системная
   медиапанель Windows.
@@ -121,6 +127,12 @@ cx.background_executor().spawn(async move { work() }).await;
 `dropping_a_queued_job_skips_it_and_releases_capacity`,
 `a_full_queue_rejects_optional_work` и
 `a_panicking_job_does_not_kill_the_pool`.
+Тест `guest_feed_keeps_network_capacity_while_sqlite_writer_is_blocked`
+запускает production-пулы в отдельном процессе, удерживает SQLite writer и
+проверяет доступность сетевого задания и отмену до фиксации результата
+при занятом задании БД, а также сохранение прежнего кэша. Сигнал теста
+предшествует проверке источника и входу в SQLite и не доказывает момент
+начала ожидания блокировки SQLite.
 
 ## Implementation
 
