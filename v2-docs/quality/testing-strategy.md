@@ -16,6 +16,7 @@ sources:
   - app2/src/media_session/windows/tests.rs
   - app2/src/media_session/windows/tests/native.rs
   - app2/src/playback/tests/unix.rs
+  - app2/src/profile.rs
   - scripts/Check-Desktop-Release.sh
 depends_on:
   - runtime.executors
@@ -40,6 +41,12 @@ used_by:
 
 ## Запуск
 
+- Локальный тестовый EXE по умолчанию использует временный профиль процесса.
+  Если `MEDIADEKA_PROFILE_DIR` передан явно, указывайте отдельный каталог
+  сценария. Для разрешённых живых проверок чтения создают отдельный снимок
+  рабочего профиля. Тесты, изменяющие настройки через
+  `Store::open_default()`, выполняют конкурирующие сценарии в отдельных
+  процессах со своими профилями.
 - `cargo xtask quality --integration` выполняет библиотечные тесты, в том числе
   офлайн-восстановление YouTube Music, Jellyfin HTTP с Range, координацию
   Spotify между двумя процессами и SQLite recovery после завершения процесса.

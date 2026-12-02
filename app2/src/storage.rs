@@ -361,7 +361,8 @@ impl Store {
 
     #[cfg(windows)]
     pub(crate) fn uses_default_profile() -> bool {
-        std::env::var_os(crate::profile::OVERRIDE).is_none_or(|value| value.is_empty())
+        !cfg!(test)
+            && std::env::var_os(crate::profile::OVERRIDE).is_none_or(|value| value.is_empty())
     }
 
     pub(crate) fn open(directory: impl AsRef<Path>) -> Result<Self> {
