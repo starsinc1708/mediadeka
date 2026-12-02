@@ -1,3 +1,5 @@
+// Modified by Mediadeka. See NOTICE.
+
 //! Accessibility support, provided by [AccessKit][accesskit].
 //!
 //! There are user-facing guide-level docs [here](crate::_accessibility).

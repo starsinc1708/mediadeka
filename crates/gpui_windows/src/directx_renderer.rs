@@ -1,3 +1,5 @@
+// Modified by Mediadeka. See NOTICE.
+
 use std::{
     slice,
     sync::{Arc, OnceLock},

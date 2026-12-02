@@ -1,3 +1,5 @@
+// Modified by Mediadeka. See NOTICE.
+
 //! Custom shaders written by the app in WGSL and painted like quads.
 //!
 //! An app registers a [`ShaderSource`] once and gets a [`Shader`] back, a cheap handle it paints
