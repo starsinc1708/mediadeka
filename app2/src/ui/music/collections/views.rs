@@ -395,10 +395,11 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(10));
         };
+        let output = fs::read_to_string(stdout).unwrap_or_default();
         assert!(
-            status.is_some_and(|status| status.success()),
+            status.is_some_and(|status| status.success()) && output.contains("1 passed; 0 failed"),
             "isolated album test failed or timed out: {}{}",
-            fs::read_to_string(stdout).unwrap_or_default(),
+            output,
             fs::read_to_string(stderr).unwrap_or_default()
         );
         true
