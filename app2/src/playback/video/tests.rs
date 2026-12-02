@@ -139,12 +139,169 @@ pub(crate) fn write_sparse_fixture(path: &Path) {
     std::fs::write(path, include_bytes!("fixtures/sparse-ffv1.mkv")).unwrap();
 }
 #[cfg(unix)]
+fn prepare_fixture_socket(socket: &std::net::TcpStream) -> std::io::Result<()> {
+    socket.set_nonblocking(false)?;
+    socket.set_read_timeout(Some(Duration::from_secs(3)))
+}
+
+#[cfg(unix)]
+fn read_fixture_headers(mut reader: impl std::io::Read) -> std::io::Result<Option<String>> {
+    use std::io::{Error, ErrorKind};
+
+    let mut request = Vec::new();
+    let mut byte = [0];
+    while request.len() < 8192 {
+        match reader.read(&mut byte) {
+            Ok(0) => return Ok(None),
+            Ok(_) => request.push(byte[0]),
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::ConnectionReset
+                        | ErrorKind::ConnectionAborted
+                        | ErrorKind::TimedOut
+                        | ErrorKind::WouldBlock
+                        | ErrorKind::UnexpectedEof
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        }
+        if request.ends_with(b"\r\n\r\n") {
+            return String::from_utf8(request)
+                .map(Some)
+                .map_err(|error| Error::new(ErrorKind::InvalidData, error));
+        }
+    }
+    Err(Error::new(
+        ErrorKind::InvalidData,
+        "fixture request headers exceed limit",
+    ))
+}
+
+#[cfg(unix)]
+fn fixture_request_is_expected(request: &str) -> bool {
+    const TARGET: &str = "/stream?link=0123456789abcdef0123456789abcdef01234567&index=1&play";
+    let Some(line) = request.split("\r\n").next() else {
+        return false;
+    };
+    let mut parts = line.split(' ');
+    let valid_line = matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (
+            Some("GET"),
+            Some(TARGET),
+            Some("HTTP/1.0" | "HTTP/1.1"),
+            None
+        )
+    );
+    valid_line
+        && request
+            .split("\r\n")
+            .skip(1)
+            .filter(|line| !line.is_empty())
+            .all(|line| {
+                line.split_once(':').is_some_and(|(name, value)| {
+                    !name.is_empty()
+                        && name.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
+                        })
+                        && value
+                            .bytes()
+                            .all(|byte| byte == b'\t' || (0x20..=0x7e).contains(&byte))
+                })
+            })
+}
+
+#[cfg(unix)]
+#[test]
+fn video_fixture_ignores_abandoned_requests_and_rejects_wrong_complete_requests() {
+    use std::io::Cursor;
+
+    for partial in [
+        b"".as_slice(),
+        b"GET /stream?link=abc HTTP/1.1\r\nHost: local".as_slice(),
+    ] {
+        assert!(
+            read_fixture_headers(Cursor::new(partial))
+                .unwrap()
+                .is_none()
+        );
+    }
+    let valid = b"GET /stream?link=0123456789abcdef0123456789abcdef01234567&index=1&play HTTP/1.1\r\nHost: local\r\n\r\n";
+    assert!(fixture_request_is_expected(
+        &read_fixture_headers(Cursor::new(valid)).unwrap().unwrap()
+    ));
+    for wrong in [
+        "POST /stream?link=0123456789abcdef0123456789abcdef01234567&index=1&play HTTP/1.1\r\n\r\n",
+        "GET /stream?link=wrong HTTP/1.1\r\n\r\n",
+        "GET /stream?link=0123456789abcdef0123456789abcdef01234567&index=1&play HTTP/1.1\r\ninvalid-header\r\n\r\n",
+    ] {
+        assert!(!fixture_request_is_expected(
+            &read_fixture_headers(Cursor::new(wrong)).unwrap().unwrap()
+        ));
+    }
+    assert!(read_fixture_headers(Cursor::new(vec![b'x'; 8192])).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn video_fixture_reads_fragmented_request_from_nonblocking_accepted_socket() {
+    use std::{
+        io::{Read, Write},
+        net::{TcpListener, TcpStream},
+        sync::mpsc,
+    };
+
+    struct ObservedReader {
+        socket: TcpStream,
+        first_byte: Option<mpsc::Sender<()>>,
+    }
+
+    impl Read for ObservedReader {
+        fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+            let count = self.socket.read(bytes)?;
+            if count > 0
+                && let Some(signal) = self.first_byte.take()
+            {
+                signal.send(()).unwrap();
+            }
+            Ok(count)
+        }
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (observed, first_byte) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (socket, _) = listener.accept().unwrap();
+        socket.set_nonblocking(true).unwrap();
+        prepare_fixture_socket(&socket).unwrap();
+        let request = read_fixture_headers(ObservedReader {
+            socket,
+            first_byte: Some(observed),
+        })
+        .unwrap()
+        .unwrap();
+        assert!(fixture_request_is_expected(&request));
+    });
+    let mut client = TcpStream::connect(address).unwrap();
+    client.write_all(b"GET /stream?link=").unwrap();
+    first_byte.recv_timeout(Duration::from_secs(2)).unwrap();
+    thread::sleep(Duration::from_millis(100));
+    client.write_all(b"0123456789abcdef0123456789abcdef01234567&index=1&play HTTP/1.1\r\nHost: local\r\n\r\n").unwrap();
+    server.join().unwrap();
+}
+
+#[cfg(unix)]
 #[test]
 #[ignore = "requires packaged libmpv with network and software video support"]
 fn unix_network_video_uses_relay_and_confirms_seek() {
     use std::{
-        io::{Read, Write},
-        net::TcpListener,
+        io::Write,
+        net::{TcpListener, TcpStream},
         sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     };
 
@@ -160,6 +317,8 @@ fn unix_network_video_uses_relay_and_confirms_seek() {
     let stopped = Arc::new(AtomicBool::new(false));
     let ranges = Arc::new(AtomicUsize::new(0));
     let rejected = Arc::new(AtomicUsize::new(0));
+    let abandoned = Arc::new(AtomicUsize::new(0));
+    let server_abandoned = abandoned.clone();
     let server_rejected = rejected.clone();
     let server_stopped = stopped.clone();
     let server_ranges = ranges.clone();
@@ -174,19 +333,16 @@ fn unix_network_video_uses_relay_and_confirms_seek() {
                 }
                 Err(error) => panic!("fixture accept: {error}"),
             };
-            socket
-                .set_read_timeout(Some(Duration::from_secs(3)))
-                .unwrap();
-            let mut request = Vec::new();
-            let mut byte = [0];
-            while !request.ends_with(b"\r\n\r\n") && request.len() < 8192 {
-                if socket.read_exact(&mut byte).is_err() {
-                    break;
-                }
-                request.push(byte[0]);
-            }
-            let text = String::from_utf8(request).unwrap();
-            assert!(text.starts_with("GET /stream?link="));
+            prepare_fixture_socket(&socket).unwrap();
+            let Some(text) = read_fixture_headers(&mut socket).expect("invalid fixture headers")
+            else {
+                server_abandoned.fetch_add(1, Ordering::Release);
+                continue;
+            };
+            assert!(
+                fixture_request_is_expected(&text),
+                "unexpected complete fixture request: {text:?}"
+            );
             let identity = text.lines().any(|line| {
                 line.split_once(':').is_some_and(|(name, value)| {
                     name.eq_ignore_ascii_case("accept-encoding")
@@ -236,6 +392,15 @@ fn unix_network_video_uses_relay_and_confirms_seek() {
             let _ = socket.write_all(&data[start..=end]);
         }
     });
+    drop(TcpStream::connect(address).unwrap());
+    let mut partial = TcpStream::connect(address).unwrap();
+    partial.write_all(b"GET /stream?link=").unwrap();
+    drop(partial);
+    let abandoned_deadline = Instant::now() + Duration::from_secs(8);
+    while abandoned.load(Ordering::Acquire) < 2 && Instant::now() < abandoned_deadline {
+        thread::sleep(VIDEO_TICK);
+    }
+    assert_eq!(abandoned.load(Ordering::Acquire), 2);
     let stream = TorrServerStream::parse(&format!(
         "http://{address}/stream?link=0123456789abcdef0123456789abcdef01234567&index=1&play"
     ))
@@ -304,6 +469,6 @@ fn unix_network_video_uses_relay_and_confirms_seek() {
     stopped.store(true, Ordering::Release);
     server.join().unwrap();
     println!(
-        "packaged libmpv network relay: frame, Range and confirmed seek 6000 ms; direct opener rejected"
+        "packaged libmpv network relay: abandoned requests ignored; frame, Range and confirmed seek 6000 ms; direct opener rejected"
     );
 }
