@@ -10,8 +10,8 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde_json::{Value, json};
 
 use super::{
-    Scene, focus, focused, frame, key, named, node, press, require, shader_with_artwork_palette,
-    snapshot, wait,
+    Scene, focus, focused, frame, key, named, nav, node, press, require,
+    shader_with_artwork_palette, snapshot, wait,
 };
 use crate::render_image;
 
@@ -25,6 +25,7 @@ pub(super) async fn verify(
     output: &Path,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
+    nav::verify_imported_library_rows(window, scene, output, cx).await?;
     let raw = AnyWindowHandle::from(window);
     let mut report = Vec::new();
     for (collection, wide, compact) in [
@@ -215,11 +216,7 @@ pub(super) async fn verify(
                 selected(&view, mode) && node(&view, SIZE).is_none(),
                 "Список и компактный вид должны иметь выбранный переключатель без шкалы карточек.",
             )?;
-            require(
-                window.update(cx, |view, _, _| view.saved_collection_view_for_capture())?
-                    == Some((mode, 256)),
-                "Вид и масштаб нужно сохранить в профиле.",
-            )?;
+            wait_for_saved_view(window, mode, 256, cx).await?;
         }
 
         if collection == "playlists" {
@@ -254,11 +251,7 @@ pub(super) async fn verify(
             key(raw, "right", cx)?;
             snapshot(raw, cx)?;
         }
-        require(
-            window.update(cx, |view, _, _| view.saved_collection_view_for_capture())?
-                == Some(("grid", size as u16)),
-            "После проверки профиль должен вернуть исходные параметры сетки.",
-        )?;
+        wait_for_saved_view(window, "grid", size as u16, cx).await?;
         report.push(
             json!({ "collection": collection, "card_before_dip": initial.0,
             "card_after_dip": enlarged.0, "zoom_frames_dip": zoom_frames,
@@ -270,6 +263,29 @@ pub(super) async fn verify(
         serde_json::to_vec_pretty(&report)?,
     )?;
     Ok(())
+}
+
+async fn wait_for_saved_view(
+    window: WindowHandle<MainView>,
+    mode: &str,
+    edge: u16,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    wait(
+        cx,
+        "завершение записи вида коллекции",
+        |cx| {
+            window.update(cx, |view, _, _| {
+                (!view.collection_views_saving_for_capture()).then_some(())
+            })
+        },
+    )
+    .await?;
+    let saved = window.update(cx, |view, _, _| view.saved_collection_view_for_capture())?;
+    require(
+        saved == Some((mode, edge)),
+        &format!("В профиле ожидался вид {mode} с обложкой {edge} DIP, получено {saved:?}."),
+    )
 }
 
 fn pin_count(database: &Connection) -> gpui::Result<i64> {

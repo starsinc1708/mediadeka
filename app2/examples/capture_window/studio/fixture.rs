@@ -23,7 +23,7 @@ pub(super) const SPECTRUM_TONES: [(&str, f64); 3] = [
     ("Голоса вдали", 8000.),
 ];
 
-const TRACKS: [(&str, &str, &str, f64); 8] = [
+pub(super) const TRACKS: [(&str, &str, &str, f64); 8] = [
     (
         SPECTRUM_TONES[0].0,
         "Полярная линия",

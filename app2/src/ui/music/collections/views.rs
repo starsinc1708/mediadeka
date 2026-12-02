@@ -316,6 +316,10 @@ impl MainView {
 
 #[cfg(feature = "capture")]
 impl MainView {
+    pub fn collection_views_saving_for_capture(&self) -> bool {
+        self.music.collection_views.is_saving()
+    }
+
     pub fn saved_collection_view_for_capture(&self) -> Option<(&'static str, u16)> {
         let kind = self.music_page().library_tab()?.collection_kind()?;
         let saved = Store::open_default().ok()?.collection_display(kind).ok()?;

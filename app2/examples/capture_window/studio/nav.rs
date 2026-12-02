@@ -1,12 +1,12 @@
-use std::{path::Path, time::Duration};
+use std::{collections::HashSet, path::Path, time::Duration};
 
 use gpui::{AnyWindowHandle, AsyncApp, Keystroke, WindowHandle};
 use mediadeka::MainView;
 use serde_json::Value;
 
 use super::{
-    Scene, dispatch, focus, focused, frame, key, named, node, node_label, press, queue_candidate,
-    require, snapshot, wait,
+    Scene, dispatch, fixture, focus, focused, frame, key, named, node, node_label, press,
+    queue_candidate, require, snapshot, wait,
 };
 
 struct Section {
@@ -40,6 +40,69 @@ const PLAYLISTS: Section = Section {
     title: "Плейлисты",
     count: "1 плейлист",
 };
+
+pub(super) async fn verify_imported_library_rows(
+    window: WindowHandle<MainView>,
+    scene: Scene,
+    output: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let raw = AnyWindowHandle::from(window);
+    let expanded = scene.width == 1920.;
+    for (section, artifact, full_count) in [
+        (&TRACKS, "library-tracks", fixture::TRACKS.len()),
+        (&ARTISTS, "library-artists", 6),
+    ] {
+        let tracks = section.rail == TRACKS.rail;
+        let control = if expanded || tracks {
+            section.rail
+        } else {
+            section.tab
+        };
+        press(raw, &named(control), cx)?;
+        await_section(raw, section, cx).await?;
+        let tree = frame(raw, scene, output, artifact, cx)?;
+        check_selection(&tree, section, expanded)?;
+        let mut entries = HashSet::new();
+        for index in 0..full_count {
+            if let Some(label) = node_label(&tree, &format!("library-row-{index}")) {
+                require(
+                    imported_identity(label, tracks)
+                        .is_some_and(|identity| entries.insert(identity)),
+                    &format!("В разделе {} неожиданная строка {label:?}.", section.title),
+                )?;
+            }
+        }
+        require(
+            entries.len() >= if expanded { full_count } else { 2 },
+            &format!(
+                "В разделе {} не видны импортированные строки: {entries:?}.",
+                section.title
+            ),
+        )?;
+    }
+    Ok(())
+}
+
+fn imported_identity(label: &str, tracks: bool) -> Option<&str> {
+    let mut fields = label.split(" · ");
+    if tracks {
+        if fields.next()? != "Слушать" {
+            return None;
+        }
+        let metadata = (fields.next()?, fields.next()?, fields.next()?);
+        fixture::TRACKS
+            .iter()
+            .any(|&(title, artist, album, _)| (title, artist, album) == metadata)
+            .then_some(metadata.0)
+    } else {
+        let artist = fields.next()?;
+        fixture::TRACKS
+            .iter()
+            .any(|&(_, expected, _, _)| expected == artist)
+            .then_some(artist)
+    }
+}
 
 pub(super) async fn verify(
     window: WindowHandle<MainView>,
