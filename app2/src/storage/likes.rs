@@ -1,9 +1,13 @@
 use std::{
     collections::HashSet,
+    fs::{File, OpenOptions, TryLockError},
     sync::atomic::{AtomicBool, AtomicI64, Ordering},
+    thread,
+    time::{Duration, Instant},
 };
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use sha2::{Digest, Sha256};
 
 use crate::{
     music::likes::{LikeIdentity, timestamp_ms},
@@ -45,6 +49,9 @@ CREATE TABLE like_destinations (
 
 // Collection reads on some services remain stale briefly after a confirmed write.
 const REMOTE_SETTLE_MS: i64 = 120_000;
+const LIKE_LOCK_SLOTS: u8 = 64;
+const LIKE_LOCK_WAIT: Duration = Duration::from_secs(2);
+const LIKE_LOCK_POLL: Duration = Duration::from_millis(25);
 static LAST_LIKE_WRITE: AtomicI64 = AtomicI64::new(0);
 
 impl Store {
@@ -251,6 +258,32 @@ impl Store {
                 ))
             })
             .collect()
+    }
+
+    pub(crate) fn lock_remote_like_send(
+        &self,
+        target: &LikeIdentity,
+        cancelled: &AtomicBool,
+    ) -> Result<Option<File>> {
+        let slot = Sha256::digest(serde_json::to_vec(target)?)[0] % LIKE_LOCK_SLOTS;
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.directory().join(format!("like-send-{slot:02x}.lock")))?;
+        let deadline = Instant::now() + LIKE_LOCK_WAIT;
+        while !cancelled.load(Ordering::Relaxed) {
+            match lock.try_lock() {
+                Ok(()) => return Ok(Some(lock)),
+                Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    thread::sleep(LIKE_LOCK_POLL);
+                }
+                Err(TryLockError::WouldBlock) => break,
+                Err(TryLockError::Error(error)) => return Err(error.into()),
+            }
+        }
+        Ok(None)
     }
 
     pub(crate) fn record_remote_like_intent(

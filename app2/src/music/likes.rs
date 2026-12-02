@@ -1,10 +1,6 @@
-use std::{
-    collections::HashMap,
-    path::PathBuf,
-    sync::{
-        Arc, LazyLock, Mutex, Weak,
-        atomic::{AtomicBool, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
 };
 
 use serde::{Deserialize, Serialize};
@@ -111,24 +107,6 @@ pub(crate) struct RemoteIntent {
     recording: Match,
     liked: bool,
     written_at_ms: i64,
-}
-
-type LikeSendLocks = HashMap<(PathBuf, LikeIdentity), Weak<Mutex<()>>>;
-
-fn like_send_lock(store: &Store, target: &LikeIdentity) -> Arc<Mutex<()>> {
-    static LOCKS: LazyLock<Mutex<LikeSendLocks>> = LazyLock::new(Mutex::default);
-    let mut locks = LOCKS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    locks.retain(|_, lock| lock.strong_count() != 0);
-    let lock = locks
-        .entry((store.directory().into(), target.clone()))
-        .or_default();
-    lock.upgrade().unwrap_or_else(|| {
-        let current = Arc::new(Mutex::new(()));
-        *lock = Arc::downgrade(&current);
-        current
-    })
 }
 
 pub(crate) fn timestamp_ms() -> i64 {
@@ -396,13 +374,13 @@ pub(crate) fn set_remote(
         .profile
         .as_deref()
         .expect("a remote intent has a profile");
-    let lock = like_send_lock(store, &target);
-    let _guard = lock
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = store
+        .lock_remote_like_send(&target, cancelled)
+        .map_err(message)?;
     if cancelled.load(Ordering::Relaxed) {
         return Err("Сохранение отменено.".into());
     }
+    let _guard = guard.ok_or("Отметка ожидает отправки. Другая отправка ещё выполняется.")?;
     let (mut account, mut credentials) =
         remote_account_access(store, provider, profile, cancelled)?;
     if explicit_match {
@@ -515,10 +493,9 @@ pub(crate) fn replay_pending(store: &Store, account: &Account, cancelled: &Atomi
             profile: Some(account.profile.id.clone()),
             id,
         };
-        let lock = like_send_lock(store, &target);
-        let _guard = lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Ok(Some(_guard)) = store.lock_remote_like_send(&target, cancelled) else {
+            continue;
+        };
         if cancelled.load(Ordering::Relaxed) {
             return;
         }

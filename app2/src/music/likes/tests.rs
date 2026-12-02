@@ -181,8 +181,10 @@ fn remote_like_intent_survives_the_first_network_failure() {
 #[test]
 fn late_foreground_like_preserves_the_newer_unlike_for_reconnect_replay() {
     use std::{
-        io::{BufRead, BufReader, Write},
+        env, fs,
+        io::{BufRead, BufReader, Read, Write},
         net::TcpListener,
+        process::{Command, Stdio},
         sync::mpsc,
         thread,
         time::{Duration, Instant},
@@ -191,13 +193,68 @@ fn late_foreground_like_preserves_the_newer_unlike_for_reconnect_replay() {
     use crate::providers::{Capabilities, Profile, Session};
 
     const ID: &str = "29ef048cedd44ff8b81c413058f60d00";
-    const WAIT: Duration = Duration::from_secs(8);
+    const WAIT: Duration = Duration::from_secs(15);
+    const TEST: &str =
+        "music::likes::tests::late_foreground_like_preserves_the_newer_unlike_for_reconnect_replay";
+    const CHILD: &str = "MEDIADEKA_TEST_LIKE_RACE_CHILD";
+    const STORE: &str = "MEDIADEKA_TEST_LIKE_RACE_STORE";
+    const TIMED_OUT: &str = "replay-lock-timed-out";
+    let provider = ProviderId::Jellyfin;
+    let destination_for = |profile: &str| Destination {
+        provider: Some(provider),
+        profile: Some(profile.into()),
+        state: State::Unmatched,
+    };
+    let recording = Match {
+        reference: ObjectRef::native(provider, ObjectKind::Track, ID.into()).unwrap(),
+        track: track(
+            ID,
+            Some(Media::Provider {
+                provider,
+                id: ID.into(),
+            }),
+        ),
+    };
+    let cancelled = AtomicBool::new(false);
+    if let Ok(role) = env::var(CHILD) {
+        let store = Store::open(env::var_os(STORE).unwrap()).unwrap();
+        let account = store.preferred_account(provider).unwrap().unwrap();
+        match role.as_str() {
+            "foreground" => {
+                let source = Subject::new(
+                    &PlaylistKey::Local(0),
+                    &track("local-copy", Some(Media::File("fixture.wav".into()))),
+                )
+                .unwrap();
+                let row = destination_for(&account.profile.id);
+                let first =
+                    stage_remote_intent(&store, &row, &recording, true, &cancelled).unwrap();
+                assert!(
+                    set_remote(&store, &source, first, false, &cancelled)
+                        .unwrap()
+                        .is_none()
+                );
+            }
+            "replay" => {
+                replay_pending(&store, &account, &cancelled);
+                let pending = store.pending_remote_likes(&account).unwrap();
+                assert_eq!(pending.len(), 1);
+                assert_eq!(pending[0].0, ID);
+                assert!(pending[0].1.is_none());
+                fs::write(store.directory().join(TIMED_OUT), []).unwrap();
+                std::io::stdin().read_exact(&mut [0]).unwrap();
+                replay_pending(&store, &account, &cancelled);
+            }
+            _ => panic!("unknown test child role"),
+        }
+        return;
+    }
+
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let server = format!("http://{}/", listener.local_addr().unwrap());
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path()).unwrap();
-    let provider = ProviderId::Jellyfin;
     let session = Session {
         provider,
         profile: Profile {
@@ -218,21 +275,6 @@ fn late_foreground_like_preserves_the_newer_unlike_for_reconnect_replay() {
     let profile = &session.profile.id;
     assert!(store.use_account(&session, || Some(()), || {}).unwrap());
     let account = store.account(provider, profile).unwrap().unwrap();
-    let recording = Match {
-        reference: ObjectRef::native(provider, ObjectKind::Track, ID.into()).unwrap(),
-        track: track(
-            ID,
-            Some(Media::Provider {
-                provider,
-                id: ID.into(),
-            }),
-        ),
-    };
-    let source = Subject::new(
-        &PlaylistKey::Local(0),
-        &track("local-copy", Some(Media::File("fixture.wav".into()))),
-    )
-    .unwrap();
     let native = Subject::new(
         &PlaylistKey::Source {
             provider,
@@ -242,14 +284,7 @@ fn late_foreground_like_preserves_the_newer_unlike_for_reconnect_replay() {
         &recording.track,
     )
     .unwrap();
-    let destination = Destination {
-        provider: Some(provider),
-        profile: Some(profile.clone()),
-        state: State::Ready {
-            recording: Arc::new(recording.clone()),
-            liked: Some(false),
-        },
-    };
+    let destination = destination_for(profile);
     let (sent, in_flight) = mpsc::channel();
     let (finish, release) = mpsc::channel();
     let server = thread::spawn(move || {
@@ -297,23 +332,34 @@ fn late_foreground_like_preserves_the_newer_unlike_for_reconnect_replay() {
             &|| {},
         );
     });
-    let cancelled = AtomicBool::new(false);
-    let first = stage_remote_intent(&store, &destination, &recording, true, &cancelled).unwrap();
-    let worker_store = store.clone();
-    let worker = thread::spawn(move || {
-        set_remote(
-            &worker_store,
-            &source,
-            first,
-            false,
-            &AtomicBool::new(false),
-        )
-    });
+    let child = |role: &str| {
+        Command::new(env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture"])
+            .env(CHILD, role)
+            .env(STORE, directory.path())
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let mut foreground = child("foreground");
     in_flight.recv_timeout(WAIT).unwrap();
     let latest = stage_remote_intent(&store, &destination, &recording, false, &cancelled).unwrap();
-    assert!(like_send_lock(&store, &latest.target).try_lock().is_err());
+    let mut replay = child("replay");
+    let timed_out = directory.path().join(TIMED_OUT);
+    let deadline = Instant::now() + WAIT;
+    while !timed_out.is_file() {
+        assert!(
+            Instant::now() < deadline,
+            "replay did not report waiting for the lock"
+        );
+        assert!(
+            replay.try_wait().unwrap().is_none(),
+            "replay exited before the barrier"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
     finish.send(()).unwrap();
-    assert!(worker.join().unwrap().unwrap().is_none());
+    assert!(foreground.wait().unwrap().success());
     assert_eq!(
         store.pending_remote_likes(&account).unwrap(),
         [(ID.into(), None, latest.written_at_ms)],
@@ -329,7 +375,8 @@ fn late_foreground_like_preserves_the_newer_unlike_for_reconnect_replay() {
     let reopened = Store::open(directory.path()).unwrap();
     let current = reopened.account(provider, profile).unwrap().unwrap();
     assert_ne!(current, account);
-    replay_pending(&reopened, &account, &cancelled);
+    replay.stdin.take().unwrap().write_all(&[1]).unwrap();
+    assert!(replay.wait().unwrap().success());
     server.join().unwrap();
     assert!(reopened.pending_remote_likes(&current).unwrap().is_empty());
     assert_eq!(
