@@ -137,7 +137,10 @@ impl Pool {
                 .await
                 .expect("blocking pool queue is static");
             let abandoned = Arc::new(AtomicBool::new(false));
-            let _guard = Abandon(Arc::clone(&abandoned));
+            let _guard = Abandon {
+                shared: Arc::clone(&shared),
+                abandoned: Arc::clone(&abandoned),
+            };
             let job: Job = Box::new(move || {
                 let value = catch_unwind(AssertUnwindSafe(work));
                 let _ = done.send_blocking(value);
@@ -177,11 +180,16 @@ impl Shared {
                 .iter()
                 .position(|entry| entry.priority == Priority::Interactive)
             {
-                return queue
+                let entry = queue
                     .remove(index)
                     .expect("the interactive entry exists in the queue");
+                drop(queue);
+                let _ = self.slots_receiver.try_recv();
+                return entry;
             }
             if let Some(entry) = queue.pop_front() {
+                drop(queue);
+                let _ = self.slots_receiver.try_recv();
                 return entry;
             }
             queue = self
@@ -192,11 +200,27 @@ impl Shared {
     }
 }
 
-struct Abandon(Arc<AtomicBool>);
+struct Abandon {
+    shared: Arc<Shared>,
+    abandoned: Arc<AtomicBool>,
+}
 
 impl Drop for Abandon {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
+        self.abandoned.store(true, Ordering::Release);
+        let mut queue = self
+            .shared
+            .queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entry = queue
+            .iter()
+            .position(|entry| Arc::ptr_eq(&entry.abandoned, &self.abandoned))
+            .and_then(|index| queue.remove(index));
+        drop(queue);
+        if entry.is_some() {
+            let _ = self.shared.slots_receiver.try_recv();
+        }
     }
 }
 
@@ -206,7 +230,6 @@ fn worker(shared: &Shared) {
         if !entry.abandoned.load(Ordering::Acquire) {
             let _ = catch_unwind(AssertUnwindSafe(entry.job));
         }
-        let _ = shared.slots_receiver.try_recv();
     }
 }
 
@@ -350,7 +373,7 @@ mod tests {
 
     #[test]
     fn dropping_a_queued_job_skips_it_and_releases_capacity() {
-        let pool = Pool::new("test-abandon", 1, 2);
+        let pool = Pool::new("test-abandon", 1, 1);
         let (release, released) = std::sync::mpsc::channel();
         let started = Arc::new(Barrier::new(2));
         let running = Arc::clone(&started);
@@ -370,10 +393,14 @@ mod tests {
         let waker = std::task::Waker::noop();
         let mut context = std::task::Context::from_waker(waker);
         assert!(queued.as_mut().poll(&mut context).is_pending());
+        assert!(!pool.try_spawn(|| {}));
         drop(queued);
+        let (finished, result) = std::sync::mpsc::channel();
+        assert!(pool.try_spawn(move || finished.send(1).unwrap()));
+        assert!(result.try_recv().is_err());
         release.send(()).unwrap();
         first.join().unwrap();
-        assert_eq!(block_on(pool.dispatch(Priority::Interactive, || 1)), 1);
+        assert_eq!(result.recv().unwrap(), 1);
         assert_eq!(executed.load(Ordering::Relaxed), 0);
     }
 
@@ -391,6 +418,7 @@ mod tests {
             }));
         });
         started.wait();
+        assert!(pool.try_spawn(|| {}));
         let rejected = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&rejected);
         assert!(!pool.try_spawn(move || {
