@@ -12,11 +12,15 @@ use crate::storage::{Store, StoreError};
 
 use super::mpv::{Event, Mpv, SoftwareVideo};
 
+mod relay;
+pub(crate) mod source;
 #[cfg(test)]
 pub(crate) mod tests;
+use source::{TorrServerStream, VideoSource};
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(8);
 const VIDEO_TICK: Duration = Duration::from_millis(8);
+const STREAM_OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_WIDTH: u32 = 960;
 const MAX_HEIGHT: u32 = 540;
 
@@ -89,11 +93,18 @@ impl Session {
         path: PathBuf,
         frame: impl FnMut(Frame) + Send + 'static,
     ) -> std::io::Result<Self> {
-        Self::spawn(path, Store::open_default, frame)
+        Self::spawn(VideoSource::File(path), Store::open_default, frame)
+    }
+
+    pub(crate) fn open_torrserver(
+        stream: TorrServerStream,
+        frame: impl FnMut(Frame) + Send + 'static,
+    ) -> std::io::Result<Self> {
+        Self::spawn(VideoSource::TorrServer(stream), Store::open_default, frame)
     }
 
     fn spawn(
-        path: PathBuf,
+        source: VideoSource,
         open_store: impl FnOnce() -> Result<Store, StoreError> + Send + 'static,
         frame: impl FnMut(Frame) + Send + 'static,
     ) -> std::io::Result<Self> {
@@ -107,7 +118,7 @@ impl Session {
                 let _finished = worker_finished;
                 let mut playback = Playback::default();
                 playback.snapshot.status = match playback.run(
-                    path,
+                    source,
                     open_store,
                     &receiver,
                     |state| {
@@ -199,24 +210,54 @@ impl SeekAction {
 impl Playback {
     fn run(
         &mut self,
-        path: PathBuf,
+        source: VideoSource,
         open_store: impl FnOnce() -> Result<Store, StoreError>,
         receiver: &Receiver<Command>,
         mut publish: impl FnMut(&Snapshot),
         mut frame: impl FnMut(Frame),
     ) -> Result<Option<Checkpoint>, String> {
-        let (path, key) =
-            local_file(&path).map_err(|error| format!("Не удалось открыть видео: {error}"))?;
-        let input = path.to_str().ok_or("Недопустимый путь к видео.")?;
+        let (input, key, network, _relay) = match source {
+            VideoSource::File(path) => {
+                let (path, key) = local_file(&path)
+                    .map_err(|error| format!("Не удалось открыть видео: {error}"))?;
+                (
+                    path.to_str()
+                        .ok_or("Недопустимый путь к видео.")?
+                        .to_owned(),
+                    key,
+                    false,
+                    None,
+                )
+            }
+            VideoSource::TorrServer(stream) => {
+                let relay = relay::Relay::start(&stream)
+                    .map_err(|_| "Не удалось открыть локальный канал видео.")?;
+                (
+                    format!("ffmpeg://{}", relay.input()),
+                    stream.key(),
+                    true,
+                    Some(relay),
+                )
+            }
+        };
         let store = open_store().map_err(|error| error.to_string())?;
         self.snapshot.position_ms = store
             .video_position(&key)
             .map_err(|error| error.to_string())?;
-        let mpv = Mpv::open_video()?;
+        let mpv = if network {
+            Mpv::open_torrserver_video()?
+        } else {
+            Mpv::open_video()?
+        };
         let mut video = SoftwareVideo::new(&mpv)?;
         let options = format!("start={:.3}", seconds(self.snapshot.position_ms));
-        mpv.video_command(&["loadfile", input, "replace", "-1", &options])?;
-        let deadline = Instant::now() + OPEN_TIMEOUT;
+        mpv.video_command(&["loadfile", &input, "replace", "-1", &options])?;
+        let deadline = Instant::now()
+            + if network {
+                STREAM_OPEN_TIMEOUT
+            } else {
+                OPEN_TIMEOUT
+            };
         let mut previous = self.snapshot.clone();
         loop {
             let next_tick = Instant::now() + VIDEO_TICK;
@@ -251,7 +292,7 @@ impl Playback {
                 self.update_checkpoint(key);
             }
             if self.snapshot.status == Status::Loading && Instant::now() >= deadline {
-                return Err("Не удалось получить видеокадр из файла.".into());
+                return Err("Не удалось получить видеокадр.".into());
             }
             if self.snapshot != previous {
                 publish(&self.snapshot);

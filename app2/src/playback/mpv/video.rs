@@ -49,7 +49,20 @@ pub(in crate::playback) struct SoftwareVideo<'a> {
 
 impl Mpv {
     pub(in crate::playback) fn open_video() -> Result<Self, String> {
-        let mpv = Self::initialize(&[
+        Self::open_video_with(false)
+    }
+
+    pub(in crate::playback) fn open_torrserver_video() -> Result<Self, String> {
+        Self::open_video_with(true)
+    }
+
+    fn open_video_with(network: bool) -> Result<Self, String> {
+        let protocols = if network {
+            c"format_whitelist=[avi,matroska,mov,mpeg,mpegts,ogg],protocol_whitelist=[http,tcp]"
+        } else {
+            c"format_whitelist=[avi,matroska,mov,mpeg,mpegts,ogg],protocol_whitelist=file"
+        };
+        let mut options = vec![
             (c"vid", c"auto"),
             (c"vo", c"libmpv"),
             (c"pause", c"yes"),
@@ -57,12 +70,16 @@ impl Mpv {
             (c"audio-fallback-to-null", c"yes"),
             (c"autoload-files", c"no"),
             (c"access-references", c"no"),
+            (c"network-timeout", c"15"),
             (c"demuxer", c"lavf"),
-            (
-                c"demuxer-lavf-o",
-                c"format_whitelist=[avi,matroska,mov,mpeg,mpegts,ogg],protocol_whitelist=file",
-            ),
-        ])?;
+            (c"demuxer-lavf-o", protocols),
+        ];
+        if network {
+            options.push((c"tls-verify", c"yes"));
+            options.push((c"http-proxy", c"none"));
+            options.push((c"stream-lavf-o", c"protocol_whitelist=[http,tcp]"));
+        }
+        let mpv = Self::initialize(&options)?;
         for (name, format) in [
             (c"pause", FORMAT_FLAG),
             (c"time-pos", FORMAT_DOUBLE),

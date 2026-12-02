@@ -11,6 +11,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 
 use super::*;
+mod torrserver;
 use crate::{
     playback::{Playback, QueueEntry, SoundSource},
     playlist::{Media, PlaylistKey, PlaylistTrack},

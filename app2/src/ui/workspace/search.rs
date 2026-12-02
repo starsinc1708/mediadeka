@@ -23,6 +23,7 @@ pub(in crate::ui) struct SearchBar {
     history: Vec<String>,
     pub(super) highlighted: Option<usize>,
     hide_suggestions: bool,
+    torrserver_input: bool,
     _submit_subscription: Subscription,
 }
 
@@ -36,6 +37,7 @@ impl SearchBar {
         let submit_subscription =
             cx.subscribe_in(&field, window, |view, _, event, window, cx| match event {
                 TextInputEvent::Submit(_) => view.submit_toolbar_search(window, cx),
+                TextInputEvent::Change(_) if view.workspace.search.torrserver_input => {}
                 TextInputEvent::Change(_) if !view.workspace.search.history.is_empty() => {
                     let search = &mut view.workspace.search;
                     search.highlighted = None;
@@ -51,6 +53,7 @@ impl SearchBar {
             history: Vec::new(),
             highlighted: None,
             hide_suggestions: false,
+            torrserver_input: false,
             _submit_subscription: submit_subscription,
         }
     }
@@ -66,6 +69,7 @@ impl SearchBar {
     /// Show the query of the current `Search` route. Other routes keep the
     /// field empty, so typed text never changes the route by itself.
     pub(super) fn show_route(&mut self, route: &Route, cx: &mut Context<MainView>) {
+        self.torrserver_input = false;
         let query = match route {
             Route::Search { query, .. } => query.as_str(),
             _ => "",
@@ -73,6 +77,7 @@ impl SearchBar {
         self.highlighted = None;
         self.hide_suggestions = !query.is_empty();
         self.field.update(cx, |field, cx| {
+            field.set_placeholder("Поиск по всей музыке", cx);
             if field.text() != query {
                 field.set_text(query, cx);
             }
@@ -93,6 +98,17 @@ impl SearchBar {
         cx.notify();
     }
 
+    pub(super) fn focus_global(&mut self, window: &mut Window, cx: &mut Context<MainView>) {
+        if self.torrserver_input {
+            self.torrserver_input = false;
+            self.field.update(cx, |field, cx| {
+                field.set_text("", cx);
+                field.set_placeholder("Поиск по всей музыке", cx);
+            });
+        }
+        self.focus(window, cx);
+    }
+
     /// Esc in the field returns the route query and the focus that Ctrl+K
     /// interrupted, or the window root when there was no previous focus.
     pub(in crate::ui) fn dismiss(
@@ -102,10 +118,13 @@ impl SearchBar {
         window: &mut Window,
         cx: &mut Context<MainView>,
     ) {
+        self.torrserver_input = false;
         self.highlighted = None;
         self.hide_suggestions = true;
-        self.field
-            .update(cx, |field, cx| field.set_text(route_query, cx));
+        self.field.update(cx, |field, cx| {
+            field.set_text(route_query, cx);
+            field.set_placeholder("Поиск по всей музыке", cx);
+        });
         match self.previous_focus.take() {
             Some(previous) => window.focus(&previous, cx),
             None => window.focus(root, cx),
@@ -114,7 +133,9 @@ impl SearchBar {
     }
 
     pub(super) fn suggestions<'a>(&'a self, window: &Window, cx: &App) -> Vec<&'a str> {
-        if !(self.is_focused(window, cx) || self.suggestions_focus.contains_focused(window, cx)) {
+        if self.torrserver_input
+            || !(self.is_focused(window, cx) || self.suggestions_focus.contains_focused(window, cx))
+        {
             return Vec::new();
         }
         let text = self.text(cx);
@@ -148,7 +169,35 @@ impl SearchBar {
 }
 
 impl MainView {
-    pub(super) fn submit_toolbar_search(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn begin_torrserver_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.soloist.is_open() || self.is_settings_login() || self.state.home_view().is_none() {
+            return;
+        }
+        self.workspace.search.focus(window, cx);
+        self.workspace.search.torrserver_input = true;
+        self.workspace.search.hide_suggestions = true;
+        self.workspace.search.field.update(cx, |field, cx| {
+            field.set_placeholder("Ссылка потока TorrServer", cx);
+            field.set_text("http://127.0.0.1:8090/stream?link=&index=1&play", cx);
+        });
+        cx.notify();
+    }
+
+    pub(super) fn submit_toolbar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.search.torrserver_input {
+            let value = self.workspace.search.text(cx);
+            if let Some(stream) = crate::playback::video::source::TorrServerStream::parse(&value) {
+                self.dismiss_global_search(window, cx);
+                self.open_torrserver_video(stream, window, cx);
+            } else {
+                crate::ui::video::open_error(
+                    window,
+                    cx,
+                    "Введите ссылку TorrServer /stream с hash, index и play.",
+                );
+            }
+            return;
+        }
         self.workspace.search.record_query(cx);
         self.submit_global_search(window, cx);
         cx.notify();
@@ -201,5 +250,97 @@ impl MainView {
         window.prevent_default();
         cx.stop_propagation();
         cx.notify();
+    }
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::*;
+    use crate::{
+        appearance::Appearance,
+        state::{ActiveSession, HomeContent, HomeView, Intent, Screen},
+        ui::FocusGlobalSearch,
+    };
+    use gpui::TestAppContext;
+
+    #[test]
+    fn toolbar_enter_and_global_search_shortcut_use_the_correct_mode() {
+        const CHILD: &str = "MEDIADEKA_TORRSERVER_TOOLBAR_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            let profile = tempfile::tempdir().unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["ui::workspace::search::tests::toolbar_enter_and_global_search_shortcut_use_the_correct_mode", "--exact", "--nocapture"])
+                .env(CHILD, "1")
+                .env("MEDIADEKA_PROFILE_DIR", profile.path())
+                .output().unwrap();
+            assert!(
+                output.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let mut context = TestAppContext::single();
+        let window = context.add_window(|window, cx| {
+            crate::ui::theme::install(cx);
+            cx.bind_keys([gpui::KeyBinding::new("ctrl-k", FocusGlobalSearch, None)]);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut context, |view, _, cx| {
+                let startup = view.state.begin(Intent::Startup);
+                assert!(view.state.finish(
+                    &startup,
+                    Screen::Home(HomeView {
+                        session: ActiveSession::Guest,
+                        content: HomeContent::Loading,
+                        accounts: Vec::new(),
+                        switch_issue: None,
+                    })
+                ));
+                cx.notify();
+            })
+            .unwrap();
+        context.run_until_parked();
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), &context);
+        let button = visual
+            .debug_bounds("open-torrserver-video")
+            .unwrap()
+            .center();
+        visual.simulate_click(button, gpui::Modifiers::default());
+        window
+            .update(&mut context, |view, window, cx| {
+                assert!(view.workspace.search.torrserver_input);
+                assert!(view.workspace.search.suggestions(window, cx).is_empty());
+            })
+            .unwrap();
+        visual.simulate_keystrokes("ctrl-k");
+        window
+            .update(&mut context, |view, _, cx| {
+                assert!(!view.workspace.search.torrserver_input);
+                assert_eq!(view.workspace.search.text(cx), "");
+                view.workspace
+                    .search
+                    .field
+                    .update(cx, |field, cx| field.set_text("ordinary search", cx));
+            })
+            .unwrap();
+        visual.simulate_keystrokes("enter");
+        window.update(&mut context, |view, _, _| {
+            assert!(matches!(view.workspace.routes.current(), Route::Search { query, .. } if query == "ordinary search"));
+            assert!(!view.local_video.opening_or_open());
+        }).unwrap();
+        visual.simulate_click(button, gpui::Modifiers::default());
+        window.update(&mut context, |view, _, cx| {
+            assert!(view.workspace.search.torrserver_input);
+            view.workspace.search.field.update(cx, |field, cx| field.set_text("http://127.0.0.1:1/stream?link=0123456789abcdef0123456789abcdef01234567&index=1&play", cx));
+        }).unwrap();
+        visual.simulate_keystrokes("enter");
+        window
+            .update(&mut context, |view, _, _| {
+                assert!(view.local_video.opening_or_open());
+            })
+            .unwrap();
     }
 }

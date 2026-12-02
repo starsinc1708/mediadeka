@@ -1,6 +1,6 @@
 param(
     [ValidateNotNullOrEmpty()]
-    [ValidateSet('Navigation', 'Playback', 'Video', 'Prefetch', 'AudioPrefetch', 'Lifecycle')]
+    [ValidateSet('Navigation', 'Playback', 'Video', 'TorrServerVideo', 'Prefetch', 'AudioPrefetch', 'Lifecycle')]
     [string[]]$Scenario = @('Navigation', 'Playback', 'Prefetch', 'Lifecycle'),
     [string]$Mpv,
     [string]$Output
@@ -72,6 +72,15 @@ if ($Scenario -contains 'Video') {
         Audio = $true
         Test = 'playback::video::tests::sparse_video_keeps_old_checkpoint_until_mpv_confirms_seek'
         Environment = @{}
+    }
+}
+if ($Scenario -contains 'TorrServerVideo') {
+    $null = Get-Command ffmpeg -ErrorAction Stop
+    $cases += @{
+        Name = 'torrserver-video'
+        Audio = $true
+        Test = 'ui::video::tests::torrserver::native_torrserver_stream_restores_and_stops_offline'
+        Environment = @{ MEDIADEKA_TORRSERVER_VIDEO_EVIDENCE = (Join-Path $evidence 'torrserver-video') }
     }
 }
 if ($Scenario -contains 'Prefetch') {

@@ -7,7 +7,10 @@ use gpui::{
 };
 use guise::{VideoFrame, VideoView};
 
-use crate::playback::video::{Checkpoint, Command, Session, Snapshot, Status};
+use crate::playback::video::{
+    Checkpoint, Command, Session, Snapshot, Status,
+    source::{TorrServerStream, VideoSource},
+};
 
 use super::{
     Escape, MainView, ShiftTab, Tab,
@@ -30,6 +33,13 @@ const STATE_POLL: Duration = Duration::from_millis(80);
 pub(super) struct LocalVideo {
     picker: Option<Task<()>>,
     window: Option<WindowHandle<VideoWindow>>,
+}
+
+#[cfg(test)]
+impl LocalVideo {
+    pub(in crate::ui) fn opening_or_open(&self) -> bool {
+        self.picker.is_some() || self.window.is_some()
+    }
 }
 
 impl MainView {
@@ -66,6 +76,27 @@ impl MainView {
     }
 
     fn open_selected_video(&mut self, path: PathBuf, window: &Window, cx: &mut Context<Self>) {
+        self.open_video_source(VideoSource::File(path), window, cx);
+    }
+
+    pub(in crate::ui) fn open_torrserver_video(
+        &mut self,
+        stream: TorrServerStream,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.local_video.window.is_some_and(|handle| {
+            handle
+                .update(cx, |_, window, _| window.activate_window())
+                .is_ok()
+        }) || self.local_video.picker.is_some()
+        {
+            return;
+        }
+        self.open_video_source(VideoSource::TorrServer(stream), window, cx);
+    }
+
+    fn open_video_source(&mut self, source: VideoSource, window: &Window, cx: &mut Context<Self>) {
         let (handoff, stopped) = self.player.update(cx, PlayerBar::suspend_for_video);
         self.autoplay_player_changed(cx);
         self.local_video.picker = Some(cx.spawn_in(window, async move |view, cx| {
@@ -80,7 +111,7 @@ impl MainView {
                 let opened = stopped.and_then(|position| {
                     view.player
                         .update(cx, |bar, cx| bar.finish_video_suspend(position, cx));
-                    VideoWindow::open(path, view.player.downgrade(), handoff, cx)
+                    VideoWindow::open(source, view.player.downgrade(), handoff, cx)
                         .map_err(|error| error.to_string())
                 });
                 match opened {
@@ -96,7 +127,7 @@ impl MainView {
     }
 }
 
-fn open_error(window: &mut Window, cx: &mut App, error: &str) {
+pub(in crate::ui) fn open_error(window: &mut Window, cx: &mut App, error: &str) {
     drop(window.prompt(
         PromptLevel::Critical,
         "Не удалось открыть видео",
@@ -119,15 +150,18 @@ struct VideoWindow {
 
 impl VideoWindow {
     fn open(
-        path: PathBuf,
+        source: VideoSource,
         player: WeakEntity<PlayerBar>,
         handoff: u64,
         cx: &mut App,
     ) -> gpui::Result<WindowHandle<Self>> {
-        let title = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("Локальное видео");
+        let title = match &source {
+            VideoSource::File(path) => path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("Локальное видео"),
+            VideoSource::TorrServer(_) => "TorrServer",
+        };
         let bounds = Bounds::centered(None, size(px(880.), px(560.)), cx);
         cx.open_window(
             WindowOptions {
@@ -139,12 +173,12 @@ impl VideoWindow {
                 }),
                 ..Default::default()
             },
-            move |window, cx| cx.new(|cx| Self::new(path, player, handoff, window, cx)),
+            move |window, cx| cx.new(|cx| Self::new(source, player, handoff, window, cx)),
         )
     }
 
     fn new(
-        path: PathBuf,
+        source: VideoSource,
         player: WeakEntity<PlayerBar>,
         handoff: u64,
         window: &mut Window,
@@ -152,11 +186,15 @@ impl VideoWindow {
     ) -> Self {
         let picture = cx.new(|cx| VideoView::new(cx).background(rgb(0)).placeholder(""));
         let feed = picture.update(cx, VideoView::feed);
-        let backend = Session::open(path, move |frame| {
+        let publish = move |frame: crate::playback::video::Frame| {
             if let Some(frame) = VideoFrame::bgra(frame.width, frame.height, frame.bgra) {
                 feed.send(frame);
             }
-        });
+        };
+        let backend = match source {
+            VideoSource::File(path) => Session::open(path, publish),
+            VideoSource::TorrServer(stream) => Session::open_torrserver(stream, publish),
+        };
         let mut status = Snapshot::default();
         let playback = match backend {
             Ok(playback) => Some(playback),

@@ -16,7 +16,7 @@ flowchart TD
     soloist[integrations.soloist]
     credentials[security.credentials]
     library[media.local-library]
-    video[media.local-video]
+    video["media.local-video · файлы и TorrServer"]
     navigation[gui.navigation]
     interaction[gui.interaction]
     gates[quality.quality-gates]

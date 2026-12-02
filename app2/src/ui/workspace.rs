@@ -181,7 +181,7 @@ impl MainView {
         if self.soloist.is_open() || self.is_settings_login() || self.state.home_view().is_none() {
             return;
         }
-        self.workspace.search.focus(window, cx);
+        self.workspace.search.focus_global(window, cx);
         self.note_first_workspace_action();
     }
 
