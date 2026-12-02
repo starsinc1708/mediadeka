@@ -1,7 +1,7 @@
 use std::{
     fs,
-    io::{BufRead, BufReader, Read, Write},
-    net::TcpListener,
+    io::{self, BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
     process::{Command, Stdio},
     sync::{atomic::AtomicBool, mpsc},
     thread,
@@ -85,10 +85,12 @@ fn native_audio_transport_and_http_stream() {
     player.play(vec![entry(3, Some(Media::Url(url)))], 0);
     playing(&mut player, &output, SoundSource::Link);
     let stream_peak = monitor_signal();
-    server.join().unwrap();
     store
         .record_sound(&player.take_sound_started().unwrap())
         .unwrap();
+    let devices = player.devices().len();
+    drop(player);
+    server.join().unwrap().unwrap();
     let history = store.listening_history().unwrap();
     assert_eq!(history.len(), 2);
     assert_eq!(history[0].source, SoundSource::Link);
@@ -96,7 +98,7 @@ fn native_audio_transport_and_http_stream() {
     println!(
         "audio driver={output}, decoded={}, devices={}, local monitor peak={local_peak:?}, HTTP monitor peak={stream_peak:?}",
         decoded.label(),
-        player.devices().len()
+        devices
     );
 }
 
@@ -151,8 +153,8 @@ fn native_jellyfin_plays_authenticated_stream_from_saved_profile() {
     player.play(vec![track], 0);
     playing(&mut player, &output, SoundSource::Stream(provider));
     let peak = monitor_signal();
-    server.join().unwrap();
     drop(player);
+    server.join().unwrap().unwrap();
     assert!(
         store
             .disconnect_account(provider, account, || Some(()))
@@ -231,7 +233,10 @@ fn monitor_signal() -> Option<u16> {
     Some(measured.expect("observe nonzero audio on the native PulseAudio sink"))
 }
 
-fn serve_wave(bytes: Vec<u8>, request_path: String) -> (String, thread::JoinHandle<()>) {
+fn serve_wave(
+    bytes: Vec<u8>,
+    request_path: String,
+) -> (String, thread::JoinHandle<io::Result<()>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -242,48 +247,153 @@ fn serve_wave(bytes: Vec<u8>, request_path: String) -> (String, thread::JoinHand
     };
     let server = thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(12);
-        let mut stream = loop {
-            match listener.accept() {
-                Ok((stream, _)) => break stream,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "mpv did not request the HTTP audio"
-                    );
+        while Instant::now() < deadline {
+            let (mut stream, _) = match listener.accept() {
+                Ok(connection) => connection,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(10));
+                    continue;
                 }
-                Err(error) => panic!("{error}"),
-            }
-        };
-        stream
-            .set_read_timeout(Some(Duration::from_secs(3)))
-            .unwrap();
-        stream
-            .set_write_timeout(Some(Duration::from_secs(3)))
-            .unwrap();
-        let mut reader = BufReader::new(&stream);
-        let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
-        let expected = format!("GET {request_path} ");
-        assert!(
-            line.starts_with(&expected),
-            "unexpected fixture HTTP request path"
-        );
-        loop {
-            line.clear();
-            if reader.read_line(&mut line).unwrap() == 0 || line.trim().is_empty() {
-                break;
+                Err(error) => return Err(error),
+            };
+            stream.set_nonblocking(false)?;
+            stream.set_read_timeout(Some(Duration::from_secs(1)))?;
+            stream.set_write_timeout(Some(Duration::from_secs(3)))?;
+            match serve_wave_connection(&mut stream, &request_path, &bytes) {
+                Ok(true) => return Ok(()),
+                Ok(false) => {}
+                Err(error) if fixture_connection_ended(&error) => {}
+                Err(error) => return Err(error),
             }
         }
-        write!(
-            stream,
-            "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            bytes.len()
-        )
-        .unwrap();
-        stream.write_all(&bytes).unwrap();
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "mpv did not request the HTTP audio",
+        ))
     });
     (url, server)
+}
+
+fn serve_wave_connection(
+    stream: &mut TcpStream,
+    request_path: &str,
+    bytes: &[u8],
+) -> io::Result<bool> {
+    let mut reader = BufReader::new(&mut *stream);
+    let mut request = String::new();
+    if reader.read_line(&mut request)? == 0 {
+        return Ok(false);
+    }
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
+            return Ok(false);
+        }
+        if line == "\r\n" {
+            break;
+        }
+    }
+    if !request.starts_with(&format!("GET {request_path} ")) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected fixture HTTP request path",
+        ));
+    }
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        bytes.len()
+    )?;
+    let (prefix, rest) = bytes.split_at(bytes.len().min(4096));
+    stream.write_all(prefix)?;
+    match stream.write_all(rest) {
+        Ok(()) => Ok(true),
+        Err(error) if fixture_connection_ended(&error) => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+fn fixture_connection_ended(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock
+            | io::ErrorKind::TimedOut
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::BrokenPipe
+    )
+}
+
+#[test]
+fn http_wave_fixture_accepts_a_real_request_after_idle_and_partial_connections() {
+    use std::net::Shutdown;
+
+    let bytes = wave();
+    let (url, server) = serve_wave(bytes.clone(), "/audio.wav".into());
+    let address = url
+        .strip_prefix("http://")
+        .unwrap()
+        .split('/')
+        .next()
+        .unwrap();
+    let idle = TcpStream::connect(address).unwrap();
+    let mut partial = TcpStream::connect(address).unwrap();
+    partial
+        .write_all(b"GET /audio.wav HTTP/1.1\r\nHost:")
+        .unwrap();
+    partial.shutdown(Shutdown::Write).unwrap();
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    stream
+        .write_all(b"GET /audio.wav HTTP/1.1\r\nHost: fixture\r\n\r\n")
+        .unwrap();
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).unwrap();
+    let body = response
+        .windows(4)
+        .position(|bytes| bytes == b"\r\n\r\n")
+        .unwrap()
+        + 4;
+    assert!(response.starts_with(b"HTTP/1.1 200 OK\r\n"));
+    assert_eq!(&response[body..], &bytes);
+    drop(idle);
+    server.join().unwrap().unwrap();
+}
+
+#[test]
+fn http_wave_fixture_tolerates_disconnect_after_sending_audio() {
+    let mut bytes = wave();
+    bytes.resize(8 * 1024 * 1024, 0);
+    let (url, server) = serve_wave(bytes, "/audio.wav".into());
+    let address = url
+        .strip_prefix("http://")
+        .unwrap()
+        .split('/')
+        .next()
+        .unwrap();
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    stream
+        .write_all(b"GET /audio.wav HTTP/1.1\r\nHost: fixture\r\n\r\n")
+        .unwrap();
+    let mut response = BufReader::new(stream);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        assert_ne!(response.read_line(&mut line).unwrap(), 0);
+        if line == "\r\n" {
+            break;
+        }
+    }
+    let mut prefix = [0; 4096];
+    response.read_exact(&mut prefix).unwrap();
+    assert_eq!(&prefix[..4], b"RIFF");
+    drop(response);
+    server.join().unwrap().unwrap();
 }
 
 fn wave() -> Vec<u8> {
