@@ -39,11 +39,6 @@ pub(super) async fn verify(
     settle(cx).await;
     let cancelled = record(raw, scene, output, "release-outside", cx)?;
 
-    raw.update(cx, |_, window, cx| {
-        if window.focused(cx).is_none() {
-            window.focus_next(cx);
-        }
-    })?;
     let play_id = named(PLAY);
     if focused(&snapshot(raw, cx)?) == Some(play_id.as_str()) {
         key(raw, "tab", cx)?;

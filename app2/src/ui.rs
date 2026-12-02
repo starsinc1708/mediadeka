@@ -161,8 +161,12 @@ pub fn open_capture_window(
 }
 
 #[cfg(feature = "capture")]
+const SILENT_PLAYER_KEY_CONTEXT: &str = "SilentPlayerCapture";
+
+#[cfg(feature = "capture")]
 struct SilentPlayerSpecimen {
     player: gpui::Entity<PlayerBar>,
+    focus: FocusHandle,
 }
 
 #[cfg(feature = "capture")]
@@ -174,6 +178,10 @@ impl Render for SilentPlayerSpecimen {
             .flex()
             .flex_col()
             .justify_end()
+            .key_context(SILENT_PLAYER_KEY_CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(|_: &Tab, window, cx| window.focus_next(cx))
+            .on_action(|_: &ShiftTab, window, cx| window.focus_prev(cx))
             .child(self.player.clone())
     }
 }
@@ -194,13 +202,19 @@ pub fn open_silent_player_capture(
         ..Default::default()
     };
     cx.set_reduce_motion(true);
+    cx.bind_keys([
+        KeyBinding::new("tab", Tab, Some(SILENT_PLAYER_KEY_CONTEXT)),
+        KeyBinding::new("shift-tab", ShiftTab, Some(SILENT_PLAYER_KEY_CONTEXT)),
+    ]);
     theme::install(cx);
     appearance::install(cx, Appearance::default());
     design_system::icons::install(cx);
-    let handle = cx.open_window(options, move |_, cx| {
+    let handle = cx.open_window(options, move |window, cx| {
         let player = PlayerBar::new(true, cx);
         player.update(cx, |bar, cx| bar.set_silent_capture(playing, cx));
-        cx.new(|_| SilentPlayerSpecimen { player })
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        cx.new(|_| SilentPlayerSpecimen { player, focus })
     })?;
     Ok(handle.into())
 }
