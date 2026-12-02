@@ -13,8 +13,6 @@
 use crate::{Hsla, Rgba, SharedString};
 use collections::FxHashMap;
 use parking_lot::RwLock;
-#[cfg(target_os = "windows")]
-use std::sync::OnceLock;
 use std::{
     hash::{Hash, Hasher},
     sync::{Arc, LazyLock},
@@ -74,7 +72,7 @@ pub struct Shader {
 }
 
 #[cfg(target_os = "windows")]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Precompiled Direct3D 11 stages and the exact generated program they represent.
 pub struct D3d11ShaderBytecode {
     /// Full HLSL emitted by the shader translator.
@@ -90,25 +88,27 @@ pub struct D3d11ShaderBytecode {
 }
 
 impl Shader {
-    /// Validates the source and registers it. Registering the same source again returns the
-    /// shader it was registered as the first time without validating it again, so this is
-    /// cheap to call while rendering.
+    /// Validates and registers WGSL without an embedded Direct3D bundle.
+    /// Repeating the same source returns the same runtime-compiled shader.
     pub fn new(source: ShaderSource) -> Result<Self, ShaderError> {
-        let id = REGISTRY.register(source)?;
+        let id = REGISTRY.register(source, ShaderVariant::default())?;
         Ok(Self { id })
     }
 
-    /// Registers the WGSL shader and supplies bytecode for a matching Direct3D 11 program.
+    /// Registers WGSL with a Direct3D bundle. Equal source and bundle values share an id.
+    /// Different bundles and embedded-free registrations have their own ids.
     #[cfg(target_os = "windows")]
     pub fn new_with_d3d11_bytecode(
         source: ShaderSource,
         bytecode: D3d11ShaderBytecode,
     ) -> Result<Self, ShaderError> {
-        let shader = Self::new(source)?;
-        if let Some(program) = shader_program(shader.id) {
-            let _ = program.d3d11_bytecode.set(bytecode);
-        }
-        Ok(shader)
+        let id = REGISTRY.register(
+            source,
+            ShaderVariant {
+                d3d11_bytecode: Some(bytecode),
+            },
+        )?;
+        Ok(Self { id })
     }
 
     /// The id the renderers know this shader by.
@@ -205,21 +205,9 @@ pub struct ShaderProgram {
     pub label: SharedString,
     /// The WGSL it was registered with, without the prelude.
     pub wgsl: SharedString,
-    #[cfg(target_os = "windows")]
-    d3d11_bytecode: OnceLock<D3d11ShaderBytecode>,
 }
 
 impl ShaderProgram {
-    /// Returns bytecode only if its source and entries match this translation.
-    #[cfg(target_os = "windows")]
-    pub fn d3d11_bytecode(&self, hlsl: &HlslShader) -> Option<D3d11ShaderBytecode> {
-        self.d3d11_bytecode.get().copied().filter(|bytecode| {
-            bytecode.hlsl == hlsl.source
-                && bytecode.vertex_entry == hlsl.vertex_entry
-                && bytecode.fragment_entry == hlsl.fragment_entry
-        })
-    }
-
     /// The full WGSL module: the prelude, the given instance transport and the shader itself.
     pub fn compose(&self, transport: &str) -> String {
         compose(transport, &self.wgsl)
@@ -456,7 +444,26 @@ fn constant_buffers_for_shader_model_5(source: &str) -> String {
 
 /// The program registered under `id`, if any.
 pub fn shader_program(id: ShaderId) -> Option<Arc<ShaderProgram>> {
-    REGISTRY.programs.read().get(id.0 as usize).cloned()
+    REGISTRY
+        .programs
+        .read()
+        .get(id.0 as usize)
+        .map(|record| record.program.clone())
+}
+
+/// Returns the bundle for this id only if its source and entries match this translation.
+#[cfg(target_os = "windows")]
+pub fn d3d11_shader_bytecode(id: ShaderId, hlsl: &HlslShader) -> Option<D3d11ShaderBytecode> {
+    let bytecode = REGISTRY
+        .programs
+        .read()
+        .get(id.0 as usize)?
+        .variant
+        .d3d11_bytecode?;
+    (bytecode.hlsl == hlsl.source
+        && bytecode.vertex_entry == hlsl.vertex_entry
+        && bytecode.fragment_entry == hlsl.fragment_entry)
+        .then_some(bytecode)
 }
 
 fn compose(transport: &str, wgsl: &str) -> String {
@@ -491,22 +498,37 @@ fn parse(
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(Registry::default);
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct ShaderVariant {
+    #[cfg(target_os = "windows")]
+    d3d11_bytecode: Option<D3d11ShaderBytecode>,
+}
+
+struct RegisteredShader {
+    program: Arc<ShaderProgram>,
+    variant: ShaderVariant,
+}
+
 /// Every shader the process has registered, indexed by id. Shaders are never unregistered, so
 /// an id stays valid for the life of the process.
 #[derive(Default)]
 struct Registry {
-    programs: RwLock<Vec<Arc<ShaderProgram>>>,
+    programs: RwLock<Vec<RegisteredShader>>,
     by_source: RwLock<FxHashMap<u64, Vec<ShaderId>>>,
 }
 
 impl Registry {
-    fn register(&self, source: ShaderSource) -> Result<ShaderId, ShaderError> {
+    fn register(
+        &self,
+        source: ShaderSource,
+        variant: ShaderVariant,
+    ) -> Result<ShaderId, ShaderError> {
         let key = {
             let mut hasher = collections::FxHasher::default();
             source.wgsl.hash(&mut hasher);
             hasher.finish()
         };
-        if let Some(id) = self.find(key, &source.wgsl) {
+        if let Some(id) = self.find_locked(&self.by_source.read(), key, &source.wgsl, variant) {
             return Ok(id);
         }
 
@@ -518,24 +540,21 @@ impl Registry {
 
         let mut by_source = self.by_source.write();
         // Another thread may have registered the same source while this one validated it.
-        if let Some(id) = self.find_locked(&by_source, key, &source.wgsl) {
+        if let Some(id) = self.find_locked(&by_source, key, &source.wgsl, variant) {
             return Ok(id);
         }
         let mut programs = self.programs.write();
         let id = ShaderId(programs.len() as u32);
-        programs.push(Arc::new(ShaderProgram {
-            id,
-            label: source.label,
-            wgsl: source.wgsl,
-            #[cfg(target_os = "windows")]
-            d3d11_bytecode: OnceLock::new(),
-        }));
+        programs.push(RegisteredShader {
+            program: Arc::new(ShaderProgram {
+                id,
+                label: source.label,
+                wgsl: source.wgsl,
+            }),
+            variant,
+        });
         by_source.entry(key).or_default().push(id);
         Ok(id)
-    }
-
-    fn find(&self, key: u64, wgsl: &str) -> Option<ShaderId> {
-        self.find_locked(&self.by_source.read(), key, wgsl)
     }
 
     fn find_locked(
@@ -543,12 +562,13 @@ impl Registry {
         by_source: &FxHashMap<u64, Vec<ShaderId>>,
         key: u64,
         wgsl: &str,
+        variant: ShaderVariant,
     ) -> Option<ShaderId> {
         let programs = self.programs.read();
         by_source.get(&key)?.iter().copied().find(|id| {
-            programs
-                .get(id.0 as usize)
-                .is_some_and(|program| program.wgsl.as_ref() == wgsl)
+            programs.get(id.0 as usize).is_some_and(|record| {
+                record.program.wgsl.as_ref() == wgsl && record.variant == variant
+            })
         })
     }
 }
@@ -574,6 +594,41 @@ mod tests {
         let second = Shader::new(ShaderSource::new("again", source)).unwrap();
         assert_eq!(first, second);
         assert_eq!(first.label(), "gradient");
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn conflicting_bytecode_has_independent_shader_identity() {
+        let source = ShaderSource::new("bundle identity", GRADIENT);
+        let first = D3d11ShaderBytecode {
+            hlsl: "compiled HLSL",
+            vertex_entry: "vertex",
+            fragment_entry: "fragment",
+            vertex: b"first vertex",
+            fragment: b"first fragment",
+        };
+        let second = D3d11ShaderBytecode {
+            fragment: b"different fragment",
+            ..first
+        };
+        let shader_a = Shader::new_with_d3d11_bytecode(source.clone(), first).unwrap();
+        let shader_b = Shader::new_with_d3d11_bytecode(source.clone(), second).unwrap();
+        let shader_a_again = Shader::new_with_d3d11_bytecode(source.clone(), first).unwrap();
+        let runtime = Shader::new(source).unwrap();
+        assert_eq!(shader_a, shader_a_again);
+        assert_ne!(shader_a, shader_b);
+        assert_ne!(runtime, shader_a);
+        assert_ne!(runtime, shader_b);
+        let mut hlsl = HlslShader {
+            source: first.hlsl.to_owned(),
+            vertex_entry: first.vertex_entry.to_owned(),
+            fragment_entry: first.fragment_entry.to_owned(),
+        };
+        assert_eq!(d3d11_shader_bytecode(shader_a.id(), &hlsl), Some(first));
+        assert_eq!(d3d11_shader_bytecode(shader_b.id(), &hlsl), Some(second));
+        assert_eq!(d3d11_shader_bytecode(runtime.id(), &hlsl), None);
+        hlsl.fragment_entry.push('_');
+        assert_eq!(d3d11_shader_bytecode(shader_a.id(), &hlsl), None);
     }
 
     #[test]

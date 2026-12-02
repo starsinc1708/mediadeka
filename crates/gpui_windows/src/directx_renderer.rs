@@ -2453,7 +2453,7 @@ fn compile_custom_pipeline(device: &ID3D11Device, shader: ShaderId) -> Result<Cu
     #[cfg(feature = "test-support")]
     let started = std::time::Instant::now();
     let hlsl = program.to_hlsl()?;
-    if let Some(bytecode) = program.d3d11_bytecode(&hlsl) {
+    if let Some(bytecode) = d3d11_shader_bytecode(shader, &hlsl) {
         match create_custom_pipeline(device, bytecode.vertex, bytecode.fragment) {
             Ok(pipeline) => {
                 #[cfg(feature = "test-support")]
@@ -2461,6 +2461,8 @@ fn compile_custom_pipeline(device: &ID3D11Device, shader: ShaderId) -> Result<Cu
                 return Ok(pipeline);
             }
             Err(error) => {
+                #[cfg(feature = "test-support")]
+                trace_custom_shader(&program.label, "rejected-embedded", started.elapsed());
                 log::warn!(
                     "custom shader `{}` rejected embedded DXBC: {error:#}",
                     program.label
