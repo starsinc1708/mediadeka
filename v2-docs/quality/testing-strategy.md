@@ -7,6 +7,7 @@ sources:
   - docs/AUDIT-2026-12-01.md
   - docs/QUALITY.md
   - app2/examples/capture_window.rs
+  - app2/examples/capture_window/silent_player.rs
   - app2/examples/capture_window/settings.rs
   - app2/scripts/check-native-e2e.ps1
   - app2/scripts/check-playlist-window.ps1
@@ -232,3 +233,10 @@ used_by:
 вида запускаются каждый в отдельном ограниченном по времени процессе с
 временным `MEDIADEKA_PROFILE_DIR`. Они сохраняют настоящую запись и чтение
 настроек, но не разделяют профиль с параллельными тестами.
+
+Тихий opt-in capture `--silent-player <каталог>` создаёт отдельное скрытое
+окно настоящего PlayerBar без MainView и его подписок. Синтетическая очередь
+не содержит media, а capture-only guard не допускает запуска аудиопотока.
+PNG и accessibility фиксируют паузу, воспроизведение, выбранные shuffle/repeat
+и значения двух ползунков на двух размерах без нажатий и сетевых запросов.
+Это проверка отрисовки синтетического состояния, не декодирования и не звука.

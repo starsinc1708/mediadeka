@@ -190,6 +190,8 @@ pub(crate) enum Repeat {
 
 #[derive(Default)]
 pub(crate) struct Playback {
+    #[cfg(feature = "capture")]
+    silent_capture: bool,
     worker: Option<Worker>,
     queue: Queue,
     queued_selection_revision: u64,
@@ -211,6 +213,52 @@ pub(crate) struct Playback {
 impl Playback {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    #[cfg(feature = "capture")]
+    pub(crate) fn silent_capture_state(&mut self, playing: bool) {
+        use crate::playlist::PlaylistTrack;
+        use queue_resume::{QueueResumePlan, ResumeEntry};
+        assert!(self.worker.is_none());
+        self.silent_capture = true;
+        let entries = (0..2)
+            .map(|index| ResumeEntry {
+                entry: QueueEntry {
+                    playlist: PlaylistKey::Local(1),
+                    playlist_revision: None,
+                    index,
+                    recommendations: Vec::new(),
+                    track: PlaylistTrack {
+                        id: format!("fixture-{index}"),
+                        title: format!("Track {}", index + 1),
+                        artist: "Fixture Artist".into(),
+                        artists: Vec::new(),
+                        artist_credits: Vec::new(),
+                        album: None,
+                        album_ref: None,
+                        artwork: None,
+                        added: None,
+                        duration: Some(240),
+                        media: None,
+                    },
+                },
+                autoplay: false,
+            })
+            .collect();
+        self.queue.restore(
+            QueueResumePlan::new(entries, vec![0, 1], true, 0, 1),
+            Some(0),
+        );
+        self.repeat = Repeat::All;
+        self.frame.status = if playing {
+            Status::Playing
+        } else {
+            Status::Paused
+        };
+        self.frame.position = if playing { 120. } else { 90. };
+        self.frame.duration = Some(240.);
+        self.frame.volume = 0.6;
+        self.frame.seekable = true;
     }
 
     pub(crate) fn status(&self) -> &Status {
@@ -815,6 +863,11 @@ impl Playback {
     }
 
     fn send(&mut self, command: Command) {
+        #[cfg(feature = "capture")]
+        if self.silent_capture {
+            assert!(self.worker.is_none());
+            return;
+        }
         let result = if self.worker.is_none() {
             Worker::spawn(self.frame.volume).map(|worker| self.worker.insert(worker))
         } else {

@@ -160,6 +160,33 @@ pub fn open_capture_window(
     )
 }
 
+#[cfg(feature = "capture")]
+pub fn open_silent_player_capture(
+    cx: &mut App,
+    layout: CaptureLayout,
+    playing: bool,
+) -> gpui::Result<AnyWindowHandle> {
+    let requested = size(px(layout.width), px(layout.height));
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None, requested, cx,
+        ))),
+        show: false,
+        focus: false,
+        ..Default::default()
+    };
+    cx.set_reduce_motion(true);
+    theme::install(cx);
+    appearance::install(cx, Appearance::default());
+    design_system::icons::install(cx);
+    let handle = cx.open_window(options, move |_, cx| {
+        let player = PlayerBar::new(true, cx);
+        player.update(cx, |bar, cx| bar.set_silent_capture(playing, cx));
+        player
+    })?;
+    Ok(handle.into())
+}
+
 #[cfg(all(feature = "capture", windows))]
 pub fn open_capture_window_for_native_resize(
     cx: &mut App,

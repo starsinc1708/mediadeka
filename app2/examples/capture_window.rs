@@ -62,6 +62,9 @@ mod settings;
 #[path = "capture_window/shell.rs"]
 mod shell;
 #[cfg(windows)]
+#[path = "capture_window/silent_player.rs"]
+mod silent_player;
+#[cfg(windows)]
 #[path = "capture_window/soloist.rs"]
 mod soloist;
 #[cfg(windows)]
@@ -149,6 +152,10 @@ fn main() -> gpui::Result<()> {
     #[cfg(windows)]
     if output.as_os_str() == "--playlist" {
         return playlist::run(arguments);
+    }
+    #[cfg(windows)]
+    if output.as_os_str() == "--silent-player" {
+        return silent_player::run(arguments);
     }
     #[cfg(windows)]
     if output.as_os_str() == "--player" {

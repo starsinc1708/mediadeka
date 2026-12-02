@@ -34,6 +34,12 @@ impl LayoutProbe {
 }
 
 impl PlayerBar {
+    pub(in crate::ui) fn set_silent_capture(&mut self, playing: bool, cx: &mut Context<Self>) {
+        self.playback.silent_capture_state(playing);
+        self.sync_progress(cx);
+        cx.notify();
+    }
+
     pub(in crate::ui) fn record_body_for_capture(&self, wrapper: Div) -> Div {
         let bounds = self.layout_probe.body.clone();
         wrapper.on_children_prepainted(move |children, _, _| {
