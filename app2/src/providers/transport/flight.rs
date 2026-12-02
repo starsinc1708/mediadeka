@@ -109,11 +109,18 @@ struct Leader<'a, K, V> {
 
 impl<K, V: Clone> Leader<'_, K, V> {
     fn finish(mut self, result: Result<V, ProviderError>) -> Result<V, ProviderError> {
-        self.completed = true;
-        *lock(&self.slot.state) = Some(result.clone());
-        lock(&self.flight.pending).retain(|slot| !Arc::ptr_eq(slot, &self.slot));
-        self.slot.finished.notify_all();
+        self.publish(|| result.clone());
         result
+    }
+}
+
+impl<K, V> Leader<'_, K, V> {
+    fn publish(&mut self, result: impl FnOnce() -> Result<V, ProviderError>) {
+        lock(&self.flight.pending).retain(|slot| !Arc::ptr_eq(slot, &self.slot));
+        let result = result();
+        *lock(&self.slot.state) = Some(result);
+        self.completed = true;
+        self.slot.finished.notify_all();
     }
 }
 
@@ -122,10 +129,7 @@ impl<K, V> Drop for Leader<'_, K, V> {
         if self.completed {
             return;
         }
-        let error = cancelled();
-        *lock(&self.slot.state) = Some(Err(error));
-        lock(&self.flight.pending).retain(|slot| !Arc::ptr_eq(slot, &self.slot));
-        self.slot.finished.notify_all();
+        self.publish(|| Err(cancelled()));
     }
 }
 
@@ -178,6 +182,52 @@ mod tests {
         let flight = Flight::new();
         assert_eq!(flight.run(&"key", None, || Ok(1)).unwrap(), 1);
         assert_eq!(flight.run(&"key", None, || Ok(2)).unwrap(), 2);
+    }
+
+    #[test]
+    fn a_cancelled_slot_is_unregistered_before_publication() {
+        let flight = Flight::<_, u8>::new();
+        let slot = Arc::new(Slot {
+            key: "key",
+            state: Mutex::new(None),
+            finished: Condvar::new(),
+        });
+        lock(&flight.pending).push(Arc::clone(&slot));
+        let mut leader = Leader {
+            flight: &flight,
+            slot: Arc::clone(&slot),
+            completed: false,
+        };
+        let (publishing, ready) = mpsc::sync_channel(0);
+        let (permit, resume) = mpsc::sync_channel(0);
+        thread::scope(|scope| {
+            let finishing = scope.spawn(move || {
+                leader.publish(|| {
+                    publishing.send(()).unwrap();
+                    resume.recv().unwrap();
+                    Err(cancelled())
+                });
+            });
+            ready.recv().unwrap();
+            let unregistered = flight
+                .pending
+                .try_lock()
+                .is_ok_and(|pending| pending.is_empty());
+            let unpublished = slot.state.try_lock().is_ok_and(|state| state.is_none());
+            permit.send(()).unwrap();
+            finishing.join().unwrap();
+            assert!(unregistered && unpublished);
+            assert_eq!(
+                lock(&slot.state)
+                    .as_ref()
+                    .unwrap()
+                    .as_ref()
+                    .unwrap_err()
+                    .kind,
+                ErrorKind::Cancelled
+            );
+            assert_eq!(flight.run(&"key", None, || Ok(9)).unwrap(), 9);
+        });
     }
 
     #[test]

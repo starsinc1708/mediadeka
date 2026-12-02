@@ -81,6 +81,15 @@ impl Budget {
         priority: Priority,
         cancelled: Option<&AtomicBool>,
     ) -> Result<Guard, ProviderError> {
+        self.acquire_until(priority, cancelled, None)
+    }
+
+    pub(super) fn acquire_until(
+        &'static self,
+        priority: Priority,
+        cancelled: Option<&AtomicBool>,
+        request_deadline: Option<Instant>,
+    ) -> Result<Guard, ProviderError> {
         let priority = if priority == Priority::Background && self.limits.background == 0 {
             Priority::Interactive
         } else {
@@ -88,9 +97,11 @@ impl Budget {
         };
         let started = Instant::now();
         let deadline = started + ACQUIRE_TIMEOUT;
+        let wait_until = request_deadline.map_or(deadline, |request| request.min(deadline));
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             check_cancelled(cancelled)?;
+            check_deadline(request_deadline)?;
             self.refill(&mut state);
             let available = match priority {
                 Priority::Interactive => state.in_flight < self.limits.concurrent,
@@ -128,7 +139,10 @@ impl Budget {
             };
             let (next, _) = self
                 .ready
-                .wait_timeout(state, wait)
+                .wait_timeout(
+                    state,
+                    wait.min(wait_until.saturating_duration_since(Instant::now())),
+                )
                 .unwrap_or_else(PoisonError::into_inner);
             state = next;
         }
@@ -157,6 +171,16 @@ impl Budget {
 fn check_cancelled(cancelled: Option<&AtomicBool>) -> Result<(), ProviderError> {
     if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err(ProviderError::new(ErrorKind::Cancelled, "Запрос отменён."));
+    }
+    Ok(())
+}
+
+pub(super) fn check_deadline(deadline: Option<Instant>) -> Result<(), ProviderError> {
+    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+        return Err(ProviderError::new(
+            ErrorKind::Network,
+            "Истекло время ожидания ответа источника.",
+        ));
     }
     Ok(())
 }

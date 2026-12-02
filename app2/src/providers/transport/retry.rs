@@ -12,7 +12,7 @@ use crate::{
 };
 
 use super::{
-    budget::{self, Budget, current_priority},
+    budget::{self, Budget, check_deadline, current_priority},
     cooldown::limit_from_error,
     network_named, retry_delay,
 };
@@ -76,7 +76,8 @@ pub(crate) fn send_until(
     let mut attempt = 1;
     loop {
         let outcome = {
-            let _budget = budget.acquire(current_priority(), cancelled)?;
+            let _budget = budget.acquire_until(current_priority(), cancelled, deadline)?;
+            check_deadline(deadline)?;
             request()
         };
         let response = match outcome {
@@ -167,7 +168,7 @@ mod tests {
     use std::{
         io::{BufRead, BufReader, Read, Write},
         net::TcpListener,
-        sync::atomic::Ordering,
+        sync::{atomic::Ordering, mpsc},
     };
 
     use super::*;
@@ -298,26 +299,67 @@ mod tests {
     }
 
     #[test]
+    fn an_expired_deadline_does_not_send_a_request() {
+        let error = super::super::request_until(
+            ProviderId::YandexMusic,
+            None,
+            Idempotency::Idempotent,
+            Instant::now(),
+            || panic!("an expired request must not be sent"),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Network);
+        assert!(error.message.contains("Истекло время"));
+    }
+
+    #[test]
+    fn a_deadline_bounds_the_wait_for_a_busy_budget_without_sending() {
+        let budget = budget::service(budget::Service::LastFm);
+        let held = budget.acquire(budget::Priority::Interactive, None).unwrap();
+        let (finished, result) = mpsc::channel();
+        thread::scope(|scope| {
+            let waiter = scope.spawn(move || {
+                let deadline = Instant::now() + Duration::from_millis(30);
+                let error = send_until(
+                    budget,
+                    "Last.fm",
+                    None,
+                    Idempotency::Idempotent,
+                    Some(deadline),
+                    || panic!("an expired waiter must not send a request"),
+                )
+                .unwrap_err();
+                finished.send(error).unwrap();
+            });
+            let denied = result.recv_timeout(Duration::from_secs(3));
+            drop(held);
+            waiter.join().unwrap();
+            let error = denied.expect("the request must finish while the slot is still held");
+            assert_eq!(error.kind, ErrorKind::Network);
+            assert!(error.message.contains("Истекло время"));
+        });
+    }
+
+    #[test]
     fn a_deadline_prevents_a_retry_that_would_overrun_the_call_budget() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let first = reply(&listener, "429 Too Many Requests", Some("1"), "{}");
+        let first = reply(&listener, "429 Too Many Requests", Some("5"), "{}");
         let requests = std::cell::Cell::new(0_u32);
-        let started = Instant::now();
+        let deadline = Instant::now() + Duration::from_secs(4);
         let response = send_until(
             budget::provider(ProviderId::YandexMusic),
             "Yandex Music",
             None,
             Idempotency::Idempotent,
-            Some(started),
+            Some(deadline),
             || {
-                requests.set(requests.get() + 1);
+                assert_eq!(requests.replace(requests.get() + 1), 0);
                 client().get(url(&listener)).call()
             },
         )
         .unwrap();
         assert_eq!(response.status().as_u16(), 429);
         assert_eq!(requests.get(), 1);
-        assert!(started.elapsed() < Duration::from_secs(1));
         first.join().unwrap();
     }
 
