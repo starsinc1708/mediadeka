@@ -13,6 +13,8 @@
 use crate::{Hsla, Rgba, SharedString};
 use collections::FxHashMap;
 use parking_lot::RwLock;
+#[cfg(target_os = "windows")]
+use std::sync::OnceLock;
 use std::{
     hash::{Hash, Hasher},
     sync::{Arc, LazyLock},
@@ -71,6 +73,22 @@ pub struct Shader {
     id: ShaderId,
 }
 
+#[cfg(target_os = "windows")]
+#[derive(Clone, Copy, Debug)]
+/// Precompiled Direct3D 11 stages and the exact generated program they represent.
+pub struct D3d11ShaderBytecode {
+    /// Full HLSL emitted by the shader translator.
+    pub hlsl: &'static str,
+    /// Vertex entry point used to build the bytecode.
+    pub vertex_entry: &'static str,
+    /// Fragment entry point used to build the bytecode.
+    pub fragment_entry: &'static str,
+    /// Compiled shader-model-5 vertex stage.
+    pub vertex: &'static [u8],
+    /// Compiled shader-model-5 fragment stage.
+    pub fragment: &'static [u8],
+}
+
 impl Shader {
     /// Validates the source and registers it. Registering the same source again returns the
     /// shader it was registered as the first time without validating it again, so this is
@@ -78,6 +96,19 @@ impl Shader {
     pub fn new(source: ShaderSource) -> Result<Self, ShaderError> {
         let id = REGISTRY.register(source)?;
         Ok(Self { id })
+    }
+
+    /// Registers the WGSL shader and supplies bytecode for a matching Direct3D 11 program.
+    #[cfg(target_os = "windows")]
+    pub fn new_with_d3d11_bytecode(
+        source: ShaderSource,
+        bytecode: D3d11ShaderBytecode,
+    ) -> Result<Self, ShaderError> {
+        let shader = Self::new(source)?;
+        if let Some(program) = shader_program(shader.id) {
+            let _ = program.d3d11_bytecode.set(bytecode);
+        }
+        Ok(shader)
     }
 
     /// The id the renderers know this shader by.
@@ -174,9 +205,21 @@ pub struct ShaderProgram {
     pub label: SharedString,
     /// The WGSL it was registered with, without the prelude.
     pub wgsl: SharedString,
+    #[cfg(target_os = "windows")]
+    d3d11_bytecode: OnceLock<D3d11ShaderBytecode>,
 }
 
 impl ShaderProgram {
+    /// Returns bytecode only if its source and entries match this translation.
+    #[cfg(target_os = "windows")]
+    pub fn d3d11_bytecode(&self, hlsl: &HlslShader) -> Option<D3d11ShaderBytecode> {
+        self.d3d11_bytecode.get().copied().filter(|bytecode| {
+            bytecode.hlsl == hlsl.source
+                && bytecode.vertex_entry == hlsl.vertex_entry
+                && bytecode.fragment_entry == hlsl.fragment_entry
+        })
+    }
+
     /// The full WGSL module: the prelude, the given instance transport and the shader itself.
     pub fn compose(&self, transport: &str) -> String {
         compose(transport, &self.wgsl)
@@ -484,6 +527,8 @@ impl Registry {
             id,
             label: source.label,
             wgsl: source.wgsl,
+            #[cfg(target_os = "windows")]
+            d3d11_bytecode: OnceLock::new(),
         }));
         by_source.entry(key).or_default().push(id);
         Ok(id)

@@ -2450,12 +2450,50 @@ fn compile_custom_pipeline(device: &ID3D11Device, shader: ShaderId) -> Result<Cu
         "custom shader `{}` needs Direct3D feature level 11",
         program.label
     );
+    #[cfg(feature = "test-support")]
+    let started = std::time::Instant::now();
     let hlsl = program.to_hlsl()?;
+    if let Some(bytecode) = program.d3d11_bytecode(&hlsl) {
+        match create_custom_pipeline(device, bytecode.vertex, bytecode.fragment) {
+            Ok(pipeline) => {
+                #[cfg(feature = "test-support")]
+                trace_custom_shader(&program.label, "embedded", started.elapsed());
+                return Ok(pipeline);
+            }
+            Err(error) => {
+                log::warn!(
+                    "custom shader `{}` rejected embedded DXBC: {error:#}",
+                    program.label
+                );
+            }
+        }
+    }
     let vertex = compile_hlsl(&hlsl.source, &hlsl.vertex_entry, "vs_5_0", &program.label)?;
     let fragment = compile_hlsl(&hlsl.source, &hlsl.fragment_entry, "ps_5_0", &program.label)?;
+    let pipeline = create_custom_pipeline(device, blob_bytes(&vertex), blob_bytes(&fragment))?;
+    #[cfg(feature = "test-support")]
+    trace_custom_shader(&program.label, "compiled", started.elapsed());
+    Ok(pipeline)
+}
+
+#[cfg(feature = "test-support")]
+fn trace_custom_shader(label: &str, path: &str, elapsed: std::time::Duration) {
+    if std::env::var_os("GPUI_TRACE_D3D11_CUSTOM_SHADER").is_some() {
+        eprintln!(
+            "[gpui-d3d11] {label}: {path}, {:.3}ms",
+            elapsed.as_secs_f64() * 1000.
+        );
+    }
+}
+
+fn create_custom_pipeline(
+    device: &ID3D11Device,
+    vertex: &[u8],
+    fragment: &[u8],
+) -> Result<CustomPipeline> {
     Ok(CustomPipeline {
-        vertex: create_vertex_shader(device, blob_bytes(&vertex))?,
-        fragment: create_fragment_shader(device, blob_bytes(&fragment))?,
+        vertex: create_vertex_shader(device, vertex)?,
+        fragment: create_fragment_shader(device, fragment)?,
     })
 }
 
