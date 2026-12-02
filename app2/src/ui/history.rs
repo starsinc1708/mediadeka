@@ -148,6 +148,16 @@ mod focus_tests {
             )
         });
         cx.run_until_parked();
+        window
+            .update(cx, |view, _, cx| {
+                view.show_combined_home_for_capture(cx);
+                view.workspace
+                    .routes
+                    .push(crate::ui::workspace::Route::History);
+                view.history.apply((1..=90).rev().map(record).collect(), cx);
+                cx.notify();
+            })
+            .unwrap();
         check_history_tab(window, cx);
     }
 
@@ -173,37 +183,143 @@ mod focus_tests {
             return;
         }
 
+        let store = Store::open_default().unwrap();
+        for row in (1..=90).map(record) {
+            store
+                .record_history(&row.key, &row.track, row.source)
+                .unwrap();
+        }
         let passed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let result = passed.clone();
         crate::ui::application().run(move |cx| {
-            let window = crate::ui::open_capture_window(
-                cx,
-                crate::ui::CaptureLayout {
-                    width: 800.,
-                    height: 400.,
-                    reduced_motion: true,
-                },
-            )
-            .unwrap();
-            check_history_tab(window, cx);
-            result.store(true, std::sync::atomic::Ordering::Release);
-            cx.quit();
+            cx.spawn(async move |cx| {
+                let window = cx
+                    .update(|cx| {
+                        crate::ui::open_capture_window(
+                            cx,
+                            crate::ui::CaptureLayout {
+                                width: 800.,
+                                height: 400.,
+                                reduced_motion: true,
+                            },
+                        )
+                    })
+                    .unwrap();
+                window
+                    .update(cx, |view, window, cx| {
+                        view.show_combined_home_for_capture(cx);
+                        view.open_history_for_capture(window, cx);
+                    })
+                    .unwrap();
+                wait_for_native_history(window, cx).await;
+                check_history_tab(window, cx);
+                result.store(true, std::sync::atomic::Ordering::Release);
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
         });
         assert!(passed.load(std::sync::atomic::Ordering::Acquire));
     }
 
-    fn check_history_tab(window: gpui::WindowHandle<MainView>, cx: &mut impl AppContext) {
-        window
-            .update(cx, |view, _, cx| {
-                view.show_combined_home_for_capture(cx);
-                view.workspace
-                    .routes
-                    .push(crate::ui::workspace::Route::History);
-                view.history.apply((1..=90).rev().map(record).collect(), cx);
-                cx.notify();
+    #[cfg(windows)]
+    async fn wait_for_native_history(
+        window: gpui::WindowHandle<MainView>,
+        cx: &mut gpui::AsyncApp,
+    ) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use std::time::{Duration, Instant};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_GETOBJECT};
+
+        const UIA_ROOT: isize = -25;
+        let raw = gpui::AnyWindowHandle::from(window);
+        let hwnd = raw
+            .update(cx, |_, window, _| {
+                let handle = window.window_handle().unwrap();
+                let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+                    panic!("expected a Win32 history window");
+                };
+                handle.hwnd.get()
             })
             .unwrap();
+        unsafe { SendMessageW(hwnd as _, WM_GETOBJECT, 0, UIA_ROOT) };
 
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            let (size, tree) = raw
+                .update(cx, |_, window, cx| {
+                    window.draw(cx).clear(cx);
+                    (
+                        window.viewport_size(),
+                        window.debug_a11y_tree_json().unwrap_or_default(),
+                    )
+                })
+                .unwrap();
+            let (on_history, loaded, loading, row_count, viewport, visible_ids, error) = window
+                .update(cx, |view, _, _| {
+                    let history = &view.history;
+                    (
+                        view.music_page() == Page::History,
+                        history.loaded,
+                        history.loading || history.task.is_some(),
+                        history.rows.len(),
+                        history.list.viewport_bounds(),
+                        history
+                            .rows
+                            .iter()
+                            .enumerate()
+                            .filter(|(index, _)| history_row_is_visible(history, *index))
+                            .map(|(_, row)| row.id)
+                            .collect::<Vec<_>>(),
+                        history.error.clone(),
+                    )
+                })
+                .unwrap();
+            let list_node = tree.contains("history-list");
+            let row_node = visible_ids
+                .iter()
+                .any(|id| tree.contains(&format!("history-item-{id}")));
+            let ready = on_history
+                && loaded
+                && !loading
+                && row_count == 90
+                && size.width > px(0.)
+                && size.height > px(0.)
+                && size.height < px(500.)
+                && list_node
+                && row_node;
+            let evidence = || {
+                format!(
+                    "route_history={on_history} loaded={loaded} loading={loading} rows={row_count} window={size:?} list={viewport:?} visible_ids={visible_ids:?} a11y_list={list_node} a11y_row={row_node} error={error:?}"
+                )
+            };
+            if ready {
+                println!("Native history ready: {}", evidence());
+                break;
+            }
+            assert!(
+                error.is_none() && Instant::now() < deadline,
+                "Native history not ready: {}",
+                evidence()
+            );
+            cx.background_executor()
+                .timer(Duration::from_millis(20))
+                .await;
+        }
+    }
+
+    fn history_row_is_visible(history: &HistoryUi, index: usize) -> bool {
+        let viewport = history.list.viewport_bounds();
+        viewport.size.width > px(0.)
+            && viewport.size.height > px(0.)
+            && history
+                .list
+                .bounds_for_item(HEADER_ITEMS + index)
+                .is_some_and(|bounds| {
+                    bounds.top() < viewport.bottom() && bounds.bottom() > viewport.top()
+                })
+    }
+
+    fn check_history_tab(window: gpui::WindowHandle<MainView>, cx: &mut impl AppContext) {
         let raw = gpui::AnyWindowHandle::from(window);
         let draw = |cx: &mut _| {
             raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))
@@ -216,21 +332,11 @@ mod focus_tests {
             })
             .unwrap();
         };
-        let is_visible = |history: &HistoryUi, index| {
-            let viewport = history.list.viewport_bounds();
-            history
-                .list
-                .bounds_for_item(HEADER_ITEMS + index)
-                .is_some_and(|bounds| {
-                    bounds.top() < viewport.bottom() && bounds.bottom() > viewport.top()
-                })
-        };
-
         draw(cx);
         let (row, cover, title) = window
             .update(cx, |view, window, cx| {
                 let index = (0..view.history.rows.len())
-                    .find(|index| is_visible(&view.history, *index))
+                    .find(|index| history_row_is_visible(&view.history, *index))
                     .expect("history has a visible row");
                 let mut stops = view.history.stops(index);
                 let row = stops.next().unwrap().clone();
@@ -279,8 +385,8 @@ mod focus_tests {
                     assert!(view.music_page() == Page::History);
                     let history = &view.history;
                     assert!(history.list.viewport_bounds().size.height > px(0.));
-                    let visible =
-                        (0..history.rows.len()).filter(|index| is_visible(history, *index));
+                    let visible = (0..history.rows.len())
+                        .filter(|index| history_row_is_visible(history, *index));
                     let (index, adjacent) = if reverse {
                         let index = visible.into_iter().next().unwrap();
                         (index, index - 1)
@@ -288,7 +394,7 @@ mod focus_tests {
                         let index = visible.last().unwrap();
                         (index, index + 1)
                     };
-                    assert!(!is_visible(history, adjacent));
+                    assert!(!history_row_is_visible(history, adjacent));
                     let (current, target) = if reverse {
                         (
                             history.stops(index).next().unwrap(),
@@ -312,7 +418,7 @@ mod focus_tests {
                 .update(cx, |view, window, cx| {
                     assert_eq!(window.focused(cx), Some(target.clone()));
                     assert!((0..view.history.rows.len()).any(|index| {
-                        is_visible(&view.history, index)
+                        history_row_is_visible(&view.history, index)
                             && view.history.stops(index).any(|stop| stop == &target)
                             && view
                                 .history
