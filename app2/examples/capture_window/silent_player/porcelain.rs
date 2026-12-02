@@ -115,10 +115,16 @@ impl Frame {
     }
 
     fn report(&self, phase: &str) -> Value {
+        let bounds_dip = [
+            self.bounds.left(),
+            self.bounds.top(),
+            self.bounds.right(),
+            self.bounds.bottom(),
+        ]
+        .map(f32::from);
         json!({
             "phase": phase,
-            "bounds_dip": [self.bounds.left(), self.bounds.top(), self.bounds.right(), self.bounds.bottom()]
-                .map(f32::from),
+            "bounds_dip": bounds_dip,
             "fill_region_px": self.fill_region,
             "focus_edge_region_px": self.edge_region,
             "fill_luminance": self.luma(),
