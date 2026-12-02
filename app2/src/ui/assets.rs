@@ -17,6 +17,8 @@ pub(super) const BRAND_MARKS: [&str; 5] = [
     "soundcloud.svg",
     "jellyfin.svg",
 ];
+const MARK_CACHE_ENTRIES: usize = 128;
+const MAX_MARK_RASTER_EDGE: i32 = 320;
 
 pub(super) fn provider_mark(provider: ProviderId, edge: f32) -> impl IntoElement {
     mark(BRAND_MARKS[provider_index(provider)], px(edge))
@@ -74,11 +76,13 @@ struct MarkCache(HashMap<(&'static str, i32), Arc<RenderImage>>);
 
 impl Global for MarkCache {}
 
+fn mark_raster_side(edge: Pixels, scale: f32) -> i32 {
+    ((f32::from(edge) * scale).round() as i32).clamp(1, MAX_MARK_RASTER_EDGE)
+}
+
 impl RenderOnce for Mark {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // Rasterize at the target DPI. Sampling a large PNG into a small
-        // window icon discards the edge coverage of thin paths.
-        let side = (f32::from(self.edge) * window.scale_factor()).round() as i32;
+        let side = mark_raster_side(self.edge, window.scale_factor());
         let key = (self.path, side);
         let cached = cx
             .try_global::<MarkCache>()
@@ -87,15 +91,21 @@ impl RenderOnce for Mark {
             let bytes = Assets.load(self.path).ok()??;
             let renderer = cx.svg_renderer();
             let svg = renderer.parse_svg(&bytes).ok()?;
-            let edge = DevicePixels(side.max(1));
+            let edge = DevicePixels(side);
             let image = renderer
                 .render_parsed(&svg, SvgSize::ExactSize(size(edge, edge)))
                 .ok()?;
             let cache = &mut cx.default_global::<MarkCache>().0;
-            if cache.len() >= 128 {
-                cache.clear();
-            }
+            let evicted = (cache.len() >= MARK_CACHE_ENTRIES).then(|| std::mem::take(cache));
             cache.insert(key, image.clone());
+            if let Some(evicted) = evicted {
+                cx.refresh_windows();
+                cx.defer(move |cx| {
+                    for image in evicted.into_values() {
+                        cx.drop_image(image, None);
+                    }
+                });
+            }
             Some(image)
         });
         div()
@@ -104,3 +114,6 @@ impl RenderOnce for Mark {
             .children(image.map(|image| img(image).size_full().object_fit(ObjectFit::Fill)))
     }
 }
+
+#[cfg(test)]
+mod tests;

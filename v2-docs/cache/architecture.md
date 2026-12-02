@@ -14,6 +14,8 @@ sources:
   - app2/src/storage/sound_cache/publish.rs
   - app2/src/playback/worker/driver/resolve/download.rs
   - app2/src/playback/worker/driver/resolve/album.rs
+  - app2/src/ui/assets.rs
+  - app2/src/ui/assets/tests.rs
   - app2/src/ui/components/artwork/cache.rs
   - app2/src/ui/components/artwork/cache/refresh.rs
   - app2/src/ui/components/artwork/disk.rs
@@ -64,6 +66,7 @@ const PROVIDER_FAILURE_TTL: Duration = Duration::from_secs(60);
 | Декодированные варианты | `ArtworkCache::recent` | `ArtworkRequest` | 64 записи / 24 MiB |
 | Сжатые оригиналы | `ArtworkCache::originals` | `ArtworkSource` | 24 / 20 MiB после обработки загрузки |
 | Устаревшие варианты | `ArtworkCache::stale_variants` | `ArtworkRequest` | 16 / 8 MiB |
+| Растры встроенных логотипов | `ui::assets::MarkCache` | SVG и сторона в физических пикселях | 128 записей, сторона до 320 px, до 50 MiB BGRA |
 | Скачанное аудио | `sound_cache` | `LikeIdentity` | LRU по байтам |
 
 При восстановлении аккаунта успешная запись Home проверяет привязку учётных
@@ -80,6 +83,15 @@ fallback после ошибки, прямой вход/reconnect и стары�
 
 - `stale_variants` ограничены по количеству и байтам; вытесненные изображения
   освобождаются через `cx.defer(drop_image)`.
+- Логотип растеризуется в округлённом физическом размере до 320 px на сторону.
+  При вытеснении GPUI сначала помечает все окна для полной перерисовки
+  через `App::refresh_windows`, затем `cx.defer(drop_image)` удаляет прежние
+  плитки из атласов. Порядок эффектов гарантирует, что перед следующей
+  подачей кадра каждое окно перестроит сцену без ссылок на старые плитки.
+  Номинальный предел удерживаемых в кэше пикселей составляет
+  `128 × 320 × 320 × 4` байта. Физическая память GPU также зависит от
+  упаковки плиток GPUI, других изображений и глифов, кадровых поверхностей
+  и текстур, которые открытые команды драйвера ещё удерживают.
 - Prefetch-варианты обложек вытесняются раньше вариантов, запрошенных при
   отрисовке. Если тот же вариант попадает в предзагрузку, например для
   соседней строки с общей обложкой, он сохраняет приоритет отрисовки.
@@ -164,11 +176,16 @@ fallback после ошибки, прямой вход/reconnect и стары�
 - `app2/src/playback/worker/driver/resolve/prefetch.rs`
 - `app2/src/ui/components/artwork/cache.rs`
 - `app2/src/ui/components/artwork/cache/refresh.rs`
+- `app2/src/ui/assets.rs` — растр логотипов и освобождение плиток.
 - `app2/src/storage/sound_cache.rs`
 - `app2/src/storage/sound_cache/publish.rs`
 
 ## Verification
 
+- `ui::assets::tests::evicting_resized_marks_repaints_other_windows_with_fresh_atlas_tiles`
+  меняет физический размер логотипа в одном тестовом окне GPUI до вытеснения
+  кэша и проверяет, что второе окно без собственных обновлений перерисовалось
+  и заменило плитку логотипа в атласе.
 - `storage::sound_cache::publish::tests::disconnect_removes_owned_audio_and_rejects_late_publication`
   — запоздалая публикация после отключения, сохранение общего файла и прежнего
   качества, независимые публикации публичного и локального источников.
