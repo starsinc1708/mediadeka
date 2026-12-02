@@ -44,7 +44,14 @@ used_by:
   воспроизведение, восстановление очереди и prefetch. Каждый сценарий получает
   собственный процесс и профиль. В E2E работают production-пулы задач.
 - `cargo xtask quality --smoke` проверяет запуск и закрытие десктопного процесса.
-- Linux/macOS package smoke `bash scripts/Check-Desktop-Release.sh <package>` проверяет метаданные и хеши пакета, запуск окна и нативное воспроизведение с пакетной libmpv, включая локальные HTTP-сценарии. Живая проверка установки Soloist с CDN Spotify выполняется только по явному флагу `--live-soloist` после пути пакета; она сохраняет строгую проверку доверенного digest и может завершиться ошибкой при изменении пакета на CDN.
+  `check-window.ps1` по умолчанию определяет каталог сборки через Cargo metadata,
+  учитывая `CARGO_TARGET_DIR` и конфигурацию Cargo; `-Executable` явно задаёт
+  проверяемый файл.
+- Linux/macOS package smoke `bash scripts/Check-Desktop-Release.sh <package>`
+  проверяет метаданные и хеши пакета, запуск окна и нативное воспроизведение
+  с пакетной libmpv, включая локальные HTTP-сценарии. Живая проверка установки
+  Soloist с CDN Spotify выполняется с флагом `--live-soloist` после пути пакета
+  и проверяет доверенный digest.
 - Нативные сценарии за пределами компактного E2E используют
   `cargo test --locked --features capture --lib <scenario> -- --exact --ignored`
   с фикстурами, указанными в причине `#[ignore]`. Живые провайдеры требуют

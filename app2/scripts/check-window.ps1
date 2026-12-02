@@ -1,9 +1,22 @@
 param(
-    [string]$Executable = "$PSScriptRoot/../target/debug/mediadeka.exe",
+    [string]$Executable,
     [string]$Evidence = "$PSScriptRoot/../target/acceptance/stage-1"
 )
 
 $ErrorActionPreference = 'Stop'
+if (!$PSBoundParameters.ContainsKey('Executable')) {
+    $app = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+    Push-Location $app
+    try {
+        $metadata = & cargo metadata --locked --format-version 1 --no-deps
+        if ($LASTEXITCODE -ne 0) { throw 'Could not resolve the Cargo target directory.' }
+        $target = ($metadata -join "`n" | ConvertFrom-Json).target_directory
+        if (!$target) { throw 'Cargo metadata did not contain a target directory.' }
+        $Executable = Join-Path $target 'debug/mediadeka.exe'
+    } finally {
+        Pop-Location
+    }
+}
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 if (!('MediadekaWindowProbe' -as [type])) {
     Add-Type -TypeDefinition @'
