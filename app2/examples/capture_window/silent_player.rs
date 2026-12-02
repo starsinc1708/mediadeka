@@ -51,7 +51,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
                         };
                         let raw: AnyWindowHandle = cx.update(|cx| {
                             mediadeka::open_silent_player_capture(cx, layout, playing)
-                        })??;
+                        })?;
                         resize_hidden(raw, width, height, cx)?;
                         activate_accessibility(raw, cx)?;
                         let scene = Scene {
