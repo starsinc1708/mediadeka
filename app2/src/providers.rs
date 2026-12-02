@@ -8,6 +8,7 @@ pub(crate) mod likes;
 pub(crate) mod live_tests;
 pub(crate) mod lrclib;
 pub(crate) mod lyrics;
+pub(crate) mod playlist_edit;
 mod playlists;
 mod soundcloud;
 #[cfg(target_os = "linux")]

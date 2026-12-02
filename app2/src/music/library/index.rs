@@ -113,6 +113,7 @@ pub(crate) struct Entry {
     tokens: String,
     title_sort: String,
     subtitle_sort: String,
+    album_sort: String,
 }
 
 impl Entry {
@@ -139,6 +140,7 @@ impl Entry {
             action: EntryAction::Track(key, track),
             title_sort,
             subtitle_sort,
+            album_sort: album,
             tokens,
         }
     }
@@ -163,6 +165,7 @@ impl Entry {
             liked: false,
             action,
             tokens: format!("{title_sort} {subtitle_sort}"),
+            album_sort: String::new(),
             title_sort,
             subtitle_sort,
         }
@@ -276,6 +279,7 @@ pub(crate) enum LibrarySort {
     Recent,
     Title,
     Artist,
+    Album,
 }
 
 impl LibrarySort {
@@ -284,6 +288,7 @@ impl LibrarySort {
             Self::Recent => "По дате добавления",
             Self::Title => "По названию",
             Self::Artist => "По исполнителю",
+            Self::Album => "По альбому",
         }
     }
 }
@@ -397,6 +402,7 @@ impl LibrarySort {
             Self::Recent => "recent",
             Self::Title => "title",
             Self::Artist => "artist",
+            Self::Album => "album",
         }
     }
 }
@@ -561,6 +567,7 @@ impl LibraryIndex {
                             tokens: &entry.tokens,
                             title_sort: &entry.title_sort,
                             artist_sort: &entry.subtitle_sort,
+                            album_sort: &entry.album_sort,
                             downloaded: member.downloaded(),
                         }
                     });
@@ -697,6 +704,7 @@ impl LibraryIndex {
                 LibrarySort::Recent => right.added.cmp(&left.added),
                 LibrarySort::Title => std::cmp::Ordering::Equal,
                 LibrarySort::Artist => a.subtitle_sort.cmp(&b.subtitle_sort),
+                LibrarySort::Album => a.album_sort.cmp(&b.album_sort),
             };
             order.then_with(|| a.title_sort.cmp(&b.title_sort))
         });

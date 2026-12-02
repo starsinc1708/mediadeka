@@ -30,9 +30,9 @@ const VIEWS: [(CollectionView, &str, IconName); 3] = [
 const FILTERS: usize = SORT_OPTIONS.len() + VIEWS.len();
 
 pub(in crate::ui::music) struct CollectionMenu {
-    bounds: TriggerBounds,
-    focus: FocusHandle,
-    cursor: Option<usize>,
+    pub(super) bounds: TriggerBounds,
+    pub(super) focus: FocusHandle,
+    pub(super) cursor: Option<usize>,
 }
 
 impl CollectionMenu {

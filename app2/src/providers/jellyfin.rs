@@ -26,7 +26,7 @@ pub(super) use playlist::{playlist, track_stream, valid_item_id};
 const PROVIDER: ProviderId = ProviderId::Jellyfin;
 const QUICK_INTERVAL: Duration = Duration::from_secs(3);
 
-fn server(input: &str) -> Result<Url, ProviderError> {
+pub(super) fn server(input: &str) -> Result<Url, ProviderError> {
     let mut url = Url::parse(input.trim())
         .ok()
         .filter(|url| {
@@ -51,11 +51,11 @@ fn server(input: &str) -> Result<Url, ProviderError> {
     Ok(url)
 }
 
-fn at(server: &Url, endpoint: &str) -> Url {
+pub(super) fn at(server: &Url, endpoint: &str) -> Url {
     server.join(endpoint).expect("constant Jellyfin endpoint")
 }
 
-fn auth(device: &str, token: Option<&str>) -> Result<String, ProviderError> {
+pub(super) fn auth(device: &str, token: Option<&str>) -> Result<String, ProviderError> {
     if !valid_token(device, 128) || token.is_some_and(|value| !valid_token(value, 2048)) {
         return Err(ProviderError::new(
             ErrorKind::Expired,
@@ -305,7 +305,10 @@ pub(super) fn home(
     })
 }
 
-fn profile_user<'a>(server: &Url, profile_id: &'a str) -> Result<&'a str, ProviderError> {
+pub(super) fn profile_user<'a>(
+    server: &Url,
+    profile_id: &'a str,
+) -> Result<&'a str, ProviderError> {
     profile_id
         .split_once('#')
         .filter(|(address, id)| *address == server.as_str() && valid_item_id(id))

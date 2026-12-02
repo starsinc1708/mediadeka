@@ -10,6 +10,8 @@ mod menu;
 mod motion;
 #[cfg(all(test, windows, feature = "capture"))]
 mod native_refresh;
+mod tracks;
+pub(super) use tracks::TrackTable;
 mod views;
 pub(super) use menu::CollectionMenu;
 pub(super) use views::CollectionViews;
@@ -467,8 +469,9 @@ impl MainView {
     }
 
     pub(in crate::ui) fn reveal_library_filter(&mut self) -> bool {
+        let tracks = self.is_tracks_table();
         let library = &mut self.music.collections;
-        if !library.shows_filter_controls() {
+        if !tracks && !library.shows_filter_controls() {
             return false;
         }
         library.filters_open = true;

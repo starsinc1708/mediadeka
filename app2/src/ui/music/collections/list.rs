@@ -41,10 +41,10 @@ use crate::ui::music::detail::hero_motion::{HeroMotion, cover_span, painted_frag
 const HEADER_ITEMS: usize = 1;
 pub(super) const COLUMN_HEADER_HEIGHT: f32 = 24.;
 const WIDE_TABLE: f32 = 990.;
-const LIKE_WIDTH: f32 = 74.;
+pub(super) const LIKE_WIDTH: f32 = 74.;
 const DURATION_WIDTH: f32 = 40.;
-const ROW_INSET: f32 = 7.;
-const BUTTON_BORDER: f32 = 1.;
+pub(super) const ROW_INSET: f32 = 7.;
+pub(super) const BUTTON_BORDER: f32 = 1.;
 const COLLECTION_LIST_HEIGHT: u16 = 52;
 const COLLECTION_COMPACT_HEIGHT: u16 = 36;
 const COLLECTION_LIST_COVER: f32 = 40.;
@@ -415,6 +415,9 @@ impl MainView {
     }
 
     pub(super) fn library_table(&self, width: f32, tracks: bool) -> Table {
+        if tracks && self.is_tracks_table() {
+            return self.tracks_table_geometry(width);
+        }
         let display = self
             .music_page()
             .library_tab()
@@ -457,7 +460,11 @@ impl MainView {
                 CollectionView::Compact => Layout::Rows(COLLECTION_COMPACT_HEIGHT),
             }
         } else {
-            Layout::Rows(self.track_density.row_height() as u16)
+            Layout::Rows(if self.is_tracks_table() {
+                self.tracks_table_height(width)
+            } else {
+                self.track_density.row_height() as u16
+            })
         };
         let loading =
             self.music.request.is_some() || self.music.collections.projection_position_waiting();
@@ -543,7 +550,13 @@ impl MainView {
             surface.clone(),
             true,
             Density::Rows(layout.height()),
-        );
+        )
+        .when(self.is_tracks_table(), |viewport| {
+            let view = cx.weak_entity();
+            viewport.handle_wheel(move |window, cx| {
+                let _ = view.update(cx, |view, cx| view.library_scrolled(window, cx));
+            })
+        });
         let scrolling = if group_hero.is_some() {
             scrolling.under_header(header_cutoff)
         } else {
@@ -562,7 +575,7 @@ impl MainView {
                     }
                 })
             });
-        with_list_height_hints(
+        let viewport = with_list_height_hints(
             div()
                 .relative()
                 .flex_1()
@@ -604,7 +617,34 @@ impl MainView {
         .id(id)
         .accessibility_id(id)
         .role(Role::List)
-        .aria_label(title)
+        .aria_label(title);
+        if !self.is_tracks_table() {
+            return viewport.into_any_element();
+        }
+        div()
+            .flex()
+            .flex_col()
+            .id("library-page-layout")
+            .size_full()
+            .min_h_0()
+            .on_drag_move(cx.listener(Self::move_track_column))
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .px(px(margin))
+                    .child(self.library_header(
+                        width,
+                        width >= WIDE_TABLE,
+                        show_tabs,
+                        None,
+                        window,
+                        cx,
+                    )),
+            )
+            .child(viewport)
+            .child(self.track_source_filters(margin, cx))
+            .into_any_element()
     }
 
     fn library_scrollbar(
@@ -685,6 +725,8 @@ impl MainView {
                     .collection_tiles(index, grid, window, cx)
                     .into_any_element(),
             }
+        } else if self.is_tracks_table() {
+            div().h(px(0.)).into_any_element()
         } else {
             self.library_header(width, wide, show_tabs, group_hero_height, window, cx)
                 .into_any_element()
@@ -718,14 +760,26 @@ impl MainView {
         };
         let table = self.library_table(width, track.is_some());
         let cols = table.columns;
-        let inline_source =
-            cols.source.is_none() && self.track_column_visibility.shows(TrackColumn::Source);
+        let tracks_table = self.is_tracks_table();
+        let inline_source = !tracks_table
+            && cols.source.is_none()
+            && self.track_column_visibility.shows(TrackColumn::Source);
         let downloaded = track.is_some() && row.downloaded;
-        let marks = row
-            .scopes()
-            .map(Scope::label)
-            .collect::<Vec<_>>()
-            .join(", ");
+        let liked_scopes = tracks_table
+            .then(|| self.track_liked_scopes(row))
+            .unwrap_or_default();
+        let marks = if tracks_table {
+            liked_scopes
+                .iter()
+                .map(|scope| scope.label())
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else {
+            row.scopes()
+                .map(Scope::label)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         let album = track
             .and_then(|(_, track)| track.album.as_deref())
             .unwrap_or("");
@@ -786,12 +840,16 @@ impl MainView {
         } else {
             description
         };
-        let queue = self.music_queue_button(
-            format!("studio-library-queue-{index}"),
-            order + 3,
-            &activation,
-            cx,
-        );
+        let queue = (!tracks_table)
+            .then(|| {
+                self.music_queue_button(
+                    format!("studio-library-queue-{index}"),
+                    order + 3,
+                    &activation,
+                    cx,
+                )
+            })
+            .flatten();
         use crate::ui::{components::entity_link, playlist::navigation};
         let title_style = div()
             .min_w_0()
@@ -829,19 +887,22 @@ impl MainView {
                     cx,
                 )
             } else {
-                node.into_any_element()
+                node.child(album.to_owned()).into_any_element()
             }
         };
-        let row_button = row_style
-            .interaction(
-                button(SharedString::from(local_id), description, order)
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .px(px(ROW_INSET))
-                    .gap(px(8.))
-                    .rounded(px(6.)),
-            )
+        let row_button = button(SharedString::from(local_id), description, order)
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .px(px(ROW_INSET))
+            .gap(px(8.))
+            .rounded(px(6.));
+        let row_button = if tracks_table {
+            row_style.row_button(row_button)
+        } else {
+            row_style.interaction(row_button)
+        };
+        let row_button = row_button
             .when(current, |button| {
                 button
                     .aria_description(track_row::current_description(&self.player_snapshot.status))
@@ -884,9 +945,12 @@ impl MainView {
                             .truncate();
                         text.child(if let Some((key, track)) = track {
                             body.flex()
-                                .gap(px(7.))
+                                .when(tracks_table, |body| {
+                                    body.flex_col().gap_0().line_height(px(14.))
+                                })
+                                .when(!tracks_table, |body| body.gap(px(7.)))
                                 .min_w_0()
-                                .when(cols.artist.is_none(), |body| {
+                                .when(cols.artist.is_none() && !tracks_table, |body| {
                                     body.child(entity_link::artist_names(
                                         div(),
                                         &format!("library-track-artist-{index}"),
@@ -899,6 +963,16 @@ impl MainView {
                                 .when(cols.album.is_none() && !album.is_empty(), |body| {
                                     body.child(album_link(div().truncate().min_w_0(), key, track))
                                 })
+                                .when(cols.artist.is_none() && tracks_table, |body| {
+                                    body.child(entity_link::artist_names(
+                                        div().truncate(),
+                                        &format!("library-track-artist-{index}"),
+                                        key,
+                                        track,
+                                        order,
+                                        cx,
+                                    ))
+                                })
                         } else {
                             body.child(inline_attribution)
                         })
@@ -907,6 +981,11 @@ impl MainView {
             .when_some(track, |button, (key, track)| {
                 let size = fluid::text::BODY;
                 button
+                    .children(
+                        cols.album
+                            .filter(|_| tracks_table)
+                            .map(|width| album_link(column(width, "", size), key, track)),
+                    )
                     .children(cols.artist.map(|width| {
                         entity_link::artist_names(
                             column(width, "", size),
@@ -919,13 +998,18 @@ impl MainView {
                     }))
                     .children(
                         cols.album
+                            .filter(|_| !tracks_table)
                             .map(|width| album_link(column(width, "", size), key, track)),
                     )
             })
-            .children(
-                cols.source
-                    .map(|width| source_marks(row).flex_none().w(px(width)).overflow_hidden()),
-            )
+            .children(cols.source.map(|width| {
+                let marks = if tracks_table {
+                    super::tracks::liked_marks(&liked_scopes, index)
+                } else {
+                    source_marks(row)
+                };
+                marks.flex_none().w(px(width)).overflow_hidden()
+            }))
             .when(inline_source, |button| {
                 button.children(track.map(|(key, _)| {
                     let (mark, label) = match key.provider() {
@@ -1009,6 +1093,7 @@ impl MainView {
                 ))
         });
         let row = div()
+            .id(("library-track-surface", index))
             .relative()
             .when(playable, |row| row.group(track_row::HOVER_GROUP))
             .flex()
@@ -1021,12 +1106,41 @@ impl MainView {
             .border_color(gpui::Hsla::from(rgb(fluid::RULE)).alpha(0.40))
             .child(row_button)
             .children(likes)
-            .when(track.is_some(), |row| {
+            .when(tracks_table, |row| {
+                row.rounded(px(track_row::RADIUS))
+                    .hover(move |row| row.bg(row_style.hover_fill()))
+            })
+            .when(track.is_some() && !tracks_table, |row| {
                 row.child(div().w(px(QUEUE_CONTROL)).flex_none().children(queue))
             })
             .children(self.prefetch_visibility_probe(entry_target(entry)));
         let row = row_style.surface(row, current);
         painted_fragment(row, row_span, row_motion)
+    }
+
+    pub(in crate::ui) fn library_queue_recording(&self, index: usize) -> Option<QueueEntry> {
+        let library = &self.music.collections;
+        let row = library.row_at(index)?;
+        let entry = row.playback_entry(library.row_source(), library.row_downloaded_filter());
+        let EntryAction::Track(key, track) = &entry.action else {
+            return None;
+        };
+        Some(super::super::detail::object_entry(key, index, track))
+    }
+
+    pub(in crate::ui) fn library_recordings(&self, index: usize) -> Vec<QueueEntry> {
+        self.music
+            .collections
+            .row_at(index)
+            .into_iter()
+            .flat_map(|row| row.entries())
+            .filter_map(|entry| {
+                let EntryAction::Track(key, track) = &entry.action else {
+                    return None;
+                };
+                Some(super::super::detail::object_entry(key, index, track))
+            })
+            .collect()
     }
 
     pub(in crate::ui) fn library_recording(&self, index: usize) -> Option<QueueEntry> {
@@ -1100,13 +1214,14 @@ pub(super) fn date_label(date: Option<i64>) -> String {
 }
 
 fn column(width: f32, text: impl Into<SharedString>, size: f32) -> Div {
+    let text = text.into();
     div()
         .w(px(width))
         .flex_none()
         .truncate()
         .text_size(px(size))
         .text_color(secondary())
-        .child(text.into())
+        .when(!text.is_empty(), |column| column.child(text))
 }
 
 pub(super) fn source_marks(row: &LibraryRow) -> Div {
@@ -1121,9 +1236,9 @@ pub(super) fn source_marks(row: &LibraryRow) -> Div {
 }
 
 pub(super) struct Table {
-    width: f32,
-    cover: f32,
-    columns: TrackColumns,
+    pub(super) width: f32,
+    pub(super) cover: f32,
+    pub(super) columns: TrackColumns,
 }
 
 pub(super) fn columns(table: Table, tracks: bool) -> Div {
@@ -1224,6 +1339,7 @@ impl MainView {
         let bounds = library.list.state.viewport_bounds();
         serde_json::json!({
             "pending": self.music_request_pending() || library.projection_loading(),
+            "error": library.collection_error(),
             "sources_with_errors": library.errors.keys().map(|provider| provider.as_str()).collect::<Vec<_>>(),
             "tracks": library.row_len(),
             "downloaded": library.results.downloaded,

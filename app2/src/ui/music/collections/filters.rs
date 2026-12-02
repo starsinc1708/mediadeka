@@ -52,7 +52,11 @@ impl MainView {
         }
         library.filters_open = false;
         library.reveal();
-        window.focus(&self.music.library_filters_focus, cx);
+        if self.is_tracks_table() {
+            self.close_track_search(window, cx);
+        } else {
+            window.focus(&self.music.library_filters_focus, cx);
+        }
         cx.notify();
         true
     }

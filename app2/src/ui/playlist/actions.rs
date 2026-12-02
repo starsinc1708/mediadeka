@@ -276,7 +276,7 @@ impl MainView {
         );
     }
 
-    fn start_local_change(&mut self, change: LocalChange, cx: &mut Context<Self>) {
+    pub(super) fn start_local_change(&mut self, change: LocalChange, cx: &mut Context<Self>) {
         let ui = &mut self.playlist;
         if ui.local_busy {
             return;

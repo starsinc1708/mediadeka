@@ -108,6 +108,9 @@ pub(super) async fn verify(
         }),
         "Контекстная команда навигации должна быть отдельным пунктом.",
     )?;
+    for _ in 0..4 {
+        key(raw, "down", cx)?;
+    }
     key(raw, "enter", cx)?;
     let selected = wait(
         cx,

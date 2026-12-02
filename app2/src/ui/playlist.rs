@@ -238,6 +238,7 @@ pub(super) struct PlaylistUi {
     edit_cancel_focus: FocusHandle,
     edit_return_focus: Option<FocusHandle>,
     local_busy: bool,
+    track_playlist_writing: bool,
     notice: Option<String>,
     folder_notice: Option<String>,
     _search_subscription: Subscription,
@@ -258,7 +259,7 @@ impl MainView {
 
 impl PlaylistUi {
     pub(in crate::ui) fn is_saving(&self) -> bool {
-        self.local_busy
+        self.local_busy || self.track_playlist_writing
     }
 
     pub(super) fn has_loaded_content(&self, target: &Target) -> bool {
@@ -342,6 +343,7 @@ impl PlaylistUi {
             edit_cancel_focus: cx.focus_handle(),
             edit_return_focus: None,
             local_busy: false,
+            track_playlist_writing: false,
             notice: None,
             folder_notice: None,
             _search_subscription: subscription,

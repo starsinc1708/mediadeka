@@ -19,6 +19,7 @@ const SCHEMA: &str = "
         tokens TEXT NOT NULL,
         title_sort TEXT NOT NULL,
         artist_sort TEXT NOT NULL,
+        album_sort TEXT NOT NULL,
         downloaded INTEGER NOT NULL,
         PRIMARY KEY (row_id, ordinal)
     ) STRICT;
@@ -50,6 +51,7 @@ const RANK_QUERY: &str = "
     SELECT row_number() OVER (
                ORDER BY CASE WHEN ?3 = 'recent' THEN row.added END DESC,
                         CASE WHEN ?3 = 'artist' THEN member.artist_sort END,
+                        CASE WHEN ?3 = 'album' THEN member.album_sort END,
                         member.title_sort, row.row_id
            ) - 1,
            row.row_id, member.ordinal
@@ -102,6 +104,7 @@ pub(crate) struct ProjectionMember<'a> {
     pub tokens: &'a str,
     pub title_sort: &'a str,
     pub artist_sort: &'a str,
+    pub album_sort: &'a str,
     pub downloaded: bool,
 }
 
@@ -139,7 +142,7 @@ impl LibraryProjection {
             let mut row_insert =
                 transaction.prepare("INSERT INTO library_row VALUES (?1, ?2, ?3)")?;
             let mut member_insert = transaction.prepare(
-                "INSERT INTO library_member VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT INTO library_member VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             )?;
             for (row_id, added, downloaded, members) in rows {
                 row_insert.execute(params![sql_rank(row_id), added, downloaded])?;
@@ -153,6 +156,7 @@ impl LibraryProjection {
                         member.tokens,
                         member.title_sort,
                         member.artist_sort,
+                        member.album_sort,
                         member.downloaded,
                     ])?;
                 }

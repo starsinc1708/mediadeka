@@ -62,13 +62,22 @@ impl AssetSource for Assets {
 }
 
 pub(super) fn mark(path: &'static str, edge: Pixels) -> impl IntoElement {
-    Mark { path, edge }
+    colored_mark(path, edge, false)
+}
+
+pub(super) fn colored_mark(path: &'static str, edge: Pixels, monochrome: bool) -> impl IntoElement {
+    Mark {
+        path,
+        edge,
+        monochrome,
+    }
 }
 
 #[derive(IntoElement)]
 struct Mark {
     path: &'static str,
     edge: Pixels,
+    monochrome: bool,
 }
 
 #[derive(Default)]
@@ -111,7 +120,12 @@ impl RenderOnce for Mark {
         div()
             .size(self.edge)
             .flex_none()
-            .children(image.map(|image| img(image).size_full().object_fit(ObjectFit::Fill)))
+            .children(image.map(|image| {
+                img(image)
+                    .grayscale(self.monochrome)
+                    .size_full()
+                    .object_fit(ObjectFit::Fill)
+            }))
     }
 }
 

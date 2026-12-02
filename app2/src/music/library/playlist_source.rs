@@ -151,6 +151,20 @@ impl PlaylistScope {
         )
     }
 
+    pub(super) fn remove_snapshot(&self, playlist: &Playlist) -> Result<bool, StoreError> {
+        NEGATIVE.retain(|key| key != &self.key);
+        let Some(account) = self.key.account.as_ref() else {
+            return Ok(false);
+        };
+        self.store.remove_catalog_snapshot_if(
+            account,
+            &self.key.region,
+            &self.slot,
+            playlist,
+            self.key.generation,
+        )
+    }
+
     pub(crate) fn saved(&self) -> Result<Option<SavedPlaylist>, StoreError> {
         Ok(match self.saved_version(None)? {
             Some(PlaylistCache::Changed(saved)) => Some(saved),

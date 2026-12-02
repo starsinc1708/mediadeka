@@ -130,7 +130,10 @@ impl MainView {
                                 .when(tab == LibraryTab::Playlists, |actions| {
                                     actions.child(self.local_playlist_toolbar(cx))
                                 })
-                                .when(filter_controls, |actions| {
+                                .when(self.is_tracks_table(), |actions| {
+                                    actions.child(self.track_table_controls(width, window, cx))
+                                })
+                                .when(filter_controls && !self.is_tracks_table(), |actions| {
                                     if let Some(kind) = collection {
                                         actions.child(self.collection_menu(kind, !wide, window, cx))
                                     } else {
@@ -173,57 +176,61 @@ impl MainView {
                         ),
                 )
             })
-            .when(filter_controls && show_filter_row, |header| {
-                header.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .flex_wrap()
-                        .gap(px(8.))
-                        .when(
-                            library.filters_open || !library.location.query.is_empty(),
-                            |row| {
-                                row.child(
-                                    div()
-                                        .w(px(if wide { 330. } else { 236. }))
-                                        .max_w_full()
-                                        .child(search_box(
-                                            self.music.filter.clone(),
-                                            controls,
-                                            !wide,
-                                        )),
-                                )
-                            },
-                        )
-                        .when(local_group.is_some(), |row| {
-                            row.child(self.library_filters_trigger(!wide, cx))
-                        })
-                        .children(self.library_applied_filters().map(|labels| {
-                            status("library-applied-filters", labels)
-                                .min_w_0()
-                                .text_size(px(12.))
-                        }))
-                        .when_some(library.location.group.as_ref(), |row, _group| {
-                            row.child(
-                                Button::new("library-group", "Все локальные треки".to_owned())
-                                    .size(Size::Xs)
-                                    .tab_order(46)
-                                    .on_click(cx.listener(|view, _, _, cx| {
-                                        view.change_library_filters(
-                                            |location| location.group = None,
-                                            cx,
-                                        );
-                                    })),
+            .when(
+                !self.is_tracks_table() && filter_controls && show_filter_row,
+                |header| {
+                    header.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .flex_wrap()
+                            .gap(px(8.))
+                            .when(
+                                library.filters_open || !library.location.query.is_empty(),
+                                |row| {
+                                    row.child(
+                                        div()
+                                            .w(px(if wide { 330. } else { 236. }))
+                                            .max_w_full()
+                                            .child(search_box(
+                                                self.music.filter.clone(),
+                                                controls,
+                                                !wide,
+                                            )),
+                                    )
+                                },
                             )
-                        })
-                        .when(local_group.is_some(), |row| {
-                            row.child(refresh_slot(refreshing, cx))
-                        }),
-                )
-            })
-            .when(library.filters_open && filter_controls, |header| {
-                header.child(self.library_filters_panel(summary(), window, cx))
-            })
+                            .when(local_group.is_some(), |row| {
+                                row.child(self.library_filters_trigger(!wide, cx))
+                            })
+                            .children(self.library_applied_filters().map(|labels| {
+                                status("library-applied-filters", labels)
+                                    .min_w_0()
+                                    .text_size(px(12.))
+                            }))
+                            .when_some(library.location.group.as_ref(), |row, _group| {
+                                row.child(
+                                    Button::new("library-group", "Все локальные треки".to_owned())
+                                        .size(Size::Xs)
+                                        .tab_order(46)
+                                        .on_click(cx.listener(|view, _, _, cx| {
+                                            view.change_library_filters(
+                                                |location| location.group = None,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                            })
+                            .when(local_group.is_some(), |row| {
+                                row.child(refresh_slot(refreshing, cx))
+                            }),
+                    )
+                },
+            )
+            .when(
+                !self.is_tracks_table() && library.filters_open && filter_controls,
+                |header| header.child(self.library_filters_panel(summary(), window, cx)),
+            )
             .children(
                 collection
                     .and_then(|_| self.collection_display_error())
@@ -240,6 +247,8 @@ impl MainView {
             .when(count > 0 && list, |header| {
                 if group_hero_height.is_some() {
                     header.child(div().h(px(COLUMN_HEADER_HEIGHT)).flex_none())
+                } else if self.is_tracks_table() {
+                    header.child(self.track_table_header(width, cx))
                 } else {
                     header.child(
                         columns(self.library_table(width, tracks), tracks)

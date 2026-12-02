@@ -1,9 +1,12 @@
 use gpui::Context;
 
+#[cfg(feature = "capture")]
+use crate::storage::CollectionView;
+
 use crate::{
     storage::{
-        CollectionDisplay, CollectionDisplayChange, CollectionKind, CollectionView, LocalChange,
-        LocalChangeState, Store,
+        CollectionDisplay, CollectionDisplayChange, CollectionKind, LocalChange, LocalChangeState,
+        Store,
     },
     ui::{MainView, workspace::LibraryTab},
 };

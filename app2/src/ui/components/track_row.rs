@@ -57,6 +57,14 @@ impl Style {
         }
     }
 
+    pub(in crate::ui) fn hover_fill(self) -> Hsla {
+        if self.high_contrast {
+            rgb(contrast::ELEVATED).into()
+        } else {
+            Hsla::from(rgb(0xffffff)).alpha(0.07)
+        }
+    }
+
     pub(in crate::ui) fn fill(self) -> Hsla {
         if self.high_contrast {
             fluid_current_track_fill(true)
@@ -170,16 +178,19 @@ impl Style {
     /// The current-track fill can live on a wrapper when a row has its own
     /// secondary commands. In that case only the row's hitbox receives hover.
     pub(in crate::ui) fn interaction(self, row: Stateful<Div>) -> Stateful<Div> {
-        let (hover, press) = if self.high_contrast {
-            (rgb(contrast::ELEVATED).into(), rgb(contrast::CANVAS).into())
+        self.row_button(row)
+            .hover(move |row| row.bg(self.hover_fill()))
+    }
+
+    pub(in crate::ui) fn row_button(self, row: Stateful<Div>) -> Stateful<Div> {
+        let press = if self.high_contrast {
+            rgb(contrast::CANVAS).into()
         } else {
-            let neutral = Hsla::from(rgb(0xffffff));
-            (neutral.alpha(0.07), neutral.alpha(0.11))
+            Hsla::from(rgb(0xffffff)).alpha(0.11)
         };
         let focus =
             Hsla::from(rgb(contrast::PRIMARY)).alpha(if self.high_contrast { 1. } else { 0.80 });
         row.rounded(px(RADIUS))
-            .hover(move |row| row.bg(hover))
             .active(move |row| row.bg(press))
             .focus_visible(move |row| row.border_color(focus))
     }

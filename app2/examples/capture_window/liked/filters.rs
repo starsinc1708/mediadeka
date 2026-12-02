@@ -1,6 +1,14 @@
-use std::{io, path::Path};
+use std::{
+    io,
+    path::Path,
+    time::{Duration, Instant},
+};
 
-use gpui::{AnyWindowHandle, AsyncApp, InputEvent as _, KeyUpEvent, Keystroke, WindowHandle};
+use gpui::{
+    AnyWindowHandle, AsyncApp, InputEvent as _, KeyUpEvent, Keystroke, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollWheelEvent,
+    WindowHandle, point, px,
+};
 use mediadeka::MainView;
 use serde_json::{Value, json};
 
@@ -12,14 +20,10 @@ use super::{
     Scene, frame, wait_library_snapshot,
 };
 
-const FILTERS: &str = "library-filters";
-const RESET: &str = "library-reset-filters";
-const FILTER_CONTROLS: &[&str] = &[
-    "library-filter-options",
-    "library-source-select",
-    "library-downloaded",
-    "library-sort-select",
-];
+const SORT: &str = "tracks-sort-trigger";
+const SEARCH: &str = "tracks-search-trigger";
+const LOCAL: &str = "liked-source-local";
+const ALL: &str = "liked-source-all";
 const QUERY: &str = "вечер";
 
 pub(super) async fn check(
@@ -30,134 +34,302 @@ pub(super) async fn check(
     cx: &mut AsyncApp,
 ) -> gpui::Result<Value> {
     let raw = AnyWindowHandle::from(view);
-    let tree = accessibility(raw, &directory.join("tracks-a11y.json"), cx)?;
-    panel_state(&tree, false)?;
+    let initial = accessibility(raw, &directory.join("tracks-a11y.json"), cx)?;
+    require(
+        node(&initial, SEARCH).is_some() && node(&initial, "music-filter").is_none(),
+        "Поиск должен открываться из кнопки.",
+    )?;
+    require(
+        node(&initial, "track-column-Альбом").is_some() == (scene.width > 1000.),
+        "Альбом должен иметь отдельную колонку только в широком окне.",
+    )?;
+    require(
+        node(&initial, "library-track-album-0").is_some(),
+        "Альбом первой строки должен остаться доступным.",
+    )?;
 
-    activate_control(raw, FILTERS, cx)?;
-    frame(view, scene, directory, "tracks-filters-open", cx)?;
-    let tree = accessibility(raw, &directory.join("tracks-filters-open-a11y.json"), cx)?;
-    panel_state(&tree, true)?;
-    if node(&tree, RESET).is_some() {
-        return Err(io::Error::other("Начальная панель уже предлагает сброс фильтров.").into());
+    let (row, cover) = view
+        .update(cx, |view, window, _| {
+            view.library_track_geometry_for_capture(0, window)
+        })?
+        .ok_or_else(|| io::Error::other("Нет геометрии первой строки."))?;
+    let (viewport, _, extent) =
+        view.update(cx, |view, _, _| view.library_scroll_bounds_for_capture())?;
+    require(
+        (row.right() - viewport.left()) / viewport.size.width > 0.9,
+        "Строка не заполняет рабочую область.",
+    )?;
+    let actions_point = point(row.right() - px(32.), row.center().y);
+    inputs(
+        raw,
+        [MouseMoveEvent {
+            position: actions_point,
+            ..Default::default()
+        }
+        .to_platform_input()],
+        cx,
+    )?;
+    frame(view, scene, directory, "tracks-hover-actions", cx)?;
+    let idle = image::open(directory.join("tracks.png"))?.to_rgb8();
+    let hover = image::open(directory.join("tracks-hover-actions.png"))?.to_rgb8();
+    let y = f32::from(row.center().y) as u32;
+    for x in [row.left() + px(4.), row.right() - px(6.)] {
+        let x = f32::from(x) as u32;
+        let luminance = |pixel: &image::Rgb<u8>| {
+            pixel
+                .0
+                .iter()
+                .map(|&channel| u16::from(channel))
+                .sum::<u16>()
+        };
+        require(
+            luminance(hover.get_pixel(x, y)) > luminance(idle.get_pixel(x, y)) + 7,
+            "Наведение над действиями не выделило всю ширину строки.",
+        )?;
+    }
+    let grip = view
+        .update(cx, |view, window, _| {
+            view.track_column_grip_for_capture(window)
+        })?
+        .ok_or_else(|| io::Error::other("Нет границы колонки."))?;
+    let (start, width) = grip;
+    drag(raw, start, point(start.x - px(36.), start.y), cx)?;
+    let changed = view
+        .update(cx, |view, window, _| {
+            view.track_column_grip_for_capture(window)
+        })?
+        .ok_or_else(|| io::Error::other("После перетаскивания нет границы колонки."))?;
+    require(
+        changed.1 > width + 10.,
+        "Перетаскивание не изменило ширину колонки.",
+    )?;
+
+    if extent > 35. {
+        for target in [
+            point(cover.right() + px(25.), row.center().y),
+            point(row.right() - px(32.), row.center().y),
+        ] {
+            wheel(raw, target, -135., cx)?;
+            let scrolled =
+                view.update(cx, |view, _, _| view.library_scroll_bounds_for_capture().1)?;
+            require(
+                scrolled > 35.,
+                "Колесо над строкой или кнопкой не прокрутило список.",
+            )?;
+            wheel(raw, target, 135., cx)?;
+            let top = view.update(cx, |view, _, _| view.library_scroll_bounds_for_capture().1)?;
+            require(top < 1., "Обратная прокрутка не вернула список к началу.")?;
+        }
     }
 
-    apply_choices(raw, cx)?;
+    key(raw, "ctrl-f", cx)?;
+    let keyboard_search = accessibility(raw, &directory.join("tracks-ctrl-f-a11y.json"), cx)?;
+    require(
+        focused(&keyboard_search, "music-filter"),
+        "Ctrl+F не сфокусировал поиск.",
+    )?;
+    key(raw, "escape", cx)?;
+    activate(raw, SORT, cx)?;
+    let sorts = accessibility(raw, &directory.join("tracks-sort-a11y.json"), cx)?;
+    for id in [
+        "track-sort-title",
+        "track-sort-recent",
+        "track-sort-artist",
+        "track-sort-album",
+        "tracks-compact",
+        "tracks-list",
+    ] {
+        require(
+            node(&sorts, id).is_some(),
+            "Отсутствует сортировка или формат.",
+        )?;
+    }
+    key(raw, "home", cx)?;
+    key(raw, "down", cx)?;
+    key(raw, "down", cx)?;
+    key(raw, "down", cx)?;
+    key(raw, "enter", cx)?;
     wait_library_snapshot(view, cx).await?;
-    let applied = frame(view, scene, directory, "tracks-filters-applied", cx)?;
-    require_applied(&applied, "", 2)?;
-    let tree = accessibility(raw, &directory.join("tracks-filters-applied-a11y.json"), cx)?;
-    if node(&tree, RESET).is_none() {
-        return Err(io::Error::other("Сброс применённых фильтров недоступен.").into());
-    }
+    let sorted = frame(view, scene, directory, "tracks-by-album", cx)?;
+    require(
+        sorted["sort"] == "По альбому",
+        "Сортировка по альбому не применилась.",
+    )?;
+    activate(raw, SORT, cx)?;
+    key(raw, "end", cx)?;
+    key(raw, "up", cx)?;
+    key(raw, "enter", cx)?;
+    let compact = frame(view, scene, directory, "tracks-compact", cx)?;
+    let after = view.update(cx, |view, window, _| {
+        view.library_track_geometry_for_capture(0, window)
+    })?;
+    require(
+        after.is_some_and(|(new, _)| new.size.height < row.size.height),
+        "Формат «Компактный» не уменьшил строку.",
+    )?;
 
-    key(raw, Keystroke::parse("escape")?, cx)?;
-    frame(view, scene, directory, "tracks-filters-closed", cx)?;
-    let tree = accessibility(raw, &directory.join("tracks-filters-closed-a11y.json"), cx)?;
-    panel_state(&tree, false)?;
-    if !focused(&tree, FILTERS) {
-        return Err(io::Error::other("Escape не вернул фокус на кнопку фильтров.").into());
+    activate(raw, LOCAL, cx)?;
+    wait_library_snapshot(view, cx).await?;
+    let local = frame(view, scene, directory, "tracks-local", cx)?;
+    require(
+        local["source"] == "Mediadeka" && local["tracks"] == 2,
+        "Не выбран источник Mediadeka.",
+    )?;
+    activate(raw, "library-track-menu-0", cx)?;
+    let actions = accessibility(raw, &directory.join("tracks-menu-a11y.json"), cx)?;
+    for id in [
+        "track-playlist-action",
+        "library-track-enqueue",
+        "library-track-next",
+        "track-radio-action",
+    ] {
+        require(node(&actions, id).is_some(), "Не найдена команда трека.")?;
     }
+    key(raw, "right", cx)?;
+    let targets = accessibility(raw, &directory.join("tracks-playlist-a11y.json"), cx)?;
+    require(
+        focused(&targets, "track-playlist-query"),
+        "Фокус не перешёл в поиск плейлиста.",
+    )?;
+    key(raw, "x", cx)?;
+    key(raw, "down", cx)?;
+    key(raw, "escape", cx)?;
+    let actions = accessibility(raw, &directory.join("tracks-menu-returned-a11y.json"), cx)?;
+    require(
+        node(&actions, "track-playlist-action").is_some(),
+        "Escape не вернул меню трека.",
+    )?;
+    for _ in 0..3 {
+        key(raw, "down", cx)?;
+    }
+    key(raw, "right", cx)?;
+    let radio = accessibility(raw, &directory.join("tracks-radio-a11y.json"), cx)?;
+    for label in ["Spotify", "Яндекс Музыка", "Mediadeka · скоро"] {
+        require(
+            radio["nodes"].as_object().is_some_and(|nodes| {
+                nodes.values().any(|node| {
+                    node["aria"]["label"]
+                        .as_str()
+                        .is_some_and(|text| text.starts_with(label))
+                })
+            }),
+            "Не найдена площадка радио.",
+        )?;
+    }
+    key(raw, "escape", cx)?;
+    key(raw, "escape", cx)?;
+    let returned = accessibility(raw, &directory.join("tracks-menu-dismissed-a11y.json"), cx)?;
+    require(
+        focused(&returned, "library-track-menu-0"),
+        "Меню трека не вернуло фокус.",
+    )?;
 
-    key(raw, Keystroke::parse("ctrl-f")?, cx)?;
+    activate(raw, SEARCH, cx)?;
+    let opened = accessibility(raw, &directory.join("tracks-search-open-a11y.json"), cx)?;
+    require(
+        focused(&opened, "music-filter"),
+        "Лупа не сфокусировала поиск.",
+    )?;
     for character in QUERY.chars() {
-        key(raw, Keystroke::parse(&character.to_string())?, cx)?;
+        key(raw, &character.to_string(), cx)?;
     }
     wait_library_snapshot(view, cx).await?;
     let filtered = frame(view, scene, directory, "tracks-filtered", cx)?;
-    let tree = accessibility(raw, &directory.join("tracks-filtered-a11y.json"), cx)?;
-    panel_state(&tree, true)?;
-    if !focused(&tree, "music-filter") {
-        return Err(io::Error::other("Ctrl+F не сфокусировал поиск по медиатеке.").into());
-    }
-    require_applied(&filtered, QUERY, 1)?;
-    activate_control(raw, RESET, cx)?;
+    require(
+        filtered["query"] == QUERY && filtered["tracks"] == 1,
+        "Поиск не отфильтровал список.",
+    )?;
+    key(raw, "escape", cx)?;
     wait_library_snapshot(view, cx).await?;
-    let reset = frame(view, scene, directory, "tracks-filters-reset", cx)?;
-    if reset["query"] != QUERY
-        || !reset["source"].is_null()
-        || reset["only_downloaded"] != false
-        || reset["sort"] != all["sort"]
-        || reset["tracks"] != 1
-    {
-        return Err(io::Error::other(format!(
-            "Сброс изменил запрос или сохранил фильтр: {reset}."
-        ))
-        .into());
-    }
-    let tree = accessibility(raw, &directory.join("tracks-filters-reset-a11y.json"), cx)?;
-    panel_state(&tree, true)?;
-    if node(&tree, RESET).is_some() {
-        return Err(io::Error::other("После сброса команда сброса осталась видна.").into());
-    }
+    let cleared = accessibility(raw, &directory.join("tracks-search-closed-a11y.json"), cx)?;
+    require(
+        node(&cleared, "music-filter").is_none() && focused(&cleared, SEARCH),
+        "Escape не закрыл поиск или не вернул фокус.",
+    )?;
+    activate(raw, ALL, cx)?;
+    wait_library_snapshot(view, cx).await?;
+    let reset = frame(view, scene, directory, "tracks-all-sources", cx)?;
+    require(
+        reset["tracks"] == all["tracks"] && reset["source"].is_null(),
+        "Сброс площадки не вернул полный список.",
+    )?;
 
-    apply_choices(raw, cx)?;
-    key(raw, Keystroke::parse("escape")?, cx)?;
-    view.update(cx, |view, window, cx| {
-        view.check_library_history_for_capture(window, cx)
-    })?;
-    let restored = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
-    for field in ["query", "source", "only_downloaded", "sort"] {
-        if restored[field] != filtered[field] {
-            return Err(
-                io::Error::other(format!("История не восстановила {field}: {restored}.")).into(),
-            );
+    activate(raw, LOCAL, cx)?;
+    wait_library_snapshot(view, cx).await?;
+    frame(view, scene, directory, "tracks-local-for-write", cx)?;
+    let query = if scene.width >= 1500. {
+        "широкий"
+    } else {
+        "узкий"
+    };
+    let target_name = format!("Проверочный плейлист · {query}");
+    let target_playlist = MainView::create_track_destination_for_capture(target_name.clone())
+        .await
+        .map_err(io::Error::other)?;
+    activate(raw, "library-track-menu-0", cx)?;
+    key(raw, "right", cx)?;
+    for letter in query.chars() {
+        key(raw, &letter.to_string(), cx)?;
+    }
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let tree = accessibility(raw, &directory.join("tracks-playlist-search-a11y.json"), cx)?;
+        let label = format!("{target_name} · Mediadeka");
+        if tree["nodes"].as_object().is_some_and(|nodes| {
+            nodes
+                .values()
+                .any(|node| node["aria"]["role"] == "MenuItem" && node["aria"]["label"] == label)
+        }) {
+            break;
         }
+        require(
+            Instant::now() < deadline,
+            "Не найден доступный локальный плейлист.",
+        )?;
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+    }
+    key(raw, "down", cx)?;
+    key(raw, "enter", cx)?;
+    let settled = accessibility(raw, &directory.join("tracks-playlist-added-a11y.json"), cx)?;
+    require(
+        node(&settled, "track-playlist-query").is_none(),
+        "Клавиатура не выбрала плейлист.",
+    )?;
+    loop {
+        let count = MainView::track_destination_count_for_capture(target_playlist)
+            .await
+            .map_err(io::Error::other)?;
+        if count == 1 {
+            break;
+        }
+        require(Instant::now() < deadline, "Трек не записался в плейлист.")?;
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
     }
 
     Ok(json!({
         "all": all,
-        "applied": applied,
+        "sorted": sorted,
+        "compact": compact,
+        "local": local,
         "filtered": filtered,
-        "navigation_restored": restored,
         "reset": reset,
-        "escape_restored_filter_focus": true,
-        "ctrl_f_revealed_filters": true,
+        "duration_column_dip_before_and_after_drag": [width, changed.1],
+        "wheel_over_row_and_actions": extent > 35.,
+        "keyboard_menus_and_search": true,
+        "hover_on_actions_highlights_full_row": true,
     }))
 }
 
-fn apply_choices(raw: AnyWindowHandle, cx: &mut AsyncApp) -> gpui::Result<()> {
-    for selector in ["library-source-select", "library-sort-select"] {
-        activate_control(raw, selector, cx)?;
-        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
-        key(raw, Keystroke::parse("down")?, cx)?;
-        key(raw, Keystroke::parse("enter")?, cx)?;
-    }
-    activate_control(raw, "library-downloaded", cx)
-}
-
-fn panel_state(tree: &Value, open: bool) -> gpui::Result<()> {
-    let toggle = node(tree, FILTERS)
-        .ok_or_else(|| io::Error::other("Кнопка фильтров отсутствует в дереве GPUI."))?;
-    if toggle["aria"]["expanded"] != open {
-        return Err(
-            io::Error::other(format!("Кнопка фильтров не показывает состояние {open}.")).into(),
-        );
-    }
-    for &id in FILTER_CONTROLS {
-        if node(tree, id).is_some() != open {
-            return Err(io::Error::other(format!(
-                "Фильтр {id} не соответствует состоянию панели {open}."
-            ))
-            .into());
-        }
-    }
-    Ok(())
-}
-
-fn require_applied(state: &Value, query: &str, tracks: u64) -> gpui::Result<()> {
-    if state["source"] == "Mediadeka"
-        && state["only_downloaded"] == true
-        && state["sort"] == "По названию"
-        && state["query"] == query
-        && state["tracks"] == tracks
-        && state["downloaded"] == tracks
-    {
+fn require(condition: bool, message: &str) -> gpui::Result<()> {
+    if condition {
         Ok(())
     } else {
-        Err(io::Error::other(format!(
-            "Не применились фильтры источника, скачивания или сортировки: {state}."
-        ))
-        .into())
+        Err(io::Error::other(message).into())
     }
 }
 
@@ -167,10 +339,98 @@ fn focused(tree: &Value, id: &str) -> bool {
         .is_some_and(|focused| tree["nodes"][focused]["element_id"] == format!("Name({id:?})"))
 }
 
-fn key(raw: AnyWindowHandle, keystroke: Keystroke, cx: &mut AsyncApp) -> gpui::Result<()> {
+fn activate(raw: AnyWindowHandle, id: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
+    activate_control(raw, id, cx)?;
+    raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))
+}
+
+fn key(raw: AnyWindowHandle, value: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
+    let keystroke = Keystroke::parse(value)?;
     raw.update(cx, |_, window, cx| {
         window.dispatch_keystroke(keystroke.clone(), cx);
         window.dispatch_event(KeyUpEvent { keystroke }.to_platform_input(), cx);
         window.draw(cx).clear(cx);
+    })
+}
+
+fn wheel(
+    raw: AnyWindowHandle,
+    position: Point<Pixels>,
+    delta: f32,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    inputs(
+        raw,
+        [
+            MouseMoveEvent {
+                position,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            ScrollWheelEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+                ..Default::default()
+            }
+            .to_platform_input(),
+        ],
+        cx,
+    )
+}
+
+fn drag(
+    raw: AnyWindowHandle,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let button = MouseButton::Left;
+    let moved = |position| {
+        MouseMoveEvent {
+            position,
+            pressed_button: Some(button),
+            ..Default::default()
+        }
+        .to_platform_input()
+    };
+    inputs(
+        raw,
+        [
+            MouseMoveEvent {
+                position: from,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            MouseDownEvent {
+                position: from,
+                button,
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            moved(point(from.x - px(8.), from.y)),
+            moved(to),
+            MouseUpEvent {
+                position: to,
+                button,
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+        ],
+        cx,
+    )
+}
+
+fn inputs<const N: usize>(
+    raw: AnyWindowHandle,
+    inputs: [PlatformInput; N],
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    raw.update(cx, |_, window, cx| {
+        for input in inputs {
+            window.dispatch_event(input, cx);
+            window.draw(cx).clear(cx);
+        }
     })
 }

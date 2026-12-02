@@ -15,6 +15,7 @@ use crate::ui::design_system::motion::smoothstep;
 use super::scrollbar::ScrollSurface;
 
 type HeaderScroll = Box<dyn Fn(&mut App)>;
+type WheelScroll = Box<dyn Fn(&Window, &mut App)>;
 
 #[derive(Clone, Copy)]
 pub(in crate::ui) enum Density {
@@ -34,6 +35,7 @@ pub(in crate::ui) struct FluidScrollViewport {
     side: Pixels,
     header: Pixels,
     on_header_scroll: Option<HeaderScroll>,
+    wheel: Option<WheelScroll>,
 }
 
 impl FluidScrollViewport {
@@ -51,6 +53,7 @@ impl FluidScrollViewport {
             side: Pixels::ZERO,
             header: Pixels::ZERO,
             on_header_scroll: None,
+            wheel: None,
         }
     }
 
@@ -72,6 +75,14 @@ impl FluidScrollViewport {
         on_scroll: impl Fn(&mut App) + 'static,
     ) -> Self {
         self.on_header_scroll = Some(Box::new(on_scroll));
+        self
+    }
+
+    pub(in crate::ui) fn handle_wheel(
+        mut self,
+        moved: impl Fn(&Window, &mut App) + 'static,
+    ) -> Self {
+        self.wheel = Some(Box::new(moved));
         self
     }
 
@@ -128,7 +139,10 @@ impl Element for FluidScrollViewport {
     ) -> Option<Hitbox> {
         if self.header <= Pixels::ZERO {
             content.prepaint(window, cx);
-            return None;
+            return self
+                .wheel
+                .is_some()
+                .then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
         }
         let visible = self.visible_bounds(bounds);
         window.with_content_mask(Some(ContentMask { bounds: visible }), |window| {
@@ -149,6 +163,24 @@ impl Element for FluidScrollViewport {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if self.header <= Pixels::ZERO
+            && let Some(moved) = self.wheel.take()
+            && let Some(viewport) = header.take()
+        {
+            let surface = self.surface.clone();
+            window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+                let delta = event.delta.pixel_delta(px(20.)).y;
+                if phase == DispatchPhase::Capture
+                    && viewport.should_handle_scroll(window)
+                    && delta != Pixels::ZERO
+                    && surface.set_offset(surface.offset() - delta)
+                {
+                    moved(window, cx);
+                    cx.stop_propagation();
+                    window.refresh();
+                }
+            });
+        }
         if let Some(header) = header.take() {
             let surface = self.surface.clone();
             let on_scroll = self.on_header_scroll.take();

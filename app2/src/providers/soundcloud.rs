@@ -49,7 +49,7 @@ use url::Url;
 use super::{ErrorKind, ProviderError, ProviderId, transport::*};
 
 const PROVIDER: ProviderId = ProviderId::SoundCloud;
-const API: &str = "https://api-v2.soundcloud.com";
+pub(super) const API: &str = "https://api-v2.soundcloud.com";
 const TOKEN_LIMIT: usize = 2048;
 
 #[cfg(target_os = "macos")]
@@ -87,7 +87,7 @@ fn resolve(
     )
 }
 
-fn get_with_cancelled(
+pub(super) fn get_with_cancelled(
     agent: &ureq::Agent,
     path: &str,
     token: &str,

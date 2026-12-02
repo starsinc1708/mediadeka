@@ -50,7 +50,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         if self.can_start_track_radio(&entry) {
-            self.start_contextual_radio(Seed::Track(Box::new(entry)), window, cx);
+            self.start_contextual_radio(Seed::Track(Box::new(entry)), None, window, cx);
         }
     }
 
@@ -61,11 +61,72 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         if self.can_start_artist_radio(&data) {
-            self.start_contextual_radio(Seed::Artist(data), window, cx);
+            self.start_contextual_radio(Seed::Artist(data), None, window, cx);
         }
     }
 
-    fn start_contextual_radio(&mut self, seed: Seed, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn start_library_track_radio(
+        &mut self,
+        entry: QueueEntry,
+        provider: crate::providers::ProviderId,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let revision = self.player.read(cx).queue_playback_revision();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let active = cancelled.clone();
+        let task = cx.spawn_in(window, async move |view, cx| {
+            let result = crate::runtime::database()
+                .spawn(move || {
+                    let ready =
+                        radio::track_source_available(&Store::open_default()?, &entry, provider)?;
+                    Ok::<_, crate::storage::StoreError>((entry, ready))
+                })
+                .await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                if active.load(Ordering::Relaxed) {
+                    return;
+                }
+                view.home.mix.starting = None;
+                if view.player.read(cx).queue_playback_revision() != revision {
+                    return;
+                }
+                if let Ok((entry, true)) = result {
+                    view.start_contextual_radio(
+                        Seed::Track(Box::new(entry)),
+                        Some(provider),
+                        window,
+                        cx,
+                    );
+                } else {
+                    view.player.update(cx, |bar, cx| {
+                        bar.show_notice(
+                            format!("Трек для радио не найден · {}", provider.display_name()),
+                            cx,
+                        );
+                    });
+                }
+            });
+        });
+        self.home.mix.pending_radio_queue = None;
+        self.home.mix.radio_notice = None;
+        self.home.mix.starting = Some((
+            Start::Radio,
+            Job {
+                cancelled,
+                _task: task,
+            },
+        ));
+        cx.notify();
+    }
+
+    fn start_contextual_radio(
+        &mut self,
+        seed: Seed,
+        provider: Option<crate::providers::ProviderId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.home.mix.starting = None;
         self.home.mix.wave.cancel_refill();
         if let Seed::Track(entry) = &seed {
@@ -93,7 +154,13 @@ impl MainView {
         let task = cx.spawn(async move |view, cx| {
             let result = crate::runtime::network()
                 .spawn(move || {
-                    let batch = radio::start(&Store::open_default()?, &seed, mode, access, &work)?;
+                    let store = Store::open_default()?;
+                    let batch = match provider {
+                        Some(provider) => {
+                            radio::start_on(&store, &seed, provider, mode, access, &work)?
+                        }
+                        None => radio::start(&store, &seed, mode, access, &work)?,
+                    };
                     let entries = batch.entries(if track { &queued } else { &[] });
                     Ok::<_, crate::storage::StoreError>((batch, entries))
                 })

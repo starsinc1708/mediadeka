@@ -119,7 +119,22 @@ async fn capture_library(
         view.start_home_skeleton_for_capture(window, cx);
         view.sample_library_for_capture(sound, window, cx);
     })?;
-    wait_library_snapshot(view, cx).await?;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+        let state = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
+        if state["pending"] == false && state["tracks"] == 13 {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(
+                io::Error::other(format!("Не открылись проверочные треки: {state}")).into(),
+            );
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+    }
     let all = frame(view, scene, &directory, "tracks", cx)?;
     if all["tracks"] != 13
         || all["downloaded"] != 2
@@ -136,7 +151,7 @@ async fn capture_library(
         serde_json::to_vec_pretty(&evidence)?,
     )?;
     println!(
-        "{}: unified tracks, 4 source counts, keyboard filters, Escape, history and reset",
+        "{}: unified tracks, 4 source counts, wheel, resizable columns, keyboard menus, search and playlist writes",
         scene.name
     );
     if let Some(profile) = spotify_profile {

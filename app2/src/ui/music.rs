@@ -62,6 +62,8 @@ pub(super) struct MusicUi {
     pub(super) filter: Entity<TextInput>,
     library_tab_focus: [FocusHandle; LibraryTab::ALL.len()],
     library_filters_focus: FocusHandle,
+    tracks_search_focus: FocusHandle,
+    track_table: collections::TrackTable,
     pub(super) track_lyrics_focus: FocusHandle,
     library_source_select: components::overlay::Select,
     library_sort_select: components::overlay::Select,
@@ -116,6 +118,8 @@ impl MusicUi {
                 .focus_handle()
                 .tab_index(collections::LIBRARY_FILTER_ORDER)
                 .tab_stop(true),
+            tracks_search_focus: cx.focus_handle().tab_index(30).tab_stop(true),
+            track_table: Default::default(),
             track_lyrics_focus: cx
                 .focus_handle()
                 .tab_index(TRACK_LYRICS_ORDER)

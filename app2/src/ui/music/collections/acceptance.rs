@@ -72,6 +72,30 @@ impl MainView {
         cx.notify();
     }
 
+    pub async fn create_track_destination_for_capture(name: String) -> Result<i64, String> {
+        crate::runtime::database()
+            .spawn(move || {
+                crate::storage::Store::open_default()
+                    .and_then(|store| store.create_local_playlist(&name, &[]))
+                    .map_err(|error| error.to_string())
+            })
+            .await
+    }
+
+    pub async fn track_destination_count_for_capture(id: i64) -> Result<usize, String> {
+        crate::runtime::database()
+            .spawn(move || {
+                crate::storage::Store::open_default()
+                    .and_then(|store| store.local_playlists())
+                    .map_err(|error| error.to_string())?
+                    .into_iter()
+                    .find(|playlist| playlist.id == id)
+                    .map(|playlist| playlist.track_count)
+                    .ok_or_else(|| "Проверочный плейлист недоступен.".to_owned())
+            })
+            .await
+    }
+
     pub fn sample_library_for_capture(
         &mut self,
         file: &std::path::Path,
@@ -83,6 +107,9 @@ impl MainView {
         let jellyfin = ProviderId::Jellyfin;
         self.show_combined_home_for_capture(cx);
         self.show_music_page(Page::Tracks, window, cx);
+        if self.music.collections.library_pages.is_none() {
+            self.restore_library(LibraryTab::Tracks, cx);
+        }
         self.music.request = None;
 
         for (provider, titles) in [

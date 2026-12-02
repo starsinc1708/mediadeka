@@ -6,12 +6,14 @@ sources:
   - app2/src/providers.rs
   - app2/src/providers/catalog.rs
   - app2/src/providers/streams.rs
+  - app2/src/providers/playlist_edit.rs
 depends_on:
   - architecture.module-boundaries
   - architecture.model
   - integrations.http-transport
 used_by:
   - integrations.authentication
+  - gui.interaction
 ---
 
 # Контракт провайдеров
@@ -64,6 +66,10 @@ pub(crate) enum StreamOffer {
   заголовки потока передаются отдельно от URL и не сериализуются.
 - Home и поиск Jellyfin запрашивают `MediaType=Audio` для плейлистов, поэтому
   видеоплейлисты не попадают в музыкальную медиатеку.
+
+### Запись в плейлист
+
+`playlist_edit::writable` публикует только проверенные назначения подключённого профиля. Spotify сверяет владельца или подтверждённое совместное редактирование и использует OAuth с правами изменения плейлистов. Яндекс Музыка сверяет владельца и передаёт серверную ревизию. YouTube Music проверяет редактируемый заголовок, Jellyfin — разрешение `CanEdit`, SoundCloud — владельца и полноту списка перед обновлением. При добавлении используется подтверждённый идентификатор трека на выбранной площадке. Запросы записи выполняются без автоматического повтора. Ошибка чтения одной площадки допускает выбор доступных назначений остальных.
 
 ## Implementation
 

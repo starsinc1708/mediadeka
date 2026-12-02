@@ -23,6 +23,34 @@ use super::{Gesture, LikeAction, Provider, effective_defaults};
 const PRESS_DURATION: Duration = Duration::from_millis(450);
 
 impl MainView {
+    pub(in crate::ui) fn track_destination_mark(
+        &self,
+        key: &PlaylistKey,
+        track: &PlaylistTrack,
+        destination: Provider,
+        known_liked: bool,
+    ) -> bool {
+        let Some(identity) = LikeIdentity::from_track(key, track) else {
+            return known_liked;
+        };
+        self.likes
+            .pending_mark(&identity, destination, self.likes.profile(destination))
+            .or_else(|| {
+                self.likes
+                    .cached_marks
+                    .get(&identity)?
+                    .get(&destination)
+                    .copied()
+            })
+            .or_else(|| known_liked.then_some(true))
+            .or_else(|| {
+                self.playlist
+                    .favorites
+                    .destination_mark(&identity, destination)
+            })
+            .unwrap_or(false)
+    }
+
     pub(in crate::ui) fn track_like_action(
         &self,
         key: &PlaylistKey,
