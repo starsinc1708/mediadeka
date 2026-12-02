@@ -4,7 +4,7 @@ use std::{
 };
 
 use crate::{
-    providers::{self, ErrorKind, ProviderError, ProviderId, Session},
+    providers::{self, Credentials, ErrorKind, ProviderError, ProviderId, Session},
     storage::{Account, Store},
 };
 
@@ -120,7 +120,8 @@ pub(super) fn restore_connection(
     if store.account_revoked(&account)? {
         return Err(revoked_connection(provider).into());
     }
-    let mut credentials = store.credentials(&account)?.ok_or_else(|| ProviderError {
+    let credentials = read_current_credentials(store, &account)?;
+    let mut credentials = credentials.ok_or_else(|| ProviderError {
         kind: ErrorKind::Expired,
         message: format!(
             "Подключение к {} истекло. Войдите снова.",
@@ -203,6 +204,18 @@ pub(super) fn restore_connection(
         return Err(error.into());
     }
     Ok(session)
+}
+
+pub(super) fn read_current_credentials(
+    store: &Store,
+    account: &Account,
+) -> Result<Option<Credentials>, Issue> {
+    let credentials = store.credentials(account)?;
+    let current = store.account(account.provider, &account.profile.id)?;
+    if current.as_ref() != Some(account) {
+        return Err(missing_account());
+    }
+    Ok(credentials)
 }
 
 fn check_identity(account: &Account, session: &Session) -> Result<(), ProviderError> {

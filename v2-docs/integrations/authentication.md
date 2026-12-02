@@ -65,6 +65,10 @@ credentials сразу после успешного обмена токена �
   блокировку площадки в каталоге профиля до чтения текущих credentials и
   удерживает её до завершения записи. Библиотечные операции Spotify используют
   ту же блокировку Spotify.
+- После чтения vault восстановление сверяет исходный `Account` с текущей
+  привязкой до сетевого запроса. При смене привязки запрос завершается
+  ошибкой изменившегося аккаунта. Условная запись по `credential_ref`
+  также проверяет смену привязки после сетевого запроса.
 - Библиотечные операции Spotify (`likes::contains`/`set`) при `401` один раз
   вызывают `spotify_access::prepare_after_expired`, заменяют account и
   credentials и повторяют операцию. Намерение лайка сохраняется, если повтор
@@ -117,6 +121,8 @@ flowchart TD
 - `providers::yandex::auth::tests::device_grant_recovery_through_http` —
   устройство, отказ, отмена и повторное открытие профиля после ротации с
   прежним профилем и прежними возможностями.
+- `state::recovery_tests::recovery_rejects_an_account_snapshot_after_its_binding_is_replaced`
+  — чтение актуальных credentials со старым `Account` отклоняется перед сетью.
 - `music::likes::tests::spotify_like_refreshes_once_after_a_rejected_access_token`
   — один refresh после 401, повтор записи и сохранение ротированных токенов.
 - `music::spotify_access::tests::another_process_reuses_the_rotated_grant_after_waiting_on_the_exchange`

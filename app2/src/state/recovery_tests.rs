@@ -1,4 +1,4 @@
-use super::*;
+use super::{recovery::read_current_credentials, *};
 use crate::providers::{Credentials, Home};
 
 struct Fixture {
@@ -64,6 +64,27 @@ fn jellyfin(profile: &str, access_token: &str) -> Session {
             access_token: access_token.into(),
         },
     }
+}
+
+#[test]
+fn recovery_rejects_an_account_snapshot_after_its_binding_is_replaced() {
+    let fixture = Fixture::new(jellyfin("same-profile", "old-grant"));
+    let old = fixture.account();
+    let updated = jellyfin("same-profile", "new-grant");
+    let store = &fixture.store;
+    assert!(store.use_account(&updated, || Some(()), || {}).unwrap());
+
+    assert!(store.credentials(&old).unwrap() == Some(updated.credentials.clone()));
+    assert!(matches!(
+        read_current_credentials(store, &old),
+        Err(Issue::Provider(ProviderError {
+            kind: ErrorKind::InvalidInput,
+            ..
+        }))
+    ));
+    assert!(
+        read_current_credentials(store, &fixture.account()).unwrap() == Some(updated.credentials)
+    );
 }
 
 #[test]
