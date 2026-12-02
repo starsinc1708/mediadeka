@@ -82,6 +82,8 @@ make_linux_package() {
     install -m 644 "$repository/app2/assets/mediadeka-icon-tile.svg" \
         "$stage/usr/share/icons/hicolor/scalable/apps/mediadeka.svg"
     install -m 644 "$repository/LICENSE" "$docs/copyright"
+    install -m 644 "$repository/licenses/GPUI-LICENSE.txt" "$docs/GPUI-LICENSE.txt"
+    install -m 644 "$repository/licenses/GPUI-NOTICE.txt" "$docs/GPUI-NOTICE.txt"
     install -m 644 "$runtime/libmpv-LICENSE.LGPL" "$docs/libmpv-LICENSE.LGPL"
     install -m 644 "$runtime"/sources/mpv-*.tar.gz "$docs/libmpv-source.tar.gz"
     write_build_info "$docs/build-info.json" "$binary" "$library"
@@ -128,6 +130,8 @@ make_macos_package() {
     mkdir -p "$(dirname "$binary")" "$frameworks" "$resources"
     install -m 755 "$executable" "$binary"
     install -m 644 "$repository/LICENSE" "$resources/LICENSE"
+    install -m 644 "$repository/licenses/GPUI-LICENSE.txt" "$resources/GPUI-LICENSE.txt"
+    install -m 644 "$repository/licenses/GPUI-NOTICE.txt" "$resources/GPUI-NOTICE.txt"
     install -m 644 "$runtime/libmpv-LICENSE.LGPL" "$resources/libmpv-LICENSE.LGPL"
     install -m 644 "$runtime/ffmpeg-LICENSE.LGPLv2.1" "$resources/ffmpeg-LICENSE.LGPLv2.1"
     install -m 644 "$runtime/ffmpeg-source.json" "$resources/ffmpeg-source.json"

@@ -64,6 +64,11 @@ cargo build --locked --features capture --example capture-window
 
 ## Релиз
 
+Пакеты содержат тексты `LICENSE` и `NOTICE` закреплённого форка GPUI
+`17c64aee9228a133d05914487a487676364b299e`. В Windows ZIP они лежат в `licenses/`,
+в Linux DEB — в `/usr/share/doc/mediadeka/`, в macOS app — в `Contents/Resources/`.
+[Исходный форк GPUI](https://github.com/sonorahq/gpui/tree/17c64aee9228a133d05914487a487676364b299e)
+
 [release/](../release/) — готовая сборка: `mediadeka.exe` и `libmpv-2.dll` лежат рядом.
 
 SHA-256 файлов — в [release/SHA256SUMS.txt](../release/SHA256SUMS.txt).

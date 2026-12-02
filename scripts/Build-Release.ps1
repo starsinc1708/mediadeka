@@ -43,6 +43,8 @@ New-Item -ItemType Directory -Force -Path (Join-Path $package 'licenses') | Out-
 $files = [ordered]@{
     'mediadeka.exe' = $sourceExecutable
     'README.md' = Join-Path $repository 'README.md'
+    'licenses/GPUI-LICENSE.txt' = Join-Path $repository 'licenses/GPUI-LICENSE.txt'
+    'licenses/GPUI-NOTICE.txt' = Join-Path $repository 'licenses/GPUI-NOTICE.txt'
 }
 $rootLicense = Join-Path $repository 'LICENSE'
 if (Test-Path -LiteralPath $rootLicense -PathType Leaf) { $files.Add('LICENSE', $rootLicense) }
