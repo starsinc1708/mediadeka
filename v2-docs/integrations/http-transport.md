@@ -146,9 +146,9 @@ Hash — идентификатор запроса, а не доказатель
   но не middleware общего `ureq`-агента.
 - `music::links::http` использует отдельный агент с отдельным бюджетом
   `PublicLinks` и общим разбором `Retry-After`.
-- Межпроцессная координация refresh по-прежнему ограничена: библиотечные
-  операции Spotify используют файловый lock, общий `providers::renew`
-  координируется только внутри процесса. См. `integrations.authentication`.
+- Сам `providers::renew` координирует обмен внутри процесса. Приложение
+  координирует Spotify, Яндекс Музыку и SoundCloud между экземплярами с
+  одним каталогом профиля. См. `integrations.authentication`.
 
 ## Verification
 

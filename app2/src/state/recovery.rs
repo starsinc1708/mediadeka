@@ -187,7 +187,7 @@ pub(super) fn restore_connection(
         None
     };
 
-    let changed = session.credentials != credentials
+    let changed = session.credentials != saved_credentials
         || session.profile != account.profile
         || session.capabilities != account.capabilities;
     if changed {

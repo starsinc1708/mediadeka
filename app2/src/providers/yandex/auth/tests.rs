@@ -20,6 +20,8 @@ const FIRST_ACCESS: &str = "fixture-access-1";
 const FIRST_REFRESH: &str = "fixture-refresh-1";
 const SECOND_ACCESS: &str = "fixture-access-2";
 const SECOND_REFRESH: &str = "fixture-refresh-2";
+const DURABLE_ACCESS: &str = "fixture-access-durable";
+const DURABLE_REFRESH: &str = "fixture-refresh-durable";
 const THIRD_ACCESS: &str = "fixture-access-3";
 const FIRST_LIFETIME: u64 = 7200;
 const SECOND_LIFETIME: u64 = 3600;
@@ -78,12 +80,19 @@ fn device_grant_recovery_through_http() {
             (
                 Exchange("refresh_token", "refresh_token", SECOND_REFRESH),
                 200,
+                json!({"access_token":DURABLE_ACCESS,"refresh_token":DURABLE_REFRESH}),
+            ),
+            (Account(DURABLE_ACCESS), 200, profile.clone()),
+            (Account(DURABLE_ACCESS), 401, json!({})),
+            (
+                Exchange("refresh_token", "refresh_token", DURABLE_REFRESH),
+                200,
                 json!({"access_token":THIRD_ACCESS}),
             ),
             (Account(THIRD_ACCESS), 200, profile.clone()),
             (Account(THIRD_ACCESS), 401, json!({})),
             (
-                Exchange("refresh_token", "refresh_token", SECOND_REFRESH),
+                Exchange("refresh_token", "refresh_token", DURABLE_REFRESH),
                 503,
                 json!({"error":"expired_token"}),
             ),
@@ -91,7 +100,7 @@ fn device_grant_recovery_through_http() {
             (Account(THIRD_ACCESS), 200, json!({})),
             (Account(THIRD_ACCESS), 401, json!({})),
             (
-                Exchange("refresh_token", "refresh_token", SECOND_REFRESH),
+                Exchange("refresh_token", "refresh_token", DURABLE_REFRESH),
                 400,
                 json!({"error":"invalid_grant"}),
             ),
@@ -147,11 +156,27 @@ fn device_grant_recovery_through_http() {
     assert_eq!(second.profile, first.profile);
     assert_grant(&second, SECOND_ACCESS, Some(SECOND_REFRESH));
     assert_expiration(&second, second_started, SECOND_LIFETIME);
-    reopened
-        .disconnect_account(PROVIDER, &account.profile.id, || Some(()))
+
+    let checks = ConnectionMaintenance::default()
+        .poll(&reopened, &cancelled)
         .unwrap();
-    let third = restore(second.credentials).unwrap();
-    assert_grant(&third, THIRD_ACCESS, Some(SECOND_REFRESH));
+    assert_eq!(checks.len(), 1);
+    assert!(checks[0].problem.is_none());
+    let reopened = Store::open(directory.path()).unwrap();
+    let recovered = reopened.preferred_account(PROVIDER).unwrap().unwrap();
+    let durable = Session::new(
+        recovered.profile.clone(),
+        reopened.credentials(&recovered).unwrap().unwrap(),
+    );
+    reopened
+        .disconnect_account(PROVIDER, &recovered.profile.id, || Some(()))
+        .unwrap();
+    assert_eq!(recovered.profile, account.profile);
+    assert_eq!(recovered.capabilities, account.capabilities);
+    assert_grant(&durable, DURABLE_ACCESS, Some(DURABLE_REFRESH));
+    assert_ne!(recovered, account);
+    let third = restore(durable.credentials).unwrap();
+    assert_grant(&third, THIRD_ACCESS, Some(DURABLE_REFRESH));
     assert_eq!(expire_at(&third), None);
     assert_eq!(third.credentials.renewal_deadline(), None);
 

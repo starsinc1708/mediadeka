@@ -8,6 +8,8 @@ sources:
   - app2/src/providers/spotify.rs
   - app2/src/providers/soundcloud/account.rs
   - app2/src/state/recovery.rs
+  - app2/src/storage/connection_lock.rs
+  - app2/src/music/spotify_access.rs
 depends_on:
   - integrations.provider-contract
   - integrations.http-transport
@@ -44,6 +46,9 @@ pub(crate) fn renew(
 `providers::restore` и `providers::renew` обязаны менять переданные
 credentials сразу после успешного обмена токена и до запроса профиля.
 `state::recovery::restore_connection` сохраняет изменение даже при ошибке.
+Успешная сессия сравнивается с credentials, прочитанными из vault до
+обмена. При совпадающих профиле и возможностях новый грант всё равно
+записывается.
 
 ## Invariants
 
@@ -56,6 +61,10 @@ credentials сразу после успешного обмена токена �
 - Повторный refresh не выполняется, если срок действия ещё не подошёл.
 - В одном процессе обмен сериализуется по refresh-токену: ожидающий получает
   результат первого обмена (окно 60 с) и не отправляет второй запрос.
+- Восстановление Spotify, Яндекс Музыки и SoundCloud берёт файловую
+  блокировку площадки в каталоге профиля до чтения текущих credentials и
+  удерживает её до завершения записи. Библиотечные операции Spotify используют
+  ту же блокировку Spotify.
 - Библиотечные операции Spotify (`likes::contains`/`set`) при `401` один раз
   вызывают `spotify_access::prepare_after_expired`, заменяют account и
   credentials и повторяют операцию. Намерение лайка сохраняется, если повтор
@@ -67,11 +76,10 @@ credentials сразу после успешного обмена токена �
 
 ## Known Debt
 
-- Между процессами (два экземпляра приложения) общий `providers::renew` не
-  сериализуется: условное сохранение по `credential_ref` не различает два
-  refresh одного гранта. Библиотечные операции Spotify используют файловый
-  lock `spotify-connection.lock`; для остальных путей это следующий кандидат
-  на общий именованный lock.
+- Файловая блокировка общая для экземпляров с одним каталогом профиля.
+  Вызов `providers::renew` сам по себе использует только внутрипроцессную
+  координацию. Один грант в разных каталогах профиля требует координации
+  на стороне вызывающего кода.
 
 ## Data Flow
 
@@ -99,15 +107,16 @@ flowchart TD
 
 - OAuth-идентификатор клиента не является пользовательским секретом.
 - Приватные credentials хранятся только в vault.
-- Запись ротированного гранта выполняется до вторичной проверки профиля и
-  сохраняется даже при ошибке или отмене после успешного обмена.
+- Обмен меняет credentials в памяти до вторичной проверки профиля.
+  Сохранение в vault выполняется с проверкой исходного `credential_ref`.
 
 ## Verification
 
 - `providers::renewal_tests::a_recent_exchange_is_reused_for_the_same_refresh_token`
   — повторное использование обмена без сети.
 - `providers::yandex::auth::tests::device_grant_recovery_through_http` —
-  устройство, отказ и отмена.
+  устройство, отказ, отмена и повторное открытие профиля после ротации с
+  прежним профилем и прежними возможностями.
 - `music::likes::tests::spotify_like_refreshes_once_after_a_rejected_access_token`
   — один refresh после 401, повтор записи и сохранение ротированных токенов.
 - `music::spotify_access::tests::another_process_reuses_the_rotated_grant_after_waiting_on_the_exchange`
