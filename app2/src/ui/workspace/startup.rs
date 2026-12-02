@@ -210,6 +210,9 @@ impl MainView {
         if self.shutdown_window.is_none() {
             return;
         }
+        if self.workspace.startup.network_grace_elapsed {
+            self.cancel_remote_login_for_shutdown(cx);
+        }
         if self.shutdown_pending(cx) {
             self.start_shutdown_timer(cx);
             return;
@@ -226,23 +229,21 @@ impl MainView {
     fn finish_shutdown_grace(&mut self, cx: &mut Context<Self>) {
         self.shutdown_timer = None;
         self.workspace.startup.network_grace_elapsed = true;
-        if self.shutdown_pending(cx) {
+        self.finish_shutdown(cx);
+        if self.shutdown_window.is_some() {
             self.shutdown_timer = Some(cx.spawn(async move |view, cx| {
                 cx.background_executor().timer(SHUTDOWN_LOCAL_GRACE).await;
                 let _ = view.update(cx, |view, cx| view.finish_shutdown_wait(cx));
             }));
-            return;
         }
-        self.finish_shutdown(cx);
     }
 
     fn finish_shutdown_wait(&mut self, cx: &mut Context<Self>) {
         self.shutdown_timer = None;
-        if !self.shutdown_pending(cx) {
-            self.finish_shutdown(cx);
+        self.finish_shutdown(cx);
+        if self.shutdown_window.take().is_none() {
             return;
         }
-        self.shutdown_window = None;
         self.workspace.startup.network_grace_elapsed = false;
         let notice = "Закрытие отложено. Mediadeka ещё сохраняет изменения.";
         eprintln!("{notice}");

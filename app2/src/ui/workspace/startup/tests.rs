@@ -6,9 +6,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{AnyWindowHandle, AsyncApp, WindowHandle};
+use gpui::{AnyWindowHandle, AsyncApp, QuitMode, WindowHandle};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_GETOBJECT};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    PostMessageW, SendMessageW, WM_CLOSE, WM_GETOBJECT,
+};
 
 use crate::{
     music::ObjectKind,
@@ -16,14 +18,87 @@ use crate::{
     state::{Intent, Screen},
     telemetry,
     ui::{
-        CaptureLayout, application, open_capture_window,
+        CaptureLayout, application, open_capture_window, open_capture_window_visible,
         workspace::{Page, Target, pins::pin_of_target},
     },
 };
 
-use super::{MainView, Route, Store};
+use super::{MainView, Route, SHUTDOWN_GRACE, Store};
 
 mod queue_resume;
+
+#[test]
+#[ignore = "uses a fresh profile and a native Windows window"]
+fn native_shutdown_closes_when_remote_login_is_still_pending() {
+    let profile = PathBuf::from(env::var_os("MEDIADEKA_PROFILE_DIR").unwrap());
+    assert!(!profile.join("mediadeka.sqlite3").exists());
+    let result = Arc::new(Mutex::new(None));
+    let completed = Arc::clone(&result);
+    application()
+        .with_quit_mode(QuitMode::Explicit)
+        .run(move |cx| {
+            cx.spawn(async move |cx| {
+                let outcome = check_remote_login_shutdown(cx).await;
+                *completed.lock().unwrap() = Some(outcome);
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+    result.lock().unwrap().take().unwrap().unwrap();
+}
+
+async fn check_remote_login_shutdown(cx: &mut AsyncApp) -> gpui::Result<()> {
+    let window = cx.update(|cx| {
+        open_capture_window_visible(
+            cx,
+            CaptureLayout {
+                width: 800.,
+                height: 400.,
+                reduced_motion: true,
+            },
+        )
+    })?;
+    let startup_deadline = Instant::now() + Duration::from_secs(10);
+    while !window.update(cx, |view, _, _| {
+        matches!(view.state.screen(), Screen::Welcome)
+    })? {
+        if Instant::now() >= startup_deadline {
+            return Err(io::Error::other("Native window did not finish starting").into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+    }
+    let began = Instant::now();
+    let request = window.update(cx, |view, window, _| -> gpui::Result<_> {
+        let request = view.state.begin(Intent::SignIn(ProviderId::Spotify));
+        let RawWindowHandle::Win32(handle) =
+            window.window_handle().map_err(io::Error::other)?.as_raw()
+        else {
+            return Err(io::Error::other("Expected a Win32 window").into());
+        };
+        if unsafe { PostMessageW(handle.hwnd.get() as _, WM_CLOSE, 0, 0) } == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        Ok(request)
+    })??;
+
+    let mut observed_grace = false;
+    let deadline = began + SHUTDOWN_GRACE + Duration::from_secs(5);
+    while let Ok(waiting) = window.update(cx, |view, _, _| view.shutdown_window.is_some()) {
+        observed_grace |= waiting;
+        if Instant::now() >= deadline {
+            return Err(io::Error::other("Window stayed open waiting for remote login").into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+    }
+    assert!(observed_grace);
+    assert!(began.elapsed() >= SHUTDOWN_GRACE);
+    assert!(request.is_cancelled());
+    Ok(())
+}
 
 #[test]
 #[ignore = "uses a fresh profile, the production database executor and a native Windows window"]

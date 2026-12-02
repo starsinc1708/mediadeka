@@ -630,6 +630,15 @@ impl MainView {
         cx.notify();
     }
 
+    pub(super) fn cancel_remote_login_for_shutdown(&mut self, cx: &mut Context<Self>) {
+        if self.state.cancel_remote_login_for_shutdown() {
+            if let Some(login) = &mut self.login {
+                login.phase = Phase::Finished;
+            }
+            cx.notify();
+        }
+    }
+
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.state.cancel();
         self.reset_scroll();

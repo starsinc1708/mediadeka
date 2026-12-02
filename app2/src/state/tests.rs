@@ -56,6 +56,86 @@ fn account_mutations_remain_pending_until_cancelled_or_finished() {
 }
 
 #[test]
+fn shutdown_cancels_remote_login_without_accepting_its_late_reply() {
+    let mut state = State::default();
+    for intent in [
+        Intent::SignIn(ProviderId::Spotify),
+        Intent::Connect(ProviderId::YandexMusic),
+    ] {
+        let request = state.begin(intent);
+        assert!(state.cancel_remote_login_for_shutdown());
+        assert!(request.is_cancelled());
+        assert!(request.begin_login_save().is_err());
+        assert!(request.commit_permit().is_none());
+        assert!(!state.finish(&request, Screen::Welcome));
+        assert!(matches!(state.screen(), Screen::Cancelled(found) if *found == intent));
+    }
+
+    for intent in [
+        Intent::Disconnect(ProviderId::Spotify),
+        Intent::Guest,
+        Intent::SwitchAccount,
+        Intent::Startup,
+        Intent::Refresh,
+    ] {
+        let request = state.begin(intent);
+        assert!(!state.cancel_remote_login_for_shutdown());
+        assert!(state.accepts(&request));
+    }
+}
+
+#[test]
+fn shutdown_does_not_wait_for_the_commit_mutex_to_cancel_a_remote_login() {
+    use std::{sync::mpsc::sync_channel, thread, time::Duration};
+
+    let mut state = State::default();
+    let request = state.begin(Intent::SignIn(ProviderId::Spotify));
+    let (holding, started) = sync_channel(0);
+    let (release, released) = sync_channel(0);
+    thread::scope(|scope| {
+        let worker_request = request.clone();
+        let worker = scope.spawn(move || {
+            let _permit = worker_request.commit_permit().unwrap();
+            holding.send(()).unwrap();
+            released.recv_timeout(Duration::from_secs(3)).unwrap();
+        });
+        started.recv_timeout(Duration::from_secs(3)).unwrap();
+        let cancelled = state.cancel_remote_login_for_shutdown();
+        release.send(()).unwrap();
+        worker.join().unwrap();
+        assert!(!cancelled);
+        assert!(state.accepts(&request));
+    });
+    assert!(state.cancel_remote_login_for_shutdown());
+}
+
+#[test]
+fn shutdown_waits_for_an_authorized_login_save_and_its_committed_result() {
+    let mut state = State::default();
+    let saving = state.begin(Intent::Connect(ProviderId::Spotify));
+    saving.begin_login_save().unwrap();
+    assert!(!state.cancel_remote_login_for_shutdown());
+    assert!(state.accepts(&saving));
+    assert!(state.can_leave_login());
+    assert!(saving.is_cancelled());
+
+    let committed = state.begin(Intent::SignIn(ProviderId::Spotify));
+    committed.begin_login_save().unwrap();
+    {
+        let _permit = committed.commit_permit().unwrap();
+        committed
+            .control
+            .connection_committed
+            .store(true, Ordering::Relaxed);
+    }
+    assert!(!state.cancel_remote_login_for_shutdown());
+    assert!(!state.can_leave_login());
+    assert!(state.accepts(&committed));
+    assert!(state.finish(&committed, Screen::Welcome));
+    assert!(!state.has_pending_account_change());
+}
+
+#[test]
 fn startup_preview_presents_a_saved_guest_snapshot_before_any_fetch() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path()).unwrap();

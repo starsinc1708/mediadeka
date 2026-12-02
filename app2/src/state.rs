@@ -9,7 +9,7 @@ pub(crate) use home_sources::HomeSourceRequest;
 pub(crate) use maintenance::{ConnectionCheck, ConnectionMaintenance};
 
 use std::sync::{
-    Arc, Mutex, MutexGuard, OnceLock, PoisonError,
+    Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -44,7 +44,12 @@ struct RequestControl {
     cancelled: AtomicBool,
     connection_committed: AtomicBool,
     reconnect_account: OnceLock<Account>,
-    commit: Mutex<()>,
+    commit: Mutex<CommitState>,
+}
+
+#[derive(Debug, Default)]
+struct CommitState {
+    login_save_started: bool,
 }
 
 #[derive(Debug, Default)]
@@ -269,15 +274,36 @@ impl State {
     pub(crate) fn cancel(&mut self) {
         if let Some(request) = self.pending.take() {
             request.retire();
-            let preview = self.home_preview.take().filter(|home| {
-                request.intent == Intent::Startup && matches!(home.content, HomeContent::Fresh(_))
-            });
-            self.screen = self
-                .previous_home
-                .take()
-                .or(preview)
-                .map_or(Screen::Cancelled(request.intent), Screen::Home);
+            self.restore_after_cancel(request.intent);
         }
+    }
+
+    pub(crate) fn cancel_remote_login_for_shutdown(&mut self) -> bool {
+        let Some(request) = self
+            .pending
+            .as_ref()
+            .filter(|request| matches!(request.intent, Intent::SignIn(_) | Intent::Connect(_)))
+        else {
+            return false;
+        };
+        if !request.try_cancel_remote_login() {
+            return false;
+        }
+        let intent = request.intent;
+        self.pending = None;
+        self.restore_after_cancel(intent);
+        true
+    }
+
+    fn restore_after_cancel(&mut self, intent: Intent) {
+        let preview = self.home_preview.take().filter(|home| {
+            intent == Intent::Startup && matches!(home.content, HomeContent::Fresh(_))
+        });
+        self.screen = self
+            .previous_home
+            .take()
+            .or(preview)
+            .map_or(Screen::Cancelled(intent), Screen::Home);
     }
 
     pub(crate) fn dismiss_connection(&mut self) -> bool {
@@ -416,6 +442,19 @@ impl Request {
 
     fn cancel_connection(&self) -> bool {
         let _commit = self.lock_commit();
+        self.cancel_uncommitted_login()
+    }
+
+    fn try_cancel_remote_login(&self) -> bool {
+        let commit = match self.control.commit.try_lock() {
+            Ok(commit) => commit,
+            Err(TryLockError::Poisoned(error)) => error.into_inner(),
+            Err(TryLockError::WouldBlock) => return false,
+        };
+        !commit.login_save_started && self.cancel_uncommitted_login()
+    }
+
+    fn cancel_uncommitted_login(&self) -> bool {
         if self.control.connection_committed.load(Ordering::Relaxed) {
             return false;
         }
@@ -423,18 +462,25 @@ impl Request {
         true
     }
 
-    fn lock_commit(&self) -> MutexGuard<'_, ()> {
+    fn lock_commit(&self) -> MutexGuard<'_, CommitState> {
         self.control
             .commit
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn commit_permit(&self) -> Option<MutexGuard<'_, ()>> {
+    fn commit_permit(&self) -> Option<MutexGuard<'_, CommitState>> {
         // Preparation, I/O wait for the write transaction, and vault writes happen before this
         // guard. Cancellation and the final SQLite commit share one ordering point.
         let commit = self.lock_commit();
         (!self.is_cancelled()).then_some(commit)
+    }
+
+    fn begin_login_save(&self) -> Result<(), Issue> {
+        let mut commit = self.lock_commit();
+        self.check_cancelled()?;
+        commit.login_save_started = true;
+        Ok(())
     }
 
     pub(crate) fn store_failure(&self, error: StoreError) -> Screen {
@@ -530,6 +576,7 @@ impl Request {
                     "Профиль сервиса не соответствует запросу входа.",
                 ));
             }
+            self.begin_login_save()?;
             if self.intent == Intent::Connect(session.provider) {
                 let committed = || self.control.connection_committed.store(true, Ordering::Relaxed);
                 let route = if self.selected_account.is_some() {
