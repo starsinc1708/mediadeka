@@ -266,6 +266,103 @@ fn removing_a_manual_track_prunes_its_orphaned_tag_cache() {
 }
 
 #[test]
+fn manual_tag_cleanup_uses_path_indexes_and_preserves_shared_entries() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("Connected");
+    fs::create_dir(&folder).unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let connection = store.connect().unwrap();
+    connection
+        .execute_batch(
+            "INSERT INTO local_playlist (id, name)
+             VALUES (1, 'Edited'), (2, 'Shared'), (3, 'Large'), (4, 'Folder');
+             WITH RECURSIVE numbers(ordinal) AS (
+                 VALUES (0) UNION ALL SELECT ordinal + 1 FROM numbers WHERE ordinal < 9999
+             )
+             INSERT INTO local_playlist_track (playlist_id, ordinal, path, title, artist, added)
+             SELECT 3, ordinal, printf('large/%05d.wav', ordinal), '', '', '' FROM numbers;
+             INSERT INTO local_tag_cache (path, bytes, modified)
+             SELECT path, 1, '1' FROM local_playlist_track WHERE playlist_id = 3;
+             INSERT INTO local_playlist_track (playlist_id, ordinal, path, title, artist, added)
+             VALUES (1, 0, 'removed.wav', '', '', ''), (1, 1, 'shared.wav', '', '', ''),
+                    (2, 0, 'SHARED.WAV', '', '', '');
+             INSERT INTO local_tag_cache (path, bytes, modified)
+             VALUES ('REMOVED.WAV', 1, '1'), ('shared.wav', 1, '1'), ('unrelated.wav', 1, '1');",
+        )
+        .unwrap();
+    let root = fs::canonicalize(&folder).unwrap();
+    connection
+        .execute(
+            "INSERT INTO local_playlist_folder (playlist_id, path) VALUES (4, ?1)",
+            [root.to_str().unwrap()],
+        )
+        .unwrap();
+    let folder_file = imports::display_path(&root).join("pending.wav");
+    let folder_file = folder_file.to_str().unwrap();
+    connection
+        .execute(
+            "INSERT INTO local_playlist_track (playlist_id, ordinal, path, title, artist, added)
+             VALUES (1, 2, ?1, '', '', '')",
+            [folder_file],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO local_tag_cache (path, bytes, modified) VALUES (?1, 1, '1')",
+            [folder_file],
+        )
+        .unwrap();
+
+    let plan = connection
+        .prepare(&format!("EXPLAIN QUERY PLAN {PRUNE_UNREFERENCED_TAG}"))
+        .unwrap()
+        .query_map(["removed.wav"], |row| row.get::<_, String>(3))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert!(
+        plan.iter()
+            .any(|op| op.starts_with("SEARCH local_tag_cache ")
+                && op.contains("local_tag_cache_path_nocase")
+                && op.contains("path=?")),
+        "{plan:?}"
+    );
+    assert!(
+        plan.iter().any(|op| op.starts_with("SEARCH track ")
+            && op.contains("local_playlist_track_path_nocase")
+            && op.contains("path=?")),
+        "{plan:?}"
+    );
+
+    let cached = |path: &str| {
+        connection
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM local_tag_cache WHERE path = ?1 COLLATE NOCASE)",
+                [path],
+                |row| row.get::<_, bool>(0),
+            )
+            .unwrap()
+    };
+    assert!(
+        store
+            .remove_local_playlist_track(1, 0, "removed.wav", None)
+            .unwrap()
+            .is_some()
+    );
+    assert!(!cached("removed.wav"));
+    assert!(store.delete_local_playlist(1).unwrap());
+    assert!(cached("shared.wav"));
+    assert!(cached(folder_file));
+    assert!(cached("unrelated.wav"));
+    assert!(store.delete_local_playlist(2).unwrap());
+    assert!(!cached("shared.wav"));
+    let count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM local_tag_cache", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 10_002);
+}
+
+#[test]
 fn invalid_import_leaves_existing_playlists_unchanged() {
     let directory = tempfile::tempdir().unwrap();
     let list = directory.path().join("Remote.m3u8");

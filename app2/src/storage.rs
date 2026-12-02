@@ -172,6 +172,7 @@ const MIGRATIONS: &[&[&str]] = &[
          CREATE INDEX local_tag_cache_path_nocase
              ON local_tag_cache(path COLLATE NOCASE);",
     ],
+    &[playlists::LOCAL_PATH_NOCASE_MIGRATION],
 ];
 
 #[derive(Clone, Debug)]

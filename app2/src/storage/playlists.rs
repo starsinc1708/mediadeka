@@ -26,6 +26,8 @@ pub(crate) use imports::{ImportProgress, is_m3u_path};
 pub(super) const TAG_CACHE_MIGRATION: &str = imports::TAG_CACHE_MIGRATION;
 pub(super) const LIBRARY_LOOKUP_MIGRATION: &str =
     "CREATE INDEX local_playlist_track_path ON local_playlist_track(path);";
+pub(super) const LOCAL_PATH_NOCASE_MIGRATION: &str =
+    "CREATE INDEX local_playlist_track_path_nocase ON local_playlist_track(path COLLATE NOCASE);";
 pub(super) const LIBRARY_ORDER_MIGRATION: &str =
     "CREATE INDEX local_playlist_track_added ON local_playlist_track(added, playlist_id, ordinal);";
 pub(super) const LOCAL_PLAYLIST_REVISION_MIGRATION: &str = "ALTER TABLE local_playlist ADD COLUMN revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0);";
@@ -376,6 +378,13 @@ impl Store {
                 |row| row.get(0),
             )
             .optional()?;
+        let paths = transaction
+            .prepare(
+                "SELECT DISTINCT path COLLATE NOCASE
+                 FROM local_playlist_track WHERE playlist_id = ?1",
+            )?
+            .query_map([id], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
         let changed = transaction.execute("DELETE FROM local_playlist WHERE id = ?1", [id])?;
         if let Some(root) = root {
             transaction.execute(
@@ -385,7 +394,7 @@ impl Store {
                 params![root, std::path::MAIN_SEPARATOR_STR],
             )?;
         }
-        prune_unreferenced_tags(&transaction)?;
+        prune_unreferenced_tags(&transaction, paths.iter().map(String::as_str))?;
         transaction.commit()?;
         Ok(changed != 0)
     }
@@ -416,7 +425,7 @@ impl Store {
             "UPDATE local_playlist SET revision = revision + 1 WHERE id = ?1",
             [id],
         )?;
-        prune_unreferenced_tags(&transaction)?;
+        prune_unreferenced_tags(&transaction, [path])?;
         let snapshot =
             Self::local_playlist_snapshot_in(&transaction, id)?.ok_or(StoreError::InvalidData)?;
         transaction.commit()?;
@@ -539,21 +548,36 @@ fn require_manual_playlist(connection: &Connection, id: i64) -> Result<()> {
     Ok(())
 }
 
-fn prune_unreferenced_tags(connection: &Connection) -> Result<()> {
-    connection.execute(
-        "DELETE FROM local_tag_cache
-         WHERE NOT EXISTS (
-             SELECT 1 FROM local_playlist_track AS track
-             WHERE track.path = local_tag_cache.path COLLATE NOCASE
-         )
-         AND NOT EXISTS (
-             SELECT 1 FROM local_playlist_folder AS folder
-             WHERE folder.path = local_tag_cache.path COLLATE NOCASE
-                OR substr(local_tag_cache.path, 1, length(folder.path) + 1)
-                   = folder.path || ?1 COLLATE NOCASE
-         )",
-        [std::path::MAIN_SEPARATOR_STR],
-    )?;
+const PRUNE_UNREFERENCED_TAG: &str = "DELETE FROM local_tag_cache
+     WHERE path = ?1 COLLATE NOCASE AND NOT EXISTS (
+         SELECT 1 FROM local_playlist_track AS track
+         WHERE track.path = ?1 COLLATE NOCASE
+     )";
+
+fn prune_unreferenced_tags<'a>(
+    connection: &Connection,
+    paths: impl IntoIterator<Item = &'a str>,
+) -> Result<()> {
+    let roots = connection
+        .prepare("SELECT path FROM local_playlist_folder")?
+        .query_map([], |row| {
+            let path: String = row.get(0)?;
+            let display = imports::display_path(Path::new(&path));
+            Ok(PathBuf::from(
+                display.to_string_lossy().to_ascii_lowercase(),
+            ))
+        })?
+        .collect::<rusqlite::Result<HashSet<_>>>()?;
+    let mut prune = connection.prepare_cached(PRUNE_UNREFERENCED_TAG)?;
+    for path in paths {
+        let lower = path.to_ascii_lowercase();
+        if !Path::new(&lower)
+            .ancestors()
+            .any(|part| roots.contains(part))
+        {
+            prune.execute([path])?;
+        }
+    }
     Ok(())
 }
 
