@@ -6,7 +6,7 @@ use std::{
     time::Instant,
 };
 
-use gpui::{AsyncApp, QuitMode};
+use gpui::{AnyWindowHandle, AsyncApp, QuitMode};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 
@@ -356,7 +356,7 @@ fn capture(
     evidence: Option<&Path>,
     name: &str,
 ) -> gpui::Result<Vec<[u8; 3]>> {
-    video.update(cx, |_, window, cx| {
+    AnyWindowHandle::from(video).update(cx, |_, window, cx| {
         window.draw(cx).clear(cx);
         let image = window.render_to_image()?;
         if let Some(directory) = evidence {

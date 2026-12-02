@@ -97,13 +97,13 @@ impl MainView {
 }
 
 fn open_error(window: &mut Window, cx: &mut App, error: &str) {
-    let _ = window.prompt(
+    drop(window.prompt(
         PromptLevel::Critical,
         "Не удалось открыть видео",
         Some(error),
         &["Закрыть"],
         cx,
-    );
+    ));
 }
 
 struct VideoWindow {

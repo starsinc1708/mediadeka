@@ -512,9 +512,7 @@ impl Playback {
 
     pub(crate) fn suspend_for_video(&mut self) -> Option<VideoAudioStop> {
         self.video_holds_audio = true;
-        if self.worker.is_none() {
-            return None;
-        }
+        self.worker.as_ref()?;
         let (reply, stopped) = async_channel::bounded(1);
         self.send(Command::StopForVideo(reply));
         Some(stopped)
