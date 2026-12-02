@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+mode="${2:-}"
+if [[ "$mode" == --silent-video-only && -z "${3+x}" ]]; then
+    set -- "$1"
+fi
 if [[ $# -lt 1 || $# -gt 2 || ( $# == 2 && "$2" != --live-soloist ) ]]; then
-    echo "Usage: bash scripts/Check-Desktop-Release.sh <package> [--live-soloist]" >&2
+    echo "Usage: bash scripts/Check-Desktop-Release.sh <package> [--live-soloist | --silent-video-only]" >&2
     exit 2
 fi
-
-live_soloist="${2:-}"
 package="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
 repository="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 work="$(mktemp -d)"
@@ -168,8 +170,10 @@ case "$(uname -s):$(uname -m)" in
         if grep -Fq 'not found' "$work/ldd.log"; then exit 1; fi
         verify_build_info "$binary" "$library" \
             "$work/extracted/usr/share/doc/mediadeka/build-info.json" x86_64-unknown-linux-gnu
-        run_linux_gui "$binary"
-        start_linux_audio
+        if [[ "$mode" != --silent-video-only ]]; then
+            run_linux_gui "$binary"
+            start_linux_audio
+        fi
         test_directory="$work/test-package"
         mkdir "$test_directory"
         cp "$library" "$test_directory/"
@@ -183,8 +187,10 @@ case "$(uname -s):$(uname -m)" in
         codesign --verify --deep --strict --verbose=2 "$app"
         verify_build_info "$binary" "$library" \
             "$work/extracted/build-info.json" aarch64-apple-darwin
-        run_macos_gui "$binary"
-        start_macos_audio
+        if [[ "$mode" != --silent-video-only ]]; then
+            run_macos_gui "$binary"
+            start_macos_audio
+        fi
         test_directory="$work/NativeTests.app/Contents/MacOS"
         mkdir -p "$test_directory"
         ditto "$app/Contents/Frameworks" "$test_directory/../Frameworks"
@@ -221,9 +227,27 @@ run_native_test() {
     grep -Fqx "test $test_name ... ok" "$log"
 }
 
+run_video_tests() {
+    run_native_test playback::video::tests::sparse_video_keeps_old_checkpoint_until_mpv_confirms_seek \
+        "$work/video-profile" "$work/native-video.log"
+    local network_test=playback::video::tests::unix_network_video_uses_relay_and_confirms_seek
+    env MEDIADEKA_PROFILE_DIR="$work/video-profile" \
+        http_proxy=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1 \
+        https_proxy=http://127.0.0.1:1 HTTPS_PROXY=http://127.0.0.1:1 \
+        all_proxy=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1 no_proxy= NO_PROXY= \
+        "$test_directory/mediadeka-native-tests" --exact "$network_test" --ignored --nocapture \
+        | tee "$work/native-network-video.log"
+    grep -Fqx "test $network_test ... ok" "$work/native-network-video.log"
+}
+
+if [[ "$mode" == --silent-video-only ]]; then
+    run_video_tests
+    exit 0
+fi
+
 run_native_test playback::tests::unix::native_audio_transport_and_http_stream \
     "$work/audio-profile" "$work/native-audio.log"
-if [[ "$live_soloist" == --live-soloist ]]; then
+if [[ "$mode" == --live-soloist ]]; then
     run_native_test soloist::install::unix::tests::live_desktop_install_from_spotify_cdn \
         "$work/soloist-profile" "$work/native-spotify-installer.log"
 fi
@@ -262,14 +286,4 @@ else
     run_native_test "$jellyfin_test" "$work/jellyfin-profile" "$work/native-jellyfin.log"
 fi
 
-run_native_test playback::video::tests::sparse_video_keeps_old_checkpoint_until_mpv_confirms_seek \
-    "$work/video-profile" "$work/native-video.log"
-
-network_test=playback::video::tests::unix_network_video_uses_relay_and_confirms_seek
-env MEDIADEKA_PROFILE_DIR="$work/video-profile" \
-    http_proxy=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1 \
-    https_proxy=http://127.0.0.1:1 HTTPS_PROXY=http://127.0.0.1:1 \
-    all_proxy=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1 no_proxy= NO_PROXY= \
-    "$test_directory/mediadeka-native-tests" --exact "$network_test" --ignored --nocapture \
-    | tee "$work/native-network-video.log"
-grep -Fqx "test $network_test ... ok" "$work/native-network-video.log"
+run_video_tests
