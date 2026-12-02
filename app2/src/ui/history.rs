@@ -400,6 +400,70 @@ mod focus_tests {
             })
             .unwrap();
 
+        let day_index = 24;
+        let item = HEADER_ITEMS + day_index;
+        let (day_row, day_cover) = window
+            .update(cx, |view, window, cx| {
+                let history = &mut view.history;
+                let previous_day = history.rows[day_index - 1].time.day;
+                history.rows[day_index].time.day = if previous_day == 1 { 2 } else { 1 };
+                history.list.scroll_to(ListOffset {
+                    item_ix: item,
+                    offset_in_item: px(0.),
+                });
+                let mut stops = history.stops(day_index);
+                let row = stops.next().unwrap();
+                window.focus(row, cx);
+                cx.notify();
+                (row.clone(), stops.next().unwrap().clone())
+            })
+            .unwrap();
+        draw(cx);
+        window
+            .update(cx, |view, _, cx| {
+                let list = &view.history.list;
+                let bounds = list.bounds_for_item(item).unwrap();
+                let viewport = list.viewport_bounds();
+                list.scroll_by(bounds.top() - viewport.bottom() + px(4.));
+                cx.notify();
+            })
+            .unwrap();
+        draw(cx);
+        let clipped_anchor = window
+            .update(cx, |view, window, _| {
+                let list = &view.history.list;
+                let bounds = list.bounds_for_item(item).unwrap();
+                let edge = list.viewport_bounds().bottom();
+                assert!(day_row.is_focused(window));
+                assert!(
+                    bounds.top() < edge,
+                    "the day heading must intersect the list"
+                );
+                assert!(
+                    bounds.bottom() - px(TRACK_ROW_HEIGHT + 1.) >= edge,
+                    "the interactive row must be below the list"
+                );
+                list.logical_scroll_top()
+            })
+            .unwrap();
+        key(cx, "tab");
+        draw(cx);
+        window
+            .update(cx, |view, window, cx| {
+                let list = &view.history.list;
+                let bounds = list.bounds_for_item(item).unwrap();
+                let position = list.logical_scroll_top();
+                assert!(day_cover.is_focused(window));
+                assert!(day_row.contains_focused(window, cx));
+                assert!(
+                    position.item_ix != clipped_anchor.item_ix
+                        || position.offset_in_item != clipped_anchor.offset_in_item,
+                    "Tab must scroll from the clipped heading to the interactive row"
+                );
+                assert!(bounds.bottom() <= list.viewport_bounds().bottom());
+            })
+            .unwrap();
+
         for reverse in [false, true] {
             window
                 .update(cx, |view, _, cx| {
@@ -676,6 +740,7 @@ impl HistoryUi {
             .chain(&row.artist_focus)
     }
 
+    #[cfg(all(test, feature = "capture"))]
     fn row_is_visible(&self, index: usize) -> bool {
         let viewport = self.list.viewport_bounds();
         viewport.size.width > px(0.)
@@ -688,24 +753,18 @@ impl HistoryUi {
                 })
     }
 
-    fn reveal_tab_target(&self, index: usize, window: &Window, cx: &gpui::App) {
-        if self.row_is_visible(index) {
-            let same_row = self
-                .row_focus
-                .get(index)
-                .is_some_and(|row| row.contains_focused(window, cx));
-            let viewport = self.list.viewport_bounds();
-            let fully_visible =
-                self.list
-                    .bounds_for_item(HEADER_ITEMS + index)
-                    .is_some_and(|bounds| {
-                        bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom()
-                    });
-            if same_row || fully_visible {
-                return;
-            }
+    fn reveal_tab_target(&self, index: usize) {
+        let item = HEADER_ITEMS + index;
+        let viewport = self.list.viewport_bounds();
+        let controls_visible = viewport.size.height > px(0.)
+            && self.list.bounds_for_item(item).is_some_and(|bounds| {
+                let row_bottom = bounds.bottom() - px(1.);
+                let row_top = row_bottom - px(TRACK_ROW_HEIGHT);
+                row_top >= viewport.top() && row_bottom <= viewport.bottom()
+            });
+        if !controls_visible {
+            self.list.scroll_to_reveal_item(item);
         }
-        self.list.scroll_to_reveal_item(HEADER_ITEMS + index);
     }
 
     fn tab_target(&self, current: &FocusHandle, reverse: bool) -> Option<(usize, FocusHandle)> {
@@ -921,7 +980,7 @@ impl MainView {
         else {
             return false;
         };
-        self.history.reveal_tab_target(index, window, cx);
+        self.history.reveal_tab_target(index);
         window.focus(&target, cx);
         cx.notify();
         true
