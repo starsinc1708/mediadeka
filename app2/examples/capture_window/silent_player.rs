@@ -139,7 +139,7 @@ fn resize_hidden(
         WM_SIZE,
     };
     let (hwnd, scale) = raw.update(cx, |_, window, _| -> gpui::Result<_> {
-        let handle = window.window_handle().map_err(io::Error::other)?;
+        let handle = HasWindowHandle::window_handle(window).map_err(io::Error::other)?;
         let RawWindowHandle::Win32(handle) = handle.as_raw() else {
             return Err(io::Error::other("Expected Win32 window").into());
         };
@@ -210,7 +210,7 @@ fn ensure_hidden(raw: AnyWindowHandle, cx: &mut gpui::AsyncApp) -> gpui::Result<
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindowVisible};
     raw.update(cx, |_, window, _| -> gpui::Result<()> {
-        let handle = window.window_handle().map_err(io::Error::other)?;
+        let handle = HasWindowHandle::window_handle(window).map_err(io::Error::other)?;
         let RawWindowHandle::Win32(handle) = handle.as_raw() else {
             return Err(io::Error::other("Expected Win32 window").into());
         };
