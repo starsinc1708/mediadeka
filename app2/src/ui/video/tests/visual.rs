@@ -71,7 +71,11 @@ fn native_silent_local_video_visual() {
     let fixtures = tempfile::tempdir().unwrap();
     let valid = fixtures.path().join("Движение.mkv");
     let invalid = fixtures.path().join("Нечитаемое видео.mkv");
-    crate::playback::video::tests::write_sparse_fixture(&valid);
+    fs::write(
+        &valid,
+        include_bytes!("../../../playback/video/fixtures/sparse-ffv1-resize.mkv"),
+    )
+    .unwrap();
     fs::write(&invalid, b"not a Matroska stream").unwrap();
     verify_video_only(&valid, &output);
 
@@ -98,8 +102,9 @@ fn verify_video_only(path: &Path, output: &Path) {
         .args([
             "-v",
             "error",
+            "-count_packets",
             "-show_entries",
-            "stream=codec_type,codec_name",
+            "stream=codec_type,codec_name,nb_read_packets:format=duration",
             "-of",
             "json",
         ])
@@ -114,8 +119,14 @@ fn verify_video_only(path: &Path, output: &Path) {
     let result: Value = serde_json::from_slice(&probe.stdout).unwrap();
     assert_eq!(
         result["streams"],
-        json!([{ "codec_type": "video", "codec_name": "ffv1" }])
+        json!([{ "codec_type": "video", "codec_name": "ffv1", "nb_read_packets": "12" }])
     );
+    let duration = result["format"]["duration"]
+        .as_str()
+        .unwrap()
+        .parse::<f64>()
+        .unwrap();
+    assert!((35.9..=36.1).contains(&duration));
     fs::write(output.join("ffprobe.json"), probe.stdout).unwrap();
 }
 
@@ -181,6 +192,61 @@ async fn check(
     let (playing, active) = record(raw, output, "video-playing", cx)?;
     assert_playback_controls(&active, "Пауза");
     assert_frame_changed(&first, &playing);
+    let (other_width, other_height) = if width > 1000. {
+        (800., 400.)
+    } else {
+        (1100., 700.)
+    };
+    let before_resize = video.update(cx, |view, _, cx| {
+        (view.status.position_ms, view.picture.read(cx).stats().shown)
+    })?;
+    size_video(video, other_width, other_height, cx, deadline).await?;
+    let resized_baseline = video.update(cx, |view, _, cx| {
+        assert_eq!(view.status.status, Status::Ready);
+        assert!(!view.status.paused);
+        (view.status.position_ms, view.picture.read(cx).stats().shown)
+    })?;
+    assert!(resized_baseline.0 >= before_resize.0);
+    wait(cx, deadline, "playback advances after resizing", |cx| {
+        video.update(cx, |view, _, cx| {
+            view.status.status == Status::Ready
+                && !view.status.paused
+                && view.status.position_ms >= resized_baseline.0.saturating_add(300)
+                && view.picture.read(cx).stats().shown > resized_baseline.1
+        })
+    })
+    .await?;
+    let (resized, resized_tree) = record(raw, output, "video-resized-playing", cx)?;
+    assert_playback_controls(&resized_tree, "Пауза");
+    assert_colorful_frame(&resized);
+    let before_restore = video.update(cx, |view, _, cx| {
+        (view.status.position_ms, view.picture.read(cx).stats().shown)
+    })?;
+    size_video(video, width, height, cx, deadline).await?;
+    let restored_baseline = video.update(cx, |view, _, cx| {
+        assert_eq!(view.status.status, Status::Ready);
+        assert!(!view.status.paused);
+        (view.status.position_ms, view.picture.read(cx).stats().shown)
+    })?;
+    assert!(restored_baseline.0 >= before_restore.0);
+    wait(
+        cx,
+        deadline,
+        "playback advances after restoring size",
+        |cx| {
+            video.update(cx, |view, _, cx| {
+                view.status.status == Status::Ready
+                    && !view.status.paused
+                    && view.status.position_ms >= restored_baseline.0.saturating_add(300)
+                    && view.picture.read(cx).stats().shown > restored_baseline.1
+            })
+        },
+    )
+    .await?;
+    let (restored, restored_tree) = record(raw, output, "video-restored-playing", cx)?;
+    assert_playback_controls(&restored_tree, "Пауза");
+    assert_colorful_frame(&restored);
+    let after_restore = video.update(cx, |view, _, _| view.status.position_ms)?;
     activate(raw, "video-play", cx)?;
     wait(cx, deadline, "video paused from the controls", |cx| {
         video.update(cx, |view, _, _| view.status.paused)
@@ -258,6 +324,10 @@ async fn check(
         serde_json::to_vec_pretty(&json!({
             "viewport_dip": [width, height],
             "video_pixels": [first.dimensions(), playing.dimensions(), sought.dimensions()],
+            "resize_viewport_dip": [other_width, other_height],
+            "resize_positions_ms": [before_resize.0, resized_baseline.0, before_restore.0, restored_baseline.0, after_restore],
+            "resize_frame_counters": [before_resize.1, resized_baseline.1, before_restore.1, restored_baseline.1],
+            "resize_pixels": [resized.dimensions(), restored.dimensions()],
             "seek_position_seconds": slider_value,
             "error_message": error,
             "error_text_pixels": error_text_pixels,
@@ -428,6 +498,17 @@ fn assert_playback_controls(tree: &Value, play_label: &str) {
     assert!(has_action(tree, "video-play", "Click"));
     assert!(has_action(tree, "video-seek", "SetValue"));
     assert!(has_action(tree, "video-close", "Click"));
+}
+
+fn assert_colorful_frame(image: &image::RgbaImage) {
+    let pixels = video_pixels(image);
+    assert!(
+        pixels
+            .iter()
+            .filter(|&&[r, g, b]| r.max(g).max(b) - r.min(g).min(b) > 40)
+            .count()
+            > 25
+    );
 }
 
 fn assert_frame_changed(before: &image::RgbaImage, after: &image::RgbaImage) {
