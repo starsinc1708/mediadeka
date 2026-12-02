@@ -3,6 +3,7 @@ id: quality.testing-strategy
 status: implemented
 type: architecture
 sources:
+  - .github/workflows/linux-macos.yml
   - docs/AUDIT-2026-12-01.md
   - docs/QUALITY.md
   - app2/scripts/check-native-e2e.ps1
@@ -51,6 +52,11 @@ used_by:
   отдельный профиль в каталоге evidence и передаёт его только дочернему
   процессу; заданный профиль сохраняется. Путь записывается в `window-uia.json`.
   Скрипт поддерживает PowerShell 7 и Windows PowerShell 5.1.
+- Linux CI запускает библиотечные тесты с отдельной шиной D-Bus и
+  разблокированной тестовой связкой GNOME Keyring. Директории профиля,
+  данных, конфигурации и runtime изолированы для каждого запуска. Тесты
+  повторов лайков, отключения аккаунта и ротации проверяют штатное чтение
+  и запись через Secret Service.
 - Linux/macOS package smoke `bash scripts/Check-Desktop-Release.sh <package>`
   проверяет метаданные и хеши пакета, запуск окна и нативное воспроизведение
   с пакетной libmpv, включая локальные HTTP-сценарии. Живая проверка установки

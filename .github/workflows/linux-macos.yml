@@ -54,7 +54,16 @@ jobs:
           bash ../scripts/Build-Libmpv.sh "$RUNNER_TEMP/mediadeka-libmpv"
           bash ../scripts/Build-Desktop-Release.sh "$RUNNER_TEMP/mediadeka-libmpv" "$GITHUB_WORKSPACE/dist"
       - name: Library tests with capture
-        run: MEDIADEKA_PROFILE_DIR="$(mktemp -d)" cargo test --locked --features capture --lib
+        run: |
+          fixture="$(mktemp -d)"
+          mkdir -m 700 "$fixture/data" "$fixture/config" "$fixture/runtime"
+          env -u GNOME_KEYRING_CONTROL \
+            XDG_DATA_HOME="$fixture/data" XDG_CONFIG_HOME="$fixture/config" \
+            XDG_RUNTIME_DIR="$fixture/runtime" MEDIADEKA_PROFILE_DIR="$fixture/profile" \
+            dbus-run-session -- bash -euo pipefail -c '
+              printf "%s\n" "isolated-mediadeka-test-keyring" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+              exec cargo test --locked --features capture --lib
+            '
       - name: Smoke test Linux package and PulseAudio
         run: |
           cd "$GITHUB_WORKSPACE"
