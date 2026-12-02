@@ -21,10 +21,10 @@ Scope документа:
 
 | Компонент | Текущее состояние |
 | --- | --- |
-| Платформа | Windows x64, Rust `x86_64-pc-windows-msvc`, edition 2024 |
+| Платформы | Windows x64 (`x86_64-pc-windows-msvc`), Linux x64 (`x86_64-unknown-linux-gnu`), macOS arm64 (`aarch64-apple-darwin`), Rust edition 2024 |
 | UI | GPUI Sonora, ревизия `17c64aee9228a133d05914487a487676364b299e`; `gpui_platform` той же ревизии |
 | Компоненты | Guise 1.11.4, вендорен в `app2/vendor/guise`, коммит `9ad9588ad11dcdcf31337f3c6b9c1e09573085a5`; один общий `gpui` |
-| Пакет | `mediadeka` 0.1.0, `publish = false`; workspace `[".", "vendor/guise"]` |
+| Пакет | `mediadeka` 0.1.3, `publish = false`. В `app2` входят приложение, `vendor/guise` и `xtask` |
 | Хранилище | `rusqlite` 0.43 с bundled SQLite, WAL |
 | Сеть | `ureq` 3.5.2, `tungstenite` 0.28, `tokio` |
 | Медиа | `libmpv-2.dll` рядом с exe; `lofty` 0.25.5, `image` 0.25 |
