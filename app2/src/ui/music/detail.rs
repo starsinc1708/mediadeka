@@ -40,7 +40,7 @@ use crate::{
 };
 
 use super::{
-    PlaybackAction,
+    MusicUi, PlaybackAction,
     artist_profile::{Discography, FocusRestore, ReleaseFilters, ReleaseFocus},
     catalog_route, detail_style, heading,
     release_profile::ReleaseView,
@@ -65,9 +65,32 @@ pub(super) struct Detail {
     pub(super) artist_return: Option<ReleaseFocus>,
     pub(super) artist_restore: Option<FocusRestore>,
     pub(super) release: ReleaseView,
+    pub(super) restoring_alias_focus: bool,
 }
 
 impl Detail {
+    pub(super) fn restore_page_state(&mut self, state: &PageState, cx: &Context<MainView>) {
+        match self.target.object.kind {
+            ObjectKind::Artist => {
+                let location = match state {
+                    PageState::Artist(location) => Some(location),
+                    _ => None,
+                };
+                self.restore_artist_location(location, cx);
+            }
+            ObjectKind::Album => {
+                let location = match state {
+                    PageState::Release(location) => Some(location),
+                    _ => None,
+                };
+                if let Some(active) = self.release.restore_location(location, cx) {
+                    self.data = Some(active);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn new(target: MusicTarget) -> Self {
         Self {
             target,
@@ -85,6 +108,7 @@ impl Detail {
             artist_return: None,
             artist_restore: None,
             release: ReleaseView::default(),
+            restoring_alias_focus: false,
         }
     }
 
@@ -189,6 +213,26 @@ pub(super) fn object_entry(key: &PlaylistKey, index: usize, track: &PlaylistTrac
     }
 }
 
+impl MusicUi {
+    pub(in crate::ui) fn discard_alias_focus_restore(
+        &mut self,
+        discard: impl FnOnce() -> bool,
+    ) -> bool {
+        if let Some(detail) = self
+            .object
+            .as_mut()
+            .filter(|detail| detail.restoring_alias_focus)
+            && discard()
+        {
+            detail.restoring_alias_focus = false;
+            detail.artist_restore = None;
+            detail.release.discard_focus_restore();
+            return true;
+        }
+        false
+    }
+}
+
 impl MainView {
     pub(in crate::ui) fn object_atmosphere(&self) -> Option<PageAtmosphere<'_>> {
         let detail = self.displayed_music_object();
@@ -237,17 +281,7 @@ impl MainView {
             Some(detail) if detail.target == target => detail.error = None,
             _ => {
                 let mut detail = Detail::new(target.clone());
-                if let PageState::Artist(location) = self.workspace.routes.state() {
-                    detail.release_filters = location.filters.clone();
-                    detail.show_all_tracks = location.show_all_tracks;
-                    detail.artist_return = location.focus.clone();
-                    detail.artist_restore = location
-                        .focus
-                        .clone()
-                        .map(|focus| FocusRestore::new(focus, cx));
-                } else if let PageState::Release(location) = self.workspace.routes.state() {
-                    detail.release = ReleaseView::restored(location, cx);
-                }
+                detail.restore_page_state(self.workspace.routes.state(), cx);
                 self.music.object = Some(detail);
             }
         }

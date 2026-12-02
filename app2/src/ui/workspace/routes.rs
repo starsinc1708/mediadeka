@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use crate::{
     music::{
-        ObjectKind, ObjectRef,
+        CatalogId, ObjectKind, ObjectRef,
         library::{EntryKey, LibraryGroup, LibrarySort, Scope},
     },
     playlist::{PlaylistKey, PlaylistTrack},
@@ -270,6 +270,12 @@ pub(in crate::ui) struct Routes {
     selection: (u64, Instant),
 }
 
+pub(in crate::ui) enum CatalogPromotion {
+    Unchanged,
+    Updated,
+    RestoreState,
+}
+
 impl Default for Routes {
     fn default() -> Self {
         Self::starting_at(Route::Home)
@@ -298,8 +304,37 @@ impl Routes {
         &self.history[self.position].route
     }
 
-    pub(in crate::ui) fn replace_current(&mut self, route: Route) {
-        self.history[self.position].route = route;
+    pub(in crate::ui) fn promote_catalog(
+        &mut self,
+        id: CatalogId,
+        hint: MusicTarget,
+    ) -> CatalogPromotion {
+        let matches = |entry: &Entry| entry.route.catalog_id() == Some(&id);
+        let start = self.position
+            - self.history[..self.position]
+                .iter()
+                .rev()
+                .take_while(|entry| matches(entry))
+                .count();
+        let end = self.position
+            + 1
+            + self.history[self.position + 1..]
+                .iter()
+                .take_while(|entry| matches(entry))
+                .count();
+        if start == self.position && end == start + 1 && matches(&self.history[start]) {
+            return CatalogPromotion::Unchanged;
+        }
+
+        let restore_state = start != self.position;
+        self.history[start].route = Route::Catalog { id, hint };
+        self.history.drain(start + 1..end);
+        self.position = start;
+        if restore_state {
+            CatalogPromotion::RestoreState
+        } else {
+            CatalogPromotion::Updated
+        }
     }
 
     pub(in crate::ui) fn restore(&mut self, route: Route) {
@@ -404,6 +439,104 @@ impl Routes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn album(id: &str) -> MusicTarget {
+        MusicTarget {
+            object: ObjectRef {
+                provider: ProviderId::YandexMusic,
+                kind: ObjectKind::Album,
+                id: id.into(),
+            },
+            profile: None,
+            title: "Альбом".into(),
+            artwork: None,
+        }
+    }
+
+    #[test]
+    fn alias_resolved_after_back_removes_the_duplicate_forward_step() {
+        let canonical = CatalogId::parse("01aa1201201201201201201201201201").unwrap();
+        let first = album("11");
+        let second = album("22");
+        let mut routes = Routes::default();
+        routes.push(Route::Object(first.clone()));
+        assert!(routes.record_artwork_arrival(&Route::Home, 10));
+        routes.remember(PageState::Scroll(gpui::px(24.)));
+        let original = routes.selection();
+        routes.push(Route::Object(second.clone()));
+        assert!(routes.record_artwork_arrival(&Route::Object(first.clone()), 20));
+        assert!(matches!(
+            routes.promote_catalog(canonical.clone(), second),
+            CatalogPromotion::Updated
+        ));
+
+        routes.step(false);
+        let after_back = routes.selection();
+        assert_ne!(after_back.0, original.0);
+        assert!(matches!(
+            routes.promote_catalog(canonical.clone(), first.clone()),
+            CatalogPromotion::Updated
+        ));
+        assert_eq!(routes.selection(), after_back);
+        assert_eq!(routes.current().catalog_id(), Some(&canonical));
+        assert!(routes.current().music_target() == Some(&first));
+        assert!(matches!(routes.state(), PageState::Scroll(offset) if *offset == gpui::px(24.)));
+        assert!(!routes.can_step(true));
+        assert_eq!(routes.artwork_origin_for_step(false), Some(10));
+        routes.step(false);
+        assert_eq!(routes.artwork_origin_for_step(true), Some(10));
+    }
+
+    #[test]
+    fn alias_promotion_keeps_the_first_state_and_the_outer_navigation_steps() {
+        let canonical = CatalogId::parse("01aa1201201201201201201201201201").unwrap();
+        let catalog = |hint| Route::Catalog {
+            id: canonical.clone(),
+            hint,
+        };
+        let mut routes = Routes::default();
+        routes.push(catalog(album("11")));
+        assert!(routes.record_artwork_arrival(&Route::Home, 10));
+        routes.remember(PageState::Scroll(gpui::px(24.)));
+        let left = routes.current().clone();
+        let middle = album("22");
+        routes.push(Route::Object(middle.clone()));
+        assert!(routes.record_artwork_arrival(&left, 20));
+        routes.remember(PageState::Scroll(gpui::px(32.)));
+        let right = catalog(album("33"));
+        routes.push(right.clone());
+        assert!(routes.record_artwork_arrival(&Route::Object(middle.clone()), 30));
+        routes.push(Route::History);
+        assert!(routes.record_artwork_arrival(&right, 40));
+        let separated = album("44");
+        routes.push(catalog(separated.clone()));
+        assert!(routes.record_artwork_arrival(&Route::History, 50));
+        for _ in 0..3 {
+            routes.step(false);
+        }
+        let selected = routes.selection();
+
+        assert!(matches!(
+            routes.promote_catalog(canonical.clone(), middle.clone()),
+            CatalogPromotion::RestoreState
+        ));
+        assert_eq!(routes.selection(), selected);
+        assert!(routes.current().music_target() == Some(&middle));
+        assert!(matches!(routes.state(), PageState::Scroll(offset) if *offset == gpui::px(24.)));
+        assert_eq!(routes.artwork_origin_for_step(false), Some(10));
+        assert_eq!(routes.artwork_origin_for_step(true), Some(40));
+        assert!(matches!(
+            routes.promote_catalog(canonical, middle),
+            CatalogPromotion::Unchanged
+        ));
+        routes.step(true);
+        assert!(routes.current() == &Route::History);
+        assert_eq!(routes.artwork_origin_for_step(false), Some(40));
+        assert_eq!(routes.artwork_origin_for_step(true), Some(50));
+        routes.step(true);
+        assert!(routes.current().music_target() == Some(&separated));
+        assert!(!routes.can_step(true));
+    }
 
     #[test]
     fn restored_route_starts_a_new_history() {

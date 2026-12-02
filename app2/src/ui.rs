@@ -958,7 +958,7 @@ impl Render for MainView {
                 .into_any_element();
         }
         self.prepare_panel_geometry(window, cx);
-        self.settle_pending_scroll();
+        self.settle_pending_scroll(window, cx);
         self.prepare_library_view(window);
         let startup = matches!(self.state.screen(), Screen::Pending(Intent::Startup));
         self.restore_workspace_focus(startup || self.state.home_view().is_some(), window, cx);
@@ -1026,7 +1026,7 @@ impl Render for MainView {
         let content = if welcome {
             self.welcome(connection, window, cx).into_any_element()
         } else {
-            self.scroll_area(self.screen(cx), gpui::Pixels::ZERO, window)
+            self.scroll_area(self.screen(cx), gpui::Pixels::ZERO, window, cx)
                 .into_any_element()
         };
         base.bg(guise::theme(cx).body().hsla())
@@ -1050,6 +1050,7 @@ impl MainView {
         content: impl IntoElement,
         header_height: gpui::Pixels,
         window: &Window,
+        cx: &Context<Self>,
     ) -> components::scroll_viewport::FluidScrollViewport {
         use components::{
             scroll_viewport::{Density, FluidScrollViewport},
@@ -1063,6 +1064,14 @@ impl MainView {
             .flex_1()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
+            .on_scroll_wheel(
+                cx.listener(|view, event: &gpui::ScrollWheelEvent, window, _| {
+                    let delta = event.delta.pixel_delta(window.line_height());
+                    if delta.y != px(0.) {
+                        view.cancel_workspace_scroll_restore();
+                    }
+                }),
+            )
             .child(content);
         let geometry =
             fluid_glass::ShellGeometry::for_workspace(window, self.docked_panel_width(window));

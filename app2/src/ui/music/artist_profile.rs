@@ -109,6 +109,22 @@ pub(super) struct Discography {
 }
 
 impl Detail {
+    pub(super) fn restore_artist_location(
+        &mut self,
+        location: Option<&ArtistLocation>,
+        cx: &Context<MainView>,
+    ) {
+        self.release_filters =
+            location.map_or_else(ReleaseFilters::default, |place| place.filters.clone());
+        self.show_all_tracks = location.is_some_and(|place| place.show_all_tracks);
+        self.artist_return = location.and_then(|place| place.focus.clone());
+        self.artist_restore = self
+            .artist_return
+            .clone()
+            .map(|focus| FocusRestore::new(focus, cx));
+        self.update_discography();
+    }
+
     pub(super) fn set_artist(&mut self, profile: Option<ArtistProfile>) {
         self.artist = profile;
         self.update_discography();
@@ -200,6 +216,7 @@ impl MainView {
             return None;
         }
         restore.applied = true;
+        detail.restoring_alias_focus = false;
         Some(restore.handle.clone())
     }
 

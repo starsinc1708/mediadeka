@@ -108,16 +108,23 @@ pub(super) struct ReleaseView {
 }
 
 impl ReleaseView {
-    pub(super) fn restored(location: &ReleaseLocation, cx: &Context<MainView>) -> Self {
-        Self {
-            selection: location.selection.clone(),
-            restore_link: location.link.clone().map(|link| RestoreLink {
-                handle: cx.focus_handle().tab_index(link.order).tab_stop(true),
-                link,
-                applied: false,
-            }),
-            ..Self::default()
-        }
+    pub(super) fn discard_focus_restore(&mut self) {
+        self.restore_link = None;
+    }
+
+    pub(super) fn restore_location(
+        &mut self,
+        location: Option<&ReleaseLocation>,
+        cx: &Context<MainView>,
+    ) -> Option<ScopedPage> {
+        self.selection = location.and_then(|place| place.selection.clone());
+        self.return_link = location.and_then(|place| place.link.clone());
+        self.restore_link = self.return_link.clone().map(|link| RestoreLink {
+            handle: cx.focus_handle().tab_index(link.order).tab_stop(true),
+            link,
+            applied: false,
+        });
+        self.select_active()
     }
 
     fn pages<'a>(&'a self, active: Option<&'a ScopedPage>) -> &'a [ScopedPage] {
@@ -128,6 +135,12 @@ impl ReleaseView {
     }
 
     pub(super) fn update(&mut self, profile: ReleaseProfile) -> Option<ScopedPage> {
+        self.profile = Some(profile);
+        self.select_active()
+    }
+
+    fn select_active(&mut self) -> Option<ScopedPage> {
+        let profile = self.profile.as_ref()?;
         let most_tracks = profile
             .sources
             .iter()
@@ -149,7 +162,6 @@ impl ReleaseView {
         self.peer_counts = active
             .as_ref()
             .and_then(|primary| PeerCounts::from_release(primary, &profile.sources));
-        self.profile = Some(profile);
         active
     }
 
@@ -296,6 +308,7 @@ impl MainView {
             return None;
         }
         restore.applied = true;
+        detail.restoring_alias_focus = false;
         Some(restore.handle.clone())
     }
 

@@ -17,8 +17,10 @@ use crate::{
     state::{ActiveSession, HomeContent, HomeView, Intent, Screen},
     storage::{Snapshot, Store},
     ui::{
-        CaptureLayout, MainView, application, components::scrollbar::set_handle_offset,
-        open_capture_window, workspace::Page,
+        CaptureLayout, MainView, application,
+        components::scrollbar::set_handle_offset,
+        open_capture_window,
+        workspace::{MusicTarget, Page, Route},
     },
 };
 
@@ -165,12 +167,17 @@ async fn verify_reopen(
 ) -> gpui::Result<()> {
     let folder =
         PathBuf::from(env::var_os("MEDIADEKA_NATIVE_RELATED_EVIDENCE").unwrap()).join(scene.name);
-    let prior: Value = serde_json::from_slice(&fs::read(folder.join("result.json"))?)?;
-    let store = Store::open_default()?;
-    let canonical = prior["standard_catalog_id"].as_str().unwrap();
-    assert_persisted_alias(&store, ObjectKind::Album, SPOTIFY, SPOTIFY_ALBUM, canonical)?;
-    assert_persisted_alias(&store, ObjectKind::Album, YANDEX, YANDEX_ALBUM, canonical)?;
-    let accounts = store.accounts()?;
+    let previous_result = folder.join("result.json");
+    let (prior, accounts) = crate::runtime::database()
+        .spawn(move || -> gpui::Result<_> {
+            let prior: Value = serde_json::from_slice(&fs::read(previous_result)?)?;
+            let store = Store::open_default()?;
+            let canonical = prior["standard_catalog_id"].as_str().unwrap();
+            assert_persisted_alias(&store, ObjectKind::Album, SPOTIFY, SPOTIFY_ALBUM, canonical)?;
+            assert_persisted_alias(&store, ObjectKind::Album, YANDEX, YANDEX_ALBUM, canonical)?;
+            Ok((prior, store.accounts()?))
+        })
+        .await?;
     assert_eq!(
         accounts.iter().any(|account| account.provider == SPOTIFY),
         !disconnected
@@ -381,6 +388,10 @@ async fn verify_window(
     wait_restored(window, &named(track_link), track_offset, cx).await?;
     wait_source(window, YANDEX_METADATA, cx).await?;
     assert_single_tracklist(&capture(window, scene, "restored-from-recording", cx)?);
+    if scene.name == "wide" {
+        verify_alias_restores_release(window, track_link, track_offset, cx).await?;
+        capture(window, scene, "restored-from-alias", cx)?;
+    }
 
     window.update(cx, |view, native, cx| {
         view.show_music_page(Page::Albums, native, cx)
@@ -496,6 +507,84 @@ async fn verify_window(
         scene.name
     );
     Ok(())
+}
+
+async fn verify_alias_restores_release(
+    window: WindowHandle<MainView>,
+    focus: &str,
+    offset: Pixels,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let (canonical, selection) = window.update(cx, |view, native, cx| {
+        let canonical = view
+            .workspace
+            .routes
+            .current()
+            .catalog_id()
+            .unwrap()
+            .clone();
+        let alias = MusicTarget {
+            object: reference(YANDEX, ObjectKind::Album, YANDEX_ALBUM),
+            profile: Some(profile_id(YANDEX)),
+            title: STANDARD.into(),
+            artwork: None,
+        };
+        view.navigate(Route::Object(alias), native, cx);
+        view.navigate(Route::History, native, cx);
+        view.step_workspace_route(false, native, cx);
+        (canonical, view.workspace.routes.selection())
+    })?;
+    wait_for(
+        window,
+        cx,
+        "Back resolves the adjacent release alias",
+        |view, _| {
+            view.workspace.routes.current().catalog_id() == Some(&canonical)
+                && is_route(view, YANDEX, ObjectKind::Album, YANDEX_ALBUM)
+        },
+    )
+    .await?;
+    wait_edition(
+        window,
+        SPOTIFY,
+        SPOTIFY_ALBUM,
+        STANDARD,
+        ReleaseKind::Album,
+        cx,
+    )
+    .await?;
+    wait_restored(window, &named(focus), offset, cx).await?;
+    window.update(cx, |view, native, cx| {
+        assert_eq!(view.workspace.routes.selection(), selection);
+        view.step_workspace_route(false, native, cx);
+        assert!(view.music_page() == Page::Search);
+        view.step_workspace_route(true, native, cx);
+    })?;
+    wait_edition(
+        window,
+        SPOTIFY,
+        SPOTIFY_ALBUM,
+        STANDARD,
+        ReleaseKind::Album,
+        cx,
+    )
+    .await?;
+    wait_restored(window, &named(focus), offset, cx).await?;
+    window.update(cx, |view, native, cx| {
+        view.step_workspace_route(true, native, cx);
+        assert!(view.music_page() == Page::History);
+        view.step_workspace_route(false, native, cx);
+    })?;
+    wait_edition(
+        window,
+        SPOTIFY,
+        SPOTIFY_ALBUM,
+        STANDARD,
+        ReleaseKind::Album,
+        cx,
+    )
+    .await?;
+    wait_restored(window, &named(focus), offset, cx).await
 }
 
 async fn wait_edition(

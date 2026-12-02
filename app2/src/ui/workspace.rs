@@ -28,8 +28,8 @@ use super::{
 pub(super) use content_timing::ContentSample;
 use routes::Routes;
 pub(super) use routes::{
-    LibraryLocation, LibraryScroll, LibraryTab, LocalTrackTarget, MusicTarget, Page, PageState,
-    PlaylistLocation, Route, Target,
+    CatalogPromotion, LibraryLocation, LibraryScroll, LibraryTab, LocalTrackTarget, MusicTarget,
+    Page, PageState, PlaylistLocation, Route, Target,
 };
 
 #[derive(Clone, Copy)]
@@ -122,9 +122,18 @@ impl MainView {
         let was_visible = std::mem::replace(&mut self.workspace.mounted, visible);
         let pending = self.workspace.pending_focus.take();
         if !visible || self.is_settings_login() || self.soloist.is_open() {
+            self.music.discard_alias_focus_restore(|| true);
             return;
         }
         let panel_replaces_page = self.panel_replaces_page(window);
+        let alias_focus_discarded = self.music.discard_alias_focus_restore(|| {
+            panel_replaces_page
+                || (window.focused(cx).is_some()
+                    && !self.workspace.page_focus.contains_focused(window, cx))
+        });
+        if alias_focus_discarded && !panel_replaces_page {
+            return;
+        }
         if panel_replaces_page {
             if !was_visible || self.workspace.page_focus.contains_focused(window, cx) {
                 self.focus_panel(window, cx);
@@ -419,7 +428,10 @@ impl MainView {
             Page::History => PageState::History(self.history_position()),
             Page::Playlist => PageState::Playlist(self.playlist.location(cx)),
             Page::Object => {
-                let offset = scroll_offset(&self.scroll);
+                let offset = self
+                    .workspace
+                    .pending_scroll
+                    .unwrap_or_else(|| scroll_offset(&self.scroll));
                 self.artist_location(offset)
                     .map(PageState::Artist)
                     .or_else(|| self.release_location(offset).map(PageState::Release))
@@ -635,7 +647,7 @@ impl MainView {
         cx.notify();
     }
 
-    fn restore_scroll_state(&mut self) {
+    pub(in crate::ui) fn restore_scroll_state(&mut self) {
         let offset = match self.workspace.routes.state() {
             PageState::Scroll(offset) => *offset,
             PageState::Artist(location) => location.scroll,
@@ -647,15 +659,36 @@ impl MainView {
         self.scroll.set_offset(point(px(0.), px(0.)));
     }
 
+    pub(in crate::ui) fn cancel_workspace_scroll_restore(&mut self) {
+        self.workspace.take_pending_scroll();
+    }
+
     /// Apply a restored scroll position once the page that owns it has data.
-    pub(super) fn settle_pending_scroll(&mut self) {
-        if self.workspace.pending_scroll.is_none() || !self.route_content_ready() {
+    pub(super) fn settle_pending_scroll(&mut self, window: &Window, cx: &Context<Self>) {
+        let Some(offset) = self.workspace.pending_scroll else {
+            return;
+        };
+        if self.panel_replaces_page(window) || !self.route_content_ready() {
             return;
         }
-        if let Some(offset) = self.workspace.take_pending_scroll() {
-            self.scroll
-                .set_offset(point(self.scroll.offset().x, -offset));
+        self.scroll
+            .set_offset(point(self.scroll.offset().x, -offset));
+        if self.music_page() != Page::Object || !self.music_request_pending() {
+            self.workspace.take_pending_scroll();
+            return;
         }
+        let selection = self.workspace.routes.selection().0;
+        let view = cx.weak_entity();
+        window.on_next_frame(move |_, cx| {
+            let _ = view.update(cx, |view, _| {
+                if view.workspace.routes.selection().0 == selection
+                    && view.workspace.pending_scroll == Some(offset)
+                    && scroll_offset(&view.scroll) == offset
+                {
+                    view.workspace.take_pending_scroll();
+                }
+            });
+        });
     }
 
     fn route_content_ready(&self) -> bool {

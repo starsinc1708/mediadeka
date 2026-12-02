@@ -6,7 +6,7 @@ use crate::{
     storage::Store,
     ui::{
         MainView,
-        workspace::{MusicTarget, Route},
+        workspace::{CatalogPromotion, MusicTarget, Route},
     },
 };
 
@@ -58,20 +58,29 @@ impl MainView {
     }
 
     pub(super) fn promote_catalog_route(&mut self, id: CatalogId, cx: &mut Context<Self>) {
-        let route = self.workspace.routes.current();
-        if route.catalog_id() == Some(&id) {
-            return;
-        }
-        if let Some(hint) = route
+        let Some(hint) = self
+            .workspace
+            .routes
+            .current()
             .music_target()
             .filter(|target| is_catalogue_kind(target.object.kind))
             .cloned()
-        {
-            self.workspace
-                .routes
-                .replace_current(Route::Catalog { id, hint });
-            self.persist_workspace_route(cx);
+        else {
+            return;
+        };
+        match self.workspace.routes.promote_catalog(id, hint) {
+            CatalogPromotion::Unchanged => return,
+            CatalogPromotion::Updated => {}
+            CatalogPromotion::RestoreState => {
+                self.stop_workspace_scrolling();
+                self.restore_scroll_state();
+                if let Some(detail) = self.music.object.as_mut() {
+                    detail.restore_page_state(self.workspace.routes.state(), cx);
+                    detail.restoring_alias_focus = true;
+                }
+            }
         }
+        self.persist_workspace_route(cx);
     }
 
     pub(super) fn open_catalogue_address(
@@ -159,7 +168,175 @@ fn route_to_entity(entity: CatalogEntity) -> Option<Route> {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        future,
+        sync::{Arc, atomic::AtomicBool},
+    };
+
+    use gpui::{AnyWindowHandle, ScrollHandle, TestAppContext, div, prelude::*, px};
+
+    use crate::{
+        appearance::Appearance,
+        music::{MusicPage, ObjectRef, ReleaseProfile, ScopedPage},
+        ui::{
+            components::scrollbar::ScrollSurface,
+            music::{Request, detail::Detail},
+            playlist::navigation::Destination,
+            workspace::PageState,
+        },
+    };
+
     use super::*;
+
+    struct CachedRelease(ScrollHandle);
+
+    impl Render for CachedRelease {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("cached-release-scroll")
+                .size(px(100.))
+                .overflow_y_scroll()
+                .track_scroll(&self.0)
+                .child(div().h(px(118.)).w_full())
+        }
+    }
+
+    #[test]
+    fn alias_promotion_restores_the_live_release_and_keeps_unapplied_scroll() {
+        let canonical = CatalogId::parse("01aa1201201201201201201201201201").unwrap();
+        let target = |kind, id| MusicTarget {
+            object: ObjectRef {
+                provider: ProviderId::YandexMusic,
+                kind,
+                id,
+            },
+            profile: None,
+            title: "Альбом".into(),
+            artwork: None,
+        };
+        let first = target(ObjectKind::Album, "11".into());
+        let alias = target(ObjectKind::Album, "22".into());
+        let link = Destination::Object(target(ObjectKind::Artist, "33".into()));
+        let offset = px(72.);
+        let page = |target: &MusicTarget| ScopedPage {
+            page: Arc::new(MusicPage {
+                reference: target.object.clone(),
+                title: target.title.clone(),
+                artists: Vec::new(),
+                artist_credits: Vec::new(),
+                artwork: None,
+                url: None,
+                album: None,
+                album_ref: None,
+                year: None,
+                duration: None,
+                version: None,
+                isrc: None,
+                barcode: None,
+                tracks: Vec::new(),
+                track_play_counts: Default::default(),
+                releases: Vec::new(),
+                single: false,
+                artist_details: None,
+                release_details: None,
+            }),
+            profile: None,
+            receipt: None,
+        };
+        let mut context = TestAppContext::single();
+        let window = context.add_window(|window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        let scroll = window
+            .update(&mut context, |view, _, _| view.scroll.clone())
+            .unwrap();
+        let cached_release = context.add_window(|_, _| CachedRelease(scroll));
+        window
+            .update(&mut context, |view, window, cx| {
+                view.workspace.routes.push(Route::Catalog {
+                    id: canonical.clone(),
+                    hint: first.clone(),
+                });
+                let mut detail = Detail::new(first.clone());
+                detail.data = Some(page(&first));
+                view.music.object = Some(detail);
+                view.remember_release_link("related-artist", 12, &link);
+                let saved = view.release_location(offset).unwrap();
+                view.workspace.routes.remember(PageState::Release(saved));
+
+                view.workspace.routes.push(Route::Object(alias.clone()));
+                view.workspace.routes.push(Route::History);
+                view.workspace.routes.step(false);
+                let selection = view.workspace.routes.selection();
+                let mut detail = Detail::new(alias.clone());
+                detail.data = detail.release.update(ReleaseProfile {
+                    sources: vec![page(&alias), page(&first)],
+                });
+                assert_eq!(detail.data.as_ref().unwrap().page.reference, alias.object);
+                view.music.object = Some(detail);
+                let player_focus = cx.focus_handle();
+                window.focus(&player_focus, cx);
+
+                view.promote_catalog_route(canonical, cx);
+                let detail = view.music.object.as_ref().unwrap();
+                assert!(detail.target == alias);
+                assert_eq!(detail.data.as_ref().unwrap().page.reference, first.object);
+                assert_eq!(view.workspace.routes.selection(), selection);
+                assert!(view.release_link_focus("related-artist", &link).is_some());
+                view.restore_workspace_focus(true, window, cx);
+                assert_eq!(window.focused(cx), Some(player_focus));
+                assert!(view.take_release_link_focus().is_none());
+
+                view.music.request = Some(Request {
+                    cancelled: Arc::new(AtomicBool::new(false)),
+                    _task: cx.spawn(async |_, _| future::pending().await),
+                });
+                view.settle_pending_scroll(window, cx);
+                assert_eq!(view.scroll.offset().y, -offset);
+            })
+            .unwrap();
+        AnyWindowHandle::from(cached_release)
+            .update(&mut context, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        window
+            .update(&mut context, |view, window, cx| {
+                let surface = ScrollSurface::Area(view.scroll.clone());
+                assert_eq!(surface.extent(), px(18.));
+                assert_eq!(view.scroll.offset().y, -px(18.));
+                view.remember_page_state(cx);
+                let PageState::Release(saved) = view.workspace.routes.state() else {
+                    panic!("expected a release location");
+                };
+                assert_eq!(saved.scroll, offset);
+
+                let dragged_offset = px(5.);
+                view.set_scrollbar_offset(&surface, dragged_offset, None, window, cx);
+                view.settle_pending_scroll(window, cx);
+                assert_eq!(view.scroll.offset().y, -dragged_offset);
+                view.remember_page_state(cx);
+                let PageState::Release(saved) = view.workspace.routes.state() else {
+                    panic!("expected a release location after dragging the scrollbar");
+                };
+                assert_eq!(saved.scroll, dragged_offset);
+
+                view.workspace.routes.step(false);
+                assert!(view.workspace.routes.current().catalog_id().is_none());
+                view.workspace.routes.step(true);
+                let PageState::Release(saved) = view.workspace.routes.state() else {
+                    panic!("expected a release location after returning");
+                };
+                assert_eq!(saved.scroll, dragged_offset);
+                let mut detail = view.music.object.take().unwrap();
+                detail.restore_page_state(view.workspace.routes.state(), cx);
+                view.music.object = Some(detail);
+                let focus = view.release_link_focus("related-artist", &link).unwrap();
+                assert!(view.take_release_link_focus() == Some(focus));
+                view.workspace.routes.step(true);
+                assert!(view.workspace.routes.current() == &Route::History);
+            })
+            .unwrap();
+    }
 
     #[test]
     fn catalogue_links_encode_the_object_kind_and_validate_the_whole_id() {
@@ -175,8 +352,6 @@ mod tests {
 
     #[test]
     fn legacy_workspace_and_internal_bookmark_resolve_to_the_same_route_after_restart() {
-        use crate::music::ObjectRef;
-
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path()).unwrap();
         let target = |provider, id: &str| MusicTarget {

@@ -4,8 +4,12 @@ status: implemented
 type: architecture
 sources:
   - app2/src/ui/workspace.rs
+  - app2/src/ui/workspace/routes.rs
+  - app2/src/ui/workspace/scrolling.rs
   - app2/src/ui/music/catalog_route.rs
   - app2/src/ui/music/detail.rs
+  - app2/src/ui/music/artist_profile.rs
+  - app2/src/ui/music/release_profile.rs
 depends_on:
   - runtime.executors
   - architecture.module-boundaries
@@ -30,8 +34,22 @@ fn show_route_with(&mut self, immediate: bool, cx: &mut Context<Self>);
 ## Invariants
 
 - `navigate` не открывает SQLite и не ждёт сеть.
-- Каноникализация каталожного алиаса выполняется фоновой загрузкой страницы;
-  `PageUpdate::Catalog` заменяет текущий маршрут на канонический.
+- Фоновая загрузка подтверждает канонический идентификатор каталога. Текущая
+  выборка, её загрузочный `MusicTarget` и активный Detail должны совпасть перед
+  применением `PageUpdate::Catalog` и последующих данных запроса.
+- При подтверждении идентификатора соседние записи с тем же подтверждённым
+  `CatalogId` объединяются с обеих сторон текущего маршрута. Первая запись
+  сохраняет входящий span обложки и состояние страницы. Внешние шаги истории
+  остаются доступны. Текущие поколение выборки и загрузочный `MusicTarget`
+  сохраняются до следующего перехода.
+- Если сохранилась более ранняя запись, её фильтры, издание и цель фокуса
+  применяются к активному Detail. Во время загрузки позиция остаётся ожидающей,
+  пока раскладка не отобразит её целиком. Уход до этого сохраняет позицию в
+  истории. После завершения загрузки применяется доступная граница прокрутки.
+  Ручная прокрутка содержимого страницы отменяет ожидающее восстановление и
+  сохраняется при следующем переходе по истории.
+  Если фокус ушёл из рабочей области страницы, цель ждёт следующего перехода
+  по истории. Штатное сохранение маршрута продолжается в фоновой записи.
 - Вставка адреса `mediadeka://` или публичной ссылки резолвится в фоне; результат
   применяется только если поколение выбора маршрута не изменилось.
 - Назад/вперёд восстанавливают маршрут, фильтр, поиск, сортировку и прокрутку.
@@ -48,14 +66,18 @@ flowchart LR
     show_route --> PageJob[background page load]
     PageJob -->|PageUpdate::Catalog| promote[promote_catalog_route]
     promote --> Routes
+    promote -->|earlier page state| Detail
 ```
 
 ## Implementation
 
 - `app2/src/ui/workspace.rs`
 - `app2/src/ui/workspace/routes.rs`
+- `app2/src/ui/workspace/scrolling.rs`
 - `app2/src/ui/music/catalog_route.rs`
 - `app2/src/ui/music/detail.rs`
+- `app2/src/ui/music/artist_profile.rs`
+- `app2/src/ui/music/release_profile.rs`
 
 ## Constraints
 

@@ -69,7 +69,7 @@ impl MainView {
             .flex_1()
             .flex()
             .flex_col()
-            .child(self.scroll_area(content, header_height, window))
+            .child(self.scroll_area(content, header_height, window, cx))
             .child(
                 scrollbar_element(
                     "home-scrollbar",
@@ -245,6 +245,9 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         if surface.set_offset(target) {
+            if matches!(surface, ScrollSurface::Area(_)) {
+                self.cancel_workspace_scroll_restore();
+            }
             if let Some(on_scroll) = on_scroll {
                 on_scroll(self, window, cx);
             }
@@ -322,10 +325,11 @@ impl MainView {
         self.schedule_home_scroll_frame(window, cx, now);
     }
 
-    fn set_home_offset(&self, desired: Pixels, cx: &mut Context<Self>) -> bool {
+    fn set_home_offset(&mut self, desired: Pixels, cx: &mut Context<Self>) -> bool {
         if !set_handle_offset(&self.scroll, desired) {
             return false;
         }
+        self.cancel_workspace_scroll_restore();
         cx.notify();
         true
     }
