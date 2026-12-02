@@ -360,6 +360,50 @@ mod tests {
 
     use super::*;
 
+    fn isolate_album_test(name: &str) -> bool {
+        use std::{
+            fs,
+            process::Command,
+            thread,
+            time::{Duration, Instant},
+        };
+
+        const CHILD: &str = "MEDIADEKA_TEST_ISOLATED_ALBUM";
+        if std::env::var(CHILD).ok().as_deref() == Some(name) {
+            return false;
+        }
+        let profile = tempfile::tempdir().unwrap();
+        let stdout = profile.path().join("stdout.txt");
+        let stderr = profile.path().join("stderr.txt");
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--nocapture"])
+            .env(CHILD, name)
+            .env("MEDIADEKA_PROFILE_DIR", profile.path().join("profile"))
+            .stdout(fs::File::create(&stdout).unwrap())
+            .stderr(fs::File::create(&stderr).unwrap())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break Some(status);
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                child.wait().unwrap();
+                break None;
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        assert!(
+            status.is_some_and(|status| status.success()),
+            "isolated album test failed or timed out: {}{}",
+            fs::read_to_string(stdout).unwrap_or_default(),
+            fs::read_to_string(stderr).unwrap_or_default()
+        );
+        true
+    }
+
     #[test]
     fn playlist_back_restores_offset_when_source_arrives_before_layout() {
         check_playlist_restore(true, false);
@@ -784,6 +828,11 @@ mod tests {
 
     #[test]
     fn albums_route_keeps_the_rank_across_grid_list_and_compact() {
+        if isolate_album_test(
+            "ui::music::collections::views::tests::albums_route_keeps_the_rank_across_grid_list_and_compact",
+        ) {
+            return;
+        }
         let rank = 307;
         let key = EntryKey(
             Scope::Local,
@@ -927,6 +976,11 @@ mod tests {
 
     #[test]
     fn albums_grid_uses_the_new_leading_row_after_height_clamps_scroll() {
+        if isolate_album_test(
+            "ui::music::collections::views::tests::albums_grid_uses_the_new_leading_row_after_height_clamps_scroll",
+        ) {
+            return;
+        }
         let rank = 991;
         let previous = EntryKey(
             Scope::Local,
