@@ -267,7 +267,7 @@ mod focus_tests {
                             .rows
                             .iter()
                             .enumerate()
-                            .filter(|(index, _)| history_row_is_visible(history, *index))
+                            .filter(|(index, _)| history.row_is_visible(*index))
                             .map(|(_, row)| row.id)
                             .collect::<Vec<_>>(),
                         history.error.clone(),
@@ -307,18 +307,6 @@ mod focus_tests {
         }
     }
 
-    fn history_row_is_visible(history: &HistoryUi, index: usize) -> bool {
-        let viewport = history.list.viewport_bounds();
-        viewport.size.width > px(0.)
-            && viewport.size.height > px(0.)
-            && history
-                .list
-                .bounds_for_item(HEADER_ITEMS + index)
-                .is_some_and(|bounds| {
-                    bounds.top() < viewport.bottom() && bounds.bottom() > viewport.top()
-                })
-    }
-
     fn check_history_tab(window: gpui::WindowHandle<MainView>, cx: &mut impl AppContext) {
         let raw = gpui::AnyWindowHandle::from(window);
         let draw = |cx: &mut _| {
@@ -332,12 +320,26 @@ mod focus_tests {
             })
             .unwrap();
         };
+        let anchor = ListOffset {
+            item_ix: HEADER_ITEMS,
+            offset_in_item: px(4.),
+        };
+        window
+            .update(cx, |view, _, cx| {
+                view.history.list.scroll_to(anchor);
+                cx.notify();
+            })
+            .unwrap();
         draw(cx);
         let (row, cover, title) = window
             .update(cx, |view, window, cx| {
                 let index = (0..view.history.rows.len())
-                    .find(|index| history_row_is_visible(&view.history, *index))
+                    .find(|index| view.history.row_is_visible(*index))
                     .expect("history has a visible row");
+                assert_eq!(index, 0);
+                let position = view.history.position();
+                assert_eq!(position.item_ix, anchor.item_ix);
+                assert_eq!(position.offset_in_item, anchor.offset_in_item);
                 let mut stops = view.history.stops(index);
                 let row = stops.next().unwrap().clone();
                 let cover = stops.next().unwrap().clone();
@@ -365,9 +367,38 @@ mod focus_tests {
                         window.focused(cx)
                     );
                     assert!(row.contains_focused(window, cx));
+                    let position = view.history.position();
+                    assert_eq!(position.item_ix, anchor.item_ix, "{stroke}");
+                    assert_eq!(position.offset_in_item, anchor.offset_in_item, "{stroke}");
                 })
                 .unwrap();
         }
+
+        window
+            .update(cx, |view, _, cx| {
+                view.history.list.scroll_to(ListOffset {
+                    item_ix: HEADER_ITEMS + 24,
+                    offset_in_item: px(0.),
+                });
+                cx.notify();
+            })
+            .unwrap();
+        draw(cx);
+        window
+            .update(cx, |view, window, _| {
+                assert!(row.is_focused(window));
+                assert!(!view.history.row_is_visible(0));
+            })
+            .unwrap();
+        key(cx, "tab");
+        draw(cx);
+        window
+            .update(cx, |view, window, cx| {
+                assert!(cover.is_focused(window));
+                assert!(row.contains_focused(window, cx));
+                assert!(view.history.row_is_visible(0));
+            })
+            .unwrap();
 
         for reverse in [false, true] {
             window
@@ -385,8 +416,8 @@ mod focus_tests {
                     assert!(view.music_page() == Page::History);
                     let history = &view.history;
                     assert!(history.list.viewport_bounds().size.height > px(0.));
-                    let visible = (0..history.rows.len())
-                        .filter(|index| history_row_is_visible(history, *index));
+                    let visible =
+                        (0..history.rows.len()).filter(|index| history.row_is_visible(*index));
                     let (index, adjacent) = if reverse {
                         let index = visible.into_iter().next().unwrap();
                         (index, index - 1)
@@ -394,7 +425,7 @@ mod focus_tests {
                         let index = visible.last().unwrap();
                         (index, index + 1)
                     };
-                    assert!(!history_row_is_visible(history, adjacent));
+                    assert!(!history.row_is_visible(adjacent));
                     let (current, target) = if reverse {
                         (
                             history.stops(index).next().unwrap(),
@@ -418,7 +449,7 @@ mod focus_tests {
                 .update(cx, |view, window, cx| {
                     assert_eq!(window.focused(cx), Some(target.clone()));
                     assert!((0..view.history.rows.len()).any(|index| {
-                        history_row_is_visible(&view.history, index)
+                        view.history.row_is_visible(index)
                             && view.history.stops(index).any(|stop| stop == &target)
                             && view
                                 .history
@@ -645,6 +676,38 @@ impl HistoryUi {
             .chain(&row.artist_focus)
     }
 
+    fn row_is_visible(&self, index: usize) -> bool {
+        let viewport = self.list.viewport_bounds();
+        viewport.size.width > px(0.)
+            && viewport.size.height > px(0.)
+            && self
+                .list
+                .bounds_for_item(HEADER_ITEMS + index)
+                .is_some_and(|bounds| {
+                    bounds.top() < viewport.bottom() && bounds.bottom() > viewport.top()
+                })
+    }
+
+    fn reveal_tab_target(&self, index: usize, window: &Window, cx: &gpui::App) {
+        if self.row_is_visible(index) {
+            let same_row = self
+                .row_focus
+                .get(index)
+                .is_some_and(|row| row.contains_focused(window, cx));
+            let viewport = self.list.viewport_bounds();
+            let fully_visible =
+                self.list
+                    .bounds_for_item(HEADER_ITEMS + index)
+                    .is_some_and(|bounds| {
+                        bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom()
+                    });
+            if same_row || fully_visible {
+                return;
+            }
+        }
+        self.list.scroll_to_reveal_item(HEADER_ITEMS + index);
+    }
+
     fn tab_target(&self, current: &FocusHandle, reverse: bool) -> Option<(usize, FocusHandle)> {
         for index in 0..self.rows.len() {
             let neighbor = if reverse {
@@ -858,9 +921,7 @@ impl MainView {
         else {
             return false;
         };
-        self.history
-            .list
-            .scroll_to_reveal_item(HEADER_ITEMS + index);
+        self.history.reveal_tab_target(index, window, cx);
         window.focus(&target, cx);
         cx.notify();
         true
