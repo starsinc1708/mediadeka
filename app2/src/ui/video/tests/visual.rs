@@ -413,7 +413,7 @@ fn enable_accessibility(raw: AnyWindowHandle, cx: &mut AsyncApp) -> gpui::Result
 }
 
 fn hidden_hwnd(window: &Window) -> gpui::Result<HWND> {
-    let handle = window.window_handle().map_err(io::Error::other)?;
+    let handle = HasWindowHandle::window_handle(window).map_err(io::Error::other)?;
     let RawWindowHandle::Win32(handle) = handle.as_raw() else {
         return Err(io::Error::other("expected a Win32 video capture window").into());
     };
