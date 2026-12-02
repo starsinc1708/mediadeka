@@ -22,7 +22,7 @@ impl Fixture {
     fn with_schema(session: Session, version: usize) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::versioned_fixture(directory.path(), version).unwrap();
-        assert!(store.use_account(&session, || Some(()), || {}).unwrap());
+        store.seed_legacy_account(&session).unwrap();
         Self {
             directory,
             store,
@@ -180,4 +180,5 @@ fn migration_releases_legacy_expiry_markers_without_dropping_the_profile() {
     let reopened = Store::open(fixture.directory.path()).unwrap();
     assert!(!reopened.account_revoked(&account).unwrap());
     assert!(matches!(reopened.startup().unwrap(), Startup::Account(current) if current == account));
+    assert!(reopened.credentials(&account).unwrap().as_ref() == Some(&fixture.session.credentials));
 }

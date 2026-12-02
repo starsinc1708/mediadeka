@@ -291,6 +291,40 @@ impl Store {
         Ok(store)
     }
 
+    #[cfg(test)]
+    pub(crate) fn seed_legacy_account(&self, session: &Session) -> Result<()> {
+        let provider = session.provider;
+        let profile = &session.profile;
+        let mut connection = self.connect()?;
+        let tx = connection.transaction()?;
+        let reference: String = tx.query_row("SELECT hex(randomblob(16))", [], |row| row.get(0))?;
+        let secret = serde_json::to_vec(&(&profile.id, &session.credentials))?;
+        let capabilities = serde_json::to_string(&session.capabilities)?;
+        tx.execute(
+            "INSERT INTO account (provider, profile_id, display_name, capabilities, credential_ref)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                provider.as_str(),
+                profile.id,
+                profile.name,
+                capabilities,
+                reference
+            ],
+        )?;
+        tx.execute(
+            "INSERT INTO account_source (provider, profile_id) VALUES (?1, ?2)",
+            params![provider.as_str(), profile.id],
+        )?;
+        activate_account(&tx, provider, &profile.id)?;
+        let target = target(provider, &reference)?;
+        vault::write(&target, &secret)?;
+        if let Err(error) = tx.commit() {
+            let _ = vault::delete(&target);
+            return Err(error.into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn directory(&self) -> &Path {
         self.database
             .parent()
