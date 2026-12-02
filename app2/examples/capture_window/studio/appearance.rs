@@ -11,15 +11,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{
-    AnyWindowHandle, AsyncApp, InputEvent as _, MouseButton, MouseMoveEvent, WindowHandle, point,
-    px,
-};
+use gpui::{AnyWindowHandle, AsyncApp, MouseButton, WindowHandle, point, px};
 use mediadeka::{CaptureLayout, GlassPalette, MainView};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use super::super::{home::click, sound::accessibility};
+use super::control_feedback::{events, mouse_down, mouse_move, mouse_up};
 use super::{
     super::{Scene, draw, fail, render_image},
     focus, focused, frame, key, named, node, node_label, press, require, snapshot, wait,
@@ -230,7 +228,7 @@ pub(super) async fn verify(
         Some(&output.join(format!("icon-play-290ms-{}.png", scene.name))),
         cx,
     )?;
-    verify_menus(window, scene, output, cx).await?;
+    verify_menus(window, scene, output, false, cx).await?;
     fs::write(
         output.join(format!("appearance-{}.json", scene.name)),
         serde_json::to_vec_pretty(&json!({
@@ -308,23 +306,108 @@ async fn verify_menus_only(
         Some(&output.join(format!("icon-gallery-{}.png", scene.name))),
         cx,
     )?;
-    verify_menus(window, scene, output, cx).await?;
+    verify_menus(window, scene, output, true, cx).await?;
+    let idle_player = verify_idle_player(window, scene, output, cx)?;
     fs::write(
         output.join(format!("appearance-menus-{}.json", scene.name)),
         serde_json::to_vec_pretty(&json!({
             "scene": scene.name,
             "menus_only": true,
             "editorial_menus": true,
+            "gallery_ghost_hover": true,
+            "idle_player": idle_player,
         }))?,
     )?;
     println!("{}: меню галереи проверены", scene.name);
     Ok(())
 }
 
+fn verify_idle_player(
+    window: WindowHandle<MainView>,
+    scene: Scene,
+    output: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<Value> {
+    const REPEAT: &str = "player-repeat";
+    const QUEUE: &str = "player-queue";
+    let raw = AnyWindowHandle::from(window);
+    let queue = named(QUEUE);
+    let repeat = named(REPEAT);
+    let idle = |cx: &mut AsyncApp| {
+        window.update(cx, |view, _, cx| {
+            let (_, _, current, seekable, panel, _) = view.player_state_for_capture(cx);
+            current.is_none()
+                && !seekable
+                && panel.is_none()
+                && view.sound_state_for_capture(cx).is_none()
+        })
+    };
+    events(raw, [mouse_move(point(px(8.), px(8.)), false)], cx)?;
+    focus(raw, &queue, cx)?;
+    let before = frame(raw, scene, output, "idle-player-queue-focus", cx)?;
+    let bounds = window.update(cx, |view, _, cx| view.player_repeat_bounds_for_capture(cx))?;
+    let before_repeat =
+        &node(&before, REPEAT).ok_or_else(|| io::Error::other("Нет кнопки повтора."))?["aria"];
+    require(
+        idle(cx)?
+            && bounds.size.width > px(0.)
+            && bounds.size.height > px(0.)
+            && focused(&before) == Some(queue.as_str())
+            && before_repeat["description"] == "Недоступно"
+            && before_repeat["toggled"] == "False"
+            && before_repeat["on_action"].is_null(),
+        "Плеер без очереди должен удерживать клавиатурный фокус на очереди и отключать повтор.",
+    )?;
+
+    let target = bounds.center();
+    events(
+        raw,
+        [
+            mouse_move(target, false),
+            mouse_down(target),
+            mouse_up(target),
+        ],
+        cx,
+    )?;
+    let after_click = frame(raw, scene, output, "idle-player-repeat-click", cx)?;
+    require(
+        node(&after_click, REPEAT).is_some_and(|node| &node["aria"] == before_repeat)
+            && focused(&after_click) != Some(repeat.as_str())
+            && idle(cx)?,
+        "Клик по отключённой кнопке повтора не должен менять повтор или фокусировать кнопку.",
+    )?;
+
+    focus(raw, &queue, cx)?;
+    let mut visited = std::collections::HashSet::new();
+    for _ in 0..512 {
+        key(raw, "tab", cx)?;
+        let tree = snapshot(raw, cx)?;
+        let element = focused(&tree);
+        if element == Some(queue.as_str()) && !visited.is_empty() {
+            return Ok(json!({
+                "repeat_target_dip": [f32::from(target.x), f32::from(target.y)],
+                "disabled_repeat_ignores_click_and_tab": true,
+                "queue_keyboard_focus": true,
+                "tab_stops_completed_before_return": visited.len(),
+            }));
+        }
+        require(
+            element != Some(repeat.as_str())
+                && element != Some(queue.as_str())
+                && tree["gpui_focus"]
+                    .as_str()
+                    .is_some_and(|id| visited.insert(id.to_owned())),
+            "Клавиша Tab должна пропустить отключённый повтор и вернуться к кнопке очереди.",
+        )?;
+    }
+    Err(io::Error::other("Обход Tab не вернулся к кнопке очереди.").into())
+}
+
 async fn verify_menus(
     window: WindowHandle<MainView>,
     scene: Scene,
     output: &Path,
+    probe_ghost_hover: bool,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     const TRIGGER: &str = "editorial-menu-trigger";
@@ -338,17 +421,33 @@ async fn verify_menus(
         anchor.size.width > px(0.) && anchor.size.height > px(0.),
         "Галерея не измерила кнопку действий.",
     )?;
-    raw.update(cx, |_, window, cx| {
-        window.dispatch_event(
-            MouseMoveEvent {
-                position: anchor.center(),
-                ..Default::default()
-            }
-            .to_platform_input(),
-            cx,
-        );
-        window.draw(cx).clear(cx);
-    })?;
+    let rest = if probe_ghost_hover {
+        events(raw, [mouse_move(point(px(8.), px(8.)), false)], cx)?;
+        let image = render_image(raw, scene, cx)?;
+        image.save(output.join("gallery-ghost-rest.png"))?;
+        Some(image)
+    } else {
+        None
+    };
+    events(raw, [mouse_move(anchor.center(), false)], cx)?;
+    if let Some(rest) = rest {
+        let hover = render_image(raw, scene, cx)?;
+        hover.save(output.join("gallery-ghost-hover.png"))?;
+        let hovered_anchor =
+            window.update(cx, |view, _, _| view.editorial_menu_anchor_for_capture())?;
+        let scale = scene.dpi as f32 / 96.;
+        let x = (f32::from(anchor.left() + px(6.)) * scale).round() as u32;
+        let y = (f32::from(anchor.top() + px(6.)) * scale).round() as u32;
+        let side = (4. * scale).round() as u32;
+        require(
+            hovered_anchor == anchor
+                && x + side <= hover.width()
+                && y + side <= hover.height()
+                && image::imageops::crop_imm(&rest, x, y, side, side).to_image()
+                    != image::imageops::crop_imm(&hover, x, y, side, side).to_image(),
+            "Наведение должно менять подложку кнопки действий галереи.",
+        )?;
+    }
     wait(
         cx,
         "подсказка действий галереи",

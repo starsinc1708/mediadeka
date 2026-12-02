@@ -10,6 +10,7 @@ use crate::{playback::QueueEntry, playlist::PlaylistKey, storage::Store, ui::Mai
 pub(super) struct LayoutProbe {
     zones: Rc<Cell<[Bounds<Pixels>; 3]>>,
     body: Rc<Cell<Bounds<Pixels>>>,
+    repeat: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl LayoutProbe {
@@ -18,6 +19,15 @@ impl LayoutProbe {
         row.on_children_prepainted(move |children, _, _| {
             if let [track, transport, tools] = children.as_slice() {
                 bounds.set([*track, *transport, *tools]);
+            }
+        })
+    }
+
+    pub(super) fn record_transport(&self, row: Div) -> Div {
+        let bounds = self.repeat.clone();
+        row.on_children_prepainted(move |children, _, _| {
+            if let [_, _, _, _, repeat] = children.as_slice() {
+                bounds.set(*repeat);
             }
         })
     }
@@ -44,6 +54,10 @@ impl PlayerBar {
 }
 
 impl MainView {
+    pub fn player_repeat_bounds_for_capture(&self, cx: &gpui::App) -> Bounds<Pixels> {
+        self.player.read(cx).layout_probe.repeat.get()
+    }
+
     pub fn player_layout_for_capture(
         &self,
         cx: &gpui::App,

@@ -6,6 +6,8 @@ sources:
   - app2/src/ui/player.rs
   - app2/src/ui/history.rs
   - app2/examples/capture_window/shell.rs
+  - app2/examples/capture_window/studio/appearance.rs
+  - app2/src/ui/player/acceptance.rs
   - app2/src/ui/settings.rs
   - app2/src/ui/workspace/scrolling.rs
   - app2/src/ui/components/scrollbar.rs
@@ -52,6 +54,17 @@ used_by:
 - Windows-пакет загружает встроенные стадии Fluid Glass только при полном
   совпадении переведённого HLSL и точек входа. При отказе устройства кадр
   строится штатным путём из WGSL. [Проверка Direct3D](../quality/quality-gates.md).
+
+### Материалы без воспроизведения
+
+`capture-window --fluid-glass <каталог> --appearance` с переменной
+`MEDIADEKA_APPEARANCE_MENUS_ONLY=1` открывает настройки в отдельном профиле.
+Галерея проверяет подложку Ghost по пикселям кнопки меню до и после наведения
+при неизменных границах. В плеере без трека проверка устанавливает фокус на
+кнопку очереди через Tab и щёлкает по измеренной области отключённой кнопки
+повтора. Повтор остаётся выключенным, кнопка пропускается при обходе Tab,
+текущий трек отсутствует. Сценарий сохраняет PNG, дерево доступности и отчёт
+`appearance-menus-<размер>.json`.
 
 ### Обход фокуса в истории
 

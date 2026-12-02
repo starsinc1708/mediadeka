@@ -1172,7 +1172,7 @@ impl PlayerBar {
             ),
             (repeat_button, !repeat, ControlKind::toggle(repeat)),
         ];
-        div()
+        let row = div()
             .size_full()
             .flex()
             .items_center()
@@ -1190,7 +1190,10 @@ impl PlayerBar {
                     matches!(kind, ControlKind::Tool | ControlKind::Selected),
                     |button| button.pixel_size(px(ControlKind::Transport.dimensions(compact).0)),
                 )
-            }))
+            }));
+        #[cfg(feature = "capture")]
+        let row = self.layout_probe.record_transport(row);
+        row
     }
 
     fn transport_status(&self, compact: bool, cx: &Context<Self>) -> Option<Stateful<Div>> {
