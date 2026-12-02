@@ -199,7 +199,7 @@ fn input() -> QueueEntry {
     QueueEntry {
         playlist: PlaylistKey::Source {
             provider: ProviderId::Jellyfin,
-            profile: Some("fixture-jellyfin".into()),
+            profile: None,
             id: "stage5-download-race".into(),
         },
         playlist_revision: None,

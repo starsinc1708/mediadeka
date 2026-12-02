@@ -209,7 +209,12 @@ impl MainView {
         duration: u32,
         cx: &mut Context<Self>,
     ) -> gpui::Result<()> {
-        use crate::{music::library::EntryAction, playback::QueueEntry, storage::Store};
+        use crate::{
+            music::{library::EntryAction, likes::LikeIdentity},
+            playback::QueueEntry,
+            playlist::PlaylistKey,
+            storage::{Store, StoreError},
+        };
 
         let provider = ProviderId::Spotify;
         let source = &self.music.collections.sources[&provider];
@@ -220,12 +225,16 @@ impl MainView {
         };
         let mut track = track.clone();
         track.duration = Some(duration);
+        let identity = LikeIdentity::from_track(playlist, &track).ok_or(StoreError::InvalidData)?;
         let entry = QueueEntry {
-            playlist: playlist.clone(),
+            playlist: PlaylistKey::Local(0),
             playlist_revision: None,
             recommendations: Vec::new(),
             index: 0,
-            track,
+            track: PlaylistTrack {
+                id: format!("liked:{}", serde_json::to_string(&identity)?),
+                ..track.clone()
+            },
         };
         let quality = self
             .player
@@ -238,7 +247,7 @@ impl MainView {
         let store = Store::open_default()?;
         store.publish_cached_audio(&entry, audio, quality)?;
         let profile = format!("capture-{}", provider.as_str());
-        let entries = source_entries(provider, &profile, Collection::Liked(vec![entry.track]));
+        let entries = source_entries(provider, &profile, Collection::Liked(vec![track]));
         self.receive_library_update(
             LibraryTab::Tracks,
             CollectionUpdate::Data {

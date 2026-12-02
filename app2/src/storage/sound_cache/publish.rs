@@ -57,6 +57,16 @@ impl Store {
             .ok_or(StoreError::InvalidData)?;
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let origin = entry.playlist.connected_source();
+        if let Some((provider, Some(profile))) = origin
+            && !transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM account_source WHERE provider = ?1 AND profile_id = ?2)",
+                params![provider.as_str(), profile],
+                |row| row.get::<_, bool>(0),
+            )?
+        {
+            return Ok(false);
+        }
         let existing = transaction
             .query_row(
                 "SELECT file_name, byte_count, quality FROM sound_cache WHERE identity=?1",
@@ -87,7 +97,7 @@ impl Store {
                  file_name=excluded.file_name, byte_count=excluded.byte_count, quality=excluded.quality",
             params![identity, name, size, serde_json::to_string(quality)?],
         )?;
-        if let Some((provider, profile)) = entry.playlist.connected_source() {
+        if let Some((provider, profile)) = origin {
             let id = match &entry.playlist {
                 crate::playlist::PlaylistKey::Source { id, .. }
                 | crate::playlist::PlaylistKey::Station { id, .. } => id,
@@ -214,11 +224,11 @@ mod tests {
         providers::ProviderId,
     };
 
-    fn entry(id: &str) -> QueueEntry {
+    fn entry(id: &str, profile: Option<&str>) -> QueueEntry {
         QueueEntry {
             playlist: PlaylistKey::Source {
                 provider: ProviderId::Jellyfin,
-                profile: Some("profile".into()),
+                profile: profile.map(str::to_owned),
                 id: "playlist".into(),
             },
             playlist_revision: None,
@@ -250,7 +260,7 @@ mod tests {
         let fixture = directory.path().join("fixture.bin");
         fs::write(&fixture, b"audio").unwrap();
         let quality = AudioQuality::new("mp3".into(), Some(128_000), 44_100);
-        let track = entry("kept");
+        let track = entry("kept", None);
         assert!(
             store
                 .publish_cached_audio(&track, &fixture, &quality)
@@ -277,9 +287,9 @@ mod tests {
         fs::write(&file, b"12345678").unwrap();
         let low = AudioQuality::new("mp3".into(), Some(128_000), 44_100);
         let high = AudioQuality::new("flac".into(), Some(768_000), 48_000);
-        let first = entry("first");
-        let retained = entry("retained");
-        let last = entry("last");
+        let first = entry("first", None);
+        let retained = entry("retained", None);
+        let last = entry("last", None);
         assert!(store.publish_with_limit(&first, &file, &low, 16).unwrap());
         let old = store.cached_audio(&first).unwrap().unwrap().path;
         assert!(store.publish_with_limit(&first, &file, &high, 16).unwrap());
@@ -306,7 +316,7 @@ mod tests {
     }
 
     #[test]
-    fn disconnecting_an_account_removes_its_cached_audio() {
+    fn disconnect_removes_owned_audio_and_rejects_late_publication() {
         use crate::providers::{Capabilities, Credentials, Profile, Session};
 
         let session = Session {
@@ -333,9 +343,10 @@ mod tests {
         let file = directory.path().join("cached.bin");
         fs::write(&file, b"12345678").unwrap();
         let quality = AudioQuality::new("mp3".into(), Some(128_000), 44_100);
-        let owned = entry("owned");
-        let shared = entry("shared");
-        let independent = entry("independent");
+        let owned = entry("owned", Some("profile"));
+        let shared = entry("shared", Some("profile"));
+        let mut independent = entry("independent", None);
+        independent.playlist = PlaylistKey::Local(0);
         for track in [&owned, &shared, &independent] {
             assert!(
                 store
@@ -352,10 +363,6 @@ mod tests {
              SELECT identity, 'soundcloud', 'other', 'playlist' FROM sound_cache WHERE file_name = ?1",
             [shared_path.file_name().unwrap().to_str().unwrap()],
         ).unwrap();
-        connection.execute(
-            "DELETE FROM sound_cache_origin WHERE identity IN (SELECT identity FROM sound_cache WHERE file_name = ?1)",
-            [independent_path.file_name().unwrap().to_str().unwrap()],
-        ).unwrap();
         connection
             .execute(
                 "UPDATE sound_cache SET retained = 1 WHERE file_name = ?1",
@@ -366,13 +373,53 @@ mod tests {
         fs::remove_file(&owned_path).unwrap();
         fs::create_dir(&owned_path).unwrap();
 
-        store
-            .disconnect_account(ProviderId::Jellyfin, "profile", || Some(()))
-            .unwrap();
+        let late = entry("late", Some("profile"));
+        let better = AudioQuality::new("flac".into(), Some(768_000), 48_000);
+        let delayed_publication = || {
+            (
+                store.publish_cached_audio(&late, &file, &better).unwrap(),
+                store.publish_cached_audio(&shared, &file, &better).unwrap(),
+            )
+        };
+        let (late_published, shared_replaced) = std::thread::scope(|scope| {
+            let (resume, wait) = std::sync::mpsc::sync_channel(0);
+            let publisher = scope.spawn(move || {
+                wait.recv().unwrap();
+                delayed_publication()
+            });
+            let disconnected =
+                store.disconnect_account(ProviderId::Jellyfin, "profile", || Some(()));
+            resume.send(()).unwrap();
+            let published = publisher.join().unwrap();
+            assert!(disconnected.unwrap().is_some());
+            published
+        });
+        assert!(!late_published);
+        assert!(!shared_replaced);
+        assert!(store.cached_audio(&late).unwrap().is_none());
+        let saved_shared = store.cached_audio(&shared).unwrap().unwrap();
+        assert_eq!(saved_shared.path, shared_path);
+        assert_eq!(saved_shared.quality, quality);
         assert!(store.cached_audio(&owned).unwrap().is_none());
         assert!(shared_path.is_file());
         assert!(independent_path.is_file());
+        assert!(
+            store
+                .publish_cached_audio(&entry("public", None), &file, &quality)
+                .unwrap()
+        );
+        let mut local = entry("local-after-disconnect", None);
+        local.playlist = PlaylistKey::Local(0);
+        assert!(store.publish_cached_audio(&local, &file, &quality).unwrap());
         let connection = store.connect().unwrap();
+        let disconnected_origins: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM sound_cache_origin WHERE provider = 'jellyfin' AND profile_id = 'profile'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(disconnected_origins, 0);
         let queued: Vec<String> = connection
             .prepare("SELECT file_name FROM sound_cache_garbage")
             .unwrap()

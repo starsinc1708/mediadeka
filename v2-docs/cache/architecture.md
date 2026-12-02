@@ -10,6 +10,8 @@ sources:
   - app2/src/storage/home_cache.rs
   - app2/src/storage/sound_cache.rs
   - app2/src/storage/sound_cache/publish.rs
+  - app2/src/playback/worker/driver/resolve/download.rs
+  - app2/src/playback/worker/driver/resolve/album.rs
   - app2/src/ui/components/artwork/cache.rs
   - app2/src/ui/components/artwork/cache/refresh.rs
   - app2/src/ui/components/artwork/disk.rs
@@ -80,6 +82,13 @@ const PROVIDER_FAILURE_TTL: Duration = Duration::from_secs(60);
   не ссылается другой профиль; файл ставится в `sound_cache_garbage` и
   удаляется после коммита. Кандидатами служат только записи с источником
   отключаемого аккаунта; независимые записи без источников сохраняются.
+- Источник публикации определяется плейлистом очереди. Подготовленный файл
+  записывается во временную папку до захвата SQLite writer. Транзакция
+  `Immediate` проверяет точную пару площадка/профиль в `account_source`
+  перед обновлением индекса, вытеснением и перемещением файла в основной кэш.
+  Если отключение зафиксировано первым, публикация возвращает `false` и
+  временная копия удаляется. Для публичного источника и локального плейлиста
+  проверка привязки аккаунта не требуется.
 - Незавершённые файлы в `sound-cache/partial` старше семи дней удаляются при
   открытии профиля. Подтверждённое аудио перемещается из временной папки
   в основной кэш под транзакцией SQLite. При повторном открытии файлы
@@ -121,6 +130,12 @@ const PROVIDER_FAILURE_TTL: Duration = Duration::from_secs(60);
 - `app2/src/ui/components/artwork/cache/refresh.rs`
 - `app2/src/storage/sound_cache.rs`
 - `app2/src/storage/sound_cache/publish.rs`
+
+## Verification
+
+- `storage::sound_cache::publish::tests::disconnect_removes_owned_audio_and_rejects_late_publication`
+  — запоздалая публикация после отключения, сохранение общего файла и прежнего
+  качества, независимые публикации публичного и локального источников.
 
 ## Constraints
 

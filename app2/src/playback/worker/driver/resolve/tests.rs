@@ -17,7 +17,7 @@ fn entry() -> QueueEntry {
         playlist: PlaylistKey::Source {
             provider: ProviderId::Spotify,
             id: "fixture-playlist".into(),
-            profile: Some("unconnected".into()),
+            profile: None,
         },
         playlist_revision: None,
         recommendations: Vec::new(),
