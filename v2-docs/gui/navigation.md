@@ -11,6 +11,7 @@ sources:
   - app2/src/ui/music/collections.rs
   - app2/src/ui/music/collections/list.rs
   - app2/src/ui/music/collections/library_pages.rs
+  - app2/src/music/library/index.rs
   - app2/src/ui/music/collections/views.rs
   - app2/src/ui/music/detail.rs
   - app2/src/ui/music/detail/artist_sections.rs
@@ -79,6 +80,14 @@ fn show_route_with(&mut self, immediate: bool, cx: &mut Context<Self>);
   обновления или смены снимка. Сетка и оба режима списка используют ту же
   строку, ключ действия и порядок нажатия.
   Предзагрузка опирается на уже полученные строки текущего окна.
+- Запуск строки в общем списке треков или у локального исполнителя фиксирует
+  опубликованный снимок и ранг выбранной записи. Исполнитель БД читает все
+  страницы снимка по порядку, пропускает записи без источника звука и
+  возвращает индекс выбранного трека в очереди. Строка и очередь выбирают
+  одного представителя записи, в том числе при фильтре «Только скачанные».
+  Переход на другой маршрут, отзыв источника и более новый запуск отменяют
+  ожидающую замену очереди. В локальном альбоме запуск строки использует
+  план прослушивания альбома.
 - После отзыва выбранного профиля или источника, вошедшего в SQL-снимок,
   прежние строки, счётчики и ожидающие чтения сразу снимаются.
   Нажатие на элемент предыдущего кадра не открывает и не закрепляет его.
@@ -127,6 +136,8 @@ flowchart LR
     PageJob -->|PageUpdate::Catalog| promote[promote_catalog_route]
     promote --> Routes
     promote -->|earlier page state| Detail
+    TrackRow[Строка медиатеки] -->|снимок и ранг| QueueJob[Исполнитель БД]
+    QueueJob -->|записи и индекс| Player[Очередь плеера]
 ```
 
 ## Implementation
@@ -139,6 +150,7 @@ flowchart LR
 - `app2/src/ui/music/collections.rs`
 - `app2/src/ui/music/collections/list.rs`
 - `app2/src/ui/music/collections/library_pages.rs`
+- `app2/src/music/library/index.rs`
 - `app2/src/ui/music/collections/views.rs`
 - `app2/src/ui/music/detail.rs`
 - `app2/src/ui/music/detail/artist_sections.rs`

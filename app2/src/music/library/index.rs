@@ -12,6 +12,7 @@ use chrono::{DateTime, NaiveDate};
 
 use crate::{
     music::{ObjectKind, ObjectRef, likes::LikeIdentity, normalized},
+    playback::{QueueEntry, can_resolve},
     playlist::{Media, PlaylistKey, PlaylistTrack},
     providers::{HomeItem, ProviderId, collections::Collection},
     storage::{
@@ -334,6 +335,14 @@ impl LibraryRow {
             .unwrap_or_else(|| self.members[0].entry())
     }
 
+    pub(crate) fn playback_entry(&self, scope: Option<&Scope>, only_downloaded: bool) -> &Entry {
+        self.entry(if only_downloaded && self.downloaded {
+            None
+        } else {
+            scope
+        })
+    }
+
     pub(crate) fn scopes(&self) -> impl Iterator<Item = &Scope> {
         self.entries().enumerate().filter_map(|(index, entry)| {
             (!self
@@ -470,6 +479,41 @@ impl LibraryGeneration {
             .map_err(|_| StoreError::InvalidData)?;
         let (provider, profile, id) = key_fields(key);
         Ok(projection.anchor_rank(provider, profile, &id)?)
+    }
+
+    pub(crate) fn track_queue(
+        &self,
+        selected: usize,
+        cancelled: &AtomicBool,
+    ) -> Result<Option<(Vec<QueueEntry>, usize)>, StoreError> {
+        let mut entries = Vec::new();
+        let mut current = None;
+        for start in (0..self.total).step_by(LIBRARY_PAGE_SIZE) {
+            if cancelled.load(Ordering::Acquire) {
+                return Ok(None);
+            }
+            let end = start.saturating_add(LIBRARY_PAGE_SIZE).min(self.total);
+            for (rank, row) in (start..end).zip(self.window(start..end)?) {
+                let entry = row.playback_entry(self.scope.as_ref(), self.only_downloaded);
+                let EntryAction::Track(playlist, track) = &entry.action else {
+                    continue;
+                };
+                if !can_resolve(playlist, track) {
+                    continue;
+                }
+                if rank == selected {
+                    current = Some(entries.len());
+                }
+                entries.push(QueueEntry {
+                    playlist: playlist.clone(),
+                    playlist_revision: None,
+                    index: rank,
+                    track: track.clone(),
+                    recommendations: Vec::new(),
+                });
+            }
+        }
+        Ok(current.map(|index| (entries, index)))
     }
 
     pub(crate) fn local_group_tracks(

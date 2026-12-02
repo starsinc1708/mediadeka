@@ -8,7 +8,7 @@ use std::{collections::HashMap, ops::Range};
 
 use crate::{
     appearance::TrackColumn,
-    music::library::{EntryAction, EntryKey, LibraryResults, LibraryRow, Scope},
+    music::library::{EntryAction, EntryKey, LibraryGroup, LibraryResults, LibraryRow, Scope},
     playback::{QueueEntry, can_resolve},
     storage::CollectionView,
     ui::{
@@ -782,13 +782,10 @@ impl MainView {
         };
         let order = 100 + index as isize * 4;
         let play_download = downloaded && library.row_downloaded_filter();
-        let activation = if play_download {
-            // A filtered row may display another platform's metadata. Its
-            // downloaded member can start without opening a provider page.
-            row.entry(None).action.clone()
-        } else {
-            entry.action.clone()
-        };
+        let activation = row
+            .playback_entry(library.row_source(), play_download)
+            .action
+            .clone();
         let title = entry.title.clone();
         let artwork = entry.artwork.clone();
         let current = self.music_entry_is_current(&activation, cx);
@@ -977,9 +974,16 @@ impl MainView {
                 }
                 if let EntryAction::Track(key, track) = &activation {
                     if playable {
-                        view.play_from_fluid_row(*origin, window, cx, |view, _, cx| {
-                            view.play_library_track(key, track, cx);
-                        });
+                        if matches!(
+                            view.music.collections.location.group,
+                            Some(LibraryGroup::Album { .. })
+                        ) {
+                            view.play_from_fluid_row(*origin, window, cx, |view, _, cx| {
+                                view.play_library_track(key, track, cx);
+                            });
+                        } else {
+                            view.play_library_row(index, *origin, window, cx);
+                        }
                     }
                 } else {
                     view.navigate_from_artwork(artwork_span, window, cx, |view, window, cx| {

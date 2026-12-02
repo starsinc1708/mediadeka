@@ -7,7 +7,7 @@ use std::{
     },
 };
 
-use gpui::{Context, Task};
+use gpui::{Context, Pixels, Point, Task, Window};
 
 use crate::{
     music::library::{
@@ -58,6 +58,7 @@ pub(super) struct LibraryPages {
     build: Option<Job>,
     read: Option<Job>,
     group_playback: Option<GroupPlayback>,
+    row_playback: Option<Job>,
     request: Option<Arc<PageRequest>>,
     chunks: BTreeMap<usize, Vec<LibraryRow>>,
     failure: Option<PageFailure>,
@@ -438,6 +439,73 @@ impl MainView {
         self.music.collections.accepts_library_action(rendered)
     }
 
+    pub(super) fn play_library_row(
+        &mut self,
+        rank: usize,
+        origin: Option<Point<Pixels>>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pages) = self.music.collections.library_pages.as_mut() else {
+            return;
+        };
+        let Some(generation) = pages.current.clone() else {
+            return;
+        };
+        if pages
+            .group_playback
+            .as_ref()
+            .is_some_and(|pending| !matches!(pending.action, PlaybackAction::Append))
+        {
+            pages.group_playback = None;
+        }
+        let revision = self.player.read(cx).queue_playback_revision();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let token = cancelled.clone();
+        let task = cx.spawn_in(window, async move |view, cx| {
+            let check = token.clone();
+            let result = crate::runtime::database()
+                .spawn(move || generation.track_queue(rank, &check))
+                .await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                let library = &mut view.music.collections;
+                let Some(pages) = library.library_pages.as_mut() else {
+                    return;
+                };
+                if !pages
+                    .row_playback
+                    .as_ref()
+                    .is_some_and(|job| job.is(&token))
+                {
+                    return;
+                }
+                pages.row_playback = None;
+                if view.player.read(cx).queue_playback_revision() != revision {
+                    return;
+                }
+                match result {
+                    Ok(Some((entries, index))) => {
+                        view.ensure_playlist_favorites(&entries[index].playlist, cx);
+                        view.play_from_fluid_row(origin, window, cx, move |view, _, cx| {
+                            view.player.update(cx, |bar, cx| {
+                                bar.command(cx, |playback| playback.play(entries, index));
+                            });
+                        });
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        library.error = Some(error.to_string());
+                        cx.notify();
+                    }
+                }
+            });
+        });
+        pages.row_playback = Some(Job {
+            cancelled,
+            _task: task,
+        });
+    }
+
     pub(super) fn play_local_group(&mut self, action: PlaybackAction, cx: &mut Context<Self>) {
         let library = &mut self.music.collections;
         let Some(generation) = library.local_group_projection().cloned() else {
@@ -446,6 +514,9 @@ impl MainView {
         let Some(pages) = library.library_pages.as_mut() else {
             return;
         };
+        if !matches!(action, PlaybackAction::Append) {
+            pages.row_playback = None;
+        }
         let playback_revision = self.player.read(cx).queue_playback_revision();
         let cancelled = Arc::new(AtomicBool::new(false));
         let token = cancelled.clone();

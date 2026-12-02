@@ -1101,6 +1101,92 @@ mod tests {
         entries
     }
 
+    #[cfg(feature = "capture")]
+    #[test]
+    fn clicking_a_library_track_queues_the_filtered_list_beyond_the_viewport() {
+        use crate::{music::library::LibrarySort, playback::Playback, playlist::Media};
+
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        let raw = AnyWindowHandle::from(window);
+        window
+            .update(&mut cx, |view, _, cx| {
+                show_guest_workspace(view, cx);
+                view.workspace
+                    .routes
+                    .push(Route::Library(LibraryTab::Tracks));
+                view.open_music_route(cx);
+                view.music.request.take();
+                view.player.update(cx, |bar, cx| {
+                    bar.set_silent_capture(false, cx);
+                    bar.command(cx, Playback::toggle_shuffle);
+                });
+                let mut entries = fixture_tracks();
+                for (index, entry) in entries.iter_mut().enumerate() {
+                    let EntryAction::Track(_, track) = &mut entry.action else {
+                        panic!("expected track entry");
+                    };
+                    if index != 2 {
+                        track.media = Some(Media::File(track.id.clone().into()));
+                    }
+                }
+                entries.reverse();
+                assert!(view.receive_library_update(
+                    LibraryTab::Tracks,
+                    CollectionUpdate::Local(entries),
+                    cx,
+                ));
+                view.change_library_filters(
+                    |location| {
+                        location.query = "Track 0".into();
+                        location.sort = LibrarySort::Title;
+                        location.downloaded = true;
+                    },
+                    cx,
+                );
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let cover = window
+            .update(&mut cx, |view, _, _| {
+                let library = &view.music.collections;
+                assert_eq!(library.row_len(), 400);
+                assert!(library.row_at(399).is_none());
+                let entry = library.row_at(2).unwrap().entry(None);
+                assert_eq!(entry.title, "Track 0004");
+                cover_span(("library", &entry.key))
+            })
+            .unwrap();
+        let position = raw
+            .update(&mut cx, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.rendered_span(cover).unwrap().center()
+            })
+            .unwrap();
+        let mut visual = gpui::VisualTestContext::from_window(raw, &cx);
+        visual.simulate_click(position, gpui::Modifiers::default());
+        cx.run_until_parked();
+        window
+            .update(&mut cx, |view, _, cx| {
+                assert!(view.music_page().library_tab() == Some(LibraryTab::Tracks));
+                let player = view.player.read(cx);
+                assert_eq!(player.current_entry().unwrap().track.id, "track-0004");
+                assert_eq!(player.current_index(), Some(1));
+                assert_eq!(player.queue_len(), 399);
+                assert_eq!(player.queued(0).unwrap().1.track.id, "track-0000");
+                assert_eq!(player.queued(2).unwrap().1.track.id, "track-0006");
+                assert_eq!(player.queued(398).unwrap().1.track.id, "track-0798");
+                view.player
+                    .update(cx, |bar, cx| bar.command(cx, Playback::next));
+                let player = view.player.read(cx);
+                assert_eq!(player.current_entry().unwrap().track.id, "track-0006");
+            })
+            .unwrap();
+    }
+
     #[test]
     fn tracks_route_pages_queue_identity_and_preserves_a_like_update() {
         let mut cx = TestAppContext::single();
