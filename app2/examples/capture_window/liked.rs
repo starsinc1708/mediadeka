@@ -80,6 +80,7 @@ pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> g
                     name: if wide { "1920x1080" } else { "1500x850" },
                     width: if wide { 1920. } else { 1500. },
                     height: if wide { 1080. } else { 850. },
+                    reduced: false,
                     ..SCENES[0]
                 },
                 Scene {

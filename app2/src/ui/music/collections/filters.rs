@@ -126,7 +126,7 @@ impl MainView {
                     .pixel_size(px(12.)),
                 )
             });
-        ControlVariant::SecondaryButton.paint(
+        ControlVariant::SelectTrigger.paint(
             trigger,
             controls,
             ControlState {

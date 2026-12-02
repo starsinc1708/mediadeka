@@ -1,7 +1,8 @@
 use std::cell::Cell;
 
 use gpui::{
-    Context, CursorStyle, Div, DragMoveEvent, KeyDownEvent, Role, Window, div, prelude::*, px,
+    Animation, AnimationExt, Context, CursorStyle, Div, DragMoveEvent, KeyDownEvent, Role, Window,
+    div, prelude::*, px,
 };
 use guise::{Icon, IconName};
 
@@ -19,6 +20,7 @@ use crate::{
         design_system::{
             adaptive_layout::TrackColumns,
             controls::{ControlState, ControlVariant},
+            motion::{MOTION, out_cubic},
         },
         fluid_glass::tokens,
         music::search_box,
@@ -27,7 +29,9 @@ use crate::{
     },
 };
 
-use super::list::{BUTTON_BORDER, COLUMN_HEADER_HEIGHT, LIKE_WIDTH, ROW_INSET, Table};
+use super::list::{BUTTON_BORDER, COLUMN_HEADER_HEIGHT, ROW_INSET, Table};
+
+pub(super) const TRACK_ACTION_WIDTH: f32 = 40.;
 
 const SORTS: [(LibrarySort, &str, &str); 4] = [
     (LibrarySort::Title, "track-sort-title", "Название"),
@@ -80,6 +84,8 @@ pub(super) struct ResizeColumn {
 pub(in crate::ui::music) struct TrackTable {
     widths: [f32; 4],
     compact: Option<bool>,
+    #[cfg(feature = "capture")]
+    search_bounds: overlay::TriggerBounds,
 }
 
 impl Default for TrackTable {
@@ -87,6 +93,8 @@ impl Default for TrackTable {
         Self {
             widths: [220., 205., 104., 52.],
             compact: None,
+            #[cfg(feature = "capture")]
+            search_bounds: overlay::TriggerBounds::default(),
         }
     }
 }
@@ -106,7 +114,7 @@ impl MainView {
     pub(super) fn tracks_table_geometry(&self, width: f32) -> Table {
         let [album, artist, source, duration] = self.music.track_table.widths;
         let cover = if self.tracks_compact() { 26. } else { 42. };
-        let available = (width - cover - LIKE_WIDTH - 36.).max(0.);
+        let available = (width - cover - TRACK_ACTION_WIDTH - 36.).max(0.);
         let duration = duration.min((available * 0.18).max(40.));
         let source = Some(source.min((available * 0.22).max(32.)));
         let text_room = available - source.unwrap_or_default() - duration;
@@ -150,7 +158,7 @@ impl MainView {
             .items_center()
             .gap(px(8.))
             .pl(px(ROW_INSET + BUTTON_BORDER))
-            .pr(px(ROW_INSET + LIKE_WIDTH))
+            .pr(px(ROW_INSET + TRACK_ACTION_WIDTH))
             .border_b_1()
             .border_color(surface_border())
             .text_size(px(tokens::text::CAPTION))
@@ -244,9 +252,12 @@ impl MainView {
         let material = self.glass_controls(cx);
         let query_active = !self.music.filter.read(cx).is_empty();
         let track_search = if self.music.collections.filters_open {
-            div()
+            let width = (width * 0.22).clamp(125., 240.);
+            let field = div()
                 .id("tracks-local-search")
-                .w(px((width * 0.22).clamp(125., 240.)))
+                .w(px(width))
+                .flex_none()
+                .overflow_hidden()
                 .on_mouse_down_out(cx.listener(|view, _, window, cx| {
                     view.music.collections.filters_open = false;
                     if view.music.filter.read(cx).is_focused(window) {
@@ -258,8 +269,23 @@ impl MainView {
                     view.close_track_search(window, cx);
                     cx.stop_propagation();
                 }))
-                .child(search_box(self.music.filter.clone(), material, true))
-                .into_any_element()
+                .child(search_box(self.music.filter.clone(), material, true));
+            if self.reduced_motion || cx.reduce_motion() || material.contrast() {
+                field.into_any_element()
+            } else {
+                field
+                    .with_animation(
+                        "tracks-search-reveal",
+                        Animation::new(MOTION.fast()),
+                        move |field, progress| {
+                            let progress = out_cubic(progress);
+                            field
+                                .w(px(70. + (width - 70.) * progress))
+                                .opacity(0.64 + 0.36 * progress)
+                        },
+                    )
+                    .into_any_element()
+            }
         } else {
             ControlVariant::GhostIcon
                 .paint(
@@ -287,6 +313,8 @@ impl MainView {
                 }))
                 .into_any_element()
         };
+        #[cfg(feature = "capture")]
+        let track_search = self.music.track_table.search_bounds.capture(track_search);
         div()
             .id("tracks-toolbar")
             .accessibility_id("tracks-toolbar")
@@ -311,6 +339,11 @@ impl MainView {
         self.resize_track_column(drag.column, drag.width - delta);
         window.refresh();
         cx.notify();
+    }
+
+    #[cfg(feature = "capture")]
+    pub fn track_search_width_for_capture(&self) -> f32 {
+        self.music.track_table.search_bounds.get().size.width.into()
     }
 
     pub(super) fn close_track_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -427,7 +460,7 @@ impl MainView {
             .duration;
         Some((
             gpui::point(
-                row.right() - px(ROW_INSET + LIKE_WIDTH + duration + 3.),
+                row.right() - px(ROW_INSET + TRACK_ACTION_WIDTH + duration + 3.),
                 row.top() - px(COLUMN_HEADER_HEIGHT / 2.),
             ),
             duration,
@@ -512,36 +545,29 @@ impl MainView {
         let material = self.glass_controls(cx);
         let full = width >= 850.;
         let label = format!("Сортировка и формат · {}", current.label());
-        let trigger = ControlVariant::SecondaryButton
-            .paint(
-                button("tracks-sort-trigger", label.clone(), 41)
-                    .track_focus(&self.music.library_filters_focus.clone().tab_index(41))
-                    .h(px(32.))
-                    .gap(px(7.))
-                    .px(px(8.))
-                    .rounded(px(6.))
-                    .text_size(px(tokens::text::METADATA))
-                    .when(full, |button| button.child(current.label()))
-                    .tooltip(guise::tooltip(label))
-                    .child(Icon::new(IconName::List).pixel_size(px(17.))),
-                material,
-                ControlState {
-                    active: opened,
-                    ..ControlState::default()
-                },
-            )
-            .on_toggle(
-                opened,
-                cx.listener(|view, _, window, cx| {
-                    if !view.dismiss_collection_menu(window, cx) {
-                        let current = view.music.collections.location.sort;
-                        let menu = &mut view.music.collection_menu;
-                        menu.cursor = SORTS.iter().position(|&(sort, _, _)| sort == current);
-                        window.focus(&menu.focus, cx);
-                        cx.notify();
-                    }
-                }),
-            );
+        let trigger = overlay::dropdown_trigger(
+            button("tracks-sort-trigger", label.clone(), 41)
+                .track_focus(&self.music.library_filters_focus.clone().tab_index(41))
+                .tooltip(guise::tooltip(label))
+                .child(Icon::new(IconName::ListFilter).pixel_size(px(15.)))
+                .when(full, |button| button.child(current.label())),
+            "tracks-sort-trigger",
+            opened,
+            material,
+            cx,
+        )
+        .on_toggle(
+            opened,
+            cx.listener(|view, _, window, cx| {
+                if !view.dismiss_collection_menu(window, cx) {
+                    let current = view.music.collections.location.sort;
+                    let menu = &mut view.music.collection_menu;
+                    menu.cursor = SORTS.iter().position(|&(sort, _, _)| sort == current);
+                    window.focus(&menu.focus, cx);
+                    cx.notify();
+                }
+            }),
+        );
         menu.bounds
             .capture(trigger)
             .when_some(menu.cursor, |trigger, cursor| {
@@ -565,7 +591,7 @@ impl MainView {
                             (id, label, Some(icon), compact == value)
                         }));
                 let panel = layout
-                    .frame("tracks-sort-menu", "Сортировка и формат", material)
+                    .select_frame("tracks-sort-menu", "Сортировка и формат", material)
                     .track_focus(&menu.focus)
                     .on_action(cx.listener(|view, _: &Escape, window, cx| {
                         view.dismiss_collection_menu(window, cx);

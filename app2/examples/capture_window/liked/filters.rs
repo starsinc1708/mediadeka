@@ -69,7 +69,7 @@ pub(super) async fn check(
         (row.right() - viewport.left()) / viewport.size.width > 0.9,
         "Строка не заполняет рабочую область.",
     )?;
-    let actions_point = point(row.right() - px(32.), row.center().y);
+    let actions_point = point(row.right() - px(20.), row.center().y);
     inputs(
         raw,
         [MouseMoveEvent {
@@ -117,7 +117,7 @@ pub(super) async fn check(
     if extent > 35. {
         for target in [
             point(cover.right() + px(25.), row.center().y),
-            point(row.right() - px(32.), row.center().y),
+            actions_point,
         ] {
             wheel(raw, target, -135., cx)?;
             let scrolled =
@@ -151,6 +151,12 @@ pub(super) async fn check(
     )?;
     activate(raw, SORT, cx)?;
     let sorts = accessibility(raw, &directory.join("tracks-sort-a11y.json"), cx)?;
+    if !scene.reduced {
+        cx.background_executor()
+            .timer(Duration::from_millis(170))
+            .await;
+    }
+    frame(view, scene, directory, "tracks-sort-open", cx)?;
     for id in [
         "track-sort-title",
         "track-sort-recent",
@@ -198,13 +204,10 @@ pub(super) async fn check(
     activate(raw, "library-track-menu-0", cx)?;
     let actions = accessibility(raw, &directory.join("tracks-menu-a11y.json"), cx)?;
     require(
-        node(&actions, "library-like-0").is_some()
-            && actions["nodes"].as_object().is_some_and(|nodes| {
-                nodes
-                    .values()
-                    .all(|node| node["aria"]["label"] != "Куда сохранить лайк")
-            }),
-        "Лайк должен оставаться доступен через сердце.",
+        node(&actions, "library-like-0").is_none()
+            && node(&actions, "library-track-like-destinations")
+                .is_some_and(|node| node["aria"]["label"] == "Куда сохранить лайк"),
+        "Лайк должен быть доступен в меню действий трека.",
     )?;
     for id in [
         "track-playlist-action",
@@ -252,12 +255,57 @@ pub(super) async fn check(
         focused(&returned, "library-track-menu-0"),
         "Меню трека не вернуло фокус.",
     )?;
+    key(raw, "enter", cx)?;
+    key(raw, "up", cx)?;
+    key(raw, "enter", cx)?;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let like = accessibility(
+            raw,
+            &directory.join("tracks-like-destinations-a11y.json"),
+            cx,
+        )?;
+        require(
+            focused(&like, "like-destinations-menu"),
+            "Команда лайка не открыла выбор площадки.",
+        )?;
+        if node(&like, "like-destination-mediadeka").is_some() {
+            break;
+        }
+        require(
+            Instant::now() < deadline,
+            "Выбор площадки лайка не загрузился.",
+        )?;
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+    }
+    key(raw, "escape", cx)?;
 
     activate(raw, SEARCH, cx)?;
+    let opening_width = view.update(cx, |view, _, _| view.track_search_width_for_capture())?;
     let opened = accessibility(raw, &directory.join("tracks-search-open-a11y.json"), cx)?;
     require(
         focused(&opened, "music-filter"),
         "Лупа не сфокусировала поиск.",
+    )?;
+    if !scene.reduced {
+        cx.background_executor()
+            .timer(Duration::from_millis(170))
+            .await;
+    }
+    frame(view, scene, directory, "tracks-search-open", cx)?;
+    let opened_width = view.update(cx, |view, _, _| view.track_search_width_for_capture())?;
+    let growth = opened_width - opening_width;
+    require(
+        opened_width >= 125.
+            && if scene.reduced {
+                growth.abs() < 1.
+            } else {
+                growth > 20.
+            },
+        "Поле поиска не соблюдает режим анимации.",
     )?;
     for character in QUERY.chars() {
         key(raw, &character.to_string(), cx)?;
@@ -370,6 +418,8 @@ pub(super) async fn check(
         "filtered": filtered,
         "reset": reset,
         "duration_column_dip_before_and_after_drag": [width, changed.1],
+        "search_width_dip_opening_and_settled": [opening_width, opened_width],
+        "reduced_motion": scene.reduced,
         "wheel_over_row_and_actions": extent > 35.,
         "keyboard_menus_and_search": true,
         "outside_click_collapses_search": true,

@@ -165,6 +165,15 @@ impl MenuLayout {
             .bg(color)
     }
 
+    pub(in crate::ui) fn select_frame(
+        self,
+        id: &'static str,
+        label: &'static str,
+        material: Material,
+    ) -> Stateful<Div> {
+        select_surface(self.frame(id, label, material), material)
+    }
+
     pub(in crate::ui) fn geometry(
         self,
         anchor: Bounds<Pixels>,
@@ -260,6 +269,16 @@ pub(in crate::ui) fn menu_surface(panel: Stateful<Div>, material: Material) -> S
         .rounded(px(MENU_RADIUS))
 }
 
+pub(in crate::ui) fn select_surface(panel: Stateful<Div>, material: Material) -> Stateful<Div> {
+    let style = material.kind(Kind::OpticalGlass).style(Interaction::Rest);
+    panel.when(!material.contrast(), |panel| {
+        panel
+            .backdrop_blur(px(10.))
+            .bg(style.face)
+            .border_color(style.edge.unwrap_or_else(gpui::transparent_black))
+    })
+}
+
 pub(in crate::ui) fn menu_item(
     row: Stateful<Div>,
     layout: MenuLayout,
@@ -332,18 +351,33 @@ pub(in crate::ui) fn select_trigger(
     material: Material,
     cx: &App,
 ) -> Stateful<Div> {
+    dropdown_trigger(
+        button(id, name, order).child(div().flex_1().min_w_0().truncate().child(value.into())),
+        id,
+        expanded,
+        material,
+        cx,
+    )
+}
+
+pub(in crate::ui) fn dropdown_trigger(
+    trigger: Stateful<Div>,
+    id: &'static str,
+    expanded: bool,
+    material: Material,
+    cx: &App,
+) -> Stateful<Div> {
     let state = ControlState {
         expanded,
         ..ControlState::default()
     };
-    let trigger = button(id, name, order)
+    let trigger = trigger
         .aria_expanded(expanded)
         .flex_none()
         .h(px(32.))
-        .px(px(8.))
+        .px(px(10.))
         .gap(px(6.))
-        .text_size(px(13.))
-        .child(div().flex_1().min_w_0().truncate().child(value.into()));
+        .text_size(px(13.));
     let ink = ControlVariant::SelectTrigger.resolve(material, state).fg;
     ControlVariant::SelectTrigger
         .paint(trigger, material, state)
@@ -615,7 +649,7 @@ impl Select {
                 #[cfg(not(feature = "capture"))]
                 let menu_motion = MenuMotion::from(motion);
                 let panel = layout
-                    .frame(label.menu, label.label, material)
+                    .select_frame(label.menu, label.label, material)
                     .track_focus(&self.menu)
                     .on_action(cx.listener(move |view, _: &Escape, window, cx| {
                         state(view).close(window, cx);

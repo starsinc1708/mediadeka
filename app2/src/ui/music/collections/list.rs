@@ -1072,21 +1072,28 @@ impl MainView {
             div()
                 .flex()
                 .items_center()
-                .w(px(LIKE_WIDTH))
+                .w(px(if tracks_table {
+                    super::tracks::TRACK_ACTION_WIDTH
+                } else {
+                    LIKE_WIDTH
+                }))
                 .flex_none()
-                .child(self.like_control_with_mark(
-                    SharedString::from(format!("library-like-{index}")),
-                    order + 1,
-                    key,
-                    track,
-                    liked.as_slice(),
-                    cx,
-                ))
+                .when(tracks_table, |actions| actions.justify_center())
+                .when(!tracks_table, |actions| {
+                    actions.child(self.like_control_with_mark(
+                        SharedString::from(format!("library-like-{index}")),
+                        order + 1,
+                        key,
+                        track,
+                        liked.as_slice(),
+                        cx,
+                    ))
+                })
                 .child(self.playlist_menu_trigger(
                     SharedString::from(format!("library-track-menu-{index}")),
                     format!("Действия с треком · {}", track.title),
                     IconName::Ellipsis,
-                    order + 2,
+                    order + if tracks_table { 1 } else { 2 },
                     MenuKind::LibraryTrack(index),
                     cx,
                 ))

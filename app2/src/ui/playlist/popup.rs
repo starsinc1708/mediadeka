@@ -385,6 +385,9 @@ impl MainView {
                 },
                 material,
             )
+            .when(menu.kind == MenuKind::Import, |panel| {
+                overlay::select_surface(panel, material)
+            })
             .track_focus(&self.playlist.menu_focus)
             .track_scroll(&menu.scroll)
             .when_some(
@@ -439,6 +442,9 @@ impl MainView {
                     (_, Command::LibraryPlaylists) => "track-playlist-action".into(),
                     (_, Command::LibraryQueue { next: false }) => "library-track-enqueue".into(),
                     (_, Command::LibraryQueue { next: true }) => "library-track-next".into(),
+                    (_, Command::LibraryLikeDestinations) => {
+                        "library-track-like-destinations".into()
+                    }
                     (_, Command::Import(ImportPaths::Files)) => "playlist-import-files".into(),
                     (_, Command::Import(ImportPaths::Folder)) => "playlist-import-folder".into(),
                     (_, Command::Import(ImportPaths::M3u)) => "playlist-import-m3u".into(),
@@ -613,9 +619,7 @@ impl MainView {
                                 Command::Navigate(destination),
                             )
                         });
-                    let like = (!self.is_tracks_table()
-                        && Subject::new(&entry.playlist, &entry.track).is_some())
-                    .then(|| {
+                    let like = Subject::new(&entry.playlist, &entry.track).map(|_| {
                         Item::new(
                             "Куда сохранить лайк",
                             IconName::Heart,

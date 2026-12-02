@@ -119,7 +119,7 @@ impl MainView {
                         .child(label)
                 };
                 let panel = layout
-                    .frame("collection-filter-menu", "Фильтры коллекции", material)
+                    .select_frame("collection-filter-menu", "Фильтры коллекции", material)
                     .track_focus(&menu.focus)
                     .on_action(cx.listener(|view, _: &Escape, window, cx| {
                         view.dismiss_collection_menu(window, cx);
