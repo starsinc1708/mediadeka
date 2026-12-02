@@ -76,8 +76,6 @@ pub(super) async fn verify(
         return settings(window, scene, output, profile, None, cx).await;
     }
 
-    // Deterministic still frames: the same pattern, seed and time must paint
-    // the same pixels. Static quality also settles the 380 ms retarget.
     window.update(cx, |view, window, cx| {
         view.set_visual_for_capture(
             GlassPalette::Solar,
@@ -89,15 +87,15 @@ pub(super) async fn verify(
     window.update(cx, |view, _, cx| {
         view.sample_fluid_glass_for_capture(Duration::from_millis(8000), cx)
     })?;
-    // The preceding geometry check closed the queue. Its control glyph uses
-    // wall time independently of the static material phase.
     wait(
         cx,
-        "завершение морфа иконки очереди",
+        "покой иконки очереди и полосы прокрутки",
         |cx| {
             snapshot(raw, cx)?;
-            window.update(cx, |view, _, cx| {
-                (!view.fluid_icon_motion_active_for_capture(cx)).then_some(())
+            window.update(cx, |view, window, cx| {
+                (!view.fluid_icon_motion_active_for_capture(cx)
+                    && view.settle_home_scrollbar_for_capture(window))
+                .then_some(())
             })
         },
     )

@@ -202,6 +202,31 @@ impl ScrollSurface {
     }
 
     #[cfg(feature = "capture")]
+    pub(in crate::ui) fn settle_scrollbar_for_capture(&self, window: &Window) -> bool {
+        let Some(track) = self.track_with(ScrollChrome::new(window)) else {
+            return true;
+        };
+        if track.bounds.contains(&window.mouse_position()) {
+            return false;
+        }
+        let key = bar_key(self.viewport());
+        BAR_FADES.with(|fades| {
+            let mut fades = fades.borrow_mut();
+            let Some(state) = fades.get_mut(&key) else {
+                return false;
+            };
+            if state.last_offset != self.offset()
+                || state.last_tick.duration_since(state.last_scroll) < SCROLL_HOLD
+                || (state.alpha - REST_THUMB_ALPHA).abs() > f32::EPSILON
+            {
+                return false;
+            }
+            state.alpha = REST_THUMB_ALPHA;
+            true
+        })
+    }
+
+    #[cfg(feature = "capture")]
     pub(in crate::ui) fn track_for_capture(
         &self,
         chrome: ScrollChrome,

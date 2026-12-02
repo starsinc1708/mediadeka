@@ -368,6 +368,12 @@ impl MainView {
     pub fn home_scrollbar_for_capture(&self, window: &Window) -> Option<(Bounds<Pixels>, Pixels)> {
         ScrollSurface::Area(self.scroll.clone()).track_for_capture(ScrollChrome::new(window))
     }
+
+    #[cfg(feature = "capture")]
+    pub fn settle_home_scrollbar_for_capture(&self, window: &Window) -> bool {
+        matches!(self.workspace.scrolling.mode, Mode::Idle)
+            && ScrollSurface::Area(self.scroll.clone()).settle_scrollbar_for_capture(window)
+    }
 }
 
 fn register_pointer_handlers(

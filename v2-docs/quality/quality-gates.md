@@ -9,6 +9,7 @@ sources:
   - app2/examples/capture_window/startup_timing.rs
   - app2/examples/capture_window/d3d11_fallback.rs
   - app2/examples/capture_window/release_a11y.rs
+  - app2/examples/capture_window/studio/visual.rs
   - app2/src/ui/workspace/startup.rs
   - app2/examples/capture_window/studio/visibility_power/soak.rs
   - app2/src/ui/fluid_glass/graphics.rs
@@ -132,6 +133,12 @@ Windows-пакет собирается с `embedded-dxbc`. Встроенные
 актуальному переводчику с включённым `embedded-dxbc`. Для A/B тот же
 capture-бинарник с переменной `MEDIADEKA_CAPTURE_RUNTIME_DXBC` использует
 штатный путь компиляции.
+
+Полный `--fluid-glass <каталог> --visual` для 1920 × 1080 сравнивает два
+кадра Gem Smoke с одинаковыми seed и временем. Статический режим завершает
+переход паттерна. Перед снимками тест ждёт завершения морфа иконки очереди
+и затухания реальной полосы прокрутки. Оптические проверки, повторный кадр
+и матрица из 81 сочетания используют полноразмерные снимки окна.
 
 Одинаковые WGSL и комплект байткода используют один зарегистрированный
 шейдер. Комплекты с отличающимися стадиями, а также регистрация без
