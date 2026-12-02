@@ -103,7 +103,7 @@ impl LyricsView {
         // the panel before SQLite completes it. Only delivery to the old view
         // is cancelled when the track changes.
         cx.foreground_executor()
-            .spawn(crate::runtime::network().spawn(move || {
+            .spawn(schedule_access(move || {
                 let result = Store::open_default()
                     .map_err(|error| error.to_string())
                     .and_then(|store| genius::set_access(&store, &song, access));
@@ -377,6 +377,12 @@ impl LyricsView {
     }
 }
 
+fn schedule_access(
+    work: impl FnOnce() + Send + 'static,
+) -> impl std::future::Future<Output = ()> + Send + 'static {
+    crate::runtime::database().spawn(work)
+}
+
 fn normalize(text: &str) -> String {
     let mut out = String::new();
     for part in text
@@ -426,6 +432,165 @@ fn annotation_rows(lines: &[Line], annotations: &[Annotation]) -> Vec<Vec<usize>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn access_write_does_not_consume_network_capacity_under_sqlite_contention() {
+        use rusqlite::Connection;
+        use std::{
+            process::Command,
+            sync::{atomic::Ordering, mpsc},
+            thread,
+            time::{Duration, Instant},
+        };
+
+        const CHILD: &str = "MEDIADEKA_TEST_GENIUS_ACCESS_POOLS";
+        const TEST: &str = "ui::lyrics::genius::tests::access_write_does_not_consume_network_capacity_under_sqlite_contention";
+        if std::env::var_os(CHILD).is_none() {
+            let profile = tempfile::tempdir().unwrap();
+            let stdout = std::fs::File::create(profile.path().join("stdout")).unwrap();
+            let stderr = std::fs::File::create(profile.path().join("stderr")).unwrap();
+            let mut child = Command::new(std::env::current_exe().unwrap())
+                .args([TEST, "--exact", "--nocapture"])
+                .env(CHILD, "1")
+                .env("MEDIADEKA_NATIVE_E2E", "1")
+                .env("MEDIADEKA_PROFILE_DIR", profile.path().join("profile"))
+                .stdout(stdout)
+                .stderr(stderr)
+                .spawn()
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let status = loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    break Some(status);
+                }
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    child.wait().unwrap();
+                    break None;
+                }
+                thread::sleep(Duration::from_millis(10));
+            };
+            assert!(
+                status.is_some_and(|status| status.success()),
+                "child failed or timed out: {}{}",
+                std::fs::read_to_string(profile.path().join("stdout")).unwrap_or_default(),
+                std::fs::read_to_string(profile.path().join("stderr")).unwrap_or_default()
+            );
+            return;
+        }
+        let store = Store::open_default().unwrap();
+        let db_path = store.directory().join("mediadeka.sqlite3");
+        let writer = Connection::open(db_path).unwrap();
+        writer
+            .execute(
+                "UPDATE genius_connection SET credential_ref = 'synthetic' WHERE singleton = 1",
+                [],
+            )
+            .unwrap();
+        let url = "https://genius.com/Synthetic-fixture-lyrics";
+        store.set_genius_access(0, url, 2).unwrap();
+        store
+            .save_genius_snapshot(
+                1,
+                "fixture",
+                crate::storage::GeniusSnapshotKind::Lyrics,
+                url,
+                &"fixture",
+                Some(1000),
+            )
+            .unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let (ready, ready_rx) = mpsc::channel();
+        let (release, releases) = async_channel::bounded::<()>(3);
+        let mut blockers = Vec::new();
+        for _ in 0..3 {
+            let ready = ready.clone();
+            let releases = releases.clone();
+            blockers.push(thread::spawn(move || {
+                crate::runtime::wait(crate::runtime::network().spawn(move || {
+                    ready.send(()).unwrap();
+                    let _ = releases.recv_blocking();
+                }))
+            }));
+        }
+        for _ in 0..3 {
+            ready_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        }
+        crate::storage::GENIUS_BUSY_OBSERVED.store(false, Ordering::Release);
+        let (done, done_rx) = mpsc::channel();
+        let (sender, receiver) = async_channel::bounded::<()>(1);
+        drop(receiver);
+        let work_store = store.clone();
+        let worker = thread::spawn(move || {
+            crate::runtime::wait(schedule_access(move || {
+                let result = work_store.set_genius_access_probed(1, url, 0);
+                let _ = sender.send_blocking(());
+                done.send(result).unwrap();
+            }))
+        });
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !crate::storage::GENIUS_BUSY_OBSERVED.load(Ordering::Acquire)
+            && Instant::now() < deadline
+        {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            crate::storage::GENIUS_BUSY_OBSERVED.load(Ordering::Acquire),
+            "write must reach SQLite busy handler"
+        );
+        let (marker, observed) = mpsc::channel();
+        let marker_thread = thread::spawn(move || {
+            crate::runtime::wait(crate::runtime::network().spawn(move || {
+                marker.send(()).unwrap();
+            }))
+        });
+        observed
+            .recv_timeout(Duration::from_secs(1))
+            .expect("SQLite wait must not occupy the network worker");
+        assert!(matches!(done_rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        writer.execute_batch("ROLLBACK").unwrap();
+        done_rx
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .unwrap();
+        let epoch: i64 = writer
+            .query_row(
+                "SELECT epoch FROM genius_connection WHERE singleton = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let access: i64 = writer
+            .query_row(
+                "SELECT access FROM genius_access WHERE url = ?1",
+                [url],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let remaining: i64 = writer
+            .query_row(
+                "SELECT count(*) FROM genius_snapshot WHERE url = ?1 AND kind = 'lyrics'",
+                [url],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!((epoch, access, remaining), (2, 0, 0));
+        assert!(
+            store
+                .genius_snapshot::<String>(2, "fixture", crate::storage::GeniusSnapshotKind::Lyrics)
+                .unwrap()
+                .is_none()
+        );
+        assert!(store.set_genius_access(1, url, 2).is_err());
+        for _ in 0..3 {
+            release.send_blocking(()).unwrap();
+        }
+        for blocker in blockers {
+            blocker.join().unwrap();
+        }
+        marker_thread.join().unwrap();
+        worker.join().unwrap();
+    }
 
     #[test]
     fn a_note_can_match_the_start_of_a_multi_line_fragment() {

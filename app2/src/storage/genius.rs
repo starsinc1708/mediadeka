@@ -7,6 +7,17 @@ use super::{
     target_for_service, vault,
 };
 
+#[cfg(test)]
+pub(crate) static GENIUS_BUSY_OBSERVED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+fn genius_test_busy(_: i32) -> bool {
+    GENIUS_BUSY_OBSERVED.store(true, std::sync::atomic::Ordering::Release);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    true
+}
+
 pub(super) const SERVICE: &str = "genius";
 const FRESH_SECONDS: i64 = 24 * 60 * 60;
 const RETAIN_SECONDS: i64 = 7 * FRESH_SECONDS;
@@ -154,7 +165,28 @@ impl Store {
     }
 
     pub(crate) fn set_genius_access(&self, epoch: i64, url: &str, access: i64) -> Result<()> {
+        self.set_genius_access_on(self.genius_database()?, epoch, url, access)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_genius_access_probed(
+        &self,
+        epoch: i64,
+        url: &str,
+        access: i64,
+    ) -> Result<()> {
         let mut database = self.genius_database()?;
+        database.busy_handler(Some(genius_test_busy))?;
+        self.set_genius_access_on(database, epoch, url, access)
+    }
+
+    fn set_genius_access_on(
+        &self,
+        mut database: Connection,
+        epoch: i64,
+        url: &str,
+        access: i64,
+    ) -> Result<()> {
         let tx = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let changed = tx.execute(
             "UPDATE genius_connection SET epoch = epoch + 1

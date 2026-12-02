@@ -49,6 +49,8 @@ pub(crate) use collection_layout::{
     CollectionDisplay, CollectionDisplayChange, CollectionKind, CollectionView,
 };
 pub(crate) use collection_listening::CollectionRecord;
+#[cfg(test)]
+pub(crate) use genius::GENIUS_BUSY_OBSERVED;
 pub(crate) use genius::{GeniusSession, GeniusSnapshot, GeniusSnapshotKind};
 pub(crate) use history::{HistoryRecord, LIMIT as HISTORY_LIMIT, LocalTimestamp};
 pub(crate) use home_cache::{CacheScope, Snapshot};
