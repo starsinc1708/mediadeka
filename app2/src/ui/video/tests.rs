@@ -12,11 +12,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 
 use super::*;
 mod torrserver;
+mod visual;
 use crate::{
     playback::{Playback, QueueEntry, SoundSource},
     playlist::{Media, PlaylistKey, PlaylistTrack},
     ui::{CaptureLayout, application, open_capture_window},
 };
+pub(super) use visual::take_visual_selection;
 
 const TEST: &str = "ui::video::tests::native_local_video_restores_after_close";
 const QUIT_TEST: &str = "ui::video::tests::native_local_video_restores_after_app_quit";
@@ -173,12 +175,20 @@ async fn check_app_quit(cx: &mut AsyncApp, fixture: PathBuf, reopen: bool) -> gp
 }
 
 fn main_window(cx: &mut AsyncApp) -> gpui::Result<WindowHandle<MainView>> {
+    capture_main(cx, 800., 400.)
+}
+
+fn capture_main(
+    cx: &mut AsyncApp,
+    width: f32,
+    height: f32,
+) -> gpui::Result<WindowHandle<MainView>> {
     cx.update(|cx| {
         open_capture_window(
             cx,
             CaptureLayout {
-                width: 800.,
-                height: 400.,
+                width,
+                height,
                 reduced_motion: true,
             },
         )
@@ -404,9 +414,19 @@ async fn open_selected(
         view.local_video.window = None;
         view.open_selected_video(path, window, cx);
     })?;
+    wait_opened(main, cx, deadline).await
+}
+
+async fn wait_opened(
+    main: WindowHandle<MainView>,
+    cx: &mut AsyncApp,
+    deadline: Instant,
+) -> gpui::Result<WindowHandle<VideoWindow>> {
     let mut opened = None;
     wait(cx, deadline, "video window after audio stop", |cx| {
-        opened = main.update(cx, |view, _, _| view.local_video.window)?;
+        opened = main
+            .update(cx, |view, _, _| view.local_video.window)?
+            .filter(|handle| handle.update(cx, |_, _, _| ()).is_ok());
         Ok(opened.is_some())
     })
     .await?;
@@ -467,16 +487,7 @@ fn capture(
         if let Some(directory) = evidence {
             image.save(directory.join(format!("{name}.png")))?;
         }
-        let pixels: Vec<_> = (0..image.height() * 3 / 4)
-            .step_by(13)
-            .flat_map(|y| {
-                let image = &image;
-                (0..image.width()).step_by(13).map(move |x| {
-                    let [r, g, b, _] = image.get_pixel(x, y).0;
-                    [r, g, b]
-                })
-            })
-            .collect();
+        let pixels = video_pixels(&image);
         assert!(
             pixels
                 .iter()
@@ -487,4 +498,16 @@ fn capture(
         );
         Ok(pixels)
     })?
+}
+
+fn video_pixels(image: &image::RgbaImage) -> Vec<[u8; 3]> {
+    (0..image.height() * 3 / 4)
+        .step_by(13)
+        .flat_map(|y| {
+            (0..image.width()).step_by(13).map(move |x| {
+                let [r, g, b, _] = image.get_pixel(x, y).0;
+                [r, g, b]
+            })
+        })
+        .collect()
 }

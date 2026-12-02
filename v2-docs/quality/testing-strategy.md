@@ -17,9 +17,11 @@ sources:
   - app2/src/media_session/windows/tests/native.rs
   - app2/src/playback/tests/unix.rs
   - app2/src/profile.rs
+  - app2/src/ui/video/tests/visual.rs
   - scripts/Check-Desktop-Release.sh
 depends_on:
   - runtime.executors
+  - media.local-video
 used_by:
   - quality.quality-gates
 ---
@@ -164,6 +166,11 @@ used_by:
   `cargo test --locked --features capture --lib <scenario> -- --exact --ignored`
   с фикстурами, указанными в причине `#[ignore]`. Живые провайдеры требуют
   разрешённых учётных записей или локального Jellyfin с индексированным медиа.
+- Для визуальной проверки видеоплеера на Windows используется отдельный
+  `native_silent_local_video_visual` из [спецификации Видео](../media/local-video.md).
+  Он проверяет две сцены штатного открытия и отказ локального файла с
+  проверкой дорожек до запуска GPUI. Нативный `-Scenario Video` проверяет
+  передачу реального звука и требует изолированного аудиовыхода.
 - `check-jellyfin.ps1 -Stage4` проверяет изолированный локальный сервер и
   нативный UI: вход, библиотеку, фильтры, восстановление, Quick Connect,
   отключение и offline-кэш. `-TestExecutable` позволяет использовать уже

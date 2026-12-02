@@ -13,12 +13,15 @@ sources:
   - app2/src/ui/video.rs
   - app2/src/ui/video/tests.rs
   - app2/src/ui/video/tests/torrserver.rs
+  - app2/src/ui/video/tests/visual.rs
   - app2/src/ui/workspace/search.rs
   - app2/src/ui/workspace/toolbar.rs
 depends_on:
   - runtime.executors
   - persistence.database
   - gui.interaction
+used_by:
+  - quality.testing-strategy
 ---
 
 # Видео
@@ -118,14 +121,35 @@ Worker выполняет одну перемотку за раз и храни�
 завершения Windows. Файл содержит четыре кадра с отметками 0, 3, 6 и 9 с.
 Запуск Windows из `app2` выполняет `scripts/check-native-e2e.ps1 -Scenario Video`.
 
+Отдельная тихая приёмка Windows активирует штатную команду «Открыть видео»
+с клавиатуры в GPUI и подставляет результат выбора файла в тестовой сборке.
+Размеры клиентской области 1920 × 1080 и 800 × 400 DIP проверяются в разных
+процессах с пустыми профилями. Перед созданием окна `ffprobe` должен найти
+в разреженном MKV ровно одну дорожку FFV1 и сохранить результат проверки.
+Второй файл содержит только невалидные локальные данные. Очередь музыки
+остаётся пустой, системный аудиовыход сохраняет свои настройки.
+
+Фикстура проверяет цветные меняющиеся кадры, кнопки воспроизведения и паузы,
+перемотку с клавиатуры и подтверждённое значение 6,0 с на шкале. При ошибке
+проверяются пиксели текста, узел Status, отсутствие действий воспроизведения
+и перемотки, доступное закрытие и возврат к оболочке. Для каждой сцены
+сохраняются PNG, деревья доступности, `verified.json`, `ffprobe.json` и журнал.
+Дерево фиксирует роль Status, а текст ошибки записывается в `verified.json`.
+Для прогона нужен новый каталог `MEDIADEKA_SILENT_VIDEO_EVIDENCE`, `ffprobe`
+в PATH и нативный тестовый бинарник с feature `capture` и libmpv рядом.
+
+```powershell
+& $nativeTestExe ui::video::tests::visual::native_silent_local_video_visual --exact --ignored --nocapture
+```
+
 На Linux и macOS сборка libmpv проверяет создание контекста `sw`. Затем
 `scripts/Check-Desktop-Release.sh` запускает тест разреженного seek рядом с
 libmpv из проверенного пакета. Этот запуск охватывает декодирование, события
 перемотки и сохранение позиции в SQLite. Жизненный цикл окна с видео
 проверяют сценарии Windows.
 
-Для воспроизведения тестового файла из корня репозитория использовался
-FFmpeg 6.1.1. Самому тесту FFmpeg CLI не нужен.
+Для изготовления разреженного файла из корня репозитория использовался
+FFmpeg 6.1.1. Фикстуры используют готовые байты файла.
 
 ```sh
 ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=32x24:rate=1/3' \

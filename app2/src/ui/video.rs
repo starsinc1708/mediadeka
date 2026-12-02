@@ -52,6 +52,11 @@ impl MainView {
         {
             return;
         }
+        #[cfg(all(test, feature = "capture", windows))]
+        if let Some(path) = tests::take_visual_selection() {
+            self.open_selected_video(path, window, cx);
+            return;
+        }
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
