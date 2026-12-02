@@ -752,15 +752,23 @@ fn verified_account_and_vault_survive_restart_and_abort_an_uncommitted_rotation(
             &session,
             &account,
             || {
-                let reference: String = store
-                    .connect()
-                    .unwrap()
+                let connection = store.connect().unwrap();
+                let reference: String = connection
                     .query_row(
-                        "SELECT credential_ref FROM credential_cleanup WHERE provider = ?1",
+                        "SELECT credential_ref FROM credential_staging WHERE provider = ?1",
                         [provider.as_str()],
                         |row| row.get(0),
                     )
                     .unwrap();
+                let visible_to_legacy_cleanup: bool = connection
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM credential_cleanup
+                         WHERE provider = ?1 AND credential_ref = ?2)",
+                        rusqlite::params![provider.as_str(), reference],
+                        |row| row.get(0),
+                    )
+                    .unwrap();
+                assert!(!visible_to_legacy_cleanup);
                 let target = target(provider, &reference).unwrap();
                 new_credential = Some(TestCredential(target.clone()));
                 assert!(vault::read(&target).unwrap().is_some());
@@ -798,29 +806,38 @@ fn credential_recovery_removes_a_secret_abandoned_before_commit() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path()).unwrap();
     let provider = ProviderId::SoundCloud;
-    let target = {
+    let (staged, retired) = {
         let changes = credential_cleanup::CredentialChanges::lock(&store).unwrap();
+        let connection = store.connect().unwrap();
         let reference = changes
-            .stage(
-                &store.connect().unwrap(),
-                provider.as_str(),
-                b"abandoned-test-secret",
-            )
+            .stage(&connection, provider.as_str(), b"abandoned-test-secret")
             .unwrap();
-        target(provider, &reference).unwrap()
+        let retired_ref: String = connection
+            .query_row("SELECT hex(randomblob(16))", [], |row| row.get(0))
+            .unwrap();
+        let retired = target(provider, &retired_ref).unwrap();
+        vault::write(&retired, b"retired-test-secret").unwrap();
+        changes
+            .defer_cleanup(&connection, provider.as_str(), &retired_ref)
+            .unwrap();
+        (target(provider, &reference).unwrap(), retired)
     };
-    let _credential = TestCredential(target.clone());
-    assert!(vault::read(&target).unwrap().is_some());
+    let _staged = TestCredential(staged.clone());
+    let _retired = TestCredential(retired.clone());
+    assert!(vault::read(&staged).unwrap().is_some());
+    assert!(vault::read(&retired).unwrap().is_some());
 
     let reopened = Store::open(directory.path()).unwrap();
     reopened.retry_credential_cleanup();
 
-    assert!(vault::read(&target).unwrap().is_none());
+    assert!(vault::read(&staged).unwrap().is_none());
+    assert!(vault::read(&retired).unwrap().is_none());
     let pending: bool = reopened
         .connect()
         .unwrap()
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM credential_cleanup)",
+            "SELECT EXISTS(SELECT 1 FROM credential_staging
+                           UNION ALL SELECT 1 FROM credential_cleanup)",
             [],
             |row| row.get(0),
         )

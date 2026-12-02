@@ -129,7 +129,7 @@ impl Store {
         if result.is_err()
             && let Some(reference) = new
         {
-            changes.discard(&database, service.id(), &reference);
+            changes.discard_staged(&database, service.id(), &reference);
         }
         result
     }

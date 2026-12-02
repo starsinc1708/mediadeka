@@ -118,7 +118,8 @@ impl Store {
 
         let result = (|| -> Result<()> {
             let tx = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(reference) = &current {
+            let (_, previous) = connection_state(&tx)?;
+            if let Some(reference) = &previous {
                 changes.defer_cleanup(&tx, SERVICE, reference)?;
             }
             tx.execute(
@@ -137,7 +138,7 @@ impl Store {
         if result.is_err()
             && let Some(reference) = new
         {
-            changes.discard(&database, SERVICE, &reference);
+            changes.discard_staged(&database, SERVICE, &reference);
         }
         result
     }

@@ -174,6 +174,7 @@ const MIGRATIONS: &[&[&str]] = &[
              ON local_tag_cache(path COLLATE NOCASE);",
     ],
     &[playlists::LOCAL_PATH_NOCASE_MIGRATION],
+    &[credential_cleanup::MIGRATION],
 ];
 
 #[derive(Clone, Debug)]
@@ -725,12 +726,12 @@ impl Store {
         match saved {
             Ok(Some((route, previous_ref))) => {
                 if let Some(previous) = previous_ref {
-                    changes.discard(&connection, service, &previous);
+                    changes.discard_retired(&connection, service, &previous);
                 }
                 Ok(Some(route))
             }
             incomplete => {
-                changes.discard(&connection, service, &reference);
+                changes.discard_staged(&connection, service, &reference);
                 incomplete.map(|result| result.map(|(route, _)| route))
             }
         }

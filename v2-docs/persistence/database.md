@@ -41,9 +41,10 @@ journal_mode = WAL;
 - Таблицы `STRICT` с CHECK-ограничениями; внешние ключи включены.
 - Записи выполняются в транзакции `Immediate`.
 - `account_source` допускает один подключённый профиль на площадку.
-- `credential_cleanup` хранит только цели для удаления из vault. Транзакция
-  публикации ссылки удаляет новую цель из очереди и добавляет заменённую
-  цель. Протокол с блокировкой профиля описан в [спецификации vault](../security/credentials.md).
+- `credential_staging` хранит цели незавершённых записей vault.
+  `credential_cleanup` хранит цели для удаления после замены или отключения.
+  Транзакция публикации удаляет новую цель из staging и добавляет
+  заменённую цель в cleanup. Протокол описан в [спецификации vault](../security/credentials.md).
 - `local_playlist.revision` растёт при изменении состава или порядка.
 - `sound_cache_origin` хранит принадлежность файла provider/profile/playlist.
 - Восстановленная очередь отбрасывает недоступные аккаунты и отсутствующие
@@ -66,7 +67,7 @@ journal_mode = WAL;
 
 | Группа | Таблицы |
 | --- | --- |
-| Аккаунты | `account`, `startup`, `account_source`, `credential_cleanup`, `music_revoked` |
+| Аккаунты | `account`, `startup`, `account_source`, `credential_staging`, `credential_cleanup`, `music_revoked` |
 | Избранное | `liked_local_record`, `liked_remote_change`, `confirmed_track_link`, `like_destinations` |
 | Каталог | `home_cache`, `music_snapshot`, `music_match`, `music_public_alias` |
 | Медиатека | `local_playlist`, `local_playlist_folder`, `local_playlist_track`, `favorite_track`, `local_tag_cache` |
