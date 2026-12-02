@@ -643,7 +643,6 @@ impl MainView {
                     )),
             )
             .child(viewport)
-            .child(self.track_source_filters(margin, cx))
             .into_any_element()
     }
 

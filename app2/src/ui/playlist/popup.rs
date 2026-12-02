@@ -613,7 +613,9 @@ impl MainView {
                                 Command::Navigate(destination),
                             )
                         });
-                    let like = Subject::new(&entry.playlist, &entry.track).map(|_| {
+                    let like = (!self.is_tracks_table()
+                        && Subject::new(&entry.playlist, &entry.track).is_some())
+                    .then(|| {
                         Item::new(
                             "Куда сохранить лайк",
                             IconName::Heart,

@@ -240,14 +240,20 @@ impl MainView {
         width: f32,
         window: &Window,
         cx: &Context<Self>,
-    ) -> Div {
+    ) -> gpui::Stateful<Div> {
         let material = self.glass_controls(cx);
-        let search_open =
-            self.music.collections.filters_open || !self.music.filter.read(cx).is_empty();
-        let track_search = if search_open {
+        let query_active = !self.music.filter.read(cx).is_empty();
+        let track_search = if self.music.collections.filters_open {
             div()
                 .id("tracks-local-search")
-                .w(px((width * 0.30).clamp(125., 240.)))
+                .w(px((width * 0.22).clamp(125., 240.)))
+                .on_mouse_down_out(cx.listener(|view, _, window, cx| {
+                    view.music.collections.filters_open = false;
+                    if view.music.filter.read(cx).is_focused(window) {
+                        window.focus(&view.music.tracks_search_focus, cx);
+                    }
+                    cx.notify();
+                }))
                 .on_action(cx.listener(|view, _: &Escape, window, cx| {
                     view.close_track_search(window, cx);
                     cx.stop_propagation();
@@ -261,10 +267,16 @@ impl MainView {
                         .track_focus(&self.music.tracks_search_focus)
                         .size(px(32.))
                         .justify_center()
+                        .when(query_active, |button| {
+                            button.aria_description("Поиск активен")
+                        })
                         .tooltip(guise::tooltip("Искать в треках · Ctrl+F"))
                         .child(Icon::new(IconName::Search).pixel_size(px(17.))),
                     material,
-                    ControlState::default(),
+                    ControlState {
+                        active: query_active,
+                        ..ControlState::default()
+                    },
                 )
                 .on_activate(cx.listener(|view, _, window, cx| {
                     view.reveal_library_filter();
@@ -276,10 +288,15 @@ impl MainView {
                 .into_any_element()
         };
         div()
+            .id("tracks-toolbar")
+            .accessibility_id("tracks-toolbar")
+            .role(Role::Toolbar)
+            .aria_label("Поиск и фильтры треков")
             .flex()
             .items_center()
             .gap(px(6.))
             .child(track_search)
+            .child(self.track_source_filters(cx))
             .child(self.track_sort_menu(width, window, cx))
     }
 
@@ -306,19 +323,20 @@ impl MainView {
         cx.notify();
     }
 
-    pub(super) fn track_source_filters(&self, margin: f32, cx: &Context<Self>) -> Div {
+    fn track_source_filters(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
         let home = self.state.home_view();
         let accounts = home.into_iter().flat_map(|(home, _)| &home.accounts);
         let material = self.glass_controls(cx);
         let selected = &self.music.collections.location.source;
         div()
+            .id("track-source-filters")
+            .accessibility_id("track-source-filters")
+            .role(Role::Group)
+            .aria_label("Площадки и скачанные треки")
             .flex()
             .flex_none()
             .items_center()
-            .w_full()
-            .px(px(margin))
             .gap(px(5.))
-            .py(px(4.))
             .children(
                 [None, Some(Scope::Local)]
                     .into_iter()
@@ -343,7 +361,7 @@ impl MainView {
                         };
                         ControlVariant::GhostIcon
                             .paint(
-                                button(format!("liked-source-{key}"), label, 50 + index as isize)
+                                button(format!("liked-source-{key}"), label, 32 + index as isize)
                                     .size(px(26.))
                                     .justify_center()
                                     .rounded(px(5.))
@@ -376,7 +394,7 @@ impl MainView {
         let label = "Только скачанные";
         ControlVariant::GhostIcon
             .paint(
-                button("library-downloaded", label, 58)
+                button("library-downloaded", label, 40)
                     .size(px(26.))
                     .justify_center()
                     .role(Role::CheckBox)
@@ -492,12 +510,12 @@ impl MainView {
         let compact = self.tracks_compact();
         let opened = menu.cursor.is_some();
         let material = self.glass_controls(cx);
-        let full = width > 575.;
+        let full = width >= 850.;
         let label = format!("Сортировка и формат · {}", current.label());
         let trigger = ControlVariant::SecondaryButton
             .paint(
-                button("tracks-sort-trigger", label.clone(), 32)
-                    .track_focus(&self.music.library_filters_focus)
+                button("tracks-sort-trigger", label.clone(), 41)
+                    .track_focus(&self.music.library_filters_focus.clone().tab_index(41))
                     .h(px(32.))
                     .gap(px(7.))
                     .px(px(8.))

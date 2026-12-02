@@ -40,6 +40,16 @@ pub(super) async fn check(
         "Поиск должен открываться из кнопки.",
     )?;
     require(
+        node(&initial, "tracks-toolbar").is_some_and(|toolbar| {
+            toolbar["children"].as_array().is_some_and(|children| {
+                children.iter().filter_map(Value::as_str).any(|id| {
+                    initial["nodes"][id]["element_id"] == r#"Name("track-source-filters")"#
+                })
+            })
+        }),
+        "Фильтры площадок должны находиться в панели поиска.",
+    )?;
+    require(
         node(&initial, "track-column-Альбом").is_some() == (scene.width > 1000.),
         "Альбом должен иметь отдельную колонку только в широком окне.",
     )?;
@@ -128,7 +138,17 @@ pub(super) async fn check(
         focused(&keyboard_search, "music-filter"),
         "Ctrl+F не сфокусировал поиск.",
     )?;
-    key(raw, "escape", cx)?;
+    let outside = point(row.left() + px(18.), row.top() - px(12.));
+    click(raw, outside, cx)?;
+    let collapsed = accessibility(
+        raw,
+        &directory.join("tracks-empty-search-collapsed-a11y.json"),
+        cx,
+    )?;
+    require(
+        node(&collapsed, "music-filter").is_none() && node(&collapsed, SEARCH).is_some(),
+        "Клик снаружи не свернул пустой поиск.",
+    )?;
     activate(raw, SORT, cx)?;
     let sorts = accessibility(raw, &directory.join("tracks-sort-a11y.json"), cx)?;
     for id in [
@@ -177,6 +197,15 @@ pub(super) async fn check(
     )?;
     activate(raw, "library-track-menu-0", cx)?;
     let actions = accessibility(raw, &directory.join("tracks-menu-a11y.json"), cx)?;
+    require(
+        node(&actions, "library-like-0").is_some()
+            && actions["nodes"].as_object().is_some_and(|nodes| {
+                nodes
+                    .values()
+                    .all(|node| node["aria"]["label"] != "Куда сохранить лайк")
+            }),
+        "Лайк должен оставаться доступен через сердце.",
+    )?;
     for id in [
         "track-playlist-action",
         "library-track-enqueue",
@@ -238,6 +267,28 @@ pub(super) async fn check(
     require(
         filtered["query"] == QUERY && filtered["tracks"] == 1,
         "Поиск не отфильтровал список.",
+    )?;
+    click(raw, outside, cx)?;
+    let collapsed = accessibility(
+        raw,
+        &directory.join("tracks-active-search-collapsed-a11y.json"),
+        cx,
+    )?;
+    let collapsed_state = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
+    require(
+        node(&collapsed, "music-filter").is_none()
+            && node(&collapsed, SEARCH)
+                .is_some_and(|node| node["aria"]["description"] == "Поиск активен")
+            && collapsed_state["query"] == QUERY
+            && collapsed_state["tracks"] == 1,
+        "Свёрнутый поиск должен сохранять запрос и результат.",
+    )?;
+    activate(raw, SEARCH, cx)?;
+    let reopened = accessibility(raw, &directory.join("tracks-search-reopened-a11y.json"), cx)?;
+    require(
+        node(&reopened, "music-filter").is_some_and(|node| node["aria"]["value"] == QUERY)
+            && focused(&reopened, "music-filter"),
+        "Лупа должна восстановить запрос в поле поиска.",
     )?;
     key(raw, "escape", cx)?;
     wait_library_snapshot(view, cx).await?;
@@ -321,6 +372,8 @@ pub(super) async fn check(
         "duration_column_dip_before_and_after_drag": [width, changed.1],
         "wheel_over_row_and_actions": extent > 35.,
         "keyboard_menus_and_search": true,
+        "outside_click_collapses_search": true,
+        "source_filters_in_toolbar": true,
         "hover_on_actions_highlights_full_row": true,
     }))
 }
@@ -370,6 +423,35 @@ fn wheel(
             ScrollWheelEvent {
                 position,
                 delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+                ..Default::default()
+            }
+            .to_platform_input(),
+        ],
+        cx,
+    )
+}
+
+fn click(raw: AnyWindowHandle, position: Point<Pixels>, cx: &mut AsyncApp) -> gpui::Result<()> {
+    let button = MouseButton::Left;
+    inputs(
+        raw,
+        [
+            MouseMoveEvent {
+                position,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            MouseDownEvent {
+                position,
+                button,
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            MouseUpEvent {
+                position,
+                button,
+                click_count: 1,
                 ..Default::default()
             }
             .to_platform_input(),

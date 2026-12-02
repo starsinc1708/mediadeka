@@ -106,6 +106,9 @@ impl MainView {
                     div()
                         .flex()
                         .items_center()
+                        .when(self.is_tracks_table() && width < 625., |row| {
+                            row.flex_col().items_start()
+                        })
                         .gap(px(12.))
                         .child(
                             div()
