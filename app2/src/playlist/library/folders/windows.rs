@@ -24,11 +24,13 @@ use windows_sys::Win32::{
     },
 };
 
+use crate::storage::FolderChange;
+
 const BUFFER_BYTES: usize = 64 * 1024;
 
 pub(super) enum WatchEvent {
     Quiet,
-    Changed(Vec<PathBuf>),
+    Changed(Vec<(PathBuf, FolderChange)>),
     Overflow,
 }
 
@@ -101,12 +103,12 @@ impl DirectoryWatch {
             };
         }
         self.pending = false;
-        let paths = parse_changes(&self.buffer[..transferred as usize], &self.root);
+        let changes = parse_changes(&self.buffer[..transferred as usize], &self.root);
         self.issue()?;
         if transferred == 0 {
             return Ok(WatchEvent::Overflow);
         }
-        Ok(WatchEvent::Changed(paths))
+        Ok(WatchEvent::Changed(changes))
     }
 
     fn issue(&mut self) -> io::Result<()> {
@@ -164,8 +166,8 @@ struct ChangeHeader {
 
 const HEADER_BYTES: usize = 12;
 
-fn parse_changes(buffer: &[u8], root: &Path) -> Vec<PathBuf> {
-    let mut paths = Vec::new();
+fn parse_changes(buffer: &[u8], root: &Path) -> Vec<(PathBuf, FolderChange)> {
+    let mut changes = Vec::new();
     let mut offset = 0;
     while offset + HEADER_BYTES <= buffer.len() {
         let header =
@@ -175,14 +177,14 @@ fn parse_changes(buffer: &[u8], root: &Path) -> Vec<PathBuf> {
         if !name_bytes.is_multiple_of(2) || name_start + name_bytes > buffer.len() {
             break;
         }
-        if matches!(
-            header.action,
-            FILE_ACTION_ADDED
-                | FILE_ACTION_REMOVED
-                | FILE_ACTION_MODIFIED
-                | FILE_ACTION_RENAMED_OLD_NAME
-                | FILE_ACTION_RENAMED_NEW_NAME
-        ) {
+        let change = match header.action {
+            FILE_ACTION_REMOVED | FILE_ACTION_RENAMED_OLD_NAME => Some(FolderChange::Removed),
+            FILE_ACTION_ADDED | FILE_ACTION_MODIFIED | FILE_ACTION_RENAMED_NEW_NAME => {
+                Some(FolderChange::Updated)
+            }
+            _ => None,
+        };
+        if let Some(change) = change {
             let units = unsafe {
                 std::slice::from_raw_parts(
                     buffer.as_ptr().add(name_start).cast::<u16>(),
@@ -191,7 +193,7 @@ fn parse_changes(buffer: &[u8], root: &Path) -> Vec<PathBuf> {
             };
             let name = String::from_utf16_lossy(units);
             if !name.is_empty() {
-                paths.push(root.join(name));
+                changes.push((root.join(name), change));
             }
         }
         if header.next == 0 {
@@ -203,5 +205,5 @@ fn parse_changes(buffer: &[u8], root: &Path) -> Vec<PathBuf> {
         }
         offset = next;
     }
-    paths
+    changes
 }

@@ -101,7 +101,37 @@ fn an_empty_mount_point_keeps_the_last_folder_scan() {
         store.rescan_local_folder(id, &folder, &cancelled).unwrap(),
         FolderScan::Unchanged
     ));
+    assert!(matches!(
+        store
+            .apply_local_folder_changes(
+                id,
+                &folder,
+                &HashMap::from([(file.clone(), FolderChange::Updated)]),
+                &cancelled,
+            )
+            .unwrap(),
+        FolderScan::Unchanged
+    ));
     assert_eq!(store.local_playlist(id).unwrap().unwrap().tracks, before);
+
+    assert!(matches!(
+        store
+            .apply_local_folder_changes(
+                id,
+                &folder,
+                &HashMap::from([(file, FolderChange::Removed)]),
+                &cancelled,
+            )
+            .unwrap(),
+        FolderScan::Changed
+    ));
+    assert!(store.local_playlist(id).unwrap().unwrap().tracks.is_empty());
+    let cached: i64 = store
+        .connect()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM local_tag_cache", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(cached, 0);
 }
 
 #[cfg(unix)]
@@ -162,7 +192,12 @@ fn incremental_changes_touch_only_the_reported_paths() {
     write_titled_track(&first, "First renamed");
     assert!(matches!(
         store
-            .apply_local_folder_changes(id, &folder, std::slice::from_ref(&first), &cancelled,)
+            .apply_local_folder_changes(
+                id,
+                &folder,
+                &HashMap::from([(first.clone(), FolderChange::Updated)]),
+                &cancelled,
+            )
             .unwrap(),
         FolderScan::Changed
     ));
@@ -181,7 +216,12 @@ fn incremental_changes_touch_only_the_reported_paths() {
     write_titled_track(&third, "Third");
     assert!(matches!(
         store
-            .apply_local_folder_changes(id, &folder, &[third], &cancelled)
+            .apply_local_folder_changes(
+                id,
+                &folder,
+                &HashMap::from([(third, FolderChange::Updated)]),
+                &cancelled
+            )
             .unwrap(),
         FolderScan::Changed
     ));
@@ -190,7 +230,12 @@ fn incremental_changes_touch_only_the_reported_paths() {
     fs::remove_file(&second).unwrap();
     assert!(matches!(
         store
-            .apply_local_folder_changes(id, &folder, std::slice::from_ref(&second), &cancelled,)
+            .apply_local_folder_changes(
+                id,
+                &folder,
+                &HashMap::from([(second, FolderChange::Removed)]),
+                &cancelled,
+            )
             .unwrap(),
         FolderScan::Changed
     ));
@@ -210,7 +255,15 @@ fn incremental_changes_touch_only_the_reported_paths() {
     fs::rename(&first, &moved).unwrap();
     assert!(matches!(
         store
-            .apply_local_folder_changes(id, &folder, &[first, moved.clone()], &cancelled)
+            .apply_local_folder_changes(
+                id,
+                &folder,
+                &HashMap::from([
+                    (first, FolderChange::Removed),
+                    (moved.clone(), FolderChange::Updated)
+                ]),
+                &cancelled
+            )
             .unwrap(),
         FolderScan::Changed
     ));
@@ -221,7 +274,12 @@ fn incremental_changes_touch_only_the_reported_paths() {
 
     assert!(matches!(
         store
-            .apply_local_folder_changes(id, &folder, &[folder.join("Absent.wav")], &cancelled)
+            .apply_local_folder_changes(
+                id,
+                &folder,
+                &HashMap::from([(folder.join("Absent.wav"), FolderChange::Updated)]),
+                &cancelled
+            )
             .unwrap(),
         FolderScan::Unchanged
     ));

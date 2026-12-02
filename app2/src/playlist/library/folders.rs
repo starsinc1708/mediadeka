@@ -1,6 +1,5 @@
 use std::{
     collections::HashMap,
-    collections::HashSet,
     path::PathBuf,
     sync::{
         Arc,
@@ -11,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::storage::{FolderScan, Store, StoreError};
+use crate::storage::{FolderChange, FolderScan, Store, StoreError};
 
 #[cfg(windows)]
 mod windows;
@@ -102,7 +101,7 @@ struct Folder {
     root: PathBuf,
     online: Option<bool>,
     watch: Option<DirectoryWatch>,
-    pending: HashSet<PathBuf>,
+    pending: HashMap<PathBuf, FolderChange>,
     apply_at: Option<Instant>,
     next_scan: Instant,
     scan_failed: bool,
@@ -114,21 +113,27 @@ impl Folder {
             root,
             online: None,
             watch: None,
-            pending: HashSet::new(),
+            pending: HashMap::new(),
             apply_at: None,
             next_scan: Instant::now(),
             scan_failed: false,
         }
     }
 
-    fn queue_changes(&mut self, paths: impl IntoIterator<Item = PathBuf>, now: Instant) {
-        let mut queued = false;
-        for path in paths {
-            queued |= self.pending.insert(path);
-        }
-        if queued {
+    fn queue_changes(
+        &mut self,
+        changes: impl IntoIterator<Item = (PathBuf, FolderChange)>,
+        now: Instant,
+    ) {
+        self.pending.extend(changes);
+        if !self.pending.is_empty() {
             self.apply_at.get_or_insert(now + DEBOUNCE);
         }
+    }
+
+    fn clear_changes(&mut self) {
+        self.pending.clear();
+        self.apply_at = None;
     }
 
     fn poll(&mut self, store: &Store, id: i64, cancelled: &AtomicBool) -> bool {
@@ -137,8 +142,7 @@ impl Folder {
         let availability_changed = self.online.replace(online) != Some(online);
         if !online {
             self.watch = None;
-            self.pending.clear();
-            self.apply_at = None;
+            self.clear_changes();
             self.next_scan = now;
             self.scan_failed = false;
             return availability_changed;
@@ -148,10 +152,14 @@ impl Folder {
         if let Some(watch) = &mut self.watch {
             match watch.poll() {
                 Ok(WatchEvent::Quiet) => {}
-                Ok(WatchEvent::Changed(paths)) => self.queue_changes(paths, now),
-                Ok(WatchEvent::Overflow) => reconcile = true,
+                Ok(WatchEvent::Changed(changes)) => self.queue_changes(changes, now),
+                Ok(WatchEvent::Overflow) => {
+                    self.clear_changes();
+                    reconcile = true;
+                }
                 Err(_) => {
                     self.watch = None;
+                    self.clear_changes();
                     self.next_scan = now;
                 }
             }
@@ -162,17 +170,20 @@ impl Folder {
             && let Some(deadline) = self.apply_at
             && now >= deadline
         {
-            self.apply_at = None;
-            let paths = self.pending.drain().collect::<Vec<_>>();
-            match store.apply_local_folder_changes(id, &self.root, &paths, cancelled) {
+            let result = store.apply_local_folder_changes(id, &self.root, &self.pending, cancelled);
+            match result {
                 Ok(FolderScan::Changed) => {
+                    self.clear_changes();
                     changed = true;
                     self.scan_failed = false;
                 }
-                Ok(FolderScan::Retry) => reconcile = true,
-                Ok(FolderScan::Unchanged) => {}
+                Ok(FolderScan::Retry) => {
+                    self.apply_at = Some(now + DEBOUNCE);
+                    reconcile = true;
+                }
+                Ok(FolderScan::Unchanged) => self.clear_changes(),
                 Err(StoreError::ImportCancelled) => {
-                    self.pending.clear();
+                    self.clear_changes();
                     return availability_changed;
                 }
                 Err(error) => {
@@ -180,6 +191,7 @@ impl Folder {
                         eprintln!("Не удалось обновить музыкальную папку (incremental): {error}");
                     }
                     self.scan_failed = true;
+                    self.apply_at = Some(now + FALLBACK_SCAN);
                     reconcile = true;
                 }
             }
@@ -220,7 +232,7 @@ struct DirectoryWatch;
 #[allow(dead_code)]
 enum WatchEvent {
     Quiet,
-    Changed(Vec<PathBuf>),
+    Changed(Vec<(PathBuf, FolderChange)>),
     Overflow,
 }
 

@@ -93,12 +93,17 @@ fn a_full_rescan_after_a_large_batch_preserves_every_entry() {
 fn repeated_events_keep_the_first_debounce_deadline() {
     let start = Instant::now();
     let mut folder = Folder::new(PathBuf::from("fixture"));
-    folder.queue_changes([PathBuf::from("a.wav")], start);
+    let path = PathBuf::from("a.wav");
+    folder.queue_changes([(path.clone(), FolderChange::Updated)], start);
     let deadline = folder.apply_at.unwrap();
-    folder.queue_changes([PathBuf::from("b.wav")], start + DEBOUNCE / 2);
-    folder.queue_changes([PathBuf::from("c.wav")], start + DEBOUNCE);
+    folder.queue_changes(
+        [(PathBuf::from("b.wav"), FolderChange::Updated)],
+        start + DEBOUNCE / 2,
+    );
+    folder.queue_changes([(path.clone(), FolderChange::Removed)], start + DEBOUNCE);
     assert_eq!(folder.apply_at, Some(deadline));
-    assert_eq!(folder.pending.len(), 3);
+    assert_eq!(folder.pending.len(), 2);
+    assert!(matches!(folder.pending[&path], FolderChange::Removed));
 }
 
 #[test]
@@ -194,6 +199,40 @@ fn windows_watch_recovers_after_a_large_event_burst() {
         );
         thread::sleep(WATCH_INTERVAL);
     }
+}
+
+#[test]
+fn windows_watch_removes_the_last_track_directly_under_the_root() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("Music");
+    fs::create_dir(&folder).unwrap();
+    let song = folder.join("Only.wav");
+    fs::write(&song, []).unwrap();
+    let store = Store::open(directory.path().join("profile")).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let (id, _) = store
+        .connect_local_folder(&folder, &cancelled, |_| {})
+        .unwrap();
+    let mut monitor = FolderMonitor::new(store.clone());
+    monitor.reload().unwrap();
+    assert_eq!(monitor.poll(&cancelled), [id]);
+    assert!(monitor.folders[&id].watch.is_some());
+
+    fs::remove_file(&song).unwrap();
+    wait_for_change(&mut monitor, &cancelled, id);
+    let removed = store.local_playlist_snapshot(id).unwrap().unwrap();
+    assert!(removed.playlist.tracks.is_empty());
+    assert_eq!(removed.revision, Some(1));
+
+    fs::write(&song, []).unwrap();
+    wait_for_change(&mut monitor, &cancelled, id);
+    assert_eq!(store.local_playlist(id).unwrap().unwrap().tracks.len(), 1);
+
+    fs::rename(&song, directory.path().join("Moved.wav")).unwrap();
+    wait_for_change(&mut monitor, &cancelled, id);
+    let moved = store.local_playlist_snapshot(id).unwrap().unwrap();
+    assert!(moved.playlist.tracks.is_empty());
+    assert_eq!(moved.revision, Some(3));
 }
 
 #[test]

@@ -56,8 +56,8 @@ use panel::PanelState;
 pub(crate) use panel::{PanelChange, PanelTab};
 pub(crate) use pins::{NewPin, PinId, PinnedKind, PinnedObject};
 pub(crate) use playlists::{
-    FavoriteScope, FolderScan, ImportProgress, LocalPlaylistSnapshot, LocalPlaylistSummary,
-    is_m3u_path, playlist_name,
+    FavoriteScope, FolderChange, FolderScan, ImportProgress, LocalPlaylistSnapshot,
+    LocalPlaylistSummary, is_m3u_path, playlist_name,
 };
 
 const DATABASE: &str = "mediadeka.sqlite3";

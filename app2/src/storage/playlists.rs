@@ -19,8 +19,8 @@ use crate::{
 };
 
 use super::{Result, Store, StoreError};
-pub(crate) use folders::FolderScan;
 pub(super) use folders::LOCAL_FOLDERS_MIGRATION;
+pub(crate) use folders::{FolderChange, FolderScan};
 pub(crate) use imports::{ImportProgress, is_m3u_path};
 
 pub(super) const TAG_CACHE_MIGRATION: &str = imports::TAG_CACHE_MIGRATION;

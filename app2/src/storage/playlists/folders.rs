@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
@@ -13,6 +13,12 @@ pub(in crate::storage) const LOCAL_FOLDERS_MIGRATION: &str = "CREATE TABLE local
     playlist_id INTEGER PRIMARY KEY REFERENCES local_playlist(id) ON DELETE CASCADE,
     path TEXT NOT NULL UNIQUE CHECK (length(path) > 0)
 ) STRICT;";
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) enum FolderChange {
+    Updated,
+    Removed,
+}
 
 pub(crate) enum FolderScan {
     Changed,
@@ -174,7 +180,7 @@ impl Store {
         &self,
         id: i64,
         root: &Path,
-        changed: &[PathBuf],
+        changed: &HashMap<PathBuf, FolderChange>,
         cancelled: &AtomicBool,
     ) -> Result<FolderScan> {
         let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
@@ -184,22 +190,16 @@ impl Store {
             return Ok(FolderScan::Unchanged);
         };
         imports::check_cancelled(cancelled)?;
-        let existing: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM local_playlist_track WHERE playlist_id = ?1",
-            [id],
-            |row| row.get(0),
-        )?;
-        let mut entries = fs::read_dir(&root)?;
-        if existing > 0 && entries.next().is_none() {
-            return Ok(FolderScan::Unchanged);
-        }
-        drop(entries);
+        let root_empty = fs::read_dir(&root)?.next().transpose()?.is_none();
 
         let mut missing = Vec::new();
         let mut directories = Vec::new();
         let mut files = Vec::new();
         let mut seen = HashSet::new();
-        for path in changed {
+        for (path, change) in changed {
+            if root_empty && !matches!(change, FolderChange::Removed) {
+                continue;
+            }
             match fs::metadata(path) {
                 Ok(metadata) if metadata.is_dir() => {
                     if seen.insert(path.clone()) {
