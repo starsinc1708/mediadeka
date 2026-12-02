@@ -5,6 +5,7 @@ type: architecture
 sources:
   - app2/src/ui/player.rs
   - app2/src/ui/history.rs
+  - app2/examples/capture_window/shell.rs
   - app2/src/ui/settings.rs
   - app2/src/ui/workspace/scrolling.rs
   - app2/src/ui/components/scrollbar.rs
@@ -63,6 +64,11 @@ Tab и Shift+Tab обходят строку, команду обложки, с�
 обычный обход окна GPUI. При загрузке новых записей идентификатор записи
 сохраняет остановки фокуса и привязку прокрутки для уже загруженных строк.
 Стрелки, Home и End действуют при фокусе самой строки.
+
+На Windows `capture-window --shell <каталог> --history-visual-only` сохраняет
+кадры и дерево доступности истории на 1920 × 1080 и 800 × 400. Проверка
+требует видимой календарной группы и доступной команды повтора записи.
+`--history-only` дополнительно активирует повтор и проверяет продвижение позиции.
 
 ## Data Flow
 

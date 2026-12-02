@@ -31,6 +31,30 @@ enum Kind {
 }
 
 #[derive(Clone, Copy)]
+enum Scope {
+    All,
+    History(HistoryChecks),
+    Search,
+}
+
+impl Scope {
+    fn includes(self, kind: Kind) -> bool {
+        match self {
+            Self::All => true,
+            Self::History(_) => matches!(kind, Kind::HistoryDesktop | Kind::HistoryMinimum),
+            Self::Search => matches!(kind, Kind::Search),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HistoryChecks {
+    Rows,
+    Accessibility,
+    Replay,
+}
+
+#[derive(Clone, Copy)]
 struct ShellScene {
     kind: Kind,
     scene: Scene,
@@ -194,10 +218,15 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
         .next()
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::other("Укажите каталог кадров оболочки."))?;
-    let (history_only, search_only) = match args.next() {
-        None => (false, false),
-        Some(flag) if flag == "--history-only" && args.next().is_none() => (true, false),
-        Some(flag) if flag == "--search-only" && args.next().is_none() => (false, true),
+    let scope = match args.next() {
+        None => Scope::All,
+        Some(flag) if flag == "--history-only" && args.next().is_none() => {
+            Scope::History(HistoryChecks::Replay)
+        }
+        Some(flag) if flag == "--history-visual-only" && args.next().is_none() => {
+            Scope::History(HistoryChecks::Accessibility)
+        }
+        Some(flag) if flag == "--search-only" && args.next().is_none() => Scope::Search,
         Some(_) => return Err(io::Error::other("Лишний аргумент кадров оболочки.").into()),
     };
     fs::create_dir_all(&output)?;
@@ -220,17 +249,11 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
         cx.spawn(async move |cx| {
             let _profile = profile;
             let result: gpui::Result<()> = async {
-                if history_only {
+                if matches!(scope, Scope::History(_)) {
                     anchor.update(cx, |view, _, _| view.seed_history_for_capture(id))??;
                 }
-                for entry in SCENES {
-                    if history_only
-                        && !matches!(entry.kind, Kind::HistoryDesktop | Kind::HistoryMinimum)
-                        || search_only && !matches!(entry.kind, Kind::Search)
-                    {
-                        continue;
-                    }
-                    capture(*entry, id, &output, history_only, cx).await?;
+                for entry in SCENES.iter().filter(|entry| scope.includes(entry.kind)) {
+                    capture(*entry, id, &output, scope, cx).await?;
                 }
                 anchor.update(cx, |_, window, _| window.remove_window())?;
                 Ok(())
@@ -249,12 +272,11 @@ async fn capture(
     entry: ShellScene,
     id: i64,
     output: &Path,
-    history_only: bool,
+    scope: Scope,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
-    let fluid_history = history_only;
     let mut scene = entry.scene;
-    if fluid_history && matches!(entry.kind, Kind::HistoryDesktop) {
+    if matches!(scope, Scope::History(_)) && matches!(entry.kind, Kind::HistoryDesktop) {
         scene.reduced = false;
     }
     let directory = output.join(scene.name);
@@ -274,11 +296,11 @@ async fn capture(
     raw.update(cx, |_, window, _| native_dpi_change(window, scene))??
         .apply();
     delay(cx, 150).await;
-    if history_only {
+    if let Scope::History(checks) = scope {
         window.update(cx, |view, window, cx| {
             view.start_home_skeleton_for_capture(window, cx)
         })?;
-        capture_history(window, scene, &directory, fluid_history, cx).await?;
+        capture_history(window, scene, &directory, checks, cx).await?;
         raw.update(cx, |_, window, _| window.remove_window())?;
         return Ok(());
     }
@@ -349,7 +371,7 @@ async fn capture(
         }
         Kind::Search => unreachable!(),
         Kind::HistoryDesktop | Kind::HistoryMinimum => {
-            capture_history(window, scene, &directory, false, cx).await?;
+            capture_history(window, scene, &directory, HistoryChecks::Rows, cx).await?;
         }
         Kind::PinnedWide | Kind::PinnedCompact => {
             wait_pins(window, cx).await?;
@@ -383,11 +405,11 @@ async fn capture_history(
     window: WindowHandle<MainView>,
     scene: Scene,
     directory: &Path,
-    check_controls: bool,
+    checks: HistoryChecks,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     let raw = AnyWindowHandle::from(window);
-    if check_controls {
+    if checks != HistoryChecks::Rows {
         super::sound::activate_accessibility(raw, cx)?;
     }
     window.update(cx, |view, window, cx| {
@@ -408,7 +430,7 @@ async fn capture_history(
         ))
         .into());
     }
-    if !check_controls {
+    if checks == HistoryChecks::Rows {
         return Ok(());
     }
     let tree = super::sound::accessibility(raw, &directory.join("history-a11y.json"), cx)?;
@@ -430,6 +452,11 @@ async fn capture_history(
                 || !node["aria"]["label"]
                     .as_str()?
                     .starts_with("Слушать снова · Третий")
+                || checks == HistoryChecks::Accessibility
+                    && !node["aria"]["on_action"]
+                        .as_array()?
+                        .iter()
+                        .any(|action| action == "Click")
             {
                 return None;
             }
@@ -439,6 +466,9 @@ async fn capture_history(
                 .strip_suffix("\")")
         })
         .ok_or_else(|| io::Error::other("GPUI не показал команду повтора записи."))?;
+    if checks == HistoryChecks::Accessibility {
+        return Ok(());
+    }
     super::home::activate_control(raw, replay, cx)?;
     wait_playing(window, cx).await?;
     let deadline = Instant::now() + Duration::from_secs(2);
