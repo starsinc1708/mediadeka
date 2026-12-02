@@ -172,7 +172,9 @@ impl A11yDebug {
 #[derive(Default)]
 struct NodeProvenance<'a> {
     element_id: Option<&'a str>,
+    #[cfg(debug_assertions)]
     view: Option<&'a str>,
+    #[cfg(debug_assertions)]
     source_location: Option<String>,
     synthetic: Option<bool>,
 }
@@ -205,9 +207,11 @@ fn node_to_json(
     if let Some(element_id) = provenance.element_id {
         map.insert("element_id".into(), json!(element_id));
     }
+    #[cfg(debug_assertions)]
     if let Some(view) = provenance.view {
         map.insert("view".into(), json!(view));
     }
+    #[cfg(debug_assertions)]
     if let Some(source_location) = &provenance.source_location {
         map.insert("source_location".into(), json!(source_location));
     }
