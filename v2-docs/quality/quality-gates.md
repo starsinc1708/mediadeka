@@ -7,6 +7,7 @@ sources:
   - app2/examples/capture_window/studio/visibility_power.rs
   - app2/examples/capture_window/startup_timing.rs
   - app2/src/ui/workspace/startup.rs
+  - app2/examples/capture_window/studio/visibility_power/soak.rs
   - docs/QUALITY.md
 depends_on:
   - quality.testing-strategy
@@ -64,6 +65,37 @@ Windows CI кэширует cargo registry, git-зависимости и `app2/
 Скрытая и свёрнутая фазы проверяют отсутствие Draw/Present при продолжающемся
 воспроизведении. Полное время offscreen рендера с readback измеряет
 отдельный режим `--performance`.
+
+На Windows тот же режим принимает `MEDIADEKA_VISIBILITY_SOAK_SECONDS` от 1 до
+3600 секунд. Для пятиминутного прогона из `app2/`:
+
+```powershell
+$env:MEDIADEKA_VISIBILITY_SOAK_SECONDS = '300'
+cargo run --locked --features capture --example capture-window -- --visibility-power target/acceptance/visibility-soak
+Remove-Item Env:MEDIADEKA_VISIBILITY_SOAK_SECONDS
+```
+
+Этот прогон использует один процесс, отдельный временный профиль, локальный
+PCM WAV и действующий выход WASAPI. Окно само активируется. Во время измерения
+оно должно оставаться активным, пользовательский ввод не нужен. Между
+обычными фазами «активное окно без ввода» и «скрытое окно» примерно раз в
+секунду меняется размер области окна между 800 × 400 и 1100 × 700, колесо
+прокручивает локальный плейлист из 512 записей, после чего открывается история.
+Прогон проверяет завершение цикла, поток WASAPI и продвижение позиции WAV.
+Для смешанного прогона отсчёты на границе активной фазы могут ждать свежий
+сигнал WASAPI до 12 секунд. Время Draw и Present по-прежнему измеряется в
+пятисекундном окне. Активная фаза также требует свежий ненулевой сигнал
+внутри этого окна после первой секунды.
+
+`soak-samples.jsonl` содержит отсчёты процесса по циклам и на границах фаз:
+время от начала записи в миллисекундах, рабочий набор, private bytes,
+выделенную видеопамять процесса из Windows PDH в байтах, число дескрипторов
+и состояние воспроизведения. Недоступные системные счётчики записываются
+как `null`. `soak.json` содержит длительность смешанной фазы, число циклов,
+Draw и Present, процентили времени Draw на CPU и начальную и конечную
+позиции WAV в секундах. Эти отсчёты позволяют сравнивать повторные прогоны
+на одном устройстве. Draw и Present не измеряют частоту физического дисплея
+или длительность выполнения шейдеров на GPU.
 
 `capture-window --startup-timing <каталог>` открывает видимое окно. JSON
 содержит первый GPUI Present, момент готовности локальных данных и первый

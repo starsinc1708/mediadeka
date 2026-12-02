@@ -20,6 +20,9 @@ use windows_sys::Win32::{
 use super::{COVER, fixture};
 use crate::live_motion::{change_state, hwnd};
 
+#[path = "visibility_power/soak.rs"]
+mod soak;
+
 const MEASURE: Duration = Duration::from_secs(5);
 const QUIESCE: Duration = Duration::from_millis(300);
 const POLL: Duration = Duration::from_millis(25);
@@ -28,8 +31,10 @@ const TIMEOUT: Duration = Duration::from_secs(12);
 pub(crate) fn run(output: PathBuf) -> gpui::Result<()> {
     fs::create_dir_all(&output)?;
     let profile = tempfile::tempdir()?;
+    let workload = soak::Workload::prepare(profile.path())?;
     let wave = profile.path().join("visibility-tone.wav");
-    fixture::write_wave(&wave, fixture::WAVEFORM_TONE_HZ, 60)?;
+    let audio_seconds = workload.as_ref().map_or(60, soak::Workload::audio_seconds);
+    fixture::write_wave(&wave, fixture::WAVEFORM_TONE_HZ, audio_seconds)?;
     let playlist = mediadeka::seed_playlist_capture(profile.path(), &[wave])?;
     // This capture process changes only its own environment, before GPUI starts.
     unsafe {
@@ -43,7 +48,7 @@ pub(crate) fn run(output: PathBuf) -> gpui::Result<()> {
         let window = mediadeka::open_main_window(cx).unwrap_or_else(|error| crate::fail(error));
         cx.activate(true);
         cx.spawn(async move |cx| {
-            let result = verify(window, &output, playlist, cx).await;
+            let result = verify(window, &output, playlist, workload, cx).await;
             let raw = AnyWindowHandle::from(window);
             let _ = raw.update(cx, |_, window, _| window.remove_window());
             drop(profile);
@@ -60,6 +65,7 @@ async fn verify(
     window: WindowHandle<MainView>,
     output: &Path,
     playlist: i64,
+    workload: Option<soak::Workload>,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     let raw = AnyWindowHandle::from(window);
@@ -76,6 +82,12 @@ async fn verify(
         view.play_local_with_artwork_for_capture(playlist, COVER, cx)
     })??;
 
+    let mut soak = workload
+        .map(|workload| workload.record_to(output))
+        .transpose()?;
+    if soak.is_some() {
+        soak::open_history(window, cx).await?;
+    }
     let mut collector = FrameTimingCollector::new();
     gpui::set_trace_enabled(true);
     let mut phases = Vec::new();
@@ -98,13 +110,32 @@ async fn verify(
         }
         timer.timer(QUIESCE).await;
 
-        let sample_before = sample(window, handle, cx)?;
+        let observe_audio = soak.is_some() && matches!(expected, Visibility::Active);
+        let sample_before = if observe_audio {
+            soak::sample_live_audio(window, handle, cx).await?
+        } else {
+            sample(window, handle, cx)?
+        };
+        if let Some(soak) = &mut soak {
+            soak.record(name, &sample_before)?;
+        }
         let _ = collector.collect_unseen();
         println!("visibility {name} measure-start");
         let began = Instant::now();
-        timer.timer(MEASURE).await;
+        if observe_audio {
+            soak::observe_audio_interval(window, handle, began, MEASURE, cx).await?;
+        } else {
+            timer.timer(MEASURE).await;
+        }
         let ended = Instant::now();
-        let sample_after = sample(window, handle, cx)?;
+        let sample_after = if observe_audio {
+            soak::sample_live_audio(window, handle, cx).await?
+        } else {
+            sample(window, handle, cx)?
+        };
+        if let Some(soak) = &mut soak {
+            soak.record(name, &sample_after)?;
+        }
         println!("visibility {name} measure-end");
         let mut draw_times = Vec::new();
         let mut present_ends = Vec::new();
@@ -167,6 +198,11 @@ async fn verify(
                 phase.draws == 0 && phase.presents == 0,
                 format!("Fluid Glass продолжил рисовать кадры в состоянии {name}."),
             )?,
+        }
+        if name == "active"
+            && let Some(soak) = &mut soak
+        {
+            soak.mix(window, handle, &mut collector, output, cx).await?;
         }
     }
     gpui::set_trace_enabled(false);
@@ -263,12 +299,12 @@ async fn await_state(
     handle: HWND,
     cx: &mut AsyncApp,
     ready: impl Fn(&Sample) -> bool,
-) -> gpui::Result<()> {
+) -> gpui::Result<Sample> {
     let deadline = Instant::now() + TIMEOUT;
     loop {
         let state = sample(window, handle, cx)?;
         if ready(&state) {
-            return Ok(());
+            return Ok(state);
         }
         if Instant::now() >= deadline {
             return Err(io::Error::other(format!(
