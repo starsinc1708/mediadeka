@@ -17,6 +17,84 @@ use crate::{
 use super::MainView;
 
 impl MainView {
+    #[cfg(windows)]
+    pub fn start_local_guest_for_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_local_guest_for_capture(
+            HomeContent::Fresh(Snapshot::received(Home {
+                title: super::super::TITLE.into(),
+                items: Vec::new(),
+                sections: Vec::new(),
+            })),
+            window,
+            cx,
+        );
+    }
+
+    #[cfg(windows)]
+    pub fn show_local_guest_feed_for_capture(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let items = ["Тихие улицы", "Отражения в окнах"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, title)| HomeItem {
+                id: format!("guest-fixture-{index}"),
+                title: title.into(),
+                subtitle: String::new(),
+                url: None,
+                artwork: None,
+            })
+            .collect();
+        self.set_local_guest_for_capture(
+            HomeContent::Fresh(Snapshot::received(Home {
+                title: "Знакомство с музыкой".into(),
+                items,
+                sections: Vec::new(),
+            })),
+            window,
+            cx,
+        );
+    }
+
+    #[cfg(windows)]
+    pub fn show_local_guest_issue_for_capture(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_local_guest_for_capture(
+            HomeContent::Empty(Issue::Provider(ProviderError {
+                kind: ErrorKind::Unavailable,
+                message: "Гостевая подборка недоступна.".into(),
+            })),
+            window,
+            cx,
+        );
+    }
+
+    #[cfg(windows)]
+    fn set_local_guest_for_capture(
+        &mut self,
+        content: HomeContent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let startup = self.state.begin(Intent::Startup);
+        self.state.finish(
+            &startup,
+            Screen::Home(HomeView {
+                session: ActiveSession::Guest,
+                content,
+                accounts: Vec::new(),
+                switch_issue: None,
+            }),
+        );
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
     pub fn show_paged_shelf_for_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let provider = ProviderId::Spotify;
         let profile = Profile {

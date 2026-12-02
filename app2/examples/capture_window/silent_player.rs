@@ -219,7 +219,7 @@ fn resize_hidden(
     Ok(())
 }
 
-fn ensure_hidden(raw: AnyWindowHandle, cx: &mut gpui::AsyncApp) -> gpui::Result<()> {
+pub(super) fn ensure_hidden(raw: AnyWindowHandle, cx: &mut gpui::AsyncApp) -> gpui::Result<()> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindowVisible};
     raw.update(cx, |_, window, _| -> gpui::Result<()> {

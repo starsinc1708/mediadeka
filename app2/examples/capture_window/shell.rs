@@ -13,6 +13,9 @@ use mediadeka::{CaptureLayout, MainView};
 
 use super::{Scene, draw, fail, native_dpi_change};
 
+#[path = "shell/guest.rs"]
+mod guest;
+
 #[derive(Clone, Copy)]
 enum Kind {
     PanelQueue,
@@ -21,6 +24,7 @@ enum Kind {
     PanelOverlayMinimum,
     PanelQueue150,
     Search,
+    GuestRoutes,
     HistoryDesktop,
     HistoryMinimum,
     PinnedWide,
@@ -36,17 +40,29 @@ enum Scope {
     History(HistoryChecks),
     Search,
     SearchEmpty,
+    SearchError,
+    GuestRoutes,
 }
 
 impl Scope {
     fn includes(self, entry: &ShellScene) -> bool {
         let kind = entry.kind;
         match self {
-            Self::All => true,
+            Self::All => !matches!(kind, Kind::GuestRoutes),
             Self::History(_) => matches!(kind, Kind::HistoryDesktop | Kind::HistoryMinimum),
             Self::Search => matches!(kind, Kind::Search),
-            Self::SearchEmpty => matches!(kind, Kind::Search) && entry.scene.dpi == 96,
+            Self::SearchEmpty | Self::SearchError => {
+                matches!(kind, Kind::Search) && entry.scene.dpi == 96
+            }
+            Self::GuestRoutes => matches!(kind, Kind::GuestRoutes),
         }
+    }
+
+    fn uses_local_guest(self) -> bool {
+        matches!(
+            self,
+            Self::SearchEmpty | Self::SearchError | Self::GuestRoutes
+        )
     }
 
     fn open_window(
@@ -54,7 +70,7 @@ impl Scope {
         cx: &mut gpui::App,
         layout: CaptureLayout,
     ) -> gpui::Result<WindowHandle<MainView>> {
-        if matches!(self, Self::SearchEmpty) {
+        if self.uses_local_guest() {
             mediadeka::open_capture_window_for_native_resize(cx, layout)
         } else {
             mediadeka::open_capture_window(cx, layout)
@@ -74,6 +90,22 @@ struct ShellScene {
     kind: Kind,
     scene: Scene,
 }
+
+const SEARCH_DESKTOP: Scene = Scene {
+    name: "search-desktop",
+    width: 1920.,
+    height: 1080.,
+    dpi: 96,
+    reduced: true,
+};
+
+const SEARCH_MINIMUM: Scene = Scene {
+    name: "search-minimum",
+    width: 800.,
+    height: 400.,
+    dpi: 96,
+    reduced: true,
+};
 
 const SCENES: &[ShellScene] = &[
     ShellScene {
@@ -128,22 +160,24 @@ const SCENES: &[ShellScene] = &[
     },
     ShellScene {
         kind: Kind::Search,
-        scene: Scene {
-            name: "search-desktop",
-            width: 1920.,
-            height: 1080.,
-            dpi: 96,
-            reduced: true,
-        },
+        scene: SEARCH_DESKTOP,
     },
     ShellScene {
         kind: Kind::Search,
+        scene: SEARCH_MINIMUM,
+    },
+    ShellScene {
+        kind: Kind::GuestRoutes,
         scene: Scene {
-            name: "search-minimum",
-            width: 800.,
-            height: 400.,
-            dpi: 96,
-            reduced: true,
+            name: "guest-desktop",
+            ..SEARCH_DESKTOP
+        },
+    },
+    ShellScene {
+        kind: Kind::GuestRoutes,
+        scene: Scene {
+            name: "guest-minimum",
+            ..SEARCH_MINIMUM
         },
     },
     ShellScene {
@@ -243,11 +277,16 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
         }
         Some(flag) if flag == "--search-only" && args.next().is_none() => Scope::Search,
         Some(flag) if flag == "--search-empty-only" && args.next().is_none() => Scope::SearchEmpty,
+        Some(flag) if flag == "--search-error-only" && args.next().is_none() => Scope::SearchError,
+        Some(flag) if flag == "--guest-routes-only" && args.next().is_none() => Scope::GuestRoutes,
         Some(_) => return Err(io::Error::other("Лишний аргумент кадров оболочки.").into()),
     };
     fs::create_dir_all(&output)?;
     let profile = tempfile::tempdir()?;
-    let playlist = if matches!(scope, Scope::SearchEmpty) {
+    if matches!(scope, Scope::SearchError) {
+        fs::create_dir(profile.path().join("mediadeka.sqlite3"))?;
+    }
+    let playlist = if scope.uses_local_guest() {
         None
     } else {
         let wav = profile.path().join("Awake.wav");
@@ -320,6 +359,11 @@ async fn capture(
     raw.update(cx, |_, window, _| native_dpi_change(window, scene))??
         .apply();
     delay(cx, 150).await;
+    if matches!(scope, Scope::GuestRoutes) {
+        guest::capture_routes(window, raw, scene, &directory, cx).await?;
+        raw.update(cx, |_, window, _| window.remove_window())?;
+        return Ok(());
+    }
     if let Scope::History(checks) = scope {
         window.update(cx, |view, window, cx| {
             view.start_home_skeleton_for_capture(window, cx)
@@ -394,7 +438,7 @@ async fn capture(
                 cx,
             )?;
         }
-        Kind::Search => unreachable!(),
+        Kind::Search | Kind::GuestRoutes => unreachable!(),
         Kind::HistoryDesktop | Kind::HistoryMinimum => {
             capture_history(window, scene, &directory, HistoryChecks::Rows, cx).await?;
         }
@@ -528,8 +572,11 @@ async fn capture_search(
     scope: Scope,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
-    let empty_only = matches!(scope, Scope::SearchEmpty);
-    if empty_only {
+    let local_guest = scope.uses_local_guest();
+    if matches!(scope, Scope::SearchError) {
+        super::silent_player::ensure_hidden(raw, cx)?;
+    }
+    if local_guest {
         let ready = window.update(cx, |view, window, cx| {
             view.start_local_guest_for_capture(window, cx);
             view.home_status_for_capture() == Some("fresh")
@@ -543,7 +590,7 @@ async fn capture_search(
     super::sound::activate_accessibility(raw, cx)?;
     draw(raw, scene, None, cx)?;
     super::home::activate_control(raw, "home-search-page", cx)?;
-    if empty_only
+    if local_guest
         && window.update(cx, |view, window, cx| {
             view.home_search_focused_for_capture(window, cx)
         })?
@@ -567,11 +614,15 @@ async fn capture_search(
     {
         return Err(io::Error::other("В дереве поиска отсутствуют кнопка или категории.").into());
     }
-    if empty_only {
+    if local_guest {
         if !unsubmitted_search_prompt(&tree, "") {
             return Err(io::Error::other("До ввода запроса отсутствует подсказка поиска.").into());
         }
-        return capture_empty_search(window, raw, scene, directory, cx).await;
+        return if matches!(scope, Scope::SearchError) {
+            guest::capture_search_error(window, raw, scene, directory, cx).await
+        } else {
+            capture_empty_search(window, raw, scene, directory, cx).await
+        };
     }
     for key in ["a", "w", "a", "k", "e"] {
         search_key(raw, key, cx)?;

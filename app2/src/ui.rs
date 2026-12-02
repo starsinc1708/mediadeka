@@ -860,32 +860,6 @@ impl MainView {
         cx.notify();
     }
 
-    #[cfg(all(feature = "capture", windows))]
-    pub fn start_local_guest_for_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::{
-            providers::Home,
-            state::{ActiveSession, HomeContent, HomeView},
-            storage::Snapshot,
-        };
-
-        let startup = self.state.begin(Intent::Startup);
-        self.state.finish(
-            &startup,
-            Screen::Home(HomeView {
-                session: ActiveSession::Guest,
-                content: HomeContent::Fresh(Snapshot::received(Home {
-                    title: TITLE.into(),
-                    items: Vec::new(),
-                    sections: Vec::new(),
-                })),
-                accounts: Vec::new(),
-                switch_issue: None,
-            }),
-        );
-        window.focus(&self.focus, cx);
-        cx.notify();
-    }
-
     #[cfg(feature = "capture")]
     pub fn home_scroll_offset_for_capture(&self) -> f32 {
         f32::from(self.scroll.offset().y)
