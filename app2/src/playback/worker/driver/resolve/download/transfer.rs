@@ -1,3 +1,5 @@
+mod slots;
+
 #[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
 use std::{
@@ -11,7 +13,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
-use tempfile::TempPath;
+use tempfile::{NamedTempFile, TempPath};
 use ureq::{Agent, Body, http::Response};
 
 use crate::providers::{
@@ -19,12 +21,20 @@ use crate::providers::{
 };
 
 const MAX_AUDIO_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_CHECKPOINT_BYTES: u64 = 4096;
 const CHECKPOINT_BYTES: u64 = 1024 * 1024;
 const STRONG_DATE_AGE: Duration = Duration::from_secs(60);
 const RETRY_MESSAGE: &str = "Передача оригинала прервана. Повтор продолжит доступную загрузку.";
+const FRESH_RETRY_MESSAGE: &str = "Передача оригинала прервана. Повтор начнёт загрузку заново.";
+
+enum Destination {
+    Retained(slots::Slot),
+    Fresh(TempPath),
+}
 
 #[derive(Deserialize, Serialize)]
 struct Checkpoint {
+    key: String,
     resource: String,
     validator: Validator,
     total: u64,
@@ -66,15 +76,41 @@ pub(super) fn fetch(
     candidate: &DownloadCandidate,
     cancelled: &AtomicBool,
 ) -> Result<TempPath, String> {
-    let key = format!("{:x}", Sha256::digest(identity));
-    let part = directory.join(format!("{key}.part"));
-    let state_file = directory.join(format!("{key}.json"));
-    let _claim = claim_transfer(&directory.join(format!("{key}.lock")))?;
-    let mut file = resume_options(true)
-        .open(&part)
-        .map_err(|_| "Не удалось открыть незавершённую загрузку.")?;
+    let mut admission = slots::acquire(directory, identity, cancelled)?;
+    let (destination, mut file) = if let Some(slot) = admission.slot.take() {
+        let file = resume_options(true)
+            .open(&slot.part)
+            .map_err(|_| "Не удалось открыть незавершённую загрузку.")?;
+        (Destination::Retained(slot), file)
+    } else {
+        check_cancelled(cancelled)?;
+        let (file, path) = ready_file(directory)?.into_parts();
+        (Destination::Fresh(path), file)
+    };
+    let slot = match &destination {
+        Destination::Retained(slot) => Some(slot),
+        Destination::Fresh(_) => None,
+    };
+    let retry_message = if slot.is_some() {
+        RETRY_MESSAGE
+    } else {
+        FRESH_RETRY_MESSAGE
+    };
+    let discard_checkpoint = || {
+        if let Some(slot) = slot {
+            let _ = fs::remove_file(&slot.state);
+        }
+    };
     let resource = resource(&candidate.url);
-    let checkpoint = checkpoint(&state_file, &mut file, &resource, candidate.bytes);
+    let checkpoint = slot.and_then(|slot| {
+        checkpoint(
+            &slot.state,
+            &mut file,
+            &slot.key,
+            &resource,
+            candidate.bytes,
+        )
+    });
     let offset = checkpoint.as_ref().map_or(0, |(saved, _)| saved.received);
     let agent: Agent = Agent::config_builder()
         .max_redirects(0)
@@ -98,7 +134,7 @@ pub(super) fn fetch(
     }
     check_cancelled(cancelled)?;
     let mut response = request.call().map_err(|error| {
-        request_limit("Сервер оригинала", &error).unwrap_or_else(|| RETRY_MESSAGE.to_owned())
+        request_limit("Сервер оригинала", &error).unwrap_or_else(|| retry_message.to_owned())
     })?;
     if let Some(message) = response_limit("Сервер оригинала", &response) {
         return Err(message);
@@ -116,7 +152,7 @@ pub(super) fn fetch(
             (Some(state), digest, offset, Some(total))
         }
         (200, _) => {
-            let _ = fs::remove_file(&state_file);
+            discard_checkpoint();
             let total = candidate.bytes.or(length);
             if candidate
                 .bytes
@@ -125,19 +161,22 @@ pub(super) fn fetch(
             {
                 return Err("Размер оригинала не совпадает с карточкой.".into());
             }
-            let state = total
-                .zip(validator(&response))
-                .map(|(total, validator)| Checkpoint {
-                    resource,
-                    validator,
-                    total,
-                    received: 0,
-                    prefix: String::new(),
-                });
+            let state = slot.and_then(|slot| {
+                total
+                    .zip(validator(&response))
+                    .map(|(total, validator)| Checkpoint {
+                        key: slot.key.clone(),
+                        resource,
+                        validator,
+                        total,
+                        received: 0,
+                        prefix: String::new(),
+                    })
+            });
             (state, Sha256::new(), 0, total)
         }
         (206 | 416, _) => {
-            let _ = fs::remove_file(&state_file);
+            discard_checkpoint();
             return Err("Сервер вернул неверный диапазон оригинала.".into());
         }
         (status, _) => return Err(format!("Сервер оригинала вернул HTTP {status}.")),
@@ -160,7 +199,7 @@ pub(super) fn fetch(
         let count = match body.read(&mut buffer) {
             Ok(0) => break Ok(()),
             Ok(count) => count,
-            Err(_) => break Err(RETRY_MESSAGE),
+            Err(_) => break Err(retry_message),
         };
         if cancelled.load(Ordering::Acquire) {
             break Err("Загрузка звука отменена.");
@@ -172,15 +211,19 @@ pub(super) fn fetch(
         file.write_all(&buffer[..count])
             .map_err(|_| "Не удалось записать оригинал.")?;
         digest.update(&buffer[..count]);
-        if state.as_ref().is_some_and(|saved| {
-            saved.received == 0 || received - saved.received >= CHECKPOINT_BYTES
-        }) {
-            write_checkpoint(directory, &state_file, &file, &mut state, received, &digest)?;
+        if let Some(slot) = slot
+            && state.as_ref().is_some_and(|saved| {
+                saved.received == 0 || received - saved.received >= CHECKPOINT_BYTES
+            })
+        {
+            write_checkpoint(&slot.state, &file, &mut state, received, &digest)?;
         }
     };
     if transfer.is_err() || total.is_some_and(|len| received != len) {
-        write_checkpoint(directory, &state_file, &file, &mut state, received, &digest)?;
-        return Err(transfer.err().unwrap_or(RETRY_MESSAGE).to_owned());
+        if let Some(slot) = slot {
+            write_checkpoint(&slot.state, &file, &mut state, received, &digest)?;
+        }
+        return Err(transfer.err().unwrap_or(retry_message).to_owned());
     }
     check_cancelled(cancelled)?;
     if received == 0 {
@@ -193,21 +236,33 @@ pub(super) fn fetch(
         std::io::copy(&mut file, &mut hash).map_err(|_| "Не удалось проверить хэш оригинала.")?;
         if <[u8; 20]>::from(hash.finalize()) != expected {
             file.set_len(0).map_err(|_| "Хэш оригинала не совпал.")?;
-            let _ = fs::remove_file(&state_file);
+            discard_checkpoint();
             return Err("Хэш оригинала не совпал.".into());
         }
     }
     file.sync_all()
         .map_err(|_| "Не удалось завершить запись оригинала.")?;
     drop(file);
-    let finished = tempfile::Builder::new()
+    match destination {
+        Destination::Fresh(path) => {
+            check_cancelled(cancelled)?;
+            Ok(path)
+        }
+        Destination::Retained(slot) => {
+            let finished = ready_file(directory)?.into_temp_path();
+            fs::rename(&slot.part, &finished)
+                .map_err(|_| "Не удалось передать оригинал на проверку.")?;
+            let _ = fs::remove_file(&slot.state);
+            Ok(finished)
+        }
+    }
+}
+
+fn ready_file(directory: &Path) -> Result<NamedTempFile, String> {
+    tempfile::Builder::new()
         .prefix("ready-")
         .tempfile_in(directory)
-        .map_err(|_| "Не удалось подготовить проверку оригинала.")?
-        .into_temp_path();
-    fs::rename(&part, &finished).map_err(|_| "Не удалось передать оригинал на проверку.")?;
-    let _ = fs::remove_file(&state_file);
-    Ok(finished)
+        .map_err(|_| "Не удалось подготовить проверку оригинала.".into())
 }
 
 fn resume_options(read: bool) -> OpenOptions {
@@ -231,15 +286,17 @@ fn claim_transfer(path: &Path) -> Result<File, &'static str> {
 fn checkpoint(
     path: &Path,
     file: &mut File,
+    key: &str,
     resource: &str,
     bytes: Option<u64>,
 ) -> Option<(Checkpoint, Sha256)> {
     let input = File::open(path).ok()?;
-    if input.metadata().ok()?.len() > 4096 {
+    if input.metadata().ok()?.len() > MAX_CHECKPOINT_BYTES {
         return None;
     }
     let state: Checkpoint = serde_json::from_reader(input).ok()?;
-    if state.resource != resource
+    if state.key != key
+        || state.resource != resource
         || !state.validator.valid()
         || state.received == 0
         || state.received >= state.total
@@ -260,7 +317,6 @@ fn checkpoint(
 }
 
 fn write_checkpoint(
-    directory: &Path,
     path: &Path,
     file: &File,
     state: &mut Option<Checkpoint>,
@@ -277,11 +333,21 @@ fn write_checkpoint(
         file.sync_data()?;
         state.received = received;
         state.prefix = format!("{:x}", digest.clone().finalize());
-        let mut atomic = tempfile::NamedTempFile::new_in(directory)?;
-        serde_json::to_writer(&mut atomic, state)?;
-        atomic.as_file().sync_all()?;
-        atomic.persist(path).map_err(|error| error.error)?;
-        Ok(())
+        let payload = serde_json::to_vec(state)?;
+        if payload.len() as u64 > MAX_CHECKPOINT_BYTES {
+            return Err(std::io::Error::other(
+                "Состояние загрузки превышает допустимый размер.",
+            ));
+        }
+        let staged = path.with_extension("next");
+        let mut atomic = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staged)?;
+        atomic.write_all(&payload)?;
+        atomic.sync_all()?;
+        drop(atomic);
+        fs::rename(staged, path)
     };
     save().map_err(|_| "Не удалось сохранить состояние незавершённой загрузки.".into())
 }
@@ -345,13 +411,169 @@ fn resource(url: &url::Url) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        io::{BufRead, BufReader},
+        net::TcpListener,
+        thread,
+        time::Instant,
+    };
+
+    use super::*;
+
     #[test]
     fn a_transfer_has_one_live_claim() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("download.lock");
-        let first = super::claim_transfer(&path).unwrap();
-        assert!(super::claim_transfer(&path).is_err());
+        let first = claim_transfer(&path).unwrap();
+        assert!(claim_transfer(&path).is_err());
         drop(first);
-        assert!(super::claim_transfer(&path).is_ok());
+        assert!(claim_transfer(&path).is_ok());
+    }
+
+    #[test]
+    fn a_reassigned_slot_cannot_reuse_a_checkpoint_from_another_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("checkpoint.json");
+        let mut part = tempfile::tempfile_in(directory.path()).unwrap();
+        part.write_all(b"prefix").unwrap();
+        let state = Checkpoint {
+            key: "old".into(),
+            resource: "same-origin-path".into(),
+            validator: Validator::Etag("\"fixture\"".into()),
+            total: 10,
+            received: 6,
+            prefix: format!("{:x}", Sha256::digest(b"prefix")),
+        };
+        fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+        assert!(checkpoint(&path, &mut part, "old", &state.resource, Some(10)).is_some());
+        assert!(checkpoint(&path, &mut part, "current", &state.resource, Some(10)).is_none());
+    }
+
+    #[test]
+    fn full_slots_allow_an_original_without_retaining_a_new_checkpoint() {
+        let directory = tempfile::tempdir().unwrap();
+        let directory = directory.path();
+        let available = AtomicBool::new(false);
+        let occupy = |index| {
+            let admission =
+                slots::acquire(directory, &format!("held-{index}"), &available).unwrap();
+            let slot = admission.slot.as_ref().unwrap();
+            fs::write(&slot.part, b"held data").unwrap();
+            fs::write(&slot.state, b"held checkpoint").unwrap();
+            admission
+        };
+        let mut held: Vec<_> = (0..slots::SLOTS).map(&occupy).collect();
+        let ready_paths = || {
+            fs::read_dir(directory)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| {
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.starts_with("ready-"))
+                })
+                .collect::<Vec<_>>()
+        };
+        let bytes = vec![b'a'; 128 * 1024];
+        for (correct_hash, cancel) in [(true, false), (false, false), (true, true)] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let address = listener.local_addr().unwrap();
+            let mut candidate = DownloadCandidate::new(
+                url::Url::parse(&format!("http://{address}/original")).unwrap(),
+            );
+            candidate.bytes = Some(bytes.len() as u64);
+            let digest_input: &[u8] = if correct_hash { &bytes } else { b"wrong" };
+            candidate.sha1 = Some(Sha1::digest(digest_input).into());
+            let cancelled = AtomicBool::new(false);
+            let result = thread::scope(|scope| {
+                let server = scope.spawn(|| {
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    let mut stream = loop {
+                        match listener.accept() {
+                            Ok((stream, _)) => break stream,
+                            Err(error)
+                                if error.kind() == std::io::ErrorKind::WouldBlock
+                                    && Instant::now() < deadline =>
+                            {
+                                thread::sleep(Duration::from_millis(5));
+                            }
+                            Err(error) => panic!("the full cache must allow an HTTP request: {error}"),
+                        }
+                    };
+                    stream.set_nonblocking(false).unwrap();
+                    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                    stream.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+                    let mut request = String::new();
+                    {
+                        let mut reader = BufReader::new(&stream);
+                        while !request.ends_with("\r\n\r\n") {
+                            assert_ne!(reader.read_line(&mut request).unwrap(), 0);
+                        }
+                    }
+                    let request = request.to_ascii_lowercase();
+                    assert!(!request.contains("\r\nrange:") && !request.contains("\r\nif-range:"));
+                    if correct_hash && !cancel {
+                        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+                        probe.set_nonblocking(true).unwrap();
+                        let address = probe.local_addr().unwrap();
+                        let candidate = DownloadCandidate::new(
+                            url::Url::parse(&format!("http://{address}/duplicate")).unwrap(),
+                        );
+                        let assert_no_duplicate = || {
+                            let error = fetch(directory, "fresh", &candidate, &available).unwrap_err();
+                            assert_eq!(error, "Оригинал уже загружается в этом профиле.");
+                            assert!(matches!(
+                                probe.accept(),
+                                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+                            ));
+                        };
+                        assert_no_duplicate();
+                        assert!(slots::acquire(directory, "unrelated", &available)
+                            .unwrap().slot.is_none());
+                        drop(held.pop().unwrap());
+                        assert_no_duplicate();
+                        held.push(occupy(slots::SLOTS - 1));
+                    }
+                    write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nETag: \"fresh\"\r\nConnection: close\r\n\r\n", bytes.len()).unwrap();
+                    let split = 64 * 1024;
+                    stream.write_all(&bytes[..split]).unwrap();
+                    if cancel {
+                        let deadline = Instant::now() + Duration::from_secs(5);
+                        while !ready_paths()
+                            .iter()
+                            .any(|path| path.metadata().is_ok_and(|metadata| metadata.len() > 0))
+                        {
+                            assert!(Instant::now() < deadline, "the fresh transfer did not write");
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        cancelled.store(true, Ordering::Release);
+                    }
+                    let remaining = stream.write_all(&bytes[split..]);
+                    if !cancel {
+                        remaining.unwrap();
+                    }
+                });
+                let result = fetch(directory, "fresh", &candidate, &cancelled);
+                server.join().unwrap();
+                result
+            });
+            if cancel {
+                assert_eq!(result.unwrap_err(), "Загрузка звука отменена.");
+            } else if correct_hash {
+                let ready = result.unwrap();
+                assert_eq!(fs::read(&ready).unwrap(), bytes);
+                assert_eq!(ready_paths().len(), 1);
+                drop(ready);
+            } else {
+                assert_eq!(result.unwrap_err(), "Хэш оригинала не совпал.");
+            }
+            assert!(ready_paths().is_empty());
+            for admission in &held {
+                let slot = admission.slot.as_ref().unwrap();
+                assert_eq!(fs::read(&slot.part).unwrap(), b"held data");
+                assert_eq!(fs::read(&slot.state).unwrap(), b"held checkpoint");
+            }
+        }
     }
 }
