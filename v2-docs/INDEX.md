@@ -38,3 +38,4 @@
 - [ADR-004](decisions/ADR-004-domain-model-extraction.md) — доменная модель ниже провайдеров; цикл `music ↔ providers` устранён.
 - [ADR-005](decisions/ADR-005-credential-vault-mutex.md) — мьютекс vault; первопричина нестабильного credential-теста.
 - [ADR-006](decisions/ADR-006-pending-like-intent.md) — намерение лайка до сети и повтор после перезапуска.
+- [ADR-007](decisions/ADR-007-credential-cleanup.md) — согласование SQLite и vault при сбое записи.

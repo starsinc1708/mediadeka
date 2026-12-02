@@ -4,6 +4,7 @@ mod catalog_identity;
 mod collection_layout;
 mod collection_listening;
 mod connection_lock;
+mod credential_cleanup;
 mod genius;
 mod history;
 mod home_cache;
@@ -403,10 +404,12 @@ impl Store {
     }
 
     pub(crate) fn retry_credential_cleanup(&self) {
-        report_credential_cleanup(
-            self.connect()
-                .and_then(|connection| cleanup_credentials(&connection)),
-        );
+        credential_cleanup::report((|| {
+            if let Some(changes) = credential_cleanup::CredentialChanges::try_lock(self)? {
+                changes.recover(&self.connect()?)?;
+            }
+            Ok(())
+        })());
     }
 
     fn startup_in(connection: &Connection) -> Result<Startup> {
@@ -650,14 +653,12 @@ impl Store {
         let capabilities = serde_json::to_string(&session.capabilities)?;
         let provider = session.provider;
         let profile = &session.profile;
-        let reference: String =
-            self.connect()?
-                .query_row("SELECT hex(randomblob(16))", [], |row| row.get(0))?;
-        let new_target = target(provider, &reference)?;
-        vault::write(&new_target, &credential)?;
+        let service = provider.as_str();
+        let changes = credential_cleanup::CredentialChanges::lock(self)?;
+        let mut connection = self.connect()?;
+        let reference = changes.stage(&connection, service, &credential)?;
 
         let saved = (|| -> Result<Option<(Startup, Option<String>)>> {
-            let mut connection = self.connect()?;
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let previous_ref = credential_ref(&transaction, provider, &profile.id)?;
@@ -709,6 +710,10 @@ impl Store {
                     }
                 }
             }
+            if let Some(previous) = &previous_ref {
+                changes.defer_cleanup(&transaction, service, previous)?;
+            }
+            changes.keep(&transaction, service, &reference)?;
             let route = Self::startup_in(&transaction)?;
             let Some(_permit) = permit() else {
                 return Ok(None);
@@ -719,20 +724,14 @@ impl Store {
         })();
         match saved {
             Ok(Some((route, previous_ref))) => {
-                if let Some(reference) = previous_ref
-                    && let Ok(previous_target) = target(provider, &reference)
-                {
-                    remove_credential(&previous_target);
+                if let Some(previous) = previous_ref {
+                    changes.discard(&connection, service, &previous);
                 }
                 Ok(Some(route))
             }
-            Ok(None) => {
-                remove_credential(&new_target);
-                Ok(None)
-            }
-            Err(error) => {
-                remove_credential(&new_target);
-                Err(error)
+            incomplete => {
+                changes.discard(&connection, service, &reference);
+                incomplete.map(|result| result.map(|(route, _)| route))
             }
         }
     }
@@ -743,6 +742,7 @@ impl Store {
         id: &str,
         permit: impl FnOnce() -> Option<T>,
     ) -> Result<Option<Startup>> {
+        let changes = credential_cleanup::CredentialChanges::lock(self)?;
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let reference = transaction
@@ -842,11 +842,7 @@ impl Store {
             "DELETE FROM sound_cache_origin WHERE provider = ?1 AND profile_id = ?2",
             params![provider.as_str(), id],
         )?;
-        transaction.execute(
-            "INSERT INTO credential_cleanup (provider, credential_ref) VALUES (?1, ?2)
-             ON CONFLICT DO NOTHING",
-            params![provider.as_str(), reference],
-        )?;
+        changes.defer_cleanup(&transaction, provider.as_str(), &reference)?;
         transaction.execute(
             "DELETE FROM account WHERE provider = ?1 AND profile_id = ?2",
             params![provider.as_str(), id],
@@ -854,10 +850,11 @@ impl Store {
         if !commit_if_current(transaction, permit)? {
             return Ok(None);
         }
+        credential_cleanup::report(changes.recover(&connection));
+        drop(changes);
         if let Err(error) = self.clean_sound_cache() {
             eprintln!("Не удалось очистить аудиокэш Mediadeka: {error}");
         }
-        report_credential_cleanup(cleanup_credentials(&connection));
         Ok(Some(route))
     }
 }
@@ -902,37 +899,6 @@ fn account_from_columns(
         capabilities: serde_json::from_str(&capabilities)?,
         credential_ref,
     })
-}
-
-fn cleanup_credentials(connection: &Connection) -> Result<()> {
-    let entries = {
-        let mut query =
-            connection.prepare("SELECT provider, credential_ref FROM credential_cleanup")?;
-        query
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    let mut failure = None;
-    for (provider, reference) in entries {
-        let target = target_for_service(&provider, &reference)?;
-        if let Err(error) = vault::delete(&target) {
-            failure.get_or_insert(error);
-            continue;
-        }
-        connection.execute(
-            "DELETE FROM credential_cleanup WHERE provider = ?1 AND credential_ref = ?2",
-            params![provider, reference],
-        )?;
-    }
-    failure.map_or(Ok(()), |error| Err(error.into()))
-}
-
-fn report_credential_cleanup(result: Result<()>) {
-    if let Err(error) = result {
-        eprintln!("Не удалось убрать данные подключения Mediadeka: {error}");
-    }
 }
 
 fn activate_account(connection: &Connection, provider: ProviderId, id: &str) -> Result<()> {
@@ -991,6 +957,7 @@ fn credential_target(service: &str, reference: &str) -> Result<String> {
     Ok(format!("Mediadeka/app2/{service}/{reference}"))
 }
 
+#[cfg(test)]
 fn remove_credential(target: &str) {
     if let Err(error) = vault::delete(target) {
         eprintln!("Не удалось убрать старые данные подключения Mediadeka: {error}");

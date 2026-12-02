@@ -153,6 +153,7 @@ mod platform {
 
 const INLINE: u8 = 1;
 const CHUNKED: u8 = 2;
+const WRITING_CHUNKS: u8 = 3;
 const PAYLOAD_LIMIT: usize = 64 * 1024;
 use platform::BLOB_LIMIT;
 
@@ -193,8 +194,6 @@ pub(super) fn write(target: &str, value: &[u8]) -> io::Result<()> {
         ));
     }
     let _guard = platform::guard()?;
-    let mut written = 0;
-    // The caller uses a new immutable target for each version. Publish the manifest last.
     let result = (|| {
         if length < BLOB_LIMIT {
             let mut blob = Vec::with_capacity(length + 1);
@@ -202,15 +201,15 @@ pub(super) fn write(target: &str, value: &[u8]) -> io::Result<()> {
             blob.extend_from_slice(value);
             platform::write(target, &blob)?;
         } else {
-            for (index, bytes) in value.chunks(BLOB_LIMIT).enumerate() {
-                platform::write(&chunk_target(target, index), bytes)?;
-                written += 1;
-            }
-            let mut header = [CHUNKED; 5];
+            let mut header = [WRITING_CHUNKS; 5];
             header[1..].copy_from_slice(&(length as u32).to_le_bytes());
             platform::write(target, &header)?;
+            for (index, bytes) in value.chunks(BLOB_LIMIT).enumerate() {
+                platform::write(&chunk_target(target, index), bytes)?;
+            }
+            header[0] = CHUNKED;
+            platform::write(target, &header)?;
         }
-        // SQLite may publish the reference only after the vault returns the complete payload.
         if read_locked(target)?.as_deref() != Some(value) {
             return Err(io::Error::other(
                 "Не удалось проверить сохранённые данные входа.",
@@ -219,20 +218,21 @@ pub(super) fn write(target: &str, value: &[u8]) -> io::Result<()> {
         Ok(())
     })();
     if result.is_err() {
-        let _ = platform::delete(target);
-        for index in 0..written {
-            let _ = platform::delete(&chunk_target(target, index));
-        }
+        let _ = delete_locked(target);
     }
     result
 }
 
 pub(super) fn delete(target: &str) -> io::Result<()> {
     let _guard = platform::guard()?;
+    delete_locked(target)
+}
+
+fn delete_locked(target: &str) -> io::Result<()> {
     let Some(blob) = platform::read(target)? else {
         return Ok(());
     };
-    if let Some((&CHUNKED, size)) = blob.split_first() {
+    if let Some((&(CHUNKED | WRITING_CHUNKS), size)) = blob.split_first() {
         for index in 0..chunked_size(size)?.div_ceil(BLOB_LIMIT) {
             platform::delete(&chunk_target(target, index))?;
         }
@@ -316,5 +316,30 @@ mod tests {
                 assert_eq!(platform::read(&chunk_target(&target, index)).unwrap(), None);
             }
         }
+    }
+
+    #[test]
+    fn windows_vault_deletes_chunks_from_an_interrupted_write() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let target = format!("Mediadeka/app2/test/{}/{now}/partial", std::process::id());
+        let mut header = [WRITING_CHUNKS; 5];
+        header[1..].copy_from_slice(&((BLOB_LIMIT + 1) as u32).to_le_bytes());
+        let chunk = chunk_target(&target, 0);
+        {
+            let _guard = platform::guard().unwrap();
+            platform::write(&target, &header).unwrap();
+            platform::write(&chunk, &[7; BLOB_LIMIT]).unwrap();
+        }
+
+        let incomplete = read(&target);
+        let deleted = delete(&target);
+
+        assert_eq!(incomplete.unwrap_err().kind(), io::ErrorKind::InvalidData);
+        deleted.unwrap();
+        assert!(read(&target).unwrap().is_none());
+        assert!(platform::read(&chunk).unwrap().is_none());
     }
 }

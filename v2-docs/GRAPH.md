@@ -32,6 +32,7 @@ flowchart TD
     auth --> credentials
     http --> credentials
     soloist --> credentials
+    credentials --> database
     library --> database
     library --> executors
     navigation --> executors

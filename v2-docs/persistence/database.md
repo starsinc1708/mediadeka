@@ -4,6 +4,7 @@ status: implemented
 type: architecture
 sources:
   - app2/src/storage.rs
+  - app2/src/storage/credential_cleanup.rs
   - app2/src/storage/playlists.rs
   - app2/src/storage/queue_resume.rs
   - app2/src/storage/sound_cache.rs
@@ -12,6 +13,7 @@ used_by:
   - runtime.graceful-shutdown
   - media.local-library
   - cache.architecture
+  - security.credentials
 ---
 
 # База данных
@@ -39,6 +41,9 @@ journal_mode = WAL;
 - Таблицы `STRICT` с CHECK-ограничениями; внешние ключи включены.
 - Записи выполняются в транзакции `Immediate`.
 - `account_source` допускает один подключённый профиль на площадку.
+- `credential_cleanup` хранит только цели для удаления из vault. Транзакция
+  публикации ссылки удаляет новую цель из очереди и добавляет заменённую
+  цель. Протокол с блокировкой профиля описан в [спецификации vault](../security/credentials.md).
 - `local_playlist.revision` растёт при изменении состава или порядка.
 - `sound_cache_origin` хранит принадлежность файла provider/profile/playlist.
 - Восстановленная очередь отбрасывает недоступные аккаунты и отсутствующие

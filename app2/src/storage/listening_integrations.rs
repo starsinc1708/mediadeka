@@ -4,7 +4,8 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::integrations::{Preferences, Service};
 
 use super::{
-    Result, Store, StoreError, cleanup_credentials, remove_credential, report_credential_cleanup,
+    Result, Store, StoreError,
+    credential_cleanup::{self, CredentialChanges},
     target_for_service, vault,
 };
 
@@ -94,30 +95,27 @@ impl Store {
         service: Service,
         account: Option<&T>,
     ) -> Result<()> {
-        let new = if let Some(account) = account {
-            let reference: String =
-                self.connect()?
-                    .query_row("SELECT hex(randomblob(16))", [], |row| row.get(0))?;
-            let target = target_for_service(service.id(), &reference)?;
-            vault::write(&target, &serde_json::to_vec(account)?)?;
-            Some((reference, target))
-        } else {
-            None
-        };
+        let payload = account.map(serde_json::to_vec).transpose()?;
+        let changes = CredentialChanges::lock(self)?;
+        let mut database = self.connect()?;
+        let new = payload
+            .as_deref()
+            .map(|bytes| changes.stage(&database, service.id(), bytes))
+            .transpose()?;
         let result = (|| -> Result<()> {
-            let mut database = self.connect()?;
             let tx = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
             tx.execute(
                 "INSERT OR IGNORE INTO credential_cleanup (provider, credential_ref)
                  SELECT service, credential_ref FROM listening_connection WHERE service = ?1",
                 [service.id()],
             )?;
-            if let Some((reference, _)) = &new {
+            if let Some(reference) = &new {
                 tx.execute(
                     "INSERT INTO listening_connection (service, credential_ref) VALUES (?1, ?2)
                      ON CONFLICT (service) DO UPDATE SET credential_ref = excluded.credential_ref",
                     params![service.id(), reference],
                 )?;
+                changes.keep(&tx, service.id(), reference)?;
             } else {
                 tx.execute(
                     "DELETE FROM listening_connection WHERE service = ?1",
@@ -125,13 +123,13 @@ impl Store {
                 )?;
             }
             tx.commit()?;
-            report_credential_cleanup(cleanup_credentials(&database));
+            credential_cleanup::report(changes.recover(&database));
             Ok(())
         })();
         if result.is_err()
-            && let Some((_, target)) = new
+            && let Some(reference) = new
         {
-            remove_credential(&target);
+            changes.discard(&database, service.id(), &reference);
         }
         result
     }

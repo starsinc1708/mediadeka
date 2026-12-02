@@ -745,6 +745,87 @@ fn verified_account_and_vault_survive_restart_and_abort_an_uncommitted_rotation(
         panic!("Saved account was lost")
     };
     assert_eq!(found, account);
+
+    let mut new_credential = None;
+    let rotated = reopened
+        .reconnect_account(
+            &session,
+            &account,
+            || {
+                let reference: String = store
+                    .connect()
+                    .unwrap()
+                    .query_row(
+                        "SELECT credential_ref FROM credential_cleanup WHERE provider = ?1",
+                        [provider.as_str()],
+                        |row| row.get(0),
+                    )
+                    .unwrap();
+                let target = target(provider, &reference).unwrap();
+                new_credential = Some(TestCredential(target.clone()));
+                assert!(vault::read(&target).unwrap().is_some());
+                std::thread::scope(|scope| {
+                    scope
+                        .spawn(|| store.retry_credential_cleanup())
+                        .join()
+                        .unwrap();
+                });
+                assert!(vault::read(&target).unwrap().is_some());
+                Some(())
+            },
+            || {},
+        )
+        .unwrap();
+    let Some(Startup::Account(rotated)) = rotated else {
+        panic!("Rotated account was lost");
+    };
+    assert_saved_credentials(&reopened, &rotated, &session.credentials);
+    assert!(
+        vault::read(&target(provider, &account.credential_ref).unwrap())
+            .unwrap()
+            .is_none()
+    );
+    drop(new_credential);
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[cfg_attr(
+    not(windows),
+    ignore = "requires an unlocked disposable desktop keyring"
+)]
+#[test]
+fn credential_recovery_removes_a_secret_abandoned_before_commit() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let provider = ProviderId::SoundCloud;
+    let target = {
+        let changes = credential_cleanup::CredentialChanges::lock(&store).unwrap();
+        let reference = changes
+            .stage(
+                &store.connect().unwrap(),
+                provider.as_str(),
+                b"abandoned-test-secret",
+            )
+            .unwrap();
+        target(provider, &reference).unwrap()
+    };
+    let _credential = TestCredential(target.clone());
+    assert!(vault::read(&target).unwrap().is_some());
+
+    let reopened = Store::open(directory.path()).unwrap();
+    reopened.retry_credential_cleanup();
+
+    assert!(vault::read(&target).unwrap().is_none());
+    let pending: bool = reopened
+        .connect()
+        .unwrap()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM credential_cleanup)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!pending);
 }
 
 #[cfg(windows)]

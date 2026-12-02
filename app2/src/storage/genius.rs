@@ -2,8 +2,9 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Serialize, de::DeserializeOwned};
 
 use super::{
-    Result, Store, StoreError, cleanup_credentials, report_credential_cleanup, target_for_service,
-    vault,
+    Result, Store, StoreError,
+    credential_cleanup::{self, CredentialChanges},
+    target_for_service, vault,
 };
 
 pub(super) const SERVICE: &str = "genius";
@@ -98,15 +99,9 @@ impl Store {
     }
 
     pub(crate) fn set_genius_token(&self, token: Option<&str>) -> Result<()> {
-        let current: Option<String> = self
-            .connect()?
-            .query_row(
-                "SELECT credential_ref FROM genius_connection WHERE singleton = 1",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?
-            .flatten();
+        let changes = CredentialChanges::lock(self)?;
+        let mut database = self.genius_database()?;
+        let (_, current) = connection_state(&database)?;
         if let Some(reference) = &current {
             let target = target_for_service(SERVICE, reference)?;
             if let Some(token) = token
@@ -117,42 +112,32 @@ impl Store {
         } else if token.is_none() {
             return Ok(());
         }
-        let new = if let Some(token) = token {
-            let reference: String =
-                self.connect()?
-                    .query_row("SELECT hex(randomblob(16))", [], |row| row.get(0))?;
-            let target = target_for_service(SERVICE, &reference)?;
-            vault::write(&target, token.as_bytes())?;
-            Some((reference, target))
-        } else {
-            None
-        };
+        let new = token
+            .map(|token| changes.stage(&database, SERVICE, token.as_bytes()))
+            .transpose()?;
 
         let result = (|| -> Result<()> {
-            let mut database = self.genius_database()?;
             let tx = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let (_, old) = connection_state(&tx)?;
-            if let Some(reference) = &old {
-                tx.execute(
-                    "INSERT OR IGNORE INTO credential_cleanup (provider, credential_ref)
-                     VALUES (?1, ?2)",
-                    params![SERVICE, reference],
-                )?;
+            if let Some(reference) = &current {
+                changes.defer_cleanup(&tx, SERVICE, reference)?;
             }
             tx.execute(
                 "UPDATE genius_connection SET epoch = epoch + 1, credential_ref = ?1
                  WHERE singleton = 1",
-                [new.as_ref().map(|(reference, _)| reference)],
+                [new.as_ref()],
             )?;
+            if let Some(reference) = &new {
+                changes.keep(&tx, SERVICE, reference)?;
+            }
             tx.execute_batch("DELETE FROM genius_access; DELETE FROM genius_snapshot;")?;
             tx.commit()?;
-            report_credential_cleanup(cleanup_credentials(&database));
+            credential_cleanup::report(changes.recover(&database));
             Ok(())
         })();
         if result.is_err()
-            && let Some((_, target)) = new
+            && let Some(reference) = new
         {
-            super::remove_credential(&target);
+            changes.discard(&database, SERVICE, &reference);
         }
         result
     }

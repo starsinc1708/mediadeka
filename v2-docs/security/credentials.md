@@ -4,11 +4,15 @@ status: implemented
 type: architecture
 sources:
   - app2/src/storage.rs
+  - app2/src/storage/credential_cleanup.rs
+  - app2/src/storage/genius.rs
+  - app2/src/storage/listening_integrations.rs
   - app2/src/storage/vault.rs
   - app2/src/storage/connection_lock.rs
   - app2/src/providers/jellyfin/playlist.rs
   - app2/src/soloist/daemon/key.rs
-depends_on: []
+depends_on:
+  - persistence.database
 used_by:
   - integrations.authentication
   - integrations.http-transport
@@ -27,15 +31,29 @@ used_by:
 ```rust
 vault::write(target, credential) -> Result<()>;
 vault::read(target) -> Result<Option<Vec<u8>>>;
-remove_credential(target);
+vault::delete(target) -> Result<()>;
 ```
 
-Windows: Credential Manager. Unix: файл профиля с правами `0600`, каталог `0700`.
+Windows использует Credential Manager, Linux — Secret Service, macOS — Keychain.
 Доступ к Windows Credential Manager сериализуется именованным мьютексом
 `Local\Mediadeka-app2-vault` с блокирующим ожиданием; профили и процессы
 пользователя не соревнуются по таймауту.
-`account.credential_ref` связывает строку БД с записью vault; отложенная
-очистка — `credential_cleanup`.
+`account.credential_ref`, `genius_connection.credential_ref` и
+`listening_connection.credential_ref` связывают строки
+[БД](../persistence/database.md) с записями vault.
+
+Запись ссылки и её очистку согласует файловая блокировка профиля
+`credential-cleanup.lock`. Запись аккаунта, Genius или скробблера добавляет
+новую цель в `credential_cleanup` до обращения к vault. После проверки записи
+одна транзакция публикует новую ссылку, удаляет её из очереди очистки и
+ставит старую ссылку в очередь. При отмене или сбое до commit остаётся
+намерение удалить новую цель. После commit очистка старой цели идемпотентна.
+При запуске очистка пропускает занятый профиль. ОС освобождает блокировку
+при выходе процесса, и следующий проход может обработать оставшиеся записи.
+
+При записи по частям vault сначала сохраняет размер в служебном манифесте.
+Завершённый манифест появляется после всех частей. Чтение принимает только
+завершённую запись. Очистка обеих форм сначала удаляет части, затем манифест.
 
 ## Invariants
 
@@ -75,6 +93,9 @@ Windows: Credential Manager. Unix: файл профиля с правами `06
 ## Implementation
 
 - `app2/src/storage.rs`
+- `app2/src/storage/credential_cleanup.rs`
+- `app2/src/storage/genius.rs`
+- `app2/src/storage/listening_integrations.rs`
 - `app2/src/storage/vault.rs`
 - `app2/src/storage/connection_lock.rs`
 - `app2/src/providers/jellyfin/playlist.rs`
@@ -90,7 +111,11 @@ Windows: Credential Manager. Unix: файл профиля с правами `06
 - `providers::spotify::tests::the_redirect_uri_stays_on_loopback_http` —
   допустимые и отклонённые redirect URI.
 - `storage::vault::tests` — round-trip Windows Credential Manager, приватность
-  Unix-каталога и базы.
+  удаления частей незавершённой записи.
+- `storage::tests::verified_account_and_vault_survive_restart_and_abort_an_uncommitted_rotation`
+  — отказ commit, запуск очистки во время фиксации ротации и удаление старого секрета.
+- `storage::tests::credential_recovery_removes_a_secret_abandoned_before_commit`
+  — очистка цели, оставшейся до публикации ссылки.
 
 ## Constraints
 
