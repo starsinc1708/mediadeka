@@ -4,6 +4,7 @@ status: implemented
 type: architecture
 sources:
   - app2/xtask/src/main.rs
+  - app2/examples/capture_window/studio/visibility_power.rs
   - docs/QUALITY.md
 depends_on:
   - quality.testing-strategy
@@ -53,6 +54,14 @@ cargo xtask quality --test
 Windows CI кэширует cargo registry, git-зависимости и `app2/target` по хэшу
 `Cargo.lock`, затем выполняет fmt, clippy, библиотечные тесты, статические
 гейты (включая `--docs` и `--comments`) и сборку приложения.
+
+Для профилирования видимого окна `capture-window --visibility-power <каталог>`
+записывает пять фаз по пять секунд. JSON содержит число отсчётов, P50/P95/P99
+для времени GPUI Draw на CPU и интервалов между окончаниями Present.
+Интервалы Present отражают темп предъявления кадров, а не время работы GPU.
+Скрытая и свёрнутая фазы проверяют отсутствие Draw/Present при продолжающемся
+воспроизведении. Полное время offscreen рендера с readback измеряет
+отдельный режим `--performance`.
 
 ## Invariants
 

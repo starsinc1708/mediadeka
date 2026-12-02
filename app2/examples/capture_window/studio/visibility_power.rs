@@ -20,7 +20,7 @@ use windows_sys::Win32::{
 use super::{COVER, fixture};
 use crate::live_motion::{change_state, hwnd};
 
-const MEASURE: Duration = Duration::from_millis(1800);
+const MEASURE: Duration = Duration::from_secs(5);
 const QUIESCE: Duration = Duration::from_millis(300);
 const POLL: Duration = Duration::from_millis(25);
 const TIMEOUT: Duration = Duration::from_secs(12);
@@ -106,23 +106,21 @@ async fn verify(
         let ended = Instant::now();
         let sample_after = sample(window, handle, cx)?;
         println!("visibility {name} measure-end");
-        let mut draws = 0usize;
-        let mut presents = 0usize;
-        let mut draw_cpu_ms = 0.;
+        let mut draw_times = Vec::new();
+        let mut present_ends = Vec::new();
         for event in collector.collect_unseen() {
             match event {
                 FrameEvent::Draw(frame)
                     if frame.window_id == window_id
                         && (began..=ended).contains(&frame.draw_end) =>
                 {
-                    draws += 1;
-                    draw_cpu_ms += frame.draw_duration().as_secs_f64() * 1000.;
+                    draw_times.push(frame.draw_duration().as_secs_f64() * 1000.);
                 }
                 FrameEvent::Present(frame)
                     if frame.window_id == window_id
                         && (began..=ended).contains(&frame.present_end) =>
                 {
-                    presents += 1;
+                    present_ends.push(frame.present_end);
                 }
                 _ => {}
             }
@@ -131,9 +129,16 @@ async fn verify(
             name,
             ready_after_ms,
             measurement_ms: ended.duration_since(began).as_secs_f64() * 1000.,
-            draws,
-            presents,
-            draw_cpu_ms,
+            draws: draw_times.len(),
+            presents: present_ends.len(),
+            draw_cpu_ms: draw_times.iter().sum(),
+            draw_cpu_percentiles_ms: percentiles(draw_times),
+            present_interval_percentiles_ms: percentiles(
+                present_ends
+                    .windows(2)
+                    .map(|pair| pair[1].saturating_duration_since(pair[0]).as_secs_f64() * 1000.)
+                    .collect(),
+            ),
             before: sample_before,
             after: sample_after,
         };
@@ -225,8 +230,32 @@ struct Phase {
     draws: usize,
     presents: usize,
     draw_cpu_ms: f64,
+    draw_cpu_percentiles_ms: Option<Percentiles>,
+    present_interval_percentiles_ms: Option<Percentiles>,
     before: Sample,
     after: Sample,
+}
+
+#[derive(Serialize)]
+struct Percentiles {
+    samples: usize,
+    p50: f64,
+    p95: f64,
+    p99: f64,
+}
+
+fn percentiles(mut samples: Vec<f64>) -> Option<Percentiles> {
+    if samples.is_empty() {
+        return None;
+    }
+    samples.sort_unstable_by(f64::total_cmp);
+    let at = |percent: usize| samples[(samples.len() * percent).div_ceil(100) - 1];
+    Some(Percentiles {
+        samples: samples.len(),
+        p50: at(50),
+        p95: at(95),
+        p99: at(99),
+    })
 }
 
 async fn await_state(
