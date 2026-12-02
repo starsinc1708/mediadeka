@@ -7,8 +7,8 @@ use crate::ui::{
     theme::fluid_high_contrast,
 };
 use gpui::{
-    AccessibleAction, Background, Bounds, Context, Hsla, KeyDownEvent, Orientation, Pixels, Role,
-    Window, accesskit::ActionData, div, prelude::*, px, relative, rgb,
+    AccessibleAction, Bounds, Context, Hsla, KeyDownEvent, Orientation, Pixels, Role, Window,
+    accesskit::ActionData, div, prelude::*, px, relative, rgb,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -133,22 +133,23 @@ fn slider_view<T: 'static>(
     } else {
         Hsla::from(rgb(editorial::SURFACE))
     };
-    let (track_color, inactive_color, fill, thumb): (Hsla, Hsla, Background, Hsla) =
-        if high_contrast {
-            (
-                Hsla::from(rgb(fluid::contrast::RULE)),
-                Hsla::from(rgb(fluid::contrast::ELEVATED)),
-                rgb(fluid::contrast::ACCENT).into(),
-                Hsla::from(rgb(fluid::contrast::PRIMARY)),
-            )
-        } else {
-            (
-                Hsla::from(rgb(editorial::HOVER)).alpha(0.16),
-                Hsla::from(rgb(editorial::HOVER)).alpha(0.10),
-                rgb(editorial::SURFACE).into(),
-                Hsla::from(rgb(editorial::SURFACE)),
-            )
-        };
+    let fill = Material::new(Kind::Emissive, rgb(editorial::SURFACE).into())
+        .high_contrast(high_contrast)
+        .style(Interaction::Rest)
+        .face;
+    let (track_color, inactive_color, thumb) = if high_contrast {
+        (
+            Hsla::from(rgb(fluid::contrast::RULE)),
+            Hsla::from(rgb(fluid::contrast::ELEVATED)),
+            Hsla::from(rgb(fluid::contrast::PRIMARY)),
+        )
+    } else {
+        (
+            Hsla::from(rgb(editorial::HOVER)).alpha(0.16),
+            Hsla::from(rgb(editorial::HOVER)).alpha(0.10),
+            Hsla::from(rgb(editorial::SURFACE)),
+        )
+    };
     let thumb_size = 10.;
     let span = settings.max - settings.min;
     let ratio = if span > 0. {

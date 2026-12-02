@@ -21,6 +21,7 @@ pub(in crate::ui) enum Kind {
     Ghost,
     /// Fields, sliders, segmented containers, progress troughs.
     Recessed,
+    Emissive,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -82,6 +83,7 @@ impl Kind {
             Self::Porcelain => (1.00, 0.60, 0.30),
             Self::Ghost => (0.0, 0.0, 0.0),
             Self::Recessed => (0.72, 0.16, 0.70),
+            Self::Emissive => (1.0, 0.0, 0.0),
         };
         Parameters {
             opacity,
@@ -143,6 +145,19 @@ impl Material {
             Kind::OpticalGlass | Kind::SmokedGlass => self.smoked(&p, hover, pressed, selected),
             Kind::Ghost => self.ghost(&p, hover, pressed, selected),
             Kind::Recessed => self.recessed(&p, hover, pressed, selected),
+            Kind::Emissive => {
+                let fill = if self.high_contrast {
+                    rgb(glass::contrast::ACCENT).into()
+                } else {
+                    self.accent
+                };
+                Style {
+                    face: fill.into(),
+                    flat: fill,
+                    edge: None,
+                    ink: rgb(glass::PRIMARY).into(),
+                }
+            }
         }
     }
 
@@ -295,6 +310,23 @@ mod tests {
             material.style(Interaction::Pressed).flat.a > material.style(Interaction::Hover).flat.a
         );
         assert!(material.style(Interaction::Rest).edge.is_none());
+    }
+
+    #[test]
+    fn emissive_marks_active_surfaces_with_the_selected_or_contrast_color() {
+        let contrast = Hsla::from(rgb(glass::contrast::ACCENT));
+        for accent in ACCENTS.map(|color| Hsla::from(rgb(color))) {
+            let material = Material::new(Kind::Emissive, accent);
+            for interaction in [Interaction::Rest, Interaction::Hover, Interaction::Pressed] {
+                let style = material.style(interaction);
+                assert_eq!(style.flat, accent);
+                assert_eq!(style.face, Background::from(accent));
+                assert!(style.edge.is_none());
+                let high_contrast = material.high_contrast(true).style(interaction);
+                assert_eq!(high_contrast.flat, contrast);
+                assert_eq!(high_contrast.face, Background::from(contrast));
+            }
+        }
     }
 
     #[test]

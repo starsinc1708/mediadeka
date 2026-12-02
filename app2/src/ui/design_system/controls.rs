@@ -11,12 +11,11 @@ pub(in crate::ui) fn material(cx: &App) -> Material {
 }
 
 pub(in crate::ui) fn switch_color(material: Material) -> guise::ColorValue {
-    Hsla::from(rgb(if material.contrast() {
-        contrast::ACCENT
-    } else {
-        action::SURFACE
-    }))
-    .into()
+    Material::new(Kind::Emissive, rgb(action::SURFACE).into())
+        .high_contrast(material.contrast())
+        .style(Interaction::Rest)
+        .flat
+        .into()
 }
 
 pub(in crate::ui) fn paint_page_tab(
@@ -37,11 +36,7 @@ pub(in crate::ui) fn paint_page_tab(
 }
 
 pub(in crate::ui) fn tab_selection_marker(material: Material) -> Div {
-    let accent = if material.contrast() {
-        rgb(contrast::ACCENT).into()
-    } else {
-        material.accent()
-    };
+    let accent = material.kind(Kind::Emissive).style(Interaction::Rest).flat;
     div()
         .w(px(18.))
         .max_w_full()
@@ -215,11 +210,7 @@ impl ControlVariant {
         })
         .into();
         let muted = rgb(if hc { contrast::PRIMARY } else { action::ICON }).into();
-        let accent = if hc {
-            rgb(contrast::ACCENT).into()
-        } else {
-            material.accent()
-        };
+        let accent = material.kind(Kind::Emissive).style(Interaction::Rest).flat;
         let neutral = Hsla::from(rgb(action::HOVER));
         let menu_cursor = self == Self::MenuItem && state.active;
         let wash = |alpha| {

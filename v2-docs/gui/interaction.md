@@ -8,6 +8,9 @@ sources:
   - app2/src/ui/settings.rs
   - app2/src/ui/workspace/scrolling.rs
   - app2/src/ui/components/scrollbar.rs
+  - app2/src/ui/components/slider.rs
+  - app2/src/ui/design_system/controls.rs
+  - app2/src/ui/design_system/materials.rs
   - app2/src/ui.rs
   - app2/src/ui/lyrics.rs
   - app2/src/ui/fluid_glass/preview.rs
@@ -39,6 +42,11 @@ used_by:
   возврате активации `cx.notify` перерисовывает карточку.
 - Перетаскивание громкости обновляет транспорт напрямую и не публикует
   checkpoint очереди и media snapshot на каждое движение.
+- Материал Emissive задаёт цвет активных глифов, меток, маркера выбранной
+  вкладки, включённого переключателя и заполненной части ползунка. Для глифов,
+  меток и маркера действует акцент палитры. Переключатель и ползунок сохраняют
+  нейтральный цвет редакционных контролов. В режиме повышенной контрастности
+  действует `contrast::ACCENT`.
 - Скрытые представления не держат бесконечные таймеры и 33-мс циклы.
 - Windows-пакет загружает встроенные стадии Fluid Glass только при полном
   совпадении переведённого HLSL и точек входа. При отказе устройства кадр
