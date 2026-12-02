@@ -47,14 +47,15 @@ fn connected_feed_finishes_cache_write_without_blocking_network() {
             thread::sleep(Duration::from_millis(10));
         }
     }
-    for ending in [
-        Finish::Save,
-        Finish::Cancel,
-        Finish::Rebind,
-        Finish::ColdRebind,
-        Finish::ColdDetach,
+    for (ending, send_preview) in [
+        (Finish::Save, true),
+        (Finish::Save, false),
+        (Finish::Cancel, false),
+        (Finish::Rebind, false),
+        (Finish::ColdRebind, true),
+        (Finish::ColdDetach, true),
     ] {
-        verify_finish(ending);
+        verify_finish(ending, send_preview);
     }
 }
 
@@ -67,7 +68,7 @@ enum Finish {
     ColdDetach,
 }
 
-fn verify_finish(ending: Finish) {
+fn verify_finish(ending: Finish, send_preview: bool) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let server = format!("http://{}/", listener.local_addr().unwrap());
     let profile = Profile {
@@ -143,6 +144,7 @@ fn verify_finish(ending: Finish) {
     let working_store = store.clone();
     let profile_id = profile.id.clone();
     let (cached, cached_rx) = async_channel::bounded(1);
+    let cached = send_preview.then_some(cached);
     let (done, done_rx) = mpsc::channel();
     let mut first_credentials = credentials.clone();
     let worker = thread::spawn(move || {
@@ -152,7 +154,7 @@ fn verify_finish(ending: Finish) {
             provider,
             profile_id,
             move || Ok(working_store),
-            move |_, account, cancelled| {
+            move |_, account, cancelled, _| {
                 let session = providers::restore(
                     provider,
                     &account.profile,
@@ -167,7 +169,7 @@ fn verify_finish(ending: Finish) {
     fetch_rx
         .recv_timeout(RECEIVE)
         .expect("Jellyfin Items must reach loopback");
-    if let Some(expected) = &previous {
+    if send_preview && let Some(expected) = &previous {
         assert_eq!(&cached_rx.try_recv().unwrap(), expected);
     } else {
         assert!(matches!(
@@ -263,11 +265,11 @@ fn verify_finish(ending: Finish) {
         let mut credentials = credentials;
         let result = wait(refresh_connected_feed_with(
             HomeSourceRequest::for_startup(),
-            cached,
+            Some(cached),
             provider,
             profile.id.clone(),
             move || Ok(working_store),
-            move |_, account, cancelled| {
+            move |_, account, cancelled, _| {
                 assert!(account.same_binding(&expected));
                 let session =
                     providers::restore(provider, &account.profile, &mut credentials, cancelled)?;

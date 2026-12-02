@@ -120,6 +120,16 @@ pub(super) fn restore_connection(
     cancelled: &AtomicBool,
     proactive: bool,
 ) -> Result<(Session, Account), Issue> {
+    restore_connection_with_receipt(store, account, cancelled, proactive, &mut None)
+}
+
+pub(super) fn restore_connection_with_receipt(
+    store: &Store,
+    account: &Account,
+    cancelled: &AtomicBool,
+    proactive: bool,
+    receipt: &mut Option<Account>,
+) -> Result<(Session, Account), Issue> {
     let provider = account.provider;
     if cancelled.load(Ordering::Relaxed) {
         return Err(ProviderError {
@@ -147,13 +157,15 @@ pub(super) fn restore_connection(
     } else {
         None
     };
-    let account = store
-        .account(provider, &account.profile.id)?
-        .ok_or_else(missing_account)?;
-    if store.account_revoked(&account)? {
+    let account = receipt.insert(
+        store
+            .account(provider, &account.profile.id)?
+            .ok_or_else(missing_account)?,
+    );
+    if store.account_revoked(account)? {
         return Err(revoked_connection(provider).into());
     }
-    let credentials = read_current_credentials(store, &account)?;
+    let credentials = read_current_credentials(store, account)?;
     let mut credentials = credentials.ok_or_else(|| ProviderError {
         kind: ErrorKind::Expired,
         message: format!(
@@ -179,22 +191,20 @@ pub(super) fn restore_connection(
                     credentials: credentials.clone(),
                     capabilities: account.capabilities,
                 };
-                if store
-                    .update_account_with_receipt(&rotated, &account, || Some(()))
-                    .ok()
-                    .flatten()
-                    .is_some()
+                if let Ok(Some(binding)) =
+                    store.update_account_with_receipt(&rotated, account, || Some(()))
                 {
+                    *account = binding;
                     crate::music::invalidate_account_cache(provider, &rotated.profile.id);
                 }
             }
             if error.kind == ErrorKind::Revoked && !cancelled.load(Ordering::Relaxed) {
-                store.forget_music_account(&account)?;
+                store.forget_music_account(account)?;
             }
             return Err(error.into());
         }
     };
-    check_identity(&account, &session)?;
+    check_identity(account, &session)?;
 
     let deadline = session.credentials.renewal_deadline();
     let due = proactive
@@ -205,7 +215,7 @@ pub(super) fn restore_connection(
     let renewal_error = if due && !cancelled.load(Ordering::Relaxed) {
         match providers::renew(&mut session, cancelled) {
             Ok(()) => {
-                check_identity(&account, &session)?;
+                check_identity(account, &session)?;
                 None
             }
             // The current session just passed verification. A failed early exchange
@@ -226,22 +236,18 @@ pub(super) fn restore_connection(
     let changed = session.credentials != saved_credentials
         || session.profile != account.profile
         || session.capabilities != account.capabilities;
-    let binding = if changed {
-        let binding = store
-            .update_account_with_receipt(&session, &account, || Some(()))?
+    if changed {
+        *account = store
+            .update_account_with_receipt(&session, account, || Some(()))?
             .ok_or_else(missing_account)?;
         crate::music::invalidate_account_cache(provider, &session.profile.id);
-        binding
-    } else {
-        if store.account(provider, &account.profile.id)?.as_ref() != Some(&account) {
-            return Err(missing_account());
-        }
-        account
-    };
+    } else if store.account(provider, &account.profile.id)?.as_ref() != Some(&*account) {
+        return Err(missing_account());
+    }
     if let Some(error) = renewal_error {
         return Err(error.into());
     }
-    Ok((session, binding))
+    Ok((session, account.clone()))
 }
 
 pub(super) fn read_current_credentials(

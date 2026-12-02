@@ -299,10 +299,10 @@ impl MainView {
         let task = cx.spawn(async move |view, cx| {
             let (sender, receiver) = async_channel::bounded(1);
             let cached_request = work.clone();
-            let result = if !update_active && let Some(profile) = query.profile.clone() {
+            let result = if let Some(profile) = query.profile.clone() {
                 cx.background_executor().spawn(crate::state::refresh_connected_feed(
                     (*cached_request).clone(),
-                    sender,
+                    (!update_active).then_some(sender),
                     query.provider,
                     profile,
                 ))

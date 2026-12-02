@@ -11,7 +11,7 @@ use crate::{
 
 use super::{
     ActiveSession, HomeContent, Intent, Issue, Request, home::read_snapshot, input_issue,
-    missing_account, recovery::restore_connection,
+    missing_account, recovery::restore_connection_with_receipt,
 };
 
 #[cfg(test)]
@@ -59,6 +59,15 @@ impl HomeSourceRequest {
             store.forget_music_account(binding)?;
         }
         let content = self.0.bound_home_content(store, binding, result);
+        self.connected_source_outcome(store, binding, content)
+    }
+
+    fn connected_source_outcome(
+        &self,
+        store: &Store,
+        binding: &Account,
+        content: Result<HomeContent, Issue>,
+    ) -> Result<HomeSourceOutcome, Issue> {
         let current = store.account(binding.provider, &binding.profile.id)?;
         self.0.check_cancelled()?;
         if current
@@ -111,7 +120,7 @@ impl HomeSourceRequest {
 
 pub(crate) async fn refresh_connected_feed(
     request: HomeSourceRequest,
-    cached: Sender<Snapshot>,
+    cached: Option<Sender<Snapshot>>,
     provider: ProviderId,
     profile: String,
 ) -> Result<HomeSourceOutcome, Issue> {
@@ -121,26 +130,36 @@ pub(crate) async fn refresh_connected_feed(
         provider,
         profile,
         Store::open_default,
-        |store, account, cancelled| restore_connection(store, account, cancelled, false),
+        |store, account, cancelled, receipt| {
+            restore_connection_with_receipt(store, account, cancelled, false, receipt)
+        },
     )
     .await
 }
 
 async fn refresh_connected_feed_with(
     request: HomeSourceRequest,
-    cached: Sender<Snapshot>,
+    cached: Option<Sender<Snapshot>>,
     provider: ProviderId,
     profile: String,
     open: impl FnOnce() -> Result<Store, StoreError> + Send + 'static,
-    restore: impl FnOnce(&Store, &Account, &AtomicBool) -> Result<(Session, Account), Issue>
+    restore: impl FnOnce(
+        &Store,
+        &Account,
+        &AtomicBool,
+        &mut Option<Account>,
+    ) -> Result<(Session, Account), Issue>
     + Send
     + 'static,
 ) -> Result<HomeSourceOutcome, Issue> {
+    let require_fallback_binding = cached.is_none();
     let prepare = request.clone();
     let (store, account) = crate::runtime::database()
         .spawn(move || {
             let store = open().map_err(Issue::Storage)?;
-            if let Ok(Some(snapshot)) = prepare.cached(&store, provider, Some(&profile)) {
+            if let Some(cached) = cached
+                && let Ok(Some(snapshot)) = prepare.cached(&store, provider, Some(&profile))
+            {
                 let _ = cached.try_send(snapshot);
             }
             prepare.0.check_cancelled()?;
@@ -152,25 +171,41 @@ async fn refresh_connected_feed_with(
         .await?;
 
     let account_request = request.clone();
-    let (store, account, restored) = crate::runtime::network()
+    let (store, account, restored, receipt) = crate::runtime::network()
         .spawn(move || {
-            let restored = restore(&store, &account, account_request.0.cancel_flag());
-            (store, account, restored)
+            let mut receipt = None;
+            let restored = restore(
+                &store,
+                &account,
+                account_request.0.cancel_flag(),
+                &mut receipt,
+            );
+            (store, account, restored, receipt)
         })
         .await;
 
     let check = request.clone();
     let (store, ready) = crate::runtime::database()
         .spawn(move || {
-            let ready = check.0.prepare_restored_home(&store, &account, restored)?;
-            if matches!(ready, ControlFlow::Break(_)) {
-                check.connected_source_current(&store, &account)?;
-            }
+            let ready = match check.0.prepare_restored_home(&store, &account, restored)? {
+                ControlFlow::Break((_, content)) if require_fallback_binding => {
+                    ControlFlow::Break(check.connected_source_outcome(
+                        &store,
+                        receipt.as_ref().unwrap_or(&account),
+                        Ok(content),
+                    )?)
+                }
+                ControlFlow::Break((_, content)) => {
+                    check.connected_source_current(&store, &account)?;
+                    ControlFlow::Break(HomeSourceOutcome::Content(content))
+                }
+                ControlFlow::Continue(ready) => ControlFlow::Continue(ready),
+            };
             Ok::<_, Issue>((store, ready))
         })
         .await?;
     let (session, binding) = match ready {
-        ControlFlow::Break((_, content)) => return Ok(HomeSourceOutcome::Content(content)),
+        ControlFlow::Break(outcome) => return Ok(outcome),
         ControlFlow::Continue(ready) => ready,
     };
 
@@ -542,6 +577,103 @@ mod tests {
             request.finish_connected_source(&store, &current, revoked()),
             Ok(HomeSourceOutcome::Content(HomeContent::Empty(Issue::Provider(error)))) if error.kind == ErrorKind::Revoked
         ));
+        assert!(store.account_revoked(&current).unwrap());
+        assert!(
+            store
+                .cache(CacheScope::Account(provider, "own"))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn active_home_retry_discards_a_restore_error_after_rebind() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let path = directory.path().join("mediadeka.sqlite3");
+        let writer = Connection::open(&path).unwrap();
+        let provider = ProviderId::YouTubeMusic;
+        let capabilities = serde_json::to_string(&Capabilities {
+            home: true,
+            profile_selection: true,
+            device_code: false,
+        })
+        .unwrap();
+        writer.execute(
+            "INSERT INTO account (provider, profile_id, display_name, capabilities, credential_ref)
+             VALUES (?1, 'own', 'YouTube', ?2, 'old')",
+            params![provider.as_str(), capabilities],
+        ).unwrap();
+        writer
+            .execute(
+                "INSERT INTO account_source (provider, profile_id) VALUES (?1, 'own')",
+                [provider.as_str()],
+            )
+            .unwrap();
+        let original = store.preferred_account(provider).unwrap().unwrap();
+        let expected = snapshot("cached", 1);
+        assert!(
+            store
+                .save_bound_cache(&original, &expected, || Some(()))
+                .unwrap()
+        );
+
+        let retry = |authoritative| {
+            let path = path.clone();
+            let working_store = store.clone();
+            let original = original.clone();
+            crate::runtime::wait(refresh_connected_feed_with(
+                HomeSourceRequest::default(),
+                None,
+                provider,
+                "own".into(),
+                move || Ok(working_store),
+                move |store, account, cancelled, receipt| {
+                    assert!(account.same_binding(&original));
+                    Connection::open(path).unwrap().execute(
+                        "UPDATE account SET credential_ref='new' WHERE provider=?1 AND profile_id='own'",
+                        [provider.as_str()],
+                    ).unwrap();
+                    if authoritative {
+                        let current = store.preferred_account(provider).unwrap().unwrap();
+                        assert!(!current.same_binding(account));
+                        assert!(store.forget_music_account(&current).unwrap());
+                        return restore_connection_with_receipt(
+                            store, account, cancelled, false, receipt,
+                        );
+                    }
+                    *receipt = Some(account.clone());
+                    Err(ProviderError {
+                        kind: ErrorKind::Revoked,
+                        message: "Restore fixture".into(),
+                    }
+                    .into())
+                },
+            ))
+        };
+        assert!(matches!(
+            retry(false),
+            Ok(HomeSourceOutcome::Obsolete {
+                still_connected: true
+            })
+        ));
+        let current = store.preferred_account(provider).unwrap().unwrap();
+        assert!(!current.same_binding(&original));
+        assert!(!store.account_revoked(&current).unwrap());
+        assert_eq!(
+            store.cache(CacheScope::Account(provider, "own")).unwrap(),
+            Some(expected)
+        );
+
+        writer
+            .execute(
+                "UPDATE account SET credential_ref='old' WHERE provider=?1 AND profile_id='own'",
+                [provider.as_str()],
+            )
+            .unwrap();
+        assert!(
+            matches!(retry(true), Ok(HomeSourceOutcome::Content(HomeContent::Empty(Issue::Provider(error)))) if error.kind == ErrorKind::Revoked)
+        );
         assert!(store.account_revoked(&current).unwrap());
         assert!(
             store
