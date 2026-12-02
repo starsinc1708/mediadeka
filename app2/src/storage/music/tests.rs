@@ -8,6 +8,215 @@ use crate::{
 const PROVIDER: ProviderId = ProviderId::YandexMusic;
 const REGION: &str = "RU";
 
+#[test]
+fn sweeps_only_expired_completed_empty_matches_without_retiring_a_lease() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let mut connection = store.connect().unwrap();
+    let started = crate::music::now() + 60;
+    let lease = started + 300;
+    let expires = started + 3600;
+    let match_ref =
+        |id: u32| ObjectRef::native(PROVIDER, ObjectKind::Track, id.to_string()).unwrap();
+    let read = |object: &ObjectRef| {
+        store
+            .music_match::<serde_json::Value>(REGION, object)
+            .unwrap()
+    };
+    let row_exists = |connection: &Connection, object: &ObjectRef| {
+        connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM music_match
+                 WHERE region=?1 AND provider=?2 AND kind=?3 AND object_id=?4)",
+                params![
+                    REGION,
+                    PROVIDER.as_str(),
+                    ObjectKind::Track.path(),
+                    object.id
+                ],
+                |row| row.get::<_, bool>(0),
+            )
+            .unwrap()
+    };
+    let expired = match_ref(1);
+    let alias = match_ref(2);
+    let positive = match_ref(3);
+    let reclaimed = match_ref(4);
+    let lease_only = match_ref(5);
+    let legacy_empty = match_ref(6);
+    let waiting = match_ref(7);
+    let stale_alias = match_ref(8);
+    let empty = serde_json::json!({"links": []});
+    let links = serde_json::json!({"links": [{"platform": "spotify", "evidence": "ISRC"}]});
+    for source in [&expired, &positive, &reclaimed, &lease_only, &waiting] {
+        assert!(
+            store
+                .claim_music_match(REGION, source, started, lease)
+                .unwrap()
+        );
+    }
+    store
+        .save_music_match(
+            REGION,
+            &[expired.clone(), alias.clone()],
+            lease,
+            expires,
+            &empty,
+        )
+        .unwrap();
+    store
+        .save_music_match(
+            REGION,
+            std::slice::from_ref(&positive),
+            lease,
+            expires,
+            &links,
+        )
+        .unwrap();
+    store
+        .save_music_match(
+            REGION,
+            std::slice::from_ref(&reclaimed),
+            lease,
+            expires,
+            &empty,
+        )
+        .unwrap();
+    store
+        .save_music_match(
+            REGION,
+            std::slice::from_ref(&waiting),
+            lease,
+            expires + 3600,
+            &empty,
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO music_match (region, provider, kind, object_id, retry_at, payload)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                REGION,
+                PROVIDER.as_str(),
+                ObjectKind::Track.path(),
+                legacy_empty.id,
+                timestamp(expires),
+                empty.to_string()
+            ],
+        )
+        .unwrap();
+    assert_eq!(read(&expired).unwrap()["completed_empty_retry_at"], expires);
+    assert_eq!(read(&alias), Some(empty.clone()));
+    assert_eq!(read(&positive), Some(links.clone()));
+
+    *store.music_match_sweep_after.lock().unwrap() = 0;
+    assert_eq!(
+        store
+            .sweep_completed_empty_matches(&mut connection, timestamp(expires - 1))
+            .unwrap(),
+        0
+    );
+    assert!(row_exists(&connection, &expired));
+
+    let replacement_lease = expires + 300;
+    assert!(
+        store
+            .claim_music_match(REGION, &reclaimed, expires, replacement_lease)
+            .unwrap()
+    );
+    store
+        .save_music_match(
+            REGION,
+            &[reclaimed.clone(), stale_alias.clone()],
+            lease,
+            u64::MAX,
+            &links,
+        )
+        .unwrap();
+    assert!(!row_exists(&connection, &stale_alias));
+    *store.music_match_sweep_after.lock().unwrap() = 0;
+    assert_eq!(
+        store
+            .sweep_completed_empty_matches(&mut connection, timestamp(replacement_lease + 1))
+            .unwrap(),
+        1
+    );
+    assert!(!row_exists(&connection, &expired));
+    assert_eq!(read(&legacy_empty), Some(empty.clone()));
+    assert_eq!(read(&alias), Some(empty));
+    assert_eq!(read(&positive), Some(links.clone()));
+    assert!(row_exists(&connection, &waiting));
+    assert!(row_exists(&connection, &lease_only));
+    assert_eq!(
+        read(&reclaimed).unwrap()["completed_empty_retry_at"],
+        expires
+    );
+
+    for (source, token) in [(&reclaimed, replacement_lease), (&lease_only, lease)] {
+        store
+            .save_music_match(
+                REGION,
+                std::slice::from_ref(source),
+                token,
+                u64::MAX,
+                &links,
+            )
+            .unwrap();
+        assert_eq!(read(source), Some(links.clone()));
+    }
+    assert!(
+        store
+            .claim_music_match(
+                REGION,
+                &expired,
+                replacement_lease + 1,
+                replacement_lease + 301
+            )
+            .unwrap()
+    );
+    assert!(read(&expired).is_none());
+}
+
+#[test]
+fn successful_match_saves_advance_a_bounded_sweep_across_store_clones() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let connection = store.connect().unwrap();
+    for id in 1..=MATCH_SWEEP_ROWS {
+        connection
+            .execute(
+                "INSERT INTO music_match (region, provider, kind, object_id, retry_at)
+                 VALUES (?1, ?2, 'track', ?3, 1)",
+                params![REGION, PROVIDER.as_str(), id.to_string()],
+            )
+            .unwrap();
+    }
+    connection
+        .execute(
+            "INSERT INTO music_match (region, provider, kind, object_id, retry_at, payload)
+             VALUES (?1, ?2, 'track', '1000', 0, '{\"links\":[],\"completed_empty_retry_at\":0}')",
+            params![REGION, PROVIDER.as_str()],
+        )
+        .unwrap();
+    let count = || {
+        connection
+            .query_row("SELECT count(*) FROM music_match", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    let save = |handle: Store, id: &str| {
+        let source = ObjectRef::native(PROVIDER, ObjectKind::Track, id.to_owned()).unwrap();
+        handle
+            .save_music_match(REGION, &[source], 1, u64::MAX, &"verified")
+            .unwrap();
+    };
+    save(store.clone(), "1");
+    assert_eq!(count(), MATCH_SWEEP_ROWS + 1);
+    save(store.clone(), "2");
+    assert_eq!(count(), MATCH_SWEEP_ROWS);
+}
+
 fn connect(store: &Store, profile: &str) -> Account {
     let capabilities = serde_json::to_string(&Capabilities {
         home: true,

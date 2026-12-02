@@ -34,7 +34,7 @@ pub(crate) mod test_support;
 use std::{
     fmt, fs, io,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 
@@ -191,6 +191,7 @@ const MIGRATIONS: &[&[&str]] = &[
 #[derive(Clone, Debug)]
 pub(crate) struct Store {
     database: PathBuf,
+    music_match_sweep_after: Arc<Mutex<i64>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -293,11 +294,16 @@ impl From<serde_json::Error> for StoreError {
 type Result<T> = std::result::Result<T, StoreError>;
 
 impl Store {
+    fn with_database(database: PathBuf) -> Self {
+        Self {
+            database,
+            music_match_sweep_after: Arc::default(),
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn versioned_fixture(directory: &Path, version: usize) -> Result<Self> {
-        let store = Self {
-            database: directory.join(DATABASE),
-        };
+        let store = Self::with_database(directory.join(DATABASE));
         let mut connection = store.connect()?;
         let transaction = connection.transaction()?;
         for sql in MIGRATIONS[..version]
@@ -380,9 +386,7 @@ impl Store {
 
     pub(crate) fn open(directory: impl AsRef<Path>) -> Result<Self> {
         fs::create_dir_all(directory.as_ref())?;
-        let store = Self {
-            database: directory.as_ref().join(DATABASE),
-        };
+        let store = Self::with_database(directory.as_ref().join(DATABASE));
         let mut connection = store.connect()?;
         if schema_version(&connection)? < MIGRATIONS.len() {
             let transaction =

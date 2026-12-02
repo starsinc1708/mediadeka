@@ -9,6 +9,8 @@ sources:
   - app2/src/music/library/playlist_source.rs
   - app2/src/storage/home_cache.rs
   - app2/src/storage/lyrics.rs
+  - app2/src/storage/music.rs
+  - app2/src/storage/music/tests.rs
   - app2/src/storage/playlists/imports/cache.rs
   - app2/src/music/lyrics/request/pending.rs
   - app2/src/storage/sound_cache.rs
@@ -193,6 +195,15 @@ fallback после ошибки, прямой вход/reconnect и стары�
   защищают лимит размера, включая уже открытые связи старой версии.
   Слишком большая новая подборка возвращается вызывающему, а прежний
   снимок остаётся доступен при запуске или при сбое сети.
+- Истёкшие пустые сопоставления `music_match` очищаются после последующих
+  успешных записей результатов. Завершение помечает исходный пустой ответ
+  его конечным `retry_at`. При новом claim значение `retry_at` меняется и
+  прежняя метка теряет силу. Старый writer может читать ответ и обновлять
+  срок по тем же правилам. Очистка проходит до 64 строк по диапазону `rowid`
+  за раз и возобновляется с предыдущей позиции в текущем профиле. Если
+  writer занят, проход пропускается. Положительные ссылки, записи без
+  метки, активные попытки, публичные псевдонимы и identity сохраняются.
+  Это срок жизни завершённых пустых ответов при дальнейшей работе с кэшем.
 - Повторные `Retry-After` ограничены одним часом; cooldown применяется к
   408, 425, 429, 500, 502, 503 и 504. Счётчики `rate_limits` и
   `cooldown_blocks` входят в `telemetry::Received`.
@@ -216,6 +227,10 @@ fallback после ошибки, прямой вход/reconnect и стары�
 ## Verification
 
 - `playback::worker::driver::resolve::download::transfer::slots::tests::process_death_releases_the_key_and_preserves_its_slot` проверяет межпроцессную блокировку и восстановление после принудительного завершения дочернего процесса; это не моделирование потери питания или гарантии записи файловой системы.
+- `storage::music::tests::sweeps_only_expired_completed_empty_matches_without_retiring_a_lease`
+  проверяет истечение, прежние записи, повторный claim, позднее завершение
+  и сохранение действующих ссылок. Соседний тест проверяет ограниченный
+  проход через общий курсор у двух экземпляров одного `Store`.
 - `playback::worker::driver::resolve::download::transfer::slots::tests`
   проверяет повторное открытие профиля при активном claim, вытеснение
   старейшей свободной пары и отказ повторного использования места при

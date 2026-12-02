@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -74,6 +76,7 @@ const CATALOG_DISCOVERY_SLOTS: &str = "slot GLOB 'catalog-discovery:*'";
 const CATALOG_DISCOVERY_LIMIT: i64 = 256;
 const CATALOG_DISCOVERY_DISK_BYTES: i64 = 64 * 1_024;
 const CATALOG_DISCOVERY_INTERVAL_MS: i64 = 60_000;
+const MATCH_SWEEP_ROWS: i64 = 64;
 
 pub(crate) enum CatalogSave {
     Stored {
@@ -546,7 +549,9 @@ impl Store {
         let mut connection = self.connect()?;
         let transaction = connection.transaction()?;
         let written = transaction.execute(
-            "UPDATE music_match SET retry_at=?5,payload=?6
+            "UPDATE music_match SET retry_at=?5,
+                payload=CASE WHEN ?5 < ?8 AND ?6 = '{\"links\":[]}'
+                THEN json_set(?6, '$.completed_empty_retry_at', CAST(?5 AS INTEGER)) ELSE ?6 END
              WHERE region=?1 AND provider=?2 AND kind=?3 AND object_id=?4 AND retry_at=?7",
             params![
                 region,
@@ -555,7 +560,8 @@ impl Store {
                 source.id,
                 retry_at,
                 payload,
-                lease
+                lease,
+                i64::MAX
             ],
         )?;
         if written != 0 {
@@ -578,7 +584,46 @@ impl Store {
             }
         }
         transaction.commit()?;
+        if written != 0 && connection.busy_timeout(Duration::ZERO).is_ok() {
+            let _ =
+                self.sweep_completed_empty_matches(&mut connection, timestamp(crate::music::now()));
+        }
         Ok(())
+    }
+
+    fn sweep_completed_empty_matches(
+        &self,
+        connection: &mut Connection,
+        now: i64,
+    ) -> Result<usize> {
+        let Ok(mut after) = self.music_match_sweep_after.try_lock() else {
+            return Ok(0);
+        };
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let last: Option<i64> = transaction.query_row(
+            "SELECT max(rowid) FROM (
+                SELECT rowid FROM music_match WHERE rowid > ?1 ORDER BY rowid LIMIT ?2
+             )",
+            params![*after, MATCH_SWEEP_ROWS],
+            |row| row.get(0),
+        )?;
+        let removed = if let Some(last) = last {
+            transaction.execute(
+                "DELETE FROM music_match WHERE rowid > ?1 AND rowid <= ?2
+                   AND retry_at <= ?3 AND retry_at < ?4
+                   AND CASE WHEN json_valid(payload) THEN
+                       json_type(payload, '$.completed_empty_retry_at') = 'integer'
+                       AND json_extract(payload, '$.completed_empty_retry_at') = retry_at
+                       AND json_remove(payload, '$.completed_empty_retry_at') = '{\"links\":[]}'
+                   ELSE 0 END",
+                params![*after, last, now, i64::MAX],
+            )?
+        } else {
+            0
+        };
+        transaction.commit()?;
+        *after = last.unwrap_or(0);
+        Ok(removed)
     }
 }
 

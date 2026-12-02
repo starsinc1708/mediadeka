@@ -522,9 +522,7 @@ mod tests {
         const PREVIOUS_SCHEMA: usize = 11;
 
         let directory = tempfile::tempdir().unwrap();
-        let legacy = Store {
-            database: directory.path().join(DATABASE),
-        };
+        let legacy = Store::with_database(directory.path().join(DATABASE));
         let connection = legacy.connect().unwrap();
         for migration in MIGRATIONS[..PREVIOUS_SCHEMA]
             .iter()

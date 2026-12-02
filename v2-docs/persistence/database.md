@@ -8,6 +8,7 @@ sources:
   - app2/src/storage/home_cache.rs
   - app2/src/storage/library_projection.rs
   - app2/src/storage/lyrics.rs
+  - app2/src/storage/music.rs
   - app2/src/storage/playlists.rs
   - app2/src/storage/playlists/imports/cache.rs
   - app2/src/storage/queue_resume.rs
@@ -73,6 +74,11 @@ journal_mode = WAL;
   записано до сети и ждёт повтора. Чтения накладывают только `state=1`.
 - `Store::open_default` кэширует открытый профиль на процесс: повторные
   вызовы не повторяют проверку схемы и очистку `.part`.
+- Завершённый пустой `music_match` хранит в JSON метку конечного `retry_at`.
+  Очистка требует истечения этого значения и его совпадения с текущей
+  колонкой. Lease и проверка позднего завершения работают по прежнему
+  `retry_at`; метку получает только исходная запись, подтверждённая
+  транзакцией. Клоны default Store используют один курсор очистки в памяти.
 - Вкладки медиатеки строят SQL-проекцию в отдельной базе в памяти.
   Снимок объединяет локальные и провайдерские строки по
   подтверждённым связям.
