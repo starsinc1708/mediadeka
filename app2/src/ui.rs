@@ -161,6 +161,24 @@ pub fn open_capture_window(
 }
 
 #[cfg(feature = "capture")]
+struct SilentPlayerSpecimen {
+    player: gpui::Entity<PlayerBar>,
+}
+
+#[cfg(feature = "capture")]
+impl Render for SilentPlayerSpecimen {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .bg(rgb(fluid_glass::tokens::CANVAS))
+            .flex()
+            .flex_col()
+            .justify_end()
+            .child(self.player.clone())
+    }
+}
+
+#[cfg(feature = "capture")]
 pub fn open_silent_player_capture(
     cx: &mut App,
     layout: CaptureLayout,
@@ -182,7 +200,7 @@ pub fn open_silent_player_capture(
     let handle = cx.open_window(options, move |_, cx| {
         let player = PlayerBar::new(true, cx);
         player.update(cx, |bar, cx| bar.set_silent_capture(playing, cx));
-        player
+        cx.new(|_| SilentPlayerSpecimen { player })
     })?;
     Ok(handle.into())
 }
