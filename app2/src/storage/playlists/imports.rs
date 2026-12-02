@@ -1,5 +1,9 @@
 mod cache;
 
+pub(in crate::storage) use cache::{
+    BUDGET_MIGRATION as TAG_CACHE_BUDGET_MIGRATION, install_budget as install_tag_cache_budget,
+};
+
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet, hash_map::Entry},

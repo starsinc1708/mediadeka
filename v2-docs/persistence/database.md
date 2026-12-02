@@ -9,6 +9,7 @@ sources:
   - app2/src/storage/library_projection.rs
   - app2/src/storage/lyrics.rs
   - app2/src/storage/playlists.rs
+  - app2/src/storage/playlists/imports/cache.rs
   - app2/src/storage/queue_resume.rs
   - app2/src/storage/sound_cache.rs
   - app2/src/storage/video_resume.rs
@@ -97,7 +98,7 @@ journal_mode = WAL;
 | Аккаунты | `account`, `startup`, `account_source`, `credential_staging`, `credential_cleanup`, `music_revoked` |
 | Избранное | `liked_local_record`, `liked_remote_change`, `confirmed_track_link`, `like_destinations` |
 | Каталог | `home_cache`, `music_snapshot`, `music_match`, `music_public_alias` |
-| Медиатека | `local_playlist`, `local_playlist_folder`, `local_playlist_track`, `favorite_track`, `local_tag_cache` |
+| Медиатека | `local_playlist`, `local_playlist_folder`, `local_playlist_track`, `favorite_track`, `local_tag_cache`, `local_tag_cache_budget` |
 | История | `listening_history`, `collection_listening`, `queue_resume`, `local_video_resume` |
 | Панель | `pinned_object`, `right_panel` |
 | Восстановление записей интерфейса | `local_change`, `invalid_local_change` |

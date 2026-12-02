@@ -7,6 +7,7 @@ sources:
   - app2/src/playlist/library/folders/windows.rs
   - app2/src/storage/playlists/folders.rs
   - app2/src/storage/playlists/imports.rs
+  - app2/src/storage/playlists/imports/cache.rs
 depends_on:
   - persistence.database
   - runtime.executors
@@ -77,6 +78,8 @@ pub(crate) fn apply_local_folder_changes(
   Ошибка канонизации, отличная от `NotFound`, сохраняет строки индекса.
 - Каталоги пересканируются только по сообщённому поддереву.
 - Стейджинг дедуплицирует пути, полученные из события каталога и файла.
+- После вытеснения из кэша импорт при следующем сканировании читает теги
+  из файла. Отображаемые метаданные остаются в снимке плейлиста.
 - Полный скан выполняется при первом подключении, отсутствии watcher,
   переполнении, ошибке, конфликте ревизии и каждые 10 минут.
 - Полный скан пустой читаемой точки монтирования сохраняет последний снимок.
