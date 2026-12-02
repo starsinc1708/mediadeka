@@ -21,7 +21,7 @@ const UIA_ROOT_OBJECT_ID: isize = -25;
 
 thread_local! {
     static SELECTION: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
-    static OFFSCREEN_OPEN: Cell<bool> = const { Cell::new(false) };
+    static OFFSCREEN_CHILD: Cell<bool> = const { Cell::new(false) };
 }
 
 pub(in crate::ui::video) fn take_visual_selection() -> Option<PathBuf> {
@@ -29,14 +29,14 @@ pub(in crate::ui::video) fn take_visual_selection() -> Option<PathBuf> {
 }
 
 pub(in crate::ui::video) fn visual_open_active() -> bool {
-    OFFSCREEN_OPEN.get()
+    OFFSCREEN_CHILD.get()
 }
 
-struct OffscreenOpen;
+struct OffscreenChild;
 
-impl Drop for OffscreenOpen {
+impl Drop for OffscreenChild {
     fn drop(&mut self) {
-        OFFSCREEN_OPEN.set(false);
+        OFFSCREEN_CHILD.set(false);
     }
 }
 
@@ -76,9 +76,12 @@ fn native_silent_local_video_visual() {
 
     let result = Arc::new(Mutex::new(None));
     let completed = Arc::clone(&result);
+    assert!(!OFFSCREEN_CHILD.replace(true));
+    let _offscreen = OffscreenChild;
     application()
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx| {
+            assert!(visual_open_active());
             cx.spawn(async move |cx| {
                 let result = check(cx, valid, invalid, &output, width, height).await;
                 *completed.lock().unwrap() = Some(result);
@@ -271,8 +274,6 @@ async fn open_from_toolbar(
     cx: &mut AsyncApp,
     deadline: Instant,
 ) -> gpui::Result<WindowHandle<VideoWindow>> {
-    assert!(!OFFSCREEN_OPEN.replace(true));
-    let _offscreen = OffscreenOpen;
     assert!(SELECTION.replace(Some(path)).is_none());
     let activation = activate(main.into(), OPEN, cx);
     let remaining = take_visual_selection();
