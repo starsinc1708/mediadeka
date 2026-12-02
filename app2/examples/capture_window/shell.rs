@@ -35,14 +35,29 @@ enum Scope {
     All,
     History(HistoryChecks),
     Search,
+    SearchEmpty,
 }
 
 impl Scope {
-    fn includes(self, kind: Kind) -> bool {
+    fn includes(self, entry: &ShellScene) -> bool {
+        let kind = entry.kind;
         match self {
             Self::All => true,
             Self::History(_) => matches!(kind, Kind::HistoryDesktop | Kind::HistoryMinimum),
             Self::Search => matches!(kind, Kind::Search),
+            Self::SearchEmpty => matches!(kind, Kind::Search) && entry.scene.dpi == 96,
+        }
+    }
+
+    fn open_window(
+        self,
+        cx: &mut gpui::App,
+        layout: CaptureLayout,
+    ) -> gpui::Result<WindowHandle<MainView>> {
+        if matches!(self, Self::SearchEmpty) {
+            mediadeka::open_capture_window_for_native_resize(cx, layout)
+        } else {
+            mediadeka::open_capture_window(cx, layout)
         }
     }
 }
@@ -227,33 +242,42 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
             Scope::History(HistoryChecks::Accessibility)
         }
         Some(flag) if flag == "--search-only" && args.next().is_none() => Scope::Search,
+        Some(flag) if flag == "--search-empty-only" && args.next().is_none() => Scope::SearchEmpty,
         Some(_) => return Err(io::Error::other("Лишний аргумент кадров оболочки.").into()),
     };
     fs::create_dir_all(&output)?;
     let profile = tempfile::tempdir()?;
-    let wav = profile.path().join("Awake.wav");
-    write_silence(&wav)?;
-    let id = mediadeka::seed_playlist_capture(profile.path(), &vec![wav; 240])?;
+    let playlist = if matches!(scope, Scope::SearchEmpty) {
+        None
+    } else {
+        let wav = profile.path().join("Awake.wav");
+        write_silence(&wav)?;
+        Some(mediadeka::seed_playlist_capture(
+            profile.path(),
+            &vec![wav; 240],
+        )?)
+    };
     // The capture process owns the isolated profile before GPUI starts its workers.
     unsafe { std::env::set_var("MEDIADEKA_PROFILE_DIR", profile.path()) };
     mediadeka::application().run(move |cx| {
-        let anchor = mediadeka::open_capture_window(
-            cx,
-            CaptureLayout {
-                width: 800.,
-                height: 400.,
-                reduced_motion: true,
-            },
-        )
-        .unwrap_or_else(|error| fail(error));
+        let anchor = scope
+            .open_window(
+                cx,
+                CaptureLayout {
+                    width: 800.,
+                    height: 400.,
+                    reduced_motion: true,
+                },
+            )
+            .unwrap_or_else(|error| fail(error));
         cx.spawn(async move |cx| {
             let _profile = profile;
             let result: gpui::Result<()> = async {
-                if matches!(scope, Scope::History(_)) {
+                if let (Scope::History(_), Some(id)) = (scope, playlist) {
                     anchor.update(cx, |view, _, _| view.seed_history_for_capture(id))??;
                 }
-                for entry in SCENES.iter().filter(|entry| scope.includes(entry.kind)) {
-                    capture(*entry, id, &output, scope, cx).await?;
+                for entry in SCENES.iter().filter(|entry| scope.includes(entry)) {
+                    capture(*entry, playlist, &output, scope, cx).await?;
                 }
                 anchor.update(cx, |_, window, _| window.remove_window())?;
                 Ok(())
@@ -270,7 +294,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
 
 async fn capture(
     entry: ShellScene,
-    id: i64,
+    playlist: Option<i64>,
     output: &Path,
     scope: Scope,
     cx: &mut AsyncApp,
@@ -282,7 +306,7 @@ async fn capture(
     let directory = output.join(scene.name);
     fs::create_dir_all(&directory)?;
     let window = cx.update(|cx| {
-        mediadeka::open_capture_window(
+        scope.open_window(
             cx,
             CaptureLayout {
                 width: scene.width,
@@ -305,10 +329,11 @@ async fn capture(
         return Ok(());
     }
     if matches!(entry.kind, Kind::Search) {
-        capture_search(window, raw, scene, &directory, cx).await?;
+        capture_search(window, raw, scene, &directory, scope, cx).await?;
         raw.update(cx, |_, window, _| window.remove_window())?;
         return Ok(());
     }
+    let id = playlist.ok_or_else(|| io::Error::other("Не подготовлен тестовый плейлист."))?;
     window.update(cx, |view, window, cx| {
         view.open_local_playlist_for_capture(id, window, cx);
         view.load_saved_state_for_capture(cx);
@@ -500,9 +525,16 @@ async fn capture_search(
     raw: AnyWindowHandle,
     scene: Scene,
     directory: &Path,
+    scope: Scope,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
-    super::lyrics::start_guest(window, cx).await?;
+    if matches!(scope, Scope::SearchEmpty) {
+        window.update(cx, |view, window, cx| {
+            view.start_home_skeleton_for_capture(window, cx)
+        })?;
+    } else {
+        super::lyrics::start_guest(window, cx).await?;
+    }
     super::sound::activate_accessibility(raw, cx)?;
     draw(raw, scene, None, cx)?;
     super::home::activate_control(raw, "home-search-page", cx)?;
@@ -522,6 +554,9 @@ async fn capture_search(
         || search_tabs(&tree).count() != 4
     {
         return Err(io::Error::other("В дереве поиска отсутствуют кнопка или категории.").into());
+    }
+    if matches!(scope, Scope::SearchEmpty) {
+        return capture_empty_search(window, raw, scene, directory, cx).await;
     }
     for key in ["a", "w", "a", "k", "e"] {
         search_key(raw, key, cx)?;
@@ -616,6 +651,62 @@ async fn capture_search(
         scene.name
     );
     Ok(())
+}
+
+async fn capture_empty_search(
+    window: WindowHandle<MainView>,
+    raw: AnyWindowHandle,
+    scene: Scene,
+    directory: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    for key in ["q", "z", "z", "q", "enter"] {
+        search_key(raw, key, cx)?;
+    }
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        let tree = raw
+            .update(cx, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.debug_a11y_tree_json()
+            })?
+            .ok_or_else(|| io::Error::other("Не построено дерево пустого поиска."))?;
+        if completed_empty_search(&serde_json::from_str(&tree)?) {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::other(format!(
+                "{}: запрос qzzq не показал итог поиска без результатов.",
+                scene.name
+            ))
+            .into());
+        }
+        delay(cx, 25).await;
+    }
+    let png = directory.join("search-empty.png");
+    draw(raw, scene, Some(&png), cx)?;
+    let tree = super::sound::accessibility(raw, &directory.join("search-empty-a11y.json"), cx)?;
+    if !completed_empty_search(&tree) {
+        return Err(io::Error::other("На итоговом кадре пропал статус пустого поиска.").into());
+    }
+    let (_, index, status, position) =
+        window.update(cx, |view, _, cx| view.playlist_state_for_capture(cx))?;
+    if index.is_some() || status != "idle" || position != 0. {
+        return Err(io::Error::other("Во время пустого поиска включился транспорт.").into());
+    }
+    Ok(())
+}
+
+fn completed_empty_search(tree: &serde_json::Value) -> bool {
+    use super::sound::node;
+
+    node(tree, "music-search-empty").is_some_and(|empty| {
+        empty["aria"]["role"] == "Status"
+            && empty["aria"]["label"]
+                == "В медиатеке ничего не найдено. Подключите площадку для поиска в её каталоге."
+    }) && node(tree, "home-search").is_some_and(|field| field["aria"]["value"] == "qzzq")
+        && node(tree, "music-search-prompt").is_none()
+        && node(tree, "music-search-loading").is_none()
 }
 
 fn has_awake(tree: &serde_json::Value) -> bool {
