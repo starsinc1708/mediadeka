@@ -229,6 +229,13 @@ mod tests {
 
     use super::*;
 
+    fn pre_budget_schema() -> usize {
+        MIGRATIONS
+            .iter()
+            .position(|migration| migration.contains(&SNAPSHOT_BUDGET_MIGRATION))
+            .unwrap()
+    }
+
     fn unix_seconds() -> i64 {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -337,7 +344,7 @@ mod tests {
     #[test]
     fn lyrics_snapshot_migration_trims_legacy_rows_and_refresh_moves_a_key_to_newest() {
         let profile = tempfile::tempdir().unwrap();
-        let store = Store::versioned_fixture(profile.path(), MIGRATIONS.len() - 1).unwrap();
+        let store = Store::versioned_fixture(profile.path(), pre_budget_schema()).unwrap();
         let versions: LyricsVersions = Lyrics::plain(Source::Lrclib, "Сохранённый текст").into();
         let payload = serde_json::to_string(&versions).unwrap();
         let now = unix_seconds();
@@ -407,7 +414,7 @@ mod tests {
     #[test]
     fn lyrics_snapshot_budget_applies_to_a_pre_migration_upsert_connection() {
         let profile = tempfile::tempdir().unwrap();
-        let previous = Store::versioned_fixture(profile.path(), MIGRATIONS.len() - 1).unwrap();
+        let previous = Store::versioned_fixture(profile.path(), pre_budget_schema()).unwrap();
         let legacy = previous.connect().unwrap();
         let now = unix_seconds();
         legacy
