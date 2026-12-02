@@ -148,17 +148,73 @@ mod focus_tests {
             )
         });
         cx.run_until_parked();
+        check_history_tab(window, cx);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires Windows native GPUI"]
+    fn native_history_tab_crosses_both_viewport_edges() {
+        const CHILD: &str = "MEDIADEKA_NATIVE_HISTORY_TAB_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let profile = tempfile::tempdir().unwrap();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "ui::history::focus_tests::native_history_tab_crosses_both_viewport_edges",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .env("MEDIADEKA_PROFILE_DIR", profile.path())
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+
+        let passed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let result = passed.clone();
+        crate::ui::application().run(move |cx| {
+            let window = crate::ui::open_capture_window(
+                cx,
+                crate::ui::CaptureLayout {
+                    width: 800.,
+                    height: 400.,
+                    reduced_motion: true,
+                },
+            )
+            .unwrap();
+            check_history_tab(window, cx);
+            result.store(true, std::sync::atomic::Ordering::Release);
+            cx.quit();
+        });
+        assert!(passed.load(std::sync::atomic::Ordering::Acquire));
+    }
+
+    fn check_history_tab(window: gpui::WindowHandle<MainView>, cx: &mut impl AppContext) {
         window
-            .update(cx, |view, window, cx| {
+            .update(cx, |view, _, cx| {
+                view.show_combined_home_for_capture(cx);
+                view.workspace
+                    .routes
+                    .push(crate::ui::workspace::Route::History);
                 view.history.apply((1..=90).rev().map(record).collect(), cx);
-                view.open_history_for_capture(window, cx);
+                cx.notify();
             })
             .unwrap();
-        cx.run_until_parked();
 
-        let draw = |cx: &mut gpui::TestAppContext| {
-            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+        let raw = gpui::AnyWindowHandle::from(window);
+        let draw = |cx: &mut _| {
+            raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))
                 .unwrap();
+        };
+        let key = |cx: &mut _, stroke| {
+            raw.update(cx, |_, window, cx| {
+                let key = gpui::Keystroke::parse(stroke).unwrap();
+                window.dispatch_keystroke(key, cx);
+            })
+            .unwrap();
         };
         let is_visible = |history: &HistoryUi, index| {
             let viewport = history.list.viewport_bounds();
@@ -169,6 +225,43 @@ mod focus_tests {
                     bounds.top() < viewport.bottom() && bounds.bottom() > viewport.top()
                 })
         };
+
+        draw(cx);
+        let (row, cover, title) = window
+            .update(cx, |view, window, cx| {
+                let index = (0..view.history.rows.len())
+                    .find(|index| is_visible(&view.history, *index))
+                    .expect("history has a visible row");
+                let mut stops = view.history.stops(index);
+                let row = stops.next().unwrap().clone();
+                let cover = stops.next().unwrap().clone();
+                let title = stops.next().unwrap().clone();
+                assert!(stops.next().is_none());
+                window.focus(&row, cx);
+                (row, cover, title)
+            })
+            .unwrap();
+        for (stroke, target) in [
+            ("tab", &cover),
+            ("tab", &title),
+            ("shift-tab", &cover),
+            ("shift-tab", &row),
+        ] {
+            draw(cx);
+            key(cx, stroke);
+            draw(cx);
+            window
+                .update(cx, |view, window, cx| {
+                    assert!(view.music_page() == Page::History);
+                    assert!(
+                        target.is_focused(window),
+                        "{stroke}: expected {target:?}, got {:?}; row {row:?}",
+                        window.focused(cx)
+                    );
+                    assert!(row.contains_focused(window, cx));
+                })
+                .unwrap();
+        }
 
         for reverse in [false, true] {
             window
@@ -183,7 +276,9 @@ mod focus_tests {
             draw(cx);
             let target = window
                 .update(cx, |view, window, cx| {
+                    assert!(view.music_page() == Page::History);
                     let history = &view.history;
+                    assert!(history.list.viewport_bounds().size.height > px(0.));
                     let visible =
                         (0..history.rows.len()).filter(|index| is_visible(history, *index));
                     let (index, adjacent) = if reverse {
@@ -211,7 +306,7 @@ mod focus_tests {
                 })
                 .unwrap();
             draw(cx);
-            cx.simulate_keystrokes(window.into(), if reverse { "shift-tab" } else { "tab" });
+            key(cx, if reverse { "shift-tab" } else { "tab" });
             draw(cx);
             window
                 .update(cx, |view, window, cx| {
@@ -248,7 +343,7 @@ mod focus_tests {
                 })
                 .unwrap();
             draw(cx);
-            cx.simulate_keystrokes(window.into(), if reverse { "shift-tab" } else { "tab" });
+            key(cx, if reverse { "shift-tab" } else { "tab" });
             draw(cx);
             window
                 .update(cx, |view, window, cx| {
