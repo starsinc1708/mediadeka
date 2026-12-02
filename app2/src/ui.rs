@@ -120,7 +120,7 @@ pub fn run_desktop() {
             cx.on_app_quit(|_| crate::runtime::disk().spawn(crate::soloist::shutdown))
                 .detach();
         }
-        match open_window(cx, INITIAL_SIZE, true, None, appearance) {
+        match open_window(cx, INITIAL_SIZE, WindowOpening::Visible, None, appearance) {
             Ok(_) => cx.activate(true),
             Err(error) => {
                 eprintln!("Не удалось открыть окно Mediadeka: {error:#}");
@@ -132,7 +132,13 @@ pub fn run_desktop() {
 
 pub fn open_main_window(cx: &mut App) -> gpui::Result<WindowHandle<MainView>> {
     Appearance::preload();
-    open_window(cx, INITIAL_SIZE, true, None, Appearance::startup())
+    open_window(
+        cx,
+        INITIAL_SIZE,
+        WindowOpening::Visible,
+        None,
+        Appearance::startup(),
+    )
 }
 
 #[cfg(feature = "capture")]
@@ -144,7 +150,22 @@ pub fn open_capture_window(
     open_window(
         cx,
         (layout.width, layout.height),
-        false,
+        WindowOpening::Offscreen,
+        Some(layout.reduced_motion),
+        Appearance::startup(),
+    )
+}
+
+#[cfg(all(feature = "capture", windows))]
+pub fn open_capture_window_for_native_resize(
+    cx: &mut App,
+    layout: CaptureLayout,
+) -> gpui::Result<WindowHandle<MainView>> {
+    Appearance::preload();
+    open_window(
+        cx,
+        (layout.width, layout.height),
+        WindowOpening::OffscreenWithNativeSizing,
         Some(layout.reduced_motion),
         Appearance::startup(),
     )
@@ -161,19 +182,28 @@ pub fn open_capture_window_visible(
     open_window(
         cx,
         (layout.width, layout.height),
-        true,
+        WindowOpening::Visible,
         Some(layout.reduced_motion),
         Appearance::startup(),
     )
 }
 
+enum WindowOpening {
+    Visible,
+    #[cfg(feature = "capture")]
+    Offscreen,
+    #[cfg(all(feature = "capture", windows))]
+    OffscreenWithNativeSizing,
+}
+
 fn open_window(
     cx: &mut App,
     (width, height): (f32, f32),
-    visible: bool,
+    opening: WindowOpening,
     fixed_motion: Option<bool>,
     appearance: Appearance,
 ) -> gpui::Result<WindowHandle<MainView>> {
+    let visible = matches!(opening, WindowOpening::Visible);
     crate::runtime::mark_foreground_thread();
     let opened = Instant::now();
     let requested_size = size(px(width), px(height));
@@ -207,8 +237,8 @@ fn open_window(
     appearance::install(cx, appearance);
     design_system::icons::install(cx);
     cx.open_window(options, move |window, cx| {
-        if !visible {
-            // Allocate a real D3D11 target for off-screen capture.
+        #[cfg(feature = "capture")]
+        if matches!(opening, WindowOpening::Offscreen) {
             window.resize(requested_size);
         }
         let view = cx.new(|cx| MainView::new(window, cx, visible, fixed_motion, appearance));

@@ -273,8 +273,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
     }
     let profile_path = profile.path().to_path_buf();
     mediadeka::application().run(move |cx| {
-        let anchor = mediadeka::open_capture_window(cx, layout(SCENES[1]))
-            .unwrap_or_else(|error| fail(error));
+        let anchor = open_studio_window(cx, SCENES[1], checks).unwrap_or_else(|error| fail(error));
         cx.spawn(async move |cx| {
             let mut failure = None;
             let only = env::var("MEDIADEKA_STUDIO_SCENE").ok();
@@ -329,6 +328,18 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
     Ok(())
 }
 
+fn open_studio_window(
+    cx: &mut gpui::App,
+    scene: Scene,
+    checks: Checks,
+) -> gpui::Result<WindowHandle<MainView>> {
+    if checks == Checks::NativeFullscreen {
+        mediadeka::open_capture_window_for_native_resize(cx, layout(scene))
+    } else {
+        mediadeka::open_capture_window(cx, layout(scene))
+    }
+}
+
 fn layout(scene: Scene) -> CaptureLayout {
     CaptureLayout {
         width: scene.width,
@@ -354,7 +365,7 @@ async fn capture(
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     fs::create_dir_all(output)?;
-    let window = cx.update(|cx| mediadeka::open_capture_window(cx, layout(scene)))?;
+    let window = cx.update(|cx| open_studio_window(cx, scene, checks))?;
     let raw = AnyWindowHandle::from(window);
     raw.update(cx, |_, window, _| native_dpi_change(window, scene))??
         .apply();
