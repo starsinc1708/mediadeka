@@ -302,6 +302,11 @@ impl Routes {
         self.history[self.position].route = route;
     }
 
+    pub(in crate::ui) fn restore(&mut self, route: Route) {
+        self.history = vec![Entry::new(route)];
+        self.select(0);
+    }
+
     pub(in crate::ui) fn state(&self) -> &PageState {
         &self.history[self.position].state
     }
@@ -399,6 +404,19 @@ impl Routes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restored_route_starts_a_new_history() {
+        let mut routes = Routes::default();
+        routes.push(Route::History);
+        routes.restore(Route::Settings);
+        assert!(routes.current() == &Route::Settings);
+        assert!(!routes.can_step(false));
+        assert!(!routes.can_step(true));
+        routes.push(Route::History);
+        routes.step(false);
+        assert!(routes.current() == &Route::Settings);
+    }
 
     #[test]
     fn old_navigation_entries_are_evicted_without_losing_the_current_route() {

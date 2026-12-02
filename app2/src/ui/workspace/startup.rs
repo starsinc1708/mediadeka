@@ -87,7 +87,7 @@ impl MainView {
                 {
                     if let Some(route) = route {
                         view.workspace.startup.last_route = Some(route.clone());
-                        view.workspace.routes.push(route);
+                        view.workspace.routes.restore(route);
                     }
                     view.show_route_with(true, cx);
                 }
