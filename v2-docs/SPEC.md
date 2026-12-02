@@ -632,7 +632,7 @@ $capture = './target/debug/examples/capture-window.exe'
 & $capture --lyrics-stage6 target/acceptance/fluid-glass-stage-2/listening <audio> <cover>
 ```
 
-Режимы capture: `--fluid-glass <каталог>` (по умолчанию All) с `--controls`, `--high-contrast`, `--details [--high-contrast]`, `--appearance` или `--visual` (81 комбинация палитра × паттерн), `--performance` (High 1920 × 1080 с GPU и памятью процесса); `--settings <каталог> [--high-contrast]`; `--login-ux <каталог> [--high-contrast]`; `--lyrics-stage6 [--karaoke | --high-contrast] <каталог> <аудио> [обложка]`; `--shell <каталог> [--history-only]`. Они проверяют реальные кадры GPUI/D3D11, клавиатуру, фокус, сохранение и перезапуск.
+Режимы capture: `--fluid-glass <каталог>` (по умолчанию All) с `--controls`, `--high-contrast`, `--details [--high-contrast]`, `--appearance` или `--visual` (81 комбинация палитра × паттерн), `--performance [--extended]` (High 1920 × 1080, отрисовка с чтением пикселей GPU и память процесса); `--settings <каталог> [--high-contrast]`; `--login-ux <каталог> [--high-contrast]`; `--lyrics-stage6 [--karaoke | --high-contrast] <каталог> <аудио> [обложка]`; `--shell <каталог> [--history-only]`. Они проверяют реальные кадры GPUI/D3D11, клавиатуру, фокус, сохранение и перезапуск.
 
 | Проверка | Текущий результат |
 | --- | --- |

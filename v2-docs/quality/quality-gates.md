@@ -9,6 +9,8 @@ sources:
   - app2/examples/capture_window/startup_timing.rs
   - app2/examples/capture_window/d3d11_fallback.rs
   - app2/examples/capture_window/release_a11y.rs
+  - app2/examples/capture_window/studio.rs
+  - app2/examples/capture_window/studio/quality.rs
   - app2/examples/capture_window/studio/visual.rs
   - app2/src/ui/workspace/startup.rs
   - app2/examples/capture_window/studio/visibility_power/soak.rs
@@ -74,6 +76,22 @@ Windows CI кэширует cargo registry, git-зависимости и `app2/
 Скрытая и свёрнутая фазы проверяют отсутствие Draw/Present при продолжающемся
 воспроизведении. Полное время offscreen рендера с readback измеряет
 отдельный режим `--performance`.
+
+`capture-window --fluid-glass <каталог> --performance --extended` добавляет
+120 последовательных замеров после стандартного прогона High 1920 × 1080
+при 96 DPI. Оба режима используют скрытое окно с локальной фикстурой без
+воспроизведения. Стандартные PNG и `quality-profile.json` сохраняют прежний
+формат, включая восемь отсчётов времени в JSON. В `quality-performance-extended.json`
+сохраняются исходные времена в порядке замера и P50/P95/P99 по ближайшему
+рангу `ceil(N × p / 100)`. Шаг фазы шейдера 40 мс задаёт последовательность
+кадров независимо от времени работы GPU.
+
+Каждый замер включает принудительную отрисовку GPUI, растеризацию на GPU и
+чтение пикселей обратно в память процесса. Кодирование PNG и экранный Present
+в этот интервал не входят. Сразу до и после серии записываются рабочий набор,
+private bytes и выделенная GPU-память текущего процесса по Windows PDH.
+Недоступный счётчик представлен `null`. Каждый отсчёт памяти описывает
+процесс в момент чтения счётчиков.
 
 На Windows тот же режим принимает `MEDIADEKA_VISIBILITY_SOAK_SECONDS` от 1 до
 3600 секунд. Для пятиминутного прогона из `app2/`:
