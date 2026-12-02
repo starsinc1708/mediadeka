@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 1 ]]; then
-    echo "Usage: bash scripts/Check-Desktop-Release.sh <package>" >&2
+if [[ $# -lt 1 || $# -gt 2 || ( $# == 2 && "$2" != --live-soloist ) ]]; then
+    echo "Usage: bash scripts/Check-Desktop-Release.sh <package> [--live-soloist]" >&2
     exit 2
 fi
 
+live_soloist="${2:-}"
 package="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
 repository="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 work="$(mktemp -d)"
@@ -222,8 +223,10 @@ run_native_test() {
 
 run_native_test playback::tests::unix::native_audio_transport_and_http_stream \
     "$work/audio-profile" "$work/native-audio.log"
-run_native_test soloist::install::unix::tests::live_desktop_install_from_spotify_cdn \
-    "$work/soloist-profile" "$work/native-spotify-installer.log"
+if [[ "$live_soloist" == --live-soloist ]]; then
+    run_native_test soloist::install::unix::tests::live_desktop_install_from_spotify_cdn \
+        "$work/soloist-profile" "$work/native-spotify-installer.log"
+fi
 
 jellyfin_test=playback::tests::unix::native_jellyfin_plays_authenticated_stream_from_saved_profile
 if [[ "$(uname -s)" == Linux ]]; then
