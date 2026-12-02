@@ -53,11 +53,18 @@ impl LibraryTab {
 
 impl CollectionViews {
     pub(super) fn get(&self, kind: CollectionKind) -> CollectionDisplay {
+        self.saved(kind).unwrap_or_default()
+    }
+
+    fn saved(&self, kind: CollectionKind) -> Option<CollectionDisplay> {
         match kind {
             CollectionKind::Albums => self.albums,
             CollectionKind::Playlists => self.playlists,
         }
-        .unwrap_or_default()
+    }
+
+    pub(super) fn layout_ready(&self, kind: CollectionKind) -> bool {
+        self.saved(kind).is_some() || !self.loading[slot_index(kind)]
     }
 
     fn slot(&mut self, kind: CollectionKind) -> &mut Option<CollectionDisplay> {
@@ -182,6 +189,7 @@ impl MainView {
         if same {
             return;
         }
+        self.music.collections.reset_pending_row_offset();
         self.music.collection_views.save(kind, change, cx);
         cx.notify();
     }
@@ -298,6 +306,192 @@ impl MainView {
                     .as_ref()
                     .map(|error| status("collection-layout-error", error.clone())),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gpui::{
+        AnyWindowHandle, InputEvent, ListOffset, ScrollDelta, ScrollWheelEvent, TestAppContext,
+        point, size,
+    };
+
+    use crate::{
+        appearance::Appearance,
+        music::library::{Entry, source_entries},
+        providers::{Home, HomeItem, ProviderId, collections::Collection},
+        state::{ActiveSession, HomeContent, HomeView, Intent, Screen},
+        storage::{LocalPlaylistSummary, Snapshot},
+        ui::{
+            music::collections::Source,
+            workspace::{LibraryLocation, LibraryScroll, PageState, Route},
+        },
+    };
+
+    use super::*;
+
+    #[test]
+    fn playlist_back_restores_offset_when_source_arrives_before_layout() {
+        check_playlist_restore(true, false);
+    }
+
+    #[test]
+    fn playlist_back_restores_offset_when_source_arrives_after_layout() {
+        check_playlist_restore(false, false);
+    }
+
+    #[test]
+    fn playlist_back_preserves_user_scroll_during_provisional_layout() {
+        check_playlist_restore(true, true);
+    }
+
+    fn check_playlist_restore(source_first: bool, scroll_first: bool) {
+        let provider = ProviderId::Spotify;
+        let playlists = (1..=80)
+            .map(|index| HomeItem {
+                id: format!("spotify:playlist:Playlist{index:014}"),
+                title: format!("{index:02} Spotify playlist"),
+                subtitle: String::new(),
+                artwork: None,
+                url: None,
+            })
+            .collect();
+        let entries: Arc<[Entry]> =
+            source_entries(provider, "fixture", Collection::Playlists(playlists)).into();
+        let anchor = entries[26].key.clone();
+        let offset = ListOffset {
+            item_ix: 33,
+            offset_in_item: px(7.),
+        };
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        let raw = AnyWindowHandle::from(window);
+        window
+            .update(&mut cx, |view, _, cx| {
+                let request = view.state.begin(Intent::Startup);
+                view.state.finish(
+                    &request,
+                    Screen::Home(HomeView {
+                        session: ActiveSession::Guest,
+                        content: HomeContent::Fresh(Snapshot::received(Home {
+                            title: String::new(),
+                            items: Vec::new(),
+                            sections: Vec::new(),
+                        })),
+                        accounts: Vec::new(),
+                        switch_issue: None,
+                    }),
+                );
+                let routes = &mut view.workspace.routes;
+                routes.push(Route::Library(LibraryTab::Playlists));
+                routes.remember(PageState::Library(LibraryLocation {
+                    scroll: LibraryScroll {
+                        offset,
+                        row: Some(anchor.clone()),
+                    },
+                    ..LibraryLocation::default()
+                }));
+                routes.push(Route::Home);
+                routes.step(false);
+                view.playlist.local = vec![LocalPlaylistSummary {
+                    id: 1,
+                    name: "00 Local playlist".into(),
+                    track_count: 0,
+                    added: None,
+                    has_files: false,
+                }];
+                view.restore_library(LibraryTab::Playlists, cx);
+                let library = &mut view.music.collections;
+                assert_eq!(library.results.visible.len(), 1);
+                let waiting = library.scroll();
+                assert_eq!(waiting.row, Some(anchor.clone()));
+                assert_eq!(waiting.offset.item_ix, offset.item_ix);
+                assert_eq!(waiting.offset.offset_in_item, offset.offset_in_item);
+                if source_first {
+                    library.sources.insert(
+                        provider,
+                        Source {
+                            entries: entries.clone(),
+                        },
+                    );
+                    library.rebuild(true);
+                }
+            })
+            .unwrap();
+        raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        if scroll_first {
+            raw.update(&mut cx, |_, window, cx| {
+                window.dispatch_event(
+                    ScrollWheelEvent {
+                        position: point(px(450.), px(400.)),
+                        delta: ScrollDelta::Pixels(point(px(0.), -px(680.))),
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })
+            .unwrap();
+        }
+        let expected = window
+            .update(&mut cx, |view, _, _| {
+                assert!(!view.shows_library_rows());
+                let current = view.music.collections.scroll();
+                let expected = if scroll_first {
+                    let row = current.row.unwrap();
+                    assert_ne!(row, anchor);
+                    row
+                } else {
+                    assert_eq!(current.row, Some(anchor.clone()));
+                    assert_eq!(current.offset.offset_in_item, px(7.));
+                    anchor
+                };
+                view.music.collection_views.playlists = Some(CollectionDisplay {
+                    view: CollectionView::List,
+                    ..CollectionDisplay::default()
+                });
+                view.music.collection_views.loading[slot_index(CollectionKind::Playlists)] = false;
+                expected
+            })
+            .unwrap();
+        raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        window
+            .update(&mut cx, |view, _, _| {
+                assert!(view.shows_library_rows());
+                let library = &mut view.music.collections;
+                if !source_first {
+                    let waiting = library.scroll();
+                    assert_eq!(waiting.row, Some(expected.clone()));
+                    assert_eq!(waiting.offset.offset_in_item, px(7.));
+                    library.sources.insert(provider, Source { entries });
+                    library.rebuild(true);
+                }
+                library.finish_position();
+                view.music.request.take();
+            })
+            .unwrap();
+        raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        window
+            .update(&mut cx, |view, _, _| {
+                let restored = view.music.collections.scroll();
+                assert_eq!(restored.row, Some(expected));
+                assert_eq!(
+                    restored.offset.offset_in_item,
+                    if scroll_first { px(0.) } else { px(7.) }
+                );
+                if !scroll_first {
+                    assert_eq!(restored.offset.item_ix, 28);
+                }
+            })
+            .unwrap();
     }
 }
 

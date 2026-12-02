@@ -10,6 +10,7 @@ sources:
   - app2/src/ui/music/catalog_route.rs
   - app2/src/ui/music/collections.rs
   - app2/src/ui/music/collections/list.rs
+  - app2/src/ui/music/collections/views.rs
   - app2/src/ui/music/detail.rs
   - app2/src/ui/music/detail/artist_sections.rs
   - app2/src/ui/music/detail/collapse.rs
@@ -60,10 +61,12 @@ fn show_route_with(&mut self, immediate: bool, cx: &mut Context<Self>);
   применяется только если поколение выбора маршрута не изменилось.
 - Назад/вперёд восстанавливают маршрут, фильтр, поиск, сортировку и прокрутку.
 - Позиция медиатеки содержит ключ строки и смещение. При возврате к списку
-  плейлистов локальные строки можно показать сразу. Если сохранённый ключ
-  принадлежит ожидаемому источнику, позиция применяется при появлении строки.
-  После завершения загрузки для пропавшего ключа используется доступное
-  числовое смещение.
+  плейлистов локальные строки можно показать сразу. Восстановление ждёт
+  готовности выбранного вида и строки из сохранённого источника. Промежуточная
+  раскладка не меняет смещение внутри строки. Ручная прокрутка отменяет
+  ожидающее восстановление. При явной смене высоты строк сохраняется ключ и
+  сбрасывается смещение внутри строки. После завершения загрузки для пропавшего
+  ключа используется доступное числовое смещение.
 - Ответ фоновой операции не открывает чужой маршрут.
 - Названия трека, альбома и артиста кликабельны там, где определён переход.
 
@@ -89,6 +92,7 @@ flowchart LR
 - `app2/src/ui/music/catalog_route.rs`
 - `app2/src/ui/music/collections.rs`
 - `app2/src/ui/music/collections/list.rs`
+- `app2/src/ui/music/collections/views.rs`
 - `app2/src/ui/music/detail.rs`
 - `app2/src/ui/music/detail/artist_sections.rs`
 - `app2/src/ui/music/detail/collapse.rs`

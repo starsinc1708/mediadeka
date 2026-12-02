@@ -61,6 +61,7 @@ pub(super) struct LibraryList {
     last_scroll: ListOffset,
     read_ahead: ReadAhead,
     layout: Layout,
+    restoring_layout: bool,
     pub(super) reflow: Reflow,
 }
 
@@ -94,6 +95,7 @@ impl Default for LibraryList {
             last_scroll: ListOffset::default(),
             read_ahead: ReadAhead::default(),
             layout: Layout::Rows(TRACK_ROW_HEIGHT as u16),
+            restoring_layout: false,
             reflow: Reflow::default(),
         }
     }
@@ -179,6 +181,7 @@ impl Library {
 
     pub(super) fn init(&mut self, location: LibraryLocation, cx: &Context<MainView>) {
         self.list.reflow = Reflow::default();
+        self.list.restoring_layout = true;
         self.list.pending = Some(location.scroll.clone());
         self.list.remember_scroll(self.results.visible.len());
         self.location = location;
@@ -246,6 +249,10 @@ impl Library {
     }
 
     fn apply_position(&mut self, mut position: LibraryScroll, loading: bool) {
+        if self.list.restoring_layout {
+            self.list.pending = Some(position);
+            return;
+        }
         if let Some(key) = &position.row {
             if let Some(index) = self.results.visible.iter().position(|&index| {
                 self.index.rows[index]
@@ -273,13 +280,21 @@ impl Library {
             .div_ceil(self.list.layout.columns())
     }
 
-    fn set_layout(&mut self, layout: Layout, loading: bool) {
+    fn set_layout(&mut self, layout: Layout, display_ready: bool, loading: bool) {
+        let restoring = self.list.restoring_layout;
+        self.list.restoring_layout &= !display_ready;
         if layout == self.list.layout {
+            if restoring
+                && display_ready
+                && let Some(position) = self.list.pending.take()
+            {
+                self.apply_position(position, loading);
+            }
             return;
         }
         let mut position = self.scroll();
         self.list.reflow.begin(Surface::Cover);
-        if layout.height() != self.list.layout.height() {
+        if !restoring && layout.height() != self.list.layout.height() {
             position.offset.offset_in_item = Pixels::ZERO;
         }
         self.list.layout = layout;
@@ -300,8 +315,15 @@ impl Library {
 
     pub(super) fn reveal(&mut self) {
         self.list.pending = None;
+        self.list.restoring_layout = false;
         self.list.state.scroll_to(ListOffset::default());
         self.list.remember_scroll(self.results.visible.len());
+    }
+
+    pub(super) fn reset_pending_row_offset(&mut self) {
+        if let Some(position) = self.list.pending.as_mut() {
+            position.offset.offset_in_item = Pixels::ZERO;
+        }
     }
 }
 
@@ -317,6 +339,7 @@ impl MainView {
             return;
         }
         library.list.pending = None;
+        library.list.restoring_layout = false;
         if library.location.group.is_some() {
             cx.notify();
         }
@@ -414,9 +437,10 @@ impl MainView {
 
     pub(in crate::ui) fn set_library_layout(&mut self, width: f32) {
         let tab = self.music_page().library_tab();
-        let display = tab
-            .and_then(|tab| tab.collection_kind())
-            .map(|kind| self.music.collection_views.get(kind));
+        let kind = tab.and_then(|tab| tab.collection_kind());
+        let views = &self.music.collection_views;
+        let display = kind.map(|kind| views.get(kind));
+        let display_ready = kind.is_none_or(|kind| views.layout_ready(kind));
         let layout = if let Some(display) = display {
             match display.view {
                 CollectionView::Grid => {
@@ -437,7 +461,9 @@ impl MainView {
             Layout::Rows(self.track_density.row_height() as u16)
         };
         let loading = self.music.request.is_some();
-        self.music.collections.set_layout(layout, loading);
+        self.music
+            .collections
+            .set_layout(layout, display_ready, loading);
     }
 
     pub(in crate::ui) fn library_view(
