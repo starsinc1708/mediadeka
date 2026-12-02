@@ -103,6 +103,7 @@ fn verify_finish(ending: Finish) {
         )
         .unwrap();
     let scope = CacheScope::Account(provider, &profile.id);
+    let original = store.account(provider, &profile.id).unwrap().unwrap();
     let previous = (!matches!(ending, Finish::ColdRebind | Finish::ColdDetach)).then(|| {
         let snapshot = Snapshot::received(Home {
             title: "Cached".into(),
@@ -255,6 +256,8 @@ fn verify_finish(ending: Finish) {
     drop(release);
     worker.join().unwrap();
     if matches!(ending, Finish::ColdRebind) {
+        let expected = store.account(provider, &profile.id).unwrap().unwrap();
+        assert!(!expected.same_binding(&original));
         let (cached, cached_rx) = async_channel::bounded(1);
         let working_store = store.clone();
         let mut credentials = credentials;
@@ -265,7 +268,7 @@ fn verify_finish(ending: Finish) {
             profile.id.clone(),
             move || Ok(working_store),
             move |_, account, cancelled| {
-                assert_eq!(account.credential_ref, "new");
+                assert!(account.same_binding(&expected));
                 let session =
                     providers::restore(provider, &account.profile, &mut credentials, cancelled)?;
                 Ok((session, account.clone()))

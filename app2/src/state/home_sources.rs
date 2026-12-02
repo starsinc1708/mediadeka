@@ -63,7 +63,7 @@ impl HomeSourceRequest {
         self.0.check_cancelled()?;
         if current
             .as_ref()
-            .is_none_or(|account| account.credential_ref != binding.credential_ref)
+            .is_none_or(|account| !account.same_binding(binding))
         {
             return Ok(HomeSourceOutcome::Obsolete {
                 still_connected: current.is_some(),

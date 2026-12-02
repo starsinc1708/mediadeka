@@ -201,6 +201,14 @@ pub(crate) struct Account {
     credential_ref: String,
 }
 
+impl Account {
+    pub(crate) fn same_binding(&self, other: &Self) -> bool {
+        self.provider == other.provider
+            && self.profile.id == other.profile.id
+            && self.credential_ref == other.credential_ref
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct AccountSummary {
     pub provider: ProviderId,
