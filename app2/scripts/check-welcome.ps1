@@ -82,6 +82,12 @@ public static class MediadekaWelcomeProbe
             && PostMessage(handle, 0x0101, new IntPtr(escape), new IntPtr(unchecked((int)0xC0010001)));
     }
 
+    public static bool Key(IntPtr handle, int key)
+    {
+        return PostMessage(handle, 0x0100, new IntPtr(key), new IntPtr(0x00010001))
+            && PostMessage(handle, 0x0101, new IntPtr(key), new IntPtr(unchecked((int)0xC0010001)));
+    }
+
     [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint attach, uint to, bool enable);
     [DllImport("user32.dll")] private static extern bool GetKeyboardState(byte[] state);
@@ -243,6 +249,12 @@ function Invoke-Element($root, [string]$id) {
         $pattern.Toggle()
     } elseif ($element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
         $pattern.Select()
+    } elseif ($element.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern)) {
+        if ($pattern.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded) {
+            $pattern.Collapse()
+        } else {
+            $pattern.Expand()
+        }
     } else {
         throw "Could not activate $id."
     }
@@ -1001,12 +1013,21 @@ function Check-JellyfinFixture {
         Open-ConnectionSettings $root
         Invoke-Element $root 'like-preference-jellyfin'
         Wait-LikeDefaults $root
-        Invoke-Element $root 'home-liked'
+        Invoke-Element $root 'studio-library'
         [void](Await { Selected (Element $root 'library-tab-tracks') } 'The Tracks tab did not select.')
         Invoke-Element $root 'library-filters'
-        Select-HomeFilter $root 'liked-source-jellyfin'
-        Invoke-Element $root 'library-filters'
+        Invoke-Element $root 'library-source-select'
+        [void](Await { Element $root 'liked-source-jellyfin' } 'The Jellyfin source option did not appear.')
+        foreach ($key in 0x28, 0x28, 0x0d) {
+            if (![MediadekaWelcomeProbe]::Key($handle, $key)) { throw 'Could not navigate the library source menu.' }
+            Start-Sleep -Milliseconds 100
+        }
+        [void](Await {
+            $source = Element $root 'library-source-select'
+            $source -and $source.Current.Name -like '*Jellyfin*'
+        } 'The Jellyfin library filter was not selected.')
         Set-Field $root 'music-filter' 'Jellyfin Acceptance'
+        Invoke-Element $root 'library-filters'
         $row = Await {
             $node = Element $root 'library-row-0'
             if ($node -and $node.Current.Name -like "*$($JellyfinFixture.Track)*" -and $node.Current.Name -like '*Jellyfin*') { $node }
@@ -1015,12 +1036,16 @@ function Check-JellyfinFixture {
         Invoke-Element $root 'library-like-0'
         $combined = Read-LibraryNode (Wait-CombinedLibraryTrack $root)
         $counts = Read-LibraryNode (Await { Element $root 'library-counts' } 'The track summary is missing.')
-        $action = Await {
-            Descendants $root | Where-Object {
-                $_.Current.Name -ceq 'Куда сохранить лайк' -and $_.Current.AutomationId -like 'library-like-menu-*'
-            } | Select-Object -First 1
-        } 'The track row did not expose the like destination action.'
-        Invoke-Element $root $action.Current.AutomationId
+        Invoke-Element $root 'library-track-menu-0'
+        $trackMenu = Await { Element $root 'playlist-menu' } 'The track actions menu did not open.'
+        $actions = @(Descendants $trackMenu | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.MenuItem' })
+        $likeIndex = [Array]::IndexOf([string[]]@($actions | ForEach-Object { $_.Current.Name }), 'Куда сохранить лайк')
+        if ($likeIndex -lt 0) { throw 'The track menu did not expose the like destination action.' }
+        for ($i = 0; $i -lt $likeIndex; $i++) {
+            if (![MediadekaWelcomeProbe]::Key($handle, 0x28)) { throw 'Could not navigate the track menu.' }
+            Start-Sleep -Milliseconds 100
+        }
+        if (![MediadekaWelcomeProbe]::Key($handle, 0x0d)) { throw 'Could not activate the like destination action.' }
         $menu = Await { Element $root 'like-destinations-menu' } 'The like destinations menu did not open.'
         $menuState = Read-LibraryNode $menu
         if ($menuState.role -cne 'ControlType.Menu') { throw 'The like overlay did not expose a menu role.' }
@@ -1037,11 +1062,13 @@ function Check-JellyfinFixture {
         Invoke-Element $root 'library-tab-albums'
         [void](Await { Selected (Element $root 'library-tab-albums') } 'The Albums tab did not select.')
         Invoke-Element $root 'workspace-back'
+        Invoke-Element $root 'library-filters'
         [void](Await {
             $field = Element $root 'music-filter'
             $field -and $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'Jellyfin Acceptance' -and
                 (Element $root 'library-applied-filters').Current.Name -like '*Jellyfin*' -and (Element $root 'library-row-0')
         } 'Back did not restore the search query, provider filter and recording.')
+        Invoke-Element $root 'library-filters'
         Invoke-Element $root 'workspace-forward'
         [void](Await { Selected (Element $root 'library-tab-albums') } 'Forward did not restore Albums.')
         $sections = foreach ($tab in 'albums', 'artists', 'playlists') {
@@ -1053,8 +1080,10 @@ function Check-JellyfinFixture {
                 'playlists' { $JellyfinFixture.Playlist }
             }
             $item = Await {
-                $node = Element $root 'library-row-0'
-                if ($node -and $node.Current.Name.StartsWith($title)) { $node }
+                foreach ($id in 'library-row-0', 'library-album-0', 'library-playlist-0') {
+                    $node = Element $root $id
+                    if ($node -and $node.Current.Name -like "$title*") { return $node }
+                }
             } "The saved Jellyfin item in $tab did not load." 30
             Read-LibraryNode $item
         }
@@ -1074,7 +1103,8 @@ function Check-JellyfinFixture {
                 if (!$InitialSignIn) { Assert-NoWelcome $root }
                 $source = Home-SourceElement $root 'home-source-account-jellyfin'
                 $first = Jellyfin-HomeTrack $root
-                $source -and $source.Current.Name.StartsWith("$expectedSource · ") -and
+                $source -and $source.Current.Name -like 'Jellyfin · *' -and
+                    $source.Current.Name -like "* · $($JellyfinFixture.User)" -and
                     $first -and $first.Current.Name -eq $JellyfinFixture.Track -and
                     !(Element $root 'login-panel') -and !(Element $root 'settings-connections')
             } "Jellyfin profile and indexed track did not appear during $phase." 25)
@@ -1084,6 +1114,7 @@ function Check-JellyfinFixture {
                 $node = Element $root $id
                 if ($node) { "$id=$($node.Current.Name)" }
             }
+            $details += @(Descendants $root | Where-Object { $_.Current.AutomationId -match '^home-item-jellyfin-\d+$' } | ForEach-Object { "$($_.Current.AutomationId)=$($_.Current.Name)" })
             throw "$($_.Exception.Message) $($details -join '; ')"
         }
     }
@@ -1118,6 +1149,10 @@ function Check-JellyfinFixture {
         Set-Field $root 'jellyfin-username' $JellyfinFixture.User
         Set-Field $root 'jellyfin-password' $JellyfinFixture.Password
         Invoke-Element $root 'jellyfin-submit'
+        [void](Await {
+            (Element $root 'home-page') -and !(Element $root 'login-panel')
+        } 'Jellyfin sign-in did not open the workspace.' 25)
+        Invoke-Element $root 'home-page'
         Wait-JellyfinHome $root -InitialSignIn
         if ($JellyfinFixture.Stage4) {
             $phase = 'unified library, history and like menu'
@@ -1134,8 +1169,10 @@ function Check-JellyfinFixture {
             Open-ConnectionSettings $root
             Wait-LikeDefaults $root
             $libraryEvidence.reopenedLikeDefaults = $true
-            Invoke-Element $root 'home-liked'
+            Invoke-Element $root 'studio-library'
+            Invoke-Element $root 'library-filters'
             Set-Field $root 'music-filter' 'Jellyfin Acceptance'
+            Invoke-Element $root 'library-filters'
             $libraryEvidence.reopenedRow = Read-LibraryNode (Wait-CombinedLibraryTrack $root)
             Invoke-Element $root 'home-page'
             Wait-JellyfinHome $root
@@ -1166,6 +1203,7 @@ function Check-JellyfinFixture {
         $phase = 'restart after filtering guest'
         $app = Start-Mediadeka
         $handle, $root = Get-Root $app
+        Invoke-Element $root 'home-page'
         [void](Await { Selected (Home-SourceElement $root 'home-source-all') } 'Restart preserved a temporary home filter.')
         Wait-JellyfinHome $root
 
