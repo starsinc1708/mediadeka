@@ -28,7 +28,7 @@ Scope документа:
 | Хранилище | `rusqlite` 0.43 с bundled SQLite, WAL |
 | Сеть | `ureq` 3.5.2, `tungstenite` 0.28, `tokio` |
 | Медиа | `libmpv-2.dll` рядом с exe; `lofty` 0.25.5, `image` 0.25 |
-| Spotify | `librespot-core`/`librespot-protocol` Sonora, ревизия `c3bbdf7faca8b6e36a9fdc6ba3e8b8923e89b893` |
+| Spotify | `librespot-core` и `librespot-protocol` из закреплённого снимка `24495faf2d056b6eceb2949dcb98904c353d94cf`, основанного на Sonora `c3bbdf7faca8b6e36a9fdc6ba3e8b8923e89b893` |
 | Windows | `wasapi` 0.27.0, `windows-sys` 0.61, `windows-core` 0.62.2 |
 | WebView2 | `wry` 0.57.3, `webview2-com` 0.39.1 — вход SoundCloud |
 | Ресурсы | `resvg` 0.46 и `embed-resource` 3 генерируют ICO 16–256 px |

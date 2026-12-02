@@ -17,8 +17,8 @@ http-body-util = "0.1"
 httpdate = "1.0.3"
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
-librespot-core = { git = "https://github.com/sonorahq/librespot", rev = "c3bbdf7faca8b6e36a9fdc6ba3e8b8923e89b893", default-features = false, features = ["rustls-tls-native-roots"] }
-librespot-protocol = { git = "https://github.com/sonorahq/librespot", rev = "c3bbdf7faca8b6e36a9fdc6ba3e8b8923e89b893" }
+librespot-core = { git = "https://github.com/starsinc1708/mediadeka.git", rev = "24495faf2d056b6eceb2949dcb98904c353d94cf", default-features = false, features = ["rustls-tls-native-roots"] }
+librespot-protocol = { git = "https://github.com/starsinc1708/mediadeka.git", rev = "24495faf2d056b6eceb2949dcb98904c353d94cf" }
 md-5 = "0.10"
 lofty = "0.25.5"
 raw-window-handle = "0.6"

@@ -86,11 +86,20 @@ Windows CI кэширует cargo registry, git-зависимости и `app2/
 
 ## RustSec
 
-Проверка `Cargo.lock` от 2026-12-02 подтвердила закрытие advisory для
-`cookie` после обновления до 0.18.3 и для `url` до 2.5.9. Проверка всё ещё
-возвращает ошибку для `quick-xml` 0.38.4 и `rsa` 0.9.10. Их ограничения
-берутся из закреплённого `librespot-core`. Переход на исправленные версии
-требует обновить или исправить эту зависимость и повторить приёмку Spotify.
+Аудит `Cargo.lock` от 2026-12-02 учитывает обновления `cookie` до 0.18.3 и
+`url` до 2.5.9. Снимок `librespot-core` использует `quick-xml` 0.41 и
+сохраняет прежнюю XML 1.1 нормализацию. Проверка подписи Spotify AP
+через `ring` использует прежний публичный ключ и параметры PKCS#1 v1.5 с
+SHA-1. Отдельная операция HMAC протокола сохранена. Старые `quick-xml`
+0.38.4 и `rsa` 0.9.10 удалены из lockfile.
+
+`core`, `protocol` и транзитивный `oauth` разрешаются из одного публичного
+Git-коммита. Ветка `codex/librespot-c3bbdf7-security` удерживает объект
+`24495faf2d056b6eceb2949dcb98904c353d94cf` и не содержит workflow. При
+обновлении зависимости сверить исходный diff, тест подписи, полный audit и
+проверки Spotify и пакетов на поддерживаемых платформах.
+
+[Закреплённый снимок librespot](https://github.com/starsinc1708/mediadeka/tree/24495faf2d056b6eceb2949dcb98904c353d94cf)
 [RUSTSEC-2026-0194](https://rustsec.org/advisories/RUSTSEC-2026-0194)
 [RUSTSEC-2026-0195](https://rustsec.org/advisories/RUSTSEC-2026-0195)
 [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071)
