@@ -309,6 +309,15 @@ impl MainView {
     }
 }
 
+#[cfg(feature = "capture")]
+impl MainView {
+    pub fn saved_collection_view_for_capture(&self) -> Option<(&'static str, u16)> {
+        let kind = self.music_page().library_tab()?.collection_kind()?;
+        let saved = Store::open_default().ok()?.collection_display(kind).ok()?;
+        Some((saved.view.as_str(), saved.card_edge))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -492,14 +501,5 @@ mod tests {
                 }
             })
             .unwrap();
-    }
-}
-
-#[cfg(feature = "capture")]
-impl MainView {
-    pub fn saved_collection_view_for_capture(&self) -> Option<(&'static str, u16)> {
-        let kind = self.music_page().library_tab()?.collection_kind()?;
-        let saved = Store::open_default().ok()?.collection_display(kind).ok()?;
-        Some((saved.view.as_str(), saved.card_edge))
     }
 }
