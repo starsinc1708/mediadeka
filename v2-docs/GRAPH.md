@@ -43,6 +43,7 @@ flowchart TD
     video --> database
     video --> interaction
     navigation --> executors
+    navigation --> database
     navigation --> boundaries
     interaction --> executors
     provider --> boundaries

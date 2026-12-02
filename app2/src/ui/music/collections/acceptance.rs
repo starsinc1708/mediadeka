@@ -21,11 +21,8 @@ impl MainView {
         window: &Window,
     ) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
         let library = &self.music.collections;
-        let row = library
-            .index
-            .rows
-            .get(*library.results.visible.get(index)?)?;
-        let entry = row.entry(library.location.source.as_ref());
+        let row = library.row_at(index)?;
+        let entry = row.entry(library.row_source());
         Some((
             window.rendered_span(cover_span(("library-row", &entry.key)))?,
             window.rendered_span(cover_span(("library", &entry.key)))?,
@@ -198,7 +195,7 @@ impl MainView {
         self.music
             .filter
             .update(cx, |input, cx| input.set_text("вечер", cx));
-        library.filter_changed("вечер".into());
+        self.filter_library("вечер".into(), cx);
         cx.notify();
     }
 

@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use crate::{
     appearance::TrackColumn,
-    music::library::{EntryAction, LibraryRow, Scope},
+    music::library::{EntryAction, LibraryResults, LibraryRow, Scope},
     playback::{QueueEntry, can_resolve},
     storage::CollectionView,
     ui::{
@@ -183,7 +183,7 @@ impl Library {
         self.list.reflow = Reflow::default();
         self.list.restoring_layout = true;
         self.list.pending = Some(location.scroll.clone());
-        self.list.remember_scroll(self.results.visible.len());
+        self.list.remember_scroll(self.row_len());
         self.location = location;
         let view = cx.weak_entity();
         self.list.state.set_scroll_handler(move |_, window, cx| {
@@ -206,13 +206,8 @@ impl Library {
         let row = offset
             .item_ix
             .checked_sub(HEADER_ITEMS)
-            .and_then(|row| self.results.visible.get(row * self.list.layout.columns()))
-            .map(|&row| {
-                self.index.rows[row]
-                    .entry(self.location.source.as_ref())
-                    .key
-                    .clone()
-            });
+            .and_then(|row| self.row_at(row * self.list.layout.columns()))
+            .map(|row| row.entry(self.row_source()).key.clone());
         LibraryScroll { offset, row }
     }
 
@@ -235,6 +230,20 @@ impl Library {
                 });
         }
         self.results = results;
+        self.apply_results_position(position, loading);
+    }
+
+    pub(super) fn install_playlist_results(
+        &mut self,
+        results: LibraryResults,
+        position: LibraryScroll,
+        loading: bool,
+    ) {
+        self.results = results;
+        self.apply_results_position(position, loading);
+    }
+
+    fn apply_results_position(&mut self, position: LibraryScroll, loading: bool) {
         let previous = self.list.state.item_count();
         let rows = self.row_count();
         if previous != rows + HEADER_ITEMS {
@@ -254,11 +263,7 @@ impl Library {
             return;
         }
         if let Some(key) = &position.row {
-            if let Some(index) = self.results.visible.iter().position(|&index| {
-                self.index.rows[index]
-                    .entries()
-                    .any(|entry| &entry.key == key)
-            }) {
+            if let Some(index) = self.row_rank(key) {
                 position.offset.item_ix = index / self.list.layout.columns() + HEADER_ITEMS;
             } else if loading {
                 self.list.pending = Some(position);
@@ -270,14 +275,26 @@ impl Library {
         }
         position.offset.item_ix = position.offset.item_ix.min(self.row_count());
         self.list.state.scroll_to(position.offset);
-        self.list.remember_scroll(self.results.visible.len());
+        self.list.remember_scroll(self.row_len());
     }
 
     fn row_count(&self) -> usize {
-        self.results
-            .visible
-            .len()
-            .div_ceil(self.list.layout.columns())
+        self.row_len().div_ceil(self.list.layout.columns())
+    }
+
+    pub(super) fn visible_window(&self) -> Range<usize> {
+        self.list.visible_rows()
+    }
+
+    pub(super) fn absolute_index(&self, offset: ListOffset) -> usize {
+        offset
+            .item_ix
+            .saturating_sub(HEADER_ITEMS)
+            .saturating_mul(self.list.layout.columns())
+    }
+
+    pub(super) fn layout_ready(&self) -> bool {
+        !self.list.restoring_layout
     }
 
     fn set_layout(&mut self, layout: Layout, display_ready: bool, loading: bool) {
@@ -308,6 +325,9 @@ impl Library {
     }
 
     pub(super) fn finish_position(&mut self) {
+        if self.playlist_position_waiting() {
+            return;
+        }
         if let Some(position) = self.list.pending.take() {
             self.apply_position(position, false);
         }
@@ -317,7 +337,7 @@ impl Library {
         self.list.pending = None;
         self.list.restoring_layout = false;
         self.list.state.scroll_to(ListOffset::default());
-        self.list.remember_scroll(self.results.visible.len());
+        self.list.remember_scroll(self.row_len());
     }
 
     pub(super) fn reset_pending_row_offset(&mut self) {
@@ -345,14 +365,12 @@ impl MainView {
         }
         let visible = library.list.visible_rows();
         let start = visible.start;
-        let next = library
-            .list
-            .read_ahead
-            .range(visible, library.results.visible.len());
+        let entry_count = library.row_len();
+        let next = library.list.read_ahead.range(visible, entry_count);
         let backwards = next.end <= start;
-        let mut entries: Vec<_> = library.results.visible[next]
-            .iter()
-            .map(|&index| library.index.rows[index].entry(library.location.source.as_ref()))
+        let mut entries: Vec<_> = next
+            .filter_map(|index| library.row_at(index))
+            .map(|row| row.entry(library.row_source()))
             .collect();
         if backwards {
             entries.reverse();
@@ -363,6 +381,7 @@ impl MainView {
             .collect();
         let targets: Vec<_> = entries.into_iter().filter_map(entry_target).collect();
         self.prefetch_list_window(covers, targets, window.scale_factor(), cx);
+        self.request_playlist_window(cx);
     }
 
     pub(in crate::ui) fn local_album_hero_light(&self, window: &Window, cx: &Context<Self>) -> f32 {
@@ -460,7 +479,8 @@ impl MainView {
         } else {
             Layout::Rows(self.track_density.row_height() as u16)
         };
-        let loading = self.music.request.is_some();
+        let loading =
+            self.music.request.is_some() || self.music.collections.playlist_position_waiting();
         self.music
             .collections
             .set_layout(layout, display_ready, loading);
@@ -492,7 +512,7 @@ impl MainView {
         let group_hero_height = group_hero.as_ref().map(|hero| hero.expanded_height());
         let has_group_columns = group_hero.is_some()
             && matches!(layout, Layout::Rows(_))
-            && !self.music.collections.results.visible.is_empty();
+            && self.music.collections.row_len() != 0;
         let natural_column_top = has_group_columns.then(|| group_column_top(state)).flatten();
         let visible_hero_height = group_hero
             .as_ref()
@@ -700,8 +720,11 @@ impl MainView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let library = &self.music.collections;
-        let row = &library.index.rows[library.results.visible[index]];
-        let entry = row.entry(library.location.source.as_ref());
+        let Some(row) = library.row_at(index) else {
+            return div().h(library.list.layout.height()).into_any_element();
+        };
+        let entry = row.entry(library.row_source());
+        let actions = library.playlist_actions();
         let artwork_span = cover_span(("library", &entry.key));
         let row_span = cover_span(("library-row", &entry.key));
         if !library.list.reflow.exits.is_empty() {
@@ -953,6 +976,13 @@ impl MainView {
                 button.child(column(cols.duration, duration, fluid::text::CAPTION).text_right())
             })
             .on_activate_at(cx.listener(move |view, origin, window, cx| {
+                if !view
+                    .music
+                    .collections
+                    .accepts_playlist_actions(actions.as_ref())
+                {
+                    return;
+                }
                 if let EntryAction::Track(key, track) = &activation {
                     if playable {
                         view.play_from_fluid_row(*origin, window, cx, |view, _, cx| {
@@ -1017,11 +1047,8 @@ impl MainView {
 
     pub(in crate::ui) fn library_recording(&self, index: usize) -> Option<QueueEntry> {
         let library = &self.music.collections;
-        let row = library
-            .index
-            .rows
-            .get(*library.results.visible.get(index)?)?;
-        let entry = row.entry(library.location.source.as_ref());
+        let row = library.row_at(index)?;
+        let entry = row.entry(library.row_source());
         let EntryAction::Track(key, track) = &entry.action else {
             return None;
         };
@@ -1214,7 +1241,7 @@ impl MainView {
         serde_json::json!({
             "pending": self.music.request.is_some(),
             "sources_with_errors": library.errors.keys().map(|provider| provider.as_str()).collect::<Vec<_>>(),
-            "tracks": library.results.visible.len(),
+            "tracks": library.row_len(),
             "downloaded": library.results.downloaded,
             "first_added": library.results.first_added,
             "counts": library.results.counts.iter().map(|(source, count)|

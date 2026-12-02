@@ -25,11 +25,11 @@ pub(crate) use local::read as read_local_library;
 mod playlist_source;
 #[cfg(test)]
 mod tests;
-#[cfg(feature = "capture")]
+#[cfg(any(test, feature = "capture"))]
 pub(crate) use index::source_entries;
 pub(crate) use index::{
     Entry, EntryAction, EntryId, EntryKey, LibraryGroup, LibraryIndex, LibraryResults, LibraryRow,
-    LibrarySort, Scope,
+    LibrarySort, PlaylistGeneration, Scope,
 };
 pub(super) use local::like_change as local_like_change;
 pub(crate) use local::playlist_entry;

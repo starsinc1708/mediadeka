@@ -970,6 +970,7 @@ impl Render for MainView {
         self.prepare_panel_geometry(window, cx);
         self.settle_pending_scroll(window, cx);
         self.prepare_library_view(window);
+        self.request_playlist_window(cx);
         let startup = matches!(self.state.screen(), Screen::Pending(Intent::Startup));
         self.restore_workspace_focus(startup || self.state.home_view().is_some(), window, cx);
         let home = self.state.home_view();

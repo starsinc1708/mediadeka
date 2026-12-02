@@ -1,0 +1,252 @@
+use crate::{
+    music::library::playlist_entry,
+    storage::{LocalPlaylistSummary, library_projection::ProjectionSummary},
+};
+
+use super::*;
+
+#[derive(Clone, Copy)]
+struct Query<'a> {
+    scope: Option<&'a Scope>,
+    text: &'a str,
+    downloaded: bool,
+    sort: LibrarySort,
+}
+
+impl PlaylistProjection {
+    fn rank_query(&mut self, query: &Query<'_>) -> rusqlite::Result<ProjectionSummary> {
+        self.rank(
+            query.scope.map(scope_fields),
+            normalized(query.text).split_whitespace(),
+            query.downloaded,
+            query.sort.projection_key(),
+        )
+    }
+
+    fn rank_of(&self, key: &EntryKey) -> rusqlite::Result<Option<usize>> {
+        let (provider, profile, id) = key_fields(key);
+        self.anchor_rank(provider, profile, &id)
+    }
+}
+
+const LOCAL_COUNT: usize = 10_013;
+const PAGE_SIZE: usize = 127;
+
+fn local_playlists() -> Arc<[Entry]> {
+    (0..LOCAL_COUNT)
+        .map(|id| {
+            playlist_entry(&LocalPlaylistSummary {
+                id: id as i64,
+                name: format!("Ёлка {:02}", id % 97),
+                track_count: id % 23,
+                added: (id % 3 != 0).then(|| format!("2026-03-{:02}", id % 28 + 1)),
+                has_files: id % 5 == 0,
+            })
+        })
+        .collect()
+}
+
+fn provider_playlists(provider: ProviderId, profile: &str, ids: Range<usize>) -> Arc<[Entry]> {
+    let items = ids
+        .map(|id| {
+            let id_text = match provider {
+                ProviderId::Spotify => format!("spotify:playlist:Playlist{id:014}"),
+                ProviderId::YandexMusic => format!("playlist:74711:{id}"),
+                ProviderId::Jellyfin => format!("playlist:{id:032x}"),
+                _ => unreachable!(),
+            };
+            HomeItem {
+                id: id_text,
+                title: match (provider, profile) {
+                    (ProviderId::Spotify, "cached-alternate") => format!("Альтернативный {id:02}"),
+                    (ProviderId::YandexMusic, _) => format!("Живой {id:02}"),
+                    _ => format!("Основной {id:02}"),
+                },
+                subtitle: provider.display_name().into(),
+                artwork: None,
+                url: None,
+            }
+        })
+        .collect();
+    source_entries(provider, profile, Collection::Playlists(items)).into()
+}
+
+fn assert_equal_queries(index: &LibraryIndex, queries: &[Query<'_>]) {
+    let mut sql = index.playlist_projection().unwrap();
+    for query in queries {
+        let expected = index.project(query.scope, None, query.text, query.downloaded, query.sort);
+        let summary = ProjectionSummary {
+            total: expected.visible.len(),
+            unfiltered: expected.unfiltered,
+            counts: expected
+                .counts
+                .iter()
+                .map(|(provider, &count)| {
+                    (provider.map_or("", ProviderId::as_str).to_owned(), count)
+                })
+                .collect(),
+            visible_sources: expected.visible_sources,
+            downloaded: expected.downloaded,
+            first_added: expected.first_added,
+        };
+        assert_eq!(sql.rank_query(query).unwrap(), summary);
+        for (page, groups) in expected.visible.chunks(PAGE_SIZE).enumerate() {
+            let start = page * PAGE_SIZE;
+            let rows = sql.page(start..start + PAGE_SIZE).unwrap();
+            assert_eq!(rows.len(), groups.len());
+            for ((rank, row_id, ordinal), (offset, &group)) in
+                rows.into_iter().zip(groups.iter().enumerate())
+            {
+                assert_eq!((rank, row_id), (start + offset, group));
+                let row = &index.rows[group];
+                let entry = row.entries().nth(ordinal).unwrap();
+                assert_eq!(entry.key, row.entry(query.scope).key);
+                if offset == 0 {
+                    for member in row.entries() {
+                        assert_eq!(sql.rank_of(&member.key).unwrap(), Some(rank));
+                    }
+                }
+            }
+        }
+        let end = expected.visible.len();
+        assert!(sql.page(end..end + PAGE_SIZE).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn playlist_sql_pages_match_the_combined_projection_across_generations() {
+    let local = local_playlists();
+    let spotify = provider_playlists(ProviderId::Spotify, "main", 1..161);
+    let alternate = provider_playlists(ProviderId::Spotify, "cached-alternate", 1..41);
+    let departed = provider_playlists(ProviderId::Spotify, "departed", 201..202);
+    let yandex = provider_playlists(ProviderId::YandexMusic, "current", 1..81);
+    let jellyfin_first = provider_playlists(ProviderId::Jellyfin, "server-one", 1..3);
+    let jellyfin_second = provider_playlists(ProviderId::Jellyfin, "server-two", 1..3);
+    let matches = MatchLinks {
+        native: vec![
+            (spotify[0].object().unwrap(), yandex[0].object().unwrap()),
+            (spotify[1].object().unwrap(), yandex[1].object().unwrap()),
+            (
+                spotify[2].object().unwrap(),
+                jellyfin_first[0].object().unwrap(),
+            ),
+        ],
+        choices: Vec::new(),
+    };
+    let alternate_scope = &alternate[0].key.0;
+    let jellyfin_scope = &jellyfin_second[0].key.0;
+    let missing_scope = Scope::Provider {
+        provider: ProviderId::Spotify,
+        profile: "missing".into(),
+    };
+    let all = Query {
+        scope: None,
+        text: "",
+        downloaded: false,
+        sort: LibrarySort::Recent,
+    };
+    let queries = [
+        Query {
+            sort: LibrarySort::Title,
+            ..all
+        },
+        Query {
+            sort: LibrarySort::Artist,
+            ..all
+        },
+        Query {
+            scope: Some(&Scope::Local),
+            text: "елка ЕЛКА",
+            downloaded: true,
+            ..all
+        },
+        Query {
+            scope: Some(alternate_scope),
+            text: "основной живой",
+            ..all
+        },
+        Query {
+            scope: Some(jellyfin_scope),
+            ..all
+        },
+        Query {
+            scope: Some(&missing_scope),
+            ..all
+        },
+        Query {
+            text: "missing",
+            ..all
+        },
+        all,
+    ];
+    assert_equal_queries(&LibraryIndex::build([local.clone()], &matches), &queries);
+
+    let cached = LibraryIndex::build(
+        [local.clone(), alternate.clone(), departed.clone()],
+        &matches,
+    );
+    assert_equal_queries(&cached, &queries);
+    let current = LibraryIndex::build(
+        [
+            local,
+            spotify.clone(),
+            alternate.clone(),
+            yandex,
+            jellyfin_first,
+            jellyfin_second.clone(),
+        ],
+        &matches,
+    );
+    assert_equal_queries(&current, &queries);
+
+    let mut before = cached.playlist_projection().unwrap();
+    let mut after = current.playlist_projection().unwrap();
+    before.rank_query(&queries[0]).unwrap();
+    after.rank_query(&queries[0]).unwrap();
+    let saved = &alternate[0].key;
+    assert_ne!(
+        before.rank_of(saved).unwrap(),
+        after.rank_of(saved).unwrap()
+    );
+    let rank = after.rank_of(saved).unwrap().unwrap();
+    assert_eq!(after.rank_of(&spotify[0].key).unwrap(), Some(rank));
+    assert_eq!(after.page(rank..rank + 1).unwrap()[0].0, rank);
+    assert!(before.rank_of(&departed[0].key).unwrap().is_some());
+    assert_eq!(after.rank_of(&departed[0].key).unwrap(), None);
+}
+
+#[test]
+fn playlist_window_and_anchor_use_indexed_seeks() {
+    let index = LibraryIndex::build([local_playlists()], &MatchLinks::default());
+    let mut projection = index.playlist_projection().unwrap();
+    let query = Query {
+        scope: None,
+        text: "",
+        downloaded: false,
+        sort: LibrarySort::Recent,
+    };
+    projection.rank_query(&query).unwrap();
+    let (page_plan, anchor_plan) = projection.seek_plans().unwrap();
+    assert!(
+        page_plan
+            .iter()
+            .any(|plan| plan.contains("SEARCH ranked_row USING INTEGER PRIMARY KEY")),
+        "{page_plan:?}"
+    );
+    assert!(
+        !page_plan.iter().any(|plan| plan.contains("TEMP B-TREE")),
+        "{page_plan:?}"
+    );
+    assert!(
+        anchor_plan
+            .iter()
+            .any(|plan| plan.contains("SEARCH member USING INDEX library_member_key")),
+        "{anchor_plan:?}"
+    );
+    assert!(
+        anchor_plan
+            .iter()
+            .any(|plan| plan.contains("SEARCH ranked USING COVERING INDEX")),
+        "{anchor_plan:?}"
+    );
+}

@@ -46,8 +46,9 @@ impl MainView {
             || !library.location.query.is_empty()
             || library.location.group.is_some()
             || self.library_applied_filters().is_some();
-        let count = library.results.visible.len();
-        let refreshing = count > 0 && self.music_request_pending();
+        let count = library.row_len();
+        let loading = self.music_request_pending() || library.playlist_loading();
+        let refreshing = count > 0 && loading;
         let count_label = match tab {
             LibraryTab::Tracks => track_count(count),
             LibraryTab::Albums => counted(count, "альбом", "альбома", "альбомов"),
@@ -219,7 +220,7 @@ impl MainView {
             })
             .children(self.collection_status(tab, cx))
             .when(
-                !self.music_request_pending() && count == 0 && library.error.is_none(),
+                !loading && count == 0 && library.collection_error().is_none(),
                 |header| header.child(self.library_empty(tab, cx)),
             )
             .when(count > 0 && list, |header| {
@@ -325,15 +326,16 @@ impl MainView {
     fn collection_status(&self, tab: LibraryTab, cx: &Context<Self>) -> Option<Div> {
         let library = &self.music.collections;
         let controls = self.glass_controls(cx);
-        let loading = self.music.request.is_some();
-        let cold_loading = loading && library.results.visible.is_empty();
+        let loading = self.music.request.is_some() || library.playlist_loading();
+        let cold_loading = loading && library.row_len() == 0;
+        let error = library.collection_error();
         let errors = || {
             library.errors.iter().filter(|&(&provider, _)| match &library.location.source {
             None => true,
             Some(scope) => matches!(scope, Scope::Provider { provider: selected, .. } if provider == *selected),
         })
         };
-        if !cold_loading && library.error.is_none() && errors().next().is_none() {
+        if !cold_loading && error.is_none() && errors().next().is_none() {
             return None;
         }
         let reconnect = errors()
@@ -352,8 +354,8 @@ impl MainView {
                         cx,
                     ))
                 })
-                .when_some(library.error.as_ref(), |group, error| {
-                    if library.results.visible.is_empty() {
+                .when_some(error, |group, error| {
+                    if library.row_len() == 0 {
                         group.child(error_state("collection-error", error.clone(), None, cx))
                     } else {
                         group.child(status("collection-error", error.clone()).text_size(px(12.)))
@@ -408,8 +410,7 @@ impl MainView {
                     },
                 ))
                 .when(
-                    !loading
-                        && (library.error.is_some() || errors().any(|(_, (_, revoked))| !revoked)),
+                    !loading && (error.is_some() || errors().any(|(_, (_, revoked))| !revoked)),
                     |group| {
                         group.child(
                             div().flex().child(

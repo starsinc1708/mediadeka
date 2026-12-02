@@ -68,8 +68,8 @@ impl MainView {
         window: &gpui::Window,
     ) -> Option<gpui::Bounds<gpui::Pixels>> {
         let library = &self.music.collections;
-        let row = library.index.rows.get(*library.results.visible.first()?)?;
-        let entry = row.entry(library.location.source.as_ref());
+        let row = library.row_at(0)?;
+        let entry = row.entry(library.row_source());
         window.rendered_span(cover_span(("library", &entry.key)))
     }
 
@@ -87,16 +87,17 @@ impl MainView {
             .pt(px(8.))
             .h(px(grid.row_height()))
             .children(
-                library
-                    .results
-                    .visible
-                    .iter()
-                    .enumerate()
-                    .skip(row * grid.columns)
-                    .take(grid.columns)
-                    .map(|(index, &position)| {
-                        self.collection_tile(index, &library.index.rows[position], grid, window, cx)
-                    }),
+                (row * grid.columns..((row + 1) * grid.columns).min(library.row_len())).map(
+                    |index| match library.row_at(index) {
+                        Some(row) => self
+                            .collection_tile(index, row, grid, window, cx)
+                            .into_any_element(),
+                        None => div()
+                            .flex_none()
+                            .w(px(f32::from(grid.edge) + 2. * TILE_INSET))
+                            .into_any_element(),
+                    },
+                ),
             )
     }
 
@@ -108,7 +109,9 @@ impl MainView {
         window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let entry = row.entry(self.music.collections.location.source.as_ref());
+        let library = &self.music.collections;
+        let entry = row.entry(library.row_source());
+        let actions = library.playlist_actions();
         let byline = collection_subtitle(entry);
         let year = entry.year.map(|year| year.to_string()).unwrap_or_default();
         let subtitle = [byline.as_ref(), year.as_str()]
@@ -188,6 +191,13 @@ impl MainView {
             )
             .child(source_marks(row).flex_none().h(px(16.)))
             .on_activate(cx.listener(move |view, _, window, cx| {
+                if !view
+                    .music
+                    .collections
+                    .accepts_playlist_actions(actions.as_ref())
+                {
+                    return;
+                }
                 view.navigate_from_artwork(origin_id, window, cx, |view, window, cx| {
                     view.activate_library_entry(&action, &title, artwork.as_deref(), window, cx);
                 });
@@ -211,6 +221,7 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Option<impl IntoElement> {
         let pin = collection_pin(entry)?;
+        let actions = self.music.collections.playlist_actions();
         let pinned = self.is_pinned(&pin.id);
         let label = if pinned {
             "Открепить"
@@ -243,7 +254,15 @@ impl MainView {
                         .focus_visible(|style| style.opacity(1.))
                 })
                 .tooltip(guise::tooltip(status.unwrap_or(label)))
-                .on_activate(cx.listener(move |view, _, _, cx| view.toggle_pin(pin.clone(), cx))),
+                .on_activate(cx.listener(move |view, _, _, cx| {
+                    if view
+                        .music
+                        .collections
+                        .accepts_playlist_actions(actions.as_ref())
+                    {
+                        view.toggle_pin(pin.clone(), cx);
+                    }
+                })),
         )
     }
 

@@ -10,6 +10,7 @@ sources:
   - app2/src/ui/music/catalog_route.rs
   - app2/src/ui/music/collections.rs
   - app2/src/ui/music/collections/list.rs
+  - app2/src/ui/music/collections/playlist_pages.rs
   - app2/src/ui/music/collections/views.rs
   - app2/src/ui/music/detail.rs
   - app2/src/ui/music/detail/artist_sections.rs
@@ -18,6 +19,7 @@ sources:
   - app2/src/ui/music/release_profile.rs
 depends_on:
   - runtime.executors
+  - persistence.database
   - architecture.module-boundaries
 used_by: []
 ---
@@ -67,6 +69,20 @@ fn show_route_with(&mut self, immediate: bool, cx: &mut Context<Self>);
   ожидающее восстановление. При явной смене высоты строк сохраняется ключ и
   сбрасывается смещение внутри строки. После завершения загрузки для пропавшего
   ключа используется доступное числовое смещение.
+- Вкладка плейлистов получает число строк, данные видимого диапазона и запас
+  для ближайшей прокрутки из одной версии SQL-проекции. После смены вкладки,
+  фильтра или источника ответы старой выборки отбрасываются. Возврат в уже
+  загруженную область отменяет чтение дальнего диапазона. После ошибки чтения
+  загруженные строки доступны, новые чтения возобновляются после повторного
+  обновления или смены снимка. Сетка и оба режима списка используют ту же
+  строку, ключ действия и порядок нажатия.
+  Предзагрузка опирается на уже полученные строки текущего окна.
+- После отзыва выбранного профиля или источника, вошедшего в снимок
+  плейлистов, прежние строки, счётчики и ожидающие чтения сразу снимаются.
+  Нажатие на элемент предыдущего кадра не открывает и не закрепляет плейлист.
+  Позиция остаётся ожидающей до безопасной замены. Ошибка чтения новой первой
+  страницы оставляет список без отозванных данных и позволяет повторить
+  построение снимка.
 - Ответ фоновой операции не открывает чужой маршрут.
 - Названия трека, альбома и артиста кликабельны там, где определён переход.
 
@@ -92,6 +108,7 @@ flowchart LR
 - `app2/src/ui/music/catalog_route.rs`
 - `app2/src/ui/music/collections.rs`
 - `app2/src/ui/music/collections/list.rs`
+- `app2/src/ui/music/collections/playlist_pages.rs`
 - `app2/src/ui/music/collections/views.rs`
 - `app2/src/ui/music/detail.rs`
 - `app2/src/ui/music/detail/artist_sections.rs`

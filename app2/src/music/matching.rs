@@ -7,7 +7,7 @@ use crate::{
 
 use super::{ObjectKind, ObjectRef, likes::LikeIdentity, service::confirmed_music_pairs};
 
-#[derive(Default, Eq, PartialEq)]
+#[derive(Clone, Default, Eq, PartialEq)]
 pub(crate) struct MatchLinks {
     pub native: Vec<(ObjectRef, ObjectRef)>,
     pub choices: Vec<(LikeIdentity, LikeIdentity)>,

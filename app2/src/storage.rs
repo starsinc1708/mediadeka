@@ -8,6 +8,7 @@ mod credential_cleanup;
 mod genius;
 mod history;
 mod home_cache;
+pub(crate) mod library_projection;
 mod likes;
 mod listening_integrations;
 mod local_changes;

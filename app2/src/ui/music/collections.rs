@@ -8,6 +8,7 @@ mod list;
 mod motion;
 #[cfg(all(test, windows, feature = "capture"))]
 mod native_refresh;
+mod playlist_pages;
 mod views;
 pub(super) use views::CollectionViews;
 
@@ -64,6 +65,7 @@ pub(super) struct Library {
     location: LibraryLocation,
     filters_open: bool,
     list: list::LibraryList,
+    playlist_pages: Option<playlist_pages::PlaylistPages>,
 }
 
 impl LibraryTab {
@@ -79,11 +81,7 @@ impl LibraryTab {
 
 impl Library {
     fn group_artwork(&self) -> Option<&str> {
-        let first = *self.results.visible.first()?;
-        self.index.rows[first]
-            .entry(self.location.source.as_ref())
-            .artwork
-            .as_deref()
+        self.row_at(0)?.entry(self.row_source()).artwork.as_deref()
     }
 
     fn narrows_results(&self) -> bool {
@@ -129,14 +127,6 @@ impl Library {
         self.project(position, loading);
     }
 
-    pub(super) fn filter_changed(&mut self, query: String) -> bool {
-        if self.location.query == query {
-            return false;
-        }
-        self.change_filters(|location| location.query = query);
-        true
-    }
-
     fn local_album_plan(&self, selected: &PlaylistTrack) -> Option<(CollectionPlan, usize)> {
         let group @ LibraryGroup::Album { title, artist } = self.location.group.as_ref()? else {
             return None;
@@ -176,6 +166,11 @@ impl Library {
 }
 
 impl MainView {
+    pub(super) fn filter_library(&mut self, query: String, cx: &mut Context<Self>) {
+        if self.music.collections.location.query != query {
+            self.change_library_filters(|location| location.query = query, cx);
+        }
+    }
     pub(in crate::ui) fn fluid_local_group_exposure(&self) -> Option<f32> {
         use crate::ui::fluid_glass::tokens::atmosphere;
         match self.music.collections.location.group.as_ref()? {
@@ -223,6 +218,9 @@ impl MainView {
             field.set_placeholder("Поиск в медиатеке", cx);
         });
         self.music.collections.init(location, cx);
+        if tab == LibraryTab::Playlists {
+            self.music.collections.playlist_pages = Some(Default::default());
+        }
         if let Some(kind) = tab.collection_kind() {
             self.music.collection_views.load(kind, cx);
         }
@@ -319,8 +317,7 @@ impl MainView {
     pub(in crate::ui) fn sync_library_local_playlists(&mut self, cx: &mut Context<Self>) {
         if self.music_page() == Page::Playlists {
             self.music.collections.local = self.playlist.local.iter().map(playlist_entry).collect();
-            let loading = self.music.request.is_some();
-            self.music.collections.rebuild(loading);
+            self.rebuild_active_library(cx);
             cx.notify();
         }
     }
@@ -331,6 +328,7 @@ impl MainView {
         }
         let library = &mut self.music.collections;
         library.error = None;
+        let rebuild = library.retry_playlist_window();
         library.folder_refresh = None;
         library.local_read += 1;
         let read = library.local_read;
@@ -349,18 +347,22 @@ impl MainView {
                     return;
                 }
                 if view.receive_library_update(tab, update, cx) {
-                    view.music.collections.rebuild(true);
+                    view.rebuild_active_library(cx);
                 }
                 cx.notify();
             },
-            |view, result, _| {
+            |view, result, cx| {
                 let library = &mut view.music.collections;
                 if let Err(error) = result {
                     library.error = Some(error);
                 }
                 library.finish_position();
+                view.request_playlist_window(cx);
             },
         ));
+        if rebuild {
+            self.rebuild_active_library(cx);
+        }
         cx.notify();
     }
 
@@ -431,13 +433,19 @@ impl MainView {
                 let library = &mut self.music.collections;
                 library.errors.insert(provider, (message, hide));
                 if hide {
-                    library.sources.remove(&provider);
+                    let removed = library.sources.remove(&provider).is_some();
                     library
                         .changes
                         .retain(|key, _| key.0.provider() != Some(provider));
-                    if library.location.source.as_ref().and_then(Scope::provider) == Some(provider)
-                    {
+                    let selected = matches!(&library.location.source,
+                        Some(Scope::Provider { provider: selected, profile: id })
+                            if *selected == provider && id == &profile
+                    );
+                    if selected {
                         library.location.source = None;
+                    }
+                    if (removed || selected) && library.revoke_playlist_projection() {
+                        self.reset_list_prefetch(cx);
                     }
                     self.forget_account_playlists(provider, Some(&profile), cx);
                 }

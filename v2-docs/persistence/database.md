@@ -5,6 +5,7 @@ type: architecture
 sources:
   - app2/src/storage.rs
   - app2/src/storage/credential_cleanup.rs
+  - app2/src/storage/library_projection.rs
   - app2/src/storage/playlists.rs
   - app2/src/storage/queue_resume.rs
   - app2/src/storage/sound_cache.rs
@@ -14,6 +15,7 @@ used_by:
   - runtime.graceful-shutdown
   - media.local-library
   - media.local-video
+  - gui.navigation
   - cache.architecture
   - security.credentials
 ---
@@ -63,6 +65,16 @@ journal_mode = WAL;
   записано до сети и ждёт повтора. Чтения накладывают только `state=1`.
 - `Store::open_default` кэширует открытый профиль на процесс: повторные
   вызовы не повторяют проверку схемы и очистку `.part`.
+- Вкладка плейлистов строит SQL-проекцию в отдельной базе в памяти. Снимок
+  объединяет локальные и провайдерские строки по подтверждённым связям.
+  Позиции фиксируются в рамках одного снимка и набора фильтров. Индекс по
+  ключу члена объединённой строки разрешает сохранённую позицию, первичный
+  ключ ранга даёт диапазон без пропуска предшествующих строк. Видимый диапазон
+  и запас прокрутки читаются блоками до 128 рангов. Уже полученные блоки
+  переиспользуются при сдвиге окна, и широкая сетка может удерживать несколько
+  блоков одновременно. Чтение и пересчёт выполняются на исполнителе БД.
+  Последний владелец освобождает временное соединение, в том числе при
+  закрытии вкладки в GUI. Проекция не добавляет миграцию в профиль.
 - `local_change` хранит намерения для маршрута, закреплений, панели, вида
   коллекции и локальных настроек без секретов. Применение и удаление намерения
   составляют одну транзакцию.
@@ -84,6 +96,7 @@ journal_mode = WAL;
 ## Implementation
 
 - `app2/src/storage.rs`
+- `app2/src/storage/library_projection.rs`
 - `app2/src/storage/playlists.rs`
 - `app2/src/storage/playlists/folders.rs`
 - `app2/src/storage/sound_cache.rs`

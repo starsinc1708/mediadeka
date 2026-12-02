@@ -98,13 +98,8 @@ impl MusicUi {
                 .short_placeholder("Поиск в медиатеке")
         });
         let subscription = cx.observe(&filter, |view, filter, cx| {
-            if view.music_page().library_tab().is_some()
-                && view
-                    .music
-                    .collections
-                    .filter_changed(filter.read(cx).text())
-            {
-                view.reset_list_prefetch(cx);
+            if view.music_page().library_tab().is_some() {
+                view.filter_library(filter.read(cx).text(), cx);
             }
             cx.notify();
         });

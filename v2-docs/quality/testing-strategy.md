@@ -7,6 +7,7 @@ sources:
   - docs/AUDIT-2026-12-01.md
   - docs/QUALITY.md
   - app2/scripts/check-native-e2e.ps1
+  - app2/src/music/library/index/sql_projection_tests.rs
   - app2/src/playback/tests/unix.rs
   - scripts/Check-Desktop-Release.sh
 depends_on: []
@@ -39,6 +40,25 @@ used_by:
   локальных треках запускается отдельно:
   `cargo test --locked --features capture --lib local_library_ten_thousand_tracks
   -- --ignored --nocapture`.
+- `music::library::index::sql_projection_tests` сравнивает пробную SQL-выборку
+  плейлистов с `LibraryIndex::project` на 10 013 локальных записях и нескольких
+  поколениях провайдерских данных. Сверяются порядок, счётчики, выбор источника
+  в объединённой строке и позиция ключа после обновления. Проверка плана
+  подтверждает диапазонное чтение рангов по первичному ключу и индекс поиска
+  строки по её исходному ключу. Этот тест использует тот же SQL, что и
+  штатная вкладка плейлистов, на отдельной базе SQLite в памяти.
+- `playlist_route_fetches_a_new_sql_window_and_restores_the_rank` открывает
+  вкладку плейлистов, прокручивает её за пределы первого окна и проверяет
+  восстановление ключа при возврате через историю. Окно использует тестовую
+  платформу GPUI, чтение выполняет приложение.
+- `ui::music::collections::playlist_pages::tests` удерживает готовый SQL-ответ
+  до возврата в закэшированное окно, проверяет доступность старых строк и
+  отсутствие повторного запроса после постоянной ошибки, а также сверяет все
+  видимые ранги большой сетки с результатами нескольких SQL-блоков.
+- `revoked_playlist_scope_rejects_stale_click_and_failed_replacement` подаёт
+  отзыв источника между нажатием и отпусканием мыши, удерживает SQL-ответ
+  старого поколения и проверяет восстановление локальных строк после ошибки
+  первой страницы и явного повтора. Прокрутка проходит через GPUI mock.
 - Конкурентность credential-хранилища проверяется дважды:
   `storage::tests::concurrent_apps_keep_separate_credentials` (6 дочерних
   процессов) и 32 параллельных запуска дочернего теста
