@@ -612,7 +612,7 @@ cargo test --locked --features capture --lib
 cargo build --locked --features capture --example capture-window
 ```
 
-Текущее подтверждение (2026-12-02): `550 passed, 0 failed, 142 ignored`; `xtask` — 2 passed; Clippy — exit 0 без предупреждений; форматирование чисто. Ignored-тесты требуют libmpv, WASAPI, реального аудио или внешнего профиля и не выдаются за пройденные.
+Windows-проверка от 2 декабря 2026 года: `635 passed, 0 failed, 150 ignored` в библиотеке и 4 пройденных теста `xtask`. Форматирование, строгий Clippy и статические гейты прошли. Ignored-сценарии запускаются отдельно с нужными нативными библиотеками, аудиоустройством или тестовым профилем.
 
 Нативные прогоны:
 
