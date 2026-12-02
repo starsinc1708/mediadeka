@@ -75,6 +75,17 @@ Windows CI кэширует cargo registry, git-зависимости и `app2/
 - `app2/xtask/src/main.rs`
 - `docs/QUALITY.md`
 
+## RustSec
+
+Проверка `Cargo.lock` от 2026-12-02 подтвердила закрытие advisory для
+`cookie` после обновления до 0.18.3 и для `url` до 2.5.9. Проверка всё ещё
+возвращает ошибку для `quick-xml` 0.38.4 и `rsa` 0.9.10. Их ограничения
+берутся из закреплённого `librespot-core`. Переход на исправленные версии
+требует обновить или исправить эту зависимость и повторить приёмку Spotify.
+[RUSTSEC-2026-0194](https://rustsec.org/advisories/RUSTSEC-2026-0194)
+[RUSTSEC-2026-0195](https://rustsec.org/advisories/RUSTSEC-2026-0195)
+[RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071)
+
 ## Constraints
 
 - Не добавлять второй framework проверок.
