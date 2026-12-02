@@ -7,6 +7,7 @@ mod collection;
 mod quality;
 mod queue;
 mod queue_resume;
+pub(crate) mod video;
 
 #[cfg(test)]
 mod tests;
@@ -149,6 +150,8 @@ pub(crate) enum PollChange {
     Transport,
 }
 
+pub(crate) type VideoAudioStop = async_channel::Receiver<Result<Option<f64>, String>>;
+
 pub(crate) struct StationTrackEnded {
     pub entry: QueueEntry,
     pub seconds: f64,
@@ -195,6 +198,7 @@ pub(crate) struct Playback {
     collection_update: Option<CollectionProgressUpdate>,
     prefetched_near_end: bool,
     resume_position: Option<f64>,
+    video_holds_audio: bool,
 }
 
 impl Playback {
@@ -461,10 +465,12 @@ impl Playback {
     }
 
     pub(crate) fn continuation_point(&self) -> Option<ContinuationPoint> {
-        (self.frame.completed && self.repeat == Repeat::Off).then_some(ContinuationPoint {
-            queue: self.queue.replacement_revision(),
-            generation: self.generation,
-        })
+        (!self.video_holds_audio && self.frame.completed && self.repeat == Repeat::Off).then_some(
+            ContinuationPoint {
+                queue: self.queue.replacement_revision(),
+                generation: self.generation,
+            },
+        )
     }
 
     pub(crate) fn has_queued_next(&self) -> bool {
@@ -479,6 +485,9 @@ impl Playback {
     }
 
     pub(crate) fn toggle_pause(&mut self) {
+        if self.video_holds_audio {
+            return;
+        }
         match self.frame.status {
             Status::Playing => {
                 self.send(Command::Pause(true));
@@ -495,6 +504,40 @@ impl Playback {
             Status::Idle | Status::Failed(_) => self.next(),
             Status::Loading => {}
         }
+    }
+
+    pub(crate) fn video_holds_audio(&self) -> bool {
+        self.video_holds_audio
+    }
+
+    pub(crate) fn suspend_for_video(&mut self) -> Option<VideoAudioStop> {
+        self.video_holds_audio = true;
+        if self.worker.is_none() {
+            return None;
+        }
+        let (reply, stopped) = async_channel::bounded(1);
+        self.send(Command::StopForVideo(reply));
+        Some(stopped)
+    }
+
+    pub(crate) fn finish_video_suspend(&mut self, position: Option<f64>) {
+        let position = self
+            .current()
+            .map(|_| position.unwrap_or_else(|| self.position()));
+        self.generation = self.generation.wrapping_add(1);
+        self.frame.generation = self.generation;
+        self.frame.sequence = self.sequence;
+        self.frame.status = Status::Idle;
+        self.frame.completed = false;
+        self.frame.seekable = false;
+        self.frame.output = None;
+        self.frame.source = None;
+        self.frame.sound = SoundDetails::default();
+        self.resume_position = position;
+    }
+
+    pub(crate) fn release_video(&mut self) {
+        self.video_holds_audio = false;
     }
 
     pub(crate) fn previous(&mut self) {
@@ -584,6 +627,10 @@ impl Playback {
         self.report_collection_progress(completed, paused || first_sound);
         if completed {
             self.completed_listening = self.listening_sample_in(ListeningPhase::Ended);
+            if self.video_holds_audio {
+                self.frame.completed = false;
+                return PollChange::Transport;
+            }
             self.report_station_end(false);
             if self.repeat == Repeat::One {
                 self.start_current(0.);
@@ -707,6 +754,9 @@ impl Playback {
     }
 
     fn start_current(&mut self, position: f64) {
+        if self.video_holds_audio {
+            return;
+        }
         let requested_at = Instant::now();
         let Some(entry) = self.current().cloned() else {
             return;

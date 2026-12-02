@@ -26,6 +26,7 @@ mod soloist;
 pub(crate) mod soundcloud_browser;
 mod station;
 mod theme;
+mod video;
 mod welcome;
 mod welcome_motion;
 mod workspace;
@@ -89,6 +90,7 @@ actions!(
         Escape,
         FocusGlobalSearch,
         FocusPageSearch,
+        OpenLocalVideo,
         ToggleListening,
         MovePinUp,
         MovePinDown
@@ -216,6 +218,7 @@ fn open_window(
         KeyBinding::new("escape", Escape, None),
         KeyBinding::new("ctrl-k", FocusGlobalSearch, None),
         KeyBinding::new("ctrl-f", FocusPageSearch, None),
+        KeyBinding::new("ctrl-o", OpenLocalVideo, None),
         KeyBinding::new("ctrl-l", ToggleListening, None),
         KeyBinding::new("alt-up", MovePinUp, Some(PIN_KEY_CONTEXT)),
         KeyBinding::new("alt-down", MovePinDown, Some(PIN_KEY_CONTEXT)),
@@ -324,6 +327,7 @@ pub struct MainView {
     reduced_motion: bool,
     capture_time: Option<Duration>,
     diagnostics: Option<WindowHandle<Diagnostics>>,
+    local_video: video::LocalVideo,
     shutdown_window: Option<AnyWindowHandle>,
     shutdown_timer: Option<gpui::Task<()>>,
     _visibility_subscription: Option<Subscription>,
@@ -578,6 +582,7 @@ impl MainView {
             reduced_motion,
             capture_time: fixed_motion.map(|_| Duration::ZERO),
             diagnostics: None,
+            local_video: video::LocalVideo::default(),
             shutdown_window: None,
             shutdown_timer: None,
             _visibility_subscription: visibility_subscription,
@@ -942,6 +947,9 @@ impl Render for MainView {
                 if this.listening.mode().is_none() {
                     this.focus_page_search(window, cx);
                 }
+            }))
+            .on_action(cx.listener(|this, _: &OpenLocalVideo, window, cx| {
+                this.choose_local_video(window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleListening, window, cx| {
                 this.toggle_listening(window, cx);

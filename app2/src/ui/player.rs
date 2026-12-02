@@ -46,7 +46,7 @@ use crate::{
     playback::{
         AudioQuality, CollectionProgressUpdate, ContinuationPoint, ListeningSample, Playback,
         PollChange, QueueEntry, Repeat, SoundCacheChanged, SoundSource, SoundStarted,
-        StationTrackEnded, Status,
+        StationTrackEnded, Status, VideoAudioStop,
     },
     playlist::{PlaylistKey, PlaylistTrack},
 };
@@ -116,6 +116,7 @@ struct CoverTransition {
 
 pub(super) struct PlayerBar {
     playback: Playback,
+    video_handoff: u64,
     media: Option<MediaSession>,
     queue_resume: Option<queue_resume::Tracking>,
     listening: Option<ListeningSample>,
@@ -183,6 +184,7 @@ impl PlayerBar {
         let fluid_motion = super::fluid_glass::transition_motion_configured();
         cx.new(|cx| Self {
             playback: Playback::new(),
+            video_handoff: 0,
             media: None,
             queue_resume: None,
             listening: None,
@@ -434,6 +436,10 @@ impl PlayerBar {
     }
 
     pub(super) fn command(&mut self, cx: &mut Context<Self>, action: impl FnOnce(&mut Playback)) {
+        if self.playback.video_holds_audio() {
+            self.show_notice("Закройте видео, чтобы включить музыку.".into(), cx);
+            return;
+        }
         self.cancel_queue_restore();
         action(&mut self.playback);
         self.publish_queue_resume(true, cx);
@@ -450,6 +456,34 @@ impl PlayerBar {
         self.start_polling(cx);
         self.publish_media_snapshot();
         cx.notify();
+    }
+
+    pub(super) fn suspend_for_video(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> (u64, Option<VideoAudioStop>) {
+        self.video_handoff = self.video_handoff.wrapping_add(1);
+        let stopped = self.playback.suspend_for_video();
+        self.start_polling(cx);
+        cx.notify();
+        (self.video_handoff, stopped)
+    }
+
+    pub(super) fn finish_video_suspend(&mut self, position: Option<f64>, cx: &mut Context<Self>) {
+        self.playback.finish_video_suspend(position);
+        self.publish_queue_resume(true, cx);
+        self.publish_listening(cx);
+        self.sync_progress(cx);
+        self.publish_media_snapshot();
+        cx.notify();
+    }
+
+    pub(super) fn release_video(&mut self, handoff: u64, cx: &mut Context<Self>) {
+        if self.video_handoff == handoff {
+            self.playback.release_video();
+            self.notice = None;
+            cx.notify();
+        }
     }
 
     /// Connects the system media panel to this player. Commands from the
@@ -1013,7 +1047,9 @@ impl PlayerBar {
         let status = self.playback.status();
         let playing = matches!(status, Status::Playing);
         let loading = matches!(status, Status::Loading);
-        let enabled = !loading && (self.current().is_some() || self.playback.can_next());
+        let enabled = !loading
+            && !self.playback.video_holds_audio()
+            && (self.current().is_some() || self.playback.can_next());
         let shuffle = self.playback.shuffle();
         let repeat = self.playback.repeat() != Repeat::Off;
         let (repeat_label, repeat_icon) = match self.playback.repeat() {

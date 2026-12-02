@@ -1,4 +1,5 @@
 mod library;
+mod video;
 
 use std::{
     ffi::{CStr, CString, c_char, c_int, c_ulong, c_void},
@@ -7,6 +8,7 @@ use std::{
 
 use super::{AudioDevice, DEFAULT_AUDIO_DEVICE, quality::AudioQuality};
 use library::Library;
+pub(super) use video::SoftwareVideo;
 
 // ABI from the libmpv SDK's mpv/client.h. The handle and all calls stay on the
 // playback worker. Returned event data is copied before calling wait_event again.
@@ -55,6 +57,9 @@ pub(super) enum Event {
     Position(f64),
     Duration(Option<f64>),
     Seekable(bool),
+    VideoAspect(Option<f64>),
+    Eof(bool),
+    CommandError(String),
     Volume(f64),
     Devices,
     Device,
@@ -98,6 +103,7 @@ mpv_api! {
     mpv_error_string: unsafe extern "C" fn(c_int) -> *const c_char,
     mpv_set_option_string: unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> c_int,
     mpv_command: unsafe extern "C" fn(Handle, *const *const c_char) -> c_int,
+    mpv_command_async: unsafe extern "C" fn(Handle, u64, *const *const c_char) -> c_int,
     mpv_get_property: unsafe extern "C" fn(Handle, *const c_char, c_int, *mut c_void) -> c_int,
     mpv_get_property_string: unsafe extern "C" fn(Handle, *const c_char) -> *mut c_char,
     mpv_set_property_string: unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> c_int,
@@ -257,6 +263,16 @@ impl Mpv {
     }
 
     pub(super) fn command(&self, argv: &[&str]) -> Result<(), String> {
+        self.command_with(argv, |arguments| unsafe {
+            (self.api.mpv_command)(self.raw(), arguments)
+        })
+    }
+
+    fn command_with(
+        &self,
+        argv: &[&str],
+        call: impl FnOnce(*const *const c_char) -> c_int,
+    ) -> Result<(), String> {
         let strings: Vec<_> = argv
             .iter()
             .map(|arg| CString::new(*arg))
@@ -267,8 +283,7 @@ impl Mpv {
             .map(|arg| arg.as_ptr())
             .chain([ptr::null()])
             .collect();
-        // libmpv reads the NUL-terminated vector and strings during this call.
-        self.check(unsafe { (self.api.mpv_command)(self.raw(), arguments.as_ptr()) })
+        self.check(call(arguments.as_ptr()))
     }
 
     pub(super) fn set(&self, name: &CStr, value: &str) -> Result<(), String> {
@@ -424,6 +439,7 @@ impl Mpv {
             0 => return None, // MPV_EVENT_NONE
             1 => Event::UnexpectedStop,
             2 => Event::DecodeError, // Only the offline verifier subscribes to MPV_EVENT_LOG_MESSAGE.
+            5 if event.error < 0 => Event::CommandError(self.error(event.error)),
             6 if !event.data.is_null() => Event::Start(unsafe { *event.data.cast::<i64>() }),
             7 if !event.data.is_null() => {
                 // MPV_EVENT_END_FILE points to mpv_event_end_file.
@@ -514,6 +530,8 @@ fn property(change: &PropertyEvent) -> Event {
         b"time-pos" => double().map_or(Event::Other, Event::Position),
         b"duration" => Event::Duration(double()),
         b"seekable" => Event::Seekable(flag()),
+        b"video-out-params/aspect" => Event::VideoAspect(double()),
+        b"eof-reached" => Event::Eof(flag()),
         b"volume" => double().map_or(Event::Other, Event::Volume),
         b"audio-device-list" => Event::Devices,
         b"audio-device" => Event::Device,

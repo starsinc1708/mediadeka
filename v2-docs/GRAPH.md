@@ -16,6 +16,7 @@ flowchart TD
     soloist[integrations.soloist]
     credentials[security.credentials]
     library[media.local-library]
+    video[media.local-video]
     navigation[gui.navigation]
     interaction[gui.interaction]
     gates[quality.quality-gates]
@@ -38,6 +39,9 @@ flowchart TD
     credentials --> database
     library --> database
     library --> executors
+    video --> executors
+    video --> database
+    video --> interaction
     navigation --> executors
     navigation --> boundaries
     interaction --> executors

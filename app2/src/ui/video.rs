@@ -1,0 +1,411 @@
+use std::{path::PathBuf, time::Duration};
+
+use gpui::{
+    App, AppContext, Bounds, Context, Entity, FocusHandle, PathPromptOptions, PromptLevel, Role,
+    Task, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div,
+    prelude::*, px, rgb, size,
+};
+use guise::{VideoFrame, VideoView};
+
+use crate::playback::video::{Checkpoint, Command, Session, Snapshot, Status};
+
+use super::{
+    Escape, MainView,
+    components::{
+        Activate, button,
+        music::time_label,
+        slider::{Slider, slider},
+    },
+    fluid_glass::tokens::{self, radius, size as control_size, space, text},
+    player::PlayerBar,
+    theme::{primary, secondary},
+};
+
+#[cfg(all(test, feature = "capture", windows))]
+mod tests;
+
+const STATE_POLL: Duration = Duration::from_millis(80);
+
+#[derive(Default)]
+pub(super) struct LocalVideo {
+    picker: Option<Task<()>>,
+    window: Option<WindowHandle<VideoWindow>>,
+}
+
+impl MainView {
+    pub(super) fn choose_local_video(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.local_video.window.is_some_and(|handle| {
+            handle
+                .update(cx, |_, window, _| window.activate_window())
+                .is_ok()
+        }) || self.local_video.picker.is_some()
+        {
+            return;
+        }
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Выберите локальный видеофайл".into()),
+        });
+        self.local_video.picker = Some(cx.spawn_in(window, async move |view, cx| {
+            let result = paths.await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.local_video.picker = None;
+                let result = result
+                    .map_err(|error| error.to_string())
+                    .and_then(|result| result.map_err(|error| error.to_string()))
+                    .map(|paths| paths.and_then(|paths| paths.into_iter().next()));
+                match result {
+                    Ok(Some(path)) => view.open_selected_video(path, window, cx),
+                    Ok(None) => {}
+                    Err(error) => open_error(window, cx, &error),
+                }
+            });
+        }));
+    }
+
+    fn open_selected_video(&mut self, path: PathBuf, window: &Window, cx: &mut Context<Self>) {
+        let (handoff, stopped) = self.player.update(cx, PlayerBar::suspend_for_video);
+        self.autoplay_player_changed(cx);
+        self.local_video.picker = Some(cx.spawn_in(window, async move |view, cx| {
+            let stopped = match stopped {
+                Some(stopped) => stopped.recv().await.unwrap_or_else(|_| {
+                    Err("Музыкальный плеер не подтвердил остановку звука.".into())
+                }),
+                None => Ok(None),
+            };
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.local_video.picker = None;
+                let opened = stopped.and_then(|position| {
+                    view.player
+                        .update(cx, |bar, cx| bar.finish_video_suspend(position, cx));
+                    VideoWindow::open(path, view.player.downgrade(), handoff, cx)
+                        .map_err(|error| error.to_string())
+                });
+                match opened {
+                    Ok(handle) => view.local_video.window = Some(handle),
+                    Err(error) => {
+                        view.player
+                            .update(cx, |bar, cx| bar.release_video(handoff, cx));
+                        open_error(window, cx, &error);
+                    }
+                }
+            });
+        }));
+    }
+}
+
+fn open_error(window: &mut Window, cx: &mut App, error: &str) {
+    let _ = window.prompt(
+        PromptLevel::Critical,
+        "Не удалось открыть видео",
+        Some(error),
+        &["Закрыть"],
+        cx,
+    );
+}
+
+struct VideoWindow {
+    picture: Entity<VideoView>,
+    playback: Option<Session>,
+    status: Snapshot,
+    focus: FocusHandle,
+    closing: bool,
+    notice: Option<String>,
+}
+
+impl VideoWindow {
+    fn open(
+        path: PathBuf,
+        player: WeakEntity<PlayerBar>,
+        handoff: u64,
+        cx: &mut App,
+    ) -> gpui::Result<WindowHandle<Self>> {
+        let title = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("Локальное видео");
+        let bounds = Bounds::centered(None, size(px(880.), px(560.)), cx);
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(520.), px(310.))),
+                titlebar: Some(TitlebarOptions {
+                    title: Some(title.to_owned().into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            move |window, cx| cx.new(|cx| Self::new(path, player, handoff, window, cx)),
+        )
+    }
+
+    fn new(
+        path: PathBuf,
+        player: WeakEntity<PlayerBar>,
+        handoff: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let picture = cx.new(|cx| VideoView::new(cx).background(rgb(0)).placeholder(""));
+        let feed = picture.update(cx, VideoView::feed);
+        let backend = Session::open(path, move |frame| {
+            if let Some(frame) = VideoFrame::bgra(frame.width, frame.height, frame.bgra) {
+                feed.send(frame);
+            }
+        });
+        let mut status = Snapshot::default();
+        let playback = match backend {
+            Ok(playback) => Some(playback),
+            Err(error) => {
+                status.status = Status::Error(format!("Не удалось запустить видео: {error}"));
+                None
+            }
+        };
+        let view = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            view.update(cx, |view, cx| view.begin_close(window, cx))
+                .unwrap_or(true)
+        });
+        cx.on_release(move |view, cx| {
+            if let Some(playback) = view.playback.take() {
+                let finished = playback.shutdown();
+                if finished.is_closed() {
+                    let _ = player.update(cx, |bar, cx| bar.release_video(handoff, cx));
+                    return;
+                }
+                cx.spawn(async move |cx| {
+                    let _ = finished.recv().await;
+                    cx.update(|cx| {
+                        let _ = player.update(cx, |bar, cx| bar.release_video(handoff, cx));
+                    });
+                })
+                .detach();
+            } else {
+                let _ = player.update(cx, |bar, cx| bar.release_video(handoff, cx));
+            }
+        })
+        .detach();
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        if playback.is_some() {
+            cx.spawn_in(window, async move |view, cx| {
+                loop {
+                    cx.background_executor().timer(STATE_POLL).await;
+                    if !view.update_in(cx, Self::poll).unwrap_or(false) {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+        Self {
+            picture,
+            playback,
+            status,
+            focus,
+            closing: false,
+            notice: None,
+        }
+    }
+
+    fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(playback) = &self.playback else {
+            return false;
+        };
+        let status = playback.snapshot();
+        if status == self.status {
+            return true;
+        }
+        self.status = status;
+        cx.notify();
+        match self.status.status {
+            Status::Stopped(Some(checkpoint)) => {
+                self.save_and_close(checkpoint, window, cx);
+                false
+            }
+            Status::Stopped(None) => {
+                window.remove_window();
+                false
+            }
+            Status::Error(_) => {
+                self.closing = false;
+                false
+            }
+            _ => true,
+        }
+    }
+
+    fn begin_close(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        if matches!(self.status.status, Status::Error(_) | Status::Stopped(None)) {
+            return true;
+        }
+        if !self.closing {
+            if let Status::Stopped(Some(checkpoint)) = self.status.status {
+                self.save_and_close(checkpoint, window, cx);
+            } else if self.send(Command::Close, cx) {
+                self.closing = true;
+                cx.notify();
+            }
+        }
+        false
+    }
+
+    fn save_and_close(&mut self, checkpoint: Checkpoint, window: &Window, cx: &mut Context<Self>) {
+        self.closing = true;
+        cx.notify();
+        cx.spawn_in(window, async move |view, cx| {
+            let result = crate::runtime::database()
+                .spawn(move || checkpoint.save())
+                .await;
+            let _ = view.update_in(cx, |view, window, cx| match result {
+                Ok(()) => window.remove_window(),
+                Err(error) => {
+                    view.closing = false;
+                    view.notice = Some(format!("Не удалось сохранить позицию: {error}"));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn send(&mut self, command: Command, cx: &mut Context<Self>) -> bool {
+        let sent = self
+            .playback
+            .as_ref()
+            .is_some_and(|playback| playback.send(command));
+        self.notice = (!sent).then(|| "Видеоплеер занят. Повторите действие.".into());
+        cx.notify();
+        sent
+    }
+
+    fn seek(&mut self, seconds: f64, cx: &mut Context<Self>) {
+        self.send(Command::Seek((seconds * 1000.).round() as u64), cx);
+    }
+}
+
+impl Render for VideoWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let ready = self.status.status == Status::Ready && !self.closing;
+        let play = if self.status.paused || self.status.ended {
+            "Воспроизвести"
+        } else {
+            "Пауза"
+        };
+        let fullscreen = if window.is_fullscreen() {
+            "Выйти из полноэкранного режима"
+        } else {
+            "На весь экран"
+        };
+        let position = self.status.position_ms as f64 / 1000.;
+        let duration = self.status.duration_ms as f64 / 1000.;
+        let message = if self.closing {
+            Some("Сохраняется позиция…")
+        } else {
+            match &self.status.status {
+                Status::Loading => Some("Загрузка видео…"),
+                Status::Error(error) => Some(error.as_str()),
+                _ => self.notice.as_deref(),
+            }
+        };
+        div()
+            .id("local-video")
+            .size_full()
+            .flex()
+            .flex_col()
+            .track_focus(&self.focus)
+            .font_family(tokens::FONT)
+            .text_color(primary())
+            .bg(rgb(tokens::CANVAS))
+            .on_action(cx.listener(|view, _: &Escape, window, cx| {
+                if window.is_fullscreen() {
+                    window.toggle_fullscreen();
+                } else if view.begin_close(window, cx) {
+                    window.remove_window();
+                }
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(self.picture.clone()),
+            )
+            .children(message.map(|message| {
+                div()
+                    .id("video-status")
+                    .role(Role::Status)
+                    .px(px(space::MD))
+                    .child(message.to_owned())
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(space::SM))
+                    .p(px(space::SM))
+                    .child(
+                        video_button("video-play", play, 0)
+                            .aria_disabled(!ready)
+                            .when(ready, |control| {
+                                control.on_activate(cx.listener(|view, _, _, cx| {
+                                    view.send(Command::TogglePause, cx);
+                                }))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(text::CAPTION))
+                            .text_color(secondary())
+                            .child(time_label(position)),
+                    )
+                    .child(slider(
+                        "video-seek",
+                        "Позиция видео",
+                        1,
+                        Slider {
+                            min: 0.,
+                            value: position,
+                            max: duration,
+                            step: 5.,
+                            enabled: ready && self.status.seekable && duration > 0.,
+                        },
+                        Self::seek,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(text::CAPTION))
+                            .text_color(secondary())
+                            .child(time_label(duration)),
+                    )
+                    .child(
+                        video_button("video-fullscreen", fullscreen, 2)
+                            .on_activate(|_event, window, _| window.toggle_fullscreen()),
+                    )
+                    .child(
+                        video_button("video-close", "Закрыть", 3)
+                            .aria_disabled(self.closing)
+                            .on_activate(cx.listener(|view, _, window, cx| {
+                                if view.begin_close(window, cx) {
+                                    window.remove_window();
+                                }
+                            })),
+                    ),
+            )
+    }
+}
+
+fn video_button(id: &'static str, label: &'static str, order: isize) -> gpui::Stateful<gpui::Div> {
+    button(id, label, order)
+        .flex_none()
+        .h(px(control_size::SM))
+        .px(px(space::SM))
+        .rounded(px(radius::CONTROL))
+        .text_size(px(text::BODY))
+        .hover(|style| style.bg(rgb(tokens::HOVER)))
+        .child(label)
+}

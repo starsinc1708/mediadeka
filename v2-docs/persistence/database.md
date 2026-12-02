@@ -8,10 +8,12 @@ sources:
   - app2/src/storage/playlists.rs
   - app2/src/storage/queue_resume.rs
   - app2/src/storage/sound_cache.rs
+  - app2/src/storage/video_resume.rs
 depends_on: []
 used_by:
   - runtime.graceful-shutdown
   - media.local-library
+  - media.local-video
   - cache.architecture
   - security.credentials
 ---
@@ -73,7 +75,7 @@ journal_mode = WAL;
 | Избранное | `liked_local_record`, `liked_remote_change`, `confirmed_track_link`, `like_destinations` |
 | Каталог | `home_cache`, `music_snapshot`, `music_match`, `music_public_alias` |
 | Медиатека | `local_playlist`, `local_playlist_folder`, `local_playlist_track`, `favorite_track`, `local_tag_cache` |
-| История | `listening_history`, `collection_listening`, `queue_resume` |
+| История | `listening_history`, `collection_listening`, `queue_resume`, `local_video_resume` |
 | Панель | `pinned_object`, `right_panel` |
 | Восстановление записей интерфейса | `local_change`, `invalid_local_change` |
 | Звук | `sound_cache`, `sound_cache_garbage`, `sound_cache_origin` |

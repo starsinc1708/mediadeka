@@ -103,6 +103,7 @@ pub(super) enum Command {
         near_end: bool,
     },
     Pause(bool),
+    StopForVideo(async_channel::Sender<Result<Option<f64>, String>>),
     Seek(f64),
     Volume(f64),
     Devices,

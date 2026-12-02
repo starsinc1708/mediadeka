@@ -25,6 +25,7 @@
 ## Медиа и интерфейс
 
 - [Локальная медиатека](media/local-library.md) — наблюдатель, инкрементальная индексация.
+- [Локальное видео](media/local-video.md) — отдельное окно, вывод libmpv и позиция.
 - [Навигация](gui/navigation.md) — маршруты и фоновая каноникализация.
 - [Взаимодействие](gui/interaction.md) — autoscroll, кадры скрытого окна, громкость.
 - [Quality Gates](quality/quality-gates.md)

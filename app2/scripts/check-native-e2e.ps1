@@ -1,6 +1,6 @@
 param(
     [ValidateNotNullOrEmpty()]
-    [ValidateSet('Navigation', 'Playback', 'Prefetch', 'AudioPrefetch', 'Lifecycle')]
+    [ValidateSet('Navigation', 'Playback', 'Video', 'Prefetch', 'AudioPrefetch', 'Lifecycle')]
     [string[]]$Scenario = @('Navigation', 'Playback', 'Prefetch', 'Lifecycle'),
     [string]$Mpv,
     [string]$Output
@@ -46,6 +46,15 @@ if ($Scenario -contains 'Playback') {
             MEDIADEKA_QUEUE_RESUME_AUDIO = (Join-Path $evidence 'tone.wav')
             MEDIADEKA_QUEUE_RESUME_EVIDENCE = (Join-Path $evidence 'queue-resume')
         }
+    }
+}
+if ($Scenario -contains 'Video') {
+    $null = Get-Command ffmpeg -ErrorAction Stop
+    $cases += @{
+        Name = 'local-video'
+        Audio = $true
+        Test = 'ui::video::tests::native_local_video_restores_after_close'
+        Environment = @{ MEDIADEKA_LOCAL_VIDEO_EVIDENCE = (Join-Path $evidence 'local-video') }
     }
 }
 if ($Scenario -contains 'Prefetch') {

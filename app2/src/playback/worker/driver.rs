@@ -177,6 +177,20 @@ impl Driver {
                 return;
             }
             Command::Pause(paused) => self.pause(paused),
+            Command::StopForVideo(reply) => {
+                let position =
+                    (self.opening.is_some() || self.file.is_some() || self.soloist.is_some())
+                        .then_some(self.frame.position);
+                let stopped = self.stop();
+                self.mpv = None;
+                self.frame.status = Status::Idle;
+                self.frame.completed = false;
+                self.frame.seekable = false;
+                self.frame.output = None;
+                self.frame.source = None;
+                let _ = reply.try_send(stopped.map(|()| position));
+                return;
+            }
             Command::Seek(seconds) => self.seek(seconds),
             Command::Volume(volume) => self.volume(volume),
             Command::Devices => self.devices(),

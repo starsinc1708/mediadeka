@@ -22,6 +22,7 @@ mod recommendations;
 mod soloist;
 mod sound_cache;
 mod vault;
+mod video_resume;
 mod workspace;
 
 #[cfg(test)]
@@ -175,6 +176,7 @@ const MIGRATIONS: &[&[&str]] = &[
     ],
     &[playlists::LOCAL_PATH_NOCASE_MIGRATION],
     &[credential_cleanup::MIGRATION],
+    &[video_resume::MIGRATION],
 ];
 
 #[derive(Clone, Debug)]

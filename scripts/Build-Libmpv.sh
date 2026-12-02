@@ -64,11 +64,42 @@ from pathlib import Path
 import sys
 
 runtime, version, url, sha = sys.argv[1:]
-api = ctypes.CDLL(runtime).mpv_client_api_version
+library = ctypes.CDLL(runtime)
+api = library.mpv_client_api_version
 api.restype = ctypes.c_ulong
 major, minor = divmod(api(), 65536)
 if major != 2 or minor < 3:
     raise SystemExit(f"Incompatible libmpv API {major}.{minor}")
+
+class RenderParam(ctypes.Structure):
+    _fields_ = [("kind", ctypes.c_int), ("data", ctypes.c_void_p)]
+
+library.mpv_create.restype = ctypes.c_void_p
+library.mpv_set_option_string.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
+library.mpv_initialize.argtypes = [ctypes.c_void_p]
+library.mpv_render_context_create.argtypes = [
+    ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p, ctypes.POINTER(RenderParam)
+]
+library.mpv_render_context_free.argtypes = [ctypes.c_void_p]
+library.mpv_render_context_free.restype = None
+library.mpv_terminate_destroy.argtypes = [ctypes.c_void_p]
+library.mpv_terminate_destroy.restype = None
+client = library.mpv_create()
+if not client:
+    raise SystemExit("Unable to create the libmpv client")
+context = ctypes.c_void_p()
+try:
+    if library.mpv_set_option_string(client, b"config", b"no") < 0 or library.mpv_initialize(client) < 0:
+        raise SystemExit("Unable to initialize the libmpv client")
+    backend = ctypes.c_char_p(b"sw")
+    params = (RenderParam * 2)(RenderParam(1, ctypes.cast(backend, ctypes.c_void_p)), RenderParam())
+    if library.mpv_render_context_create(ctypes.byref(context), client, params) < 0 or not context:
+        raise SystemExit("Bundled libmpv does not provide the software video renderer")
+finally:
+    if context:
+        library.mpv_render_context_free(context)
+    library.mpv_terminate_destroy(client)
+
 info = {"version": version, "client_api": f"{major}.{minor}", "source_url": url, "source_sha256": sha}
 Path(runtime).with_name("libmpv-source.json").write_text(json.dumps(info, indent=2) + "\n")
 print(f"libmpv {version}, API {major}.{minor}")
