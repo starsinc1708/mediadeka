@@ -11,7 +11,7 @@ use gpui::{AsyncApp, Keystroke, Pixels, WindowHandle, px};
 use serde_json::{Value, json};
 
 use crate::{
-    music::{ObjectKind, ReleaseKind},
+    music::{CatalogBinding, ObjectKind, ReleaseKind},
     playback::Status,
     providers::{Home, ProviderId},
     state::{ActiveSession, HomeContent, HomeView, Intent, Screen},
@@ -84,6 +84,12 @@ fn native_unified_release_profile() {
                     failed.push(format!("restart: {restarted}"));
                 }
                 let store = Store::open(profile.path()).unwrap();
+                let spotify = reference(SPOTIFY, ObjectKind::Album, SPOTIFY_ALBUM);
+                let scoped =
+                    CatalogBinding::new(spotify.clone(), Some(profile_id(SPOTIFY)), None).unwrap();
+                let canonical = store.get_catalog_binding(&scoped).unwrap().unwrap();
+                let public = CatalogBinding::new(spotify, None, None).unwrap();
+                assert_eq!(store.resolve_catalog_binding(&public).unwrap(), canonical);
                 assert!(
                     store
                         .disconnect_account(SPOTIFY, &profile_id(SPOTIFY), || Some(()))
@@ -173,7 +179,32 @@ async fn verify_reopen(
             let prior: Value = serde_json::from_slice(&fs::read(previous_result)?)?;
             let store = Store::open_default()?;
             let canonical = prior["standard_catalog_id"].as_str().unwrap();
-            assert_persisted_alias(&store, ObjectKind::Album, SPOTIFY, SPOTIFY_ALBUM, canonical)?;
+            if disconnected {
+                let spotify = reference(SPOTIFY, ObjectKind::Album, SPOTIFY_ALBUM);
+                let entity = store
+                    .catalog_by_address(&spotify.url().unwrap(), None)?
+                    .unwrap();
+                assert_eq!(entity.id.as_str(), canonical);
+                assert!(
+                    entity
+                        .bindings
+                        .iter()
+                        .any(|binding| { binding.object == spotify && binding.profile.is_none() })
+                );
+                let profile = profile_id(SPOTIFY);
+                assert!(!entity.bindings.iter().any(|binding| {
+                    binding.object.provider == SPOTIFY
+                        && binding.profile.as_deref() == Some(profile.as_str())
+                }));
+            } else {
+                assert_persisted_alias(
+                    &store,
+                    ObjectKind::Album,
+                    SPOTIFY,
+                    SPOTIFY_ALBUM,
+                    canonical,
+                )?;
+            }
             assert_persisted_alias(&store, ObjectKind::Album, YANDEX, YANDEX_ALBUM, canonical)?;
             Ok((prior, store.accounts()?))
         })
