@@ -264,3 +264,12 @@ fi
 
 run_native_test playback::video::tests::sparse_video_keeps_old_checkpoint_until_mpv_confirms_seek \
     "$work/video-profile" "$work/native-video.log"
+
+network_test=playback::video::tests::unix_network_video_uses_relay_and_confirms_seek
+env MEDIADEKA_PROFILE_DIR="$work/video-profile" \
+    http_proxy=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1 \
+    https_proxy=http://127.0.0.1:1 HTTPS_PROXY=http://127.0.0.1:1 \
+    all_proxy=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1 no_proxy= NO_PROXY= \
+    "$test_directory/mediadeka-native-tests" --exact "$network_test" --ignored --nocapture \
+    | tee "$work/native-network-video.log"
+grep -Fqx "test $network_test ... ok" "$work/native-network-video.log"
