@@ -614,9 +614,9 @@ impl Transport {
     }
 }
 
-fn pixels(
+pub(in super::super) fn pixels(
     image: &image::RgbaImage,
-    [left, top, right, bottom]: Region,
+    [left, top, right, bottom]: [u32; 4],
 ) -> impl Iterator<Item = (u32, u32, [u8; 3])> + '_ {
     (top..bottom).flat_map(move |y| {
         (left..right).map(move |x| {
@@ -630,7 +630,7 @@ fn pointer([x, y]: [f32; 2]) -> Point<Pixels> {
     point(px(x), px(y))
 }
 
-pub(super) fn mouse_move(position: Point<Pixels>, held: bool) -> PlatformInput {
+pub(in super::super) fn mouse_move(position: Point<Pixels>, held: bool) -> PlatformInput {
     MouseMoveEvent {
         position,
         pressed_button: held.then_some(MouseButton::Left),
@@ -639,7 +639,7 @@ pub(super) fn mouse_move(position: Point<Pixels>, held: bool) -> PlatformInput {
     .to_platform_input()
 }
 
-pub(super) fn mouse_down(position: Point<Pixels>) -> PlatformInput {
+pub(in super::super) fn mouse_down(position: Point<Pixels>) -> PlatformInput {
     MouseDownEvent {
         position,
         button: MouseButton::Left,
@@ -649,7 +649,7 @@ pub(super) fn mouse_down(position: Point<Pixels>) -> PlatformInput {
     .to_platform_input()
 }
 
-pub(super) fn mouse_up(position: Point<Pixels>) -> PlatformInput {
+pub(in super::super) fn mouse_up(position: Point<Pixels>) -> PlatformInput {
     MouseUpEvent {
         position,
         button: MouseButton::Left,
@@ -659,7 +659,7 @@ pub(super) fn mouse_up(position: Point<Pixels>) -> PlatformInput {
     .to_platform_input()
 }
 
-pub(super) fn events<const N: usize>(
+pub(in super::super) fn events<const N: usize>(
     raw: AnyWindowHandle,
     events: [PlatformInput; N],
     cx: &mut AsyncApp,

@@ -8,6 +8,9 @@ use super::{
     sound::{accessibility, activate_accessibility, node, node_label},
 };
 
+#[path = "silent_player/porcelain.rs"]
+mod porcelain;
+
 pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> {
     let output = args
         .next()
@@ -61,6 +64,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
                             dpi: 96,
                             reduced: true,
                         };
+                        ensure_hidden(raw, cx)?;
                         draw(raw, scene, Some(&output.join(format!("{name}.png"))), cx)?;
                         let tree =
                             accessibility(raw, &output.join(format!("{name}-a11y.json")), cx)?;
@@ -108,6 +112,15 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
                                 "Invalid passive player state: {name}"
                             ))
                             .into());
+                        }
+                        if !playing {
+                            porcelain::verify(
+                                raw,
+                                scene,
+                                &output.join(format!("porcelain-{name}")),
+                                cx,
+                            )
+                            .await?;
                         }
                         ensure_hidden(raw, cx)?;
                         raw.update(cx, |_, window, _| window.remove_window())?;

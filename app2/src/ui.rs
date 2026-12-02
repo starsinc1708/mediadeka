@@ -205,6 +205,15 @@ pub fn open_silent_player_capture(
     Ok(handle.into())
 }
 
+#[cfg(feature = "capture")]
+pub fn silent_player_capture_probe(
+    root: gpui::AnyView,
+    cx: &App,
+) -> Option<(Bounds<gpui::Pixels>, u64)> {
+    let specimen = root.downcast::<SilentPlayerSpecimen>().ok()?;
+    Some(specimen.read(cx).player.read(cx).silent_play_probe())
+}
+
 #[cfg(all(feature = "capture", windows))]
 pub fn open_capture_window_for_native_resize(
     cx: &mut App,

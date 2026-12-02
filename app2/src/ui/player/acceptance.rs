@@ -10,6 +10,7 @@ use crate::{playback::QueueEntry, playlist::PlaylistKey, storage::Store, ui::Mai
 pub(super) struct LayoutProbe {
     zones: Rc<Cell<[Bounds<Pixels>; 3]>>,
     body: Rc<Cell<Bounds<Pixels>>>,
+    play: Rc<Cell<Bounds<Pixels>>>,
     repeat: Rc<Cell<Bounds<Pixels>>>,
 }
 
@@ -24,16 +25,25 @@ impl LayoutProbe {
     }
 
     pub(super) fn record_transport(&self, row: Div) -> Div {
-        let bounds = self.repeat.clone();
+        let play_bounds = self.play.clone();
+        let repeat_bounds = self.repeat.clone();
         row.on_children_prepainted(move |children, _, _| {
-            if let [_, _, _, _, repeat] = children.as_slice() {
-                bounds.set(*repeat);
+            if let [_, _, play, _, repeat] = children.as_slice() {
+                play_bounds.set(*play);
+                repeat_bounds.set(*repeat);
             }
         })
     }
 }
 
 impl PlayerBar {
+    pub(in crate::ui) fn silent_play_probe(&self) -> (Bounds<Pixels>, u64) {
+        (
+            self.layout_probe.play.get(),
+            self.playback.silent_pause_attempts(),
+        )
+    }
+
     pub(in crate::ui) fn set_silent_capture(&mut self, playing: bool, cx: &mut Context<Self>) {
         self.playback.silent_capture_state(playing);
         self.sync_progress(cx);

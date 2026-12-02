@@ -12,7 +12,7 @@ mod collections;
 #[path = "studio/contrast.rs"]
 mod contrast;
 #[path = "studio/control_feedback.rs"]
-mod control_feedback;
+pub(super) mod control_feedback;
 #[path = "studio/details.rs"]
 mod details;
 #[path = "studio/dock.rs"]
@@ -765,7 +765,7 @@ fn check_dock_pixels(
     Ok(())
 }
 
-fn luminance(rgb: [u8; 3]) -> f64 {
+pub(super) fn luminance(rgb: [u8; 3]) -> f64 {
     let [r, g, b] = rgb.map(|value| {
         let channel = f64::from(value) / 255.;
         if channel <= 0.04045 {
@@ -870,7 +870,7 @@ fn frame(
     accessibility(raw, &output.join(format!("{name}-a11y.json")), cx)
 }
 
-fn snapshot(raw: AnyWindowHandle, cx: &mut AsyncApp) -> gpui::Result<Value> {
+pub(super) fn snapshot(raw: AnyWindowHandle, cx: &mut AsyncApp) -> gpui::Result<Value> {
     let data = raw
         .update(cx, |_, window, cx| {
             window.simulate_next_frame(cx);
@@ -899,7 +899,7 @@ async fn wait<T>(
     }
 }
 
-fn named(id: &str) -> String {
+pub(super) fn named(id: &str) -> String {
     format!("Name({id:?})")
 }
 
@@ -910,7 +910,7 @@ fn by_element<'a>(tree: &'a Value, id: &str) -> Option<&'a Value> {
         .find(|node| node["element_id"] == id)
 }
 
-fn focused(tree: &Value) -> Option<&str> {
+pub(super) fn focused(tree: &Value) -> Option<&str> {
     let id = tree["gpui_focus"].as_str()?;
     tree["nodes"][id]["element_id"].as_str()
 }
@@ -920,7 +920,7 @@ fn press(raw: AnyWindowHandle, id: &str, cx: &mut AsyncApp) -> gpui::Result<()> 
     key(raw, "enter", cx)
 }
 
-fn focus(raw: AnyWindowHandle, id: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
+pub(super) fn focus(raw: AnyWindowHandle, id: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
     let mut tree = snapshot(raw, cx)?;
     require(
         by_element(&tree, id).is_some(),
@@ -941,7 +941,7 @@ fn focus(raw: AnyWindowHandle, id: &str, cx: &mut AsyncApp) -> gpui::Result<()> 
     }
 }
 
-fn key(raw: AnyWindowHandle, value: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
+pub(super) fn key(raw: AnyWindowHandle, value: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
     dispatch(raw, Keystroke::parse(value)?, cx)
 }
 

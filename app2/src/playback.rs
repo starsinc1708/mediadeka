@@ -192,6 +192,8 @@ pub(crate) enum Repeat {
 pub(crate) struct Playback {
     #[cfg(feature = "capture")]
     silent_capture: bool,
+    #[cfg(feature = "capture")]
+    silent_pause_attempts: u64,
     worker: Option<Worker>,
     queue: Queue,
     queued_selection_revision: u64,
@@ -221,6 +223,7 @@ impl Playback {
         use queue_resume::{QueueResumePlan, ResumeEntry};
         assert!(self.worker.is_none());
         self.silent_capture = true;
+        self.silent_pause_attempts = 0;
         let entries = (0..2)
             .map(|index| ResumeEntry {
                 entry: QueueEntry {
@@ -259,6 +262,11 @@ impl Playback {
         self.frame.duration = Some(240.);
         self.frame.volume = 0.6;
         self.frame.seekable = true;
+    }
+
+    #[cfg(feature = "capture")]
+    pub(crate) fn silent_pause_attempts(&self) -> u64 {
+        self.silent_pause_attempts
     }
 
     pub(crate) fn status(&self) -> &Status {
@@ -866,6 +874,9 @@ impl Playback {
         #[cfg(feature = "capture")]
         if self.silent_capture {
             assert!(self.worker.is_none());
+            if matches!(command, Command::Pause(_)) {
+                self.silent_pause_attempts += 1;
+            }
             return;
         }
         let result = if self.worker.is_none() {

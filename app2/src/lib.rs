@@ -45,6 +45,7 @@ pub use ui::open_capture_window_for_native_resize;
 pub use ui::{
     CaptureLayout, MainView, open_capture_window, open_capture_window_visible,
     open_silent_player_capture, seed_playlist_capture, seed_playlist_source_capture,
+    silent_player_capture_probe,
 };
 #[cfg(feature = "capture")]
 pub use visual::{
