@@ -9,7 +9,7 @@ async-channel = "2"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false }
 getrandom = "0.3"
-gpui = { git = "https://github.com/sonorahq/gpui", rev = "17c64aee9228a133d05914487a487676364b299e", default-features = false, features = ["profiler"] }
+gpui = { workspace = true, features = ["profiler"] }
 gpui_platform.workspace = true
 guise = { package = "guise-ui", path = "vendor/guise", default-features = false }
 hmac = "0.12"
@@ -69,6 +69,7 @@ resvg = { version = "0.46", default-features = false }
 
 [features]
 capture = ["gpui_platform/test-support"]
+embedded-dxbc = []
 
 [[example]]
 name = "capture-window"
@@ -83,4 +84,5 @@ members = [".", "vendor/guise", "xtask"]
 default-members = ["."]
 
 [workspace.dependencies]
-gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "17c64aee9228a133d05914487a487676364b299e", default-features = false }
+gpui = { git = "https://github.com/starsinc1708/mediadeka.git", rev = "e08fe879bc925c847a727494f2f2cc393e86aad0", default-features = false }
+gpui_platform = { git = "https://github.com/starsinc1708/mediadeka.git", rev = "e08fe879bc925c847a727494f2f2cc393e86aad0", default-features = false }

@@ -17,6 +17,8 @@ pub(super) use graphics::studio::{Pass as DebugPass, comparison_flags};
 mod palette;
 mod preview;
 mod quality;
+#[cfg(all(windows, feature = "capture", feature = "embedded-dxbc"))]
+pub use preview::d3d11_fallback_sample_for_capture;
 #[cfg(feature = "capture")]
 pub(in crate::ui) use preview::quality_preview_label;
 mod reactivity;

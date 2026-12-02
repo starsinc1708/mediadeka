@@ -72,6 +72,15 @@ pub(super) enum Material {
     Flat { high_contrast: bool },
 }
 
+#[cfg(all(windows, feature = "embedded-dxbc"))]
+const D3D11_BYTECODE: gpui::D3d11ShaderBytecode = gpui::D3d11ShaderBytecode {
+    hlsl: include_str!("graphics/d3d11/fluid-glass.hlsl"),
+    vertex_entry: gpui::SHADER_VERTEX_ENTRY,
+    fragment_entry: gpui::SHADER_FRAGMENT_ENTRY,
+    vertex: include_bytes!("graphics/d3d11/fluid-glass.vs.dxbc"),
+    fragment: include_bytes!("graphics/d3d11/fluid-glass.ps.dxbc"),
+};
+
 static SHADER: LazyLock<Result<Shader, ShaderError>> = LazyLock::new(|| {
     let tint = rgb(SIDEBAR);
     let canvas = rgb(CANVAS);
@@ -123,7 +132,17 @@ static SHADER: LazyLock<Result<Shader, ShaderError>> = LazyLock::new(|| {
             include_str!("graphics/composite.wgsl"),
         ),
     );
-    let shader = Shader::new(ShaderSource::new("Mediadeka Fluid Glass", source));
+    let source = ShaderSource::new("Mediadeka Fluid Glass", source);
+    #[cfg(all(windows, feature = "embedded-dxbc"))]
+    let shader = if cfg!(feature = "capture")
+        && std::env::var_os("MEDIADEKA_CAPTURE_RUNTIME_DXBC").is_some()
+    {
+        Shader::new(source)
+    } else {
+        Shader::new_with_d3d11_bytecode(source, D3D11_BYTECODE)
+    };
+    #[cfg(not(all(windows, feature = "embedded-dxbc")))]
+    let shader = Shader::new(source);
     if let Err(error) = &shader {
         eprintln!("Не удалось зарегистрировать материал Fluid Glass: {error}");
     }
@@ -366,6 +385,21 @@ pub(in crate::ui) fn preview_shader() -> Option<&'static Shader> {
     SHADER.as_ref().ok()
 }
 
+#[cfg(all(windows, feature = "capture", feature = "embedded-dxbc"))]
+pub(super) fn shader_for_d3d11_fallback_capture(reject_fragment: bool) -> Option<Shader> {
+    let program = gpui::shader_program(preview_shader()?.id())?;
+    let source = ShaderSource::new(program.label.clone(), program.wgsl.clone());
+    let bytecode = if reject_fragment {
+        gpui::D3d11ShaderBytecode {
+            fragment: b"DXBC",
+            ..D3D11_BYTECODE
+        }
+    } else {
+        D3D11_BYTECODE
+    };
+    Shader::new_with_d3d11_bytecode(source, bytecode).ok()
+}
+
 const FIELD_WORD_SCALE: f32 = 16_777_216.;
 
 fn quantize(value: f32, max: u32) -> u32 {
@@ -408,5 +442,19 @@ mod tests {
         std::fs::create_dir_all("target/acceptance").unwrap();
         std::fs::write("target/acceptance/fluid-glass.hlsl", &hlsl.source).unwrap();
         eprintln!("Fluid Glass HLSL: {} bytes", hlsl.source.len());
+    }
+
+    #[cfg(all(windows, feature = "embedded-dxbc"))]
+    #[test]
+    fn fluid_glass_embedded_dxbc_matches_current_hlsl() {
+        let shader = SHADER.as_ref().expect("valid Fluid Glass WGSL");
+        let program = gpui::shader_program(shader.id()).expect("registered Fluid Glass shader");
+        let mut hlsl = program.to_hlsl().expect("Fluid Glass translated to HLSL");
+        let bytecode = gpui::d3d11_shader_bytecode(shader.id(), &hlsl)
+            .expect("release DXBC matches the generated program");
+        assert!(bytecode.vertex.starts_with(b"DXBC"));
+        assert!(bytecode.fragment.starts_with(b"DXBC"));
+        hlsl.source.push('\n');
+        assert!(gpui::d3d11_shader_bytecode(shader.id(), &hlsl).is_none());
     }
 }

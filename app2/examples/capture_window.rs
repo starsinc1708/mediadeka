@@ -16,6 +16,9 @@ mod artist;
 #[cfg(windows)]
 #[path = "capture_window/catalog_ux.rs"]
 mod catalog_ux;
+#[cfg(all(windows, feature = "embedded-dxbc"))]
+#[path = "capture_window/d3d11_fallback.rs"]
+mod d3d11_fallback;
 #[cfg(windows)]
 #[path = "capture_window/diagnostics.rs"]
 mod diagnostics;
@@ -46,6 +49,9 @@ mod player;
 #[cfg(windows)]
 #[path = "capture_window/playlist.rs"]
 mod playlist;
+#[cfg(windows)]
+#[path = "capture_window/release_a11y.rs"]
+mod release_a11y;
 #[cfg(windows)]
 #[path = "capture_window/scroll_viewport.rs"]
 mod scroll_viewport;
@@ -255,6 +261,28 @@ fn main() -> gpui::Result<()> {
             return Err(io::Error::other("Лишний аргумент измерения запуска.").into());
         }
         return startup_timing::run(evidence);
+    }
+    #[cfg(all(windows, feature = "embedded-dxbc"))]
+    if output.as_os_str() == "--d3d11-fallback" {
+        let evidence = arguments
+            .next()
+            .map(PathBuf::from)
+            .ok_or_else(|| io::Error::other("Укажите каталог проверки fallback Direct3D."))?;
+        if arguments.next().is_some() {
+            return Err(io::Error::other("Лишний аргумент проверки Direct3D.").into());
+        }
+        return d3d11_fallback::run(evidence);
+    }
+    #[cfg(windows)]
+    if output.as_os_str() == "--release-a11y-provenance" {
+        let evidence = arguments
+            .next()
+            .map(PathBuf::from)
+            .ok_or_else(|| io::Error::other("Укажите каталог проверки идентификаторов UIA."))?;
+        if arguments.next().is_some() {
+            return Err(io::Error::other("Лишний аргумент проверки идентификаторов UIA.").into());
+        }
+        return release_a11y::run(evidence);
     }
     #[cfg(windows)]
     if output.as_os_str() == "--shell" {

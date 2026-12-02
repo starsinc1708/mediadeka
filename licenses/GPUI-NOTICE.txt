@@ -15,3 +15,15 @@ limitations under the License.
 This repository is a fork of GPUI from the Zed repository
 (https://github.com/zed-industries/zed). Sonora contributors have modified
 the files since the fork.
+
+Mediadeka adapted this snapshot of Sonora GPUI at
+https://github.com/sonorahq/gpui/tree/17c64aee9228a133d05914487a487676364b299e.
+
+Mediadeka changed these files for source-matched Direct3D shader bytecode:
+  crates/gpui/src/shader.rs
+  crates/gpui_windows/src/directx_renderer.rs
+
+Mediadeka changed these files for release accessibility capture with test support:
+  crates/gpui/src/element.rs
+  crates/gpui/src/window/a11y.rs
+  crates/gpui/src/window/a11y/debug.rs

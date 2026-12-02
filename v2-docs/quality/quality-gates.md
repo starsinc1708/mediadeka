@@ -7,11 +7,18 @@ sources:
   - app2/scripts/check-native-e2e.ps1
   - app2/examples/capture_window/studio/visibility_power.rs
   - app2/examples/capture_window/startup_timing.rs
+  - app2/examples/capture_window/d3d11_fallback.rs
+  - app2/examples/capture_window/release_a11y.rs
   - app2/src/ui/workspace/startup.rs
   - app2/examples/capture_window/studio/visibility_power/soak.rs
+  - app2/src/ui/fluid_glass/graphics.rs
+  - app2/src/ui/fluid_glass/graphics/d3d11/fluid-glass.hlsl
+  - app2/scripts/compile-fluid-glass-dxbc.ps1
+  - scripts/Build-Release.ps1
   - docs/QUALITY.md
 depends_on:
   - quality.testing-strategy
+  - gui.interaction
 used_by: []
 ---
 
@@ -107,6 +114,43 @@ Present экрана Welcome или рабочей области после г�
 процесса. Первый запуск создаёт профиль в `<каталог>/startup-profile`,
 повторные используют этот же профиль. Метрики относятся к кадрам GPUI до
 вывода композитором Windows.
+
+Windows-пакет собирается с `embedded-dxbc`. Встроенные стадии Fluid Glass
+для Direct3D 11 проверяются по полному переведённому HLSL и именам точек
+входа. При расхождении или отказе устройства GPUI компилирует WGSL
+штатным путём. Для Linux и macOS используется обычная регистрация шейдера.
+Байткод входит в исполняемый файл и не зависит от профиля.
+
+Для генерации парных артефактов из `app2/` запустить
+`cargo test --release --locked --features capture --lib fluid_glass_translates_to_direct3d`.
+Этот тест сохраняет HLSL из текущего WGSL в
+`app2/target/acceptance/fluid-glass.hlsl`. Скрипту
+`scripts/compile-fluid-glass-dxbc.ps1`
+передать путь к этому HLSL и к `fxc.exe` Windows SDK 10.0.26100.0.
+Сборка использует `vs_5_0` и `ps_5_0` с `/O3`. Проверка
+`fluid_glass_embedded_dxbc_matches_current_hlsl` подтверждает соответствие
+актуальному переводчику с включённым `embedded-dxbc`. Для A/B тот же
+capture-бинарник с переменной `MEDIADEKA_CAPTURE_RUNTIME_DXBC` использует
+штатный путь компиляции.
+
+Одинаковые WGSL и комплект байткода используют один зарегистрированный
+шейдер. Комплекты с отличающимися стадиями, а также регистрация без
+встроенного байткода получают отдельные ID и записи кэша renderer.
+
+На Windows capture-сборка с `capture,embedded-dxbc` принимает
+`capture-window --d3d11-fallback <каталог>`. Два скрытых окна рисуют один
+фиксированный предпросмотр Fluid Glass без профиля, плеера или аудио.
+Во втором окне HLSL и точки входа совпадают, а фрагментная стадия намеренно
+обрезана, чтобы Direct3D проверил и отклонил байткод. После штатной
+компиляции RGBA совпадает с эталонным встроенным вариантом. Для нативной
+проверки `GPUI_TRACE_D3D11_CUSTOM_SHADER=1` должна показать
+`embedded`, `rejected-embedded` и `compiled` для Fluid Glass.
+
+Windows release-сборка `capture-window` с `capture` поддерживает
+`--release-a11y-provenance <каталог>`. В отдельном окне проверяются два
+разных `element_id` кнопок с одинаковой меткой и отсутствие отладочных
+`view` и `source_location` в дереве UIA. Сценарий не открывает профиль
+или плеер.
 
 ## Invariants
 

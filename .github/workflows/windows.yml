@@ -44,15 +44,15 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Lint
-        run: cargo clippy --locked --features capture --all-targets -- -D warnings
+        run: cargo clippy --locked --features capture,embedded-dxbc --all-targets -- -D warnings
       - name: Library tests
-        run: cargo test --locked --features capture --lib
+        run: cargo test --locked --features capture,embedded-dxbc --lib
       - name: Quality gate tests
         run: cargo test --locked -p xtask
       - name: Quality gates
         run: cargo xtask quality --legacy --architecture --security --gui --docs --comments
       - name: Build Windows app
-        run: cargo build --locked
+        run: cargo build --locked --features embedded-dxbc
 
   candidate:
     if: github.event_name == 'workflow_dispatch'

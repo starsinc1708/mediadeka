@@ -35,6 +35,25 @@ fn mix(selection: PatternSelection, seed: u32, visual: VisualSettings) -> Patter
     }
 }
 
+#[cfg(all(windows, feature = "capture", feature = "embedded-dxbc"))]
+pub fn d3d11_fallback_sample_for_capture(
+    reject_fragment: bool,
+) -> Option<(gpui::Shader, gpui::ShaderInstance)> {
+    let visual = VisualSettings::standard();
+    let pattern = mix(PatternSelection::Fixed(PatternId::ThermalFlow), 0, visual);
+    let instance = graphics::preview_instance(
+        crate::appearance::GlassPalette::Solar.palette(None),
+        pattern,
+        visual.effects,
+        Quality::Static,
+        1.5,
+    );
+    Some((
+        graphics::shader_for_d3d11_fallback_capture(reject_fragment)?,
+        instance,
+    ))
+}
+
 /// Paints one pattern into a rounded card. The palette is the one the shell is
 /// currently using, so Auto follows the current artwork instead of guessing.
 pub(in crate::ui) fn card(

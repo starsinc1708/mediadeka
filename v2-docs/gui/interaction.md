@@ -10,9 +10,11 @@ sources:
   - app2/src/ui.rs
   - app2/src/ui/lyrics.rs
   - app2/src/ui/fluid_glass/preview.rs
+  - app2/src/ui/fluid_glass/graphics.rs
 depends_on:
   - runtime.executors
-used_by: []
+used_by:
+  - quality.quality-gates
 ---
 
 # Взаимодействие и циклы отрисовки
@@ -33,6 +35,9 @@ used_by: []
 - Перетаскивание громкости обновляет транспорт напрямую и не публикует
   checkpoint очереди и media snapshot на каждое движение.
 - Скрытые представления не держат бесконечные таймеры и 33-мс циклы.
+- Windows-пакет загружает встроенные стадии Fluid Glass только при полном
+  совпадении переведённого HLSL и точек входа. При отказе устройства кадр
+  строится штатным путём из WGSL. [Проверка Direct3D](../quality/quality-gates.md).
 
 ### Обход фокуса в истории
 

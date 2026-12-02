@@ -11,6 +11,7 @@ if (!$IsWindows) { throw 'The Windows x64 package must be built on Windows.' }
 $repository = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 $target = 'x86_64-pc-windows-msvc'
+$features = @('embedded-dxbc')
 $revision = & git -C $repository rev-parse --verify HEAD
 if ($LASTEXITCODE -ne 0) { throw 'A source commit is required to identify the package.' }
 $changes = & git -C $repository status --porcelain --untracked-files=normal
@@ -27,7 +28,7 @@ try {
     if (!$version) { throw 'Mediadeka version missing from Cargo metadata.' }
     $compiler = & rustc --version
     if ($LASTEXITCODE -ne 0) { throw 'Could not identify rustc.' }
-    & cargo build --release --locked --target $target
+    & cargo build --release --locked --target $target --features ($features -join ',')
     if ($LASTEXITCODE -ne 0) { throw 'Mediadeka build failed.' }
 } finally {
     Pop-Location
@@ -58,7 +59,7 @@ $buildInfo = Join-Path $package 'build-info.json'
     version = $version
     target = $target
     profile = 'release'
-    features = @()
+    features = $features
     git_commit = $revision
     working_tree_dirty = $dirty
     rustc = $compiler

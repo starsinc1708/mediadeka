@@ -7,6 +7,8 @@ mod design_system;
 mod diagnostics;
 mod effects;
 mod fluid_glass;
+#[cfg(all(windows, feature = "capture", feature = "embedded-dxbc"))]
+pub use fluid_glass::d3d11_fallback_sample_for_capture;
 mod history;
 mod home;
 mod integrations;

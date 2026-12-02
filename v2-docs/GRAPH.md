@@ -48,6 +48,7 @@ flowchart TD
     interaction --> executors
     provider --> boundaries
     gates --> testing
+    gates --> interaction
 ```
 
 Пунктирные обратные связи вычисляются из `depends_on` спецификаций; `used_by` в
