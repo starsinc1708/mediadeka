@@ -6,6 +6,8 @@ sources:
   - .github/workflows/linux-macos.yml
   - docs/AUDIT-2026-12-01.md
   - docs/QUALITY.md
+  - app2/examples/capture_window.rs
+  - app2/examples/capture_window/settings.rs
   - app2/scripts/check-native-e2e.ps1
   - app2/scripts/check-playlist-window.ps1
   - app2/scripts/check-sonora-controls.ps1
@@ -168,6 +170,13 @@ used_by:
   вызове, в том числе после смены профиля. Ожидание повторяет поиск при
   исчезновении элемента UIA. Активация элементов остаётся частью каждого
   сценария и проверяет его собственные паттерны UI Automation.
+- Sonora проверяет сортировку плейлиста на обычном EXE. Для диагностического
+  образца `editorial-select` тот же сценарий запускает
+  `capture-window --sonora-gallery-uia` с чистым временным профилем и
+  локальной фикстурой объединённой главной. Кнопка настроек доступна без
+  ожидания ответа площадки. Внешний клиент Windows UI Automation открывает
+  оформление, проверяет доступный и недоступный пункты и закрывает окно
+  через `WM_CLOSE`.
 
 - Тест не удаляется только потому, что он падает.
 - Тест защищает пользовательский сценарий или сохранность данных.

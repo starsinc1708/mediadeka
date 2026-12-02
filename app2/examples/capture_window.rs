@@ -289,6 +289,13 @@ fn main() -> gpui::Result<()> {
         return shell::run(arguments);
     }
     #[cfg(windows)]
+    if output.as_os_str() == "--sonora-gallery-uia" {
+        if arguments.next().is_some() {
+            return Err(io::Error::other("Лишний аргумент проверки UIA галереи Sonora.").into());
+        }
+        return settings::host_sonora_gallery();
+    }
+    #[cfg(windows)]
     if output.as_os_str() == "--settings" {
         let evidence = arguments
             .next()

@@ -49,6 +49,31 @@ const DISCORD: &str = "settings-discord-enabled";
 const LASTFM: &str = "settings-lastfm-enabled";
 const LISTENBRAINZ: &str = "settings-listenbrainz-enabled";
 
+pub(super) fn host_sonora_gallery() -> gpui::Result<()> {
+    let profile = tempfile::tempdir()?;
+    unsafe { env::set_var("MEDIADEKA_PROFILE_DIR", profile.path()) };
+    mediadeka::application()
+        .with_quit_mode(gpui::QuitMode::LastWindowClosed)
+        .run(|cx| {
+            let anchor = mediadeka::open_capture_window(
+                cx,
+                CaptureLayout {
+                    width: 1500.,
+                    height: 850.,
+                    reduced_motion: true,
+                },
+            )
+            .unwrap_or_else(|error| fail(error));
+            anchor
+                .update(cx, |view, _, cx| {
+                    view.enable_settings_diagnostics_for_capture(cx);
+                    view.show_combined_home_for_capture(cx);
+                })
+                .unwrap_or_else(|error| fail(error));
+        });
+    Ok(())
+}
+
 pub(super) fn run(output: PathBuf, high_contrast: bool) -> gpui::Result<()> {
     fs::create_dir_all(&output)?;
     let profile = tempfile::tempdir()?;

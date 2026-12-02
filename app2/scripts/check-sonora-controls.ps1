@@ -183,8 +183,15 @@ try {
         if ($trigger -and $trigger.Current.HasKeyboardFocus) { $trigger }
     } 'Escape did not return focus to the sort trigger.'
 
-    $gallery = [ordered]@{ checked = $false }
+    Close-Probe $process $window
+    $process = $null
+    $window = [IntPtr]::Zero
+    $root = $null
     try {
+        $process = Start-Process -FilePath $Capture -ArgumentList '--sonora-gallery-uia' -PassThru -WindowStyle Hidden
+        $window = Wait-ProbeWindow $process
+        [SonoraWindow]::RenderOffscreen($window, 1500, 850)
+        $root = $automation::FromHandle($window)
         Press-Node 'home-settings'
         $null = Wait-Result { Find-Node 'settings-appearance-shortcut' } 'Settings appearance shortcut is missing.'
         Press-Node 'settings-appearance-shortcut'
@@ -194,6 +201,10 @@ try {
         $unavailableInfo = Node-Info 'editorial-select-unavailable'
         $availableInfo = Node-Info 'editorial-select-auto'
         $tree = Save-Tree 'uia-gallery.json'
+        if (![SonoraWindow]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) -or
+            !$process.WaitForExit(4000) -or $process.ExitCode -ne 0) {
+            throw 'Gallery capture did not exit cleanly after WM_CLOSE.'
+        }
         $gallery = [ordered]@{
             checked = $true
             unavailable = $unavailableInfo
@@ -202,10 +213,15 @@ try {
             visible_in_tree = ($tree.id -contains 'editorial-select-unavailable')
         }
     } catch {
-        $tree = @(Save-Tree 'uia-gallery-failure.json')
+        $reason = $_.Exception.Message
+        $tree = @()
+        if ($root -and !$process.HasExited) {
+            try { $tree = @(Save-Tree 'uia-gallery-failure.json') }
+            catch [System.Windows.Automation.ElementNotAvailableException] {}
+        }
         $gallery = [ordered]@{
             checked = $false
-            reason = $_.Exception.Message
+            reason = $reason
             related = @($tree | Where-Object { $_.id -like 'editorial-select*' })
         }
     }
