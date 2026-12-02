@@ -64,7 +64,7 @@ jobs:
               printf "%s\n" "isolated-mediadeka-test-keyring" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
               exec cargo test --locked --features capture --lib
             '
-      - name: Smoke test Linux package and PulseAudio
+      - name: Smoke test Linux package, PulseAudio and local video
         run: |
           cd "$GITHUB_WORKSPACE"
           (cd dist && sha256sum -c SHA256SUMS-linux-x64.txt)
@@ -116,7 +116,7 @@ jobs:
           bash ../scripts/Build-Desktop-Release.sh "$RUNNER_TEMP/mediadeka-libmpv" "$GITHUB_WORKSPACE/dist"
       - name: Library tests with capture
         run: MEDIADEKA_PROFILE_DIR="$(mktemp -d)" cargo test --locked --features capture --lib
-      - name: Smoke test macOS package and CoreAudio
+      - name: Smoke test macOS package, CoreAudio and local video
         env:
           MEDIADEKA_TEST_MACOS_LOOPBACK: '1'
         run: |

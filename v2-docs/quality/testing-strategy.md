@@ -8,6 +8,7 @@ sources:
   - docs/QUALITY.md
   - app2/scripts/check-native-e2e.ps1
   - app2/src/playback/tests/unix.rs
+  - scripts/Check-Desktop-Release.sh
 depends_on: []
 used_by:
   - quality.quality-gates
@@ -60,7 +61,10 @@ used_by:
   и запись через Secret Service.
 - Linux/macOS package smoke `bash scripts/Check-Desktop-Release.sh <package>`
   проверяет метаданные и хеши пакета, запуск окна и нативное воспроизведение
-  с пакетной libmpv, включая локальные HTTP-сценарии. Живая проверка установки
+  с пакетной libmpv, включая локальные HTTP-сценарии. Отдельный процесс
+  запускает разреженный FFV1 через программный рендер, проверяет подтверждение
+  перемотки и обе записи позиции в SQLite. Файл входит только в тестовый
+  бинарник. Живая проверка установки
   Soloist с CDN Spotify выполняется с флагом `--live-soloist` после пути пакета
   и проверяет доверенный digest.
 - HTTP-стенд нативного аудио использует неблокирующий accept и явно переводит

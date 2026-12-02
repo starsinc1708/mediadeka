@@ -29,7 +29,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir "$work/extracted" "$work/gui-profile" "$work/audio-profile" \
+mkdir "$work/extracted" "$work/gui-profile" "$work/audio-profile" "$work/video-profile" \
     "$work/soloist-profile" "$work/jellyfin-profile" "$work/soundcloud-profile"
 unset MEDIADEKA_LIBMPV_PATH
 export MEDIADEKA_PROFILE_DIR="$work/gui-profile"
@@ -212,11 +212,11 @@ with open(sys.argv[1]) as messages:
         raise SystemExit("Cargo did not produce the Mediadeka library test executable.")
 PY
 )"
-install -m 755 "$test_executable" "$test_directory/mediadeka-audio-tests"
+install -m 755 "$test_executable" "$test_directory/mediadeka-native-tests"
 
 run_native_test() {
     local test_name="$1" profile="$2" log="$3"
-    MEDIADEKA_PROFILE_DIR="$profile" "$test_directory/mediadeka-audio-tests" \
+    MEDIADEKA_PROFILE_DIR="$profile" "$test_directory/mediadeka-native-tests" \
         --exact "$test_name" --ignored --nocapture | tee "$log"
     grep -Fqx "test $test_name ... ok" "$log"
 }
@@ -238,11 +238,11 @@ if [[ "$(uname -s)" == Linux ]]; then
         MEDIADEKA_PROFILE_DIR="$work/jellyfin-profile" dbus-run-session -- bash -euo pipefail -c '
             printf "%s\n" "isolated-mediadeka-test-keyring" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
             "$1" --exact "$2" --ignored --nocapture
-        ' _ "$test_directory/mediadeka-audio-tests" "$jellyfin_test" | tee "$work/native-jellyfin.log"
+        ' _ "$test_directory/mediadeka-native-tests" "$jellyfin_test" | tee "$work/native-jellyfin.log"
     grep -Fqx "test $jellyfin_test ... ok" "$work/native-jellyfin.log"
     soundcloud_test=providers::soundcloud::browser_linux::view::tests::native_browser_opens_and_uses_a_scoped_cookie_database
     env -u WAYLAND_DISPLAY MEDIADEKA_PROFILE_DIR="$work/soundcloud-profile" \
-        dbus-run-session -- xvfb-run -a "$test_directory/mediadeka-audio-tests" \
+        dbus-run-session -- xvfb-run -a "$test_directory/mediadeka-native-tests" \
         --exact "$soundcloud_test" --ignored --nocapture | tee "$work/native-soundcloud.log"
     grep -Fqx "test $soundcloud_test ... ok" "$work/native-soundcloud.log"
 else
@@ -261,3 +261,6 @@ else
     security unlock-keychain -p "$keychain_password" "$keychain"
     run_native_test "$jellyfin_test" "$work/jellyfin-profile" "$work/native-jellyfin.log"
 fi
+
+run_native_test playback::video::tests::sparse_video_keeps_old_checkpoint_until_mpv_confirms_seek \
+    "$work/video-profile" "$work/native-video.log"

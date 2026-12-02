@@ -1,5 +1,3 @@
-use std::process::Command as Process;
-
 use super::*;
 
 #[test]
@@ -37,11 +35,16 @@ fn seek_keeps_checkpoint_until_the_latest_position_reply() {
 }
 
 #[test]
-#[ignore = "requires bundled libmpv and FFmpeg on PATH"]
+#[ignore = "requires bundled libmpv with Matroska, FFV1 and software rendering"]
 fn sparse_video_keeps_old_checkpoint_until_mpv_confirms_seek() {
-    let profile = tempfile::tempdir().unwrap();
+    let profile = std::env::var_os("MEDIADEKA_PROFILE_DIR")
+        .map_or_else(tempfile::tempdir, |root| {
+            std::fs::create_dir_all(&root)?;
+            tempfile::tempdir_in(root)
+        })
+        .unwrap();
     let fixture = profile.path().join("sparse.mkv");
-    generate_sparse_fixture(&fixture);
+    write_sparse_fixture(&fixture);
     let (_, key) = local_file(&fixture).unwrap();
     let store = Store::open(profile.path()).unwrap();
     let mpv = Mpv::open_video().unwrap();
@@ -132,27 +135,6 @@ fn ready() -> Playback {
     }
 }
 
-pub(crate) fn generate_sparse_fixture(path: &Path) {
-    let encode = Process::new("ffmpeg")
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=size=320x180:rate=1/3",
-            "-t",
-            "12",
-            "-c:v",
-            "ffv1",
-        ])
-        .arg(path)
-        .output()
-        .unwrap();
-    assert!(
-        encode.status.success(),
-        "{}",
-        String::from_utf8_lossy(&encode.stderr)
-    );
+pub(crate) fn write_sparse_fixture(path: &Path) {
+    std::fs::write(path, include_bytes!("fixtures/sparse-ffv1.mkv")).unwrap();
 }

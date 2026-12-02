@@ -73,7 +73,7 @@ fn native_local_video_restores_after_close() {
 }
 
 #[test]
-#[ignore = "requires a native Windows desktop, bundled libmpv and FFmpeg on PATH"]
+#[ignore = "requires a native Windows desktop and bundled libmpv"]
 fn native_local_video_restores_after_app_quit() {
     if let Some(media) = env::var_os(FIXTURE) {
         let reopen = env::var(QUIT_PHASE).unwrap() == "reopen";
@@ -95,7 +95,7 @@ fn native_local_video_restores_after_app_quit() {
 
     let profile = tempfile::tempdir().unwrap();
     let fixture = profile.path().join("Движение.mkv");
-    crate::playback::video::tests::generate_sparse_fixture(&fixture);
+    crate::playback::video::tests::write_sparse_fixture(&fixture);
     run_child(QUIT_TEST, &fixture, profile.path(), Some("save"));
     run_child(QUIT_TEST, &fixture, profile.path(), Some("reopen"));
 }

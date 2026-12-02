@@ -5,6 +5,7 @@ type: architecture
 sources:
   - app2/src/playback/video.rs
   - app2/src/playback/video/tests.rs
+  - scripts/Check-Desktop-Release.sh
   - app2/src/playback/mpv/video.rs
   - app2/src/storage/video_resume.rs
   - app2/src/ui/video.rs
@@ -79,9 +80,23 @@ Worker выполняет одну перемотку за раз и храни�
 передачу звука от музыки, закрытие и открытие файла на сохранённой позиции,
 а также закрытие после отказа записи. Второй сценарий завершает приложение
 с открытым видео и проверяет восстановление позиции в новом процессе.
-Разреженный FFV1 проверяет запись прежней позиции во время незавершённой
-перемотки и фактического кадра после ответа libmpv. Seek на 5,2 с приводит
-к кадру на 6,0 с.
-Запуск из `app2`: `scripts/check-native-e2e.ps1 -Scenario Video`.
-Упаковка Linux и macOS проверяет создание контекста `sw` у комплектной
-libmpv перед сборкой пакета.
+Тест с разреженным FFV1 проверяет запись прежней позиции 3,0 с во время
+незавершённого seek на 5,2 с и запись фактической позиции 6,0 с после
+ответа libmpv. Он использует тот же тестовый Matroska-файл, что и сценарий
+завершения Windows. Файл содержит четыре кадра с отметками 0, 3, 6 и 9 с.
+Запуск Windows из `app2` выполняет `scripts/check-native-e2e.ps1 -Scenario Video`.
+
+На Linux и macOS сборка libmpv проверяет создание контекста `sw`. Затем
+`scripts/Check-Desktop-Release.sh` запускает тест разреженного seek рядом с
+libmpv из проверенного пакета. Этот запуск охватывает декодирование, события
+перемотки и сохранение позиции в SQLite. Жизненный цикл окна с видео
+проверяют сценарии Windows.
+
+Для воспроизведения тестового файла из корня репозитория использовался
+FFmpeg 6.1.1. Самому тесту FFmpeg CLI не нужен.
+
+```sh
+ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=32x24:rate=1/3' \
+    -t 12 -an -c:v ffv1 -threads 1 -flags:v +bitexact -fflags +bitexact \
+    app2/src/playback/video/fixtures/sparse-ffv1.mkv
+```
