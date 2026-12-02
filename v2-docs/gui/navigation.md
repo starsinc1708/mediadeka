@@ -8,6 +8,8 @@ sources:
   - app2/src/ui/workspace/scrolling.rs
   - app2/src/ui/components/scroll_viewport.rs
   - app2/src/ui/music/catalog_route.rs
+  - app2/src/ui/music/collections.rs
+  - app2/src/ui/music/collections/list.rs
   - app2/src/ui/music/detail.rs
   - app2/src/ui/music/detail/artist_sections.rs
   - app2/src/ui/music/detail/collapse.rs
@@ -57,6 +59,11 @@ fn show_route_with(&mut self, immediate: bool, cx: &mut Context<Self>);
 - Вставка адреса `mediadeka://` или публичной ссылки резолвится в фоне; результат
   применяется только если поколение выбора маршрута не изменилось.
 - Назад/вперёд восстанавливают маршрут, фильтр, поиск, сортировку и прокрутку.
+- Позиция медиатеки содержит ключ строки и смещение. При возврате к списку
+  плейлистов локальные строки можно показать сразу. Если сохранённый ключ
+  принадлежит ожидаемому источнику, позиция применяется при появлении строки.
+  После завершения загрузки для пропавшего ключа используется доступное
+  числовое смещение.
 - Ответ фоновой операции не открывает чужой маршрут.
 - Названия трека, альбома и артиста кликабельны там, где определён переход.
 
@@ -80,6 +87,8 @@ flowchart LR
 - `app2/src/ui/workspace/scrolling.rs`
 - `app2/src/ui/components/scroll_viewport.rs`
 - `app2/src/ui/music/catalog_route.rs`
+- `app2/src/ui/music/collections.rs`
+- `app2/src/ui/music/collections/list.rs`
 - `app2/src/ui/music/detail.rs`
 - `app2/src/ui/music/detail/artist_sections.rs`
 - `app2/src/ui/music/detail/collapse.rs`
