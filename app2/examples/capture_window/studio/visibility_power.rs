@@ -122,11 +122,12 @@ async fn verify(
         let _ = collector.collect_unseen();
         println!("visibility {name} measure-start");
         let began = Instant::now();
-        if observe_audio {
-            soak::observe_audio_interval(window, handle, began, MEASURE, cx).await?;
+        let audio_observation = if observe_audio {
+            Some(soak::observe_audio_interval(window, handle, began, MEASURE, cx).await?)
         } else {
             timer.timer(MEASURE).await;
-        }
+            None
+        };
         let ended = Instant::now();
         let sample_after = if observe_audio {
             soak::sample_live_audio(window, handle, cx).await?
@@ -160,6 +161,7 @@ async fn verify(
             name,
             ready_after_ms,
             measurement_ms: ended.duration_since(began).as_secs_f64() * 1000.,
+            audio_observation,
             draws: draw_times.len(),
             presents: present_ends.len(),
             draw_cpu_ms: draw_times.iter().sum(),
@@ -263,6 +265,8 @@ struct Phase {
     name: &'static str,
     ready_after_ms: f64,
     measurement_ms: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audio_observation: Option<soak::AudioObservation>,
     draws: usize,
     presents: usize,
     draw_cpu_ms: f64,

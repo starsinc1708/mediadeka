@@ -10,6 +10,7 @@ use gpui::{
     ScrollWheelEvent, WindowHandle, point, px,
 };
 use mediadeka::MainView;
+use serde::Serialize;
 use serde_json::json;
 use windows_sys::Win32::{
     Foundation::HWND,
@@ -206,31 +207,54 @@ pub(super) async fn sample_live_audio(
     await_state(window, handle, cx, |state| Visibility::Active.ready(state)).await
 }
 
+#[derive(Serialize)]
+pub(super) struct AudioObservation {
+    fresh_after_us: u128,
+    deadline_us: u128,
+    sample_started_us: u128,
+    sample_completed_us: u128,
+}
+
 pub(super) async fn observe_audio_interval(
     window: WindowHandle<MainView>,
     handle: HWND,
     began: Instant,
     duration: Duration,
     cx: &mut AsyncApp,
-) -> gpui::Result<()> {
+) -> gpui::Result<AudioObservation> {
     let deadline = began + duration;
     let fresh_after = began + Duration::from_secs(1);
     let timer = cx.background_executor().clone();
-    let mut heard = false;
-    while Instant::now() < deadline {
+    let mut observation = None;
+    loop {
+        let sample_started = Instant::now();
+        if sample_started >= deadline {
+            break;
+        }
         let state = sample(window, handle, cx)?;
+        let sample_completed = Instant::now();
         require(
             state.visible_active() && state.playing,
             "Видимое окно или воспроизведение остановилось в измеряемой фазе.".into(),
         )?;
-        heard |= Instant::now() >= fresh_after && Visibility::Active.ready(&state);
+        if observation.is_none()
+            && sample_started >= fresh_after
+            && sample_completed <= deadline
+            && Visibility::Active.ready(&state)
+        {
+            observation = Some(AudioObservation {
+                fresh_after_us: (fresh_after - began).as_micros(),
+                deadline_us: (deadline - began).as_micros(),
+                sample_started_us: (sample_started - began).as_micros(),
+                sample_completed_us: (sample_completed - began).as_micros(),
+            });
+        }
         let remaining = deadline.saturating_duration_since(Instant::now());
         timer.timer(remaining.min(Duration::from_millis(100))).await;
     }
-    require(
-        heard,
-        "В измеряемой фазе не получен свежий ненулевой сигнал WASAPI.".into(),
-    )
+    observation.ok_or_else(|| {
+        io::Error::other("В измеряемой фазе не получен свежий ненулевой сигнал WASAPI.").into()
+    })
 }
 
 pub(super) async fn open_history(
