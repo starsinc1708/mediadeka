@@ -5,8 +5,9 @@ use serde_json::{Value, json};
 use windows_sys::Win32::{
     Foundation::{HWND, RECT},
     UI::WindowsAndMessaging::{
-        GetClientRect, GetForegroundWindow, GetWindowRect, IsWindowVisible, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetWindowPos, WM_GETOBJECT,
+        GetClientRect, GetForegroundWindow, GetWindowRect, IsWindowVisible, SIZE_RESTORED,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetWindowPos,
+        WM_GETOBJECT, WM_SIZE,
     },
 };
 
@@ -296,7 +297,13 @@ async fn size_video(
     wait(cx, deadline, "video viewport size", |cx| {
         video.update(cx, |_, window, _| matches_viewport(window, width, height))
     })
-    .await?;
+    .await
+    .map_err(|error| {
+        let observed = video.update(cx, |_, window, _| window.viewport_size());
+        io::Error::other(format!(
+            "{error}: requested {width}x{height} DIP, GPUI viewport {observed:?}"
+        ))
+    })?;
     enable_accessibility(video.into(), cx)
 }
 
@@ -309,30 +316,76 @@ fn resize_hidden(
     let (hwnd, scale) = raw.update(cx, |_, window, _| {
         hidden_hwnd(window).map(|hwnd| (hwnd, window.scale_factor()))
     })??;
+    let target = [
+        (width * scale).round() as i32,
+        (height * scale).round() as i32,
+    ];
+    let mut geometry = window_geometry(hwnd)?;
+    let initial = geometry;
+    for _ in 0..2 {
+        if geometry.client == target {
+            break;
+        }
+        let outer_width = target[0] + geometry.outer[0] - geometry.client[0];
+        let outer_height = target[1] + geometry.outer[1] - geometry.client[1];
+        if unsafe {
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                0,
+                0,
+                outer_width,
+                outer_height,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error().into());
+        }
+        geometry = window_geometry(hwnd)?;
+    }
+    let observed = raw.update(cx, |_, window, _| window.viewport_size())?;
+    eprintln!(
+        "Hidden HWND requested {width}x{height} DIP at scale {scale} ({target:?} px), \
+         native {initial:?} -> {geometry:?}, GPUI viewport {observed:?}"
+    );
+    if geometry.client != target {
+        return Err(io::Error::other(format!(
+            "hidden HWND client is {:?} px, expected {target:?} px",
+            geometry.client
+        ))
+        .into());
+    }
+    if raw.update(cx, |_, window, _| !matches_viewport(window, width, height))? {
+        let [client_width, client_height] = geometry.client;
+        let packed = u32::from(u16::try_from(client_width)?)
+            | (u32::from(u16::try_from(client_height)?) << 16);
+        unsafe { SendMessageW(hwnd, WM_SIZE, SIZE_RESTORED as usize, packed as isize) };
+        let synced = raw.update(cx, |_, window, cx| {
+            window.bounds_changed(cx);
+            window.viewport_size()
+        })?;
+        eprintln!("Hidden HWND GPUI viewport after measured WM_SIZE: {synced:?}");
+    }
+    raw.update(cx, |_, window, _| hidden_hwnd(window).map(|_| ()))?
+}
+
+#[derive(Clone, Copy, Debug)]
+struct WindowGeometry {
+    outer: [i32; 2],
+    client: [i32; 2],
+}
+
+fn window_geometry(hwnd: HWND) -> io::Result<WindowGeometry> {
     let mut outer = RECT::default();
     let mut client = RECT::default();
     if unsafe { GetWindowRect(hwnd, &mut outer) == 0 || GetClientRect(hwnd, &mut client) == 0 } {
-        return Err(io::Error::last_os_error().into());
+        return Err(io::Error::last_os_error());
     }
-    let width =
-        (width * scale).round() as i32 + (outer.right - outer.left) - (client.right - client.left);
-    let height =
-        (height * scale).round() as i32 + (outer.bottom - outer.top) - (client.bottom - client.top);
-    if unsafe {
-        SetWindowPos(
-            hwnd,
-            std::ptr::null_mut(),
-            0,
-            0,
-            width,
-            height,
-            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER,
-        )
-    } == 0
-    {
-        return Err(io::Error::last_os_error().into());
-    }
-    Ok(())
+    Ok(WindowGeometry {
+        outer: [outer.right - outer.left, outer.bottom - outer.top],
+        client: [client.right - client.left, client.bottom - client.top],
+    })
 }
 
 fn matches_viewport(window: &Window, width: f32, height: f32) -> bool {
@@ -498,10 +551,16 @@ fn record(
     cx: &mut AsyncApp,
 ) -> gpui::Result<(image::RgbaImage, Value)> {
     raw.update(cx, |_, window, cx| {
-        hidden_hwnd(window)?;
+        let hwnd = hidden_hwnd(window)?;
         window.draw(cx).clear(cx);
         let (source, tree) = tree(window)?;
         let image = window.render_to_image()?;
+        let [width, height] = window_geometry(hwnd)?.client;
+        assert_eq!(
+            image.dimensions(),
+            (u32::try_from(width)?, u32::try_from(height)?),
+            "{name}: readback dimensions differ from the native client"
+        );
         image.save(output.join(format!("{name}.png")))?;
         fs::write(output.join(format!("{name}-a11y.json")), source)?;
         Ok((image, tree))
