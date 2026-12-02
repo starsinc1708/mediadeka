@@ -87,7 +87,10 @@ pub(super) async fn capture_routes(
     }
     capture.frame("guest-ready", cx, |tree| {
         home_selected(tree)
-            && node_label(tree, "home-section-0") == Some("Знакомство с музыкой")
+            && node(tree, "feed-section-0").is_some_and(|heading| {
+                heading["aria"]["role"] == "Heading"
+                    && heading["aria"]["label"] == "Знакомство с музыкой"
+            })
             && node_label(tree, "home-item-0") == Some("Тихие улицы")
             && node_label(tree, "home-item-1") == Some("Отражения в окнах")
             && absent(
