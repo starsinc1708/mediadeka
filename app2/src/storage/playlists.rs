@@ -385,6 +385,7 @@ impl Store {
                 params![root, std::path::MAIN_SEPARATOR_STR],
             )?;
         }
+        prune_unreferenced_tags(&transaction)?;
         transaction.commit()?;
         Ok(changed != 0)
     }
@@ -415,6 +416,7 @@ impl Store {
             "UPDATE local_playlist SET revision = revision + 1 WHERE id = ?1",
             [id],
         )?;
+        prune_unreferenced_tags(&transaction)?;
         let snapshot =
             Self::local_playlist_snapshot_in(&transaction, id)?.ok_or(StoreError::InvalidData)?;
         transaction.commit()?;
@@ -534,6 +536,24 @@ fn require_manual_playlist(connection: &Connection, id: i64) -> Result<()> {
             "Измените файлы в подключённой папке. Плейлист обновится автоматически.".into(),
         ));
     }
+    Ok(())
+}
+
+fn prune_unreferenced_tags(connection: &Connection) -> Result<()> {
+    connection.execute(
+        "DELETE FROM local_tag_cache
+         WHERE NOT EXISTS (
+             SELECT 1 FROM local_playlist_track AS track
+             WHERE track.path = local_tag_cache.path COLLATE NOCASE
+         )
+         AND NOT EXISTS (
+             SELECT 1 FROM local_playlist_folder AS folder
+             WHERE folder.path = local_tag_cache.path COLLATE NOCASE
+                OR substr(local_tag_cache.path, 1, length(folder.path) + 1)
+                   = folder.path || ?1 COLLATE NOCASE
+         )",
+        [std::path::MAIN_SEPARATOR_STR],
+    )?;
     Ok(())
 }
 

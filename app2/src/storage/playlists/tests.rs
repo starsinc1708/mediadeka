@@ -235,6 +235,37 @@ fn large_local_playlist_survives_restart_with_order_and_duplicate_occurrences() 
 }
 
 #[test]
+fn removing_a_manual_track_prunes_its_orphaned_tag_cache() {
+    let directory = tempfile::tempdir().unwrap();
+    let track = directory.path().join("tagged.wav");
+    write_wave(&track);
+    let store = Store::open(directory.path()).unwrap();
+    let id = store.create_local_playlist("Tags", &[track]).unwrap();
+    let path = store.local_playlist(id).unwrap().unwrap().tracks[0]
+        .id
+        .clone();
+    let cached = |store: &Store| {
+        store
+            .connect()
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM local_tag_cache WHERE path = ?1 COLLATE NOCASE",
+                [&path],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(cached(&store), 1);
+    assert!(
+        store
+            .remove_local_playlist_track(id, 0, &path, None)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(cached(&store), 0);
+}
+
+#[test]
 fn invalid_import_leaves_existing_playlists_unchanged() {
     let directory = tempfile::tempdir().unwrap();
     let list = directory.path().join("Remote.m3u8");
