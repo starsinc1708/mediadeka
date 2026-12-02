@@ -7,6 +7,9 @@ sources:
   - docs/AUDIT-2026-12-01.md
   - docs/QUALITY.md
   - app2/scripts/check-native-e2e.ps1
+  - app2/scripts/check-playlist-window.ps1
+  - app2/scripts/check-sonora-controls.ps1
+  - app2/scripts/window-uia-search.ps1
   - app2/src/music/library/index/sql_projection_tests.rs
   - app2/src/media_session/windows/tests.rs
   - app2/src/media_session/windows/tests/native.rs
@@ -159,6 +162,12 @@ used_by:
   воспроизведение и восстановление снимка плейлиста.
 
 ## Invariants
+
+- UI Automation сценарии плейлистов и Sonora загружают поиск и ожидание из
+  `window-uia-search.ps1`. Поиск читает текущий корень окна при каждом
+  вызове, в том числе после смены профиля. Ожидание повторяет поиск при
+  исчезновении элемента UIA. Активация элементов остаётся частью каждого
+  сценария и проверяет его собственные паттерны UI Automation.
 
 - Тест не удаляется только потому, что он падает.
 - Тест защищает пользовательский сценарий или сохранность данных.
