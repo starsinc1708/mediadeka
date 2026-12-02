@@ -14,6 +14,8 @@ use crate::ui::design_system::motion::smoothstep;
 
 use super::scrollbar::ScrollSurface;
 
+type HeaderScroll = Box<dyn Fn(&mut App)>;
+
 #[derive(Clone, Copy)]
 pub(in crate::ui) enum Density {
     Content,
@@ -31,7 +33,7 @@ pub(in crate::ui) struct FluidScrollViewport {
     density: Density,
     side: Pixels,
     header: Pixels,
-    on_header_scroll: Option<Box<dyn Fn(&mut App)>>,
+    on_header_scroll: Option<HeaderScroll>,
 }
 
 impl FluidScrollViewport {

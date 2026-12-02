@@ -480,13 +480,13 @@ mod focus_tests {
                     assert!(view.music_page() == Page::History);
                     let history = &view.history;
                     assert!(history.list.viewport_bounds().size.height > px(0.));
-                    let visible =
+                    let mut visible =
                         (0..history.rows.len()).filter(|index| history.row_is_visible(*index));
                     let (index, adjacent) = if reverse {
-                        let index = visible.into_iter().next().unwrap();
+                        let index = visible.next().unwrap();
                         (index, index - 1)
                     } else {
-                        let index = visible.last().unwrap();
+                        let index = visible.next_back().unwrap();
                         (index, index + 1)
                     };
                     assert!(!history.row_is_visible(adjacent));
