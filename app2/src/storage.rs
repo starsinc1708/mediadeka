@@ -53,6 +53,7 @@ pub(crate) use genius::{GeniusSession, GeniusSnapshot, GeniusSnapshotKind};
 pub(crate) use history::{HistoryRecord, LIMIT as HISTORY_LIMIT, LocalTimestamp};
 pub(crate) use home_cache::{CacheScope, Snapshot};
 pub(crate) use local_changes::{LocalChange, LocalChangeReceipt, LocalChangeState};
+pub(crate) use lyrics::LyricsSnapshotSave;
 pub(crate) use music::{CatalogSave, MusicSnapshot};
 #[cfg(test)]
 use panel::PanelState;
@@ -178,6 +179,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[playlists::LOCAL_PATH_NOCASE_MIGRATION],
     &[credential_cleanup::MIGRATION],
     &[video_resume::MIGRATION],
+    &[lyrics::SNAPSHOT_BUDGET_MIGRATION],
 ];
 
 #[derive(Clone, Debug)]
@@ -377,6 +379,9 @@ impl Store {
                 }
                 if migrations.contains(&music::PLAYLIST_SNAPSHOT_BUDGET_MIGRATION) {
                     music::trim_playlist_snapshots(&transaction)?;
+                }
+                if migrations.contains(&lyrics::SNAPSHOT_BUDGET_MIGRATION) {
+                    lyrics::install_lyrics_snapshot_budget(&transaction)?;
                 }
                 transaction.pragma_update(None, "user_version", index as i64 + 1)?;
             }

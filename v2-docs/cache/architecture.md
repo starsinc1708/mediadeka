@@ -8,6 +8,8 @@ sources:
   - app2/src/music/search_cache.rs
   - app2/src/music/library/playlist_source.rs
   - app2/src/storage/home_cache.rs
+  - app2/src/storage/lyrics.rs
+  - app2/src/music/lyrics/request/pending.rs
   - app2/src/storage/sound_cache.rs
   - app2/src/storage/sound_cache/publish.rs
   - app2/src/playback/worker/driver/resolve/download.rs
@@ -55,7 +57,8 @@ const PROVIDER_FAILURE_TTL: Duration = Duration::from_secs(60);
 | Результаты поиска | `music::search_cache` | provider/account/query | 5 мин свежие, 30 мин stale, 60 с пустые, 64 / 8 MiB |
 | Домашняя подборка | `storage::home_cache` | guest или provider/profile | одна строка на scope, TTL у вызывающего |
 | Снимки плейлистов | `music::library::playlist_source` / SQLite | provider/account/id/generation | 5 мин, 256 слотов / 128 MiB на диске |
-| Тексты | `music::lyrics::request` и SQLite | запись или текст | 30 мин локальные, 15 мин отсутствие, 128 / 8 MiB |
+| Тексты в памяти | `music::lyrics::request::pending` | запись или текст | 30 мин локальные, 15 мин отсутствие, 128 / 8 MiB |
+| Снимки текстов на диске | `storage::lyrics` | ключ текста, площадка, профиль и ссылка на учётные данные | срок ответа, 128 записей / 8 MiB полезной нагрузки на профиль SQLite |
 | HTTP-соединения | `providers::transport` | агент | пул ureq |
 | Обложки на диске | `ui::components::artwork::disk` | source URL | 160 обложек на площадку, 96 MiB |
 | Декодированные варианты | `ArtworkCache::recent` | `ArtworkRequest` | 64 записи / 24 MiB |
@@ -115,6 +118,17 @@ const PROVIDER_FAILURE_TTL: Duration = Duration::from_secs(60);
   приостанавливается, когда панель скрыта. Предзагрузка следующего аудио
   повторяется не более трёх раз с задержкой 5 с и отменяется при смене
   очереди.
+- Запись снимка текста и вытеснение выполняются в одной транзакции. Сначала
+  удаляются просроченные снимки, затем остаются последние записанные строки
+  в пределах обоих лимитов. Снимки хранят абсолютный срок в секундах Unix.
+  Текущая версия не вставляет ответ, просроченный по времени запроса.
+  Миграция применяет политику бюджета к старым профилям и устанавливает
+  SQLite-триггеры. Они удаляют истёкшие записи по времени записи перед
+  вытеснением, в том числе из уже открытой связи прежней версии приложения.
+  Запись подтверждает сохранение только если снимок остался после триггеров.
+  Размер измеряется в байтах сохранённого JSON. SQLite может повторно использовать
+  освобождённые страницы. Слишком большой свежий ответ остаётся доступен текущему
+  запросу при действующей привязке аккаунта, а прежний снимок сохраняется.
 - Повторные `Retry-After` ограничены одним часом; cooldown применяется к
   408, 425, 429, 500, 502, 503 и 504. Счётчики `rate_limits` и
   `cooldown_blocks` входят в `telemetry::Received`.

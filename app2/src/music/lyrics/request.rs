@@ -15,7 +15,7 @@ use crate::{
     playback::{QueueEntry, SoundSource},
     playlist::Media,
     providers::{ProviderId, lrclib, lyrics as native},
-    storage::{Account, Store},
+    storage::{Account, LyricsSnapshotSave, Store},
 };
 
 use super::local;
@@ -410,9 +410,12 @@ fn refresh(
         }
         versions.preferred.prepare();
         let available = match key.zip(max_age) {
-            Some((key, age)) => store
-                .save_lyrics_snapshot(key, request.account(), http_cache::now(), age, &versions)
-                .map_err(display)?,
+            Some((key, age)) => {
+                store
+                    .save_lyrics_snapshot(key, request.account(), http_cache::now(), age, &versions)
+                    .map_err(display)?
+                    != LyricsSnapshotSave::AccountChanged
+            }
             None => true,
         };
         let retain_for = match (request, local_revision) {
@@ -651,7 +654,7 @@ mod tests {
         assert_ne!(youtube, original);
         let save = |key: &str, words| {
             let lyrics = Lyrics::plain(Source::Lrclib, words);
-            assert!(
+            assert_eq!(
                 store
                     .save_lyrics_snapshot(
                         key,
@@ -660,7 +663,8 @@ mod tests {
                         600,
                         &LyricsVersions::from_source(lyrics, None),
                     )
-                    .unwrap()
+                    .unwrap(),
+                LyricsSnapshotSave::Stored
             );
         };
         let load_cached = |entry: &QueueEntry| {

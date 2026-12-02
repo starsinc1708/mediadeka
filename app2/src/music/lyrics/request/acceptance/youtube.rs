@@ -120,10 +120,11 @@ fn offline(store: &Store) {
     let account = store.account(PROVIDER, scoped_profile).unwrap().unwrap();
     let old = LyricsVersions::from_source(Lyrics::plain(SOURCE, "Historical fixture"), None);
     let key = native_key(SOURCE, LEGACY).unwrap();
-    assert!(
+    assert_eq!(
         store
             .save_lyrics_snapshot(&key, Some(&account), http_cache::now(), 600, &old)
-            .unwrap()
+            .unwrap(),
+        LyricsSnapshotSave::Stored
     );
     let scoped = entry(LEGACY, Some(scoped_profile));
     assert_eq!(resolve(store, &scoped).unwrap().unwrap(), old);
