@@ -516,15 +516,20 @@ impl PlayerBar {
         self.publish_media_snapshot();
         cx.spawn(async move |bar, cx| {
             while let Ok(command) = commands.recv().await {
-                if bar
-                    .update(cx, |bar, cx| bar.media_command(command, cx))
-                    .is_err()
+                if commands.is_closed()
+                    || bar
+                        .update(cx, |bar, cx| bar.media_command(command, cx))
+                        .is_err()
                 {
                     break;
                 }
             }
         })
         .detach();
+    }
+
+    pub(super) fn stop_media_session(&self) -> Option<async_channel::Receiver<()>> {
+        self.media.as_ref()?.shutdown()
     }
 
     fn media_command(&mut self, command: MediaCommand, cx: &mut Context<Self>) {

@@ -1,11 +1,10 @@
 //! Windows System Media Transport Controls adapter.
-//!
-//! The controls are obtained for the GPUI window and driven from the UI
-//! thread, which is also the thread the window was created on. Media-panel
-//! events arrive on WinRT threads and only forward commands through a
-//! channel, so no player state is touched from those threads.
 
-use std::time::{Duration, Instant};
+use std::{
+    num::NonZeroIsize,
+    thread,
+    time::{Duration, Instant},
+};
 
 use async_channel::{Receiver, Sender};
 use raw_window_handle::RawWindowHandle;
@@ -18,7 +17,13 @@ use windows::{
         SystemMediaTransportControlsTimelineProperties,
     },
     Storage::Streams::RandomAccessStreamReference,
-    Win32::{Foundation::HWND, System::WinRT::ISystemMediaTransportControlsInterop},
+    Win32::{
+        Foundation::HWND,
+        System::WinRT::{
+            ISystemMediaTransportControlsInterop, RO_INIT_MULTITHREADED, RoInitialize,
+            RoUninitialize,
+        },
+    },
     core::{HSTRING, Result as WindowsResult},
 };
 
@@ -28,28 +33,91 @@ const TIMELINE_INTERVAL: Duration = Duration::from_secs(1);
 const TIMELINE_JUMP: Duration = Duration::from_secs(1);
 
 pub(super) struct Session {
-    panel: Option<Panel>,
+    snapshots: Sender<Option<MediaSnapshot>>,
+    finished: Receiver<()>,
 }
 
 impl Session {
     pub(super) fn new(window: Option<RawWindowHandle>) -> (Self, Receiver<MediaCommand>) {
         let (commands, command_receiver) = async_channel::unbounded();
-        let panel = window
-            .and_then(window_handle)
-            .and_then(|hwnd| Panel::new(hwnd, commands).ok());
-        (Self { panel }, command_receiver)
+        let (snapshots, pending) = async_channel::bounded(1);
+        let (worker_finished, finished) = async_channel::bounded(1);
+        if let Some(hwnd) = window.and_then(window_handle) {
+            let _ = thread::Builder::new()
+                .name("mediadeka-smtc".into())
+                .spawn(move || {
+                    let _finished = worker_finished;
+                    if let Err(error) = run(hwnd, pending, commands) {
+                        eprintln!("Не удалось подключить системную медиапанель Windows: {error}");
+                    }
+                });
+        }
+        (
+            Self {
+                snapshots,
+                finished,
+            },
+            command_receiver,
+        )
     }
 
-    pub(super) fn update(&mut self, snapshot: Option<MediaSnapshot>) {
-        if let Some(panel) = &mut self.panel {
-            panel.apply(snapshot.as_ref());
-        }
+    pub(super) fn update(&self, snapshot: Option<MediaSnapshot>) {
+        let _ = self.snapshots.force_send(snapshot);
+    }
+
+    pub(super) fn shutdown(&self) -> Receiver<()> {
+        self.snapshots.close();
+        self.finished.clone()
     }
 }
 
-fn window_handle(window: RawWindowHandle) -> Option<HWND> {
+fn run(
+    hwnd: NonZeroIsize,
+    pending: Receiver<Option<MediaSnapshot>>,
+    commands: Sender<MediaCommand>,
+) -> WindowsResult<()> {
+    if pending.is_closed() {
+        return Ok(());
+    }
+    let _apartment = Apartment::initialize()?;
+    if pending.is_closed() {
+        return Ok(());
+    }
+    let mut panel = Panel::new(HWND(hwnd.get() as *mut _), commands)?;
+    apply_snapshots(pending, |snapshot| panel.apply(snapshot));
+    Ok(())
+}
+
+fn apply_snapshots(
+    pending: Receiver<Option<MediaSnapshot>>,
+    mut apply: impl FnMut(Option<&MediaSnapshot>),
+) {
+    while let Ok(snapshot) = pending.recv_blocking() {
+        if pending.is_closed() {
+            break;
+        }
+        apply(snapshot.as_ref());
+    }
+}
+
+struct Apartment;
+
+impl Apartment {
+    fn initialize() -> WindowsResult<Self> {
+        unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+        Ok(Self)
+    }
+}
+
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        unsafe { RoUninitialize() };
+    }
+}
+
+fn window_handle(window: RawWindowHandle) -> Option<NonZeroIsize> {
     match window {
-        RawWindowHandle::Win32(handle) => Some(HWND(handle.hwnd.get() as *mut _)),
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd),
         _ => None,
     }
 }
@@ -205,16 +273,20 @@ impl Panel {
             let _ = self.controls.SetIsEnabled(false);
             self.enabled = false;
         }
+        self.clear_metadata();
+        self.status = None;
+        self.navigation = None;
+        self.artwork_url = None;
+        self.timeline = Timeline::default();
+    }
+
+    fn clear_metadata(&mut self) {
         if self.metadata.take().is_some()
             && let Ok(updater) = self.controls.DisplayUpdater()
         {
             let _ = updater.ClearAll();
             let _ = updater.Update();
         }
-        self.status = None;
-        self.navigation = None;
-        self.artwork_url = None;
-        self.timeline = Timeline::default();
     }
 
     fn write_metadata(&self, snapshot: &MediaSnapshot, artwork_changed: bool) {
@@ -279,6 +351,7 @@ impl Drop for Panel {
             let _ = self.controls.RemoveButtonPressed(token);
         }
         let _ = self.controls.SetIsEnabled(false);
+        self.clear_metadata();
     }
 }
 

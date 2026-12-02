@@ -47,6 +47,7 @@ flowchart TD
     navigation --> boundaries
     interaction --> executors
     provider --> boundaries
+    testing --> executors
     gates --> testing
     gates --> interaction
 ```

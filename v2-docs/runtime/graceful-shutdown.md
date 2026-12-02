@@ -4,6 +4,7 @@ status: implemented
 type: architecture
 sources:
   - app2/src/ui/workspace/startup.rs
+  - app2/src/media_session/windows.rs
   - app2/src/ui/history/jobs.rs
   - app2/src/ui/appearance.rs
   - app2/src/ui/integrations.rs
@@ -45,7 +46,8 @@ const SHUTDOWN_LOCAL_GRACE: Duration = Duration::from_secs(7);
 
 ## Invariants
 
-- `on_window_should_close` возвращает `false`, пока не завершены записи.
+- `on_window_should_close` откладывает разрушение HWND до завершения записей
+  и остановки потока системной медиапанели Windows.
 - Кнопка закрытия в заголовке использует тот же предикат, что системный
   запрос закрытия окна.
 - `shutdown_pending` учитывает маршрут, историю и снимок очереди, закрепления,
@@ -59,8 +61,11 @@ const SHUTDOWN_LOCAL_GRACE: Duration = Duration::from_secs(7);
   записи учётных данных, ожидает результат по правилам локальных операций.
   Завершение или отмена вызывает `finish_shutdown`. Запросы `Startup` и
   `Refresh` выход не задерживают.
-- Каждый writer вызывает `finish_shutdown`; последний снимает окно через
-  `cx.defer` и `window.remove_window()`.
+- Каждый writer вызывает `finish_shutdown`. После сохранений запрос закрывает
+  каналы панели. Поток отбрасывает ожидающий снимок, завершает уже начатый
+  вызов, отписывается от SMTC и освобождает WinRT. GPUI асинхронно ждёт
+  завершения и затем снимает окно через `cx.defer` и `window.remove_window()`.
+  Буферизованные команды панели после закрытия канала игнорируются.
 - `SHUTDOWN_GRACE` ограничивает ожидание удалённых лайков и авторизации
   `SignIn`/`Connect`. Запрос помечает переход к записи под тем же мьютексом,
   который выдаёт разрешение на commit. После трёх секунд обработчик закрытия
@@ -72,6 +77,7 @@ const SHUTDOWN_LOCAL_GRACE: Duration = Duration::from_secs(7);
 - Если локальная запись ещё ожидает через дополнительные 7 секунд, окно
   остаётся открытым, а пользователь видит сообщение. Запись продолжает
   выполняться, повторный запрос закрытия снова проверяет её состояние.
+  Ожидание SMTC начинается после сохранений и не использует таймер записи.
 - Изменения закреплений, панели, вида коллекции, локальных настроек и маршрута записываются сначала
   в `local_change`. Изменение и удаление строки журнала выполняются одной
   транзакцией. Повторный запуск восстанавливает очередь по порядку, включая
@@ -101,15 +107,18 @@ sequenceDiagram
     participant W as Close request
     participant V as MainView
     participant S as Writers
+    participant M as Windows SMTC
     W->>V: close_after_saved_route
     V->>S: final checkpoints and flush
     alt pending local writes or remote grace
         V-->>W: false, wait
         S->>V: finish_shutdown
-        V->>W: remove_window
-    else
-        V-->>W: true
     end
+    opt SMTC worker still running
+        V->>M: close channels
+        M-->>V: worker finished
+    end
+    V->>W: allow window removal
 ```
 
 ## Implementation
@@ -125,6 +134,8 @@ sequenceDiagram
 ## Constraints
 
 - Не ждать сетевые операции воспроизведения.
+- WinRT не гарантирует отмену синхронного запроса. Окно сохраняет HWND до
+  подтверждения остановки SMTC. Поток интерфейса продолжает принимать события.
 - Принудительное завершение процесса восстанавливает только намерения, чей
   первый `INSERT` уже закоммичен. Если сам профиль недоступен для записи,
   ошибки SQLite отображаются или выводятся в stderr по владельцу настройки.

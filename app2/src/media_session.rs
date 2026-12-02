@@ -108,6 +108,21 @@ impl MediaSession {
         self.inner.update(snapshot.clone());
         self.last = snapshot;
     }
+
+    pub(crate) fn shutdown(&self) -> Option<Receiver<()>> {
+        self.commands.close();
+        #[cfg(windows)]
+        let finished = Some(self.inner.shutdown());
+        #[cfg(not(windows))]
+        let finished = None;
+        finished
+    }
+}
+
+impl Drop for MediaSession {
+    fn drop(&mut self) {
+        self.commands.close();
+    }
 }
 
 /// Converts seconds reported by the audio worker into a panel duration.

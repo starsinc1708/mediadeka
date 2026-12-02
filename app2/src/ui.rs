@@ -332,6 +332,7 @@ pub struct MainView {
     local_video: video::LocalVideo,
     shutdown_window: Option<AnyWindowHandle>,
     shutdown_timer: Option<gpui::Task<()>>,
+    media_shutdown: Option<gpui::Task<()>>,
     _visibility_subscription: Option<Subscription>,
     _activation_subscription: Option<Subscription>,
 }
@@ -587,6 +588,7 @@ impl MainView {
             local_video: video::LocalVideo::default(),
             shutdown_window: None,
             shutdown_timer: None,
+            media_shutdown: None,
             _visibility_subscription: visibility_subscription,
             _activation_subscription: activation_subscription,
         };

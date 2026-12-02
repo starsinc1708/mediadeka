@@ -223,11 +223,14 @@ impl MainView {
         }
         self.finish_panel_drag(cx);
         self.start_pin_writer(cx);
-        if !self.shutdown_pending(cx) {
+        let saving = self.shutdown_pending(cx);
+        if !saving && self.media_session_stopped(cx) {
             return true;
         }
         self.shutdown_window = Some(window.window_handle());
-        self.start_shutdown_timer(cx);
+        if saving {
+            self.start_shutdown_timer(cx);
+        }
         false
     }
 
@@ -242,10 +245,13 @@ impl MainView {
             self.start_shutdown_timer(cx);
             return;
         }
+        self.shutdown_timer = None;
+        if !self.media_session_stopped(cx) {
+            return;
+        }
         let Some(window) = self.shutdown_window.take() else {
             return;
         };
-        self.shutdown_timer = None;
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, _| window.remove_window());
         });
@@ -255,7 +261,7 @@ impl MainView {
         self.shutdown_timer = None;
         self.workspace.startup.network_grace_elapsed = true;
         self.finish_shutdown(cx);
-        if self.shutdown_window.is_some() {
+        if self.shutdown_window.is_some() && self.shutdown_pending(cx) {
             self.shutdown_timer = Some(cx.spawn(async move |view, cx| {
                 cx.background_executor().timer(SHUTDOWN_LOCAL_GRACE).await;
                 let _ = view.update(cx, |view, cx| view.finish_shutdown_wait(cx));
@@ -266,7 +272,7 @@ impl MainView {
     fn finish_shutdown_wait(&mut self, cx: &mut Context<Self>) {
         self.shutdown_timer = None;
         self.finish_shutdown(cx);
-        if self.shutdown_window.take().is_none() {
+        if !self.shutdown_pending(cx) || self.shutdown_window.take().is_none() {
             return;
         }
         self.workspace.startup.network_grace_elapsed = false;
@@ -274,6 +280,23 @@ impl MainView {
         eprintln!("{notice}");
         self.player
             .update(cx, |bar, cx| bar.show_notice(notice.to_owned(), cx));
+    }
+
+    fn media_session_stopped(&mut self, cx: &mut Context<Self>) -> bool {
+        let stopped = self.player.update(cx, |bar, _| bar.stop_media_session());
+        let Some(stopped) = stopped.filter(|finished| !finished.is_closed()) else {
+            return true;
+        };
+        if self.media_shutdown.is_none() {
+            self.media_shutdown = Some(cx.spawn(async move |view, cx| {
+                let _ = stopped.recv().await;
+                let _ = view.update(cx, |view, cx| {
+                    view.media_shutdown = None;
+                    view.finish_shutdown(cx);
+                });
+            }));
+        }
+        false
     }
 
     fn shutdown_pending(&self, cx: &Context<Self>) -> bool {

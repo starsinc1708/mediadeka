@@ -429,7 +429,7 @@ async fn wait_session(
     }
 }
 
-async fn session_for(
+pub(super) async fn session_for(
     title: &str,
 ) -> windows::core::Result<Option<GlobalSystemMediaTransportControlsSession>> {
     let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.await?;
@@ -449,7 +449,7 @@ async fn session_for(
     Ok(None)
 }
 
-async fn media_properties(
+pub(super) async fn media_properties(
     session: &GlobalSystemMediaTransportControlsSession,
 ) -> Result<(String, String), String> {
     let properties = session
@@ -674,7 +674,7 @@ async fn press_until_paused(
     ))
 }
 
-fn playback_status(
+pub(super) fn playback_status(
     session: &GlobalSystemMediaTransportControlsSession,
 ) -> Result<GlobalSystemMediaTransportControlsSessionPlaybackStatus, String> {
     session

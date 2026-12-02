@@ -8,9 +8,12 @@ sources:
   - docs/QUALITY.md
   - app2/scripts/check-native-e2e.ps1
   - app2/src/music/library/index/sql_projection_tests.rs
+  - app2/src/media_session/windows/tests.rs
+  - app2/src/media_session/windows/tests/native.rs
   - app2/src/playback/tests/unix.rs
   - scripts/Check-Desktop-Release.sh
-depends_on: []
+depends_on:
+  - runtime.executors
 used_by:
   - quality.quality-gates
 ---
@@ -35,6 +38,16 @@ used_by:
 - `cargo xtask quality --integration` выполняет библиотечные тесты, в том числе
   офлайн-восстановление YouTube Music, Jellyfin HTTP с Range, координацию
   Spotify между двумя процессами и SQLite recovery после завершения процесса.
+- `delayed_panel_applies_the_latest_snapshot_and_skips_pending_updates_on_shutdown`
+  удерживает поток публикации, проверяет замену ожидающего снимка и очистку,
+  затем закрывает канал до применения следующего снимка. Проверка не открывает
+  окно и не обращается к WinRT.
+- `windows_media_panel_publishes_paused_snapshots_without_audio` запускается
+  отдельно в Windows через `cargo test --locked --features capture --lib
+  windows_media_panel_publishes_paused_snapshots_without_audio -- --ignored`.
+  Тест использует скрытое верхнеуровневое окно и собственную запись GSMTC.
+  Он проверяет приостановленный статус, позицию, метаданные, команду Next,
+  замену и очистку снимка без создания плеера и аудиоустройства.
 - `storage::query_plan_tests` проверяет `EXPLAIN QUERY PLAN` горячих запросов,
   а также `foreign_keys=ON` и WAL. Репрезентативный сценарий на 10 000
   локальных треках запускается отдельно:

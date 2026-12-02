@@ -7,6 +7,9 @@ sources:
   - app2/src/ui.rs
   - app2/src/ui/history/jobs.rs
   - app2/src/ui/music.rs
+  - app2/src/ui/player.rs
+  - app2/src/media_session.rs
+  - app2/src/media_session/windows.rs
   - app2/src/playback/worker.rs
 depends_on: []
 used_by:
@@ -15,6 +18,7 @@ used_by:
   - gui.navigation
   - gui.interaction
   - media.local-library
+  - quality.testing-strategy
 ---
 
 # Исполнители
@@ -57,7 +61,15 @@ cx.background_executor().spawn(async move { work() }).await;
 - `cx.background_executor()` — только таймеры, ожидание каналов и короткие
   вычисления; блокирующий HTTP, SQLite, файлы и процессы там не выполняются.
 - Долгие подсистемы имеют собственные потоки: `playback::worker`, загрузки,
-  scrobble, SoundCloud browser и монитор локальных папок.
+  scrobble, SoundCloud browser, монитор локальных папок и системная
+  медиапанель Windows.
+- GPUI передаёт медиапанели целый снимок без ожидания. В очереди помещается
+  один снимок. Новый заменяет ожидающий, включая пустой снимок, который
+  убирает метаданные. Поток панели инициализирует WinRT MTA, получает SMTC
+  для HWND GPUI, последовательно публикует снимки и освобождает объекты WinRT.
+  Изменения статуса, навигации, обложки и позиции вычисляются от последнего
+  применённого снимка. Команды Windows отдельно возвращаются в GPUI через
+  прежний обработчик плеера в порядке постановки в канал.
 
 ## Invariants
 
@@ -79,8 +91,6 @@ cx.background_executor().spawn(async move { work() }).await;
   `ui::login`, `ui::lyrics`, загрузка страниц) выполняет обе фазы в одном
   задании сетевого или сессионного пула; запись и чтение SQLite внутри таких
   заданий короткие, но не сериализованы пулом БД.
-- Синхронные WinRT SMTC-вызовы выполняются из 150-мс опроса плеера на
-  foreground; отдельный поток панели не реализован и не проверялся.
 - Блокировка загрузки обложки удерживается на время сетевого и дискового
   этапов; параллельные варианты одного источника ждут её на сетевом пуле.
 
@@ -105,3 +115,4 @@ cx.background_executor().spawn(async move { work() }).await;
 - `app2/src/ui/history/jobs.rs` — журнал прослушивания.
 - `app2/src/ui/music.rs` — `run_job`.
 - `app2/src/playback/worker.rs` — поток воспроизведения.
+- `app2/src/media_session/windows.rs` — последовательный поток WinRT SMTC.
