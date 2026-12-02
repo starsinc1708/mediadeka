@@ -49,6 +49,7 @@ flowchart TD
     provider --> boundaries
     testing --> executors
     testing --> video
+    testing --> interaction
     gates --> testing
     gates --> interaction
 ```

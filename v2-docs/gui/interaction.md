@@ -24,6 +24,7 @@ depends_on:
   - runtime.executors
 used_by:
   - quality.quality-gates
+  - quality.testing-strategy
 ---
 
 # Взаимодействие и циклы отрисовки
