@@ -821,19 +821,25 @@ impl Store {
         )?;
         Store::delete_queue_account(&transaction, provider, id)?;
         transaction.execute(
-            "DELETE FROM sound_cache_origin WHERE provider = ?1 AND profile_id = ?2",
+            "INSERT OR IGNORE INTO sound_cache_garbage (file_name)
+             SELECT file_name FROM sound_cache AS cache
+             WHERE EXISTS (SELECT 1 FROM sound_cache_origin AS origin
+                           WHERE origin.identity = cache.identity AND origin.provider = ?1 AND origin.profile_id = ?2)
+               AND NOT EXISTS (SELECT 1 FROM sound_cache_origin AS origin
+                               WHERE origin.identity = cache.identity AND (origin.provider != ?1 OR origin.profile_id != ?2))",
             params![provider.as_str(), id],
         )?;
         transaction.execute(
-            "INSERT OR IGNORE INTO sound_cache_garbage (file_name)
-             SELECT file_name FROM sound_cache
-             WHERE identity NOT IN (SELECT identity FROM sound_cache_origin)",
-            [],
+            "DELETE FROM sound_cache AS cache
+             WHERE EXISTS (SELECT 1 FROM sound_cache_origin AS origin
+                           WHERE origin.identity = cache.identity AND origin.provider = ?1 AND origin.profile_id = ?2)
+               AND NOT EXISTS (SELECT 1 FROM sound_cache_origin AS origin
+                               WHERE origin.identity = cache.identity AND (origin.provider != ?1 OR origin.profile_id != ?2))",
+            params![provider.as_str(), id],
         )?;
         transaction.execute(
-            "DELETE FROM sound_cache
-             WHERE identity NOT IN (SELECT identity FROM sound_cache_origin)",
-            [],
+            "DELETE FROM sound_cache_origin WHERE provider = ?1 AND profile_id = ?2",
+            params![provider.as_str(), id],
         )?;
         transaction.execute(
             "INSERT INTO credential_cleanup (provider, credential_ref) VALUES (?1, ?2)

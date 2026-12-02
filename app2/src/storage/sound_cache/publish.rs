@@ -333,18 +333,67 @@ mod tests {
         let file = directory.path().join("cached.bin");
         fs::write(&file, b"12345678").unwrap();
         let quality = AudioQuality::new("mp3".into(), Some(128_000), 44_100);
-        let entry = entry("cached");
-        assert!(
-            store
-                .publish_with_limit(&entry, &file, &quality, 1 << 20)
-                .unwrap()
-        );
-        let path = store.cached_audio(&entry).unwrap().unwrap().path;
+        let owned = entry("owned");
+        let shared = entry("shared");
+        let independent = entry("independent");
+        for track in [&owned, &shared, &independent] {
+            assert!(
+                store
+                    .publish_with_limit(track, &file, &quality, 1 << 20)
+                    .unwrap()
+            );
+        }
+        let owned_path = store.cached_audio(&owned).unwrap().unwrap().path;
+        let shared_path = store.cached_audio(&shared).unwrap().unwrap().path;
+        let independent_path = store.cached_audio(&independent).unwrap().unwrap().path;
+        let connection = store.connect().unwrap();
+        connection.execute(
+            "INSERT INTO sound_cache_origin (identity, provider, profile_id, playlist_id)
+             SELECT identity, 'soundcloud', 'other', 'playlist' FROM sound_cache WHERE file_name = ?1",
+            [shared_path.file_name().unwrap().to_str().unwrap()],
+        ).unwrap();
+        connection.execute(
+            "DELETE FROM sound_cache_origin WHERE identity IN (SELECT identity FROM sound_cache WHERE file_name = ?1)",
+            [independent_path.file_name().unwrap().to_str().unwrap()],
+        ).unwrap();
+        connection
+            .execute(
+                "UPDATE sound_cache SET retained = 1 WHERE file_name = ?1",
+                [independent_path.file_name().unwrap().to_str().unwrap()],
+            )
+            .unwrap();
+        drop(connection);
+        fs::remove_file(&owned_path).unwrap();
+        fs::create_dir(&owned_path).unwrap();
 
         store
             .disconnect_account(ProviderId::Jellyfin, "profile", || Some(()))
             .unwrap();
-        assert!(store.cached_audio(&entry).unwrap().is_none());
-        assert!(!path.exists());
+        assert!(store.cached_audio(&owned).unwrap().is_none());
+        assert!(shared_path.is_file());
+        assert!(independent_path.is_file());
+        let connection = store.connect().unwrap();
+        let queued: Vec<String> = connection
+            .prepare("SELECT file_name FROM sound_cache_garbage")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(queued, [owned_path.file_name().unwrap().to_str().unwrap()]);
+        drop(connection);
+        fs::remove_dir(&owned_path).unwrap();
+        let reopened = Store::open(directory.path()).unwrap();
+        assert!(reopened.cached_audio(&owned).unwrap().is_none());
+        assert!(reopened.cached_audio(&shared).unwrap().is_some());
+        assert!(reopened.cached_audio(&independent).unwrap().is_some());
+        let pending: i64 = reopened
+            .connect()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM sound_cache_garbage", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(pending, 0);
     }
 }
