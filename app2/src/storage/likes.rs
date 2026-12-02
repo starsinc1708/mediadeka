@@ -262,7 +262,7 @@ impl Store {
         let now = timestamp_ms();
         let next = |last: i64| now.max(last.saturating_add(1));
         let previous = LAST_LIKE_WRITE
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
                 Some(next(last))
             })
             .unwrap_or_else(|last| last);
