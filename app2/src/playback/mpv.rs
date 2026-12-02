@@ -16,6 +16,7 @@ const FORMAT_NONE: c_int = 0;
 const FORMAT_FLAG: c_int = 3;
 const FORMAT_INT64: c_int = 4;
 const FORMAT_DOUBLE: c_int = 5;
+const VIDEO_POSITION_REQUEST: u64 = 2;
 const ERROR_OPTION_NOT_FOUND: c_int = -5;
 const MIN_CLIENT_VERSION: c_ulong = (2 << 16) | 3;
 
@@ -55,6 +56,7 @@ pub(super) enum Event {
     Paused(bool),
     Buffering(bool),
     Position(f64),
+    VideoPosition(Result<f64, String>),
     Duration(Option<f64>),
     Seekable(bool),
     VideoAspect(Option<f64>),
@@ -105,6 +107,7 @@ mpv_api! {
     mpv_command: unsafe extern "C" fn(Handle, *const *const c_char) -> c_int,
     mpv_command_async: unsafe extern "C" fn(Handle, u64, *const *const c_char) -> c_int,
     mpv_get_property: unsafe extern "C" fn(Handle, *const c_char, c_int, *mut c_void) -> c_int,
+    mpv_get_property_async: unsafe extern "C" fn(Handle, u64, *const c_char, c_int) -> c_int,
     mpv_get_property_string: unsafe extern "C" fn(Handle, *const c_char) -> *mut c_char,
     mpv_set_property_string: unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> c_int,
     mpv_observe_property: unsafe extern "C" fn(Handle, u64, *const c_char, c_int) -> c_int,
@@ -439,6 +442,13 @@ impl Mpv {
             0 => return None, // MPV_EVENT_NONE
             1 => Event::UnexpectedStop,
             2 => Event::DecodeError, // Only the offline verifier subscribes to MPV_EVENT_LOG_MESSAGE.
+            3 if event.reply_userdata == VIDEO_POSITION_REQUEST => {
+                Event::VideoPosition(self.check(event.error).and_then(|()| {
+                    unsafe { event.data.cast::<PropertyEvent>().as_ref() }
+                        .and_then(PropertyEvent::double)
+                        .ok_or_else(|| "libmpv не подтвердил позицию видео.".into())
+                }))
+            }
             5 if event.error < 0 => Event::CommandError(self.error(event.error)),
             6 if !event.data.is_null() => Event::Start(unsafe { *event.data.cast::<i64>() }),
             7 if !event.data.is_null() => {
@@ -518,24 +528,27 @@ fn property(change: &PropertyEvent) -> Event {
             && !change.data.is_null()
             && unsafe { *change.data.cast::<c_int>() != 0 }
     };
-    let double = || {
-        (change.format == FORMAT_DOUBLE && !change.data.is_null())
-            .then(|| unsafe { *change.data.cast::<f64>() })
-            .filter(|value| value.is_finite())
-    };
     // libmpv guarantees a NUL-terminated name for property observations.
     match unsafe { CStr::from_ptr(change.name) }.to_bytes() {
         b"pause" => Event::Paused(flag()),
         b"paused-for-cache" => Event::Buffering(flag()),
-        b"time-pos" => double().map_or(Event::Other, Event::Position),
-        b"duration" => Event::Duration(double()),
+        b"time-pos" => change.double().map_or(Event::Other, Event::Position),
+        b"duration" => Event::Duration(change.double()),
         b"seekable" => Event::Seekable(flag()),
-        b"video-out-params/aspect" => Event::VideoAspect(double()),
+        b"video-out-params/aspect" => Event::VideoAspect(change.double()),
         b"eof-reached" => Event::Eof(flag()),
-        b"volume" => double().map_or(Event::Other, Event::Volume),
+        b"volume" => change.double().map_or(Event::Other, Event::Volume),
         b"audio-device-list" => Event::Devices,
         b"audio-device" => Event::Device,
         _ => Event::Other,
+    }
+}
+
+impl PropertyEvent {
+    fn double(&self) -> Option<f64> {
+        (self.format == FORMAT_DOUBLE && !self.data.is_null())
+            .then(|| unsafe { *self.data.cast::<f64>() })
+            .filter(|value| value.is_finite())
     }
 }
 

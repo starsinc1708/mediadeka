@@ -12,6 +12,9 @@ use crate::storage::{Store, StoreError};
 
 use super::mpv::{Event, Mpv, SoftwareVideo};
 
+#[cfg(test)]
+pub(crate) mod tests;
+
 const OPEN_TIMEOUT: Duration = Duration::from_secs(8);
 const VIDEO_TICK: Duration = Duration::from_millis(8);
 const MAX_WIDTH: u32 = 960;
@@ -161,7 +164,36 @@ struct Playback {
     snapshot: Snapshot,
     loaded: bool,
     aspect: Option<f64>,
-    pending_seek: Option<u64>,
+    seek_phase: SeekPhase,
+    queued_seek: Option<u64>,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum SeekPhase {
+    #[default]
+    Idle,
+    AwaitingSeek,
+    AwaitingRestart,
+    AwaitingPosition,
+}
+
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+enum SeekAction {
+    Seek(u64),
+    ReadPosition,
+}
+
+impl SeekAction {
+    fn send(self, mpv: &Mpv) -> Result<(), String> {
+        match self {
+            Self::Seek(position) => mpv.video_command(&[
+                "seek",
+                &format!("{:.3}", seconds(position)),
+                "absolute+exact",
+            ]),
+            Self::ReadPosition => mpv.request_video_position(),
+        }
+    }
 }
 
 impl Playback {
@@ -189,9 +221,11 @@ impl Playback {
         loop {
             let next_tick = Instant::now() + VIDEO_TICK;
             for event in std::iter::from_fn(|| mpv.next_event()).take(64) {
-                self.event(event)?;
+                if let Some(action) = self.event(event)? {
+                    action.send(&mpv)?;
+                }
             }
-            self.snapshot.checkpoint = self.checkpoint(key);
+            self.update_checkpoint(key);
             if receiver.is_closed() {
                 return Ok(self.snapshot.checkpoint);
             }
@@ -214,7 +248,7 @@ impl Playback {
                     bgra,
                 });
                 self.snapshot.status = Status::Ready;
-                self.snapshot.checkpoint = self.checkpoint(key);
+                self.update_checkpoint(key);
             }
             if self.snapshot.status == Status::Loading && Instant::now() >= deadline {
                 return Err("Не удалось получить видеокадр из файла.".into());
@@ -227,42 +261,53 @@ impl Playback {
         }
     }
 
-    fn checkpoint(&self, key: [u8; 32]) -> Option<Checkpoint> {
-        (self.snapshot.status == Status::Ready).then_some(Checkpoint {
-            key,
-            position_ms: if self.snapshot.ended {
-                0
-            } else {
-                self.snapshot.position_ms
-            },
-        })
+    fn update_checkpoint(&mut self, key: [u8; 32]) {
+        if self.snapshot.status == Status::Ready && self.seek_phase == SeekPhase::Idle {
+            self.snapshot.checkpoint = Some(Checkpoint {
+                key,
+                position_ms: if self.snapshot.ended {
+                    0
+                } else {
+                    self.snapshot.position_ms
+                },
+            });
+        }
     }
 
     fn command(&mut self, mpv: &Mpv, command: Command) -> Result<(), String> {
         match command {
             Command::TogglePause => {
-                if self.snapshot.ended {
-                    self.seek(mpv, 0)?;
+                if self.snapshot.ended && self.seek_phase == SeekPhase::Idle {
+                    self.start_seek(0).send(mpv)?;
                 }
                 mpv.video_command(&["cycle", "pause"])
             }
-            Command::Seek(position) if self.snapshot.seekable => self.seek(mpv, position),
+            Command::Seek(position) if self.snapshot.seekable => {
+                if let Some(action) = self.seek(position) {
+                    action.send(mpv)?;
+                }
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
 
-    fn seek(&mut self, mpv: &Mpv, position: u64) -> Result<(), String> {
+    fn seek(&mut self, position: u64) -> Option<SeekAction> {
         let position = position.min(self.snapshot.duration_ms.saturating_sub(1));
-        mpv.video_command(&[
-            "seek",
-            &format!("{:.3}", seconds(position)),
-            "absolute+exact",
-        ])?;
-        self.pending_seek = Some(position);
-        Ok(())
+        if self.seek_phase == SeekPhase::Idle {
+            Some(self.start_seek(position))
+        } else {
+            self.queued_seek = Some(position);
+            None
+        }
     }
 
-    fn event(&mut self, event: Event) -> Result<(), String> {
+    fn start_seek(&mut self, position: u64) -> SeekAction {
+        self.seek_phase = SeekPhase::AwaitingSeek;
+        SeekAction::Seek(position)
+    }
+
+    fn event(&mut self, event: Event) -> Result<Option<SeekAction>, String> {
         match event {
             Event::Loaded => self.loaded = true,
             Event::End {
@@ -274,15 +319,23 @@ impl Playback {
                 return Err("Видеодвижок остановился.".into());
             }
             Event::Paused(paused) => self.snapshot.paused = paused,
-            Event::Position(position) if self.loaded => {
-                let position = milliseconds(position);
-                if self
-                    .pending_seek
-                    .is_none_or(|target| target.abs_diff(position) <= 500)
-                {
-                    self.pending_seek = None;
-                    self.snapshot.position_ms = position;
+            Event::Seek if self.seek_phase == SeekPhase::AwaitingSeek => {
+                self.seek_phase = SeekPhase::AwaitingRestart;
+            }
+            Event::Restarted if self.seek_phase == SeekPhase::AwaitingRestart => {
+                self.seek_phase = SeekPhase::AwaitingPosition;
+                return Ok(Some(SeekAction::ReadPosition));
+            }
+            Event::VideoPosition(position) if self.seek_phase == SeekPhase::AwaitingPosition => {
+                let position = position?;
+                if let Some(queued) = self.queued_seek.take() {
+                    return Ok(Some(self.start_seek(queued)));
                 }
+                self.seek_phase = SeekPhase::Idle;
+                self.snapshot.position_ms = milliseconds(position);
+            }
+            Event::Position(position) if self.loaded && self.seek_phase == SeekPhase::Idle => {
+                self.snapshot.position_ms = milliseconds(position);
             }
             Event::Duration(duration) => {
                 self.snapshot.duration_ms = duration.map_or(0, milliseconds)
@@ -292,7 +345,7 @@ impl Playback {
             Event::VideoAspect(aspect) => self.aspect = aspect,
             _ => {}
         }
-        Ok(())
+        Ok(None)
     }
 }
 

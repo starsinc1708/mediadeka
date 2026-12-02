@@ -3,7 +3,7 @@ use std::{
     ptr::{self, NonNull},
 };
 
-use super::{FORMAT_DOUBLE, FORMAT_FLAG, Mpv};
+use super::{FORMAT_DOUBLE, FORMAT_FLAG, Mpv, VIDEO_POSITION_REQUEST};
 
 const API_TYPE: c_int = 1;
 const SW_SIZE: c_int = 17;
@@ -81,6 +81,17 @@ impl Mpv {
     pub(in crate::playback) fn video_command(&self, argv: &[&str]) -> Result<(), String> {
         self.command_with(argv, |arguments| unsafe {
             (self.api.mpv_command_async)(self.raw(), 1, arguments)
+        })
+    }
+
+    pub(in crate::playback) fn request_video_position(&self) -> Result<(), String> {
+        self.check(unsafe {
+            (self.api.mpv_get_property_async)(
+                self.raw(),
+                VIDEO_POSITION_REQUEST,
+                c"time-pos".as_ptr(),
+                FORMAT_DOUBLE,
+            )
         })
     }
 }

@@ -62,6 +62,12 @@ if ($Scenario -contains 'Video') {
         Test = 'ui::video::tests::native_local_video_restores_after_app_quit'
         Environment = @{}
     }
+    $cases += @{
+        Name = 'local-video-sparse-seek'
+        Audio = $true
+        Test = 'playback::video::tests::sparse_video_keeps_old_checkpoint_until_mpv_confirms_seek'
+        Environment = @{}
+    }
 }
 if ($Scenario -contains 'Prefetch') {
     $cases += @{

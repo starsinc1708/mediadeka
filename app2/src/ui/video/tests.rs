@@ -22,6 +22,8 @@ const QUIT_TEST: &str = "ui::video::tests::native_local_video_restores_after_app
 const FIXTURE: &str = "MEDIADEKA_LOCAL_VIDEO_FIXTURE";
 const QUIT_PHASE: &str = "MEDIADEKA_LOCAL_VIDEO_QUIT_PHASE";
 const SEEK: f64 = 5.5;
+const QUIT_SEEK: f64 = 5.2;
+const QUIT_POSITION_MS: u64 = 6000;
 
 #[test]
 #[ignore = "requires a native Windows desktop, bundled libmpv and FFmpeg on PATH"]
@@ -93,7 +95,7 @@ fn native_local_video_restores_after_app_quit() {
 
     let profile = tempfile::tempdir().unwrap();
     let fixture = profile.path().join("Движение.mkv");
-    generate_video(&fixture);
+    crate::playback::video::tests::generate_sparse_fixture(&fixture);
     run_child(QUIT_TEST, &fixture, profile.path(), Some("save"));
     run_child(QUIT_TEST, &fixture, profile.path(), Some("reopen"));
 }
@@ -155,15 +157,17 @@ async fn check_app_quit(cx: &mut AsyncApp, fixture: PathBuf, reopen: bool) -> gp
     })
     .await?;
     if !reopen {
-        video.update(cx, |view, _, cx| view.seek(SEEK, cx))?;
+        video.update(cx, |view, _, cx| view.seek(QUIT_SEEK, cx))?;
     }
     wait(cx, deadline, "confirmed video position", |cx| {
         video.update(cx, |view, _, _| {
-            view.status.paused && view.status.position_ms.abs_diff(5500) <= 150
+            view.status.paused && view.status.position_ms.abs_diff(QUIT_POSITION_MS) <= 150
         })
     })
     .await?;
-    println!("App quit phase reopened={reopen}, confirmed preview at {SEEK:.1} s.");
+    println!(
+        "App quit phase reopened={reopen}, sparse seek {QUIT_SEEK:.1} s, confirmed position {QUIT_POSITION_MS} ms."
+    );
     Ok(())
 }
 
