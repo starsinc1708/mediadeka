@@ -116,6 +116,10 @@ jobs:
           bash ../scripts/Build-Desktop-Release.sh "$RUNNER_TEMP/mediadeka-libmpv" "$GITHUB_WORKSPACE/dist"
       - name: Library tests with capture
         run: MEDIADEKA_PROFILE_DIR="$(mktemp -d)" cargo test --locked --features capture --lib
+      - name: Smoke test macOS video package without audio
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          bash scripts/Check-Desktop-Release.sh dist/Mediadeka-*-preview-macos-arm64.zip --silent-video-only
       - name: Smoke test macOS package, CoreAudio and local video
         env:
           MEDIADEKA_TEST_MACOS_LOOPBACK: '1'
