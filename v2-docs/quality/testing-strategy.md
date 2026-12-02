@@ -46,7 +46,9 @@ used_by:
 - `cargo xtask quality --smoke` проверяет запуск и закрытие десктопного процесса.
   `check-window.ps1` по умолчанию определяет каталог сборки через Cargo metadata,
   учитывая `CARGO_TARGET_DIR` и конфигурацию Cargo; `-Executable` явно задаёт
-  проверяемый файл.
+  проверяемый файл. Если `MEDIADEKA_PROFILE_DIR` не задан, smoke создаёт
+  отдельный профиль в каталоге evidence и передаёт его только дочернему
+  процессу; заданный профиль сохраняется. Путь записывается в `window-uia.json`.
 - Linux/macOS package smoke `bash scripts/Check-Desktop-Release.sh <package>`
   проверяет метаданные и хеши пакета, запуск окна и нативное воспроизведение
   с пакетной libmpv, включая локальные HTTP-сценарии. Живая проверка установки

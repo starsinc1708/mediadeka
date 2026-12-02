@@ -66,7 +66,13 @@ public static class MediadekaWindowProbe
 
 $exe = (Resolve-Path -LiteralPath $Executable).ProviderPath
 $directory = (New-Item -ItemType Directory -Force -Path $Evidence).FullName
-$application = Start-Process -FilePath $exe -WorkingDirectory $directory -PassThru -WindowStyle Hidden
+$profile = if ($env:MEDIADEKA_PROFILE_DIR) {
+    $env:MEDIADEKA_PROFILE_DIR
+} else {
+    (New-Item -ItemType Directory -Path (Join-Path $directory ('profile-' + [guid]::NewGuid().ToString('N')))).FullName
+}
+$application = Start-Process -FilePath $exe -WorkingDirectory $directory -PassThru -WindowStyle Hidden `
+    -Environment @{ MEDIADEKA_PROFILE_DIR = $profile }
 try {
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
     do {
@@ -88,7 +94,7 @@ try {
     }
     if ($application.ExitCode -ne 0) { throw "Unexpected exit code $($application.ExitCode)." }
 
-    $report = [ordered]@{ title = $title; role = $role; closedByWindows = $true; exitCode = $application.ExitCode }
+    $report = [ordered]@{ title = $title; role = $role; closedByWindows = $true; exitCode = $application.ExitCode; profile = $profile }
     $json = $report | ConvertTo-Json
     Set-Content -LiteralPath (Join-Path $directory 'window-uia.json') -Encoding utf8 -Value $json
     $json
