@@ -220,12 +220,21 @@ pub fn open_silent_player_capture(
 }
 
 #[cfg(feature = "capture")]
+pub struct SilentPlayerCaptureProbe {
+    pub play_bounds: Bounds<gpui::Pixels>,
+    pub pause_attempts: u64,
+    pub volume_bounds: Bounds<gpui::Pixels>,
+    pub volume: f64,
+    pub volume_commands: Vec<f64>,
+}
+
+#[cfg(feature = "capture")]
 pub fn silent_player_capture_probe(
     root: gpui::AnyView,
     cx: &App,
-) -> Option<(Bounds<gpui::Pixels>, u64)> {
+) -> Option<SilentPlayerCaptureProbe> {
     let specimen = root.downcast::<SilentPlayerSpecimen>().ok()?;
-    Some(specimen.read(cx).player.read(cx).silent_play_probe())
+    Some(specimen.read(cx).player.read(cx).silent_capture_probe())
 }
 
 #[cfg(all(feature = "capture", windows))]

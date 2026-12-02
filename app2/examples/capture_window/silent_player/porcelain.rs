@@ -146,11 +146,13 @@ fn record(
     ensure_hidden(raw, cx)?;
     image.save(output.join(format!("{phase}.png")))?;
     let tree = accessibility(raw, &output.join(format!("{phase}-a11y.json")), cx)?;
-    let (bounds, pause_attempts) = raw
+    let probe = raw
         .update(cx, |root, _, cx| {
             mediadeka::silent_player_capture_probe(root, cx)
         })?
         .ok_or_else(|| io::Error::other("Missing silent player probe"))?;
+    let bounds = probe.play_bounds;
+    let pause_attempts = probe.pause_attempts;
     let available = node(&tree, PLAY).is_some_and(|button| {
         button["aria"]["role"] == "Button"
             && button["aria"]["on_action"]

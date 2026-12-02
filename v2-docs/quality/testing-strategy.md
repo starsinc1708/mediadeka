@@ -9,6 +9,7 @@ sources:
   - app2/examples/capture_window.rs
   - app2/examples/capture_window/silent_player.rs
   - app2/examples/capture_window/silent_player/porcelain.rs
+  - app2/examples/capture_window/silent_player/volume.rs
   - app2/examples/capture_window/settings.rs
   - app2/scripts/check-native-e2e.ps1
   - app2/scripts/check-playlist-window.ps1
@@ -253,3 +254,13 @@ PNG и accessibility фиксируют паузу, воспроизведени
 скрыт и вне foreground. Покрытие ограничено этой кнопкой на подложке
 CANVAS при уменьшенном движении. Декодирование, звук и полный аудит
 материалов §48.2 относятся к отдельным проверкам.
+
+В тех же двух сценах `volume-*` проверяет штатный шаг громкости с клавиатуры,
+drag по измеренной дорожке, ограничение значения на её правой границе и
+фиксацию последнего значения при отпускании снаружи. Следующее движение
+указателя сохраняет это значение. Capture-режим записывает
+`Command::Volume` и обновляет синтетическое значение до создания воркера.
+PNG и дерево GPUI подтверждают движение заливки, значение ползунка и
+клавиатурный фокус. `volume-feedback.json` сохраняет команды и замеры.
+Это подтверждает ввод и отрисовку на искусственном отклике, без изменения
+громкости устройства или позиции воспроизведения.

@@ -43,9 +43,9 @@ pub use ui::d3d11_fallback_sample_for_capture;
 pub use ui::open_capture_window_for_native_resize;
 #[cfg(feature = "capture")]
 pub use ui::{
-    CaptureLayout, MainView, open_capture_window, open_capture_window_visible,
-    open_silent_player_capture, seed_playlist_capture, seed_playlist_source_capture,
-    silent_player_capture_probe,
+    CaptureLayout, MainView, SilentPlayerCaptureProbe, open_capture_window,
+    open_capture_window_visible, open_silent_player_capture, seed_playlist_capture,
+    seed_playlist_source_capture, silent_player_capture_probe,
 };
 #[cfg(feature = "capture")]
 pub use visual::{

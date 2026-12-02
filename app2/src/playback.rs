@@ -194,6 +194,8 @@ pub(crate) struct Playback {
     silent_capture: bool,
     #[cfg(feature = "capture")]
     silent_pause_attempts: u64,
+    #[cfg(feature = "capture")]
+    silent_volume_commands: Vec<f64>,
     worker: Option<Worker>,
     queue: Queue,
     queued_selection_revision: u64,
@@ -224,6 +226,7 @@ impl Playback {
         assert!(self.worker.is_none());
         self.silent_capture = true;
         self.silent_pause_attempts = 0;
+        self.silent_volume_commands.clear();
         let entries = (0..2)
             .map(|index| ResumeEntry {
                 entry: QueueEntry {
@@ -267,6 +270,11 @@ impl Playback {
     #[cfg(feature = "capture")]
     pub(crate) fn silent_pause_attempts(&self) -> u64 {
         self.silent_pause_attempts
+    }
+
+    #[cfg(feature = "capture")]
+    pub(crate) fn silent_volume_commands(&self) -> &[f64] {
+        &self.silent_volume_commands
     }
 
     pub(crate) fn status(&self) -> &Status {
@@ -874,8 +882,13 @@ impl Playback {
         #[cfg(feature = "capture")]
         if self.silent_capture {
             assert!(self.worker.is_none());
-            if matches!(command, Command::Pause(_)) {
-                self.silent_pause_attempts += 1;
+            match command {
+                Command::Pause(_) => self.silent_pause_attempts += 1,
+                Command::Volume(volume) => {
+                    self.silent_volume_commands.push(volume);
+                    self.frame.volume = volume;
+                }
+                _ => {}
             }
             return;
         }

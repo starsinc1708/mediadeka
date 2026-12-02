@@ -4,7 +4,12 @@ use gpui::{Bounds, Context, Div, Pixels, Window};
 
 use super::{PlayerBar, PositionChanged};
 
-use crate::{playback::QueueEntry, playlist::PlaylistKey, storage::Store, ui::MainView};
+use crate::{
+    playback::QueueEntry,
+    playlist::PlaylistKey,
+    storage::Store,
+    ui::{MainView, SilentPlayerCaptureProbe},
+};
 
 #[derive(Default)]
 pub(super) struct LayoutProbe {
@@ -37,10 +42,21 @@ impl LayoutProbe {
 }
 
 impl PlayerBar {
-    pub(in crate::ui) fn silent_play_probe(&self) -> (Bounds<Pixels>, u64) {
+    pub(in crate::ui) fn silent_capture_probe(&self) -> SilentPlayerCaptureProbe {
+        let (volume_bounds, volume) = self.volume_for_capture();
+        SilentPlayerCaptureProbe {
+            play_bounds: self.layout_probe.play.get(),
+            pause_attempts: self.playback.silent_pause_attempts(),
+            volume_bounds,
+            volume,
+            volume_commands: self.playback.silent_volume_commands().to_vec(),
+        }
+    }
+
+    fn volume_for_capture(&self) -> (Bounds<Pixels>, f64) {
         (
-            self.layout_probe.play.get(),
-            self.playback.silent_pause_attempts(),
+            self.volume_drag.bounds_for_capture(),
+            self.playback.volume(),
         )
     }
 
@@ -94,11 +110,7 @@ impl MainView {
     }
 
     pub fn player_volume_for_capture(&self, cx: &gpui::App) -> (Bounds<Pixels>, f64) {
-        let player = self.player.read(cx);
-        (
-            player.volume_drag.bounds_for_capture(),
-            player.playback.volume(),
-        )
+        self.player.read(cx).volume_for_capture()
     }
 
     pub fn fluid_track_labels_for_capture(&self, cx: &gpui::App) -> Vec<(String, String, f32)> {

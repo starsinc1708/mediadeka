@@ -551,4 +551,6 @@ fn synthetic_capture_never_starts_an_audio_worker() {
     playback.set_volume(0.7);
     playback.send(super::worker::Command::Devices);
     assert!(playback.worker.is_none());
+    assert_eq!(playback.silent_volume_commands(), &[0.7]);
+    assert_eq!(playback.volume(), 0.7);
 }

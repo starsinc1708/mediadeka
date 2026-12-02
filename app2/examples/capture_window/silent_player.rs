@@ -10,6 +10,8 @@ use super::{
 
 #[path = "silent_player/porcelain.rs"]
 mod porcelain;
+#[path = "silent_player/volume.rs"]
+mod volume;
 
 pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> {
     let output = args
@@ -121,6 +123,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
                                 cx,
                             )
                             .await?;
+                            volume::verify(raw, scene, &output.join(format!("volume-{name}")), cx)?;
                         }
                         ensure_hidden(raw, cx)?;
                         raw.update(cx, |_, window, _| window.remove_window())?;
