@@ -187,6 +187,10 @@ impl VideoWindow {
             WindowOptions {
                 show: false,
                 focus: false,
+                titlebar: options.titlebar.map(|titlebar| TitlebarOptions {
+                    appears_transparent: true,
+                    ..titlebar
+                }),
                 ..options
             }
         } else {
