@@ -706,6 +706,9 @@ $capture = './target/debug/examples/capture-window.exe'
 | Simple Icons | коммит `549ca1d13f2a864889439f6242452c6b4f6514af` — Spotify, YouTube, SoundCloud, Apple Music, Deezer, TIDAL |
 | Яндекс Музыка | `flash.svg` с официального бренд-сайта, сборка `1787926456` |
 | Jellyfin | `jellyfin-ux` `69a2b7b1237732a134dd501ff55b9404cf2d1601` |
-| Discord и скробблинг | Sonora 
+| Discord и скробблинг | Перенесённые интеграции Sonora. [GPL v3](../app2/src/integrations/COPYING) |
 
-GPL-обязательства Sonora относятся к перенесённым интеграциям Discord/Last.fm/ListenBrainz; файл `COPYING` и таблица адаптации `app2/src/integrations/SONORA.md` сохраняются. Атрибуция Guise и Lucide сохраняется в `app2/vendor/guise` и `app2/assets/SOURCES.md`.
+Лицензия Sonora относится к перенесённым интеграциям Discord, Last.fm и
+ListenBrainz. Атрибуция [Guise](../app2/vendor/guise/LICENSE) и
+[Lucide](../app2/vendor/guise/assets/lucide/license.txt) находится рядом с
+их исходными материалами.
