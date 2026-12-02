@@ -590,7 +590,11 @@ mod tests {
                 let library = &view.music.collections;
                 assert_eq!(library.row_len(), 1);
                 assert_eq!(
-                    library.row_at(0).unwrap().entry(library.row_source()).title,
+                    library
+                        .row_at(0)
+                        .unwrap()
+                        .entry(library.row_sources())
+                        .title,
                     "Playlist 0999"
                 );
                 assert!(library.results.visible.is_empty());
@@ -692,7 +696,7 @@ mod tests {
                 assert!(saved.offset.item_ix > 128);
                 let key = saved.row.as_ref().unwrap();
                 let rank = library.row_rank(key).unwrap();
-                let entry = library.row_at(rank).unwrap().entry(library.row_source());
+                let entry = library.row_at(rank).unwrap().entry(library.row_sources());
                 let action = entry.action.clone();
                 let title = entry.title.clone();
                 view.activate_library_entry(&action, &title, None, window, cx);
@@ -827,7 +831,7 @@ mod tests {
             window
                 .update(&mut cx, |view, _, _| {
                     let library = &view.music.collections;
-                    let entry = library.row_at(rank).unwrap().entry(library.row_source());
+                    let entry = library.row_at(rank).unwrap().entry(library.row_sources());
                     let position = library.scroll();
                     let leading = library.absolute_index(position.offset);
                     if mode == CollectionView::Grid {
@@ -968,7 +972,7 @@ mod tests {
                 let key = library
                     .row_at(leading)
                     .unwrap()
-                    .entry(library.row_source())
+                    .entry(library.row_sources())
                     .key
                     .clone();
                 assert_ne!(key, previous);
@@ -1076,7 +1080,7 @@ mod tests {
                 let library = &view.music.collections;
                 assert_eq!(library.row_len(), 400);
                 assert!(library.row_at(399).is_none());
-                let entry = library.row_at(2).unwrap().entry(None);
+                let entry = library.row_at(2).unwrap().entry(&[]);
                 assert_eq!(entry.title, "Track 0004");
                 cover_span(("library", &entry.key))
             })
@@ -1194,7 +1198,7 @@ mod tests {
                     library
                         .row_at(rank)
                         .unwrap()
-                        .entry(library.row_source())
+                        .entry(library.row_sources())
                         .liked
                 );
                 assert!(view.playlist_menu_open());
@@ -1328,7 +1332,7 @@ mod tests {
         cx.run_until_parked();
         let span = window
             .update(&mut cx, |view, _, _| {
-                let entry = view.music.collections.row_at(0).unwrap().entry(None);
+                let entry = view.music.collections.row_at(0).unwrap().entry(&[]);
                 assert_eq!(entry.title, "Track 0000");
                 assert!(!view.library_recording(0).unwrap().is_playable());
                 cover_span(("library-row", &entry.key))

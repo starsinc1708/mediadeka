@@ -23,7 +23,7 @@ impl MainView {
     ) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
         let library = &self.music.collections;
         let row = library.row_at(index)?;
-        let entry = row.entry(library.row_source());
+        let entry = row.entry(library.row_sources());
         Some((
             window.rendered_span(cover_span(("library-row", &entry.key)))?,
             window.rendered_span(cover_span(("library", &entry.key)))?,
@@ -227,7 +227,7 @@ impl MainView {
 
     pub fn set_library_filters_for_capture(&mut self, cx: &mut Context<Self>) {
         let library = &mut self.music.collections;
-        library.location.source = Some(Scope::Local);
+        library.location.sources = vec![Scope::Local];
         library.location.downloaded = true;
         library.location.sort = crate::music::library::LibrarySort::Title;
         self.music
@@ -299,7 +299,7 @@ impl MainView {
             cx,
         );
         let library = &mut self.music.collections;
-        library.location.source = Some(Scope::Provider { provider, profile });
+        library.location.sources = vec![Scope::Provider { provider, profile }];
         library.location.downloaded = true;
         self.music
             .filter

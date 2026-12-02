@@ -47,6 +47,7 @@ flowchart TD
     navigation --> boundaries
     interaction --> executors
     interaction --> provider
+    interaction --> database
     provider --> boundaries
     testing --> executors
     testing --> video

@@ -360,7 +360,7 @@ impl MainView {
         let home = self.state.home_view();
         let accounts = home.into_iter().flat_map(|(home, _)| &home.accounts);
         let material = self.glass_controls(cx);
-        let selected = &self.music.collections.location.source;
+        let selected = &self.music.collections.location.sources;
         div()
             .id("track-source-filters")
             .accessibility_id("track-source-filters")
@@ -371,34 +371,25 @@ impl MainView {
             .items_center()
             .gap(px(5.))
             .children(
-                [None, Some(Scope::Local)]
-                    .into_iter()
-                    .chain(accounts.map(|account| {
-                        Some(Scope::Provider {
-                            provider: account.provider,
-                            profile: account.profile.id.clone(),
-                        })
+                std::iter::once(Scope::Local)
+                    .chain(accounts.map(|account| Scope::Provider {
+                        provider: account.provider,
+                        profile: account.profile.id.clone(),
                     }))
                     .enumerate()
                     .map(|(index, scope)| {
-                        let active = &scope == selected;
-                        let label = scope.as_ref().map_or("Все площадки", Scope::label);
-                        let key = scope.as_ref().map_or("all", |scope| {
-                            scope.provider().map_or("local", ProviderId::as_str)
-                        });
-                        let icon = match &scope {
-                            Some(scope) => scope_mark(scope, 15., !active).into_any_element(),
-                            None => Icon::new(IconName::Layers)
-                                .pixel_size(px(15.))
-                                .into_any_element(),
-                        };
+                        let active = selected.contains(&scope);
+                        let label = scope.label();
+                        let key = scope.provider().map_or("local", ProviderId::as_str);
+                        let icon = scope_mark(&scope, 15., !active);
                         ControlVariant::GhostIcon
                             .paint(
                                 button(format!("liked-source-{key}"), label, 32 + index as isize)
                                     .size(px(26.))
                                     .justify_center()
                                     .rounded(px(5.))
-                                    .aria_selected(active)
+                                    .role(Role::CheckBox)
+                                    .aria_toggled(gpui::Toggled::from(active))
                                     .tooltip(guise::tooltip(label))
                                     .child(
                                         div().when(!active, |icon| icon.opacity(0.65)).child(icon),
@@ -410,12 +401,20 @@ impl MainView {
                                 },
                             )
                             .on_activate(cx.listener(move |view, _, _, cx| {
-                                if view.music.collections.location.source != scope {
-                                    view.change_library_filters(
-                                        |location| location.source = scope.clone(),
-                                        cx,
-                                    );
-                                }
+                                view.change_library_filters(
+                                    |location| {
+                                        if let Some(index) = location
+                                            .sources
+                                            .iter()
+                                            .position(|source| source == &scope)
+                                        {
+                                            location.sources.remove(index);
+                                        } else {
+                                            location.sources.push(scope.clone());
+                                        }
+                                    },
+                                    cx,
+                                );
                             }))
                     }),
             )

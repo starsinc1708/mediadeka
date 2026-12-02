@@ -145,7 +145,7 @@ impl Library {
         self.visible_window()
             .filter_map(|index| self.row_at(index))
             .map(|row| {
-                let key = &row.entry(self.row_source()).key;
+                let key = &row.entry(self.row_sources()).key;
                 (key.clone(), cover_span(("library-row", key)))
             })
             .collect()
@@ -201,7 +201,7 @@ impl Library {
                     .item_ix
                     .checked_sub(HEADER_ITEMS)
                     .and_then(|row| self.row_at(row * self.list.layout.columns()))
-                    .map(|row| row.entry(self.row_source()).key.clone())
+                    .map(|row| row.entry(self.row_sources()).key.clone())
             });
         LibraryScroll { offset, row }
     }
@@ -360,7 +360,7 @@ impl MainView {
         let backwards = next.end <= start;
         let mut entries: Vec<_> = next
             .filter_map(|index| library.row_at(index))
-            .map(|row| row.entry(library.row_source()))
+            .map(|row| row.entry(library.row_sources()))
             .collect();
         if backwards {
             entries.reverse();
@@ -744,7 +744,7 @@ impl MainView {
         let Some(row) = library.row_at(index) else {
             return div().h(library.list.layout.height()).into_any_element();
         };
-        let entry = row.entry(library.row_source());
+        let entry = row.entry(library.row_sources());
         let actions = library.library_action_token();
         let artwork_span = cover_span(("library", &entry.key));
         let row_span = cover_span(("library-row", &entry.key));
@@ -824,7 +824,7 @@ impl MainView {
         let order = 100 + index as isize * 4;
         let play_download = downloaded && library.row_downloaded_filter();
         let activation = row
-            .playback_entry(library.row_source(), play_download)
+            .playback_entry(library.row_sources(), play_download)
             .action
             .clone();
         let title = entry.title.clone();
@@ -1127,7 +1127,7 @@ impl MainView {
     pub(in crate::ui) fn library_queue_recording(&self, index: usize) -> Option<QueueEntry> {
         let library = &self.music.collections;
         let row = library.row_at(index)?;
-        let entry = row.playback_entry(library.row_source(), library.row_downloaded_filter());
+        let entry = row.playback_entry(library.row_sources(), library.row_downloaded_filter());
         let EntryAction::Track(key, track) = &entry.action else {
             return None;
         };
@@ -1152,7 +1152,7 @@ impl MainView {
     pub(in crate::ui) fn library_recording(&self, index: usize) -> Option<QueueEntry> {
         let library = &self.music.collections;
         let row = library.row_at(index)?;
-        let entry = row.entry(library.row_source());
+        let entry = row.entry(library.row_sources());
         let EntryAction::Track(key, track) = &entry.action else {
             return None;
         };
@@ -1354,7 +1354,7 @@ impl MainView {
                 (source.map_or("local", crate::providers::ProviderId::as_str), *count)
             ).collect::<std::collections::BTreeMap<_, _>>(),
             "query": library.location.query,
-            "source": library.location.source.as_ref().map(Scope::label),
+            "sources": library.location.sources.iter().map(Scope::label).collect::<Vec<_>>(),
             "only_downloaded": library.location.downloaded,
             "sort": library.location.sort.label(),
             "album_view": (self.music_page() == Page::Albums).then_some(match library.list.layout {

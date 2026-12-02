@@ -1,23 +1,20 @@
 use gpui::{App, Context, Div, Pixels, Role, Window, accesskit::Live, div, prelude::*, px};
 use guise::{Button, IconName, Size, Variant};
 
-use crate::{
-    music::library::Scope,
-    ui::{
-        MainView,
-        assets::provider_mark,
-        components::{
-            Activate,
-            content_state::{empty_state, error_state, loading_state, refresh_indicator},
-            section_tab,
-        },
-        design_system::controls::ControlVariant,
-        fluid_glass::tokens::text,
-        labels::{counted, track_count},
-        music::{heading, search_box, status},
-        theme::{secondary, surface_border},
-        workspace::{LibraryTab, Page},
+use crate::ui::{
+    MainView,
+    assets::provider_mark,
+    components::{
+        Activate,
+        content_state::{empty_state, error_state, loading_state, refresh_indicator},
+        section_tab,
     },
+    design_system::controls::ControlVariant,
+    fluid_glass::tokens::text,
+    labels::{counted, track_count},
+    music::{heading, search_box, status},
+    theme::{secondary, surface_border},
+    workspace::{LibraryTab, Page},
 };
 
 use super::list::{COLUMN_HEADER_HEIGHT, columns, date_label};
@@ -349,10 +346,13 @@ impl MainView {
         let cold_loading = loading && library.row_len() == 0;
         let error = library.collection_error();
         let errors = || {
-            library.errors.iter().filter(|&(&provider, _)| match &library.location.source {
-            None => true,
-            Some(scope) => matches!(scope, Scope::Provider { provider: selected, .. } if provider == *selected),
-        })
+            let sources = &library.location.sources;
+            library.errors.iter().filter(move |&(&provider, _)| {
+                sources.is_empty()
+                    || sources
+                        .iter()
+                        .any(|scope| scope.provider() == Some(provider))
+            })
         };
         if !cold_loading && error.is_none() && errors().next().is_none() {
             return None;

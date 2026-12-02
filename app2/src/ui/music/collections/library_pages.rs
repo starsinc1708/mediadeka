@@ -260,15 +260,13 @@ impl Library {
         true
     }
 
-    pub(super) fn row_source(&self) -> Option<&Scope> {
-        if let Some(source) = self
-            .library_pages
+    pub(super) fn row_sources(&self) -> &[Scope] {
+        self.library_pages
             .as_ref()
             .and_then(|pages| pages.current.as_ref())
-        {
-            return source.scope.as_ref();
-        }
-        self.location.source.as_ref()
+            .map_or(self.location.sources.as_slice(), |generation| {
+                &generation.scopes
+            })
     }
 
     pub(super) fn row_downloaded_filter(&self) -> bool {
@@ -321,7 +319,7 @@ impl Library {
         }
         pages.current.as_ref().filter(|generation| {
             generation.group.as_ref() == Some(group)
-                && generation.scope == self.location.source
+                && generation.scopes == self.location.sources
                 && generation.only_downloaded == self.location.downloaded
         })
     }
@@ -408,7 +406,7 @@ impl Library {
         index.apply_downloads(&self.downloads);
         let generation = LibraryGeneration::new(
             index,
-            self.location.source.as_ref(),
+            &self.location.sources,
             self.location.group.as_ref(),
             &self.location.query,
             self.location.downloaded,
@@ -603,7 +601,7 @@ impl MainView {
                     }
                     Some(LibraryGeneration::new(
                         index,
-                        location.source.as_ref(),
+                        &location.sources,
                         location.group.as_ref(),
                         &location.query,
                         location.downloaded,

@@ -199,7 +199,7 @@ impl MainView {
                             cx.listener(|view, _, window, cx| {
                                 view.change_library_filters(
                                     |location| {
-                                        location.source = None;
+                                        location.sources.clear();
                                         location.group = None;
                                         location.downloaded = false;
                                         location.sort = LibrarySort::default();
@@ -228,7 +228,7 @@ impl MainView {
 
     fn library_sources(&self, window: &Window, cx: &Context<Self>) -> Div {
         let library = &self.music.collections;
-        let selected = &library.location.source;
+        let selected = library.location.sources.first();
         let accounts = self
             .state
             .home_view()
@@ -264,7 +264,7 @@ impl MainView {
                 SelectChoice::new(
                     format!("liked-source-{suffix}"),
                     format!("{label} · {count}"),
-                    scope == selected,
+                    scope.as_ref() == selected,
                 )
             })
             .collect();
@@ -273,18 +273,18 @@ impl MainView {
                 trigger: "library-source-select",
                 menu: "liked-sources",
                 label: "Площадки медиатеки",
-                value: selected.as_ref().map_or("Все", scope_label).into(),
+                value: selected.map_or("Все", scope_label).into(),
                 enabled: true,
             },
             choices,
             |view| &mut view.music.library_source_select,
             move |view, index, _, cx| {
                 let scope = &scopes[index];
-                if &view.music.collections.location.source != scope {
+                if view.music.collections.location.sources.first() != scope.as_ref() {
                     view.change_library_filters(
                         |location| {
-                            location.source = scope.clone();
-                            if location.source != Some(Scope::Local) {
+                            location.sources = scope.iter().cloned().collect();
+                            if scope != &Some(Scope::Local) {
                                 location.group = None;
                             }
                         },
@@ -398,7 +398,7 @@ fn filter_row(label: &'static str) -> Div {
 
 fn applied_filters(location: &LibraryLocation) -> [Option<&str>; 3] {
     [
-        location.source.as_ref().map(scope_label),
+        location.sources.first().map(scope_label),
         location.downloaded.then_some("Скачанные"),
         (location.sort != LibrarySort::default()).then_some(location.sort.label()),
     ]

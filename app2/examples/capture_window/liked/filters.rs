@@ -23,7 +23,9 @@ use super::{
 const SORT: &str = "tracks-sort-trigger";
 const SEARCH: &str = "tracks-search-trigger";
 const LOCAL: &str = "liked-source-local";
-const ALL: &str = "liked-source-all";
+const SPOTIFY: &str = "liked-source-spotify";
+const YOUTUBE: &str = "liked-source-youtube-music";
+const DOWNLOADED: &str = "library-downloaded";
 const QUERY: &str = "вечер";
 
 pub(super) async fn check(
@@ -38,6 +40,14 @@ pub(super) async fn check(
     require(
         node(&initial, SEARCH).is_some() && node(&initial, "music-filter").is_none(),
         "Поиск должен открываться из кнопки.",
+    )?;
+    require(
+        node(&initial, "liked-source-all").is_none()
+            && all["sources"] == json!([])
+            && [LOCAL, SPOTIFY, YOUTUBE].into_iter().all(|id| {
+                node(&initial, id).is_some_and(|node| node["aria"]["toggled"] == "False")
+            }),
+        "Начальное состояние должно показывать все треки без выбранных площадок.",
     )?;
     require(
         node(&initial, "tracks-toolbar").is_some_and(|toolbar| {
@@ -194,11 +204,49 @@ pub(super) async fn check(
         "Формат «Компактный» не уменьшил строку.",
     )?;
 
+    activate(raw, SPOTIFY, cx)?;
+    wait_library_snapshot(view, cx).await?;
+    let spotify = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
+    require(spotify["tracks"] == 4, "Не применился фильтр Spotify.")?;
+    activate(raw, YOUTUBE, cx)?;
+    wait_library_snapshot(view, cx).await?;
+    let combined = frame(view, scene, directory, "tracks-two-sources", cx)?;
+    let selected = accessibility(raw, &directory.join("tracks-two-sources-a11y.json"), cx)?;
+    require(
+        combined["tracks"] == 7
+            && [SPOTIFY, YOUTUBE].into_iter().all(|id| {
+                node(&selected, id).is_some_and(|node| node["aria"]["toggled"] == "True")
+            }),
+        "Две площадки должны объединять треки без повторов и оставаться выбранными.",
+    )?;
+    activate(raw, SPOTIFY, cx)?;
+    wait_library_snapshot(view, cx).await?;
+    let youtube = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
+    require(
+        youtube["tracks"] == 4 && youtube["sources"] == json!(["YouTube Music"]),
+        "Повторное нажатие Spotify должно оставить YouTube Music.",
+    )?;
+    activate(raw, DOWNLOADED, cx)?;
+    wait_library_snapshot(view, cx).await?;
+    let downloads = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
+    require(
+        downloads["tracks"] == 0 && downloads["only_downloaded"] == true,
+        "Фильтр скачанных должен учитывать выбранную площадку.",
+    )?;
+    activate(raw, YOUTUBE, cx)?;
+    wait_library_snapshot(view, cx).await?;
+    let downloads = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
+    require(
+        downloads["tracks"] == 2 && downloads["sources"] == json!([]),
+        "Снятие последней площадки должно оставить фильтр скачанных.",
+    )?;
+    activate(raw, DOWNLOADED, cx)?;
+    wait_library_snapshot(view, cx).await?;
     activate(raw, LOCAL, cx)?;
     wait_library_snapshot(view, cx).await?;
     let local = frame(view, scene, directory, "tracks-local", cx)?;
     require(
-        local["source"] == "Mediadeka" && local["tracks"] == 2,
+        local["sources"] == json!(["Mediadeka"]) && local["tracks"] == 2,
         "Не выбран источник Mediadeka.",
     )?;
     activate(raw, "library-track-menu-0", cx)?;
@@ -345,11 +393,11 @@ pub(super) async fn check(
         node(&cleared, "music-filter").is_none() && focused(&cleared, SEARCH),
         "Escape не закрыл поиск или не вернул фокус.",
     )?;
-    activate(raw, ALL, cx)?;
+    activate(raw, LOCAL, cx)?;
     wait_library_snapshot(view, cx).await?;
     let reset = frame(view, scene, directory, "tracks-all-sources", cx)?;
     require(
-        reset["tracks"] == all["tracks"] && reset["source"].is_null(),
+        reset["tracks"] == all["tracks"] && reset["sources"] == json!([]),
         "Сброс площадки не вернул полный список.",
     )?;
 
@@ -415,6 +463,7 @@ pub(super) async fn check(
         "sorted": sorted,
         "compact": compact,
         "local": local,
+        "combined": combined,
         "filtered": filtered,
         "reset": reset,
         "duration_column_dip_before_and_after_drag": [width, changed.1],
@@ -443,6 +492,7 @@ fn focused(tree: &Value, id: &str) -> bool {
 }
 
 fn activate(raw: AnyWindowHandle, id: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
+    raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
     activate_control(raw, id, cx)?;
     raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))
 }

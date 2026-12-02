@@ -83,13 +83,13 @@ impl LibraryTab {
 
 impl Library {
     fn group_artwork(&self) -> Option<&str> {
-        self.row_at(0)?.entry(self.row_source()).artwork.as_deref()
+        self.row_at(0)?.entry(self.row_sources()).artwork.as_deref()
     }
 
     fn narrows_results(&self) -> bool {
         !self.location.query.trim().is_empty()
             || self.location.downloaded
-            || self.location.source.is_some()
+            || !self.location.sources.is_empty()
             || self.location.group.is_some()
     }
 
@@ -197,10 +197,14 @@ impl MainView {
             PageState::Library(location) => location.clone(),
             _ => LibraryLocation::default(),
         };
-        if let Some(Scope::Provider { provider, profile }) = &location.source
-            && !self.library_profile_is_current(*provider, profile)
-        {
-            location.source = None;
+        let count = location.sources.len();
+        location.sources.retain(|scope| match scope {
+            Scope::Local => true,
+            Scope::Provider { provider, profile } => {
+                self.library_profile_is_current(*provider, profile)
+            }
+        });
+        if location.sources.len() != count {
             location.scroll = Default::default();
         }
         self.music.filter.update(cx, |field, cx| {
@@ -441,13 +445,13 @@ impl MainView {
                     library
                         .changes
                         .retain(|key, _| key.0.provider() != Some(provider));
-                    let selected = matches!(&library.location.source,
-                        Some(Scope::Provider { provider: selected, profile: id })
-                            if *selected == provider && id == &profile
-                    );
-                    if selected {
-                        library.location.source = None;
-                    }
+                    let revoked = Scope::Provider {
+                        provider,
+                        profile: profile.clone(),
+                    };
+                    let count = library.location.sources.len();
+                    library.location.sources.retain(|scope| *scope != revoked);
+                    let selected = library.location.sources.len() != count;
                     if (removed || selected) && library.revoke_library_projection() {
                         self.reset_list_prefetch(cx);
                         self.dismiss_library_track_menu(cx);
@@ -488,7 +492,7 @@ impl MainView {
         self.show_music_page(Page::Tracks, window, cx);
         let library = &mut self.music.collections;
         library.location.group = Some(group);
-        library.location.source = Some(Scope::Local);
+        library.location.sources = vec![Scope::Local];
         self.rebuild_active_library(cx);
         self.reset_list_prefetch(cx);
         cx.notify();

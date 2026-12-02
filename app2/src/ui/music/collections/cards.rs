@@ -78,7 +78,7 @@ impl MainView {
     ) -> Option<gpui::Bounds<gpui::Pixels>> {
         let library = &self.music.collections;
         let row = library.row_at(0)?;
-        let entry = row.entry(library.row_source());
+        let entry = row.entry(library.row_sources());
         window.rendered_span(cover_span(("library", &entry.key)))
     }
 
@@ -119,7 +119,7 @@ impl MainView {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let library = &self.music.collections;
-        let entry = row.entry(library.row_source());
+        let entry = row.entry(library.row_sources());
         let actions = library.library_action_token();
         let byline = collection_subtitle(entry);
         let year = entry.year.map(|year| year.to_string()).unwrap_or_default();

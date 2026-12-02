@@ -8,7 +8,7 @@ use super::*;
 
 #[derive(Clone, Copy)]
 struct Query<'a> {
-    scope: Option<&'a Scope>,
+    scopes: &'a [Scope],
     text: &'a str,
     downloaded: bool,
     sort: LibrarySort,
@@ -17,7 +17,7 @@ struct Query<'a> {
 impl LibraryProjection {
     fn rank_query(&mut self, query: &Query<'_>) -> rusqlite::Result<ProjectionSummary> {
         self.rank(
-            query.scope.map(scope_fields),
+            query.scopes.iter().map(scope_fields),
             normalized(query.text).split_whitespace(),
             query.downloaded,
             query.sort.projection_key(),
@@ -75,7 +75,7 @@ fn provider_playlists(provider: ProviderId, profile: &str, ids: Range<usize>) ->
 fn assert_equal_queries(index: &LibraryIndex, queries: &[Query<'_>]) {
     let mut sql = index.library_projection(None).unwrap();
     for query in queries {
-        let expected = index.project(query.scope, None, query.text, query.downloaded, query.sort);
+        let expected = index.project(query.scopes, None, query.text, query.downloaded, query.sort);
         let summary = ProjectionSummary {
             total: expected.visible.len(),
             unfiltered: expected.unfiltered,
@@ -101,7 +101,7 @@ fn assert_equal_queries(index: &LibraryIndex, queries: &[Query<'_>]) {
                 assert_eq!((rank, row_id), (start + offset, group));
                 let row = &index.rows[group];
                 let entry = row.entries().nth(ordinal).unwrap();
-                assert_eq!(entry.key, row.entry(query.scope).key);
+                assert_eq!(entry.key, row.entry(query.scopes).key);
                 if offset == 0 {
                     for member in row.entries() {
                         assert_eq!(sql.rank_of(&member.key).unwrap(), Some(rank));
@@ -141,7 +141,7 @@ fn playlist_sql_pages_match_the_combined_projection_across_generations() {
         profile: "missing".into(),
     };
     let all = Query {
-        scope: None,
+        scopes: &[],
         text: "",
         downloaded: false,
         sort: LibrarySort::Recent,
@@ -156,22 +156,22 @@ fn playlist_sql_pages_match_the_combined_projection_across_generations() {
             ..all
         },
         Query {
-            scope: Some(&Scope::Local),
+            scopes: &[Scope::Local],
             text: "елка ЕЛКА",
             downloaded: true,
             ..all
         },
         Query {
-            scope: Some(alternate_scope),
+            scopes: std::slice::from_ref(alternate_scope),
             text: "основной живой",
             ..all
         },
         Query {
-            scope: Some(jellyfin_scope),
+            scopes: std::slice::from_ref(jellyfin_scope),
             ..all
         },
         Query {
-            scope: Some(&missing_scope),
+            scopes: std::slice::from_ref(&missing_scope),
             ..all
         },
         Query {
@@ -221,7 +221,7 @@ fn playlist_window_and_anchor_use_indexed_seeks() {
     let index = LibraryIndex::build([local_playlists()], &MatchLinks::default());
     let mut projection = index.library_projection(None).unwrap();
     let query = Query {
-        scope: None,
+        scopes: &[],
         text: "",
         downloaded: false,
         sort: LibrarySort::Recent,
@@ -304,8 +304,9 @@ fn artist_sql_pages_match_local_groups_and_linked_provider_members() {
     let spotify_scope = spotify[0].key.0.clone();
     let yandex_scope = yandex[0].key.0.clone();
     let index = LibraryIndex::build([local, spotify, yandex], &matches);
+    let remote_scopes = [spotify_scope.clone(), yandex_scope.clone()];
     let all = Query {
-        scope: None,
+        scopes: &[],
         text: "",
         downloaded: false,
         sort: LibrarySort::Recent,
@@ -315,21 +316,31 @@ fn artist_sql_pages_match_local_groups_and_linked_provider_members() {
         &[
             all,
             Query {
-                scope: Some(&Scope::Local),
+                scopes: &[Scope::Local],
                 text: "елка 001",
                 downloaded: true,
                 ..all
             },
             Query {
-                scope: Some(&spotify_scope),
+                scopes: std::slice::from_ref(&spotify_scope),
                 text: "полночь рассвет",
                 ..all
             },
             Query {
-                scope: Some(&yandex_scope),
+                scopes: std::slice::from_ref(&yandex_scope),
                 sort: LibrarySort::Artist,
                 ..all
             },
+            Query {
+                scopes: &remote_scopes,
+                sort: LibrarySort::Artist,
+                ..all
+            },
+            Query {
+                scopes: &[Scope::Local, yandex_scope.clone()],
+                ..all
+            },
+            all,
         ],
     );
 }
@@ -360,11 +371,11 @@ fn album_group_keys_keep_the_title_and_artist_boundary() {
         .collect();
     let index = LibraryIndex::build([entries.clone()], &MatchLinks::default());
     let generation =
-        LibraryGeneration::new(index, None, None, "", true, LibrarySort::Title).unwrap();
+        LibraryGeneration::new(index, &[], None, "", true, LibrarySort::Title).unwrap();
     assert_eq!(generation.anchor_rank(&entries[0].key).unwrap(), Some(1));
     assert_eq!(generation.anchor_rank(&entries[1].key).unwrap(), Some(0));
     assert_eq!(
-        generation.window(0..1).unwrap()[0].entry(None).action,
+        generation.window(0..1).unwrap()[0].entry(&[]).action,
         entries[1].action
     );
 }
@@ -406,7 +417,7 @@ fn track_group_window_and_playable_order_match_the_local_projection() {
         artist: "Artist".into(),
     };
     let expected = index.project(
-        Some(&scope),
+        std::slice::from_ref(&scope),
         Some(&group),
         "вечер",
         false,
@@ -416,7 +427,7 @@ fn track_group_window_and_playable_order_match_the_local_projection() {
         .visible
         .iter()
         .filter_map(|&row| {
-            let entry = index.rows[row].entry(Some(&scope));
+            let entry = index.rows[row].entry(std::slice::from_ref(&scope));
             match &entry.action {
                 EntryAction::Track(key, track) if entry.downloaded => {
                     Some((key.clone(), track.id.clone()))
@@ -426,12 +437,12 @@ fn track_group_window_and_playable_order_match_the_local_projection() {
         })
         .collect();
     let key = index.rows[expected.visible[300]]
-        .entry(Some(&scope))
+        .entry(std::slice::from_ref(&scope))
         .key
         .clone();
     let generation = LibraryGeneration::new(
         index,
-        Some(&scope),
+        std::slice::from_ref(&scope),
         Some(&group),
         "вечер",
         false,
@@ -443,7 +454,7 @@ fn track_group_window_and_playable_order_match_the_local_projection() {
     assert_eq!(generation.anchor_rank(&key).unwrap(), Some(300));
     assert_eq!(
         generation.window(300..301).unwrap()[0]
-            .entry(Some(&scope))
+            .entry(std::slice::from_ref(&scope))
             .key,
         key
     );
