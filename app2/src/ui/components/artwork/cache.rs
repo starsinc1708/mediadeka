@@ -262,6 +262,7 @@ impl ArtworkCache {
             .iter()
             .position(|entry| entry.request == request)
             .and_then(|index| self.recent.remove(index));
+        let prefetch = prefetch && previous.as_ref().is_none_or(|entry| entry.prefetch);
         if ready.is_some()
             && previous
                 .as_ref()
@@ -712,6 +713,11 @@ mod tests {
         assert!(
             cache
                 .touch(visible.clone(), edge.byte_bound(), None)
+                .is_empty()
+        );
+        assert!(
+            cache
+                .touch_prefetched(visible.clone(), edge.byte_bound(), None)
                 .is_empty()
         );
         let mut evicted = Vec::new();
