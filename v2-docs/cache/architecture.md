@@ -215,6 +215,7 @@ fallback после ошибки, прямой вход/reconnect и стары�
 
 ## Verification
 
+- `playback::worker::driver::resolve::download::transfer::slots::tests::process_death_releases_the_key_and_preserves_its_slot` проверяет межпроцессную блокировку и восстановление после принудительного завершения дочернего процесса; это не моделирование потери питания или гарантии записи файловой системы.
 - `playback::worker::driver::resolve::download::transfer::slots::tests`
   проверяет повторное открытие профиля при активном claim, вытеснение
   старейшей свободной пары и отказ повторного использования места при

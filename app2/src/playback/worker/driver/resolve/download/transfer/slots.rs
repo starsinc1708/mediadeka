@@ -248,6 +248,131 @@ mod tests {
     }
 
     #[test]
+    fn process_death_releases_the_key_and_preserves_its_slot() {
+        use std::{
+            process::{Child, Command, Stdio},
+            sync::atomic::Ordering,
+        };
+
+        const CHILD: &str = "MEDIADEKA_TEST_PARTIAL_PROCESS_ROOT";
+        const NONCE: &str = "MEDIADEKA_TEST_PARTIAL_PROCESS_NONCE";
+        const TEST: &str = "playback::worker::driver::resolve::download::transfer::slots::tests::process_death_releases_the_key_and_preserves_its_slot";
+        if let Some(root) = std::env::var_os(CHILD) {
+            let root = fs::canonicalize(PathBuf::from(root)).unwrap();
+            let temp = fs::canonicalize(std::env::temp_dir()).unwrap();
+            let profile =
+                fs::canonicalize(std::env::var_os("MEDIADEKA_PROFILE_DIR").unwrap()).unwrap();
+            let nonce = std::env::var(NONCE).unwrap();
+            assert_eq!(root.parent(), Some(temp.as_path()));
+            assert_eq!(profile, root.join("profile"));
+            assert_eq!(
+                root.file_name().and_then(|name| name.to_str()),
+                Some(nonce.as_str())
+            );
+            assert_eq!(
+                fs::read(root.join("parent-proof")).unwrap(),
+                nonce.as_bytes()
+            );
+            let cancelled = AtomicBool::new(false);
+            let held = acquire(&root, "synthetic-owner", &cancelled).unwrap();
+            save(&held, b"synthetic partial");
+            fs::write(root.join("child-ready"), b"held").unwrap();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(20));
+            }
+            assert!(!cancelled.load(Ordering::Relaxed));
+            drop(held);
+            panic!("parent did not terminate fixture child");
+        }
+        struct ChildGuard {
+            child: Child,
+            reaped: bool,
+        }
+        impl ChildGuard {
+            fn running(&mut self) -> bool {
+                if self.child.try_wait().unwrap().is_some() {
+                    self.reaped = true;
+                    false
+                } else {
+                    true
+                }
+            }
+        }
+        impl Drop for ChildGuard {
+            fn drop(&mut self) {
+                if !self.reaped {
+                    let _ = self.child.kill();
+                    let _ = self.child.wait();
+                }
+            }
+        }
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        fs::create_dir(&profile).unwrap();
+        let nonce = root.path().file_name().unwrap().to_str().unwrap();
+        fs::write(root.path().join("parent-proof"), nonce.as_bytes()).unwrap();
+        let mut child = ChildGuard {
+            child: Command::new(std::env::current_exe().unwrap())
+                .args([TEST, "--exact", "--nocapture"])
+                .env(CHILD, root.path())
+                .env(NONCE, nonce)
+                .env("MEDIADEKA_PROFILE_DIR", &profile)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+            reaped: false,
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !root.path().join("child-ready").exists() {
+            assert!(child.running(), "fixture child exited before acquiring");
+            assert!(Instant::now() < deadline, "fixture child did not acquire");
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(child.running());
+        let cancelled = AtomicBool::new(false);
+        let key = format!("{:x}", Sha256::digest("synthetic-owner"));
+        let claim = root
+            .path()
+            .join("checkpoint-v2")
+            .join("claims")
+            .join(format!("{key}.lock"));
+        let part = root
+            .path()
+            .join("checkpoint-v2")
+            .join("0")
+            .join("audio.part");
+        assert!(claim.exists());
+        assert!(claim_transfer(&claim).is_err());
+        assert!(acquire(root.path(), "synthetic-owner", &cancelled).is_err());
+        let other = acquire(root.path(), "unrelated-owner", &cancelled).unwrap();
+        assert_ne!(slot(&other).part, part);
+        assert!(child.running());
+        child.child.kill().unwrap();
+        let status = child.child.wait().unwrap();
+        child.reaped = true;
+        assert!(!status.success());
+        assert!(claim.exists());
+        let released_claim = claim_transfer(&claim).unwrap();
+        drop(released_claim);
+        let resumed = acquire(root.path(), "synthetic-owner", &cancelled).unwrap();
+        assert_eq!(slot(&resumed).part, part);
+        assert_eq!(
+            fs::read(&slot(&resumed).part).unwrap(),
+            b"synthetic partial"
+        );
+        assert_eq!(fs::read(&slot(&resumed).state).unwrap(), b"checkpoint");
+        assert_eq!(
+            fs::read(slot(&resumed).part.with_file_name("owner")).unwrap(),
+            key.as_bytes()
+        );
+        drop(resumed);
+        assert!(!claim.exists());
+        drop(other);
+    }
+
+    #[test]
     fn reopens_a_retained_key_without_reassigning_an_active_slot() {
         let profile = tempfile::tempdir().unwrap();
         let store = crate::storage::Store::open(profile.path()).unwrap();
