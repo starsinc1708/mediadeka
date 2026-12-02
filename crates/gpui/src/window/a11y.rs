@@ -289,7 +289,7 @@ impl A11y {
             self.window_title.as_ref(),
             frame,
         );
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "test-support"))]
         self.debug.capture_node_info(&self.nodes.node_info);
         update
     }
@@ -306,7 +306,7 @@ pub struct A11ySubtreeBuilder<'a> {
     nodes: &'a mut A11yNodeBuilder,
     /// Provenance of the real element whose `a11y_synthetic_children` is
     /// running.
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "test-support"))]
     creator: debug::NodeCreator,
 }
 
@@ -315,12 +315,12 @@ impl<'a> A11ySubtreeBuilder<'a> {
         Self {
             parent_id,
             nodes,
-            #[cfg(debug_assertions)]
+            #[cfg(any(debug_assertions, feature = "test-support"))]
             creator: debug::NodeCreator::default(),
         }
     }
 
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "test-support"))]
     pub(crate) fn with_creator(mut self, creator: debug::NodeCreator) -> Self {
         self.creator = creator;
         self
@@ -345,14 +345,16 @@ impl<'a> A11ySubtreeBuilder<'a> {
     /// in which case the node is discarded.
     pub fn push_child(&mut self, id: NodeId, node: accesskit::Node) -> bool {
         let pushed = self.nodes.push_leaf(id, node);
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "test-support"))]
         if pushed {
             self.nodes.record_node_info(
                 id,
                 debug::NodeDebugInfo {
                     synthetic: true,
+                    #[cfg(debug_assertions)]
                     view: self.creator.view,
                     element_id: self.creator.element_id.clone(),
+                    #[cfg(debug_assertions)]
                     source_location: self.creator.source_location,
                 },
             );
@@ -383,7 +385,7 @@ pub(crate) struct A11yNodeBuilder {
     /// pattern, which allows a focused container to act as if a descendant is
     /// focused.
     active_descendant: Option<NodeId>,
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "test-support"))]
     node_info: FxHashMap<NodeId, debug::NodeDebugInfo>,
 }
 
@@ -396,13 +398,13 @@ impl A11yNodeBuilder {
             seen_ids: FxHashSet::default(),
             focus: None,
             active_descendant: None,
-            #[cfg(debug_assertions)]
+            #[cfg(any(debug_assertions, feature = "test-support"))]
             node_info: FxHashMap::default(),
         }
     }
 
-    /// Records provenance for a node already pushed this frame. Debug builds only.
-    #[cfg(debug_assertions)]
+    /// Records provenance for a node already pushed this frame.
+    #[cfg(any(debug_assertions, feature = "test-support"))]
     pub(crate) fn record_node_info(&mut self, id: NodeId, info: debug::NodeDebugInfo) {
         self.node_info.insert(id, info);
     }
@@ -476,7 +478,7 @@ impl A11yNodeBuilder {
         self.ids_stack.clear();
         self.nodes_stack.clear();
         self.seen_ids.clear();
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "test-support"))]
         self.node_info.clear();
         let mut root_node = accesskit::Node::new(accesskit::Role::Window);
         if let Some(title) = window_title {
@@ -656,6 +658,73 @@ mod tests {
         let mut a11y = A11y::new(Arc::new(AtomicBool::new(true)), false, None);
         a11y.begin_frame();
         a11y
+    }
+
+    #[test]
+    fn capture_accessibility_tree_includes_element_id_with_test_support() {
+        use crate::{
+            AppContext, Context, ElementId, IntoElement, Render, TestAppContext, Window, div,
+            prelude::*,
+        };
+
+        struct CaptureProbe;
+        impl Render for CaptureProbe {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .child(
+                        div()
+                            .id("capture-first")
+                            .role(Role::Button)
+                            .aria_label("Play"),
+                    )
+                    .child(
+                        div()
+                            .id("capture-second")
+                            .role(Role::Button)
+                            .aria_label("Play"),
+                    )
+            }
+        }
+
+        let mut cx = TestAppContext::single();
+        let window = cx.add_window(|_, _| CaptureProbe);
+        let dump = cx
+            .update_window(window.into(), |_, window, cx| {
+                window
+                    .a11y
+                    .active_flag
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                window.draw(cx).clear(cx);
+                window.debug_a11y_tree_json().unwrap()
+            })
+            .unwrap();
+        let tree: serde_json::Value = serde_json::from_str(&dump).unwrap();
+        let buttons = tree["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter(|node| node["aria"]["label"] == "Play")
+            .collect::<Vec<_>>();
+        assert_eq!(buttons.len(), 2);
+
+        if cfg!(any(debug_assertions, feature = "test-support")) {
+            for id in ["capture-first", "capture-second"] {
+                let expected = format!("{:?}", ElementId::from(id));
+                assert!(
+                    buttons
+                        .iter()
+                        .any(|node| node["element_id"].as_str() == Some(expected.as_str()))
+                );
+            }
+        } else {
+            assert!(buttons.iter().all(|node| node.get("element_id").is_none()));
+        }
+        #[cfg(not(debug_assertions))]
+        assert!(
+            buttons
+                .iter()
+                .all(|node| node.get("view").is_none() && node.get("source_location").is_none())
+        );
     }
 
     #[test]

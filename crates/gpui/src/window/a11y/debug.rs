@@ -27,7 +27,7 @@ struct CapturedFrame {
     scale_factor: f32,
 }
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "test-support"))]
 #[derive(Clone, Default)]
 pub(crate) struct NodeDebugInfo {
     /// Whether the node was synthesized via
@@ -36,20 +36,24 @@ pub(crate) struct NodeDebugInfo {
     pub synthetic: bool,
     /// The type name of the `Render` view that was rendering when the node was
     /// created.
+    #[cfg(debug_assertions)]
     pub view: Option<&'static str>,
     /// The [`ElementId`](crate::ElementId) of the creating element (the leaf of
     /// its `GlobalElementId`, not the full path). For a synthetic node, this is
     /// the real element whose `a11y_synthetic_children` produced it.
     pub element_id: Option<String>,
     /// Source location where the creating element was constructed.
+    #[cfg(debug_assertions)]
     pub source_location: Option<&'static core::panic::Location<'static>>,
 }
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "test-support"))]
 #[derive(Clone, Default)]
 pub(crate) struct NodeCreator {
+    #[cfg(debug_assertions)]
     pub view: Option<&'static str>,
     pub element_id: Option<String>,
+    #[cfg(debug_assertions)]
     pub source_location: Option<&'static core::panic::Location<'static>>,
 }
 
@@ -63,7 +67,7 @@ pub(crate) struct A11yDebug {
     frame_number: u64,
     /// Metadata about the most recently captured frame.
     last_frame: Option<CapturedFrame>,
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "test-support"))]
     last_node_info: FxHashMap<NodeId, NodeDebugInfo>,
 }
 
@@ -91,7 +95,7 @@ impl A11yDebug {
         });
     }
 
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "test-support"))]
     pub(crate) fn capture_node_info(&mut self, node_info: &FxHashMap<NodeId, NodeDebugInfo>) {
         self.last_node_info = node_info.clone();
     }
@@ -112,20 +116,22 @@ impl A11yDebug {
                 .get(id)
                 .cloned()
                 .unwrap_or_else(|| id.0.to_string());
-            #[cfg(debug_assertions)]
+            #[cfg(any(debug_assertions, feature = "test-support"))]
             let provenance = self
                 .last_node_info
                 .get(id)
                 .map(|info| NodeProvenance {
                     element_id: info.element_id.as_deref(),
+                    #[cfg(debug_assertions)]
                     view: info.view,
+                    #[cfg(debug_assertions)]
                     source_location: info.source_location.map(|loc| loc.to_string()),
                     // Only surface synthetic nodes; `false` is the default and
                     // would just be noise on every real node.
                     synthetic: info.synthetic.then_some(true),
                 })
                 .unwrap_or_default();
-            #[cfg(not(debug_assertions))]
+            #[cfg(not(any(debug_assertions, feature = "test-support")))]
             let provenance = NodeProvenance::default();
             let value = node_to_json(*id, node, &ephemeral, &provenance);
             nodes.insert(key, value);
@@ -196,7 +202,6 @@ fn node_to_json(
         map.insert("children".into(), json!(children));
     }
 
-    // Provenance (debug builds only), ordered before the accessibility section.
     if let Some(element_id) = provenance.element_id {
         map.insert("element_id".into(), json!(element_id));
     }
