@@ -3,6 +3,7 @@ mod publish;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
+    time::{Duration, SystemTime},
 };
 
 use rusqlite::Connection;
@@ -137,6 +138,12 @@ impl Store {
         }
         Ok(())
     }
+}
+
+pub(super) fn abandoned_sound_cutoff() -> SystemTime {
+    SystemTime::now()
+        .checked_sub(Duration::from_secs(7 * 24 * 60 * 60))
+        .unwrap_or(SystemTime::UNIX_EPOCH)
 }
 
 fn existing_file(directory: &Path, name: &str, size: i64) -> bool {

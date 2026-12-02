@@ -1,6 +1,7 @@
 use std::{
     fs::{self, File},
     path::Path,
+    time::SystemTime,
 };
 
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -10,11 +11,12 @@ use crate::{
     playback::{AudioQuality, QueueEntry},
 };
 
-use super::{Result, Store, existing_file, valid_name};
+use super::{Result, Store, abandoned_sound_cutoff, existing_file, valid_name};
 use crate::storage::StoreError;
 
 const MAX_CACHE_BYTES: i64 = 2 * 1024 * 1024 * 1024;
 const PUBLISHED_PREFIX: &str = "audio-published-";
+const LEGACY_NAME_LENGTH: usize = 6;
 
 impl Store {
     pub(crate) fn publish_cached_audio(
@@ -171,6 +173,7 @@ impl Store {
         };
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let cutoff = abandoned_sound_cutoff();
         {
             let mut indexed = transaction
                 .prepare_cached("SELECT EXISTS(SELECT 1 FROM sound_cache WHERE file_name=?1)")?;
@@ -178,9 +181,8 @@ impl Store {
                 let entry = entry?;
                 let name = entry.file_name();
                 let Some(name) = name.to_str() else { continue };
-                if name.starts_with(PUBLISHED_PREFIX)
-                    && valid_name(name)
-                    && entry.file_type()?.is_file()
+                if entry.file_type()?.is_file()
+                    && abandoned_publication(&entry, name, cutoff)
                     && !indexed.query_row([name], |row| row.get::<_, bool>(0))?
                     && let Err(error) = fs::remove_file(entry.path())
                     && error.kind() != std::io::ErrorKind::NotFound
@@ -214,6 +216,21 @@ impl Store {
         }
         Ok(())
     }
+}
+
+fn abandoned_publication(entry: &fs::DirEntry, name: &str, cutoff: SystemTime) -> bool {
+    if name.starts_with(PUBLISHED_PREFIX) {
+        return valid_name(name);
+    }
+    let legacy_name = name.strip_prefix("audio-").is_some_and(|suffix| {
+        suffix.len() == LEGACY_NAME_LENGTH
+            && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    });
+    legacy_name
+        && entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|modified| modified < cutoff)
 }
 
 #[cfg(test)]
@@ -269,13 +286,50 @@ mod tests {
         let audio_directory = store.audio_directory();
         let interrupted = audio_directory.join("audio-published-interrupted");
         fs::write(&interrupted, b"orphan").unwrap();
-        let older_publication = audio_directory.join("audio-legacy");
-        fs::write(&older_publication, b"legacy").unwrap();
+        let fresh_legacy = audio_directory.join("audio-legacy");
+        fs::write(&fresh_legacy, b"legacy").unwrap();
+        let stale_time = abandoned_sound_cutoff() - std::time::Duration::from_secs(60 * 60);
+        let orphan = tempfile::Builder::new()
+            .prefix("audio-")
+            .tempfile_in(&audio_directory)
+            .unwrap();
+        orphan.as_file().set_modified(stale_time).unwrap();
+        let (orphan_file, orphan_path) = orphan.keep().unwrap();
+        drop(orphan_file);
+        let unowned = audio_directory.join("audio-unrelated.txt");
+        let unowned_file = File::create(&unowned).unwrap();
+        unowned_file.set_modified(stale_time).unwrap();
+        drop(unowned_file);
+        fs::create_dir(audio_directory.join("audio-folder")).unwrap();
+        let cached = store.cached_audio(&track).unwrap().unwrap();
+        let indexed_legacy = audio_directory.join("audio-aB0123");
+        fs::rename(&cached.path, &indexed_legacy).unwrap();
+        File::options()
+            .write(true)
+            .open(&indexed_legacy)
+            .unwrap()
+            .set_modified(stale_time)
+            .unwrap();
+        store
+            .connect()
+            .unwrap()
+            .execute(
+                "UPDATE sound_cache SET file_name=?1 WHERE file_name=?2",
+                [
+                    "audio-aB0123",
+                    cached.path.file_name().unwrap().to_str().unwrap(),
+                ],
+            )
+            .unwrap();
 
         let reopened = Store::open(directory.path()).unwrap();
         assert!(!interrupted.exists());
-        assert!(older_publication.exists());
+        assert!(!orphan_path.exists());
+        assert!(fresh_legacy.is_file());
+        assert!(unowned.is_file());
+        assert!(audio_directory.join("audio-folder").is_dir());
         let cached = reopened.cached_audio(&track).unwrap().unwrap();
+        assert_eq!(cached.path, indexed_legacy);
         assert_eq!(fs::read(cached.path).unwrap(), b"audio");
     }
 

@@ -34,7 +34,7 @@ use std::{
     fmt, fs, io,
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 use rusqlite::{
@@ -401,9 +401,7 @@ impl Store {
         let Ok(entries) = fs::read_dir(directory) else {
             return;
         };
-        let cutoff = SystemTime::now()
-            .checked_sub(Duration::from_secs(7 * 24 * 60 * 60))
-            .unwrap_or(SystemTime::UNIX_EPOCH);
+        let cutoff = sound_cache::abandoned_sound_cutoff();
         for entry in entries.flatten() {
             let path = entry.path();
             let stale = entry
