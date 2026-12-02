@@ -26,6 +26,120 @@ use super::{MainView, Route, Store};
 mod queue_resume;
 
 #[test]
+#[ignore = "uses a fresh profile, the production database executor and a native Windows window"]
+fn native_shutdown_defers_when_a_local_write_outlasts_the_grace() {
+    let profile = PathBuf::from(env::var_os("MEDIADEKA_PROFILE_DIR").unwrap());
+    assert!(!profile.join("mediadeka.sqlite3").exists());
+    let store = Store::open(&profile).unwrap();
+    let database = profile.join("mediadeka.sqlite3");
+    let (begin, held) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let blocker = std::thread::spawn(move || {
+        let mut connection = rusqlite::Connection::open(database).unwrap();
+        let transaction = connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        begin.send(()).unwrap();
+        let _ = released.recv();
+        transaction.commit().unwrap();
+    });
+    held.recv_timeout(Duration::from_secs(3)).unwrap();
+
+    let result = Arc::new(Mutex::new(None));
+    let completed = Arc::clone(&result);
+    let writer_store = store.clone();
+    application().run(move |cx| {
+        cx.spawn(async move |cx| {
+            let outcome = check_shutdown_wait(cx, writer_store, release).await;
+            *completed.lock().unwrap() = Some(outcome);
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+    });
+    blocker.join().unwrap();
+    result.lock().unwrap().take().unwrap().unwrap();
+    let saved =
+        std::thread::spawn(move || Store::open(&profile).unwrap().workspace_route().unwrap())
+            .join()
+            .unwrap();
+    assert_eq!(saved.as_deref(), Some("history"));
+}
+
+async fn check_shutdown_wait(
+    cx: &mut AsyncApp,
+    store: Store,
+    release: std::sync::mpsc::Sender<()>,
+) -> gpui::Result<()> {
+    let window = cx.update(|cx| {
+        open_capture_window(
+            cx,
+            CaptureLayout {
+                width: 800.,
+                height: 400.,
+                reduced_motion: true,
+            },
+        )
+    })?;
+    window.update(cx, |view, window, cx| {
+        view.workspace.startup.writer = Some(cx.spawn(async move |view, cx| {
+            let saved = crate::runtime::database()
+                .spawn(move || {
+                    store.write_local_change(crate::storage::LocalChange::WorkspaceRoute(
+                        "history".into(),
+                    ))
+                })
+                .await;
+            assert!(matches!(
+                saved,
+                Ok(crate::storage::LocalChangeState::Applied)
+            ));
+            view.update(cx, |view, cx| {
+                view.workspace.startup.writer = None;
+                view.finish_shutdown(cx);
+            })
+            .unwrap();
+        }));
+        assert!(!view.close_after_saved_route(window, cx));
+    })?;
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let deferred = window.update(cx, |view, _, _| {
+            assert!(view.workspace.startup.writer.is_some());
+            view.shutdown_window.is_none()
+        })?;
+        if deferred {
+            break;
+        }
+        assert!(Instant::now() < deadline, "close was not deferred");
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+    }
+    release.send(()).unwrap();
+    loop {
+        let closed = window.update(cx, |view, window, cx| {
+            if view.workspace.startup.writer.is_some() {
+                return false;
+            }
+            assert!(view.close_after_saved_route(window, cx));
+            window.remove_window();
+            true
+        })?;
+        if closed {
+            return Ok(());
+        }
+        assert!(
+            Instant::now() < deadline,
+            "write did not drain before retrying close"
+        );
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+    }
+}
+
+#[test]
 #[ignore = "uses a fresh MEDIADEKA_PROFILE_DIR and offscreen Windows D3D11"]
 fn performance_startup_search_and_pins() {
     let profile = PathBuf::from(env::var_os("MEDIADEKA_PROFILE_DIR").unwrap());

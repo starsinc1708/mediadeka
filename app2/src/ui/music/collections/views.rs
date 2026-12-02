@@ -3,7 +3,7 @@ use gpui::{Context, Div, Role, Toggled, div, prelude::*, px};
 use crate::{
     storage::{
         CollectionDisplay, CollectionDisplayChange, CollectionKind, CollectionView, LocalChange,
-        Store,
+        LocalChangeState, Store,
     },
     ui::{
         MainView,
@@ -128,20 +128,23 @@ impl CollectionViews {
                 let result = crate::runtime::database()
                     .spawn(move || {
                         let store = Store::open_default()?;
-                        store.write_local_change(LocalChange::Collection(kind, change))?;
-                        store.collection_display(kind)
+                        match store.write_local_change(LocalChange::Collection(kind, change))? {
+                            LocalChangeState::Applied => store.collection_display(kind).map(Some),
+                            LocalChangeState::Pending(_) => Ok(None),
+                        }
                     })
                     .await;
                 let _ = view.update(cx, |view, cx| {
                     let views = &mut view.music.collection_views;
                     match result {
-                        Ok(mut display) => {
+                        Ok(Some(mut display)) => {
                             for change in views.pending[index].iter().flatten().copied() {
                                 apply_change(&mut display, change);
                             }
                             *views.slot(kind) = Some(display);
                             views.error = None;
                         }
+                        Ok(None) => views.error = None,
                         Err(error) => {
                             views.error =
                                 Some(format!("Не удалось сохранить вид коллекции. {error}"))

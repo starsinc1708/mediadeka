@@ -1,7 +1,7 @@
 param(
     [ValidateNotNullOrEmpty()]
-    [ValidateSet('Navigation', 'Playback', 'Prefetch', 'AudioPrefetch')]
-    [string[]]$Scenario = @('Navigation', 'Playback', 'Prefetch'),
+    [ValidateSet('Navigation', 'Playback', 'Prefetch', 'AudioPrefetch', 'Lifecycle')]
+    [string[]]$Scenario = @('Navigation', 'Playback', 'Prefetch', 'Lifecycle'),
     [string]$Mpv,
     [string]$Output
 )
@@ -65,6 +65,13 @@ if ($Scenario -contains 'AudioPrefetch') {
             MEDIADEKA_PREFETCH_STREAM_FIXTURE = (Join-Path $evidence 'stream.flac')
             MEDIADEKA_AUDIO_PREFETCH_EVIDENCE = (Join-Path $evidence 'audio-prefetch')
         }
+    }
+}
+if ($Scenario -contains 'Lifecycle') {
+    $cases += @{
+        Name = 'shutdown-write'
+        Test = 'ui::workspace::startup::tests::native_shutdown_defers_when_a_local_write_outlasts_the_grace'
+        Environment = @{}
     }
 }
 

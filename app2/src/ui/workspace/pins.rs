@@ -72,6 +72,7 @@ pub(in crate::ui) struct Pins {
     load: Option<Task<()>>,
     write: Option<Task<()>>,
     pending: VecDeque<PinCommand>,
+    waiting_for_replay: bool,
     refresh_after_write: bool,
     appearing: Option<(PinId, Instant)>,
     departure: Option<PinDeparture>,
@@ -89,7 +90,11 @@ struct PinDeparture {
 
 impl Pins {
     pub(in crate::ui) fn is_writing(&self) -> bool {
-        self.write.is_some() || !self.pending.is_empty()
+        if self.waiting_for_replay {
+            self.pending.len() > 1
+        } else {
+            self.write.is_some() || !self.pending.is_empty()
+        }
     }
 
     pub(in crate::ui) fn new(cx: &mut Context<MainView>) -> Self {
@@ -102,6 +107,7 @@ impl Pins {
             load: None,
             write: None,
             pending: VecDeque::new(),
+            waiting_for_replay: false,
             refresh_after_write: false,
             appearing: None,
             departure: None,

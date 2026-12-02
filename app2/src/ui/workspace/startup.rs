@@ -25,11 +25,10 @@ pub(super) struct Startup {
     writer: Option<Task<()>>,
     first_action: Option<Duration>,
     network_grace_elapsed: bool,
-    shutdown_force: bool,
 }
 
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
-const SHUTDOWN_HARD_GRACE: Duration = Duration::from_secs(7);
+const SHUTDOWN_LOCAL_GRACE: Duration = Duration::from_secs(7);
 
 impl MainView {
     pub(in crate::ui) fn start_desktop(
@@ -211,7 +210,7 @@ impl MainView {
         if self.shutdown_window.is_none() {
             return;
         }
-        if self.shutdown_pending(cx) && !self.workspace.startup.shutdown_force {
+        if self.shutdown_pending(cx) {
             self.start_shutdown_timer(cx);
             return;
         }
@@ -229,17 +228,26 @@ impl MainView {
         self.workspace.startup.network_grace_elapsed = true;
         if self.shutdown_pending(cx) {
             self.shutdown_timer = Some(cx.spawn(async move |view, cx| {
-                cx.background_executor().timer(SHUTDOWN_HARD_GRACE).await;
-                let _ = view.update(cx, |view, cx| {
-                    view.shutdown_timer = None;
-                    view.workspace.startup.shutdown_force = true;
-                    eprintln!("Mediadeka: закрытие продолжено до подтверждения локальных записей.");
-                    view.finish_shutdown(cx);
-                });
+                cx.background_executor().timer(SHUTDOWN_LOCAL_GRACE).await;
+                let _ = view.update(cx, |view, cx| view.finish_shutdown_wait(cx));
             }));
             return;
         }
         self.finish_shutdown(cx);
+    }
+
+    fn finish_shutdown_wait(&mut self, cx: &mut Context<Self>) {
+        self.shutdown_timer = None;
+        if !self.shutdown_pending(cx) {
+            self.finish_shutdown(cx);
+            return;
+        }
+        self.shutdown_window = None;
+        self.workspace.startup.network_grace_elapsed = false;
+        let notice = "Закрытие отложено. Mediadeka ещё сохраняет изменения.";
+        eprintln!("{notice}");
+        self.player
+            .update(cx, |bar, cx| bar.show_notice(notice.to_owned(), cx));
     }
 
     fn shutdown_pending(&self, cx: &Context<Self>) -> bool {

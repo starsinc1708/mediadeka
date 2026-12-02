@@ -50,7 +50,7 @@ pub(crate) use collection_listening::CollectionRecord;
 pub(crate) use genius::{GeniusSession, GeniusSnapshot, GeniusSnapshotKind};
 pub(crate) use history::{HistoryRecord, LIMIT as HISTORY_LIMIT, LocalTimestamp};
 pub(crate) use home_cache::{CacheScope, Snapshot};
-pub(crate) use local_changes::LocalChange;
+pub(crate) use local_changes::{LocalChange, LocalChangeReceipt, LocalChangeState};
 pub(crate) use music::{CatalogSave, MusicSnapshot};
 #[cfg(test)]
 use panel::PanelState;
@@ -214,6 +214,7 @@ pub(crate) enum StoreError {
     Io(io::Error),
     Sqlite(rusqlite::Error),
     InvalidData,
+    LocalChangeRejected,
     PlaylistInput(String),
     ImportCancelled,
     NoProfileFolder,
@@ -233,6 +234,9 @@ impl fmt::Display for StoreError {
             }
             Self::Sqlite(error) => write!(formatter, "Хранилище SQLite: {error}"),
             Self::InvalidData => formatter.write_str("Повреждены данные профиля Mediadeka."),
+            Self::LocalChangeRejected => {
+                formatter.write_str("Не удалось применить локальное изменение Mediadeka.")
+            }
             Self::PlaylistInput(message) => formatter.write_str(message),
             Self::ImportCancelled => formatter.write_str("Импорт отменён."),
             Self::NoProfileFolder => formatter.write_str("Недоступна папка профиля Mediadeka."),

@@ -1,10 +1,13 @@
 use gpui::Context;
 
-use crate::storage::{LocalChange, NewPin, StoreError};
+use std::time::Duration;
+
+use crate::storage::{LocalChange, LocalChangeReceipt, LocalChangeState, NewPin, StoreError};
 
 use super::{MainView, PinId, PinnedKind, PinnedObject, Pins, Store, pin_span};
 
 const PIN_FAILURE: &str = "Не удалось изменить закреплённое.";
+const PIN_PENDING: &str = "Изменение закреплённого сохранено и ожидает применения.";
 
 #[derive(Clone)]
 pub(in crate::ui) struct PinRequest {
@@ -64,18 +67,35 @@ impl PinCommand {
         }
     }
 
-    fn execute(self) -> (Result<(), StoreError>, Option<Vec<PinnedObject>>) {
-        let store = match Store::open_default() {
-            Ok(store) => store,
-            Err(error) => return (Err(error), None),
+    fn execute(
+        self,
+        receipt: Option<LocalChangeReceipt>,
+    ) -> (
+        Result<LocalChangeState, StoreError>,
+        Option<Vec<PinnedObject>>,
+    ) {
+        let (store, receipt) = match (Store::open_default(), receipt) {
+            (Ok(store), receipt) => (store, receipt),
+            (Err(error), Some(receipt)) => {
+                eprintln!("Не удалось открыть журнал закреплённого Mediadeka: {error}");
+                return (Ok(LocalChangeState::Pending(receipt)), None);
+            }
+            (Err(error), None) => return (Err(error), None),
         };
-        let change = match self {
-            Self::Pin(pin) => LocalChange::Pin(pin.into_storage()),
-            Self::Unpin(id) => LocalChange::Unpin(id),
-            Self::Move(id, up) => LocalChange::MovePin(id, up),
-            Self::MoveTo(id, position) => LocalChange::MovePinTo(id, position),
+        let result = if let Some(receipt) = receipt {
+            store.resume_local_change(receipt)
+        } else {
+            let change = match self {
+                Self::Pin(pin) => LocalChange::Pin(pin.into_storage()),
+                Self::Unpin(id) => LocalChange::Unpin(id),
+                Self::Move(id, up) => LocalChange::MovePin(id, up),
+                Self::MoveTo(id, position) => LocalChange::MovePinTo(id, position),
+            };
+            store.write_local_change(change)
         };
-        let result = store.write_local_change(change);
+        if matches!(result, Ok(LocalChangeState::Pending(_))) {
+            return (result, None);
+        }
         let items = match store.pinned_objects() {
             Ok(items) => Some(items),
             Err(error) => {
@@ -126,6 +146,15 @@ impl MainView {
     }
 
     pub(super) fn queue_pin(&mut self, command: PinCommand, cx: &mut Context<Self>) {
+        if self.pins.waiting_for_replay
+            && matches!(
+                (&command, self.pins.pending.front()),
+                (PinCommand::Move(id, up), Some(PinCommand::Move(pending, direction)))
+                    if id == pending && up == direction
+            )
+        {
+            return;
+        }
         self.player
             .update(cx, |player, cx| player.clear_notice(PIN_FAILURE, cx));
         let departing = match &command {
@@ -158,11 +187,36 @@ impl MainView {
         // A startup read must not overwrite a more recent committed change.
         self.pins.load = None;
         let task = cx.spawn(async move |view, cx| {
+            let mut receipt = None;
             while let Ok(Some(next)) = view.update(cx, |view, _| view.pins.pending.front().cloned())
             {
+                let retry = receipt.take();
                 let (result, items) = crate::runtime::database()
-                    .spawn(move || next.execute())
+                    .spawn(move || next.execute(retry))
                     .await;
+                let result = match result {
+                    Ok(LocalChangeState::Applied) => Ok(()),
+                    Ok(LocalChangeState::Pending(pending)) => {
+                        receipt = Some(pending);
+                        if view
+                            .update(cx, |view, cx| {
+                                if !view.pins.waiting_for_replay {
+                                    view.pins.waiting_for_replay = true;
+                                    view.player.update(cx, |bar, cx| {
+                                        bar.show_notice(PIN_PENDING.into(), cx);
+                                    });
+                                    view.finish_shutdown(cx);
+                                }
+                            })
+                            .is_err()
+                        {
+                            return;
+                        }
+                        cx.background_executor().timer(Duration::from_secs(2)).await;
+                        continue;
+                    }
+                    Err(error) => Err(error),
+                };
                 if view
                     .update(cx, |view, cx| view.finish_pin_change(result, items, cx))
                     .is_err()
@@ -191,6 +245,10 @@ impl MainView {
         let Some(command) = self.pins.pending.pop_front() else {
             return;
         };
+        if std::mem::take(&mut self.pins.waiting_for_replay) {
+            self.player
+                .update(cx, |bar, cx| bar.clear_notice(PIN_PENDING, cx));
+        }
         if let Some(items) = items {
             self.pins.committed = items;
         } else {

@@ -60,6 +60,77 @@ fn an_apply_failure_is_quarantined_without_blocking_later_changes() {
     assert!(reason.contains("reject route"), "{reason}");
     assert!(store.panel_state().unwrap().open);
     assert_eq!(store.workspace_route().unwrap(), None);
+    assert!(matches!(
+        store.write_local_change(LocalChange::WorkspaceRoute("history".into())),
+        Err(StoreError::LocalChangeRejected)
+    ));
+    connection
+        .execute_batch("DROP TRIGGER reject_route")
+        .unwrap();
+    store
+        .write_local_change(LocalChange::WorkspaceRoute("history".into()))
+        .unwrap();
+    assert_eq!(store.workspace_route().unwrap().as_deref(), Some("history"));
+}
+
+#[test]
+fn temporary_apply_error_preserves_staged_change_for_recovery() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    for id in ["a", "b", "c"] {
+        store
+            .pin_object(&NewPin {
+                id: identity(id),
+                title: Some(id.into()),
+                artwork: None,
+                link: None,
+            })
+            .unwrap();
+    }
+    let mut connection = store.connect().unwrap();
+    connection
+        .create_scalar_function(
+            "fixture_write_error",
+            0,
+            rusqlite::functions::FunctionFlags::default(),
+            |_| -> rusqlite::Result<i64> {
+                Err(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR_WRITE),
+                    None,
+                ))
+            },
+        )
+        .unwrap();
+    connection
+        .execute_batch(
+            "CREATE TEMP TRIGGER fail_write BEFORE UPDATE OF position ON main.pinned_object
+             BEGIN SELECT fixture_write_error(); END;",
+        )
+        .unwrap();
+    let receipt = stage(&connection, &LocalChange::MovePin(identity("a"), false)).unwrap();
+    for _ in 0..2 {
+        let LocalChangeState::Pending(_) =
+            resolve(&mut connection, LocalChangeReceipt(receipt.0.clone())).unwrap()
+        else {
+            panic!("temporary error must leave the movement pending");
+        };
+    }
+    let counts: (i64, i64) = connection
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM local_change), (SELECT COUNT(*) FROM invalid_local_change)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(counts, (1, 0));
+    assert_eq!(pins(&store), ["a", "b", "c"]);
+    drop(connection);
+    assert!(matches!(
+        store.resume_local_change(receipt),
+        Ok(LocalChangeState::Applied)
+    ));
+    store.recover_local_changes().unwrap();
+    assert_eq!(pins(&store), ["b", "a", "c"]);
 }
 
 #[test]

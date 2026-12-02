@@ -1,6 +1,6 @@
 use std::{thread, time::Duration};
 
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, ErrorCode, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -25,6 +25,13 @@ pub(super) const QUARANTINE_MIGRATION: &str = "CREATE TABLE invalid_local_change
     payload TEXT NOT NULL,
     reason TEXT NOT NULL
 ) STRICT;";
+
+pub(crate) struct LocalChangeReceipt(String);
+
+pub(crate) enum LocalChangeState {
+    Applied,
+    Pending(LocalChangeReceipt),
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case", tag = "change", content = "value")]
@@ -144,10 +151,23 @@ impl LocalChange {
 }
 
 impl Store {
-    pub(crate) fn write_local_change(&self, change: LocalChange) -> Result<()> {
+    pub(crate) fn write_local_change(&self, change: LocalChange) -> Result<LocalChangeState> {
         let mut connection = self.connect()?;
-        retry_busy(|| stage(&connection, &change))?;
-        retry_busy(|| replay(&mut connection))
+        let receipt = stage(&connection, &change)?;
+        resolve(&mut connection, receipt)
+    }
+
+    pub(crate) fn resume_local_change(
+        &self,
+        receipt: LocalChangeReceipt,
+    ) -> Result<LocalChangeState> {
+        match self.connect() {
+            Ok(mut connection) => resolve(&mut connection, receipt),
+            Err(error) => {
+                eprintln!("Не удалось открыть журнал Mediadeka: {error}");
+                Ok(LocalChangeState::Pending(receipt))
+            }
+        }
     }
 
     pub(super) fn recover_local_changes(&self) -> Result<()> {
@@ -161,23 +181,62 @@ impl Store {
     }
 }
 
+fn resolve(connection: &mut Connection, receipt: LocalChangeReceipt) -> Result<LocalChangeState> {
+    if let Err(error) = replay(connection) {
+        eprintln!("Изменения в журнале Mediadeka ожидают применения: {error}");
+    }
+    let status = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM local_change WHERE payload=?1),
+                EXISTS(SELECT 1 FROM invalid_local_change WHERE payload=?1)",
+        [&receipt.0],
+        |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
+    );
+    match status {
+        Ok((_, true)) => Err(StoreError::LocalChangeRejected),
+        Ok((false, false)) => Ok(LocalChangeState::Applied),
+        Ok((true, false)) => Ok(LocalChangeState::Pending(receipt)),
+        Err(error) => {
+            eprintln!("Не удалось проверить результат записи Mediadeka: {error}");
+            Ok(LocalChangeState::Pending(receipt))
+        }
+    }
+}
+
+fn sqlite_code(error: &StoreError) -> Option<ErrorCode> {
+    match error {
+        StoreError::Sqlite(rusqlite::Error::SqliteFailure(code, _)) => Some(code.code),
+        _ => None,
+    }
+}
+
+fn busy(error: &StoreError) -> bool {
+    matches!(
+        sqlite_code(error),
+        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+    )
+}
+
+fn leave_pending(error: &StoreError) -> bool {
+    busy(error)
+        || matches!(error, StoreError::Io(_))
+        || matches!(
+            sqlite_code(error),
+            Some(
+                ErrorCode::SystemIoFailure
+                    | ErrorCode::DiskFull
+                    | ErrorCode::CannotOpen
+                    | ErrorCode::OperationInterrupted
+                    | ErrorCode::FileLockingProtocolFailed
+            )
+        )
+}
+
 fn retry_busy<T>(mut work: impl FnMut() -> Result<T>) -> Result<T> {
     let mut delay = Duration::from_millis(25);
     let mut attempts = 0;
     loop {
         match work() {
-            Err(StoreError::Sqlite(error))
-                if attempts < 3
-                    && matches!(
-                        &error,
-                        rusqlite::Error::SqliteFailure(code, _)
-                            if matches!(
-                                code.code,
-                                rusqlite::ErrorCode::DatabaseBusy
-                                    | rusqlite::ErrorCode::DatabaseLocked
-                            )
-                    ) =>
-            {
+            Err(error) if attempts < 3 && busy(&error) => {
                 attempts += 1;
                 thread::sleep(delay);
                 delay = delay.saturating_mul(2);
@@ -187,11 +246,22 @@ fn retry_busy<T>(mut work: impl FnMut() -> Result<T>) -> Result<T> {
     }
 }
 
-fn stage(connection: &Connection, change: &LocalChange) -> Result<()> {
+fn stage(connection: &Connection, change: &LocalChange) -> Result<LocalChangeReceipt> {
+    #[derive(Serialize)]
+    struct Record<'a> {
+        receipt: String,
+        #[serde(flatten)]
+        change: &'a LocalChange,
+    }
+
     change.validate()?;
-    let payload = serde_json::to_string(change)?;
-    connection.execute("INSERT INTO local_change (payload) VALUES (?1)", [payload])?;
-    Ok(())
+    let receipt = connection.query_row("SELECT hex(randomblob(16))", [], |row| row.get(0))?;
+    let payload = serde_json::to_string(&Record { receipt, change })?;
+    retry_busy(|| {
+        connection.execute("INSERT INTO local_change (payload) VALUES (?1)", [&payload])?;
+        Ok(())
+    })?;
+    Ok(LocalChangeReceipt(payload))
 }
 
 fn replay(connection: &mut Connection) -> Result<()> {
@@ -220,6 +290,7 @@ fn replay(connection: &mut Connection) -> Result<()> {
                             savepoint.commit()?;
                             None
                         }
+                        Err(error) if leave_pending(&error) => return Err(error),
                         Err(error) => {
                             savepoint.rollback()?;
                             Some(error.to_string())
