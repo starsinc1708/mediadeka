@@ -1,4 +1,5 @@
 use std::{
+    ops::ControlFlow,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
@@ -16,6 +17,7 @@ use super::{
 
 const SPOTIFY_FEED_TTL: Duration = Duration::from_secs(5 * 60);
 pub(super) const RENEWAL_LEAD: Duration = Duration::from_secs(5 * 60);
+type PreparedHome = ControlFlow<(ActiveSession, HomeContent), (Session, Account)>;
 
 impl Request {
     pub(super) fn restore_account(&self, store: &Store, account: Account) -> Result<Screen, Issue> {
@@ -28,22 +30,52 @@ impl Request {
         store: &Store,
         account: Account,
     ) -> Result<(ActiveSession, HomeContent), Issue> {
-        let active = ActiveSession::from(&account);
-        let (session, binding) =
-            match restore_connection(store, &account, self.cancel_flag(), false) {
-                Ok(value) => value,
-                Err(Issue::Provider(error)) => return self.restore_error(store, active, error),
-                Err(issue) => return Err(issue),
-            };
+        let restored = restore_connection(store, &account, self.cancel_flag(), false);
+        let (session, binding) = match self.prepare_restored_home(store, &account, restored)? {
+            ControlFlow::Break(feed) => return Ok(feed),
+            ControlFlow::Continue(ready) => ready,
+        };
+        let result = providers::load_home(&session, self.cancel_flag());
+        self.finish_restored_home(store, session, &binding, result)
+    }
+
+    pub(super) fn prepare_restored_home(
+        &self,
+        store: &Store,
+        account: &Account,
+        restored: Result<(Session, Account), Issue>,
+    ) -> Result<PreparedHome, Issue> {
+        let active = ActiveSession::from(account);
+        let (session, binding) = match restored {
+            Ok(value) => value,
+            Err(Issue::Provider(error)) => {
+                return self
+                    .restore_error(store, active, error)
+                    .map(ControlFlow::Break);
+            }
+            Err(issue) => return Err(issue),
+        };
         self.check_cancelled()?;
         if matches!(self.intent, Intent::Startup | Intent::SwitchAccount)
             && account.provider == ProviderId::Spotify
             && let Some(snapshot) = saved_snapshot(store, &active)
             && snapshot.is_recent(SPOTIFY_FEED_TTL)
         {
-            return Ok((ActiveSession::from(session), HomeContent::Fresh(snapshot)));
+            return Ok(ControlFlow::Break((
+                ActiveSession::from(session),
+                HomeContent::Fresh(snapshot),
+            )));
         }
-        let result = providers::load_home(&session, self.cancel_flag());
+        Ok(ControlFlow::Continue((session, binding)))
+    }
+
+    fn finish_restored_home(
+        &self,
+        store: &Store,
+        session: Session,
+        binding: &Account,
+        result: Result<providers::HomeUpdate, ProviderError>,
+    ) -> Result<(ActiveSession, HomeContent), Issue> {
         self.check_cancelled()?;
         if result
             .as_ref()
@@ -54,7 +86,7 @@ impl Request {
             store.forget_music_account(&current)?;
         }
         let active = ActiveSession::from(session);
-        let content = self.bound_home_content(store, &binding, result)?;
+        let content = self.bound_home_content(store, binding, result)?;
         Ok((active, content))
     }
 

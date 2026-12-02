@@ -1,21 +1,29 @@
 //! A single account or guest feed refresh, independent of the active session.
 
-use std::sync::atomic::AtomicBool;
+use std::{ops::ControlFlow, sync::atomic::AtomicBool};
 
 use async_channel::Sender;
 
 use crate::{
-    providers::{self, Home, HomeUpdate, ProviderError, ProviderId},
+    providers::{self, ErrorKind, Home, HomeUpdate, ProviderError, ProviderId, Session},
     storage::{Account, Snapshot, Store, StoreError},
 };
 
 use super::{
     ActiveSession, HomeContent, Intent, Issue, Request, home::read_snapshot, input_issue,
-    missing_account,
+    missing_account, recovery::restore_connection,
 };
+
+#[cfg(test)]
+mod connected_tests;
 
 #[derive(Clone)]
 pub(crate) struct HomeSourceRequest(Request);
+
+pub(crate) enum HomeSourceOutcome {
+    Content(HomeContent),
+    Obsolete { still_connected: bool },
+}
 
 impl Default for HomeSourceRequest {
     fn default() -> Self {
@@ -30,6 +38,38 @@ impl HomeSourceRequest {
 
     pub(crate) fn cancel(&self) {
         self.0.retire();
+    }
+
+    fn connected_source_current(&self, store: &Store, account: &Account) -> Result<(), Issue> {
+        current_account(store, account.provider, Some(&account.profile.id))?;
+        self.0.check_cancelled()
+    }
+
+    fn finish_connected_source(
+        &self,
+        store: &Store,
+        binding: &Account,
+        result: Result<HomeUpdate, ProviderError>,
+    ) -> Result<HomeSourceOutcome, Issue> {
+        self.0.check_cancelled()?;
+        if result
+            .as_ref()
+            .is_err_and(|error| error.kind == ErrorKind::Revoked)
+        {
+            store.forget_music_account(binding)?;
+        }
+        let content = self.0.bound_home_content(store, binding, result);
+        let current = store.account(binding.provider, &binding.profile.id)?;
+        self.0.check_cancelled()?;
+        if current
+            .as_ref()
+            .is_none_or(|account| account.credential_ref != binding.credential_ref)
+        {
+            return Ok(HomeSourceOutcome::Obsolete {
+                still_connected: current.is_some(),
+            });
+        }
+        content.map(HomeSourceOutcome::Content)
     }
 
     pub(crate) fn cached(
@@ -67,6 +107,80 @@ impl HomeSourceRequest {
         self.0.check_cancelled()?;
         Ok(content)
     }
+}
+
+pub(crate) async fn refresh_connected_feed(
+    request: HomeSourceRequest,
+    cached: Sender<Snapshot>,
+    provider: ProviderId,
+    profile: String,
+) -> Result<HomeSourceOutcome, Issue> {
+    refresh_connected_feed_with(
+        request,
+        cached,
+        provider,
+        profile,
+        Store::open_default,
+        |store, account, cancelled| restore_connection(store, account, cancelled, false),
+    )
+    .await
+}
+
+async fn refresh_connected_feed_with(
+    request: HomeSourceRequest,
+    cached: Sender<Snapshot>,
+    provider: ProviderId,
+    profile: String,
+    open: impl FnOnce() -> Result<Store, StoreError> + Send + 'static,
+    restore: impl FnOnce(&Store, &Account, &AtomicBool) -> Result<(Session, Account), Issue>
+    + Send
+    + 'static,
+) -> Result<HomeSourceOutcome, Issue> {
+    let prepare = request.clone();
+    let (store, account) = crate::runtime::database()
+        .spawn(move || {
+            let store = open().map_err(Issue::Storage)?;
+            if let Ok(Some(snapshot)) = prepare.cached(&store, provider, Some(&profile)) {
+                let _ = cached.try_send(snapshot);
+            }
+            prepare.0.check_cancelled()?;
+            let account = store
+                .account(provider, &profile)?
+                .ok_or_else(missing_account)?;
+            Ok::<_, Issue>((store, account))
+        })
+        .await?;
+
+    let account_request = request.clone();
+    let (store, account, restored) = crate::runtime::network()
+        .spawn(move || {
+            let restored = restore(&store, &account, account_request.0.cancel_flag());
+            (store, account, restored)
+        })
+        .await;
+
+    let check = request.clone();
+    let (store, ready) = crate::runtime::database()
+        .spawn(move || {
+            let ready = check.0.prepare_restored_home(&store, &account, restored)?;
+            if matches!(ready, ControlFlow::Break(_)) {
+                check.connected_source_current(&store, &account)?;
+            }
+            Ok::<_, Issue>((store, ready))
+        })
+        .await?;
+    let (session, binding) = match ready {
+        ControlFlow::Break((_, content)) => return Ok(HomeSourceOutcome::Content(content)),
+        ControlFlow::Continue(ready) => ready,
+    };
+
+    let fetch = request.clone();
+    let result = crate::runtime::network()
+        .spawn(move || providers::load_home(&session, fetch.0.cancel_flag()))
+        .await;
+    crate::runtime::database()
+        .spawn(move || request.finish_connected_source(&store, &binding, result))
+        .await
 }
 
 pub(crate) async fn refresh_guest_feed(
@@ -389,7 +503,51 @@ mod tests {
         );
         assert_eq!(
             store.cache(CacheScope::Account(provider, "own")).unwrap(),
-            Some(fresh)
+            Some(fresh.clone())
+        );
+
+        let revoked = || {
+            Err(ProviderError {
+                kind: ErrorKind::Revoked,
+                message: "Revoked fixture".into(),
+            })
+        };
+        assert!(matches!(
+            request.finish_connected_source(&store, &old, revoked()),
+            Ok(HomeSourceOutcome::Obsolete {
+                still_connected: true
+            })
+        ));
+        assert_eq!(
+            store.preferred_account(provider).unwrap(),
+            Some(current.clone())
+        );
+        assert!(!store.account_revoked(&current).unwrap());
+        assert_eq!(
+            store.cache(CacheScope::Account(provider, "own")).unwrap(),
+            Some(fresh.clone())
+        );
+
+        let network_error = ProviderError {
+            kind: ErrorKind::Network,
+            message: "Network fixture".into(),
+        };
+        assert!(matches!(
+            request.finish_connected_source(&store, &current, Err(network_error)),
+            Ok(HomeSourceOutcome::Content(HomeContent::Cached { snapshot, issue: Issue::Provider(error) }))
+                if snapshot == fresh && error.kind == ErrorKind::Network
+        ));
+
+        assert!(matches!(
+            request.finish_connected_source(&store, &current, revoked()),
+            Ok(HomeSourceOutcome::Content(HomeContent::Empty(Issue::Provider(error)))) if error.kind == ErrorKind::Revoked
+        ));
+        assert!(store.account_revoked(&current).unwrap());
+        assert!(
+            store
+                .cache(CacheScope::Account(provider, "own"))
+                .unwrap()
+                .is_none()
         );
     }
 

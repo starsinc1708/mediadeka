@@ -4,7 +4,10 @@ use gpui::{Context, Task};
 
 use crate::{
     providers::{ErrorKind, ProviderId},
-    state::{ActiveSession, ConnectionCheck, HomeContent, HomeSourceRequest, HomeView, Issue},
+    state::{
+        ActiveSession, ConnectionCheck, HomeContent, HomeSourceOutcome, HomeSourceRequest,
+        HomeView, Issue,
+    },
     storage::{Snapshot, Store},
 };
 
@@ -58,7 +61,7 @@ impl FeedSource {
 pub(super) struct Feeds(BTreeMap<FeedSource, Entry>);
 
 struct Entry {
-    content: HomeContent,
+    content: Option<HomeContent>,
     job: Option<Job>,
 }
 
@@ -83,6 +86,9 @@ impl<'a> Feed<'a> {
     pub(super) fn status(self) -> &'static str {
         if self.refreshing || matches!(self.content, Some(HomeContent::Loading)) {
             return "Обновляется";
+        }
+        if self.content.is_none() {
+            return "Отключено";
         }
         match self.issue() {
             Some(Issue::Provider(error)) if error.needs_sign_in() => "Нужен вход",
@@ -129,7 +135,13 @@ fn can_retry_feed(content: &HomeContent) -> bool {
 impl Feeds {
     #[cfg(feature = "capture")]
     pub(super) fn set_for_capture(&mut self, source: FeedSource, content: HomeContent) {
-        self.0.insert(source, Entry { content, job: None });
+        self.0.insert(
+            source,
+            Entry {
+                content: Some(content),
+                job: None,
+            },
+        );
     }
 
     pub(super) fn get<'a>(
@@ -147,7 +159,7 @@ impl Feeds {
         }
         let entry = self.0.get(source);
         Feed {
-            content: entry.map(|entry| &entry.content),
+            content: entry.and_then(|entry| entry.content.as_ref()),
             refreshing: entry.is_none_or(|entry| entry.job.is_some()),
         }
     }
@@ -198,7 +210,8 @@ impl MainView {
                     }
                 } else if let Some(entry) = self.home.feeds.0.get_mut(&source)
                     && entry.job.is_none()
-                    && entry.content.connection_problem(error)
+                    && let Some(content) = &mut entry.content
+                    && content.connection_problem(error)
                 {
                     cx.notify();
                 }
@@ -273,26 +286,35 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         let entry = self.home.feeds.0.entry(source.clone()).or_insert(Entry {
-            content: HomeContent::Loading,
+            content: Some(HomeContent::Loading),
             job: None,
         });
         if entry.job.is_some() {
             return;
         }
+        entry.content.get_or_insert(HomeContent::Loading);
         let request = Arc::new(request);
         let work = request.clone();
         let query = source.clone();
         let task = cx.spawn(async move |view, cx| {
             let (sender, receiver) = async_channel::bounded(1);
             let cached_request = work.clone();
-            let result = if !update_active
+            let result = if !update_active && let Some(profile) = query.profile.clone() {
+                cx.background_executor().spawn(crate::state::refresh_connected_feed(
+                    (*cached_request).clone(),
+                    sender,
+                    query.provider,
+                    profile,
+                ))
+            } else if !update_active
                 && query.provider == ProviderId::YouTubeMusic
                 && query.profile.is_none()
             {
-                cx.background_executor().spawn(crate::state::refresh_guest_feed(
-                    (*cached_request).clone(),
-                    sender,
-                ))
+                cx.background_executor().spawn(async move {
+                    crate::state::refresh_guest_feed((*cached_request).clone(), sender)
+                        .await
+                        .map(HomeSourceOutcome::Content)
+                })
             } else {
                 cx.background_executor().spawn(crate::runtime::network().spawn(move || {
                     let store = Store::open_default().map_err(Issue::Storage)?;
@@ -302,15 +324,15 @@ impl MainView {
                         let _ = sender.try_send(snapshot);
                     }
                     drop(sender);
-                    cached_request.refresh(&store, query.provider, query.profile.as_deref())
+                    cached_request.refresh(&store, query.provider, query.profile.as_deref()).map(HomeSourceOutcome::Content)
                 }))
             };
             if let Ok(snapshot) = receiver.recv().await {
                 let _ = view.update(cx, |view, cx| {
                     if let Some(entry) = view.home.feeds.entry_for(&source, &work)
-                        && matches!(entry.content, HomeContent::Loading)
+                        && matches!(entry.content, Some(HomeContent::Loading))
                     {
-                        entry.content = HomeContent::Fresh(snapshot);
+                        entry.content = Some(HomeContent::Fresh(snapshot));
                         cx.notify();
                     }
                 });
@@ -320,7 +342,8 @@ impl MainView {
                 if update_active {
                     if view.home.feeds.entry_for(&source, &work).is_some() {
                         view.home.feeds.0.remove(&source);
-                        if let (Ok(content), Some(profile)) = (result, source.profile.as_deref())
+                        if let (Ok(HomeSourceOutcome::Content(content)), Some(profile)) =
+                            (result, source.profile.as_deref())
                             && view.state.replace_connection_feed(source.provider, profile, content)
                         {
                             cx.notify();
@@ -328,26 +351,35 @@ impl MainView {
                     }
                     return;
                 }
+                let next = match result {
+                    Ok(HomeSourceOutcome::Content(content)) => content,
+                    Ok(HomeSourceOutcome::Obsolete { still_connected }) => {
+                        if let Some(reschedule) = view.home.feeds.finish_obsolete(&source, &work, still_connected) {
+                            if reschedule {
+                                view.sync_home_sources(cx);
+                            }
+                            cx.notify();
+                        }
+                        return;
+                    }
+                    Err(issue) => HomeContent::Empty(issue),
+                };
                 if let Some(entry) = view.home.feeds.entry_for(&source, &work) {
-                    let next = match result {
-                        Ok(content) => content,
-                        Err(issue) => HomeContent::Empty(issue),
-                    };
-                    entry.content = match (
+                    entry.content = Some(match (
                         next,
-                        std::mem::replace(&mut entry.content, HomeContent::Loading),
+                        entry.content.take(),
                     ) {
                         (HomeContent::Empty(issue), before)
                             if !matches!(&issue, Issue::Provider(error) if error.kind == ErrorKind::Revoked) => match before {
-                            HomeContent::Fresh(snapshot)
+                            Some(HomeContent::Fresh(snapshot)
                             | HomeContent::Cached { snapshot, .. }
-                            | HomeContent::Partial { snapshot, .. } => {
+                            | HomeContent::Partial { snapshot, .. }) => {
                                 HomeContent::Cached { snapshot, issue }
                             }
                             _ => HomeContent::Empty(issue),
                         },
                         (content, _) => content,
-                    };
+                    });
                     entry.job = None;
                     cx.notify();
                 }
@@ -362,6 +394,25 @@ impl MainView {
 }
 
 impl Feeds {
+    fn finish_obsolete(
+        &mut self,
+        source: &FeedSource,
+        request: &Arc<HomeSourceRequest>,
+        still_connected: bool,
+    ) -> Option<bool> {
+        let entry = self.entry_for(source, request)?;
+        entry.job = None;
+        if entry.content.as_ref().and_then(snapshot).is_some() {
+            return Some(false);
+        }
+        if still_connected {
+            self.0.remove(source);
+        } else {
+            entry.content = None;
+        }
+        Some(still_connected)
+    }
+
     fn entry_for(
         &mut self,
         source: &FeedSource,
@@ -373,5 +424,71 @@ impl Feeds {
                 .as_ref()
                 .is_some_and(|job| Arc::ptr_eq(&job.request, request))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn obsolete_feed_removes_only_the_owned_cold_rebind() {
+        let source = FeedSource {
+            provider: ProviderId::Jellyfin,
+            profile: Some("fixture".into()),
+        };
+        let mut feeds = Feeds::default();
+        let first = Arc::new(HomeSourceRequest::default());
+        let replacement = Arc::new(HomeSourceRequest::default());
+        let job = |request: &Arc<HomeSourceRequest>| Job {
+            request: request.clone(),
+            _task: Task::ready(()),
+        };
+        feeds.0.insert(
+            source.clone(),
+            Entry {
+                content: Some(HomeContent::Loading),
+                job: Some(job(&first)),
+            },
+        );
+        assert_eq!(feeds.finish_obsolete(&source, &replacement, true), None);
+        assert!(feeds.entry_for(&source, &first).is_some());
+        assert_eq!(feeds.finish_obsolete(&source, &first, true), Some(true));
+        assert!(!feeds.0.contains_key(&source));
+
+        feeds.0.insert(
+            source.clone(),
+            Entry {
+                content: Some(HomeContent::Loading),
+                job: Some(job(&replacement)),
+            },
+        );
+        assert_eq!(feeds.finish_obsolete(&source, &first, true), None);
+        assert_eq!(
+            feeds.finish_obsolete(&source, &replacement, false),
+            Some(false)
+        );
+        let detached = &feeds.0[&source];
+        assert!(detached.job.is_none() && detached.content.is_none());
+
+        let snapshot = Snapshot::received(crate::providers::Home {
+            title: "Visible preview".into(),
+            items: Vec::new(),
+            sections: Vec::new(),
+        });
+        let shown = Arc::new(HomeSourceRequest::default());
+        feeds.0.insert(
+            source.clone(),
+            Entry {
+                content: Some(HomeContent::Fresh(snapshot.clone())),
+                job: Some(job(&shown)),
+            },
+        );
+        assert_eq!(feeds.finish_obsolete(&source, &shown, true), Some(false));
+        assert_eq!(
+            feeds.0[&source].content.as_ref().and_then(super::snapshot),
+            Some(&snapshot)
+        );
+        assert!(feeds.0[&source].job.is_none());
     }
 }

@@ -53,6 +53,8 @@ pub(crate) use collection_listening::CollectionRecord;
 pub(crate) use genius::GENIUS_BUSY_OBSERVED;
 pub(crate) use genius::{GeniusSession, GeniusSnapshot, GeniusSnapshotKind};
 pub(crate) use history::{HistoryRecord, LIMIT as HISTORY_LIMIT, LocalTimestamp};
+#[cfg(test)]
+pub(crate) use home_cache::{CONNECTED_FEED_TEST_CHILD, HOME_CACHE_BUSY_OBSERVED};
 pub(crate) use home_cache::{CacheScope, Snapshot};
 pub(crate) use local_changes::{LocalChange, LocalChangeReceipt, LocalChangeState};
 pub(crate) use lyrics::LyricsSnapshotSave;

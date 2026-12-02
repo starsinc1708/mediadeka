@@ -5,7 +5,9 @@ mod recovery;
 #[cfg(all(test, windows))]
 mod recovery_tests;
 
-pub(crate) use home_sources::{HomeSourceRequest, refresh_guest_feed};
+pub(crate) use home_sources::{
+    HomeSourceOutcome, HomeSourceRequest, refresh_connected_feed, refresh_guest_feed,
+};
 pub(crate) use maintenance::{ConnectionCheck, ConnectionMaintenance};
 
 use std::sync::{

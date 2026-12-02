@@ -6,6 +6,20 @@ use crate::providers::{Home, ProviderId};
 
 use super::{Account, Result, Store, commit_if_current};
 
+#[cfg(test)]
+pub(crate) static HOME_CACHE_BUSY_OBSERVED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+pub(crate) const CONNECTED_FEED_TEST_CHILD: &str = "MEDIADEKA_TEST_CONNECTED_FEED_POOLS";
+
+#[cfg(test)]
+fn observe_home_cache_busy(attempt: i32) -> bool {
+    HOME_CACHE_BUSY_OBSERVED.store(true, std::sync::atomic::Ordering::Release);
+    std::thread::sleep(Duration::from_millis(5));
+    attempt < 500
+}
+
 const MAX_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
 
 pub(super) const SNAPSHOT_BUDGET_MIGRATION: &str = "DELETE FROM home_cache
@@ -98,6 +112,10 @@ impl Store {
     ) -> Result<bool> {
         let payload = serde_json::to_string(&snapshot.home)?;
         let mut connection = self.connect()?;
+        #[cfg(test)]
+        if std::env::var_os(CONNECTED_FEED_TEST_CHILD).is_some() {
+            connection.busy_handler(Some(observe_home_cache_busy))?;
+        }
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if !current_binding(&transaction, account)? {
             return Ok(false);
