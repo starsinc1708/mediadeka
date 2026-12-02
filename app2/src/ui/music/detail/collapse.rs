@@ -373,6 +373,7 @@ impl MainView {
                 },
             );
         let surface = ScrollSurface::Area(self.scroll.clone());
+        let on_scroll = self.workspace_scroll_input(cx);
         Some(hero.render(
             HeroHeader {
                 id: "music-object-hero",
@@ -391,7 +392,10 @@ impl MainView {
             artwork,
             actions,
             extras,
-            move |_, window, cx| scroll_to_hero_top(surface.clone(), window, cx),
+            move |_, window, cx| {
+                on_scroll(cx);
+                scroll_to_hero_top(surface.clone(), window, cx);
+            },
             cx,
         ))
     }

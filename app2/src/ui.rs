@@ -1086,6 +1086,9 @@ impl MainView {
         )
         .side_fade(side)
         .under_header(header_height)
+        .when(header_height > px(0.), |viewport| {
+            viewport.on_header_scroll(self.workspace_scroll_input(cx))
+        })
     }
 }
 

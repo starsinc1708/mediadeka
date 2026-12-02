@@ -6,8 +6,11 @@ sources:
   - app2/src/ui/workspace.rs
   - app2/src/ui/workspace/routes.rs
   - app2/src/ui/workspace/scrolling.rs
+  - app2/src/ui/components/scroll_viewport.rs
   - app2/src/ui/music/catalog_route.rs
   - app2/src/ui/music/detail.rs
+  - app2/src/ui/music/detail/artist_sections.rs
+  - app2/src/ui/music/detail/collapse.rs
   - app2/src/ui/music/artist_profile.rs
   - app2/src/ui/music/release_profile.rs
 depends_on:
@@ -46,8 +49,9 @@ fn show_route_with(&mut self, immediate: bool, cx: &mut Context<Self>);
   применяются к активному Detail. Во время загрузки позиция остаётся ожидающей,
   пока раскладка не отобразит её целиком. Уход до этого сохраняет позицию в
   истории. После завершения загрузки применяется доступная граница прокрутки.
-  Ручная прокрутка содержимого страницы отменяет ожидающее восстановление и
-  сохраняется при следующем переходе по истории.
+  Ручная прокрутка, включая колесо над закреплённой шапкой, возвращение наверх
+  и переход к разделу исполнителя, отменяет ожидающее восстановление. История
+  сохраняет позицию, выбранную пользователем.
   Если фокус ушёл из рабочей области страницы, цель ждёт следующего перехода
   по истории. Штатное сохранение маршрута продолжается в фоновой записи.
 - Вставка адреса `mediadeka://` или публичной ссылки резолвится в фоне; результат
@@ -74,8 +78,11 @@ flowchart LR
 - `app2/src/ui/workspace.rs`
 - `app2/src/ui/workspace/routes.rs`
 - `app2/src/ui/workspace/scrolling.rs`
+- `app2/src/ui/components/scroll_viewport.rs`
 - `app2/src/ui/music/catalog_route.rs`
 - `app2/src/ui/music/detail.rs`
+- `app2/src/ui/music/detail/artist_sections.rs`
+- `app2/src/ui/music/detail/collapse.rs`
 - `app2/src/ui/music/artist_profile.rs`
 - `app2/src/ui/music/release_profile.rs`
 

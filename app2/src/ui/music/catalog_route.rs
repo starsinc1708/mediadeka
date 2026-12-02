@@ -173,7 +173,10 @@ mod tests {
         sync::{Arc, atomic::AtomicBool},
     };
 
-    use gpui::{AnyWindowHandle, ScrollHandle, TestAppContext, div, prelude::*, px};
+    use gpui::{
+        AnyWindowHandle, Entity, InputEvent, ScrollDelta, ScrollWheelEvent, TestAppContext, div,
+        point, prelude::*, px,
+    };
 
     use crate::{
         appearance::Appearance,
@@ -188,16 +191,14 @@ mod tests {
 
     use super::*;
 
-    struct CachedRelease(ScrollHandle);
+    struct CachedRelease(Entity<MainView>);
 
     impl Render for CachedRelease {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .id("cached-release-scroll")
-                .size(px(100.))
-                .overflow_y_scroll()
-                .track_scroll(&self.0)
-                .child(div().h(px(118.)).w_full())
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let viewport = self.0.update(cx, |view, cx| {
+                view.scroll_area(div().h(px(118.)).w_full(), px(20.), window, cx)
+            });
+            div().size(px(100.)).flex().flex_col().child(viewport)
         }
     }
 
@@ -219,27 +220,7 @@ mod tests {
         let link = Destination::Object(target(ObjectKind::Artist, "33".into()));
         let offset = px(72.);
         let page = |target: &MusicTarget| ScopedPage {
-            page: Arc::new(MusicPage {
-                reference: target.object.clone(),
-                title: target.title.clone(),
-                artists: Vec::new(),
-                artist_credits: Vec::new(),
-                artwork: None,
-                url: None,
-                album: None,
-                album_ref: None,
-                year: None,
-                duration: None,
-                version: None,
-                isrc: None,
-                barcode: None,
-                tracks: Vec::new(),
-                track_play_counts: Default::default(),
-                releases: Vec::new(),
-                single: false,
-                artist_details: None,
-                release_details: None,
-            }),
+            page: Arc::new(MusicPage::new(target.object.clone(), target.title.clone())),
             profile: None,
             receipt: None,
         };
@@ -248,10 +229,8 @@ mod tests {
             crate::ui::theme::install(cx);
             MainView::new(window, cx, false, Some(true), Appearance::default())
         });
-        let scroll = window
-            .update(&mut context, |view, _, _| view.scroll.clone())
-            .unwrap();
-        let cached_release = context.add_window(|_, _| CachedRelease(scroll));
+        let view = window.update(&mut context, |_, _, cx| cx.entity()).unwrap();
+        let cached_release = AnyWindowHandle::from(context.add_window(|_, _| CachedRelease(view)));
         window
             .update(&mut context, |view, window, cx| {
                 view.workspace.routes.push(Route::Catalog {
@@ -296,7 +275,7 @@ mod tests {
                 assert_eq!(view.scroll.offset().y, -offset);
             })
             .unwrap();
-        AnyWindowHandle::from(cached_release)
+        cached_release
             .update(&mut context, |_, window, cx| window.draw(cx).clear(cx))
             .unwrap();
         window
@@ -332,6 +311,43 @@ mod tests {
                 view.music.object = Some(detail);
                 let focus = view.release_link_focus("related-artist", &link).unwrap();
                 assert!(view.take_release_link_focus() == Some(focus));
+
+                let saved = view.release_location(offset).unwrap();
+                view.workspace.routes.remember(PageState::Release(saved));
+                view.restore_scroll_state();
+                view.settle_pending_scroll(window, cx);
+            })
+            .unwrap();
+        cached_release
+            .update(&mut context, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                for (delta, propagate) in [
+                    (point(px(13.), px(0.)), true),
+                    (point(px(0.), px(13.)), false),
+                ] {
+                    let result = window.dispatch_event(
+                        ScrollWheelEvent {
+                            position: point(px(50.), px(10.)),
+                            delta: ScrollDelta::Pixels(delta),
+                            ..Default::default()
+                        }
+                        .to_platform_input(),
+                        cx,
+                    );
+                    assert_eq!(result.propagate, propagate);
+                }
+            })
+            .unwrap();
+        window
+            .update(&mut context, |view, window, cx| {
+                assert_eq!(view.scroll.offset().y, -px(5.));
+                view.settle_pending_scroll(window, cx);
+                assert_eq!(view.scroll.offset().y, -px(5.));
+                view.remember_page_state(cx);
+                let PageState::Release(saved) = view.workspace.routes.state() else {
+                    panic!("expected a release location after scrolling the header");
+                };
+                assert_eq!(saved.scroll, px(5.));
                 view.workspace.routes.step(true);
                 assert!(view.workspace.routes.current() == &Route::History);
             })

@@ -12,8 +12,8 @@ mod toolbar;
 use std::cell::Cell;
 
 use gpui::{
-    AnyElement, Context, Div, FocusHandle, IntoElement, Pixels, Role, SpanId, Window, div, point,
-    prelude::*, px,
+    AnyElement, App, Context, Div, FocusHandle, IntoElement, Pixels, Role, SpanId, Window, div,
+    point, prelude::*, px,
 };
 
 use crate::state::{HomeContent, HomeView, Intent, Screen};
@@ -661,6 +661,21 @@ impl MainView {
 
     pub(in crate::ui) fn cancel_workspace_scroll_restore(&mut self) {
         self.workspace.take_pending_scroll();
+    }
+
+    pub(in crate::ui) fn workspace_scroll_input(
+        &self,
+        cx: &Context<Self>,
+    ) -> impl Fn(&mut App) + use<> {
+        let view = cx.weak_entity();
+        let selection = self.workspace.routes.selection().0;
+        move |cx| {
+            let _ = view.update(cx, |view, _| {
+                if view.workspace.routes.selection().0 == selection {
+                    view.cancel_workspace_scroll_restore();
+                }
+            });
+        }
     }
 
     /// Apply a restored scroll position once the page that owns it has data.

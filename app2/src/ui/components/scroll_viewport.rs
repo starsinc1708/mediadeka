@@ -31,6 +31,7 @@ pub(in crate::ui) struct FluidScrollViewport {
     density: Density,
     side: Pixels,
     header: Pixels,
+    on_header_scroll: Option<Box<dyn Fn(&mut App)>>,
 }
 
 impl FluidScrollViewport {
@@ -47,6 +48,7 @@ impl FluidScrollViewport {
             density,
             side: Pixels::ZERO,
             header: Pixels::ZERO,
+            on_header_scroll: None,
         }
     }
 
@@ -60,6 +62,14 @@ impl FluidScrollViewport {
     /// layout. Only the exposed part of the viewport paints or accepts clicks.
     pub(in crate::ui) fn under_header(mut self, height: Pixels) -> Self {
         self.header = height;
+        self
+    }
+
+    pub(in crate::ui) fn on_header_scroll(
+        mut self,
+        on_scroll: impl Fn(&mut App) + 'static,
+    ) -> Self {
+        self.on_header_scroll = Some(Box::new(on_scroll));
         self
     }
 
@@ -139,11 +149,17 @@ impl Element for FluidScrollViewport {
     ) {
         if let Some(header) = header.take() {
             let surface = self.surface.clone();
+            let on_scroll = self.on_header_scroll.take();
             window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+                let delta = event.delta.pixel_delta(px(20.)).y;
                 if phase == DispatchPhase::Bubble
                     && header.should_handle_scroll(window)
-                    && surface.set_offset(surface.offset() - event.delta.pixel_delta(px(20.)).y)
+                    && delta != Pixels::ZERO
+                    && surface.set_offset(surface.offset() - delta)
                 {
+                    if let Some(on_scroll) = &on_scroll {
+                        on_scroll(cx);
+                    }
                     cx.stop_propagation();
                     window.refresh();
                 }

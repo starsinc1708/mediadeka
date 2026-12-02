@@ -8,7 +8,7 @@ mod related_acceptance;
 pub(in crate::ui) mod sticky_hero;
 pub(super) mod track_release;
 
-use std::{borrow::Cow, sync::Arc};
+use std::{borrow::Cow, rc::Rc, sync::Arc};
 
 use gpui::{Context, FontWeight, IntoElement, Role, accesskit::Toggled, div, prelude::*, px, rgb};
 use guise::{Button, Icon, IconName, Size, Variant};
@@ -1196,6 +1196,7 @@ impl MainView {
                     compact,
                     section_gap: px(if feature { 28. } else { 13. }),
                     scroll: self.scroll.clone(),
+                    on_scroll: Rc::new(self.workspace_scroll_input(cx)),
                     clearance,
                     material: controls,
                 });

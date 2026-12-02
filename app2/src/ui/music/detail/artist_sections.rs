@@ -103,6 +103,7 @@ impl Anchor {
         material: Material,
         scroll: ScrollHandle,
         clearance: Pixels,
+        on_scroll: Rc<dyn Fn(&mut App)>,
     ) -> Stateful<Div> {
         let top = self.top.clone();
         let focus = self.focus.clone();
@@ -110,6 +111,7 @@ impl Anchor {
             move |_, window, cx| {
                 if let Some(top) = top.get() {
                     let target = scroll_offset(&scroll) + top - scroll.bounds().top() - clearance;
+                    on_scroll(cx);
                     set_handle_offset(&scroll, target);
                     window.focus(&focus, cx);
                     window.refresh();
@@ -129,6 +131,7 @@ pub(super) struct ArtistSections {
     pub compact: bool,
     pub section_gap: Pixels,
     pub scroll: ScrollHandle,
+    pub on_scroll: Rc<dyn Fn(&mut App)>,
     pub clearance: Pixels,
     pub material: Material,
 }
@@ -161,6 +164,7 @@ impl RenderOnce for ArtistSections {
                     self.material,
                     self.scroll.clone(),
                     self.clearance + px(space::SM),
+                    self.on_scroll.clone(),
                 ));
                 anchor.body(body, self.material)
             })
@@ -191,7 +195,8 @@ impl RenderOnce for ArtistSections {
                         }))
                         .child(
                             section_link("artist-section-overview", "Обзор", 0, self.material)
-                                .on_activate(move |_, window, _| {
+                                .on_activate(move |_, window, cx| {
+                                    (self.on_scroll)(cx);
                                     if set_handle_offset(&self.scroll, Pixels::ZERO) {
                                         window.refresh();
                                     }
