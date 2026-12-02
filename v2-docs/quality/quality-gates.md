@@ -4,6 +4,7 @@ status: implemented
 type: architecture
 sources:
   - app2/xtask/src/main.rs
+  - app2/scripts/check-native-e2e.ps1
   - app2/examples/capture_window/studio/visibility_power.rs
   - app2/examples/capture_window/startup_timing.rs
   - app2/src/ui/workspace/startup.rs
@@ -49,7 +50,7 @@ cargo xtask quality --test
 | --- | --- |
 | `--fast` | Статические гейты, тесты xtask, fmt check, `cargo check --all-targets` |
 | `--integration` | Библиотечный набор с локальными интеграционными сценариями |
-| `--e2e` | Навигация, libmpv/WASAPI, восстановление очереди, prefetch на Windows |
+| `--e2e` | Навигация, Tab в виртуальной истории, libmpv/WASAPI, восстановление очереди, prefetch на Windows |
 | `--smoke` | Сборка и нативное открытие и закрытие окна на Windows |
 | `--performance` | D3D11 capture High, кадры и JSON-профиль 1920 × 1080 |
 | `--full` или без флагов | Статические гейты, fmt, Clippy, библиотечный набор и тесты xtask |

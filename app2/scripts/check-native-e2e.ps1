@@ -30,6 +30,11 @@ if ($Scenario -contains 'Navigation') {
         Test = 'ui::music::detail::related_acceptance::large_objects::large_object_scrolls_into_virtual_rows'
         Environment = @{ MEDIADEKA_NATIVE_RELATED_EVIDENCE = $evidence }
     }
+    $cases += @{
+        Name = 'history-tab'
+        Test = 'ui::history::focus_tests::native_history_tab_crosses_both_viewport_edges'
+        Environment = @{}
+    }
 }
 if ($Scenario -contains 'Playback') {
     $cases += @{
