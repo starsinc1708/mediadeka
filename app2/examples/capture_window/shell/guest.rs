@@ -32,10 +32,19 @@ pub(super) async fn capture_routes(
     activate_accessibility(raw, cx)?;
 
     window.update(cx, |view, window, cx| {
+        view.start_local_guest_for_capture(window, cx);
+    })?;
+    capture.activate("home-page", cx)?;
+    require(
+        home_selected(&capture.snapshot(cx)?),
+        "Не удалось открыть «Главную» из готовой гостевой оболочки.",
+    )?;
+    window.update(cx, |view, window, cx| {
         view.start_home_skeleton_for_capture(window, cx);
     })?;
     capture.frame("home-loading", cx, |tree| {
-        status(tree, "home-skeleton", "Загружаем подборку")
+        home_selected(tree)
+            && status(tree, "home-skeleton", "Загружаем подборку")
             && absent(
                 tree,
                 &["home-empty-tracks", "home-empty-notice", "home-item-0"],
@@ -46,7 +55,8 @@ pub(super) async fn capture_routes(
         view.start_local_guest_for_capture(window, cx);
     })?;
     capture.frame("home-empty", cx, |tree| {
-        status(tree, "home-empty-tracks", "В подборке пока ничего нет")
+        home_selected(tree)
+            && status(tree, "home-empty-tracks", "В подборке пока ничего нет")
             && absent(tree, &["home-skeleton", "home-empty-notice", "home-item-0"])
     })?;
 
@@ -76,7 +86,8 @@ pub(super) async fn capture_routes(
         })?;
     }
     capture.frame("guest-ready", cx, |tree| {
-        node_label(tree, "home-section-0") == Some("Знакомство с музыкой")
+        home_selected(tree)
+            && node_label(tree, "home-section-0") == Some("Знакомство с музыкой")
             && node_label(tree, "home-item-0") == Some("Тихие улицы")
             && node_label(tree, "home-item-1") == Some("Отражения в окнах")
             && absent(
@@ -90,8 +101,9 @@ pub(super) async fn capture_routes(
         view.show_local_guest_issue_for_capture(window, cx);
     })?;
     capture.frame("guest-error", cx, |tree| {
-        node(tree, "home-empty-notice")
-            .is_some_and(|notice| notice["aria"]["value"] == "Гостевая подборка недоступна.")
+        home_selected(tree)
+            && node(tree, "home-empty-notice")
+                .is_some_and(|notice| notice["aria"]["value"] == "Гостевая подборка недоступна.")
             && button(tree, "home-retry", "Повторить")
             && absent(tree, &["home-skeleton", "home-empty-tracks", "home-item-0"])
     })?;
@@ -265,6 +277,10 @@ impl Capture<'_> {
             "Тихий захват активировал транспорт.",
         )
     }
+}
+
+fn home_selected(tree: &Value) -> bool {
+    node(tree, "home-page").is_some_and(|link| link["aria"]["toggled"] == "True")
 }
 
 fn collection_empty(tree: &Value, title: &str) -> bool {
