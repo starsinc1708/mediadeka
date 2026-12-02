@@ -5,6 +5,7 @@ type: architecture
 sources:
   - app2/src/storage.rs
   - app2/src/storage/credential_cleanup.rs
+  - app2/src/storage/home_cache.rs
   - app2/src/storage/library_projection.rs
   - app2/src/storage/lyrics.rs
   - app2/src/storage/playlists.rs
@@ -46,6 +47,8 @@ journal_mode = WAL;
 - Таблицы `STRICT` с CHECK-ограничениями; внешние ключи включены.
 - Записи выполняются в транзакции `Immediate`.
 - `account_source` допускает один подключённый профиль на площадку.
+  При смене привязки или отключении SQLite удаляет только домашний снимок
+  прежнего аккаунта. Гостевой снимок сохраняется.
 - `credential_staging` хранит цели незавершённых записей vault.
   `credential_cleanup` хранит цели для удаления после замены или отключения.
   Транзакция публикации удаляет новую цель из staging и добавляет

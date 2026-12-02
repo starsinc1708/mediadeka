@@ -180,6 +180,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[credential_cleanup::MIGRATION],
     &[video_resume::MIGRATION],
     &[lyrics::SNAPSHOT_BUDGET_MIGRATION],
+    &[home_cache::SNAPSHOT_BUDGET_MIGRATION],
 ];
 
 #[derive(Clone, Debug)]
@@ -382,6 +383,9 @@ impl Store {
                 }
                 if migrations.contains(&lyrics::SNAPSHOT_BUDGET_MIGRATION) {
                     lyrics::install_lyrics_snapshot_budget(&transaction)?;
+                }
+                if migrations.contains(&home_cache::SNAPSHOT_BUDGET_MIGRATION) {
+                    home_cache::install_home_snapshot_budget(&transaction)?;
                 }
                 transaction.pragma_update(None, "user_version", index as i64 + 1)?;
             }
