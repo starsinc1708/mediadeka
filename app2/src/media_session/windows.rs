@@ -2,11 +2,12 @@
 
 use std::{
     num::NonZeroIsize,
+    sync::{Arc, Mutex, PoisonError},
     thread,
     time::{Duration, Instant},
 };
 
-use async_channel::{Receiver, Sender};
+use async_channel::{Receiver, Sender, TryRecvError};
 use raw_window_handle::RawWindowHandle;
 use windows::{
     Foundation::{TimeSpan, TypedEventHandler, Uri},
@@ -31,6 +32,8 @@ use super::{MediaCommand, MediaSnapshot, MediaState};
 
 const TIMELINE_INTERVAL: Duration = Duration::from_secs(1);
 const TIMELINE_JUMP: Duration = Duration::from_secs(1);
+const PUBLISH_RETRY_DELAY: Duration = Duration::from_millis(100);
+const PUBLISH_RETRIES: u8 = 2;
 
 pub(super) struct Session {
     snapshots: Sender<Option<MediaSnapshot>>,
@@ -83,20 +86,50 @@ fn run(
     if pending.is_closed() {
         return Ok(());
     }
+    let runtime = snapshot_runtime()?;
     let mut panel = Panel::new(HWND(hwnd.get() as *mut _), commands)?;
-    apply_snapshots(pending, |snapshot| panel.apply(snapshot));
+    runtime.block_on(apply_snapshots(pending, |snapshot| panel.apply(snapshot)));
     Ok(())
 }
 
-fn apply_snapshots(
+fn snapshot_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+}
+
+async fn apply_snapshots(
     pending: Receiver<Option<MediaSnapshot>>,
-    mut apply: impl FnMut(Option<&MediaSnapshot>),
+    mut apply: impl FnMut(Option<&MediaSnapshot>) -> bool,
 ) {
-    while let Ok(snapshot) = pending.recv_blocking() {
+    let mut retries = PUBLISH_RETRIES;
+    let mut next = pending.recv().await;
+    while let Ok(snapshot) = next {
         if pending.is_closed() {
             break;
         }
-        apply(snapshot.as_ref());
+        if apply(snapshot.as_ref()) || snapshot.is_none() || retries == 0 {
+            retries = PUBLISH_RETRIES;
+            next = pending.recv().await;
+            continue;
+        }
+        match tokio::time::timeout(PUBLISH_RETRY_DELAY, pending.recv()).await {
+            Ok(incoming) => {
+                retries = PUBLISH_RETRIES;
+                next = incoming;
+            }
+            Err(_) => match pending.try_recv() {
+                Ok(incoming) => {
+                    retries = PUBLISH_RETRIES;
+                    next = Ok(incoming);
+                }
+                Err(TryRecvError::Empty) => {
+                    retries -= 1;
+                    next = Ok(snapshot);
+                }
+                Err(TryRecvError::Closed) => break,
+            },
+        }
     }
 }
 
@@ -132,6 +165,20 @@ struct Panel {
     metadata: Option<MetadataKey>,
     artwork_url: Option<String>,
     timeline: Timeline,
+    seek_target: SeekTarget,
+}
+
+#[derive(Clone, Default)]
+struct SeekTarget(Arc<Mutex<Option<u64>>>);
+
+impl SeekTarget {
+    fn generation(&self) -> Option<u64> {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn publish(&self, generation: Option<u64>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = generation;
+    }
 }
 
 #[derive(PartialEq)]
@@ -187,15 +234,20 @@ impl Panel {
         let button_token = controls.ButtonPressed(&button_handler)?;
 
         let positions = commands;
+        let seek_target = SeekTarget::default();
+        let requested_target = seek_target.clone();
         let position_handler = TypedEventHandler::<
             SystemMediaTransportControls,
             PlaybackPositionChangeRequestedEventArgs,
         >::new(move |_, args| {
-            if let Some(args) = args.as_ref()
+            if let Some(generation) = requested_target.generation()
+                && let Some(args) = args.as_ref()
                 && let Ok(position) = args.RequestedPlaybackPosition()
             {
-                let _ =
-                    positions.try_send(MediaCommand::Seek(ticks_to_duration(position.Duration)));
+                let _ = positions.try_send(MediaCommand::Seek {
+                    generation,
+                    position: ticks_to_duration(position.Duration),
+                });
             }
             Ok(())
         });
@@ -213,14 +265,18 @@ impl Panel {
             metadata: None,
             artwork_url: None,
             timeline: Timeline::default(),
+            seek_target,
         })
     }
 
-    fn apply(&mut self, snapshot: Option<&MediaSnapshot>) {
+    fn apply(&mut self, snapshot: Option<&MediaSnapshot>) -> bool {
         let Some(snapshot) = snapshot else {
             self.clear();
-            return;
+            return true;
         };
+        if self.metadata.as_ref().map(|key| key.generation) != Some(snapshot.generation) {
+            self.seek_target.publish(None);
+        }
         if !self.enabled {
             let _ = self.controls.SetIsEnabled(true);
             self.enabled = true;
@@ -251,24 +307,27 @@ impl Panel {
         // The artwork is compared separately so a cover that arrives after
         // the track metadata still reaches the panel.
         let artwork_changed = self.artwork_url != snapshot.artwork;
-        if metadata_changed {
-            self.metadata = Some(key);
-            // A new track must repaint the timeline immediately, even when
-            // its position and duration happen to match the previous one.
-            self.timeline = Timeline::default();
-        }
-        if artwork_changed {
-            self.artwork_url = snapshot.artwork.clone();
-        }
         if metadata_changed || artwork_changed {
-            self.write_metadata(snapshot, artwork_changed);
+            if self.write_metadata(snapshot, artwork_changed).is_err() {
+                return false;
+            }
+            self.metadata = Some(key);
+            self.artwork_url = snapshot.artwork.clone();
+            if metadata_changed {
+                self.timeline = Timeline::default();
+            }
         }
-        if self.timeline.should_update(Instant::now(), snapshot) {
-            self.write_timeline(snapshot);
+        let timeline_published = self.timeline.publish(Instant::now(), snapshot, || {
+            Self::write_timeline(&self.controls, snapshot).is_ok()
+        });
+        if timeline_published {
+            self.seek_target.publish(Some(snapshot.generation));
         }
+        timeline_published
     }
 
     fn clear(&mut self) {
+        self.seek_target.publish(None);
         if self.enabled {
             let _ = self.controls.SetIsEnabled(false);
             self.enabled = false;
@@ -289,18 +348,15 @@ impl Panel {
         }
     }
 
-    fn write_metadata(&self, snapshot: &MediaSnapshot, artwork_changed: bool) {
-        let Ok(updater) = self.controls.DisplayUpdater() else {
-            return;
-        };
-        let _ = updater.SetType(MediaPlaybackType::Music);
-        if let Ok(properties) = updater.MusicProperties() {
-            let _ = properties.SetTitle(&HSTRING::from(snapshot.title.as_str()));
-            let _ = properties.SetArtist(&HSTRING::from(snapshot.artist.as_str()));
-            let _ = properties.SetAlbumTitle(&HSTRING::from(
-                snapshot.album.as_deref().unwrap_or_default(),
-            ));
-        }
+    fn write_metadata(&self, snapshot: &MediaSnapshot, artwork_changed: bool) -> WindowsResult<()> {
+        let updater = self.controls.DisplayUpdater()?;
+        updater.SetType(MediaPlaybackType::Music)?;
+        let properties = updater.MusicProperties()?;
+        properties.SetTitle(&HSTRING::from(snapshot.title.as_str()))?;
+        properties.SetArtist(&HSTRING::from(snapshot.artist.as_str()))?;
+        properties.SetAlbumTitle(&HSTRING::from(
+            snapshot.album.as_deref().unwrap_or_default(),
+        ))?;
         if artwork_changed {
             // A reference lets Windows fetch the image when it can, so a slow
             // cover never blocks a track change.
@@ -318,32 +374,34 @@ impl Panel {
                 }
             }
         }
-        let _ = updater.Update();
+        updater.Update()
     }
 
-    fn write_timeline(&self, snapshot: &MediaSnapshot) {
-        let Ok(timeline) = SystemMediaTransportControlsTimelineProperties::new() else {
-            return;
-        };
+    fn write_timeline(
+        controls: &SystemMediaTransportControls,
+        snapshot: &MediaSnapshot,
+    ) -> WindowsResult<()> {
+        let timeline = SystemMediaTransportControlsTimelineProperties::new()?;
         let end = snapshot.duration.unwrap_or(snapshot.position);
         let position = snapshot.position.min(end);
-        let _ = timeline.SetStartTime(TimeSpan { Duration: 0 });
-        let _ = timeline.SetEndTime(TimeSpan {
+        timeline.SetStartTime(TimeSpan { Duration: 0 })?;
+        timeline.SetEndTime(TimeSpan {
             Duration: ticks(end),
-        });
-        let _ = timeline.SetPosition(TimeSpan {
+        })?;
+        timeline.SetPosition(TimeSpan {
             Duration: ticks(position),
-        });
-        let _ = timeline.SetMinSeekTime(TimeSpan { Duration: 0 });
-        let _ = timeline.SetMaxSeekTime(TimeSpan {
+        })?;
+        timeline.SetMinSeekTime(TimeSpan { Duration: 0 })?;
+        timeline.SetMaxSeekTime(TimeSpan {
             Duration: if snapshot.seekable { ticks(end) } else { 0 },
-        });
-        let _ = self.controls.UpdateTimelineProperties(&timeline);
+        })?;
+        controls.UpdateTimelineProperties(&timeline)
     }
 }
 
 impl Drop for Panel {
     fn drop(&mut self) {
+        self.seek_target.publish(None);
         if let Some(token) = self.position_token.take() {
             let _ = self.controls.RemovePlaybackPositionChangeRequested(token);
         }
@@ -362,7 +420,12 @@ struct Timeline {
 }
 
 impl Timeline {
-    fn should_update(&mut self, now: Instant, snapshot: &MediaSnapshot) -> bool {
+    fn publish(
+        &mut self,
+        now: Instant,
+        snapshot: &MediaSnapshot,
+        write: impl FnOnce() -> bool,
+    ) -> bool {
         let changed = self.last.is_none_or(|(position, duration, state)| {
             duration != snapshot.duration
                 || state != snapshot.state
@@ -372,6 +435,9 @@ impl Timeline {
             .updated
             .is_none_or(|at| now.saturating_duration_since(at) >= TIMELINE_INTERVAL);
         if !changed && !elapsed {
+            return true;
+        }
+        if !write() {
             return false;
         }
         self.last = Some((snapshot.position, snapshot.duration, snapshot.state));

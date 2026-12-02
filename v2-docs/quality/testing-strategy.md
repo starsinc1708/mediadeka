@@ -42,6 +42,14 @@ used_by:
   удерживает поток публикации, проверяет замену ожидающего снимка и очистку,
   затем закрывает канал до применения следующего снимка. Проверка не открывает
   окно и не обращается к WinRT.
+- `seek_from_the_previous_panel_track_cannot_move_the_current_track` передаёт
+  команду с поколением, которое обработчик считал до публикации нового трека
+  в панели. Проверка сверяет отклонение команды после смены трека в плеере,
+  принятие текущей перемотки и сброс поколения при очистке панели.
+- `unchanged_paused_snapshot_retries_failed_writes_and_commits_on_success`
+  проверяет повтор метаданных и шкалы без нового снимка с плеера.
+  `newer_generation_and_clear_supersede_retry_and_permanent_failure_stops`
+  проверяет замену и очистку во время ожидания и предел числа повторов.
 - `windows_media_panel_publishes_paused_snapshots_without_audio` запускается
   отдельно в Windows через `cargo test --locked --features capture --lib
   windows_media_panel_publishes_paused_snapshots_without_audio -- --ignored`.

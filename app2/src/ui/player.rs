@@ -533,6 +533,9 @@ impl PlayerBar {
     }
 
     fn media_command(&mut self, command: MediaCommand, cx: &mut Context<Self>) {
+        if !command.applies_to(self.playback.generation()) {
+            return;
+        }
         match command {
             MediaCommand::Play => {
                 if matches!(
@@ -558,7 +561,7 @@ impl PlayerBar {
                     self.command(cx, Playback::previous);
                 }
             }
-            MediaCommand::Seek(position) => self.seek(position.as_secs_f64(), cx),
+            MediaCommand::Seek { position, .. } => self.seek(position.as_secs_f64(), cx),
         }
     }
 

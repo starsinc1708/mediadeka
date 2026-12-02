@@ -68,7 +68,16 @@ pub(crate) enum MediaCommand {
     Pause,
     Next,
     Previous,
-    Seek(Duration),
+    Seek { generation: u64, position: Duration },
+}
+
+impl MediaCommand {
+    pub(crate) fn applies_to(self, current_generation: u64) -> bool {
+        match self {
+            Self::Seek { generation, .. } => generation == current_generation,
+            _ => true,
+        }
+    }
 }
 
 pub(crate) struct MediaSession {
