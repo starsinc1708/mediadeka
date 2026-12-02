@@ -22,7 +22,7 @@ use wry::{
 use crate::providers::{
     BrowserAction as Action, BrowserJob, BrowserResponse as Response, BrowserStoreId as StoreId,
     ErrorKind, LOGIN_TIMEOUT, ProviderError, browser_jobs, browser_login_url as login_url,
-    check_cancelled, valid_token,
+    check_cancelled, valid_browser_token,
 };
 
 const SIGN_IN: &str = "https://soundcloud.com/signin";
@@ -33,6 +33,7 @@ const REFRESH_COOKIE: &str = "oauth_refresh_token";
 const COOKIE_INTERVAL: Duration = Duration::from_millis(450);
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(12);
 const WEBKIT_TIMEOUT: Duration = Duration::from_secs(5);
+const WEBKIT_POLL: Duration = Duration::from_millis(100);
 
 struct BrowserWindow {
     view: Option<Rc<WebView>>,
@@ -67,7 +68,10 @@ async fn run_job(job: BrowserJob, cx: &mut AsyncApp) {
 }
 
 fn unavailable(message: &'static str) -> ProviderError {
-    ProviderError::new(ErrorKind::Unavailable, message)
+    ProviderError {
+        kind: ErrorKind::Unavailable,
+        message: message.into(),
+    }
 }
 
 async fn run(id: StoreId, action: Action, cancelled: &AtomicBool, cx: &mut AsyncApp) -> Response {
@@ -244,10 +248,10 @@ async fn wait_for_cookie(
             ));
         }
         if window.update(cx, |_, _, _| ()).is_err() {
-            return Err(ProviderError::new(
-                ErrorKind::Cancelled,
-                "Окно входа SoundCloud закрыто.",
-            ));
+            return Err(ProviderError {
+                kind: ErrorKind::Cancelled,
+                message: "Окно входа SoundCloud закрыто.".into(),
+            });
         }
         let (current, _) = session(view, cx).await?;
         if current
@@ -260,10 +264,10 @@ async fn wait_for_cookie(
             return if expired.is_some() {
                 Ok(None)
             } else {
-                Err(ProviderError::new(
-                    ErrorKind::Network,
-                    "Истекло время входа в SoundCloud.",
-                ))
+                Err(ProviderError {
+                    kind: ErrorKind::Network,
+                    message: "Истекло время входа в SoundCloud.".into(),
+                })
             };
         }
         cx.background_executor().timer(COOKIE_INTERVAL).await;
@@ -305,7 +309,7 @@ async fn session(view: &WebView, cx: &AsyncApp) -> Result<(Option<String>, bool)
                         match cookie.name().to_string().as_str() {
                             SESSION_COOKIE => {
                                 let token = cookie.value().to_string();
-                                if valid_token(&token, super::super::TOKEN_LIMIT) {
+                                if valid_browser_token(&token) {
                                     current = Some(token);
                                 }
                             }
@@ -358,7 +362,7 @@ async fn await_webkit<T>(receive: &async_channel::Receiver<T>, cx: &AsyncApp) ->
             Err(async_channel::TryRecvError::Closed) => return None,
             Err(async_channel::TryRecvError::Empty) if Instant::now() >= deadline => return None,
             Err(async_channel::TryRecvError::Empty) => {
-                cx.background_executor().timer(super::POLL).await;
+                cx.background_executor().timer(WEBKIT_POLL).await;
             }
         }
     }

@@ -18,6 +18,7 @@ pub(crate) use soundcloud::use_loopback_for_test as use_soundcloud_loopback_for_
 #[cfg(target_os = "macos")]
 pub(crate) use soundcloud::{
     BrowserAction, BrowserJob, BrowserResponse, BrowserStoreId, browser_jobs, browser_login_url,
+    valid_browser_token,
 };
 pub(crate) use spotify::artist_radio as spotify_artist_radio;
 pub(crate) use spotify::track_radio as spotify_track_radio;
@@ -28,7 +29,7 @@ mod streams;
 mod transport;
 
 #[cfg(target_os = "macos")]
-pub(crate) use transport::{LOGIN_TIMEOUT, check_cancelled, valid_token};
+pub(crate) use transport::{LOGIN_TIMEOUT, check_cancelled};
 pub(crate) mod yandex;
 
 pub(crate) use soundcloud::system_playlist_id as soundcloud_station_id;

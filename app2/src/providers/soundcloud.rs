@@ -52,6 +52,11 @@ const PROVIDER: ProviderId = ProviderId::SoundCloud;
 const API: &str = "https://api-v2.soundcloud.com";
 const TOKEN_LIMIT: usize = 2048;
 
+#[cfg(target_os = "macos")]
+pub(crate) fn valid_browser_token(token: &str) -> bool {
+    valid_token(token, TOKEN_LIMIT)
+}
+
 #[cfg(all(test, windows, feature = "capture"))]
 static TEST_API: std::sync::OnceLock<std::net::SocketAddr> = std::sync::OnceLock::new();
 
