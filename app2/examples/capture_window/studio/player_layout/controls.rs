@@ -22,7 +22,12 @@ const QUALITY: &str = "player-sound-details";
 const QUALITY_PANEL: &str = "player-sound-popover";
 const INSPECTOR: &str = "player-track-inspector";
 const SEEK_FRACTION: f32 = 0.72;
-type MeasuredLayout = ([Bounds<Pixels>; 3], Bounds<Pixels>, Option<f64>);
+type MeasuredLayout = (
+    Bounds<Pixels>,
+    [Bounds<Pixels>; 3],
+    Bounds<Pixels>,
+    Option<f64>,
+);
 
 pub(in super::super) async fn verify(
     window: WindowHandle<MainView>,
@@ -32,7 +37,16 @@ pub(in super::super) async fn verify(
 ) -> gpui::Result<()> {
     let raw = AnyWindowHandle::from(window);
     let idle = frame(raw, scene, output, "player-idle", cx)?;
-    let (idle_zones, _, _) = layout(window, cx)?;
+    let (idle_body, idle_zones, _, _) = layout(window, cx)?;
+    let [inset, rail, height, ..] = window.update(cx, |view, window, _| {
+        view.fluid_glass_geometry_for_capture(window)
+    })?;
+    let expected_body = [
+        inset + rail,
+        scene.height - inset - height,
+        scene.width - inset,
+        scene.height - inset,
+    ];
     let (track, title) = idle["nodes"]
         .as_object()
         .and_then(|nodes| {
@@ -58,11 +72,33 @@ pub(in super::super) async fn verify(
         .and_then(|node| node["aria"]["max_numeric_value"].as_f64())
         .filter(|duration| *duration > 0.)
         .ok_or_else(|| io::Error::other("Длительность WAV отсутствует в ползунке."))?;
-    let (active_zones, seek, _) = layout(window, cx)?;
+    let (active_body, active_zones, seek, _) = layout(window, cx)?;
+    let cover = super::artwork_extent(window, cx)?;
+    let [cover_left, cover_top, cover_width, cover_height] = cover;
     press(raw, &named(QUEUE_BUTTON), cx)?;
     settle_panel(raw, scene, cx).await?;
     let queue = frame(raw, scene, output, "player-queue-open", cx)?;
-    let (queue_zones, _, _) = layout(window, cx)?;
+    let (queue_body, queue_zones, _, _) = layout(window, cx)?;
+    require(
+        rect(active_body)
+            .into_iter()
+            .zip(expected_body)
+            .all(|(actual, expected)| (actual - expected).abs() <= 0.5)
+            && idle_body == active_body
+            && queue_body == active_body
+            && active_zones[0].left() >= active_body.left()
+            && active_zones[2].right() <= active_body.right()
+            && cover_width > 0.
+            && (cover_width - cover_height).abs() <= 0.5
+            && px(cover_left) >= active_body.left()
+            && px(cover_top) >= active_body.top()
+            && px(cover_left + cover_width) <= active_zones[0].right()
+            && px(cover_top + cover_height) <= active_body.bottom(),
+        &format!(
+            "Плеер должен начинаться после меню (границы {:?}, ожидались {expected_body:?}), квадратная обложка {cover:?} должна помещаться в его левой зоне.",
+            rect(active_body),
+        ),
+    )?;
     require(
         node(&queue, QUEUE_LIST).is_some()
             && [idle_zones, active_zones, queue_zones]
@@ -109,7 +145,7 @@ pub(in super::super) async fn verify(
     let before_hover = seek_value(&snapshot(raw, cx)?);
     events(raw, [mouse_move(cursor, false)], cx)?;
     let hover = frame(raw, scene, output, "player-seek-preview", cx)?;
-    let preview = layout(window, cx)?.2;
+    let preview = layout(window, cx)?.3;
     require(
         seek.size.height >= px(22.)
             && preview.is_some_and(|seconds| (seconds - expected).abs() < 0.75)
@@ -134,7 +170,7 @@ pub(in super::super) async fn verify(
     })
     .await?;
     require(
-        layout(window, cx)?.2.is_none(),
+        layout(window, cx)?.3.is_none(),
         "Предпросмотр должен сброситься при уходе указателя.",
     )?;
 
@@ -148,6 +184,9 @@ pub(in super::super) async fn verify(
         serde_json::to_vec_pretty(&json!({
             "client_dip": [scene.width, scene.height],
             "dpi": scene.dpi,
+            "workspace_body_dip": rect(active_body),
+            "expected_workspace_body_dip": expected_body,
+            "artwork_origin_size_dip": cover,
             "zones": {
                 "idle": idle_zones.map(rect),
                 "with_track": active_zones.map(rect),

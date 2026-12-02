@@ -7,11 +7,14 @@ use super::{PlayerBar, PositionChanged};
 use crate::{playback::QueueEntry, playlist::PlaylistKey, storage::Store, ui::MainView};
 
 #[derive(Default)]
-pub(super) struct LayoutProbe(Rc<Cell<[Bounds<Pixels>; 3]>>);
+pub(super) struct LayoutProbe {
+    zones: Rc<Cell<[Bounds<Pixels>; 3]>>,
+    body: Rc<Cell<Bounds<Pixels>>>,
+}
 
 impl LayoutProbe {
     pub(super) fn record(&self, row: Div) -> Div {
-        let bounds = self.0.clone();
+        let bounds = self.zones.clone();
         row.on_children_prepainted(move |children, _, _| {
             if let [track, transport, tools] = children.as_slice() {
                 bounds.set([*track, *transport, *tools]);
@@ -21,6 +24,15 @@ impl LayoutProbe {
 }
 
 impl PlayerBar {
+    pub(in crate::ui) fn record_body_for_capture(&self, wrapper: Div) -> Div {
+        let bounds = self.layout_probe.body.clone();
+        wrapper.on_children_prepainted(move |children, _, _| {
+            if let [body] = children.as_slice() {
+                bounds.set(*body);
+            }
+        })
+    }
+
     pub(in crate::ui) fn sample_fluid_cover_for_capture(
         &mut self,
         time: Duration,
@@ -35,10 +47,20 @@ impl MainView {
     pub fn player_layout_for_capture(
         &self,
         cx: &gpui::App,
-    ) -> ([Bounds<Pixels>; 3], Bounds<Pixels>, Option<f64>) {
+    ) -> (
+        Bounds<Pixels>,
+        [Bounds<Pixels>; 3],
+        Bounds<Pixels>,
+        Option<f64>,
+    ) {
         let player = self.player.read(cx);
         let (seek, preview) = player.progress.read(cx).seek_for_capture();
-        (player.layout_probe.0.get(), seek, preview)
+        (
+            player.layout_probe.body.get(),
+            player.layout_probe.zones.get(),
+            seek,
+            preview,
+        )
     }
 
     pub fn player_volume_for_capture(&self, cx: &gpui::App) -> (Bounds<Pixels>, f64) {

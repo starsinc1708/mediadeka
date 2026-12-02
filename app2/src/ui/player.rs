@@ -1416,7 +1416,12 @@ impl Render for PlayerBar {
             .gap(px(layout.gap()))
             .child(self.track_details(compact, geometry, layout, listening_tool, window, cx))
             .child(self.transport(compact, layout, cx))
-            .child(self.tools(compact, layout, listening_tool, cx));
+            .child(
+                self.tools(compact, layout, listening_tool, cx)
+                    .when(!self.listening_presentation, |tools| {
+                        tools.flex_basis(px(geometry.rail()))
+                    }),
+            );
         #[cfg(feature = "capture")]
         let row = self.layout_probe.record(row);
         let height = px(geometry.player());

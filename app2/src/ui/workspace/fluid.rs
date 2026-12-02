@@ -71,6 +71,14 @@ impl MainView {
                 .clone()
                 .cached(StyleRefinement::default().absolute().inset_0())
         });
+        let player = div()
+            .relative()
+            .w_full()
+            .flex_none()
+            .pl(px(geometry.rail()))
+            .child(self.player.clone());
+        #[cfg(feature = "capture")]
+        let player = self.player.read(cx).record_body_for_capture(player);
         div()
             .relative()
             .size_full()
@@ -129,13 +137,7 @@ impl MainView {
                             .child(self.workspace_body(home, refreshing, layout, window, cx)),
                     ),
             )
-            .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .flex_none()
-                    .child(self.player.clone()),
-            )
+            .child(player)
             .when(!page_panel || self.now_playing_menu_open(), |workspace| {
                 workspace.children(self.playlist_overlay(window, cx))
             })

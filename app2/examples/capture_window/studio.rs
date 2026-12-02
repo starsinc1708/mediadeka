@@ -139,6 +139,18 @@ const SCENES: [Scene; 3] = [
         reduced: true,
     },
 ];
+const PLAYER_LAYOUT_SCENES: [Scene; 4] = [
+    SCENES[0],
+    Scene {
+        name: "1100x700",
+        width: 1100.,
+        height: 700.,
+        dpi: 96,
+        reduced: false,
+    },
+    SCENES[1],
+    SCENES[2],
+];
 const HERO_SCENES: [Scene; 3] = [
     SCENES[0],
     Scene {
@@ -270,6 +282,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
                 Checks::Visual => &VISUAL_SCENES,
                 Checks::Collections => &VISUAL_SCENES[..4],
                 Checks::EntityNavigation => &HERO_SCENES,
+                Checks::PlayerLayout => &PLAYER_LAYOUT_SCENES,
                 Checks::CollapsingHero { .. } => &HERO_SCENES,
                 Checks::Audio | Checks::Performance => &SCENES[..1],
                 Checks::NativeFullscreen => &VISUAL_SCENES[3..4],
