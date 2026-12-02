@@ -72,7 +72,7 @@ impl Queue {
 
     pub(super) fn restore(&mut self, plan: QueueResumePlan, cursor: Option<usize>) {
         self.entries.clear();
-        for entry in plan.entries {
+        for entry in plan.entries.into_iter().flatten() {
             let entry = self.entry(entry.entry, entry.autoplay);
             self.entries.push(entry);
         }

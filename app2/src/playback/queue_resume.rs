@@ -17,10 +17,10 @@ pub(crate) struct ResumeEntry {
     pub(crate) autoplay: bool,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct QueueResumePlan {
     pub(crate) session: String,
-    pub(crate) entries: Vec<ResumeEntry>,
+    pub(crate) entries: Vec<Option<ResumeEntry>>,
     pub(crate) order: Vec<usize>,
     pub(crate) shuffle: bool,
     #[serde(skip)]
@@ -70,12 +70,23 @@ impl QueueResumePlan {
         let sequence = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
         Self {
             session: format!("{timestamp}-{process}-{sequence}"),
-            entries,
+            entries: entries.into_iter().map(Some).collect(),
             order,
             shuffle,
             start,
             revision,
         }
+    }
+
+    pub(crate) fn redact(&mut self, mut allowed: impl FnMut(&QueueEntry) -> bool) -> bool {
+        let mut changed = false;
+        for entry in &mut self.entries {
+            if entry.as_ref().is_some_and(|entry| !allowed(&entry.entry)) {
+                *entry = None;
+                changed = true;
+            }
+        }
+        changed
     }
 }
 
@@ -103,9 +114,12 @@ impl QueueResume {
         let mut remap = Vec::with_capacity(count);
         let mut entries = Vec::with_capacity(count);
         for entry in self.plan.entries.drain(..) {
-            if entry.entry.is_playable() && allowed(&entry.entry) {
+            if let Some(entry) = entry
+                && entry.entry.is_playable()
+                && allowed(&entry.entry)
+            {
                 remap.push(Some(entries.len()));
-                entries.push(entry);
+                entries.push(Some(entry));
             } else {
                 remap.push(None);
             }

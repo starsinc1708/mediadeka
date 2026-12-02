@@ -1,7 +1,7 @@
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::{
-    playback::{QueueResume, QueueResumeUpdate},
+    playback::{QueueEntry, QueueResume, QueueResumePlan, QueueResumeUpdate},
     providers::ProviderId,
 };
 
@@ -22,41 +22,22 @@ impl Store {
         provider: ProviderId,
         profile: &str,
     ) -> Result<()> {
-        let row = transaction
+        let plan = transaction
             .query_row(
-                "SELECT plan, progress FROM queue_resume WHERE singleton=1",
+                "SELECT plan FROM queue_resume WHERE singleton=1",
                 [],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                |row| row.get::<_, String>(0),
             )
             .optional()?;
-        let Some((plan, progress)) = row else {
+        let Some(plan) = plan else {
             return Ok(());
         };
-        let mut queue = QueueResume {
-            plan: serde_json::from_str(&plan)?,
-            progress: serde_json::from_str(&progress)?,
-        };
-        if !queue.retain_accessible(|entry| {
-            entry
-                .playlist
-                .connected_source()
-                .is_none_or(|(source, source_profile)| {
-                    source_profile.is_none_or(|source_profile| {
-                        !(source == provider && source_profile == profile)
-                    })
-                })
-        }) {
-            return Ok(());
-        }
-        if queue.plan.order.is_empty() {
-            transaction.execute("DELETE FROM queue_resume", [])?;
-        } else {
+        let mut plan: QueueResumePlan = serde_json::from_str(&plan)?;
+        if plan.redact(|entry| entry.playlist.connected_source() != Some((provider, Some(profile))))
+        {
             transaction.execute(
-                "UPDATE queue_resume SET plan=?1, progress=?2 WHERE singleton=1",
-                params![
-                    serde_json::to_string(&queue.plan)?,
-                    serde_json::to_string(&queue.progress)?
-                ],
+                "UPDATE queue_resume SET plan=?1 WHERE singleton=1",
+                [serde_json::to_string(&plan)?],
             )?;
         }
         Ok(())
@@ -68,19 +49,36 @@ impl Store {
         replace_plan: bool,
     ) -> Result<()> {
         let progress = serde_json::to_string(&update.progress)?;
-        let connection = self.connect()?;
+        let mut connection = self.connect()?;
         let session = &update.plan.session;
         if replace_plan {
-            let plan = serde_json::to_string(update.plan.as_ref())?;
+            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let active = active_sources(&tx)?;
+            let plan = if update
+                .plan
+                .entries
+                .iter()
+                .flatten()
+                .all(|entry| source_available(&entry.entry, &active))
+            {
+                serde_json::to_string(update.plan.as_ref())?
+            } else {
+                let mut filtered = update.plan.as_ref().clone();
+                filtered.redact(|entry| source_available(entry, &active));
+                serde_json::to_string(&filtered)?
+            };
             if plan.len() > MAX_PLAN_BYTES {
                 return Err(StoreError::InvalidData);
             }
-            connection.execute(
+            tx.execute(
                 "INSERT INTO queue_resume VALUES (1, ?1, ?2, ?3)
                  ON CONFLICT(singleton) DO UPDATE SET
-                    session=excluded.session, plan=excluded.plan, progress=excluded.progress",
+                    plan=CASE WHEN queue_resume.session=excluded.session
+                         THEN queue_resume.plan ELSE excluded.plan END,
+                    session=excluded.session, progress=excluded.progress",
                 params![session, plan, progress],
             )?;
+            tx.commit()?;
         } else {
             connection.execute(
                 "UPDATE queue_resume SET progress=?2 WHERE singleton=1 AND session=?1",
@@ -96,7 +94,7 @@ impl Store {
         let row = tx
             .query_row(
                 "SELECT plan, progress FROM queue_resume WHERE singleton=1
-             AND length(CAST(plan AS BLOB))<=?1",
+                 AND length(CAST(plan AS BLOB))<=?1",
                 [MAX_PLAN_BYTES as i64],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
             )
@@ -104,41 +102,47 @@ impl Store {
         let Some((plan, progress)) = row else {
             return Ok(None);
         };
+        let active = active_sources(&tx)?;
+        tx.commit()?;
         let mut queue = QueueResume {
             plan: serde_json::from_str(&plan)?,
             progress: serde_json::from_str(&progress)?,
         };
-        let active = {
-            let mut query = tx.prepare(
-                "SELECT provider, profile_id FROM account_source JOIN account USING(provider, profile_id)
-                 WHERE NOT EXISTS (SELECT 1 FROM music_revoked WHERE music_revoked.provider=account.provider
-                    AND music_revoked.profile_id=account.profile_id AND music_revoked.credential_ref=account.credential_ref)",
-            )?;
-            query
-                .query_map([], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?
-        };
         let valid = queue.retain_accessible(|entry| {
             entry.track.media.as_ref().is_none_or(
                 |media| !matches!(media, crate::playlist::Media::File(path) if !path.is_file()),
-            ) && entry
-                .playlist
-                .connected_source()
-                .is_none_or(|(provider, profile)| {
-                    profile.is_none_or(|profile| {
-                        active
-                            .iter()
-                            .any(|(source, id)| source == provider.as_str() && id == profile)
-                    })
-                })
+            ) && source_available(entry, &active)
         });
         if !valid {
             return Err(StoreError::InvalidData);
         }
         Ok((!queue.plan.order.is_empty()).then_some(queue))
     }
+}
+
+fn active_sources(connection: &Connection) -> Result<Vec<(String, String)>> {
+    let mut query = connection.prepare(
+        "SELECT provider, profile_id FROM account_source JOIN account USING(provider, profile_id)
+         WHERE NOT EXISTS (SELECT 1 FROM music_revoked WHERE music_revoked.provider=account.provider
+            AND music_revoked.profile_id=account.profile_id AND music_revoked.credential_ref=account.credential_ref)",
+    )?;
+    let sources = query
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(sources)
+}
+
+fn source_available(entry: &QueueEntry, active: &[(String, String)]) -> bool {
+    entry
+        .playlist
+        .connected_source()
+        .is_none_or(|(provider, profile)| {
+            profile.is_none_or(|profile| {
+                active
+                    .iter()
+                    .any(|(source, id)| source == provider.as_str() && id == profile)
+            })
+        })
 }
 
 #[cfg(test)]
@@ -174,11 +178,7 @@ mod tests {
     }
 
     #[test]
-    fn disconnecting_an_account_prunes_only_its_queue_entries() {
-        use rusqlite::TransactionBehavior;
-
-        use crate::playback::QueueResumePlan;
-
+    fn account_disconnect_preserves_progress_coordinates_and_redacts_the_old_plan() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path()).unwrap();
         let jellyfin = track(
@@ -207,36 +207,70 @@ mod tests {
                 id: "two".into(),
             },
         );
+        let mut connection = store.connect().unwrap();
+        for (provider, id) in [(ProviderId::Jellyfin, "a"), (ProviderId::SoundCloud, "b")] {
+            connection
+                .execute(
+                    "INSERT INTO account VALUES (?1, ?2, 'Fixture', '{}', 'fixture')",
+                    params![provider.as_str(), id],
+                )
+                .unwrap();
+            connection
+                .execute(
+                    "INSERT INTO account_source VALUES (?1, ?2)",
+                    params![provider.as_str(), id],
+                )
+                .unwrap();
+        }
         let mut player = Playback::new();
-        player.append(vec![jellyfin, soundcloud]);
+        player.append(vec![jellyfin, soundcloud.clone(), soundcloud]);
         let mut update = player.queue_resume_update(None).unwrap();
         update.progress.current = Some(0);
         update.progress.position_ms = 4_000;
         store.save_queue_resume(&update, true).unwrap();
 
-        let mut connection = store.connect().unwrap();
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .unwrap();
         Store::delete_queue_account(&transaction, ProviderId::Jellyfin, "a").unwrap();
-        transaction.commit().unwrap();
-
-        let (plan, progress): (String, String) = store
-            .connect()
-            .unwrap()
-            .query_row(
-                "SELECT plan, progress FROM queue_resume WHERE singleton=1",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+        transaction
+            .execute(
+                "DELETE FROM account_source WHERE provider=?1",
+                [ProviderId::Jellyfin.as_str()],
             )
             .unwrap();
+        transaction.commit().unwrap();
+
+        let restored = store.queue_resume().unwrap().unwrap();
+        assert_eq!(restored.progress.current, Some(0));
+        assert_eq!(restored.progress.position_ms, 0);
+
+        update.progress.current = Some(1);
+        update.progress.position_ms = 9_000;
+        store.save_queue_resume(&update, false).unwrap();
+        let restored = store.queue_resume().unwrap().unwrap();
+        assert_eq!(restored.plan.entries.len(), 2);
+        assert_eq!(restored.progress.current, Some(0));
+        assert_eq!(restored.progress.position_ms, 9_000);
+
+        let mut edited = player.queue_resume_update(None).unwrap();
+        edited.progress = update.progress;
+        store.save_queue_resume(&edited, true).unwrap();
+        let plan: String = connection
+            .query_row(
+                "SELECT plan FROM queue_resume WHERE singleton=1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!plan.contains("jellyfin"));
         let plan: QueueResumePlan = serde_json::from_str(&plan).unwrap();
-        let progress: serde_json::Value = serde_json::from_str(&progress).unwrap();
-        assert_eq!(plan.entries.len(), 1);
-        assert_eq!(plan.entries[0].entry.track.title, "soundcloud");
-        assert_eq!(plan.order, vec![0]);
-        assert_eq!(progress["current"], 0);
-        assert_eq!(progress["position_ms"], 0);
+        assert_eq!(plan.order, vec![0, 1, 2]);
+        assert!(plan.entries[0].is_none());
+        assert_eq!(
+            plan.entries[1].as_ref().unwrap().entry.track.title,
+            "soundcloud"
+        );
     }
 
     #[test]
@@ -300,6 +334,13 @@ mod tests {
         let saved = store.queue_resume().unwrap().unwrap();
         assert_eq!(saved.progress.current, Some(1));
         assert_eq!(saved.progress.position_ms, 4_500);
-        assert_eq!(saved.plan.entries[saved.plan.order[1]].entry.index, 9);
+        assert_eq!(
+            saved.plan.entries[saved.plan.order[1]]
+                .as_ref()
+                .unwrap()
+                .entry
+                .index,
+            9
+        );
     }
 }
