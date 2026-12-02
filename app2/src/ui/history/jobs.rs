@@ -71,7 +71,7 @@ impl MainView {
                 match result {
                     Ok((rows, collections)) => {
                         if let Some(rows) = rows {
-                            view.history.apply(rows);
+                            view.history.apply(rows, cx);
                             view.history.settle();
                         }
                         match collections {

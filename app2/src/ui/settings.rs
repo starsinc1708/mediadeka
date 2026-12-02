@@ -460,7 +460,10 @@ impl MainView {
             .or_else(|| self.is_settings_login().then_some(&self.connection_focus))
             .or_else(|| self.like_menu_focus())
             .cloned();
-        if modal.is_none() && self.cycle_playlist_menu(reverse, window, cx) {
+        if modal.is_none()
+            && (self.cycle_playlist_menu(reverse, window, cx)
+                || self.tab_history(reverse, window, cx))
+        {
             return;
         }
         let mut first_outside = None;

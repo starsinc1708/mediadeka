@@ -63,6 +63,26 @@ pub(in crate::ui) fn text(
     navigation_text(node, id, name, destination, order, LinkContext::Other, cx)
 }
 
+pub(in crate::ui) fn focused_text(
+    node: Div,
+    id: &str,
+    name: &str,
+    destination: Destination,
+    order: isize,
+    focus: &FocusHandle,
+    cx: &Context<MainView>,
+) -> AnyElement {
+    navigation_text(
+        node,
+        id,
+        name,
+        Some(destination),
+        order,
+        LinkContext::Focus(focus.clone()),
+        cx,
+    )
+}
+
 pub(in crate::ui) fn release_text(
     node: Div,
     id: &str,
@@ -85,6 +105,7 @@ pub(in crate::ui) fn release_text(
 
 enum LinkContext {
     Other,
+    Focus(FocusHandle),
     Release(Option<FocusHandle>),
 }
 
@@ -101,6 +122,7 @@ fn navigation_text(
     let intent = destination.clone();
     let (release_id, focus) = match context {
         LinkContext::Other => (None, None),
+        LinkContext::Focus(focus) => (None, Some(focus)),
         LinkContext::Release(focus) => (Some(id.to_owned()), focus),
     };
     let link = link_text(
@@ -156,7 +178,11 @@ fn hint_with_focus(
         Destination::Playlist(target) => target.key.provider().is_some(),
         _ => false,
     }) else {
-        return link.into_any_element();
+        return link
+            .when_some(focus, |link, focus| {
+                link.track_focus(&focus.tab_index(order).tab_stop(true))
+            })
+            .into_any_element();
     };
     HintLink {
         link,
@@ -262,6 +288,19 @@ pub(in crate::ui) fn artwork(
     order: isize,
     cx: &Context<MainView>,
 ) -> AnyElement {
+    artwork_with_focus(cover, id, label, target, origin, (order, None), cx)
+}
+
+pub(in crate::ui) fn artwork_with_focus(
+    cover: AnyElement,
+    id: &str,
+    label: &str,
+    target: Destination,
+    origin: Option<SpanId>,
+    tab: (isize, Option<&FocusHandle>),
+    cx: &Context<MainView>,
+) -> AnyElement {
+    let (order, focus) = tab;
     let view = cx.entity().downgrade();
     let link = super::button(id.to_owned(), target.accessible_name(label), order)
         .relative()
@@ -288,7 +327,7 @@ pub(in crate::ui) fn artwork(
             .ok();
         },
     );
-    hint(link, id, order, Some(intent), cx)
+    hint_with_focus(link, id, order, Some(intent), focus.cloned(), cx)
 }
 
 fn link_text(

@@ -16,6 +16,7 @@ use crate::{
         assets::provider_mark,
         components::{
             Activate, button,
+            focus_rows::FocusRows,
             music::{TRACK_ROW_HEIGHT, cover, fluid_cover},
             scroll_viewport::{Density, FluidScrollViewport},
             scrollbar::{ScrollChrome, ScrollSurface, scrollbar_element, with_list_height_hints},
@@ -23,13 +24,13 @@ use crate::{
         },
         fluid_glass::{Geometry, ShellGeometry, artwork::Seed, tokens},
         labels::readable_date_time,
-        playlist::navigation::track_destination,
+        playlist::navigation::{artists, track_destination},
         theme::{ELEVATED, PRIMARY, SECONDARY, secondary},
         workspace::{Page, PageState},
     },
 };
 use gpui::{
-    AccessibleAction, AnyElement, Context, Div, ElementId, IntoElement, KeyDownEvent,
+    AccessibleAction, AnyElement, Context, Div, ElementId, FocusHandle, IntoElement, KeyDownEvent,
     ListAlignment, ListOffset, ListState, Role, Stateful, Task, Window, accesskit::ActionData, div,
     list, prelude::*, px, rgb,
 };
@@ -40,6 +41,238 @@ use crate::storage::Store;
 const HEADER_ITEMS: usize = 1;
 const FLUID_COVER: f32 = 33.;
 
+fn history_key_target(key: &str, index: usize, count: usize) -> Option<usize> {
+    match key {
+        "up" => index.checked_sub(1),
+        "down" => index.checked_add(1).filter(|target| *target < count),
+        "home" => (index > 0).then_some(0),
+        "end" => count.checked_sub(1).filter(|target| *target != index),
+        _ => None,
+    }
+}
+
+#[cfg(all(test, feature = "capture"))]
+mod focus_tests {
+    use gpui::AppContext;
+
+    use super::*;
+
+    fn record(id: i64) -> HistoryRecord {
+        HistoryRecord {
+            id,
+            started: id,
+            key: PlaylistKey::Local(1),
+            track: PlaylistTrack {
+                id: id.to_string(),
+                title: id.to_string(),
+                artist: String::new(),
+                artists: Vec::new(),
+                artist_credits: Vec::new(),
+                album_ref: None,
+                album: None,
+                artwork: None,
+                added: None,
+                duration: None,
+                media: None,
+            },
+            platform: None,
+            source: SoundSource::LocalFile,
+            details: SoundDetails::default(),
+            time: LocalTimestamp {
+                year: 2026,
+                month: 1,
+                day: 1,
+                hour: 0,
+                minute: 0,
+            },
+        }
+    }
+
+    #[gpui::test]
+    fn history_focus_survives_insertion_and_keeps_scroll_anchor(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let mut history = HistoryUi::default();
+            history.apply(vec![record(2), record(1)], cx);
+            let focus = history.row_focus.get(1).unwrap().clone();
+            let title = history.rows[1].title_focus.clone();
+            assert!(title.is_some());
+            history.list.scroll_to(ListOffset {
+                item_ix: 2,
+                offset_in_item: px(4.),
+            });
+            history.apply(vec![record(3)], cx);
+            assert_eq!(history.row_focus.get(2), Some(&focus));
+            assert_eq!(history.rows[2].title_focus, title);
+            assert_eq!(history.list.item_count(), 4);
+            assert_eq!(history.list.logical_scroll_top().item_ix, 3);
+            assert_eq!(history.list.logical_scroll_top().offset_in_item, px(4.));
+        });
+    }
+
+    #[gpui::test]
+    fn history_tab_crosses_both_viewport_edges(cx: &mut gpui::TestAppContext) {
+        const CHILD: &str = "MEDIADEKA_HISTORY_TAB_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let profile = tempfile::tempdir().unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "ui::history::focus_tests::history_tab_crosses_both_viewport_edges",
+                ])
+                .env(CHILD, "1")
+                .env("MEDIADEKA_PROFILE_DIR", profile.path())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+
+        let window = cx.open_window(gpui::size(px(800.), px(400.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            cx.bind_keys([
+                gpui::KeyBinding::new("tab", crate::ui::Tab, None),
+                gpui::KeyBinding::new("shift-tab", crate::ui::ShiftTab, None),
+            ]);
+            MainView::new(
+                window,
+                cx,
+                false,
+                Some(true),
+                crate::appearance::Appearance::default(),
+            )
+        });
+        cx.run_until_parked();
+        window
+            .update(cx, |view, window, cx| {
+                view.history.apply((1..=90).rev().map(record).collect(), cx);
+                view.open_history_for_capture(window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        let draw = |cx: &mut gpui::TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+        };
+        let is_visible = |history: &HistoryUi, index| {
+            let viewport = history.list.viewport_bounds();
+            history
+                .list
+                .bounds_for_item(HEADER_ITEMS + index)
+                .is_some_and(|bounds| {
+                    bounds.top() < viewport.bottom() && bounds.bottom() > viewport.top()
+                })
+        };
+
+        for reverse in [false, true] {
+            window
+                .update(cx, |view, _, cx| {
+                    view.history.list.scroll_to(ListOffset {
+                        item_ix: 25,
+                        offset_in_item: px(0.),
+                    });
+                    cx.notify();
+                })
+                .unwrap();
+            draw(cx);
+            let target = window
+                .update(cx, |view, window, cx| {
+                    let history = &view.history;
+                    let visible =
+                        (0..history.rows.len()).filter(|index| is_visible(history, *index));
+                    let (index, adjacent) = if reverse {
+                        let index = visible.into_iter().next().unwrap();
+                        (index, index - 1)
+                    } else {
+                        let index = visible.last().unwrap();
+                        (index, index + 1)
+                    };
+                    assert!(!is_visible(history, adjacent));
+                    let (current, target) = if reverse {
+                        (
+                            history.stops(index).next().unwrap(),
+                            history.stops(adjacent).last().unwrap(),
+                        )
+                    } else {
+                        (
+                            history.stops(index).last().unwrap(),
+                            history.stops(adjacent).next().unwrap(),
+                        )
+                    };
+                    assert_ne!(history.stops(index).next(), history.stops(index).last());
+                    window.focus(current, cx);
+                    target.clone()
+                })
+                .unwrap();
+            draw(cx);
+            cx.simulate_keystrokes(window.into(), if reverse { "shift-tab" } else { "tab" });
+            draw(cx);
+            window
+                .update(cx, |view, window, cx| {
+                    assert_eq!(window.focused(cx), Some(target.clone()));
+                    assert!((0..view.history.rows.len()).any(|index| {
+                        is_visible(&view.history, index)
+                            && view.history.stops(index).any(|stop| stop == &target)
+                            && view
+                                .history
+                                .row_focus
+                                .get(index)
+                                .unwrap()
+                                .contains_focused(window, cx)
+                    }));
+                })
+                .unwrap();
+        }
+
+        for reverse in [false, true] {
+            window
+                .update(cx, |view, window, cx| {
+                    let history = &view.history;
+                    let index = if reverse { 0 } else { history.rows.len() - 1 };
+                    history.list.scroll_to_reveal_item(HEADER_ITEMS + index);
+                    let mut stops = history.stops(index);
+                    let edge = if reverse {
+                        stops.next()
+                    } else {
+                        stops.next_back()
+                    }
+                    .unwrap();
+                    window.focus(edge, cx);
+                    cx.notify();
+                })
+                .unwrap();
+            draw(cx);
+            cx.simulate_keystrokes(window.into(), if reverse { "shift-tab" } else { "tab" });
+            draw(cx);
+            window
+                .update(cx, |view, window, cx| {
+                    let current = window.focused(cx).unwrap();
+                    assert!(
+                        !(0..view.history.rows.len())
+                            .any(|index| view.history.stops(index).any(|stop| stop == &current))
+                    );
+                })
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn history_keys_stop_at_edges_and_reach_virtual_rows() {
+        assert_eq!(history_key_target("up", 0, 1000), None);
+        assert_eq!(history_key_target("down", 0, 1000), Some(1));
+        assert_eq!(history_key_target("end", 1, 1000), Some(999));
+        assert_eq!(history_key_target("home", 999, 1000), Some(0));
+        assert_eq!(history_key_target("down", 999, 1000), None);
+        assert_eq!(history_key_target("tab", 0, 1000), None);
+    }
+}
+
 pub(super) struct HistoryRow {
     id: i64,
     started: i64,
@@ -49,11 +282,28 @@ pub(super) struct HistoryRow {
     source: SoundSource,
     details: SoundDetails,
     time: LocalTimestamp,
+    artwork_focus: Option<FocusHandle>,
+    title_focus: Option<FocusHandle>,
+    artist_focus: Vec<FocusHandle>,
 }
 
 impl HistoryRow {
-    fn from_record(record: HistoryRecord) -> Self {
+    fn from_record(record: HistoryRecord, cx: &gpui::App) -> Self {
+        let linked = track_destination(&record.key, &record.track).is_some();
+        let artwork_focus =
+            (linked || can_resolve(&record.key, &record.track)).then(|| cx.focus_handle());
+        let title_focus = linked.then(|| cx.focus_handle());
+        let artist_focus = if record.track.artist.trim().is_empty() {
+            Vec::new()
+        } else {
+            artists(&record.key, &record.track)
+                .map(|_| cx.focus_handle())
+                .collect()
+        };
         Self {
+            artwork_focus,
+            title_focus,
+            artist_focus,
             id: record.id,
             started: record.started,
             key: record.key,
@@ -96,6 +346,7 @@ impl HistoryRow {
 
 pub(super) struct HistoryUi {
     list: ListState,
+    row_focus: FocusRows<i64>,
     rows: Vec<HistoryRow>,
     loading: bool,
     error: Option<String>,
@@ -117,6 +368,7 @@ impl Default for HistoryUi {
     fn default() -> Self {
         Self {
             list: ListState::new(HEADER_ITEMS, ListAlignment::Top, px(220.)),
+            row_focus: FocusRows::default(),
             rows: Vec::new(),
             loading: false,
             error: None,
@@ -142,7 +394,7 @@ impl HistoryUi {
         self.list.logical_scroll_top()
     }
 
-    pub(super) fn apply(&mut self, records: Vec<HistoryRecord>) {
+    pub(super) fn apply(&mut self, records: Vec<HistoryRecord>, cx: &gpui::App) {
         if self.loaded {
             for record in records.into_iter().rev() {
                 let position = self.rows.binary_search_by(|row| {
@@ -151,31 +403,74 @@ impl HistoryUi {
                 if let Err(position) = position
                     && position < HISTORY_LIMIT
                 {
-                    self.rows.insert(position, HistoryRow::from_record(record));
-                    let item = position + HEADER_ITEMS;
-                    self.list.splice(item..item, 1);
+                    self.rows
+                        .insert(position, HistoryRow::from_record(record, cx));
                 }
             }
-            let previous = self.rows.len();
-            if previous > HISTORY_LIMIT {
+            if self.rows.len() > HISTORY_LIMIT {
                 self.rows.truncate(HISTORY_LIMIT);
-                self.list
-                    .splice(HISTORY_LIMIT + HEADER_ITEMS..previous + HEADER_ITEMS, 0);
             }
             self.error = None;
+            self.sync_focus(cx);
             return;
         }
         self.loaded = true;
-        self.rows = records.into_iter().map(HistoryRow::from_record).collect();
-        let previous = self.list.item_count();
-        let count = self.rows.len() + HEADER_ITEMS;
-        if previous != count {
-            self.list.splice(HEADER_ITEMS..previous, self.rows.len());
-            self.list
-                .clone()
-                .with_uniform_item_height(px(TRACK_ROW_HEIGHT));
-        }
+        self.rows = records
+            .into_iter()
+            .map(|record| HistoryRow::from_record(record, cx))
+            .collect();
         self.error = None;
+        self.sync_focus(cx);
+    }
+
+    fn sync_focus(&mut self, cx: &gpui::App) {
+        self.row_focus.sync(
+            &self.list,
+            self.rows.iter().map(|row| row.id).collect(),
+            HEADER_ITEMS,
+            0,
+            px(TRACK_ROW_HEIGHT),
+            cx,
+        );
+    }
+
+    fn stops(&self, index: usize) -> impl DoubleEndedIterator<Item = &FocusHandle> {
+        let row = &self.rows[index];
+        self.row_focus
+            .get(index)
+            .into_iter()
+            .chain(row.artwork_focus.iter())
+            .chain(row.title_focus.iter())
+            .chain(&row.artist_focus)
+    }
+
+    fn tab_target(&self, current: &FocusHandle, reverse: bool) -> Option<(usize, FocusHandle)> {
+        for index in 0..self.rows.len() {
+            let neighbor = if reverse {
+                let mut stops = self.stops(index).rev();
+                stops.find(|stop| *stop == current).map(|_| stops.next())
+            } else {
+                let mut stops = self.stops(index);
+                stops.find(|stop| *stop == current).map(|_| stops.next())
+            };
+            let Some(neighbor) = neighbor else { continue };
+            if let Some(target) = neighbor {
+                return Some((index, target.clone()));
+            }
+            let adjacent = if reverse {
+                index.checked_sub(1)?
+            } else {
+                (index + 1 < self.rows.len()).then_some(index + 1)?
+            };
+            let mut stops = self.stops(adjacent);
+            return (if reverse {
+                stops.next_back()
+            } else {
+                stops.next()
+            })
+            .map(|target| (adjacent, target.clone()));
+        }
+        None
     }
 
     fn latest_id(&self) -> i64 {
@@ -347,6 +642,29 @@ impl MainView {
         self.fluid_history_item(index, margin, compact, width, current, cx)
     }
 
+    pub(super) fn tab_history(
+        &mut self,
+        reverse: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.music_page() != Page::History {
+            return false;
+        }
+        let Some((index, target)) = window
+            .focused(cx)
+            .and_then(|current| self.history.tab_target(&current, reverse))
+        else {
+            return false;
+        };
+        self.history
+            .list
+            .scroll_to_reveal_item(HEADER_ITEMS + index);
+        window.focus(&target, cx);
+        cx.notify();
+        true
+    }
+
     fn history_row(
         &self,
         index: usize,
@@ -358,7 +676,7 @@ impl MainView {
             music::detail::hero_motion::{cover_span, shared_artwork},
         };
         let row = &self.history.rows[index];
-        let cover_plays = glass.is_some() && can_resolve(&row.key, &row.track);
+        let cover_plays = can_resolve(&row.key, &row.track);
         let mut name = row.accessible_name();
         if cover_plays {
             name.insert_str(0, "Слушать снова · ");
@@ -395,6 +713,9 @@ impl MainView {
                             order,
                             FLUID_COVER,
                         )
+                        .when_some(row.artwork_focus.as_ref(), |button, focus| {
+                            button.track_focus(&focus.clone().tab_index(order).tab_stop(true))
+                        })
                         .on_activate(cx.listener(move |view, _, _, cx| {
                             cx.stop_propagation();
                             view.play_history_entry(key.clone(), track.clone(), cx);
@@ -407,14 +728,14 @@ impl MainView {
         };
         let target = track_destination(&key, &track);
         let visibility = self.prefetch_visibility_probe(target.iter().cloned());
-        let artwork = if let Some(target) = target.filter(|_| !cover_plays) {
-            entity_link::artwork(
+        let artwork = if let Some(target) = target.clone().filter(|_| !cover_plays) {
+            entity_link::artwork_with_focus(
                 artwork,
                 &artwork_id,
                 &track.title,
                 target,
                 transition_span,
-                order,
+                (order, row.artwork_focus.as_ref()),
                 cx,
             )
         } else {
@@ -425,14 +746,17 @@ impl MainView {
         } else {
             ElementId::from(("history-item", row.id as usize))
         };
-        let control = button(element_id, name, 100 + index as isize)
+        let control = button(element_id, name, order)
             .accessibility_id(accessible_id)
             .relative()
             .w_full()
             .h(px(TRACK_ROW_HEIGHT))
             .gap(px(10.))
             .px(px(9.))
-            .rounded(px(6.));
+            .rounded(px(6.))
+            .when_some(self.history.row_focus.get(index), |control, focus| {
+                control.track_focus(&focus.clone().tab_index(order))
+            });
         let control = if let Some(glass) = glass {
             row_style
                 .surface(row_style.interaction(control), glass.current)
@@ -461,8 +785,8 @@ impl MainView {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(crate::ui::components::entity_link::track(
-                        div()
+                    .child({
+                        let title = div()
                             .truncate()
                             .text_color(glass.map_or_else(
                                 || rgb(PRIMARY).into(),
@@ -472,21 +796,32 @@ impl MainView {
                                 title
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_size(px(tokens::text::BODY))
-                            }),
-                        &title_id,
-                        &key,
-                        &track,
-                        100 + index as isize,
-                        cx,
-                    ))
+                            });
+                        if let Some((target, focus)) = target.zip(row.title_focus.as_ref()) {
+                            entity_link::focused_text(
+                                title,
+                                &title_id,
+                                &track.title,
+                                target,
+                                order,
+                                focus,
+                                cx,
+                            )
+                        } else {
+                            entity_link::text(title, &title_id, &track.title, None, order, cx)
+                        }
+                    })
                     .when(!track.artist.trim().is_empty(), |text| {
-                        text.child(crate::ui::components::entity_link::artist_names(
+                        let mut focus = row.artist_focus.iter();
+                        text.child(entity_link::artist_list(
                             div().text_size(px(12.)).text_color(secondary),
                             &artist_id,
-                            &key,
-                            &track,
-                            100 + index as isize,
-                            cx,
+                            order,
+                            artists(&key, &track),
+                            |node, id, name, target, order| {
+                                let focus = focus.next().expect("history artist focus");
+                                entity_link::focused_text(node, id, name, target, order, focus, cx)
+                            },
                         ))
                     }),
             )
@@ -525,6 +860,29 @@ impl MainView {
             )
             .on_activate(cx.listener(move |view, _, _, cx| {
                 view.play_history_entry(key.clone(), track.clone(), cx)
+            }))
+            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.modifiers.modified()
+                    || !view
+                        .history
+                        .row_focus
+                        .get(index)
+                        .is_some_and(|focus| focus.is_focused(window))
+                {
+                    return;
+                }
+                let Some(target) =
+                    history_key_target(&event.keystroke.key, index, view.history.rows.len())
+                else {
+                    return;
+                };
+                if let Some(focus) = view.history.row_focus.get(target).cloned() {
+                    window.focus(&focus, cx);
+                    view.history
+                        .list
+                        .scroll_to_reveal_item(HEADER_ITEMS + target);
+                    cx.stop_propagation();
+                }
             }))
     }
 
