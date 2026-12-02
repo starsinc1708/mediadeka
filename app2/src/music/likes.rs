@@ -1,6 +1,10 @@
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{
+        Arc, LazyLock, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use serde::{Deserialize, Serialize};
@@ -100,6 +104,31 @@ pub(crate) struct Destination {
     pub provider: Option<ProviderId>,
     pub profile: Option<String>,
     pub state: State,
+}
+
+pub(crate) struct RemoteIntent {
+    target: LikeIdentity,
+    recording: Match,
+    liked: bool,
+    written_at_ms: i64,
+}
+
+type LikeSendLocks = HashMap<(PathBuf, LikeIdentity), Weak<Mutex<()>>>;
+
+fn like_send_lock(store: &Store, target: &LikeIdentity) -> Arc<Mutex<()>> {
+    static LOCKS: LazyLock<Mutex<LikeSendLocks>> = LazyLock::new(Mutex::default);
+    let mut locks = LOCKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    locks.retain(|_, lock| lock.strong_count() != 0);
+    let lock = locks
+        .entry((store.directory().into(), target.clone()))
+        .or_default();
+    lock.upgrade().unwrap_or_else(|| {
+        let current = Arc::new(Mutex::new(()));
+        *lock = Arc::downgrade(&current);
+        current
+    })
 }
 
 pub(crate) fn timestamp_ms() -> i64 {
@@ -307,49 +336,75 @@ pub(crate) fn stage_remote_intent(
     destination: &Destination,
     recording: &Match,
     liked: bool,
-) -> Result<(), String> {
-    let provider = destination.provider.ok_or("Не выбрана площадка.")?;
-    let profile = destination.profile.as_deref().ok_or("Не выбран профиль.")?;
-    if recording.reference.provider != provider {
-        return Err("Запись принадлежит другой площадке.".into());
-    }
-    if provider == ProviderId::SoundCloud
-        && !recording.reference.id.bytes().all(|b| b.is_ascii_digit())
-    {
-        return Ok(());
-    }
-    let (account, _) = account_access(store, provider, profile)?;
-    store
-        .record_remote_like_intent(&account, &recording.track, liked)
-        .map(|_| ())
-        .map_err(message)
-}
-
-pub(crate) fn set_remote(
-    store: &Store,
-    subject: &Subject,
-    destination: &Destination,
-    recording: &Match,
-    liked: bool,
-    explicit_match: bool,
     cancelled: &AtomicBool,
-) -> Result<super::library::LikeChange, String> {
+) -> Result<RemoteIntent, String> {
     let provider = destination.provider.ok_or("Не выбрана площадка.")?;
     let profile = destination.profile.as_deref().ok_or("Не выбран профиль.")?;
     if recording.reference.provider != provider {
         return Err("Запись принадлежит другой площадке.".into());
     }
-    let (mut account, mut credentials) =
-        remote_account_access(store, provider, profile, cancelled)?;
-    let recording = native_match(store, &account, recording, cancelled)?;
+    let account = store
+        .account(provider, profile)
+        .map_err(message)?
+        .ok_or("Подключение изменилось.")?;
+    let resolve = needs_native_match(recording);
+    let mut recording = native_match(store, &account, recording, cancelled)?;
+    if needs_native_match(&recording) {
+        return Err("SoundCloud не вернул идентификатор записи.".into());
+    }
     if cancelled.load(Ordering::Relaxed) {
         return Err("Сохранение отменено.".into());
     }
+    recording.track.id.clone_from(&recording.reference.id);
     let target = LikeIdentity {
         provider: Some(provider),
         profile: Some(profile.to_owned()),
         id: recording.reference.id.clone(),
     };
+    let written_at_ms = if resolve {
+        let track = recording.track.clone();
+        database(store, move |store| {
+            store.record_remote_like_intent(&account, &track, liked)
+        })
+    } else {
+        store.record_remote_like_intent(&account, &recording.track, liked)
+    }
+    .map_err(message)?;
+    Ok(RemoteIntent {
+        target,
+        recording,
+        liked,
+        written_at_ms,
+    })
+}
+
+pub(crate) fn set_remote(
+    store: &Store,
+    subject: &Subject,
+    intent: RemoteIntent,
+    explicit_match: bool,
+    cancelled: &AtomicBool,
+) -> Result<Option<super::library::LikeChange>, String> {
+    let RemoteIntent {
+        target,
+        recording,
+        liked,
+        written_at_ms,
+    } = intent;
+    let provider = recording.reference.provider;
+    let profile = target
+        .profile
+        .as_deref()
+        .expect("a remote intent has a profile");
+    let lock = like_send_lock(store, &target);
+    let _guard = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if cancelled.load(Ordering::Relaxed) {
+        return Err("Сохранение отменено.".into());
+    }
+    let (mut account, mut credentials) =
+        remote_account_access(store, provider, profile, cancelled)?;
     if explicit_match {
         database(store, {
             let subject = subject.clone();
@@ -359,28 +414,18 @@ pub(crate) fn set_remote(
         })
         .map_err(message)?;
     }
-    let written_at_ms = database(store, {
-        let account = account.clone();
-        let track = recording.track.clone();
-        move |store| store.record_remote_like_intent(&account, &track, liked)
-    })
-    .map_err(message)?;
-    if let Err(error) = set_remote_like(
+    if !send_pending_like(
         store,
         &mut account,
         &mut credentials,
         &recording.reference,
+        written_at_ms,
         liked,
         cancelled,
-    ) {
-        if !retry_like_error(error.kind) {
-            let _ = database(store, {
-                let account = account.clone();
-                let id = recording.track.id.clone();
-                move |store| store.discard_remote_like(&account, &id, written_at_ms)
-            });
-        }
-        return Err(message(error));
+    )
+    .map_err(message)?
+    {
+        return Ok(None);
     }
     if !explicit_match && target != subject.identity {
         database(store, {
@@ -391,20 +436,21 @@ pub(crate) fn set_remote(
         })
         .map_err(message)?;
     }
-    let track = database(store, {
-        let account = account.clone();
-        let track = recording.track.clone();
-        move |store| store.record_remote_like(&account, &track, liked)
-    })
-    .map_err(|error| format!("Площадка сохранила изменение, но снимок не обновился: {error}"))?;
-    Ok(super::library::remote_like_change(
+    let mut track = recording.track;
+    track.added = Some(chrono::Utc::now().to_rfc3339());
+    Ok(Some(super::library::remote_like_change(
         target,
         &subject.identity,
         provider,
-        profile,
+        &account.profile.id,
         track,
         liked,
-    ))
+    )))
+}
+
+pub(crate) fn needs_native_match(recording: &Match) -> bool {
+    recording.reference.provider == ProviderId::SoundCloud
+        && !recording.reference.id.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn native_match(
@@ -413,9 +459,7 @@ fn native_match(
     recording: &Match,
     cancelled: &AtomicBool,
 ) -> Result<Match, String> {
-    if recording.reference.provider == ProviderId::SoundCloud
-        && !recording.reference.id.bytes().all(|b| b.is_ascii_digit())
-    {
+    if needs_native_match(recording) {
         let page = PageQuery::for_account(
             store,
             &recording.reference,
@@ -458,55 +502,87 @@ fn remote_account_access(
     }
 }
 
-pub(crate) fn replay_pending(
-    store: &Store,
-    account: &Account,
-    credentials: &Credentials,
-    cancelled: &AtomicBool,
-) {
+pub(crate) fn replay_pending(store: &Store, account: &Account, cancelled: &AtomicBool) {
     let Ok(pending) = store.pending_remote_likes(account) else {
         return;
     };
-    let mut account = account.clone();
-    let mut credentials = credentials.clone();
     for (id, payload, written_at_ms) in pending {
         if cancelled.load(Ordering::Relaxed) {
             return;
         }
-        let Some(reference) = ObjectRef::native(account.provider, ObjectKind::Track, id.clone())
+        let target = LikeIdentity {
+            provider: Some(account.provider),
+            profile: Some(account.profile.id.clone()),
+            id,
+        };
+        let lock = like_send_lock(store, &target);
+        let _guard = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if cancelled.load(Ordering::Relaxed) {
+            return;
+        }
+        let Ok((mut account, mut credentials)) =
+            account_access(store, account.provider, &account.profile.id)
         else {
+            return;
+        };
+        let Some(reference) = target.reference() else {
             let _ = database(store, {
-                let account = account.clone();
-                let id = id.clone();
-                move |store| store.discard_remote_like(&account, &id, written_at_ms)
+                move |store| store.discard_remote_like(&account, &target.id, written_at_ms)
             });
             continue;
         };
-        match set_remote_like(
+        if let Err(spotify_access::AccessError::Provider(error)) = send_pending_like(
             store,
             &mut account,
             &mut credentials,
             &reference,
+            written_at_ms,
             payload.is_some(),
             cancelled,
-        ) {
-            Ok(()) => {
-                let _ = database(store, {
-                    let account = account.clone();
-                    let id = id.clone();
-                    move |store| store.confirm_pending_like(&account, &id, written_at_ms)
-                });
-            }
-            Err(error) if retry_like_error(error.kind) => return,
-            Err(_) => {
-                let _ = database(store, {
-                    let account = account.clone();
-                    let id = id.clone();
-                    move |store| store.discard_remote_like(&account, &id, written_at_ms)
-                });
-            }
+        ) && retry_like_error(error.kind)
+        {
+            return;
         }
     }
+}
+
+fn send_pending_like(
+    store: &Store,
+    account: &mut Account,
+    credentials: &mut Credentials,
+    reference: &ObjectRef,
+    written_at_ms: i64,
+    liked: bool,
+    cancelled: &AtomicBool,
+) -> Result<bool, spotify_access::AccessError> {
+    match store.remote_like_intent_confirmed(account, &reference.id, written_at_ms)? {
+        None => return Ok(false),
+        Some(true) => return Ok(true),
+        Some(false) => {}
+    }
+    let sent = set_remote_like(store, account, credentials, reference, liked, cancelled);
+    let account = account.clone();
+    let id = reference.id.clone();
+    if let Err(error) = sent {
+        let current = if retry_like_error(error.kind) {
+            store.remote_like_intent_confirmed(&account, &id, written_at_ms)? == Some(false)
+        } else {
+            database(store, move |store| {
+                store.discard_remote_like(&account, &id, written_at_ms)
+            })?
+        };
+        return if current {
+            Err(spotify_access::AccessError::Provider(error))
+        } else {
+            Ok(false)
+        };
+    }
+    database(store, move |store| {
+        store.confirm_pending_like(&account, &id, written_at_ms)
+    })
+    .map_err(spotify_access::AccessError::Store)
 }
 
 fn set_remote_like(

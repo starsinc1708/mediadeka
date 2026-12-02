@@ -119,6 +119,7 @@ struct PendingWrite {
     work: Work,
     profile: Option<String>,
     liked: bool,
+    staging: bool,
 }
 
 impl PendingWrite {
@@ -150,7 +151,6 @@ pub(super) struct LikeUi {
     write_errors: HashMap<LikeIdentity, BTreeMap<Provider, String>>,
     accounts: BTreeMap<ProviderId, String>,
     writes: HashMap<(LikeIdentity, Provider), PendingWrite>,
-    intent_pending: usize,
     dialog: Option<Dialog>,
     loading: HashMap<LikeIdentity, Task<()>>,
     pressed: Option<Task<()>>,
@@ -161,8 +161,10 @@ pub(super) struct LikeUi {
 impl LikeUi {
     pub(super) fn is_writing_local(&self) -> bool {
         self.settings_saving
-            || self.intent_pending > 0
-            || self.writes.keys().any(|key| key.1.is_none())
+            || self
+                .writes
+                .iter()
+                .any(|((_, provider), write)| provider.is_none() || write.staging)
     }
 
     pub(super) fn is_writing_remote(&self) -> bool {
@@ -435,63 +437,77 @@ impl MainView {
         }
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = cancelled.clone();
+        let cancelled_for_result = cancelled.clone();
         let tracked = key.clone();
         let profile = row.profile.clone();
         let finished_row = row.clone();
         let finished_recording = recording.clone();
-        if recording.is_some() {
-            self.likes.intent_pending += 1;
-        }
+        let staging = recording.is_some();
         let task = cx.spawn_in(window, async move |view, cx| {
-            let staged = if let Some(recording) = recording.as_ref() {
-                let staged_recording = Arc::clone(recording);
-                let staged_row = row.clone();
-                let staged = crate::runtime::database()
-                    .spawn(move || {
-                        let store = Store::open_default().map_err(|error| error.to_string())?;
-                        likes::stage_remote_intent(&store, &staged_row, &staged_recording, liked)
-                    })
-                    .await;
-                let _ = view.update(cx, |view, cx| {
-                    view.likes.intent_pending = view.likes.intent_pending.saturating_sub(1);
-                    view.finish_shutdown(cx);
-                });
-                staged
-            } else {
-                Ok(())
-            };
-            let worker = if recording.is_some() {
-                crate::runtime::network()
-            } else {
-                crate::runtime::database()
-            };
-            let result = match staged {
-                Ok(()) => {
-                    worker
+            let result = match recording {
+                Some(recording) => {
+                    let worker = if likes::needs_native_match(&recording) {
+                        crate::runtime::network()
+                    } else {
+                        crate::runtime::database()
+                    };
+                    let stage_flag = flag.clone();
+                    let staged = worker
                         .spawn(move || {
                             let store = Store::open_default().map_err(|error| error.to_string())?;
-                            match recording {
-                                Some(recording) => likes::set_remote(
-                                    &store,
-                                    &subject,
-                                    &row,
-                                    &recording,
-                                    liked,
-                                    explicit_match,
-                                    &flag,
-                                ),
-                                None => likes::set_local(&store, &subject, liked, &flag),
-                            }
+                            likes::stage_remote_intent(&store, &row, &recording, liked, &stage_flag)
+                        })
+                        .await;
+                    let _ = view.update(cx, |view, cx| {
+                        if let Some(write) = view.likes.writes.get_mut(&tracked)
+                            && Arc::ptr_eq(&write.work.cancelled, &cancelled_for_result)
+                        {
+                            write.staging = false;
+                        }
+                        view.finish_shutdown(cx);
+                    });
+                    match staged {
+                        Ok(intent) => {
+                            crate::runtime::network()
+                                .spawn(move || {
+                                    let store =
+                                        Store::open_default().map_err(|error| error.to_string())?;
+                                    likes::set_remote(
+                                        &store,
+                                        &subject,
+                                        intent,
+                                        explicit_match,
+                                        &flag,
+                                    )
+                                })
+                                .await
+                        }
+                        Err(error) => Err(error),
+                    }
+                }
+                None => {
+                    crate::runtime::database()
+                        .spawn(move || {
+                            let store = Store::open_default().map_err(|error| error.to_string())?;
+                            likes::set_local(&store, &subject, liked, &flag).map(Some)
                         })
                         .await
                 }
-                Err(error) => Err(error),
             };
             let _ = view.update_in(cx, |view, window, cx| {
-                let Some(write) = view.likes.writes.remove(&tracked) else {
+                let current =
+                    view.likes.writes.get(&tracked).is_some_and(|write| {
+                        Arc::ptr_eq(&write.work.cancelled, &cancelled_for_result)
+                    });
+                if !current {
                     view.finish_shutdown(cx);
                     return;
-                };
+                }
+                let write = view
+                    .likes
+                    .writes
+                    .remove(&tracked)
+                    .expect("current like write");
                 if write.mark_for(view.likes.profile(tracked.1)).is_none() {
                     view.update_player_favorite(cx);
                     view.finish_shutdown(cx);
@@ -517,7 +533,7 @@ impl MainView {
                             .or_default()
                             .insert(finished_row.provider, error);
                     }
-                } else if let Ok(change) = result {
+                } else if let Ok(Some(change)) = result {
                     if let Some(dialog) = updated
                         && let Some(row) = dialog.choices.as_mut().and_then(|rows| {
                             rows.iter_mut().find(|row| {
@@ -560,6 +576,7 @@ impl MainView {
                 },
                 profile,
                 liked,
+                staging,
             },
         );
         self.update_player_favorite(cx);

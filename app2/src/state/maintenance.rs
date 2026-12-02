@@ -43,12 +43,7 @@ impl ConnectionMaintenance {
     ) -> Result<Vec<ConnectionCheck>, StoreError> {
         self.poll_with(store, cancelled, |store, account, cancelled| {
             restore_connection(store, account, cancelled, true).map(|session| {
-                crate::music::likes::replay_pending(
-                    store,
-                    account,
-                    &session.credentials,
-                    cancelled,
-                );
+                crate::music::likes::replay_pending(store, account, cancelled);
                 session.credentials.renewal_deadline()
             })
         })

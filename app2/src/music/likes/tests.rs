@@ -1,5 +1,19 @@
 use super::*;
 
+fn save_remote_for_test(
+    store: &Store,
+    subject: &Subject,
+    destination: &Destination,
+    recording: &Match,
+    liked: bool,
+    explicit_match: bool,
+    cancelled: &AtomicBool,
+) -> Result<super::super::library::LikeChange, String> {
+    let intent = stage_remote_intent(store, destination, recording, liked, cancelled)?;
+    set_remote(store, subject, intent, explicit_match, cancelled)?
+        .ok_or("the fixture like was superseded".into())
+}
+
 fn track(id: &str, media: Option<Media>) -> PlaylistTrack {
     PlaylistTrack {
         id: id.into(),
@@ -141,7 +155,7 @@ fn remote_like_intent_survives_the_first_network_failure() {
             thread::sleep(Duration::from_millis(10));
         }
     });
-    let failed = set_remote(
+    let failed = save_remote_for_test(
         &store,
         &subject,
         &destination,
@@ -162,6 +176,174 @@ fn remote_like_intent_survives_the_first_network_failure() {
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].0, ID);
     assert!(pending[0].1.is_some());
+}
+
+#[test]
+fn late_foreground_like_preserves_the_newer_unlike_for_reconnect_replay() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        sync::mpsc,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    use crate::providers::{Capabilities, Profile, Session};
+
+    const ID: &str = "29ef048cedd44ff8b81c413058f60d00";
+    const WAIT: Duration = Duration::from_secs(8);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let server = format!("http://{}/", listener.local_addr().unwrap());
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let provider = ProviderId::Jellyfin;
+    let session = Session {
+        provider,
+        profile: Profile {
+            id: format!("{server}#{ID}"),
+            name: "Like race fixture".into(),
+        },
+        credentials: Credentials::Jellyfin {
+            server,
+            device: "test-device".into(),
+            access_token: "test-token".into(),
+        },
+        capabilities: Capabilities {
+            home: true,
+            profile_selection: false,
+            device_code: true,
+        },
+    };
+    let profile = &session.profile.id;
+    assert!(store.use_account(&session, || Some(()), || {}).unwrap());
+    let account = store.account(provider, profile).unwrap().unwrap();
+    let recording = Match {
+        reference: ObjectRef::native(provider, ObjectKind::Track, ID.into()).unwrap(),
+        track: track(
+            ID,
+            Some(Media::Provider {
+                provider,
+                id: ID.into(),
+            }),
+        ),
+    };
+    let source = Subject::new(
+        &PlaylistKey::Local(0),
+        &track("local-copy", Some(Media::File("fixture.wav".into()))),
+    )
+    .unwrap();
+    let native = Subject::new(
+        &PlaylistKey::Source {
+            provider,
+            profile: Some(profile.clone()),
+            id: "fixture".into(),
+        },
+        &recording.track,
+    )
+    .unwrap();
+    let destination = Destination {
+        provider: Some(provider),
+        profile: Some(profile.clone()),
+        state: State::Ready {
+            recording: Arc::new(recording.clone()),
+            liked: Some(false),
+        },
+    };
+    let (sent, in_flight) = mpsc::channel();
+    let (finish, release) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let respond = |expected: &str, body: &str, before_reply: &dyn Fn()| {
+            let deadline = Instant::now() + WAIT;
+            let mut connection = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "missing {expected}");
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("{error}"),
+                }
+            };
+            connection.set_nonblocking(false).unwrap();
+            connection.set_read_timeout(Some(WAIT)).unwrap();
+            let mut reader = BufReader::new(&mut connection);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert!(line.starts_with(expected), "{line}");
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            before_reply();
+            write!(connection, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        };
+        let user = format!(r#"{{"Id":"{ID}","Name":"Like race fixture"}}"#);
+        respond("GET /Users/Me ", &user, &|| {});
+        respond(
+            &format!("POST /UserFavoriteItems/{ID}?"),
+            r#"{"IsFavorite":true}"#,
+            &|| {
+                sent.send(()).unwrap();
+                release.recv_timeout(WAIT).unwrap();
+            },
+        );
+        respond("GET /Users/Me ", &user, &|| {});
+        respond(
+            &format!("DELETE /UserFavoriteItems/{ID}?"),
+            r#"{"IsFavorite":false}"#,
+            &|| {},
+        );
+    });
+    let cancelled = AtomicBool::new(false);
+    let first = stage_remote_intent(&store, &destination, &recording, true, &cancelled).unwrap();
+    let worker_store = store.clone();
+    let worker = thread::spawn(move || {
+        set_remote(
+            &worker_store,
+            &source,
+            first,
+            false,
+            &AtomicBool::new(false),
+        )
+    });
+    in_flight.recv_timeout(WAIT).unwrap();
+    let latest = stage_remote_intent(&store, &destination, &recording, false, &cancelled).unwrap();
+    assert!(like_send_lock(&store, &latest.target).try_lock().is_err());
+    finish.send(()).unwrap();
+    assert!(worker.join().unwrap().unwrap().is_none());
+    assert_eq!(
+        store.pending_remote_likes(&account).unwrap(),
+        [(ID.into(), None, latest.written_at_ms)],
+    );
+    assert_eq!(store.remote_like_override(&account, ID).unwrap(), None);
+
+    assert!(
+        store
+            .reconnect_account(&session, &account, || Some(()), || {})
+            .unwrap()
+            .is_some()
+    );
+    let reopened = Store::open(directory.path()).unwrap();
+    let current = reopened.account(provider, profile).unwrap().unwrap();
+    assert_ne!(current, account);
+    replay_pending(&reopened, &account, &cancelled);
+    server.join().unwrap();
+    assert!(reopened.pending_remote_likes(&current).unwrap().is_empty());
+    assert_eq!(
+        reopened.remote_like_override(&current, ID).unwrap(),
+        Some(false)
+    );
+    assert!(
+        set_remote(&reopened, &native, latest, false, &cancelled)
+            .unwrap()
+            .is_some()
+    );
+    reopened
+        .disconnect_account(provider, profile, || Some(()))
+        .unwrap();
 }
 
 #[cfg(all(windows, feature = "capture"))]
@@ -322,7 +504,7 @@ fn spotify_like_refreshes_once_after_a_rejected_access_token() {
             liked: Some(false),
         },
     };
-    let result = set_remote(
+    let result = save_remote_for_test(
         &store,
         &subject,
         &destination,
@@ -468,7 +650,7 @@ fn live_jellyfin_and_mediadeka_favorites() {
         .find(|recording| recording.reference.id == id)
         .unwrap();
     set_local(&store, &subject, true, &cancelled).unwrap();
-    set_remote(
+    save_remote_for_test(
         &store,
         &subject,
         &destination,
@@ -495,7 +677,7 @@ fn live_jellyfin_and_mediadeka_favorites() {
         .output();
     let mut rejected_track = recording.clone();
     rejected_track.reference.id = "00000000000000000000000000000001".into();
-    let rejected = set_remote(
+    let rejected = save_remote_for_test(
         &reopened,
         &subject,
         &destination,
@@ -506,7 +688,7 @@ fn live_jellyfin_and_mediadeka_favorites() {
     );
     let mapping_retained = reopened.confirmed_track_pairs().unwrap() == confirmed;
     // Always remove the fixture's remote mark before validating recorded evidence.
-    set_remote(
+    save_remote_for_test(
         &reopened,
         &subject,
         &destination,

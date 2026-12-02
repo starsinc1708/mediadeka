@@ -1522,10 +1522,22 @@ fn pending_remote_like_survives_restart_and_overlays_only_after_confirmation() {
         media: None,
     };
 
-    store
+    let written = store
         .record_remote_like_intent(&account, &track("1"), true)
         .unwrap();
     let reopened = Store::open(directory.path()).unwrap();
+    assert_eq!(reopened.pending_remote_likes(&account).unwrap().len(), 1);
+    assert!(
+        reopened
+            .save_liked_snapshot(
+                &account,
+                "US",
+                "liked",
+                crate::music::likes::timestamp_ms() + 180_000,
+                &mut crate::providers::collections::Collection::Liked(Vec::new()),
+            )
+            .unwrap()
+    );
     assert_eq!(reopened.pending_remote_likes(&account).unwrap().len(), 1);
     let mut tracks = Vec::new();
     reopened
@@ -1533,9 +1545,11 @@ fn pending_remote_like_survives_restart_and_overlays_only_after_confirmation() {
         .unwrap();
     assert!(tracks.is_empty());
 
-    reopened
-        .record_remote_like(&account, &track("1"), true)
-        .unwrap();
+    assert!(
+        reopened
+            .confirm_pending_like(&account, "1", written)
+            .unwrap()
+    );
     assert!(reopened.pending_remote_likes(&account).unwrap().is_empty());
     reopened
         .apply_liked_changes(provider, &session.profile.id, &mut tracks)
@@ -1617,9 +1631,16 @@ fn pending_remote_like_survives_credential_rotation() {
     let pending = store.pending_remote_likes(&rotated).unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].2, written);
-    store
-        .confirm_pending_like(&rotated, &track.id, pending[0].2)
-        .unwrap();
+    assert!(
+        !store
+            .confirm_pending_like(&account, &track.id, written)
+            .unwrap()
+    );
+    assert!(
+        store
+            .confirm_pending_like(&rotated, &track.id, pending[0].2)
+            .unwrap()
+    );
     assert!(store.pending_remote_likes(&rotated).unwrap().is_empty());
 }
 
@@ -1672,9 +1693,11 @@ fn a_stale_confirmation_does_not_clear_a_newer_like_intent() {
         .record_remote_like_intent(&account, &track, false)
         .unwrap();
     assert!(second > first);
-    store
-        .confirm_pending_like(&account, &track.id, first)
-        .unwrap();
+    assert!(
+        !store
+            .confirm_pending_like(&account, &track.id, first)
+            .unwrap()
+    );
     let pending = store.pending_remote_likes(&account).unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].2, second);

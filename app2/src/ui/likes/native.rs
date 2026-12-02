@@ -105,7 +105,14 @@ fn optimistic_like_follows_delayed_native_yandex_writes() {
     store
         .set_local_like(&identity, &track, true, &AtomicBool::new(false))
         .unwrap();
-    store.record_remote_like(&account, &track, false).unwrap();
+    let written = store
+        .record_remote_like_intent(&account, &track, false)
+        .unwrap();
+    assert!(
+        store
+            .confirm_pending_like(&account, &track.id, written)
+            .unwrap()
+    );
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();

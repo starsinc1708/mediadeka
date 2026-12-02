@@ -1,6 +1,6 @@
 use std::{
     collections::HashSet,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicI64, Ordering},
 };
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -45,6 +45,7 @@ CREATE TABLE like_destinations (
 
 // Collection reads on some services remain stale briefly after a confirmed write.
 const REMOTE_SETTLE_MS: i64 = 120_000;
+static LAST_LIKE_WRITE: AtomicI64 = AtomicI64::new(0);
 
 impl Store {
     pub(crate) fn like_defaults(&self) -> Result<Vec<Option<ProviderId>>> {
@@ -252,52 +253,56 @@ impl Store {
             .collect()
     }
 
-    pub(crate) fn record_remote_like(
-        &self,
-        account: &Account,
-        track: &PlaylistTrack,
-        liked: bool,
-    ) -> Result<PlaylistTrack> {
-        self.write_remote_like(account, track, liked, 1)
-            .map(|(track, _)| track)
-    }
-
     pub(crate) fn record_remote_like_intent(
         &self,
         account: &Account,
         track: &PlaylistTrack,
         liked: bool,
     ) -> Result<i64> {
-        self.write_remote_like(account, track, liked, 0)
-            .map(|(_, written_at_ms)| written_at_ms)
-    }
-
-    fn write_remote_like(
-        &self,
-        account: &Account,
-        track: &PlaylistTrack,
-        liked: bool,
-        state: i64,
-    ) -> Result<(PlaylistTrack, i64)> {
-        let written_at_ms = timestamp_ms();
+        let now = timestamp_ms();
+        let next = |last: i64| now.max(last.saturating_add(1));
+        let previous = LAST_LIKE_WRITE
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
+                Some(next(last))
+            })
+            .unwrap_or_else(|last| last);
+        let written_at_ms = next(previous);
         let mut track = track.clone();
         track.added = Some(chrono::Utc::now().to_rfc3339());
         let payload = liked.then(|| serde_json::to_string(&track)).transpose()?;
         let written = self.connect()?.query_row(
             "INSERT INTO liked_remote_change(provider,profile_id,track_id,written_at_ms,payload,state)
-             SELECT provider,profile_id,?3,?4,?5,?7 FROM account_source JOIN account USING(provider,profile_id)
+             SELECT provider,profile_id,?3,?4,?5,0 FROM account_source JOIN account USING(provider,profile_id)
              WHERE provider=?1 AND profile_id=?2 AND credential_ref=?6 AND NOT EXISTS (
                  SELECT 1 FROM music_revoked WHERE provider=?1 AND profile_id=?2 AND credential_ref=?6)
              ON CONFLICT(provider,profile_id,track_id) DO UPDATE SET
                  written_at_ms=max(excluded.written_at_ms, liked_remote_change.written_at_ms + 1),
-                 payload=excluded.payload, state=excluded.state
+                 payload=excluded.payload, state=0
              RETURNING written_at_ms",
-            params![account.provider.as_str(), account.profile.id, track.id, written_at_ms, payload, account.credential_ref, state],
+            params![account.provider.as_str(), account.profile.id, track.id, written_at_ms, payload, account.credential_ref],
             |row| row.get::<_, i64>(0),
         ).optional()?;
-        written
-            .map(|written_at_ms| (track, written_at_ms))
-            .ok_or(StoreError::InvalidData)
+        let written = written.ok_or(StoreError::InvalidData)?;
+        LAST_LIKE_WRITE.fetch_max(written, Ordering::Relaxed);
+        Ok(written)
+    }
+
+    pub(crate) fn remote_like_intent_confirmed(
+        &self,
+        account: &Account,
+        track_id: &str,
+        written_at_ms: i64,
+    ) -> Result<Option<bool>> {
+        Ok(self.connect()?.query_row(
+            "SELECT state=1 FROM liked_remote_change
+             JOIN account_source USING(provider,profile_id)
+             JOIN account USING(provider,profile_id)
+             WHERE provider=?1 AND profile_id=?2 AND track_id=?3 AND written_at_ms=?4
+             AND credential_ref=?5 AND NOT EXISTS (
+                 SELECT 1 FROM music_revoked WHERE provider=?1 AND profile_id=?2 AND credential_ref=?5)",
+            params![account.provider.as_str(), account.profile.id, track_id, written_at_ms, account.credential_ref],
+            |row| row.get(0),
+        ).optional()?)
     }
 
     pub(crate) fn discard_remote_like(
@@ -305,18 +310,23 @@ impl Store {
         account: &Account,
         track_id: &str,
         written_at_ms: i64,
-    ) -> Result<()> {
-        self.connect()?.execute(
+    ) -> Result<bool> {
+        let changed = self.connect()?.execute(
             "DELETE FROM liked_remote_change
-             WHERE provider=?1 AND profile_id=?2 AND track_id=?3 AND state=0 AND written_at_ms=?4",
+             WHERE provider=?1 AND profile_id=?2 AND track_id=?3 AND state=0 AND written_at_ms=?4
+             AND EXISTS (SELECT 1 FROM account_source JOIN account USING(provider,profile_id)
+                 WHERE provider=?1 AND profile_id=?2 AND credential_ref=?5)
+             AND NOT EXISTS (SELECT 1 FROM music_revoked
+                 WHERE provider=?1 AND profile_id=?2 AND credential_ref=?5)",
             params![
                 account.provider.as_str(),
                 account.profile.id,
                 track_id,
-                written_at_ms
+                written_at_ms,
+                account.credential_ref,
             ],
         )?;
-        Ok(())
+        Ok(changed == 1)
     }
 
     pub(crate) fn confirm_pending_like(
@@ -324,18 +334,23 @@ impl Store {
         account: &Account,
         track_id: &str,
         written_at_ms: i64,
-    ) -> Result<()> {
-        self.connect()?.execute(
+    ) -> Result<bool> {
+        let changed = self.connect()?.execute(
             "UPDATE liked_remote_change SET state=1
-             WHERE provider=?1 AND profile_id=?2 AND track_id=?3 AND state=0 AND written_at_ms=?4",
+             WHERE provider=?1 AND profile_id=?2 AND track_id=?3 AND state=0 AND written_at_ms=?4
+             AND EXISTS (SELECT 1 FROM account_source JOIN account USING(provider,profile_id)
+                 WHERE provider=?1 AND profile_id=?2 AND credential_ref=?5)
+             AND NOT EXISTS (SELECT 1 FROM music_revoked
+                 WHERE provider=?1 AND profile_id=?2 AND credential_ref=?5)",
             params![
                 account.provider.as_str(),
                 account.profile.id,
                 track_id,
-                written_at_ms
+                written_at_ms,
+                account.credential_ref,
             ],
         )?;
-        Ok(())
+        Ok(changed == 1)
     }
 
     pub(crate) fn pending_remote_likes(
@@ -454,9 +469,8 @@ impl Store {
         let crate::providers::collections::Collection::Liked(tracks) = collection else {
             return Err(StoreError::InvalidData);
         };
-        // A newer like survives when it races a remote read.
         transaction.execute(
-            "DELETE FROM liked_remote_change WHERE provider=?1 AND profile_id=?2 AND written_at_ms < ?3",
+            "DELETE FROM liked_remote_change WHERE provider=?1 AND profile_id=?2 AND state=1 AND written_at_ms < ?3",
             params![provider.as_str(), profile, read_started_ms.saturating_sub(REMOTE_SETTLE_MS)],
         )?;
         Self::apply_liked_changes_in(&transaction, provider, profile, tracks)?;

@@ -8,6 +8,7 @@ flowchart TD
     executors[runtime.executors]
     shutdown[runtime.graceful-shutdown]
     database[persistence.database]
+    pendingLike[decision.pending-like-intent]
     cache[cache.architecture]
     provider[integrations.provider-contract]
     auth[integrations.authentication]
@@ -26,6 +27,8 @@ flowchart TD
     overview --> executors
     shutdown --> executors
     shutdown --> database
+    pendingLike --> shutdown
+    pendingLike --> database
     cache --> database
     cache --> auth
     auth --> http
