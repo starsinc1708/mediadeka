@@ -56,6 +56,12 @@ if ($Scenario -contains 'Video') {
         Test = 'ui::video::tests::native_local_video_restores_after_close'
         Environment = @{ MEDIADEKA_LOCAL_VIDEO_EVIDENCE = (Join-Path $evidence 'local-video') }
     }
+    $cases += @{
+        Name = 'local-video-app-quit'
+        Audio = $true
+        Test = 'ui::video::tests::native_local_video_restores_after_app_quit'
+        Environment = @{}
+    }
 }
 if ($Scenario -contains 'Prefetch') {
     $cases += @{

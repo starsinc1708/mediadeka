@@ -2,15 +2,15 @@ use std::{path::PathBuf, time::Duration};
 
 use gpui::{
     App, AppContext, Bounds, Context, Entity, FocusHandle, PathPromptOptions, PromptLevel, Role,
-    Task, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div,
-    prelude::*, px, rgb, size,
+    Subscription, Task, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle,
+    WindowOptions, div, prelude::*, px, rgb, size,
 };
 use guise::{VideoFrame, VideoView};
 
 use crate::playback::video::{Checkpoint, Command, Session, Snapshot, Status};
 
 use super::{
-    Escape, MainView,
+    Escape, MainView, ShiftTab, Tab,
     components::{
         Activate, button,
         music::time_label,
@@ -113,6 +113,8 @@ struct VideoWindow {
     focus: FocusHandle,
     closing: bool,
     notice: Option<String>,
+    save_error: Option<String>,
+    quit_save: Option<Subscription>,
 }
 
 impl VideoWindow {
@@ -189,6 +191,20 @@ impl VideoWindow {
         .detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let quit_save = cx.on_app_quit(|view, _| {
+            let checkpoint = view.playback.as_ref().and_then(Session::checkpoint_on_quit);
+            async move {
+                if let Some(checkpoint) = checkpoint
+                    && let Err(error) = crate::runtime::database()
+                        .spawn(move || checkpoint.save())
+                        .await
+                {
+                    eprintln!(
+                        "Не удалось сохранить позицию видео при завершении Mediadeka: {error}"
+                    );
+                }
+            }
+        });
         if playback.is_some() {
             cx.spawn_in(window, async move |view, cx| {
                 loop {
@@ -207,6 +223,8 @@ impl VideoWindow {
             focus,
             closing: false,
             notice: None,
+            save_error: None,
+            quit_save: Some(quit_save),
         }
     }
 
@@ -254,6 +272,7 @@ impl VideoWindow {
 
     fn save_and_close(&mut self, checkpoint: Checkpoint, window: &Window, cx: &mut Context<Self>) {
         self.closing = true;
+        self.save_error = None;
         cx.notify();
         cx.spawn_in(window, async move |view, cx| {
             let result = crate::runtime::database()
@@ -263,12 +282,19 @@ impl VideoWindow {
                 Ok(()) => window.remove_window(),
                 Err(error) => {
                     view.closing = false;
-                    view.notice = Some(format!("Не удалось сохранить позицию: {error}"));
+                    view.save_error = Some(format!("Не удалось сохранить позицию: {error}"));
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    fn close_without_saving(&mut self, window: &mut Window) {
+        if self.save_error.is_some() {
+            drop(self.quit_save.take());
+            window.remove_window();
+        }
     }
 
     fn send(&mut self, command: Command, cx: &mut Context<Self>) -> bool {
@@ -307,7 +333,7 @@ impl Render for VideoWindow {
             match &self.status.status {
                 Status::Loading => Some("Загрузка видео…"),
                 Status::Error(error) => Some(error.as_str()),
-                _ => self.notice.as_deref(),
+                _ => self.save_error.as_deref().or(self.notice.as_deref()),
             }
         };
         div()
@@ -319,6 +345,8 @@ impl Render for VideoWindow {
             .font_family(tokens::FONT)
             .text_color(primary())
             .bg(rgb(tokens::CANVAS))
+            .on_action(cx.listener(|_, _: &Tab, window, cx| window.focus_next(cx)))
+            .on_action(cx.listener(|_, _: &ShiftTab, window, cx| window.focus_prev(cx)))
             .on_action(cx.listener(|view, _: &Escape, window, cx| {
                 if window.is_fullscreen() {
                     window.toggle_fullscreen();
@@ -340,6 +368,16 @@ impl Render for VideoWindow {
                     .px(px(space::MD))
                     .child(message.to_owned())
             }))
+            .when(self.save_error.is_some(), |view| {
+                view.child(
+                    div().px(px(space::SM)).child(
+                        video_button("video-close-without-saving", "Закрыть без сохранения", 4)
+                            .on_activate(
+                                cx.listener(|view, _, window, _| view.close_without_saving(window)),
+                            ),
+                    ),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -387,15 +425,23 @@ impl Render for VideoWindow {
                             .on_activate(|_event, window, _| window.toggle_fullscreen()),
                     )
                     .child(
-                        video_button("video-close", "Закрыть", 3)
-                            .when(self.closing, |control| control.tab_stop(false).opacity(0.5))
-                            .when(!self.closing, |control| {
-                                control.on_activate(cx.listener(|view, _, window, cx| {
-                                    if view.begin_close(window, cx) {
-                                        window.remove_window();
-                                    }
-                                }))
-                            }),
+                        video_button(
+                            "video-close",
+                            if self.save_error.is_some() {
+                                "Повторить сохранение"
+                            } else {
+                                "Закрыть"
+                            },
+                            3,
+                        )
+                        .when(self.closing, |control| control.tab_stop(false).opacity(0.5))
+                        .when(!self.closing, |control| {
+                            control.on_activate(cx.listener(|view, _, window, cx| {
+                                if view.begin_close(window, cx) {
+                                    window.remove_window();
+                                }
+                            }))
+                        }),
                     ),
             )
     }

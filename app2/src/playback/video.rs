@@ -13,6 +13,7 @@ use crate::storage::{Store, StoreError};
 use super::mpv::{Event, Mpv, SoftwareVideo};
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(8);
+const VIDEO_TICK: Duration = Duration::from_millis(8);
 const MAX_WIDTH: u32 = 960;
 const MAX_HEIGHT: u32 = 540;
 
@@ -51,6 +52,7 @@ pub(crate) struct Snapshot {
     pub paused: bool,
     pub seekable: bool,
     pub ended: bool,
+    checkpoint: Option<Checkpoint>,
 }
 
 impl Default for Snapshot {
@@ -62,6 +64,7 @@ impl Default for Snapshot {
             paused: true,
             seekable: false,
             ended: false,
+            checkpoint: None,
         }
     }
 }
@@ -141,6 +144,16 @@ impl Session {
         self.commands.close();
         self.finished
     }
+
+    pub(crate) fn checkpoint_on_quit(&self) -> Option<Checkpoint> {
+        self.commands.close();
+        let snapshot = self.snapshot();
+        match snapshot.status {
+            Status::Ready => snapshot.checkpoint,
+            Status::Stopped(checkpoint) => checkpoint,
+            _ => None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -174,29 +187,21 @@ impl Playback {
         let deadline = Instant::now() + OPEN_TIMEOUT;
         let mut previous = self.snapshot.clone();
         loop {
-            if let Some(event) = mpv.wait_event(0.008) {
+            let next_tick = Instant::now() + VIDEO_TICK;
+            for event in std::iter::from_fn(|| mpv.next_event()).take(64) {
                 self.event(event)?;
-                for event in std::iter::from_fn(|| mpv.next_event()).take(63) {
-                    self.event(event)?;
-                }
+            }
+            self.snapshot.checkpoint = self.checkpoint(key);
+            if receiver.is_closed() {
+                return Ok(self.snapshot.checkpoint);
             }
             match receiver.try_recv() {
-                Ok(Command::Close) => {
-                    return Ok(
-                        (self.snapshot.status == Status::Ready).then_some(Checkpoint {
-                            key,
-                            position_ms: if self.snapshot.ended {
-                                0
-                            } else {
-                                self.snapshot.position_ms
-                            },
-                        }),
-                    );
+                Ok(Command::Close) | Err(TryRecvError::Closed) => {
+                    return Ok(self.snapshot.checkpoint);
                 }
                 Ok(command) if self.snapshot.status == Status::Ready => {
                     self.command(&mpv, command)?
                 }
-                Err(TryRecvError::Closed) => return Ok(None),
                 _ => {}
             }
             let (width, height) = surface_size(self.aspect);
@@ -209,6 +214,7 @@ impl Playback {
                     bgra,
                 });
                 self.snapshot.status = Status::Ready;
+                self.snapshot.checkpoint = self.checkpoint(key);
             }
             if self.snapshot.status == Status::Loading && Instant::now() >= deadline {
                 return Err("Не удалось получить видеокадр из файла.".into());
@@ -217,7 +223,19 @@ impl Playback {
                 publish(&self.snapshot);
                 previous = self.snapshot.clone();
             }
+            thread::sleep(next_tick.saturating_duration_since(Instant::now()));
         }
+    }
+
+    fn checkpoint(&self, key: [u8; 32]) -> Option<Checkpoint> {
+        (self.snapshot.status == Status::Ready).then_some(Checkpoint {
+            key,
+            position_ms: if self.snapshot.ended {
+                0
+            } else {
+                self.snapshot.position_ms
+            },
+        })
     }
 
     fn command(&mut self, mpv: &Mpv, command: Command) -> Result<(), String> {
@@ -240,8 +258,6 @@ impl Playback {
             &format!("{:.3}", seconds(position)),
             "absolute+exact",
         ])?;
-        self.snapshot.position_ms = position;
-        self.snapshot.ended = false;
         self.pending_seek = Some(position);
         Ok(())
     }

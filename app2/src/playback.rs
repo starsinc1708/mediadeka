@@ -352,7 +352,7 @@ impl Playback {
     }
 
     pub(crate) fn can_select_device(&self) -> bool {
-        self.frame.output.as_deref() != Some("soloist")
+        !self.video_holds_audio && self.frame.output.as_deref() != Some("soloist")
     }
 
     pub(crate) fn play(&mut self, entries: Vec<QueueEntry>, index: usize) {
@@ -569,17 +569,21 @@ impl Playback {
     }
 
     pub(crate) fn set_volume(&mut self, volume: f64) {
-        if volume.is_finite() {
+        if !self.video_holds_audio && volume.is_finite() {
             self.send(Command::Volume(volume.clamp(0., 1.)));
         }
     }
 
     pub(crate) fn request_devices(&mut self) {
-        self.send(Command::Devices);
+        if !self.video_holds_audio {
+            self.send(Command::Devices);
+        }
     }
 
     pub(crate) fn select_device(&mut self, id: String) {
-        self.send(Command::Device(id));
+        if !self.video_holds_audio {
+            self.send(Command::Device(id));
+        }
     }
 
     pub(crate) fn toggle_shuffle(&mut self) {

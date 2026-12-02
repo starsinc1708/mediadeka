@@ -526,3 +526,16 @@ fn mpv_keeps_authorization_at_the_redirect_origin() {
         "redirect origin received the Authorization header: {target:?}"
     );
 }
+#[test]
+fn video_audio_hold_blocks_volume_and_device_commands() {
+    let mut playback = Playback::new();
+    assert!(playback.suspend_for_video().is_none());
+    playback.set_volume(0.35);
+    playback.request_devices();
+    playback.select_device("test-device".into());
+    assert!(playback.worker.is_none());
+    assert_eq!(playback.volume(), 1.);
+    assert!(!playback.can_select_device());
+    playback.release_video();
+    assert!(playback.can_select_device());
+}

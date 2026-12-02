@@ -18,7 +18,9 @@ use crate::{
 };
 
 const TEST: &str = "ui::video::tests::native_local_video_restores_after_close";
+const QUIT_TEST: &str = "ui::video::tests::native_local_video_restores_after_app_quit";
 const FIXTURE: &str = "MEDIADEKA_LOCAL_VIDEO_FIXTURE";
+const QUIT_PHASE: &str = "MEDIADEKA_LOCAL_VIDEO_QUIT_PHASE";
 const SEEK: f64 = 5.5;
 
 #[test]
@@ -44,34 +46,7 @@ fn native_local_video_restores_after_close() {
 
     let profile = tempfile::tempdir().unwrap();
     let fixture = profile.path().join("Движение.mkv");
-    let encode = Process::new("ffmpeg")
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=size=320x180:rate=24",
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=frequency=660:sample_rate=48000",
-            "-t",
-            "12",
-            "-c:v",
-            "ffv1",
-            "-c:a",
-            "pcm_s16le",
-        ])
-        .arg(&fixture)
-        .output()
-        .unwrap();
-    assert!(
-        encode.status.success(),
-        "{}",
-        String::from_utf8_lossy(&encode.stderr)
-    );
+    generate_video(&fixture);
     let encode = Process::new("ffmpeg")
         .args([
             "-hide_banner",
@@ -92,22 +67,108 @@ fn native_local_video_restores_after_close() {
         "{}",
         String::from_utf8_lossy(&encode.stderr)
     );
-    let output = Process::new(env::current_exe().unwrap())
-        .args([TEST, "--exact", "--ignored", "--nocapture"])
-        .env(FIXTURE, &fixture)
-        .env("MEDIADEKA_PROFILE_DIR", profile.path())
+    run_child(TEST, &fixture, profile.path(), None);
+}
+
+#[test]
+#[ignore = "requires a native Windows desktop, bundled libmpv and FFmpeg on PATH"]
+fn native_local_video_restores_after_app_quit() {
+    if let Some(media) = env::var_os(FIXTURE) {
+        let reopen = env::var(QUIT_PHASE).unwrap() == "reopen";
+        let result = Arc::new(Mutex::new(None));
+        let completed = Arc::clone(&result);
+        application()
+            .with_quit_mode(QuitMode::Explicit)
+            .run(move |cx| {
+                cx.spawn(async move |cx| {
+                    let outcome = check_app_quit(cx, PathBuf::from(media), reopen).await;
+                    *completed.lock().unwrap() = Some(outcome);
+                    cx.update(|cx| cx.quit());
+                })
+                .detach();
+            });
+        result.lock().unwrap().take().unwrap().unwrap();
+        return;
+    }
+
+    let profile = tempfile::tempdir().unwrap();
+    let fixture = profile.path().join("Движение.mkv");
+    generate_video(&fixture);
+    run_child(QUIT_TEST, &fixture, profile.path(), Some("save"));
+    run_child(QUIT_TEST, &fixture, profile.path(), Some("reopen"));
+}
+
+fn generate_video(fixture: &Path) {
+    let encode = Process::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=24",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=660:sample_rate=48000",
+            "-t",
+            "12",
+            "-c:v",
+            "ffv1",
+            "-c:a",
+            "pcm_s16le",
+        ])
+        .arg(fixture)
         .output()
         .unwrap();
+    assert!(
+        encode.status.success(),
+        "{}",
+        String::from_utf8_lossy(&encode.stderr)
+    );
+}
+
+fn run_child(test: &str, fixture: &Path, profile: &Path, phase: Option<&str>) {
+    let mut child = Process::new(env::current_exe().unwrap());
+    child
+        .args([test, "--exact", "--ignored", "--nocapture"])
+        .env(FIXTURE, fixture)
+        .env("MEDIADEKA_PROFILE_DIR", profile);
+    if let Some(phase) = phase {
+        child.env(QUIT_PHASE, phase);
+    }
+    let output = child.output().unwrap();
     let log = [output.stdout, output.stderr].concat();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&log));
     println!("{}", String::from_utf8_lossy(&log));
 }
 
-async fn check(cx: &mut AsyncApp, fixture: PathBuf, evidence: Option<&Path>) -> gpui::Result<()> {
-    if let Some(evidence) = evidence {
-        fs::create_dir_all(evidence)?;
+async fn check_app_quit(cx: &mut AsyncApp, fixture: PathBuf, reopen: bool) -> gpui::Result<()> {
+    let main = main_window(cx)?;
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let video = open_selected(main, cx, fixture, deadline).await?;
+    wait(cx, deadline, "video loaded before app quit", |cx| {
+        video.update(cx, |view, _, _| {
+            view.status.status == Status::Ready && view.status.seekable
+        })
+    })
+    .await?;
+    if !reopen {
+        video.update(cx, |view, _, cx| view.seek(SEEK, cx))?;
     }
-    let main = cx.update(|cx| {
+    wait(cx, deadline, "confirmed video position", |cx| {
+        video.update(cx, |view, _, _| {
+            view.status.paused && view.status.position_ms.abs_diff(5500) <= 150
+        })
+    })
+    .await?;
+    println!("App quit phase reopened={reopen}, confirmed preview at {SEEK:.1} s.");
+    Ok(())
+}
+
+fn main_window(cx: &mut AsyncApp) -> gpui::Result<WindowHandle<MainView>> {
+    cx.update(|cx| {
         open_capture_window(
             cx,
             CaptureLayout {
@@ -116,7 +177,14 @@ async fn check(cx: &mut AsyncApp, fixture: PathBuf, evidence: Option<&Path>) -> 
                 reduced_motion: true,
             },
         )
-    })?;
+    })
+}
+
+async fn check(cx: &mut AsyncApp, fixture: PathBuf, evidence: Option<&Path>) -> gpui::Result<()> {
+    if let Some(evidence) = evidence {
+        fs::create_dir_all(evidence)?;
+    }
+    let main = main_window(cx)?;
     let deadline = Instant::now() + Duration::from_secs(20);
     main.update(cx, |view, _, cx| {
         view.player
@@ -273,7 +341,35 @@ async fn check(cx: &mut AsyncApp, fixture: PathBuf, evidence: Option<&Path>) -> 
     })
     .await?;
     capture(reopened, cx, evidence, "video-reopened")?;
-    close(reopened, cx, deadline).await?;
+    let reject_checkpoint = crate::runtime::database()
+        .spawn(|| -> gpui::Result<()> {
+            let profile = crate::storage::Store::profile_directory()?;
+            rusqlite::Connection::open(profile.join("mediadeka.sqlite3"))?.execute_batch(
+                "CREATE TRIGGER test_video_checkpoint_failure
+             BEFORE INSERT ON local_video_resume
+             BEGIN SELECT RAISE(FAIL, 'test checkpoint failure'); END;",
+            )?;
+            Ok(())
+        })
+        .await;
+    reject_checkpoint?;
+    request_close(reopened, cx)?;
+    wait(
+        cx,
+        deadline,
+        "video save fails after renderer stopped",
+        |cx| {
+            reopened.update(cx, |view, _, _| {
+                view.save_error.is_some() && matches!(view.status.status, Status::Stopped(Some(_)))
+            })
+        },
+    )
+    .await?;
+    reopened.update(cx, |view, window, _| view.close_without_saving(window))?;
+    wait(cx, deadline, "close video after save error", |cx| {
+        Ok(reopened.update(cx, |_, _, _| ()).is_err())
+    })
+    .await?;
     main.update(cx, |view, _, cx| {
         view.player
             .update(cx, |bar, cx| bar.command(cx, Playback::toggle_pause));
@@ -334,6 +430,14 @@ async fn close(
     cx: &mut AsyncApp,
     deadline: Instant,
 ) -> gpui::Result<()> {
+    request_close(video, cx)?;
+    wait(cx, deadline, "native video close", |cx| {
+        Ok(video.update(cx, |_, _, _| ()).is_err())
+    })
+    .await
+}
+
+fn request_close(video: WindowHandle<VideoWindow>, cx: &mut AsyncApp) -> gpui::Result<()> {
     video.update(cx, |_, window, _| -> gpui::Result<()> {
         let handle = window.window_handle().map_err(io::Error::other)?;
         let RawWindowHandle::Win32(handle) = handle.as_raw() else {
@@ -343,11 +447,7 @@ async fn close(
             return Err(io::Error::last_os_error().into());
         }
         Ok(())
-    })??;
-    wait(cx, deadline, "native video close", |cx| {
-        Ok(video.update(cx, |_, _, _| ()).is_err())
-    })
-    .await
+    })?
 }
 
 fn capture(

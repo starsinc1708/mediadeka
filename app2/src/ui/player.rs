@@ -429,6 +429,9 @@ impl PlayerBar {
     }
 
     fn set_volume(&mut self, volume: f64, cx: &mut Context<Self>) {
+        if self.playback.video_holds_audio() {
+            return;
+        }
         self.cancel_queue_restore();
         self.playback.set_volume(volume);
         self.notice = None;
@@ -1263,6 +1266,7 @@ impl PlayerBar {
         cx: &Context<Self>,
     ) -> Div {
         let volume = self.playback.volume();
+        let audio_available = !self.playback.video_holds_audio();
         let icon_size = if compact {
             metrics::CONTROL_SMALL
         } else {
@@ -1291,19 +1295,21 @@ impl PlayerBar {
                 IconName::VolumeX
             },
             607,
-            true,
+            audio_available,
             volume == 0.,
         )
-        .on_click(cx.listener(|bar, _, _, cx| {
-            let volume = bar.playback.volume();
-            let target = if volume > 0. {
-                bar.audible_volume = volume;
-                0.
-            } else {
-                bar.audible_volume
-            };
-            bar.command(cx, |playback| playback.set_volume(target));
-        }));
+        .when(audio_available, |control| {
+            control.on_click(cx.listener(|bar, _, _, cx| {
+                let volume = bar.playback.volume();
+                let target = if volume > 0. {
+                    bar.audible_volume = volume;
+                    0.
+                } else {
+                    bar.audible_volume
+                };
+                bar.command(cx, |playback| playback.set_volume(target));
+            }))
+        });
         let queue = compact_control(
             "player-queue",
             "Очередь воспроизведения",
@@ -1367,7 +1373,7 @@ impl PlayerBar {
                             min: 0.,
                             max: 1.,
                             step: 0.05,
-                            enabled: true,
+                            enabled: audio_available,
                         },
                         Self::set_volume,
                         self.volume_drag.clone(),
