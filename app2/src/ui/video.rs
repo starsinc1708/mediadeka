@@ -35,7 +35,7 @@ pub(super) struct LocalVideo {
     window: Option<WindowHandle<VideoWindow>>,
 }
 
-#[cfg(test)]
+#[cfg(all(test, debug_assertions))]
 impl LocalVideo {
     pub(in crate::ui) fn opening_or_open(&self) -> bool {
         self.picker.is_some() || self.window.is_some()

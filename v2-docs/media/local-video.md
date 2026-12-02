@@ -135,6 +135,9 @@ ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=32x24:rate=1/3' \
 
 ### TorrServer
 
+Тест маршрута верхнего поля использует GPUI mock в Debug. Нативные сценарии
+проверяют окно и подтверждённую перемотку в отдельном профиле.
+
 `scripts/check-native-e2e.ps1 -Scenario TorrServerVideo` создаёт синтетический
 MP4 и локальный HTTP-сервер с Range. Сценарий проверяет кадры, seek,
 сохранённую позицию после повторного открытия, отмену ожидающего запроса при
