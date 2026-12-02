@@ -401,6 +401,11 @@ impl PlayerBar {
         self.playback.sound_source().copied()
     }
 
+    #[cfg(all(test, feature = "capture", windows))]
+    pub(super) fn video_test_audio_outputs(&self) -> (&str, &[crate::playback::AudioDevice]) {
+        (self.playback.audio_device(), self.playback.devices())
+    }
+
     pub(super) fn is_playing(&self) -> bool {
         matches!(self.playback.status(), Status::Playing)
     }

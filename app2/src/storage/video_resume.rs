@@ -18,10 +18,10 @@ impl Store {
             .query_row(
                 "SELECT position_ms FROM local_video_resume WHERE file_key=?1",
                 [key.as_slice()],
-                |row| row.get::<_, u64>(0),
+                |row| row.get::<_, i64>(0),
             )
             .optional()?;
-        Ok(saved.unwrap_or(0))
+        u64::try_from(saved.unwrap_or(0)).map_err(|_| StoreError::InvalidData)
     }
 
     pub(crate) fn save_video_position(&self, key: &[u8; 32], position_ms: u64) -> Result<()> {
@@ -52,4 +52,21 @@ impl Store {
         transaction.commit()?;
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn local_video_resume_persists_per_file_and_clears_at_end() {
+    let profile = tempfile::tempdir().unwrap();
+    let file = [1; 32];
+    let other = [2; 32];
+    let store = Store::open(profile.path()).unwrap();
+    assert_eq!(store.video_position(&file).unwrap(), 0);
+    store.save_video_position(&file, 5500).unwrap();
+    store.save_video_position(&other, 1200).unwrap();
+    let reopened = Store::open(profile.path()).unwrap();
+    assert_eq!(reopened.video_position(&file).unwrap(), 5500);
+    reopened.save_video_position(&file, 0).unwrap();
+    assert_eq!(reopened.video_position(&file).unwrap(), 0);
+    assert_eq!(reopened.video_position(&other).unwrap(), 1200);
 }

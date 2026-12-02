@@ -349,7 +349,7 @@ impl Render for VideoWindow {
                     .p(px(space::SM))
                     .child(
                         video_button("video-play", play, 0)
-                            .aria_disabled(!ready)
+                            .when(!ready, |control| control.tab_stop(false).opacity(0.5))
                             .when(ready, |control| {
                                 control.on_activate(cx.listener(|view, _, _, cx| {
                                     view.send(Command::TogglePause, cx);
@@ -388,12 +388,14 @@ impl Render for VideoWindow {
                     )
                     .child(
                         video_button("video-close", "Закрыть", 3)
-                            .aria_disabled(self.closing)
-                            .on_activate(cx.listener(|view, _, window, cx| {
-                                if view.begin_close(window, cx) {
-                                    window.remove_window();
-                                }
-                            })),
+                            .when(self.closing, |control| control.tab_stop(false).opacity(0.5))
+                            .when(!self.closing, |control| {
+                                control.on_activate(cx.listener(|view, _, window, cx| {
+                                    if view.begin_close(window, cx) {
+                                        window.remove_window();
+                                    }
+                                }))
+                            }),
                     ),
             )
     }

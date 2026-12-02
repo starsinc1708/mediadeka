@@ -100,3 +100,34 @@ fn poll_until(driver: &mut Driver, ready: impl Fn(&Driver) -> bool) {
         thread::sleep(TICK);
     }
 }
+#[test]
+#[ignore = "requires bundled libmpv and a Windows WASAPI device"]
+fn video_handoff_restores_selected_output_or_falls_back_to_auto() {
+    let mut driver = super::Driver::default();
+    let selected = driver
+        .mpv()
+        .unwrap()
+        .devices()
+        .unwrap()
+        .into_iter()
+        .find(|device| device.id.starts_with("wasapi/"))
+        .unwrap()
+        .id;
+    driver.select_device(&selected).unwrap();
+    let (commands, _) = std::sync::mpsc::channel();
+    let (reply, stopped) = async_channel::bounded(1);
+    driver.handle(super::Command::StopForVideo(reply), &commands);
+    assert!(stopped.try_recv().unwrap().is_ok());
+    assert!(driver.mpv.is_none());
+    assert_eq!(
+        driver.mpv().unwrap().string(c"audio-device").as_deref(),
+        Some(selected.as_str())
+    );
+    driver.mpv = None;
+    driver.frame.device = "wasapi/mediadeka-missing-device".into();
+    assert_eq!(
+        driver.mpv().unwrap().string(c"audio-device").as_deref(),
+        Some("auto")
+    );
+    assert_eq!(driver.frame.device, "auto");
+}

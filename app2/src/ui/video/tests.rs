@@ -118,6 +118,36 @@ async fn check(cx: &mut AsyncApp, fixture: PathBuf, evidence: Option<&Path>) -> 
         )
     })?;
     let deadline = Instant::now() + Duration::from_secs(20);
+    main.update(cx, |view, _, cx| {
+        view.player
+            .update(cx, |bar, cx| bar.command(cx, Playback::request_devices));
+    })?;
+    let mut device = None;
+    wait(cx, deadline, "WASAPI output", |cx| {
+        device = main.update(cx, |view, _, cx| {
+            view.player
+                .read(cx)
+                .video_test_audio_outputs()
+                .1
+                .iter()
+                .find(|device| device.id.starts_with("wasapi/"))
+                .map(|device| device.id.clone())
+        })?;
+        Ok(device.is_some())
+    })
+    .await?;
+    let device = device.unwrap();
+    main.update(cx, |view, _, cx| {
+        view.player.update(cx, |bar, cx| {
+            bar.command(cx, |playback| playback.select_device(device.clone()))
+        });
+    })?;
+    wait(cx, deadline, "selected audio output", |cx| {
+        main.update(cx, |view, _, cx| {
+            view.player.read(cx).video_test_audio_outputs().0 == device
+        })
+    })
+    .await?;
     let entry = QueueEntry {
         playlist: PlaylistKey::Local(1),
         playlist_revision: None,
@@ -253,6 +283,7 @@ async fn check(cx: &mut AsyncApp, fixture: PathBuf, evidence: Option<&Path>) -> 
             let bar = view.player.read(cx);
             bar.current_sound_source() == Some(SoundSource::LocalFile)
                 && bar.position() >= audio_position
+                && bar.video_test_audio_outputs().0 == device
         })
     })
     .await?;

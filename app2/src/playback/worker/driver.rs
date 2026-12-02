@@ -205,6 +205,19 @@ impl Driver {
         if self.mpv.is_none() {
             let mpv = Mpv::open()?;
             mpv.set(c"volume", &Self::percent(self.frame.volume).to_string())?;
+            if self.frame.device != DEFAULT_AUDIO_DEVICE {
+                let selected = mpv
+                    .devices()?
+                    .iter()
+                    .any(|device| device.id == self.frame.device)
+                    && mpv.set(c"audio-device", &self.frame.device).is_ok();
+                if !selected {
+                    mpv.set(c"audio-device", DEFAULT_AUDIO_DEVICE)?;
+                }
+                self.frame.device = mpv
+                    .string(c"audio-device")
+                    .ok_or("libmpv не подтвердил устройство вывода.")?;
+            }
             self.mpv = Some(mpv);
         }
         self.mpv.as_ref().ok_or_else(|| "libmpv недоступен.".into())
