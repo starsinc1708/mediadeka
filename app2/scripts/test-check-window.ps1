@@ -3,11 +3,14 @@ $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('mediadeka-smoke-test-' + [gui
 $previousProfile = $env:MEDIADEKA_PROFILE_DIR
 $global:smokeProfiles = [Collections.Generic.List[string]]::new()
 
-function Start-Process {
-    param($FilePath, $WorkingDirectory, [switch]$PassThru, $WindowStyle, $Environment)
-    $global:smokeProfiles.Add($Environment.MEDIADEKA_PROFILE_DIR)
+function Confirm-MediadekaSmokeProcess([System.Diagnostics.ProcessStartInfo]$StartInfo) {
+    if ($StartInfo.UseShellExecute -or !$StartInfo.CreateNoWindow) {
+        throw 'Smoke must configure a per-process environment without a new console.'
+    }
+    $global:smokeProfiles.Add($StartInfo.EnvironmentVariables['MEDIADEKA_PROFILE_DIR'])
     throw 'Intercepted smoke process'
 }
+Set-Alias -Name Start-MediadekaSmokeProcess -Value Confirm-MediadekaSmokeProcess
 
 try {
     $null = New-Item -ItemType Directory -Path $testRoot

@@ -49,6 +49,7 @@ used_by:
   проверяемый файл. Если `MEDIADEKA_PROFILE_DIR` не задан, smoke создаёт
   отдельный профиль в каталоге evidence и передаёт его только дочернему
   процессу; заданный профиль сохраняется. Путь записывается в `window-uia.json`.
+  Скрипт поддерживает PowerShell 7 и Windows PowerShell 5.1.
 - Linux/macOS package smoke `bash scripts/Check-Desktop-Release.sh <package>`
   проверяет метаданные и хеши пакета, запуск окна и нативное воспроизведение
   с пакетной libmpv, включая локальные HTTP-сценарии. Живая проверка установки

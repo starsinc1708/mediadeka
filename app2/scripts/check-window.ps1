@@ -44,7 +44,8 @@ public static class MediadekaWindowProbe
     {
         var found = IntPtr.Zero;
         EnumWindows((handle, parameter) => {
-            GetWindowThreadProcessId(handle, out uint owner);
+            uint owner;
+            GetWindowThreadProcessId(handle, out owner);
             if (owner != processId) return true;
             var text = new StringBuilder(title.Length + 1);
             if (GetWindowText(handle, text, text.Capacity) != title.Length || text.ToString() != title)
@@ -71,8 +72,18 @@ $profile = if ($env:MEDIADEKA_PROFILE_DIR) {
 } else {
     (New-Item -ItemType Directory -Path (Join-Path $directory ('profile-' + [guid]::NewGuid().ToString('N')))).FullName
 }
-$application = Start-Process -FilePath $exe -WorkingDirectory $directory -PassThru -WindowStyle Hidden `
-    -Environment @{ MEDIADEKA_PROFILE_DIR = $profile }
+function Start-MediadekaSmokeProcess([System.Diagnostics.ProcessStartInfo]$StartInfo) {
+    [System.Diagnostics.Process]::Start($StartInfo)
+}
+
+$startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+$startInfo.FileName = $exe
+$startInfo.WorkingDirectory = $directory
+$startInfo.UseShellExecute = $false
+$startInfo.CreateNoWindow = $true
+$startInfo.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+$startInfo.EnvironmentVariables['MEDIADEKA_PROFILE_DIR'] = $profile
+$application = Start-MediadekaSmokeProcess $startInfo
 try {
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
     do {
