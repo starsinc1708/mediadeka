@@ -2,7 +2,7 @@ use crate::{
     providers::{
         ErrorKind, Home, HomeUpdate, ProviderError, ProviderId, Session, SoundCloudUpdate,
     },
-    storage::{Snapshot, Store, StoreError},
+    storage::{Account, Snapshot, Store, StoreError},
 };
 
 use super::{ActiveSession, HomeContent, HomeView, Issue, Request, Screen};
@@ -73,6 +73,63 @@ impl Request {
                 self.save_complete_home(store, session, update.apply(None).0)
             }
             Err(error) => fallback(store, session, error),
+        }
+    }
+
+    pub(super) fn bound_home_content(
+        &self,
+        store: &Store,
+        account: &Account,
+        result: Result<HomeUpdate, ProviderError>,
+    ) -> Result<HomeContent, Issue> {
+        self.check_cancelled()?;
+        let active = ActiveSession::from(account);
+        match result {
+            Ok(HomeUpdate::Complete(home)) => {
+                let snapshot = Snapshot::received(home);
+                match store.save_bound_cache(account, &snapshot, || self.commit_permit()) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.check_cancelled()?;
+                        return Err(super::missing_account());
+                    }
+                    Err(error) => report_cache_write_failure(error),
+                }
+                Ok(HomeContent::Fresh(snapshot))
+            }
+            Ok(HomeUpdate::SoundCloud(update))
+                if update.is_partial() && update.may_update_cache() =>
+            {
+                match store.merge_bound_cache(
+                    account,
+                    |previous| update.apply(previous),
+                    || self.commit_permit(),
+                ) {
+                    Ok(Some((snapshot, issue))) => Ok(partial_result(snapshot, issue)),
+                    Ok(None) => {
+                        self.check_cancelled()?;
+                        Err(super::missing_account())
+                    }
+                    Err(error) => {
+                        report_cache_write_failure(error);
+                        let previous = saved_snapshot(store, &active);
+                        let (home, issue) =
+                            update.apply(previous.as_ref().map(|snapshot| &snapshot.home));
+                        Ok(partial_result(Snapshot::received(home), issue))
+                    }
+                }
+            }
+            Ok(HomeUpdate::SoundCloud(update)) if update.is_partial() => {
+                let previous = saved_snapshot(store, &active);
+                let (home, issue) = update.apply(previous.as_ref().map(|snapshot| &snapshot.home));
+                Ok(partial_result(Snapshot::received(home), issue))
+            }
+            Ok(HomeUpdate::SoundCloud(update)) => self.bound_home_content(
+                store,
+                account,
+                Ok(HomeUpdate::Complete(update.apply(None).0)),
+            ),
+            Err(error) => Ok(fallback(store, &active, error)),
         }
     }
 

@@ -88,6 +88,87 @@ fn recovery_rejects_an_account_snapshot_after_its_binding_is_replaced() {
 }
 
 #[test]
+fn rotated_binding_receipt_stays_bound_to_the_committed_credentials() {
+    let fixture = Fixture::new(jellyfin("same-profile", "first"));
+    let old = fixture.account();
+    let rotated = jellyfin("same-profile", "second");
+    let receipt = fixture
+        .store
+        .update_account_with_receipt(&rotated, &old, || Some(()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt, fixture.account());
+    assert_ne!(receipt, old);
+    assert!(
+        fixture
+            .store
+            .use_account(&jellyfin("same-profile", "third"), || Some(()), || {})
+            .unwrap()
+    );
+    assert_ne!(receipt, fixture.account());
+    let scope = CacheScope::Account(receipt.provider, &receipt.profile.id);
+    let snapshot = Snapshot::received(Home {
+        title: "late".into(),
+        items: Vec::new(),
+        sections: Vec::new(),
+    });
+    assert!(
+        !fixture
+            .store
+            .save_bound_cache(&receipt, &snapshot, || Some(()))
+            .unwrap()
+    );
+    assert!(fixture.store.cache(scope).unwrap().is_none());
+}
+
+#[test]
+fn revoked_binding_rejects_automatic_rotation_but_allows_explicit_reconnect() {
+    let fixture = Fixture::new(jellyfin("same-profile", "first"));
+    let old = fixture.account();
+    let scope = CacheScope::Account(old.provider, &old.profile.id);
+    let snapshot = Snapshot::received(Home {
+        title: "before revoke".into(),
+        items: Vec::new(),
+        sections: Vec::new(),
+    });
+    fixture
+        .store
+        .save_bound_cache(&old, &snapshot, || Some(()))
+        .unwrap();
+    assert!(fixture.store.forget_music_account(&old).unwrap());
+    assert!(fixture.store.account_revoked(&old).unwrap());
+    assert!(fixture.store.cache(scope).unwrap().is_none());
+    let rotated = jellyfin("same-profile", "automatically rotated");
+    assert!(
+        fixture
+            .store
+            .update_account_with_receipt(&rotated, &old, || Some(()))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(fixture.account(), old);
+    assert!(fixture.store.account_revoked(&old).unwrap());
+    assert!(fixture.store.cache(scope).unwrap().is_none());
+    let reconnect = jellyfin("same-profile", "explicit reconnect");
+    assert!(
+        fixture
+            .store
+            .reconnect_account(&reconnect, &old, || Some(()), || {})
+            .unwrap()
+            .is_some()
+    );
+    let current = fixture.account();
+    assert_ne!(current, old);
+    assert!(!fixture.store.account_revoked(&current).unwrap());
+    assert!(
+        fixture
+            .store
+            .save_bound_cache(&current, &snapshot, || Some(()))
+            .unwrap()
+    );
+}
+
+#[test]
 fn reconnect_replaces_only_the_expected_profile_and_keeps_the_route() {
     let fixture = Fixture::new(jellyfin("original", "before"));
     let old = fixture.account();

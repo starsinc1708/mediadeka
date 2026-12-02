@@ -4,7 +4,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::providers::{Home, ProviderId};
 
-use super::{Result, Store, commit_if_current};
+use super::{Account, Result, Store, commit_if_current};
 
 const MAX_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
 
@@ -90,6 +90,46 @@ impl Store {
         Ok(())
     }
 
+    pub(crate) fn save_bound_cache<T>(
+        &self,
+        account: &Account,
+        snapshot: &Snapshot,
+        permit: impl FnOnce() -> Option<T>,
+    ) -> Result<bool> {
+        let payload = serde_json::to_string(&snapshot.home)?;
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !current_binding(&transaction, account)? {
+            return Ok(false);
+        }
+        let scope = CacheScope::Account(account.provider, &account.profile.id);
+        write_cache(&transaction, scope, snapshot, &payload, true)?;
+        commit_if_current(transaction, permit)
+    }
+
+    pub(crate) fn merge_bound_cache<T, R>(
+        &self,
+        account: &Account,
+        merge: impl FnOnce(Option<&Home>) -> (Home, R),
+        permit: impl FnOnce() -> Option<T>,
+    ) -> Result<Option<(Snapshot, R)>> {
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !current_binding(&transaction, account)? {
+            return Ok(None);
+        }
+        let scope = CacheScope::Account(account.provider, &account.profile.id);
+        let previous = read_cache(&transaction, scope)?;
+        let (home, result) = merge(previous.as_ref().map(|snapshot| &snapshot.home));
+        let snapshot = Snapshot::received(home);
+        let payload = serde_json::to_string(&snapshot.home)?;
+        write_cache(&transaction, scope, &snapshot, &payload, true)?;
+        if !commit_if_current(transaction, permit)? {
+            return Ok(None);
+        }
+        Ok(Some((snapshot, result)))
+    }
+
     pub(crate) fn merge_session_cache<T, R>(
         &self,
         scope: CacheScope<'_>,
@@ -107,6 +147,16 @@ impl Store {
         commit_if_current(transaction, permit)?;
         Ok((snapshot, result))
     }
+}
+
+fn current_binding(connection: &Connection, account: &Account) -> Result<bool> {
+    Ok(connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM account_source JOIN account USING (provider, profile_id)
+         WHERE provider = ?1 AND profile_id = ?2 AND credential_ref = ?3 AND NOT EXISTS (
+             SELECT 1 FROM music_revoked WHERE provider = ?1 AND profile_id = ?2 AND credential_ref = ?3))",
+        params![account.provider.as_str(), account.profile.id, account.credential_ref],
+        |row| row.get(0),
+    )?)
 }
 
 fn read_cache(connection: &Connection, scope: CacheScope<'_>) -> Result<Option<Snapshot>> {

@@ -300,6 +300,100 @@ mod tests {
     }
 
     #[test]
+    fn bound_home_rejects_stale_same_profile_writes_and_merge() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let database = Connection::open(directory.path().join("mediadeka.sqlite3")).unwrap();
+        let provider = ProviderId::YouTubeMusic;
+        let capabilities = serde_json::to_string(&Capabilities {
+            home: true,
+            profile_selection: true,
+            device_code: false,
+        })
+        .unwrap();
+        database.execute(
+            "INSERT INTO account (provider, profile_id, display_name, capabilities, credential_ref)
+             VALUES (?1, 'own', 'YouTube', ?2, 'old')",
+            params![provider.as_str(), capabilities],
+        ).unwrap();
+        database
+            .execute(
+                "INSERT INTO account_source (provider, profile_id) VALUES (?1, 'own')",
+                [provider.as_str()],
+            )
+            .unwrap();
+        let old = store.preferred_account(provider).unwrap().unwrap();
+        let old_snapshot = snapshot("old", 1);
+        assert!(
+            store
+                .save_bound_cache(&old, &old_snapshot, || Some(()))
+                .unwrap()
+        );
+        database
+            .execute(
+                "DELETE FROM account_source WHERE provider = ?1",
+                [provider.as_str()],
+            )
+            .unwrap();
+        database
+            .execute(
+                "UPDATE account SET credential_ref = 'new' WHERE provider = ?1",
+                [provider.as_str()],
+            )
+            .unwrap();
+        database
+            .execute(
+                "INSERT INTO account_source (provider, profile_id) VALUES (?1, 'own')",
+                [provider.as_str()],
+            )
+            .unwrap();
+        let current = store.preferred_account(provider).unwrap().unwrap();
+        let fresh = snapshot("fresh", 2);
+        assert!(
+            store
+                .save_bound_cache(&current, &fresh, || Some(()))
+                .unwrap()
+        );
+        let late = snapshot("late", 3);
+        let request = HomeSourceRequest::default();
+        assert!(
+            request
+                .0
+                .bound_home_content(&store, &old, Ok(HomeUpdate::Complete(late.home.clone())))
+                .is_err()
+        );
+        assert!(!store.save_bound_cache(&old, &late, || Some(())).unwrap());
+        let merged = std::sync::atomic::AtomicBool::new(false);
+        assert!(
+            store
+                .merge_bound_cache(
+                    &old,
+                    |previous| {
+                        merged.store(true, std::sync::atomic::Ordering::Relaxed);
+                        (previous.unwrap().clone(), ())
+                    },
+                    || Some(())
+                )
+                .unwrap()
+                .is_none()
+        );
+        assert!(!merged.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(
+            store.cache(CacheScope::Account(provider, "own")).unwrap(),
+            Some(fresh.clone())
+        );
+        assert!(
+            !store
+                .save_bound_cache(&current, &late, || None::<()>)
+                .unwrap()
+        );
+        assert_eq!(
+            store.cache(CacheScope::Account(provider, "own")).unwrap(),
+            Some(fresh)
+        );
+    }
+
+    #[test]
     fn source_cache_is_scoped_and_a_connected_youtube_blocks_guest_updates() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path()).unwrap();

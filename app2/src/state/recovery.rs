@@ -29,11 +29,12 @@ impl Request {
         account: Account,
     ) -> Result<(ActiveSession, HomeContent), Issue> {
         let active = ActiveSession::from(&account);
-        let session = match restore_connection(store, &account, self.cancel_flag(), false) {
-            Ok(session) => session,
-            Err(Issue::Provider(error)) => return self.restore_error(store, active, error),
-            Err(issue) => return Err(issue),
-        };
+        let (session, binding) =
+            match restore_connection(store, &account, self.cancel_flag(), false) {
+                Ok(value) => value,
+                Err(Issue::Provider(error)) => return self.restore_error(store, active, error),
+                Err(issue) => return Err(issue),
+            };
         self.check_cancelled()?;
         if matches!(self.intent, Intent::Startup | Intent::SwitchAccount)
             && account.provider == ProviderId::Spotify
@@ -53,7 +54,7 @@ impl Request {
             store.forget_music_account(&current)?;
         }
         let active = ActiveSession::from(session);
-        let content = self.home_content(store, &active, result);
+        let content = self.bound_home_content(store, &binding, result)?;
         Ok((active, content))
     }
 
@@ -86,7 +87,7 @@ pub(super) fn restore_connection(
     account: &Account,
     cancelled: &AtomicBool,
     proactive: bool,
-) -> Result<Session, Issue> {
+) -> Result<(Session, Account), Issue> {
     let provider = account.provider;
     if cancelled.load(Ordering::Relaxed) {
         return Err(ProviderError {
@@ -147,8 +148,10 @@ pub(super) fn restore_connection(
                     capabilities: account.capabilities,
                 };
                 if store
-                    .update_account(&rotated, &account, || Some(()))
-                    .unwrap_or(false)
+                    .update_account_with_receipt(&rotated, &account, || Some(()))
+                    .ok()
+                    .flatten()
+                    .is_some()
                 {
                     crate::music::invalidate_account_cache(provider, &rotated.profile.id);
                 }
@@ -191,19 +194,22 @@ pub(super) fn restore_connection(
     let changed = session.credentials != saved_credentials
         || session.profile != account.profile
         || session.capabilities != account.capabilities;
-    if changed {
-        // Commit a rotated grant even after a late view cancellation, conditional on the old binding.
-        if !store.update_account(&session, &account, || Some(()))? {
+    let binding = if changed {
+        let binding = store
+            .update_account_with_receipt(&session, &account, || Some(()))?
+            .ok_or_else(missing_account)?;
+        crate::music::invalidate_account_cache(provider, &session.profile.id);
+        binding
+    } else {
+        if store.account(provider, &account.profile.id)?.as_ref() != Some(&account) {
             return Err(missing_account());
         }
-        crate::music::invalidate_account_cache(provider, &session.profile.id);
-    } else if store.account(provider, &account.profile.id)?.as_ref() != Some(&account) {
-        return Err(missing_account());
-    }
+        account
+    };
     if let Some(error) = renewal_error {
         return Err(error.into());
     }
-    Ok(session)
+    Ok((session, binding))
 }
 
 pub(super) fn read_current_credentials(

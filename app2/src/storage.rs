@@ -213,6 +213,7 @@ enum AccountWrite<'a> {
     Activate,
     Connect,
     Update(&'a str),
+    UpdateUnrevoked(&'a str),
 }
 
 #[derive(Debug)]
@@ -656,6 +657,7 @@ impl Store {
         committed: impl FnOnce(),
     ) -> Result<Option<Startup>> {
         self.save_account(session, AccountWrite::Connect, permit, committed)
+            .map(|saved| saved.map(|(route, _)| route))
     }
 
     pub(crate) fn update_account<T>(
@@ -666,6 +668,24 @@ impl Store {
     ) -> Result<bool> {
         self.reconnect_account(session, previous, permit, || {})
             .map(|route| route.is_some())
+    }
+
+    pub(crate) fn update_account_with_receipt<T>(
+        &self,
+        session: &Session,
+        previous: &Account,
+        permit: impl FnOnce() -> Option<T>,
+    ) -> Result<Option<Account>> {
+        if previous.provider != session.provider || previous.profile.id != session.profile.id {
+            return Err(StoreError::InvalidData);
+        }
+        self.save_account(
+            session,
+            AccountWrite::UpdateUnrevoked(&previous.credential_ref),
+            permit,
+            || {},
+        )
+        .map(|saved| saved.map(|(_, account)| account))
     }
 
     pub(crate) fn reconnect_account<T>(
@@ -684,6 +704,7 @@ impl Store {
             permit,
             committed,
         )
+        .map(|saved| saved.map(|(route, _)| route))
     }
 
     fn save_account<T>(
@@ -692,7 +713,7 @@ impl Store {
         write: AccountWrite<'_>,
         permit: impl FnOnce() -> Option<T>,
         committed: impl FnOnce(),
-    ) -> Result<Option<Startup>> {
+    ) -> Result<Option<(Startup, Account)>> {
         if session.profile.id.trim().is_empty()
             || session.credentials.provider() != session.provider
         {
@@ -712,13 +733,22 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let previous_ref = credential_ref(&transaction, provider, &profile.id)?;
             match write {
-                AccountWrite::Update(expected) => {
+                AccountWrite::Update(expected) | AccountWrite::UpdateUnrevoked(expected) => {
                     let bound = transaction.query_row(
                         "SELECT EXISTS (SELECT 1 FROM account_source WHERE provider = ?1 AND profile_id = ?2)",
                         params![provider.as_str(), profile.id],
                         |row| row.get::<_, bool>(0),
                     )?;
                     if !bound || previous_ref.as_deref() != Some(expected) {
+                        return Ok(None);
+                    }
+                    if matches!(write, AccountWrite::UpdateUnrevoked(_))
+                        && transaction.query_row(
+                            "SELECT EXISTS (SELECT 1 FROM music_revoked WHERE provider = ?1 AND profile_id = ?2 AND credential_ref = ?3)",
+                            params![provider.as_str(), profile.id, expected],
+                            |row| row.get::<_, bool>(0),
+                        )?
+                    {
                         return Ok(None);
                     }
                 }
@@ -743,7 +773,10 @@ impl Store {
                     capabilities = excluded.capabilities, credential_ref = excluded.credential_ref",
                 params![provider.as_str(), profile.id, profile.name, capabilities, reference],
             )?;
-            if !matches!(write, AccountWrite::Update(_)) {
+            if !matches!(
+                write,
+                AccountWrite::Update(_) | AccountWrite::UpdateUnrevoked(_)
+            ) {
                 transaction.execute(
                     "INSERT INTO account_source (provider, profile_id) VALUES (?1, ?2)
                      ON CONFLICT (provider) DO UPDATE SET profile_id = excluded.profile_id",
@@ -776,11 +809,21 @@ impl Store {
                 if let Some(previous) = previous_ref {
                     changes.discard_retired(&connection, service, &previous);
                 }
-                Ok(Some(route))
+                let account = Account {
+                    provider,
+                    profile: session.profile.clone(),
+                    capabilities: session.capabilities,
+                    credential_ref: reference,
+                };
+                Ok(Some((route, account)))
             }
-            incomplete => {
+            Ok(None) => {
                 changes.discard_staged(&connection, service, &reference);
-                incomplete.map(|result| result.map(|(route, _)| route))
+                Ok(None)
+            }
+            Err(error) => {
+                changes.discard_staged(&connection, service, &reference);
+                Err(error)
             }
         }
     }
