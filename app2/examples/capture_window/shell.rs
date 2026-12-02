@@ -528,16 +528,28 @@ async fn capture_search(
     scope: Scope,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
-    if matches!(scope, Scope::SearchEmpty) {
-        window.update(cx, |view, window, cx| {
-            view.start_home_skeleton_for_capture(window, cx)
+    let empty_only = matches!(scope, Scope::SearchEmpty);
+    if empty_only {
+        let ready = window.update(cx, |view, window, cx| {
+            view.start_local_guest_for_capture(window, cx);
+            view.home_status_for_capture() == Some("fresh")
         })?;
+        if !ready {
+            return Err(io::Error::other("Локальная гостевая оболочка не готова.").into());
+        }
     } else {
         super::lyrics::start_guest(window, cx).await?;
     }
     super::sound::activate_accessibility(raw, cx)?;
     draw(raw, scene, None, cx)?;
     super::home::activate_control(raw, "home-search-page", cx)?;
+    if empty_only
+        && window.update(cx, |view, window, cx| {
+            view.home_search_focused_for_capture(window, cx)
+        })?
+    {
+        return Err(io::Error::other("Поле поиска было в фокусе до Ctrl+K.").into());
+    }
     search_key(raw, "ctrl-k", cx)?;
     if !window.update(cx, |view, window, cx| {
         view.home_search_focused_for_capture(window, cx)
@@ -555,7 +567,10 @@ async fn capture_search(
     {
         return Err(io::Error::other("В дереве поиска отсутствуют кнопка или категории.").into());
     }
-    if matches!(scope, Scope::SearchEmpty) {
+    if empty_only {
+        if !unsubmitted_search_prompt(&tree, "") {
+            return Err(io::Error::other("До ввода запроса отсутствует подсказка поиска.").into());
+        }
         return capture_empty_search(window, raw, scene, directory, cx).await;
     }
     for key in ["a", "w", "a", "k", "e"] {
@@ -660,9 +675,16 @@ async fn capture_empty_search(
     directory: &Path,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
-    for key in ["q", "z", "z", "q", "enter"] {
+    for key in ["q", "z", "z", "q"] {
         search_key(raw, key, cx)?;
     }
+    draw(raw, scene, None, cx)?;
+    let draft =
+        super::sound::accessibility(raw, &directory.join("search-empty-draft-a11y.json"), cx)?;
+    if !unsubmitted_search_prompt(&draft, "qzzq") {
+        return Err(io::Error::other("Черновик qzzq изменил состояние до Enter.").into());
+    }
+    search_key(raw, "enter", cx)?;
     let deadline = Instant::now() + Duration::from_secs(6);
     loop {
         let tree = raw
@@ -695,6 +717,15 @@ async fn capture_empty_search(
         return Err(io::Error::other("Во время пустого поиска включился транспорт.").into());
     }
     Ok(())
+}
+
+fn unsubmitted_search_prompt(tree: &serde_json::Value, draft: &str) -> bool {
+    use super::sound::node;
+
+    node(tree, "music-search-prompt").is_some_and(|prompt| prompt["aria"]["role"] == "Status")
+        && node(tree, "home-search").is_some_and(|field| field["aria"]["value"] == draft)
+        && node(tree, "music-search-empty").is_none()
+        && node(tree, "music-search-loading").is_none()
 }
 
 fn completed_empty_search(tree: &serde_json::Value) -> bool {
