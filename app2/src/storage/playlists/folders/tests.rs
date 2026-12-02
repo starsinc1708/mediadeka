@@ -153,6 +153,58 @@ fn a_directory_symlink_cycle_is_scanned_once() {
     assert_eq!(store.local_playlist(id).unwrap().unwrap().tracks.len(), 1);
 }
 
+#[cfg(unix)]
+#[test]
+fn incremental_removals_resolve_a_symlinked_ancestor() {
+    use std::os::unix::fs::symlink;
+
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("disk/Music");
+    let removed = folder.join("Gone/Disc");
+    fs::create_dir_all(&removed).unwrap();
+    write_titled_track(&folder.join("Deleted.wav"), "Deleted");
+    write_titled_track(&removed.join("Nested.wav"), "Nested");
+    write_titled_track(&folder.join("Kept.wav"), "Kept");
+    let alias = directory.path().join("alias");
+    symlink(directory.path().join("disk"), &alias).unwrap();
+    let watched = alias.join("Music");
+    let cancelled = AtomicBool::new(false);
+    let store = Store::open(directory.path().join("profile")).unwrap();
+    let (id, _) = store
+        .connect_local_folder(&watched, &cancelled, |_| {})
+        .unwrap();
+    assert_eq!(store.local_playlist(id).unwrap().unwrap().tracks.len(), 3);
+
+    fs::remove_file(folder.join("Deleted.wav")).unwrap();
+    fs::remove_file(removed.join("Nested.wav")).unwrap();
+    fs::remove_dir(&removed).unwrap();
+    fs::remove_dir(folder.join("Gone")).unwrap();
+    let changes = HashMap::from([
+        (watched.join("Deleted.wav"), FolderChange::Removed),
+        (watched.join("Gone/Disc"), FolderChange::Removed),
+    ]);
+    assert!(matches!(
+        store
+            .apply_local_folder_changes(id, &watched, &changes, &cancelled)
+            .unwrap(),
+        FolderScan::Changed
+    ));
+    let tracks = store.local_playlist(id).unwrap().unwrap().tracks;
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0].title, "Kept");
+    let cached: Vec<String> = store
+        .connect()
+        .unwrap()
+        .prepare("SELECT path FROM local_tag_cache")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let kept = folder.join("Kept.wav").canonicalize().unwrap();
+    assert_eq!(cached, [kept.to_str().unwrap()]);
+}
+
 #[test]
 fn incremental_changes_touch_only_the_reported_paths() {
     let directory = tempfile::tempdir().unwrap();
@@ -268,9 +320,11 @@ fn incremental_changes_touch_only_the_reported_paths() {
         FolderScan::Changed
     ));
     let tracks = store.local_playlist(id).unwrap().unwrap().tracks;
+    let moved = fs::canonicalize(moved).unwrap();
+    let moved = imports::display_path(&moved);
     assert_eq!(tracks.len(), 2);
     assert!(tracks.iter().any(|track| track.title == "First renamed"
-        && matches!(&track.media, Some(Media::File(path)) if path == &moved)));
+        && matches!(&track.media, Some(Media::File(path)) if path.as_path() == moved.as_ref())));
 
     assert!(matches!(
         store

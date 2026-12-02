@@ -1,6 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
@@ -277,7 +277,9 @@ impl Store {
 fn stored_path(path: &Path, existing: bool) -> Option<String> {
     let absolute = match fs::canonicalize(path) {
         Ok(absolute) => absolute,
-        Err(_) if !existing => std::path::absolute(path).ok()?,
+        Err(error) if !existing && error.kind() == io::ErrorKind::NotFound => {
+            canonical_missing_path(path)?
+        }
         Err(_) => return None,
     };
     Some(
@@ -285,6 +287,18 @@ fn stored_path(path: &Path, existing: bool) -> Option<String> {
             .to_string_lossy()
             .into_owned(),
     )
+}
+
+fn canonical_missing_path(path: &Path) -> Option<PathBuf> {
+    let absolute = std::path::absolute(path).ok()?;
+    for ancestor in absolute.ancestors().skip(1) {
+        match fs::canonicalize(ancestor) {
+            Ok(resolved) => return Some(resolved.join(absolute.strip_prefix(ancestor).ok()?)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 fn path_is_under(column: &str) -> String {
