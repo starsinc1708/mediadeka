@@ -40,8 +40,9 @@ impl MainView {
             .library_tab()
             .unwrap_or(LibraryTab::Tracks);
         let tracks = tab == LibraryTab::Tracks;
+        let collection = tab.collection_kind();
         let list = self.shows_library_rows();
-        let filter_controls = library.shows_filter_controls();
+        let filter_controls = collection.is_some() || library.shows_filter_controls();
         let show_filter_row = library.filters_open
             || !library.location.query.is_empty()
             || library.location.group.is_some()
@@ -118,11 +119,23 @@ impl MainView {
                                 .child(
                                     status("library-counts", count_label)
                                         .text_size(px(text::CAPTION)),
-                                )
-                                .when(filter_controls, |title| {
-                                    title
-                                        .child(div().flex_1())
-                                        .child(self.library_filters_trigger(!wide, cx))
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(8.))
+                                .when(tab == LibraryTab::Playlists, |actions| {
+                                    actions.child(self.local_playlist_toolbar(cx))
+                                })
+                                .when(filter_controls, |actions| {
+                                    if let Some(kind) = collection {
+                                        actions.child(self.collection_menu(kind, !wide, window, cx))
+                                    } else {
+                                        actions.child(self.library_filters_trigger(!wide, cx))
+                                    }
                                 }),
                         )
                         .child(refresh_slot(refreshing, cx)),
@@ -208,15 +221,16 @@ impl MainView {
                         }),
                 )
             })
-            .when(
-                library.filters_open && library.shows_filter_controls(),
-                |header| header.child(self.library_filters_panel(summary(), window, cx)),
-            )
-            .when_some(tab.collection_kind(), |header, kind| {
-                header.child(self.collection_view_controls(kind, cx))
+            .when(library.filters_open && filter_controls, |header| {
+                header.child(self.library_filters_panel(summary(), window, cx))
             })
+            .children(
+                collection
+                    .and_then(|_| self.collection_display_error())
+                    .map(|error| status("collection-layout-error", error.to_owned())),
+            )
             .when(tab == LibraryTab::Playlists, |header| {
-                header.child(self.local_playlist_actions(cx))
+                header.children(self.local_playlist_feedback(cx))
             })
             .children(self.collection_status(tab, cx))
             .when(
@@ -273,7 +287,7 @@ impl MainView {
             ),
             LibraryTab::Playlists => (
                 "Нет плейлистов",
-                "Создайте плейлист, подключите папку или импортируйте музыку.",
+                "Создайте плейлист или импортируйте музыку.",
                 IconName::ListMusic,
             ),
         };

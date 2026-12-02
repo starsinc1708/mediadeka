@@ -239,6 +239,7 @@ pub(super) struct PlaylistUi {
     edit_return_focus: Option<FocusHandle>,
     local_busy: bool,
     notice: Option<String>,
+    folder_notice: Option<String>,
     _search_subscription: Subscription,
 }
 
@@ -342,6 +343,7 @@ impl PlaylistUi {
             edit_return_focus: None,
             local_busy: false,
             notice: None,
+            folder_notice: None,
             _search_subscription: subscription,
         }
     }

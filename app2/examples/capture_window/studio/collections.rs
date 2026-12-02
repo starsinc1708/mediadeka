@@ -16,6 +16,8 @@ use super::{
 use crate::render_image;
 
 const SIZE: &str = "collection-card-size";
+const FILTERS: &str = "library-filters";
+const MENU: &str = "collection-filter-menu";
 const PIN: &str = "collection-card-pin-0";
 const PIN_PENDING: &str = "Сохраняем изменение закрепления…";
 
@@ -40,70 +42,87 @@ pub(super) async fn verify(
         wait_for_grid(window, scene, cx).await?;
         let grid = frame(raw, scene, output, &format!("{collection}-grid"), cx)?;
         require(
-            selected(&grid, "grid"),
-            "Начальный вид коллекции должен быть сеткой.",
+            node(&grid, SIZE).is_none() && node(&grid, MENU).is_none(),
+            "У сетки не должно быть ручной шкалы, меню изначально закрыто.",
         )?;
+        if collection == "playlists" {
+            require(
+                node(&grid, "playlist-create").is_some()
+                    && node(&grid, "playlist-connect-folder").is_none()
+                    && node(&grid, "settings-connect-folder").is_none(),
+                "Команда создания должна быть доступна в плейлистах, подключение папки находится в настройках.",
+            )?;
+        }
         let initial = cover_edge(window, cx)?;
         require(
             initial.0 == initial.1,
             "Обложка карточки должна быть квадратной.",
         )?;
-        let size = node(&grid, SIZE)
-            .and_then(|control| control["aria"]["numeric_value"].as_f64())
-            .ok_or_else(|| io::Error::other("Шкала размера карточек не показывает значение."))?;
+        press(raw, &named(FILTERS), cx)?;
+        let opened = frame(raw, scene, output, &format!("{collection}-filters"), cx)?;
+        require(
+            node(&opened, MENU).is_some()
+                && selected(&opened, "grid")
+                && checked_sort(&opened, "recent"),
+            "Один выпадающий блок должен показывать выбранные сортировку и формат.",
+        )?;
+        key(raw, "down", cx)?;
+        key(raw, "enter", cx)?;
+        require(
+            focused(&snapshot(raw, cx)?) == Some(named(FILTERS).as_str()),
+            "Выбор сортировки должен оставить фокус на кнопке фильтров.",
+        )?;
+        press(raw, &named(FILTERS), cx)?;
+        require(
+            checked_sort(&snapshot(raw, cx)?, "title"),
+            "Повторное открытие меню должно отметить сортировку по алфавиту.",
+        )?;
+        key(raw, "home", cx)?;
+        key(raw, "enter", cx)?;
+        press(raw, &named(FILTERS), cx)?;
+        key(raw, "escape", cx)?;
+        require(
+            node(&snapshot(raw, cx)?, MENU).is_none(),
+            "Escape должен закрыть выпадающий блок.",
+        )?;
+        for expected in [true, false] {
+            press(raw, &named(FILTERS), cx)?;
+            key(raw, "end", cx)?;
+            key(raw, "enter", cx)?;
+            require(
+                node(&snapshot(raw, cx)?, "library-filter-options").is_some() == expected,
+                "Команда в меню должна открывать и закрывать дополнительные фильтры.",
+            )?;
+        }
+
+        let columns =
+            window.update(cx, |view, _, _| view.liked_audit_for_capture())?["columns"].as_u64();
+        let mut docked_columns = None;
         if scene.width == 1920. {
-            let columns =
-                window.update(cx, |view, _, _| view.liked_audit_for_capture())?["columns"].as_u64();
+            require(
+                columns.is_some_and(|columns| (7..=8).contains(&columns)),
+                "При ширине 1920 в сетке должно быть семь или восемь колонок.",
+            )?;
             press(raw, &named("player-queue"), cx)?;
             frame(raw, scene, output, &format!("{collection}-grid-docked"), cx)?;
-            let docked =
+            docked_columns =
                 window.update(cx, |view, _, _| view.liked_audit_for_capture())?["columns"].as_u64();
+            let docked_edge = cover_edge(window, cx)?;
             require(
-                docked.is_some() && docked < columns,
-                "Правая панель должна уменьшить число колонок сетки.",
+                docked_columns.is_some()
+                    && (docked_columns < columns
+                        || docked_columns == columns && docked_edge.0 < initial.0),
+                "При открытии панели сетка должна адаптироваться к доступной ширине.",
             )?;
             key(raw, "escape", cx)?;
             snapshot(raw, cx)?;
         }
 
-        focus(raw, &named(SIZE), cx)?;
-        let baseline = cover_edge(window, cx)?;
         let sample = |ms, cx: &mut AsyncApp| {
             window.update(cx, |view, _, cx| {
                 view.sample_collection_motion_for_capture(ms, cx)
             })
         };
-        sample(Some(0), cx)?;
-        key(raw, "end", cx)?;
-        let mut zoom_frames = Vec::new();
-        for ms in [0, 70, 140, 210, 280] {
-            sample(Some(ms), cx)?;
-            frame(raw, scene, output, &format!("{collection}-zoom-{ms}"), cx)?;
-            zoom_frames.push(cover_edge(window, cx)?.0);
-        }
-        sample(None, cx)?;
-        wait_for_grid(window, scene, cx).await?;
-        let large = frame(raw, scene, output, &format!("{collection}-grid-large"), cx)?;
-        let enlarged = cover_edge(window, cx)?;
-        require(
-            enlarged.0 == enlarged.1
-                && enlarged.0 > initial.0
-                && node(&large, SIZE)
-                    .is_some_and(|control| control["aria"]["numeric_value"] == 256.),
-            "Увеличение должно менять размеры квадратных обложек.",
-        )?;
-        require(
-            if scene.reduced {
-                zoom_frames
-                    .iter()
-                    .all(|&edge| (edge - enlarged.0).abs() < 0.5)
-            } else {
-                (zoom_frames[0] - baseline.0).abs() < 0.5
-                    && (zoom_frames[4] - enlarged.0).abs() < 0.5
-                    && zoom_frames.windows(2).all(|pair| pair[0] < pair[1])
-            },
-            &format!("Масштаб видимой обложки неоправданно скачет между кадрами: {zoom_frames:?}."),
-        )?;
         if collection == "playlists" && scene.width == 1920. {
             let profile = PathBuf::from(
                 env::var_os("MEDIADEKA_PROFILE_DIR")
@@ -191,10 +210,11 @@ pub(super) async fn verify(
         }
 
         for mode in ["list", "compact"] {
-            let id = format!("collection-view-{mode}");
             let before = cover_edge(window, cx)?;
             sample(Some(0), cx)?;
-            press(raw, &named(&id), cx)?;
+            enter_format_row(raw, cx)?;
+            key(raw, "left", cx)?;
+            key(raw, "enter", cx)?;
             let mut frames = Vec::new();
             for ms in [0, 70, 140, 210, 280] {
                 sample(Some(ms), cx)?;
@@ -211,12 +231,15 @@ pub(super) async fn verify(
                 },
                 &format!("Переход в {mode} должен вести ту же обложку по кадрам: {frames:?}."),
             )?;
-            let view = frame(raw, scene, output, &format!("{collection}-{mode}"), cx)?;
+            frame(raw, scene, output, &format!("{collection}-{mode}"), cx)?;
+            press(raw, &named(FILTERS), cx)?;
+            let view = snapshot(raw, cx)?;
             require(
                 selected(&view, mode) && node(&view, SIZE).is_none(),
                 "Список и компактный вид должны иметь выбранный переключатель без шкалы карточек.",
             )?;
-            wait_for_saved_view(window, mode, 256, cx).await?;
+            key(raw, "escape", cx)?;
+            wait_for_saved_view(window, mode, cx).await?;
         }
 
         if collection == "playlists" {
@@ -243,18 +266,14 @@ pub(super) async fn verify(
             )?;
         }
 
-        press(raw, &named("collection-view-grid"), cx)?;
-        focus(raw, &named(SIZE), cx)?;
-        key(raw, "home", cx)?;
-        snapshot(raw, cx)?;
-        for _ in 0..((size - 112.) / 8.) as usize {
-            key(raw, "right", cx)?;
-            snapshot(raw, cx)?;
-        }
-        wait_for_saved_view(window, "grid", size as u16, cx).await?;
+        enter_format_row(raw, cx)?;
+        key(raw, "right", cx)?;
+        key(raw, "right", cx)?;
+        key(raw, "enter", cx)?;
+        wait_for_saved_view(window, "grid", cx).await?;
         report.push(
-            json!({ "collection": collection, "card_before_dip": initial.0,
-            "card_after_dip": enlarged.0, "zoom_frames_dip": zoom_frames,
+            json!({ "collection": collection, "cover_edge_dip": initial.0,
+            "columns": columns, "docked_columns": docked_columns,
             "persisted_modes": ["grid", "list", "compact"] }),
         );
     }
@@ -268,7 +287,6 @@ pub(super) async fn verify(
 async fn wait_for_saved_view(
     window: WindowHandle<MainView>,
     mode: &str,
-    edge: u16,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     wait(
@@ -283,8 +301,8 @@ async fn wait_for_saved_view(
     .await?;
     let saved = window.update(cx, |view, _, _| view.saved_collection_view_for_capture())?;
     require(
-        saved == Some((mode, edge)),
-        &format!("В профиле ожидался вид {mode} с обложкой {edge} DIP, получено {saved:?}."),
+        saved.is_some_and(|(saved, _)| saved == mode),
+        &format!("В профиле ожидался вид {mode}, получено {saved:?}."),
     )
 }
 
@@ -341,6 +359,20 @@ fn selected(tree: &Value, mode: &str) -> bool {
         .is_some_and(|control| control["aria"]["toggled"] == "True")
 }
 
+fn checked_sort(tree: &Value, sort: &str) -> bool {
+    node(tree, &format!("library-sort-{sort}"))
+        .is_some_and(|control| control["aria"]["selected"] == true)
+}
+
+fn enter_format_row(raw: AnyWindowHandle, cx: &mut AsyncApp) -> gpui::Result<()> {
+    press(raw, &named(FILTERS), cx)?;
+    key(raw, "home", cx)?;
+    for _ in 0..3 {
+        key(raw, "down", cx)?;
+    }
+    Ok(())
+}
+
 async fn wait_for_grid(
     window: WindowHandle<MainView>,
     scene: Scene,
@@ -351,10 +383,7 @@ async fn wait_for_grid(
         cx,
         "сетка коллекции с отрисованной обложкой",
         |cx| {
-            let current = snapshot(raw, cx)?;
-            if !selected(&current, "grid") || node(&current, SIZE).is_none() {
-                return Ok(None);
-            }
+            snapshot(raw, cx)?;
             let cover = window.update(cx, |view, window, _| {
                 view.first_album_tile_cover_for_capture(window)
             })?;

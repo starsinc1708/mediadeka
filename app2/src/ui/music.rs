@@ -65,6 +65,7 @@ pub(super) struct MusicUi {
     pub(super) track_lyrics_focus: FocusHandle,
     library_source_select: components::overlay::Select,
     library_sort_select: components::overlay::Select,
+    collection_menu: collections::CollectionMenu,
     object: Option<detail::Detail>,
     track_release: Option<detail::track_release::ReleaseTracks>,
     artist_discography: Option<ScopedPage>,
@@ -86,6 +87,7 @@ impl MusicUi {
     pub(in crate::ui) fn reset_selects(&mut self) {
         self.library_source_select.reset();
         self.library_sort_select.reset();
+        self.collection_menu.reset();
     }
 
     pub(in crate::ui) fn is_saving_collection_display(&self) -> bool {
@@ -120,6 +122,7 @@ impl MusicUi {
                 .tab_stop(true),
             library_source_select: components::overlay::Select::new(32, cx),
             library_sort_select: components::overlay::Select::new(40, cx),
+            collection_menu: collections::CollectionMenu::new(cx),
             object: None,
             track_release: None,
             artist_discography: None,

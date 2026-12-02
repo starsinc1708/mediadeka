@@ -134,7 +134,7 @@ fn failed_window_keeps_cached_rows_and_waits_for_explicit_retry() {
 fn large_grid_loads_every_visible_rank_from_bounded_sql_chunks() {
     let mut library = library(3_000);
     let actions = library.library_action_token();
-    let grid = Grid::new(7_400., 112);
+    let grid = Grid::new(7_400.);
     let visible = grid.columns..grid.columns * (4_000.0 / grid.row_height()).ceil() as usize;
     assert!(visible.len() > 512);
 

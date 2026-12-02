@@ -407,6 +407,12 @@ async fn capture_artwork_clear(
         )
     })?;
     activate_control(raw, "settings-library-shortcut", cx)?;
+    let library = accessibility(
+        raw,
+        &output.join(format!("settings-library-{}-a11y.json", scene.name)),
+        cx,
+    )?;
+    require_node(&library, "settings-connect-folder")?;
     draw(
         raw,
         scene,

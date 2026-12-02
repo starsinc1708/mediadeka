@@ -51,8 +51,6 @@ const COLLECTION_LIST_COVER: f32 = 40.;
 const COLLECTION_COMPACT_COVER: f32 = 28.;
 const COLLECTION_LIST_WIDTH: f32 = 940.;
 const COLLECTION_COMPACT_WIDTH: f32 = 850.;
-const DEFAULT_ALBUM_EDGE: u16 = 140;
-const COMPACT_GRID_SCALE: f32 = 0.66;
 const COVER_RADIUS: f32 = 5.;
 
 pub(super) struct LibraryList {
@@ -67,7 +65,7 @@ pub(super) struct LibraryList {
     pub(super) reflow: Reflow,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Layout {
     Rows(u16),
     Grid(Grid),
@@ -454,20 +452,10 @@ impl MainView {
         let display_ready = kind.is_none_or(|kind| views.layout_ready(kind));
         let layout = if let Some(display) = display {
             match display.view {
-                CollectionView::Grid => {
-                    let edge = f32::from(display.card_edge);
-                    let edge = if AdaptiveContent::resolve(width, None).compact() {
-                        (edge * COMPACT_GRID_SCALE).round() as u16
-                    } else {
-                        display.card_edge
-                    };
-                    Layout::Grid(Grid::new(width, edge))
-                }
+                CollectionView::Grid => Layout::Grid(Grid::new(width)),
                 CollectionView::List => Layout::Rows(COLLECTION_LIST_HEIGHT),
                 CollectionView::Compact => Layout::Rows(COLLECTION_COMPACT_HEIGHT),
             }
-        } else if self.music_page() == Page::Albums && !self.music.collections.location.album_list {
-            Layout::Grid(Grid::new(width, DEFAULT_ALBUM_EDGE))
         } else {
             Layout::Rows(self.track_density.row_height() as u16)
         };

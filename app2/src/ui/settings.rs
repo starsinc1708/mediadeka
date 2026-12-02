@@ -134,6 +134,7 @@ impl MainView {
                                     &anchors[1],
                                     cx,
                                 ))
+                                .child(self.local_folder_settings(interactive, cx))
                                 .child(self.sound_download_settings(interactive, cx))
                                 .child(artwork_cache::section(interactive, glass, cx))
                                 .child(catalog_cache::section(interactive, glass, cx))

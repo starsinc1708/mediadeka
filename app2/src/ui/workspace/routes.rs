@@ -206,7 +206,6 @@ pub(in crate::ui) struct LibraryLocation {
     pub(in crate::ui) scroll: LibraryScroll,
     pub(in crate::ui) sort: LibrarySort,
     pub(in crate::ui) downloaded: bool,
-    pub(in crate::ui) album_list: bool,
     pub(in crate::ui) group: Option<LibraryGroup>,
 }
 
@@ -614,7 +613,6 @@ mod tests {
         routes.push(Route::Library(LibraryTab::Albums));
         routes.remember(PageState::Library(LibraryLocation {
             query: "Saved albums".into(),
-            album_list: true,
             ..Default::default()
         }));
         routes.push(Route::Library(LibraryTab::Tracks));
@@ -625,7 +623,7 @@ mod tests {
         }));
         routes.step(false);
         assert!(
-            matches!(routes.state(), PageState::Library(place) if place.query == "Saved albums" && place.album_list)
+            matches!(routes.state(), PageState::Library(place) if place.query == "Saved albums")
         );
         routes.step(false);
         let PageState::Library(restored) = routes.state() else {

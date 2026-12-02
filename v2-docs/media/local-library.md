@@ -8,6 +8,9 @@ sources:
   - app2/src/storage/playlists/folders.rs
   - app2/src/storage/playlists/imports.rs
   - app2/src/storage/playlists/imports/cache.rs
+  - app2/src/ui/settings.rs
+  - app2/src/ui/playlist/actions.rs
+  - app2/src/ui/playlist/local.rs
 depends_on:
   - persistence.database
   - runtime.executors
@@ -22,6 +25,11 @@ related:
 
 Подключить папку, поддерживать её содержимое в актуальном состоянии и не
 терять последний снимок при временной недоступности накопителя.
+
+«Настройки → Библиотека и тексты» запускает выбор папки и показывает ход
+подключения, отмену и результат. Готовая папка появляется в плейлистах.
+Подключение сохраняет текущий маршрут. Разовый импорт папки доступен через
+меню «Импорт» коллекции плейлистов.
 
 ## Contracts
 

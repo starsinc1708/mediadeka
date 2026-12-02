@@ -6,10 +6,12 @@ mod group;
 mod header;
 mod library_pages;
 mod list;
+mod menu;
 mod motion;
 #[cfg(all(test, windows, feature = "capture"))]
 mod native_refresh;
 mod views;
+pub(super) use menu::CollectionMenu;
 pub(super) use views::CollectionViews;
 
 use std::{

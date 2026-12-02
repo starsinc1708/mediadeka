@@ -23,7 +23,7 @@ use crate::{
 
 use super::LIBRARY_FILTER_ORDER;
 
-const SORT_OPTIONS: [(LibrarySort, &str, &str); 3] = [
+pub(super) const SORT_OPTIONS: [(LibrarySort, &str, &str); 3] = [
     (
         LibrarySort::Recent,
         "library-sort-recent",
@@ -39,7 +39,8 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.music.library_source_select.close(window, cx)
+        if self.dismiss_collection_menu(window, cx)
+            || self.music.library_source_select.close(window, cx)
             || self.music.library_sort_select.close(window, cx)
         {
             cx.notify();
@@ -61,10 +62,27 @@ impl MainView {
         compact: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let library = &self.music.collections;
+        let expanded = self.music.collections.filters_open;
+        self.library_filter_button(compact, expanded, cx).on_toggle(
+            expanded,
+            cx.listener(|view, _, window, cx| {
+                if !view.dismiss_library_filters(window, cx) {
+                    view.music.collections.filters_open = true;
+                    cx.notify();
+                }
+            }),
+        )
+    }
+
+    pub(super) fn library_filter_button(
+        &self,
+        compact: bool,
+        expanded: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let controls = self.glass_controls(cx);
         let icon_only = compact;
-        let applied = applied_filters(&library.location);
+        let applied = applied_filters(&self.music.collections.location);
         let count = applied.iter().flatten().count();
         let label = if count > 0 {
             format!("Фильтры · {count}")
@@ -96,7 +114,7 @@ impl MainView {
             })
             .when(!icon_only, |trigger| {
                 trigger.child(label).child(
-                    Icon::new(if library.filters_open {
+                    Icon::new(if expanded {
                         IconName::ChevronUp
                     } else {
                         IconName::ChevronDown
@@ -104,25 +122,15 @@ impl MainView {
                     .pixel_size(px(12.)),
                 )
             });
-        ControlVariant::SecondaryButton
-            .paint(
-                trigger,
-                controls,
-                ControlState {
-                    active: count > 0 || library.filters_open,
-                    expanded: library.filters_open,
-                    ..Default::default()
-                },
-            )
-            .on_toggle(
-                library.filters_open,
-                cx.listener(|view, _, window, cx| {
-                    if !view.dismiss_library_filters(window, cx) {
-                        view.music.collections.filters_open = true;
-                        cx.notify();
-                    }
-                }),
-            )
+        ControlVariant::SecondaryButton.paint(
+            trigger,
+            controls,
+            ControlState {
+                active: count > 0 || expanded,
+                expanded,
+                ..Default::default()
+            },
+        )
     }
 
     pub(super) fn library_applied_filters(&self) -> Option<String> {
@@ -138,6 +146,10 @@ impl MainView {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let library = &self.music.collections;
+        let collection = self
+            .music_page()
+            .library_tab()
+            .and_then(|tab| tab.collection_kind());
         let controls = self.glass_controls(cx);
         let panel = div()
             .id("library-filter-options")
@@ -155,7 +167,9 @@ impl MainView {
         let panel = controls.group(panel);
         panel
             .child(filter_row("Площадка").child(self.library_sources(window, cx)))
-            .child(filter_row("Сортировка").child(self.library_sort(window, cx)))
+            .when(collection.is_none(), |panel| {
+                panel.child(filter_row("Сортировка").child(self.library_sort(window, cx)))
+            })
             .child(
                 filter_row("Список")
                     .child(filter_choice(

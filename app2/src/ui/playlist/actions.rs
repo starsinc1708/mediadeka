@@ -100,6 +100,9 @@ impl MainView {
             return;
         }
         self.playlist.local_busy = true;
+        if kind == ImportPaths::ConnectedFolder {
+            self.playlist.folder_notice = None;
+        }
         let folders = matches!(kind, ImportPaths::Folder | ImportPaths::ConnectedFolder);
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: !folders,
@@ -149,6 +152,10 @@ impl MainView {
                             LocalChange::Create { name, files }
                         };
                         view.start_local_change(change, cx);
+                    }
+                    Ok(Err(error)) if kind == ImportPaths::ConnectedFolder => {
+                        view.playlist.folder_notice =
+                            Some(format!("Не удалось открыть выбор пути. {error}"));
                     }
                     Ok(Err(error)) if view.shows_import_destination(target) => {
                         view.playlist.notice =
@@ -281,6 +288,7 @@ impl MainView {
             ui.project(false, cx);
         }
         let cancelled = Arc::new(AtomicBool::new(false));
+        let connected_folder = matches!(&change, LocalChange::ConnectFolder(_));
         let import = match &change {
             LocalChange::ConnectFolder(_) => Some(None),
             LocalChange::Create { files, .. } if !files.is_empty() => Some(None),
@@ -290,6 +298,7 @@ impl MainView {
         if let Some(target) = import {
             ui.import = Some(Import {
                 target,
+                connected_folder,
                 cancelled: cancelled.clone(),
                 progress: ImportProgress::Discovering { found: 0 },
             });
@@ -332,9 +341,7 @@ impl MainView {
                     view.reload_local_folder_watch();
                 }
                 match result {
-                    Ok(
-                        LocalChanged::Created(id, name) | LocalChanged::ConnectedFolder(id, name),
-                    ) if view.music_page() == Page::Playlists => {
+                    Ok(LocalChanged::Created(id, name)) if view.music_page() == Page::Playlists => {
                         let target = Target::local(id, name);
                         view.playlist.edit = None;
                         view.remember_page_state(cx);
@@ -379,7 +386,15 @@ impl MainView {
                     ) => {
                         view.finish_local_tracks_change(id, snapshot, preview, cx);
                     }
-                    Ok(LocalChanged::Created(..) | LocalChanged::ConnectedFolder(..)) => {
+                    Ok(LocalChanged::ConnectedFolder(_, name)) => {
+                        view.playlist.folder_notice = Some(format!("Подключена папка «{name}»."));
+                        if view.music_page() == Page::Playlists {
+                            view.refresh_local_playlists(cx);
+                        } else {
+                            view.refresh_library(cx);
+                        }
+                    }
+                    Ok(LocalChanged::Created(..)) => {
                         view.refresh_library(cx);
                     }
                     Err(error) => {
@@ -390,7 +405,10 @@ impl MainView {
                             view.playlist.undo_local_edit_preview(preview, cx);
                             view.sync_library_local_playlists(cx);
                         }
-                        if import.is_none_or(|target| view.shows_import_destination(target)) {
+                        if connected_folder {
+                            view.playlist.folder_notice = Some(error.to_string());
+                        } else if import.is_none_or(|target| view.shows_import_destination(target))
+                        {
                             view.playlist.notice = Some(error.to_string());
                         }
                         if reload {
