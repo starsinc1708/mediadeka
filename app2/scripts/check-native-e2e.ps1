@@ -69,6 +69,11 @@ if ($Scenario -contains 'AudioPrefetch') {
 }
 if ($Scenario -contains 'Lifecycle') {
     $cases += @{
+        Name = 'shutdown-auth'
+        Test = 'ui::workspace::startup::tests::native_shutdown_closes_when_remote_login_is_still_pending'
+        Environment = @{}
+    }
+    $cases += @{
         Name = 'shutdown-write'
         Test = 'ui::workspace::startup::tests::native_shutdown_defers_when_a_local_write_outlasts_the_grace'
         Environment = @{}

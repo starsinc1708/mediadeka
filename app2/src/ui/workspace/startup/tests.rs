@@ -59,11 +59,22 @@ async fn check_remote_login_shutdown(cx: &mut AsyncApp) -> gpui::Result<()> {
         )
     })?;
     let startup_deadline = Instant::now() + Duration::from_secs(10);
-    while !window.update(cx, |view, _, _| {
-        matches!(view.state.screen(), Screen::Welcome)
-    })? {
+    loop {
+        let ready = window.update(cx, |view, _, _| {
+            if matches!(view.state.screen(), Screen::Failed(_)) {
+                return Err(io::Error::other(
+                    "Native window failed to restore the test profile",
+                ));
+            }
+            Ok(!view.workspace.startup.loading)
+        })??;
+        if ready {
+            break;
+        }
         if Instant::now() >= startup_deadline {
-            return Err(io::Error::other("Native window did not finish starting").into());
+            return Err(
+                io::Error::other("Native window did not finish reading the test profile").into(),
+            );
         }
         cx.background_executor()
             .timer(Duration::from_millis(50))
