@@ -199,7 +199,11 @@ pub(crate) enum LocalChanged<T = Box<LocalPlaylistSnapshot>> {
     Appended(i64, T),
     Renamed(i64, String),
     Deleted(i64),
-    TrackRemoved(i64, T),
+    TrackRemoved {
+        id: i64,
+        playlist: T,
+        unlisted_file: Option<String>,
+    },
 }
 
 impl<T> LocalChanged<T> {
@@ -211,9 +215,15 @@ impl<T> LocalChanged<T> {
             Self::Appended(id, playlist) => LocalChanged::Appended(id, prepare(id, playlist)),
             Self::Renamed(id, name) => LocalChanged::Renamed(id, name),
             Self::Deleted(id) => LocalChanged::Deleted(id),
-            Self::TrackRemoved(id, playlist) => {
-                LocalChanged::TrackRemoved(id, prepare(id, playlist))
-            }
+            Self::TrackRemoved {
+                id,
+                playlist,
+                unlisted_file,
+            } => LocalChanged::TrackRemoved {
+                id,
+                playlist: prepare(id, playlist),
+                unlisted_file,
+            },
         }
     }
 }
@@ -295,7 +305,11 @@ impl LocalChange {
                 revision,
             } => store
                 .remove_local_playlist_track(id, index, &path, revision)?
-                .map(|snapshot| LocalChanged::TrackRemoved(id, Box::new(snapshot)))
+                .map(|removed| LocalChanged::TrackRemoved {
+                    id,
+                    playlist: Box::new(removed.snapshot),
+                    unlisted_file: removed.unlisted_file,
+                })
                 .ok_or(ChangeError::TrackChanged),
         }
     }

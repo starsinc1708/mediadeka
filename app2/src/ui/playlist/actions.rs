@@ -332,7 +332,6 @@ impl MainView {
             let _ = view.update(cx, |view, cx| {
                 view.playlist.import = None;
                 view.playlist.local_busy = false;
-                view.finish_shutdown(cx);
                 let preview = view.playlist.pending_local_edit.take();
                 if matches!(
                     &result,
@@ -380,11 +379,20 @@ impl MainView {
                         view.refresh_local_folder_library(cx);
                         view.refresh_pins(cx);
                     }
-                    Ok(
-                        LocalChanged::Appended(id, snapshot)
-                        | LocalChanged::TrackRemoved(id, snapshot),
-                    ) => {
+                    Ok(LocalChanged::Appended(id, snapshot)) => {
                         view.finish_local_tracks_change(id, snapshot, preview, cx);
+                    }
+                    Ok(LocalChanged::TrackRemoved {
+                        id,
+                        playlist,
+                        unlisted_file,
+                    }) => {
+                        if let Some(path) = unlisted_file {
+                            view.player
+                                .update(cx, |bar, cx| bar.remove_unlisted_local_file(&path, cx));
+                            view.remove_unlisted_library_row(path, cx);
+                        }
+                        view.finish_local_tracks_change(id, playlist, preview, cx);
                     }
                     Ok(LocalChanged::ConnectedFolder(_, name)) => {
                         view.playlist.folder_notice = Some(format!("Подключена папка «{name}»."));
@@ -417,6 +425,7 @@ impl MainView {
                     }
                 }
                 view.refresh_folder_playlist_list(cx);
+                view.finish_shutdown(cx);
                 cx.notify();
             });
         });

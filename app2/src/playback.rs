@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::playlist::{PlaylistKey, PlaylistTrack};
+use crate::playlist::{Media, PlaylistKey, PlaylistTrack};
 use crate::providers::ProviderId;
 use collection::CollectionListening;
 pub(crate) use collection::{
@@ -69,6 +69,12 @@ impl QueueEntry {
         self.playlist.connected_source() == other.playlist.connected_source()
             && self.track.id == other.track.id
             && self.track.media == other.track.media
+    }
+
+    pub(crate) fn library_file(&self) -> Option<&str> {
+        (matches!(self.playlist, PlaylistKey::Local(id) if id > 0)
+            && matches!(&self.track.media, Some(Media::File(path)) if path.as_os_str() == self.track.id.as_str()))
+        .then_some(self.track.id.as_str())
     }
 }
 
@@ -358,6 +364,16 @@ impl Playback {
             self.update_prefetch(false);
         }
         cleared
+    }
+
+    pub(crate) fn remove_unlisted_local_file(&mut self, path: &str) -> bool {
+        let removed = self
+            .queue
+            .prune_upcoming(|entry| entry.library_file() == Some(path));
+        if removed {
+            self.update_prefetch(false);
+        }
+        removed
     }
 
     pub(crate) fn queue_replacement_revision(&self) -> u64 {

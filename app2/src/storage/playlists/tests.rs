@@ -49,9 +49,11 @@ fn removing_local_track_checks_duplicate_occurrence_and_persists_revision() {
         .remove_local_playlist_track(42, 2, "first.wav", None)
         .unwrap()
         .unwrap();
-    assert_eq!(removed.revision, Some(1));
+    assert_eq!(removed.snapshot.revision, Some(1));
+    assert!(removed.unlisted_file.is_none());
     assert_eq!(
         removed
+            .snapshot
             .playlist
             .tracks
             .iter()
@@ -69,13 +71,14 @@ fn removing_local_track_checks_duplicate_occurrence_and_persists_revision() {
     let reopened = Store::open(directory.path()).unwrap();
     let before = reopened.local_playlist_snapshot(42).unwrap().unwrap();
     assert_eq!(before.revision, Some(1));
-    assert_eq!(before.playlist, removed.playlist);
+    assert_eq!(before.playlist, removed.snapshot.playlist);
     let second = reopened
         .remove_local_playlist_track(42, 0, "first.wav", Some(1))
         .unwrap()
         .unwrap();
-    assert_eq!(second.revision, Some(2));
-    assert_eq!(second.playlist.tracks[0].title, "Second");
+    assert_eq!(second.snapshot.revision, Some(2));
+    assert_eq!(second.snapshot.playlist.tracks[0].title, "Second");
+    assert_eq!(second.unlisted_file.as_deref(), Some("first.wav"));
 }
 
 pub(super) fn write_wave(path: &Path) {

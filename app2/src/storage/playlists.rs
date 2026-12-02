@@ -14,6 +14,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::sync::atomic::Ordering;
 
 use crate::{
+    music::likes::LikeIdentity,
     playlist::{Media, Playlist, PlaylistTrack},
     providers::ProviderId,
 };
@@ -73,6 +74,25 @@ pub(crate) struct LocalPlaylistSnapshot {
     pub(crate) playlist: Playlist,
     pub(crate) revision: Option<u64>,
     pub(crate) folder_online: Option<bool>,
+}
+
+pub(crate) struct LocalTrackRemoval {
+    pub(crate) snapshot: LocalPlaylistSnapshot,
+    pub(crate) unlisted_file: Option<String>,
+}
+
+pub(super) fn library_has_local_file(connection: &Connection, path: &str) -> Result<bool> {
+    let identity = serde_json::to_string(&LikeIdentity {
+        provider: None,
+        profile: None,
+        id: path.to_owned(),
+    })?;
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM local_playlist_track WHERE path = ?1)
+                 OR EXISTS(SELECT 1 FROM liked_local_record WHERE identity = ?2)",
+        )?
+        .query_row(params![path, identity], |row| row.get(0))?)
 }
 
 enum ImportDestination<'a> {
@@ -406,7 +426,7 @@ impl Store {
         index: usize,
         path: &str,
         revision: Option<u64>,
-    ) -> Result<Option<LocalPlaylistSnapshot>> {
+    ) -> Result<Option<LocalTrackRemoval>> {
         let index = i64::try_from(index).map_err(|_| StoreError::InvalidData)?;
         let revision = i64::try_from(revision.unwrap_or(0)).map_err(|_| StoreError::InvalidData)?;
         let mut connection = self.connect()?;
@@ -429,8 +449,12 @@ impl Store {
         prune_unreferenced_tags(&transaction, [path])?;
         let snapshot =
             Self::local_playlist_snapshot_in(&transaction, id)?.ok_or(StoreError::InvalidData)?;
+        let unlisted_file = (!library_has_local_file(&transaction, path)?).then(|| path.to_owned());
         transaction.commit()?;
-        Ok(Some(snapshot))
+        Ok(Some(LocalTrackRemoval {
+            snapshot,
+            unlisted_file,
+        }))
     }
 
     pub(crate) fn favorite_tracks(&self, scope: FavoriteScope<'_>) -> Result<HashSet<String>> {

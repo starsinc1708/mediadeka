@@ -231,14 +231,22 @@ impl Queue {
     }
 
     pub(super) fn clear_upcoming(&mut self, revision: u64) -> bool {
-        let retained = self.cursor.map_or(0, |cursor| cursor + 1);
-        if self.revision != revision || retained == self.order.len() {
+        self.revision == revision && self.prune_upcoming(|_| true)
+    }
+
+    pub(super) fn prune_upcoming(&mut self, mut remove: impl FnMut(&QueueEntry) -> bool) -> bool {
+        let prefix = self.cursor.map_or(0, |cursor| cursor + 1);
+        let previous_len = self.order.len();
+        let mut position = 0;
+        self.order.retain(|&index| {
+            let keep = position < prefix || !remove(&self.entries[index].data);
+            position += 1;
+            keep
+        });
+        if previous_len == self.order.len() {
             return false;
         }
 
-        // Keep the playback prefix and compact its canonical entries in their
-        // original order. Shuffle can make the two orders different.
-        self.order.truncate(retained);
         let mut remap = vec![None; self.entries.len()];
         for &index in &self.order {
             remap[index] = Some(0);

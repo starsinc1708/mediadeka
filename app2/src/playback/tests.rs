@@ -188,6 +188,47 @@ fn clearing_upcoming_keeps_the_shuffled_playback_prefix_and_playhead() {
 }
 
 #[test]
+fn unlisting_a_local_file_keeps_current_and_played_entries_in_a_shuffled_queue() {
+    use super::queue_resume::{QueueResumePlan, ResumeEntry};
+
+    let make = |index, path: &str| {
+        let mut data = entry(index, Some(Media::File(path.into())));
+        data.track.id = path.into();
+        ResumeEntry {
+            entry: data,
+            autoplay: false,
+        }
+    };
+    let mut playback = Playback::new();
+    let entries = vec![
+        make(0, "removed.wav"),
+        make(1, "next.wav"),
+        make(2, "removed.wav"),
+        make(3, "last.wav"),
+        make(4, "removed.wav"),
+    ];
+    playback.queue.restore(
+        QueueResumePlan::new(entries, vec![4, 2, 0, 3, 1], true, 0, 0),
+        Some(1),
+    );
+    playback.frame.status = Status::Playing;
+    playback.frame.position = 12.5;
+    let retained = [0, 1, 3, 4].map(|position| playback.queued(position).unwrap().0);
+    let replacement = playback.queue_replacement_revision();
+
+    assert!(playback.remove_unlisted_local_file("removed.wav"));
+    assert_eq!(
+        [0, 1, 2, 3].map(|position| playback.queued(position).unwrap().0),
+        retained
+    );
+    assert_eq!(playback.current_index(), Some(1));
+    assert_eq!(playback.position(), 12.5);
+    assert_eq!(playback.status(), &Status::Playing);
+    assert_eq!(playback.queue_replacement_revision(), replacement);
+    assert!(!playback.remove_unlisted_local_file("removed.wav"));
+}
+
+#[test]
 fn mix_origins_follow_the_recording_through_queue_changes() {
     let make = |index| entry(index, Some(Media::File("audio.mp3".into())));
     let mut queue = super::Queue::default();

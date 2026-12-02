@@ -25,7 +25,7 @@ use crate::{
     music::{
         ObjectKind,
         library::{
-            CollectionUpdate, Entry, EntryAction, EntryKey, LibraryGroup, LibraryResults,
+            CollectionUpdate, Entry, EntryAction, EntryId, EntryKey, LibraryGroup, LibraryResults,
             LikeChange, MatchLinks, Scope, load_collections, playlist_entry, read_local_library,
         },
         likes::LikeIdentity,
@@ -272,6 +272,24 @@ impl MainView {
             .changes
             .insert(change.key, change.entry.map(|entry| Arc::from([entry])));
         self.rebuild_active_library(cx);
+    }
+
+    pub(in crate::ui) fn remove_unlisted_library_row(
+        &mut self,
+        path: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.music_page() != Page::Tracks {
+            return;
+        }
+        let library = &mut self.music.collections;
+        library
+            .changes
+            .insert(EntryKey(Scope::Local, EntryId::Source(path)), None);
+        if library.revoke_library_projection() {
+            self.reset_list_prefetch(cx);
+            self.dismiss_library_track_menu(cx);
+        }
     }
 
     pub(in crate::ui) fn refresh_library_downloads(&mut self, cx: &mut Context<Self>) {
