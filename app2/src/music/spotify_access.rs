@@ -83,6 +83,10 @@ fn prepare_with(
         .map_err(AccessError::Provider)?;
 
     if !updated {
+        let (current, current_credentials) = current_access(store, profile)?;
+        if current != account || current_credentials != credentials {
+            return Err(changed_connection());
+        }
         return Ok((account, credentials));
     }
     let session = Session {
@@ -93,7 +97,10 @@ fn prepare_with(
     };
     // The exchange has already succeeded. Save any rotated access before
     // returning cancellation for the favorite request.
-    if !store.update_account(&session, &account, || Some(()))? {
+    if store
+        .update_account_with_receipt(&session, &account, || Some(()))?
+        .is_none()
+    {
         return Err(changed_connection());
     }
     check_cancelled(cancelled)?;
@@ -117,7 +124,9 @@ fn current_access(store: &Store, profile: &str) -> Result<(Account, Credentials)
     })?;
     // The vault lookup may have opened a newer reference than the account
     // read. Use the pair only if the same binding is still current.
-    if store.account(provider, profile)?.as_ref() != Some(&account) {
+    if store.account(provider, profile)?.as_ref() != Some(&account)
+        || store.account_revoked(&account)?
+    {
         return Err(changed_connection());
     }
     Ok((account, credentials))
@@ -319,6 +328,90 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn revoked_during_refresh_never_restores_the_binding() {
+        let before = session("old-access", "old-refresh", 1);
+        let fixture = Fixture::new(&before);
+        let store = &fixture.store;
+        let old = store
+            .account(ProviderId::Spotify, PROFILE)
+            .unwrap()
+            .unwrap();
+        let result = prepare_with(
+            store,
+            PROFILE,
+            &AtomicBool::new(false),
+            None,
+            |credentials, _, _, _| {
+                assert!(store.forget_music_account(&old).unwrap());
+                *credentials = session("rotated-access", "rotated-refresh", 2).credentials;
+                Ok(true)
+            },
+        );
+        assert!(matches!(
+            result,
+            Err(AccessError::Provider(ProviderError {
+                kind: ErrorKind::InvalidInput,
+                ..
+            }))
+        ));
+        let reopened = Store::open(fixture.directory.path()).unwrap();
+        let current = reopened
+            .account(ProviderId::Spotify, PROFILE)
+            .unwrap()
+            .unwrap();
+        assert_eq!(current, old);
+        assert!(reopened.account_revoked(&current).unwrap());
+        assert!(reopened.credentials(&current).unwrap() == Some(before.credentials));
+    }
+
+    #[test]
+    fn revoked_access_is_rejected_before_and_after_unchanged_refresh() {
+        let fixture = Fixture::new(&session("old-access", "old-refresh", 1));
+        let store = &fixture.store;
+        let old = store
+            .account(ProviderId::Spotify, PROFILE)
+            .unwrap()
+            .unwrap();
+        let result = prepare_with(
+            store,
+            PROFILE,
+            &AtomicBool::new(false),
+            None,
+            |_, _, _, _| {
+                assert!(store.forget_music_account(&old).unwrap());
+                Ok(false)
+            },
+        );
+        assert!(matches!(
+            result,
+            Err(AccessError::Provider(ProviderError {
+                kind: ErrorKind::InvalidInput,
+                ..
+            }))
+        ));
+        let called = AtomicBool::new(false);
+        let result = prepare_with(
+            store,
+            PROFILE,
+            &AtomicBool::new(false),
+            None,
+            |_, _, _, _| {
+                called.store(true, Ordering::Relaxed);
+                Ok(false)
+            },
+        );
+        assert!(matches!(
+            result,
+            Err(AccessError::Provider(ProviderError {
+                kind: ErrorKind::InvalidInput,
+                ..
+            }))
+        ));
+        assert!(!called.load(Ordering::Relaxed));
+        assert!(store.account_revoked(&old).unwrap());
     }
 
     #[test]

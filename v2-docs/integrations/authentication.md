@@ -77,6 +77,9 @@ credentials сразу после успешного обмена токена �
 - Устаревший refresh не перезаписывает новые credentials и не возвращает
   отключённый аккаунт: запись условна по старому `credential_ref` и наличию
   `account_source`; после обмена вызывающий перечитывает текущую пару.
+  Автоматическая ротация также атомарно отвергает отозванную прежнюю
+  привязку. До обмена и при отсутствии ротации проверяется отзыв текущей
+  привязки; это не отменяет уже начатый сетевой запрос при позднем отзыве.
 
 ## Known Debt
 
@@ -129,3 +132,7 @@ flowchart TD
   — межпроцессная библиотечная ротация.
 - `music::spotify_access::tests::discards_a_grant_when_the_account_is_disconnected_during_the_exchange`
   — отключение во время обмена не возвращает аккаунт.
+
+- `music::spotify_access::tests::revoked_during_refresh_never_restores_the_binding`
+  и `revoked_access_is_rejected_before_and_after_unchanged_refresh` —
+  отзыв до или во время обмена не возрождает сохранённую привязку.

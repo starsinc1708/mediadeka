@@ -660,6 +660,7 @@ impl Store {
             .map(|saved| saved.map(|(route, _)| route))
     }
 
+    #[cfg(test)]
     pub(crate) fn update_account<T>(
         &self,
         session: &Session,
