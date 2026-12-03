@@ -24,12 +24,13 @@ use windows_sys::{
                 AppendMenuW, CREATESTRUCTW, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
                 DestroyMenu, DestroyWindow, FLASHW_TRAY, FLASHWINFO, FlashWindowEx, GWLP_USERDATA,
                 GetCursorPos, GetSystemMetrics, GetWindowLongPtrW, HMENU, IMAGE_ICON, IsIconic,
-                IsWindow, LR_SHARED, LoadImageW, MF_STRING, PostMessageW, RegisterClassW,
-                RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SM_MENUDROPALIGNMENT, SW_RESTORE,
-                SW_SHOW, SetForegroundWindow, SetMenuDefaultItem, SetWindowLongPtrW,
-                ShowWindowAsync, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN,
-                TPM_RIGHTBUTTON, TPM_VERTICAL, TPMPARAMS, TrackPopupMenuEx, WM_APP, WM_CONTEXTMENU,
-                WM_NCCREATE, WM_NCDESTROY, WM_NULL, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+                IsWindow, LR_SHARED, LoadImageW, MF_GRAYED, MF_STRING, PostMessageW,
+                RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON,
+                SM_MENUDROPALIGNMENT, SW_RESTORE, SW_SHOW, SetForegroundWindow, SetMenuDefaultItem,
+                SetWindowLongPtrW, ShowWindowAsync, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
+                TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TPM_VERTICAL, TPMPARAMS, TrackPopupMenuEx, WM_APP,
+                WM_CONTEXTMENU, WM_NCCREATE, WM_NCDESTROY, WM_NULL, WNDCLASSW, WS_EX_TOOLWINDOW,
+                WS_POPUP,
             },
         },
     },
@@ -37,7 +38,7 @@ use windows_sys::{
     w,
 };
 
-use super::TrayCommand;
+use super::{TransportAvailability, TrayCommand};
 
 const CLASS: PCWSTR = w!("Mediadeka.Tray");
 const ICON_ID: u32 = 1;
@@ -62,13 +63,18 @@ struct TrayWindow {
     module: HINSTANCE,
     taskbar_created: u32,
     commands: Sender<TrayCommand>,
+    availability: Cell<TransportAvailability>,
     registered: Cell<bool>,
     menu_open: Cell<bool>,
     alive: Cell<bool>,
 }
 
 impl Tray {
-    pub(super) fn new(main: HWND, commands: Sender<TrayCommand>) -> Result<Self, String> {
+    pub(super) fn new(
+        main: HWND,
+        commands: Sender<TrayCommand>,
+        availability: TransportAvailability,
+    ) -> Result<Self, String> {
         let module = unsafe { GetModuleHandleW(PCWSTR::default()) };
         if module.is_null() {
             return Err(system_error("Не удалось найти ресурсы системного трея"));
@@ -85,6 +91,7 @@ impl Tray {
             module,
             taskbar_created,
             commands,
+            availability: Cell::new(availability),
             registered: Cell::new(false),
             menu_open: Cell::new(false),
             alive: Cell::new(true),
@@ -111,6 +118,10 @@ impl Tray {
         let tray = Self { window, state };
         tray.state.add_icon(window)?;
         Ok(tray)
+    }
+
+    pub(super) fn set_transport_availability(&self, availability: TransportAvailability) {
+        self.state.availability.set(availability);
     }
 }
 
@@ -164,7 +175,10 @@ impl TrayWindow {
     }
 
     fn dispatch(&self, command: TrayCommand) {
-        if !self.alive.get() || self.commands.is_closed() {
+        if !self.alive.get()
+            || self.commands.is_closed()
+            || !self.availability.get().allows(&command)
+        {
             return;
         }
         if command == TrayCommand::Open {
@@ -185,7 +199,7 @@ impl TrayWindow {
         if self.menu_open.replace(true) {
             return;
         }
-        let command = popup_command(window);
+        let command = popup_command(window, self.availability.get());
         self.menu_open.set(false);
         if !self.alive.get() {
             return;
@@ -298,13 +312,18 @@ impl Drop for PopupMenu {
     }
 }
 
-fn popup_command(window: HWND) -> Option<TrayCommand> {
+fn popup_command(window: HWND, availability: TransportAvailability) -> Option<TrayCommand> {
     let menu = PopupMenu(unsafe { CreatePopupMenu() });
     if menu.0.is_null() {
         return None;
     }
-    for (index, (_, label)) in MENU_ITEMS.iter().enumerate() {
-        if unsafe { AppendMenuW(menu.0, MF_STRING, index + 1, *label) } == 0 {
+    for (index, (command, label)) in MENU_ITEMS.iter().enumerate() {
+        let flags = if availability.allows(command) {
+            MF_STRING
+        } else {
+            MF_STRING | MF_GRAYED
+        };
+        if unsafe { AppendMenuW(menu.0, flags, index + 1, *label) } == 0 {
             return None;
         }
     }

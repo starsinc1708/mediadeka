@@ -24,6 +24,7 @@ mod panel;
 mod player;
 mod playlist;
 mod settings;
+mod shared_room;
 mod smart_playlists;
 mod soloist;
 #[cfg(target_os = "macos")]
@@ -64,8 +65,8 @@ use native::Command;
 use panel::RightPanel;
 use player::{
     EntityRequested, FavoriteRequested, ListeningChanged, ListeningCheckpoints, ListeningRequested,
-    LyricsRequested, PlayerBar, QueueRequested, Snapshot, TrackMenuRequested, TrackRequested,
-    mini::MiniPlayerWindow,
+    LyricsRequested, PlayerBar, QueueRequested, SharedRoomUserAction, Snapshot, TrackMenuRequested,
+    TrackRequested, mini::MiniPlayerWindow,
 };
 use playlist::PlaylistUi;
 use theme::primary;
@@ -134,7 +135,8 @@ pub fn run_desktop() {
                     cx.on_next_frame(window, |_, window, cx| {
                         cx.on_next_frame(window, |view, window, cx| {
                             if view.shutdown_window.is_none() && view.desktop_tray.is_none() {
-                                view.desktop_tray = desktop_tray::Binding::attach(window, cx);
+                                view.desktop_tray =
+                                    desktop_tray::Binding::attach(window, &view.player, cx);
                             }
                         });
                     });
@@ -365,6 +367,8 @@ pub struct MainView {
     pins: workspace::pins::Pins,
     player: gpui::Entity<PlayerBar>,
     player_snapshot: Snapshot,
+    shared_room: shared_room::SharedRoom,
+    _shared_room_subscription: Subscription,
     mini_player: MiniPlayerWindow,
     _player_subscription: Subscription,
     _favorite_subscription: Subscription,
@@ -564,6 +568,10 @@ impl MainView {
                 view.record_listening_checkpoints(event.0.clone(), cx);
             });
         let player_snapshot = player.read(cx).snapshot();
+        let shared_room_subscription =
+            cx.subscribe(&player, |view, _, action: &SharedRoomUserAction, cx| {
+                view.shared_room_transport(*action, cx);
+            });
         let player_subscription = cx.observe_in(&player, window, |view, player, window, cx| {
             let state = player.read(cx).snapshot();
             if view.player_snapshot != state {
@@ -617,12 +625,14 @@ impl MainView {
             station: station::StationUi::default(),
             autoplay: autoplay::AutoplayUi::default(),
             history: HistoryUi::default(),
-            panel: RightPanel::new(cx),
+            panel: RightPanel::new(window, cx),
             lyrics,
             listening: Listening::new(cx),
             pins: workspace::pins::Pins::new(cx),
             player,
             player_snapshot,
+            shared_room: shared_room::SharedRoom::default(),
+            _shared_room_subscription: shared_room_subscription,
             mini_player: MiniPlayerWindow::default(),
             _player_subscription: player_subscription,
             _favorite_subscription: favorite_subscription,

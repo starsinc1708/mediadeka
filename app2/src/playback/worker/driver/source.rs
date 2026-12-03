@@ -24,6 +24,7 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(75);
 pub(super) struct Pending {
     entry: QueueEntry,
     started_at: Instant,
+    room_account: Option<Account>,
     selected: Option<Selected>,
     rejected: Vec<(Candidate, String)>,
     setup_failed: bool,
@@ -49,6 +50,7 @@ impl Driver {
         self.pending = Some(Pending {
             entry,
             started_at,
+            room_account: None,
             selected: Some(Selected {
                 candidate: source.candidate,
                 source: source.source,
@@ -109,6 +111,7 @@ impl Driver {
         self.pending = Some(Pending {
             entry,
             started_at,
+            room_account: None,
             selected: None,
             rejected: Vec::new(),
             setup_failed: false,
@@ -142,6 +145,31 @@ impl Driver {
         self.resolve()
     }
 
+    pub(super) fn open_room(
+        &mut self,
+        entry: QueueEntry,
+        account: Account,
+        position: f64,
+        sender: &mpsc::Sender<Message>,
+    ) -> Result<(), String> {
+        self.frame.status = Status::Loading;
+        self.frame.position = position;
+        self.pending = Some(Pending {
+            entry,
+            started_at: Instant::now(),
+            room_account: Some(account),
+            selected: None,
+            rejected: Vec::new(),
+            setup_failed: false,
+            prefetched: None,
+            downloading: false,
+        });
+        if self.resolver.is_none() {
+            self.resolver = Some(Resolver::spawn(sender.clone())?);
+        }
+        self.resolve()
+    }
+
     fn resolve(&mut self) -> Result<(), String> {
         let pending = self
             .pending
@@ -155,6 +183,7 @@ impl Driver {
         resolver.request(Resolve {
             generation: self.frame.generation,
             entry: pending.entry.clone(),
+            room_account: pending.room_account.clone(),
             rejected: pending.rejected.clone(),
             setup_failed: pending.setup_failed,
             prefetched: pending.prefetched.take(),
@@ -209,7 +238,7 @@ impl Driver {
                 let account = account.ok_or("Профиль потока OpenSubsonic отсутствует.")?;
                 let relay = Relay::opensubsonic(stream, account)
                     .map_err(|_| "Не удалось открыть локальный канал OpenSubsonic.")?;
-                let paused = std::mem::take(&mut self.dlna.restore_paused);
+                let paused = self.room.active || std::mem::take(&mut self.dlna.restore_paused);
                 let mpv = self.mpv()?;
                 mpv.set(c"volume", &volume.to_string())?;
                 (mpv.load_relay(&relay, position, paused)?, Some(relay))
@@ -241,7 +270,8 @@ impl Driver {
     }
 
     pub(super) fn start_failed(&mut self, error: Failure) {
-        if self.frame.sound.time_to_sound_ms.is_none()
+        if !self.room.active
+            && self.frame.sound.time_to_sound_ms.is_none()
             && let Some(pending) = &mut self.pending
             && let Some(Selected {
                 candidate, source, ..

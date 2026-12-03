@@ -33,6 +33,11 @@ pub(super) struct Frame {
     pub volume: f64,
     pub seekable: bool,
     pub completed: bool,
+    pub room_ready: bool,
+    pub room_timeline: Option<u64>,
+    pub room_paused: bool,
+    pub room_seeking: bool,
+    pub room_buffering: bool,
     pub checkpoint_stopped: bool,
     pub handoff: Option<TransitionHandoff>,
     pub sleep_timer: Option<SleepTimer>,
@@ -65,6 +70,11 @@ impl Default for Frame {
             volume: 1.,
             seekable: false,
             completed: false,
+            room_ready: false,
+            room_timeline: None,
+            room_paused: true,
+            room_seeking: false,
+            room_buffering: false,
             checkpoint_stopped: false,
             handoff: None,
             sleep_timer: None,
@@ -95,6 +105,11 @@ impl Frame {
         self.duration = None;
         self.seekable = false;
         self.completed = false;
+        self.room_ready = false;
+        self.room_timeline = None;
+        self.room_paused = true;
+        self.room_seeking = false;
+        self.room_buffering = false;
         self.checkpoint_stopped = false;
         self.handoff = None;
         self.soloist_setup_required = false;
@@ -110,6 +125,11 @@ impl Frame {
     pub(super) fn change(&self, next: &Self) -> PollChange {
         if self.generation != next.generation
             || self.status != next.status
+            || self.room_ready != next.room_ready
+            || self.room_timeline != next.room_timeline
+            || self.room_paused != next.room_paused
+            || self.room_seeking != next.room_seeking
+            || self.room_buffering != next.room_buffering
             || self.duration != next.duration
             || self.volume != next.volume
             || self.seekable != next.seekable
@@ -142,6 +162,18 @@ pub(super) enum Command {
         transition_preferences: TransitionPreferences,
         automatic: bool,
     },
+    PrepareRoom {
+        entry: Box<QueueEntry>,
+        account: Box<crate::storage::Account>,
+        position: f64,
+    },
+    ApplyRoom {
+        timeline: u64,
+        position: Option<f64>,
+        paused: bool,
+        at: Option<Instant>,
+    },
+    StopRoom,
     TransitionPreferences(TransitionPreferences),
     TransitionPlan(Option<Box<TransitionPlan>>),
     AdoptTransition,

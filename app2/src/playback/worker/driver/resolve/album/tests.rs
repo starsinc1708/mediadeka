@@ -33,6 +33,7 @@ fn private_album_track_with_equal_ids_requires_its_own_queue_profile() {
     let mut request = Resolve {
         generation: 1,
         entry,
+        room_account: None,
         cancelled: Arc::new(AtomicBool::new(false)),
         rejected: Vec::new(),
         setup_failed: false,

@@ -143,7 +143,7 @@ impl CommandRegistration {
                 && match self.action {
                     MediaCommand::Next => snapshot.can_next,
                     MediaCommand::Previous => snapshot.can_previous,
-                    _ => true,
+                    _ => snapshot.can_toggle,
                 }
         });
         if self.enabled != enabled {
@@ -238,6 +238,7 @@ mod tests {
             position: Duration::from_millis(12_500),
             duration: Some(Duration::from_secs(120)),
             seekable: true,
+            can_toggle: true,
             can_next: true,
             can_previous: false,
         };

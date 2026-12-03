@@ -6,7 +6,12 @@ sources:
   - app2/src/ui.rs
   - app2/src/ui/player.rs
   - app2/src/ui/player/mini.rs
+  - app2/src/ui/player/shared_room.rs
   - app2/src/ui/player/queue_resume.rs
+  - app2/src/media_session.rs
+  - app2/src/media_session/windows.rs
+  - app2/src/media_session/linux.rs
+  - app2/src/media_session/macos.rs
   - app2/src/ui/desktop_tray.rs
   - app2/src/ui/tray.rs
   - app2/src/ui/tray/linux.rs
@@ -19,6 +24,7 @@ depends_on:
   - persistence.database
   - runtime.executors
   - runtime.graceful-shutdown
+  - media.shared-listening
 used_by:
   - quality.testing-strategy
 ---
@@ -89,3 +95,14 @@ GPUI запрашивает активацию с `app_id=mediadeka`. Оконч
 принимает композитор. Выход проходит через общий механизм
 сохранения, завершает системную медиасессию и снимает нативный значок.
 Меню трея и системная медиасессия остаются отдельными точками входа.
+
+## Команды в общей комнате
+
+Мини-плеер, трей, клавиши и системная медиасессия используют проверку
+роли из `PlayerBar`. Команды владельца применяются к общей временной
+шкале. В Windows приложение снимает гостевую сессию из системной панели.
+Снимок медиасессии гостя на Linux и macOS показывает запись, статус и
+позицию с отключёнными командами. `PlayerBar` проверяет роль при
+обработке системной команды. Локальная
+громкость, открытие окна и выход через трей доступны в обеих ролях.
+[Контракт комнаты](../media/shared-listening.md).

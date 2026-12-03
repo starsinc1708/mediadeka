@@ -9,7 +9,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSObject, NSString, ns_string};
 
-use super::TrayCommand;
+use super::{TransportAvailability, TrayCommand};
 
 const ACTIONS: [(&str, TrayCommand); 5] = [
     ("Воспроизвести / пауза", TrayCommand::TogglePlayback),
@@ -30,7 +30,7 @@ define_class!(
         #[unsafe(method(dispatchMediadekaTrayCommand:))]
         fn dispatch(&self, item: &NSMenuItem) {
             let action = usize::try_from(item.tag()).ok().and_then(|tag| ACTIONS.get(tag));
-            if let Some((_, command)) = action {
+            if item.isEnabled() && let Some((_, command)) = action {
                 let _ = self.ivars().try_send(*command);
             }
         }
@@ -46,7 +46,10 @@ pub(super) struct Tray {
 }
 
 impl Tray {
-    pub(super) fn new(commands: Sender<TrayCommand>) -> Result<Self, String> {
+    pub(super) fn new(
+        commands: Sender<TrayCommand>,
+        availability: TransportAvailability,
+    ) -> Result<Self, String> {
         let thread = MainThreadMarker::new()
             .ok_or("Меню Mediadeka можно создать только в главном потоке macOS.")?;
         let target = MenuTarget::alloc(thread).set_ivars(commands);
@@ -66,7 +69,7 @@ impl Tray {
             };
             item.setTag(index as isize);
             unsafe { item.setTarget(Some(target.as_super().as_super())) };
-            item.setEnabled(true);
+            item.setEnabled(availability.allows(command));
             menu.addItem(&item);
             if matches!(command, TrayCommand::Next) {
                 menu.addItem(&NSMenuItem::separatorItem(thread));
@@ -99,6 +102,18 @@ impl Tray {
             _target: target,
             _thread: thread,
         })
+    }
+
+    pub(super) fn set_transport_availability(&self, availability: TransportAvailability) {
+        for item in self.menu.itemArray().iter() {
+            if !item.isSeparatorItem()
+                && let Some((_, command)) = usize::try_from(item.tag())
+                    .ok()
+                    .and_then(|tag| ACTIONS.get(tag))
+            {
+                item.setEnabled(availability.allows(command));
+            }
+        }
     }
 }
 

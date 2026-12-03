@@ -46,6 +46,7 @@ fn cancellation_stops_the_decision_before_provider_work() {
     let request = Resolve {
         generation: 1,
         entry: entry(),
+        room_account: None,
         cancelled: Arc::new(AtomicBool::new(true)),
         rejected: Vec::new(),
         setup_failed: false,

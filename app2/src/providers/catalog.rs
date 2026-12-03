@@ -23,6 +23,21 @@ pub(crate) fn jellyfin_catalog_profile(profile: &str) -> Option<(Url, &str)> {
     jellyfin::catalog_profile(profile)
 }
 
+pub(crate) fn canonical_opensubsonic_server(
+    credentials: &Credentials,
+) -> Result<Url, ProviderError> {
+    opensubsonic::canonical_server(credentials)
+}
+
+pub(crate) fn read_bound_opensubsonic_song(
+    reference: &ObjectRef,
+    credentials: &Credentials,
+    cancelled: &AtomicBool,
+    has_access: &dyn Fn() -> bool,
+) -> Result<MusicPage, ProviderError> {
+    opensubsonic::read_bound_song(reference, credentials, cancelled, has_access)
+}
+
 pub(crate) fn resolve_jellyfin_link(
     credentials: &Credentials,
     web_root: &Url,

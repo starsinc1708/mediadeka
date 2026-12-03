@@ -9,9 +9,9 @@ use gpui::{
 use guise::{ActionIcon, IconName};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use super::{ControlKind, PlayerBar, PositionChanged};
+use super::{ControlKind, PlayerBar, PositionChanged, SharedRoomUserAction};
 use crate::{
-    playback::{Playback, Status},
+    playback::Status,
     storage::{LocalChange, MiniPlayerGeometry, Store},
     ui::{
         MainView, ShiftTab, Tab,
@@ -200,7 +200,7 @@ impl MiniPlayer {
     fn transport_button(&self, transport: Transport, cx: &Context<Self>) -> ActionIcon {
         let player = self.player.read(cx);
         let (id, label, icon, order, kind) = transport.presentation(player);
-        let enabled = transport.enabled(player);
+        let enabled = player.transport_available(transport.action());
         let control = compact_control(id, label, icon, order, enabled, false);
         kind.editorial_style(control, true, !player.reduced_motion(), cx)
             .when(enabled, |button| {
@@ -219,7 +219,8 @@ impl MiniPlayer {
             .duration()
             .filter(|duration| duration.is_finite() && *duration > 0.);
         let generation = playback.generation();
-        let enabled = playback.seekable() && !playback.video_holds_audio() && duration.is_some();
+        let enabled = duration.is_some()
+            && player.transport_available(SharedRoomUserAction::Seek(Duration::ZERO));
         let time_width = |label: &str| px((label.len() as f32 * 7.).max(32.));
         let duration_label = duration.map_or_else(|| "—".to_owned(), time_label);
         let position_label = time_label(position);
@@ -249,9 +250,7 @@ impl MiniPlayer {
                 },
                 move |view: &mut Self, seconds, _, cx| {
                     view.player.update(cx, |player, cx| {
-                        if player.playback.generation() == generation
-                            && !player.playback.video_holds_audio()
-                        {
+                        if player.playback.generation() == generation {
                             player.seek(seconds, cx);
                         }
                     });
@@ -470,25 +469,16 @@ impl Transport {
         }
     }
 
-    fn enabled(self, player: &PlayerBar) -> bool {
+    fn action(self) -> SharedRoomUserAction {
         match self {
-            Self::Previous => {
-                !player.playback.video_holds_audio() && player.playback.can_previous()
-            }
-            Self::PlayPause => player.can_toggle_playback(),
-            Self::Next => !player.playback.video_holds_audio() && player.playback.can_next(),
+            Self::Previous => SharedRoomUserAction::Previous,
+            Self::PlayPause => SharedRoomUserAction::Toggle,
+            Self::Next => SharedRoomUserAction::Next,
         }
     }
 
     fn run(self, player: &mut PlayerBar, cx: &mut Context<PlayerBar>) {
-        if self.enabled(player) {
-            let command = match self {
-                Self::Previous => Playback::previous,
-                Self::PlayPause => Playback::toggle_pause,
-                Self::Next => Playback::next,
-            };
-            player.command(cx, command);
-        }
+        player.transport(self.action(), cx);
     }
 }
 

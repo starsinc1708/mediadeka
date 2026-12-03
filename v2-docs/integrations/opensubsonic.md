@@ -6,18 +6,22 @@ sources:
   - app2/src/model/provider.rs
   - app2/src/model/reference.rs
   - app2/src/providers.rs
+  - app2/src/providers/catalog.rs
   - app2/src/providers/opensubsonic.rs
   - app2/src/providers/opensubsonic/catalog.rs
   - app2/src/providers/opensubsonic/tests.rs
   - app2/src/providers/collections.rs
   - app2/src/providers/playlists.rs
   - app2/src/providers/streams.rs
+  - app2/src/providers/transport/retry.rs
 depends_on:
   - integrations.provider-contract
   - integrations.authentication
   - integrations.http-transport
   - persistence.database
   - security.credentials
+used_by:
+  - media.shared-listening
 related:
   - gui.interaction
   - media.desktop-sound
@@ -93,6 +97,17 @@ loopback. Когда libmpv запрашивает файл, ретрансля�
 Аудиотракт использует этот профиль и ID исходной записи. Смена или отзыв
 привязки закрывает действующий ретранслятор.
 [Контракт stream](https://opensubsonic.github.io/docs/endpoints/stream/).
+
+## Совместное прослушивание
+
+Комната сравнивает SHA-256 канонического базового URL каталога, включая
+схему, порт и базовый путь. Выбранное подключение хранит собственную
+привязку профиля. Описание трека читается точным `getSong` после проверки
+привязки, в том числе перед каждой попыткой POST после ожидания сетевого
+слота. Адаптер проверяет ID в ответе и доступность привязки после чтения.
+Оригинал запрашивается через обычный ретранслятор `stream` с той же
+привязкой. Каждый участник использует доступ своего пользователя.
+[Контракт комнаты](../media/shared-listening.md).
 
 ## Проверки
 

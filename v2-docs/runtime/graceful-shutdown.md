@@ -4,6 +4,7 @@ status: implemented
 type: architecture
 sources:
   - app2/src/ui/workspace/startup.rs
+  - app2/src/ui/shared_room.rs
   - app2/src/media_session/windows.rs
   - app2/src/ui/history/jobs.rs
   - app2/src/ui/appearance.rs
@@ -23,6 +24,7 @@ depends_on:
   - persistence.database
   - media.listening-history
   - media.dlna-output
+  - media.shared-listening
 used_by:
   - architecture.overview
   - gui.desktop-controls
@@ -56,6 +58,11 @@ const SHUTDOWN_LOCAL_GRACE: Duration = Duration::from_secs(7);
   и остановки потока системной медиапанели Windows.
 - Кнопка закрытия в заголовке использует тот же предикат, что системный
   запрос закрытия окна.
+- Перед финальными контрольными точками закрытие отменяет ожидающее
+  создание или вход в комнату и завершает активный сеанс. Владелец
+  закрывает слушатель и отзывает доступ, гость покидает комнату. Запись
+  очереди получает личную позицию после остановки входа комнаты.
+  [Жизненный цикл комнаты](../media/shared-listening.md).
 - `shutdown_pending` учитывает маршрут, историю и снимок очереди, закрепления,
   панель, локальные лайки, оформление, вид коллекции, параметры прослушивания,
   выбор назначений лайков, политику загрузки оригиналов, правки умных

@@ -175,6 +175,26 @@ pub(crate) fn request_until(
     )
 }
 
+pub(super) fn request_checked(
+    provider: ProviderId,
+    cancelled: &AtomicBool,
+    mut preflight: impl FnMut() -> Result<(), ProviderError>,
+    mut request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
+) -> Result<Response<Body>, ProviderError> {
+    retry::send_checked_until(
+        budget::provider(provider),
+        provider.display_name(),
+        Some(cancelled),
+        Idempotency::Idempotent,
+        None,
+        || {
+            preflight()?;
+            check_cancelled(cancelled)?;
+            Ok(request())
+        },
+    )
+}
+
 pub(crate) fn with_budget<T>(
     provider: ProviderId,
     priority: Priority,

@@ -43,13 +43,16 @@ impl LocalVideo {
 }
 
 impl MainView {
-    pub(super) fn choose_local_video(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn choose_local_video(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.local_video.window.is_some_and(|handle| {
             handle
                 .update(cx, |_, window, _| window.activate_window())
                 .is_ok()
         }) || self.local_video.picker.is_some()
         {
+            return;
+        }
+        if self.video_blocked_by_room(window, cx) {
             return;
         }
         #[cfg(all(test, feature = "capture", windows))]
@@ -80,14 +83,14 @@ impl MainView {
         }));
     }
 
-    fn open_selected_video(&mut self, path: PathBuf, window: &Window, cx: &mut Context<Self>) {
+    fn open_selected_video(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.open_video_source(VideoSource::File(path), window, cx);
     }
 
     pub(in crate::ui) fn open_torrserver_video(
         &mut self,
         stream: TorrServerStream,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.local_video.window.is_some_and(|handle| {
@@ -101,7 +104,27 @@ impl MainView {
         self.open_video_source(VideoSource::TorrServer(stream), window, cx);
     }
 
-    fn open_video_source(&mut self, source: VideoSource, window: &Window, cx: &mut Context<Self>) {
+    fn video_blocked_by_room(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.shared_room_transition_active() {
+            return false;
+        }
+        open_error(
+            window,
+            cx,
+            "Чтобы открыть видео, отмените подключение или выйдите из комнаты.",
+        );
+        true
+    }
+
+    fn open_video_source(
+        &mut self,
+        source: VideoSource,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.video_blocked_by_room(window, cx) {
+            return;
+        }
         let (handoff, stopped) = self.player.update(cx, PlayerBar::suspend_for_video);
         self.autoplay_player_changed(cx);
         self.local_video.picker = Some(cx.spawn_in(window, async move |view, cx| {

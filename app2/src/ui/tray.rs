@@ -27,12 +27,39 @@ pub(super) enum TrayCommand {
     Quit,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) struct TransportAvailability {
+    pub(super) toggle: bool,
+    pub(super) previous: bool,
+    pub(super) next: bool,
+}
+
+impl TransportAvailability {
+    pub(super) const ALL: Self = Self {
+        toggle: true,
+        previous: true,
+        next: true,
+    };
+
+    fn allows(self, command: &TrayCommand) -> bool {
+        match command {
+            TrayCommand::TogglePlayback => self.toggle,
+            TrayCommand::Previous => self.previous,
+            TrayCommand::Next => self.next,
+            _ => true,
+        }
+    }
+}
+
 pub(super) struct Tray {
-    _platform: PlatformTray,
+    platform: PlatformTray,
 }
 
 impl Tray {
-    pub(super) fn new(window: &Window) -> Result<(Self, Receiver<TrayCommand>), String> {
+    pub(super) fn new(
+        window: &Window,
+        availability: TransportAvailability,
+    ) -> Result<(Self, Receiver<TrayCommand>), String> {
         let (commands, receiver) = async_channel::bounded(16);
         #[cfg(windows)]
         let platform = {
@@ -43,18 +70,17 @@ impl Tray {
             let RawWindowHandle::Win32(handle) = handle.as_raw() else {
                 return Err("Не удалось получить окно Mediadeka для системного трея.".into());
             };
-            PlatformTray::new(handle.hwnd.get() as _, commands)?
+            PlatformTray::new(handle.hwnd.get() as _, commands, availability)?
         };
         #[cfg(not(windows))]
         let platform = {
             let _ = window;
-            PlatformTray::new(commands)?
+            PlatformTray::new(commands, availability)?
         };
-        Ok((
-            Self {
-                _platform: platform,
-            },
-            receiver,
-        ))
+        Ok((Self { platform }, receiver))
+    }
+
+    pub(super) fn set_transport_availability(&self, availability: TransportAvailability) {
+        self.platform.set_transport_availability(availability);
     }
 }

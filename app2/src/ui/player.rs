@@ -7,6 +7,8 @@ pub(super) mod mini;
 mod panels;
 mod progress;
 mod queue_resume;
+mod shared_room;
+pub(in crate::ui) use shared_room::SharedRoomUserAction;
 mod sleep;
 mod sound_details;
 mod spotify_connect;
@@ -128,6 +130,7 @@ pub(super) struct PlayerBar {
     video_handoff: u64,
     media: Option<MediaSession>,
     queue_resume: Option<queue_resume::Tracking>,
+    shared_room_host: Option<bool>,
     listening: Option<ListeningSample>,
     progress: Entity<Progress>,
     controls: Entity<Controls>,
@@ -198,6 +201,7 @@ impl PlayerBar {
             video_handoff: 0,
             media: None,
             queue_resume: None,
+            shared_room_host: None,
             listening: None,
             progress: {
                 let player = cx.weak_entity();
@@ -344,7 +348,7 @@ impl PlayerBar {
         target: usize,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.playback.move_upcoming(revision, id, source, target) {
+        if self.in_shared_room() || !self.playback.move_upcoming(revision, id, source, target) {
             return false;
         }
         self.publish_queue_resume(true, cx);
@@ -360,7 +364,7 @@ impl PlayerBar {
         index: usize,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.playback.remove_upcoming(revision, id, index) {
+        if self.in_shared_room() || !self.playback.remove_upcoming(revision, id, index) {
             return false;
         }
         self.publish_queue_resume(true, cx);
@@ -370,7 +374,7 @@ impl PlayerBar {
     }
 
     pub(super) fn clear_upcoming(&mut self, revision: u64, cx: &mut Context<Self>) -> bool {
-        if !self.playback.clear_upcoming(revision) {
+        if self.in_shared_room() || !self.playback.clear_upcoming(revision) {
             return false;
         }
         self.publish_queue_resume(true, cx);
@@ -443,16 +447,14 @@ impl PlayerBar {
     }
 
     pub(super) fn lyrics_seekable(&self) -> bool {
-        self.playback.seekable()
+        self.shared_room_host != Some(false) && self.playback.seekable()
     }
 
     pub(super) fn seek(&mut self, seconds: f64, cx: &mut Context<Self>) {
-        if self.playback.seekable() && seconds.is_finite() {
-            let seconds = seconds
-                .max(0.)
-                .min(self.playback.duration().unwrap_or(f64::MAX));
-            self.command(cx, |playback| playback.seek(seconds));
-            cx.emit(SeekRequested(seconds));
+        if let Ok(position) = Duration::try_from_secs_f64(seconds.max(0.))
+            && seconds.is_finite()
+        {
+            self.transport(SharedRoomUserAction::Seek(position), cx);
         }
     }
 
@@ -462,6 +464,7 @@ impl PlayerBar {
         }
         self.cancel_queue_restore();
         self.playback.set_volume(volume);
+        self.start_polling(cx);
         self.notice = None;
         self.sync_progress(cx);
         cx.notify();
@@ -509,6 +512,9 @@ impl PlayerBar {
     }
 
     pub(super) fn command(&mut self, cx: &mut Context<Self>, action: impl FnOnce(&mut Playback)) {
+        if self.in_shared_room() {
+            return;
+        }
         if self.playback.video_holds_audio() {
             self.show_notice("Закройте видео, чтобы включить музыку.".into(), cx);
             return;
@@ -597,59 +603,42 @@ impl PlayerBar {
         if !command.applies_to(self.playback.generation()) {
             return;
         }
-        match command {
-            MediaCommand::Play => {
-                let can_play = matches!(
-                    self.playback.status(),
-                    Status::Paused | Status::Idle | Status::Failed(_)
-                ) && self.playback.current().is_some();
-                #[cfg(target_os = "linux")]
-                let can_play = can_play || self.media_queue_can_start();
-                if can_play {
-                    self.command(cx, Playback::toggle_pause);
-                }
-            }
-            MediaCommand::Pause => {
-                if matches!(self.playback.status(), Status::Playing) {
-                    self.command(cx, Playback::toggle_pause);
-                }
-            }
+        let action = match command {
+            MediaCommand::Play => SharedRoomUserAction::SetPaused(false),
+            MediaCommand::Pause => SharedRoomUserAction::SetPaused(true),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             MediaCommand::PlayPause => {
-                let can_toggle = self.playback.current().is_some();
+                let has_current = self.playback.current().is_some() || self.in_shared_room();
                 #[cfg(target_os = "linux")]
-                let can_toggle = can_toggle || self.media_queue_can_start();
-                if can_toggle {
-                    self.command(cx, Playback::toggle_pause);
+                let has_current = has_current || self.media_queue_can_start();
+                if !has_current {
+                    return;
                 }
+                SharedRoomUserAction::Toggle
             }
-            MediaCommand::Next => self.media_next(cx),
+            MediaCommand::Next => SharedRoomUserAction::Next,
             #[cfg(target_os = "linux")]
-            MediaCommand::SeekNext { .. } => self.media_next(cx),
-            MediaCommand::Previous => {
-                if self.playback.can_previous() {
-                    self.command(cx, Playback::previous);
-                }
-            }
-            MediaCommand::Seek { position, .. } => self.seek(position.as_secs_f64(), cx),
-        }
-    }
-
-    fn media_next(&mut self, cx: &mut Context<Self>) {
-        if self.playback.can_next() {
-            self.command(cx, Playback::next);
-        }
+            MediaCommand::SeekNext { .. } => SharedRoomUserAction::Next,
+            MediaCommand::Previous => SharedRoomUserAction::Previous,
+            MediaCommand::Seek { position, .. } => SharedRoomUserAction::Seek(position),
+        };
+        self.transport(action, cx);
     }
 
     #[cfg(target_os = "linux")]
     fn media_queue_can_start(&self) -> bool {
-        self.playback.current().is_none()
+        !self.in_shared_room()
+            && self.playback.current().is_none()
             && matches!(self.playback.status(), Status::Idle)
             && !self.playback.video_holds_audio()
             && self.playback.can_next()
     }
 
-    fn media_snapshot(&self) -> Option<MediaSnapshot> {
+    pub(super) fn media_snapshot(&self) -> Option<MediaSnapshot> {
+        #[cfg(windows)]
+        if self.shared_room_host == Some(false) {
+            return None;
+        }
         let entry = self.playback.current()?;
         let track = &entry.track;
         Some(MediaSnapshot {
@@ -665,9 +654,11 @@ impl PlayerBar {
             state: MediaState::from(self.playback.status()),
             position: media_session::from_seconds(self.playback.position()),
             duration: self.playback.duration().map(media_session::from_seconds),
-            seekable: self.playback.seekable(),
-            can_next: self.playback.can_next(),
-            can_previous: self.playback.can_previous(),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            can_toggle: self.shared_room_host != Some(false),
+            seekable: self.transport_available(SharedRoomUserAction::Seek(Duration::ZERO)),
+            can_next: self.transport_available(SharedRoomUserAction::Next),
+            can_previous: self.transport_available(SharedRoomUserAction::Previous),
         })
     }
 
@@ -784,17 +775,12 @@ impl PlayerBar {
         } else {
             ("player-prev", "Предыдущий трек", IconName::SkipBack, 602)
         };
-        let available: fn(&Playback) -> bool = if forward {
-            Playback::can_next
+        let action = if forward {
+            SharedRoomUserAction::Next
         } else {
-            Playback::can_previous
+            SharedRoomUserAction::Previous
         };
-        let skip: fn(&mut Playback) = if forward {
-            Playback::next
-        } else {
-            Playback::previous
-        };
-        let enabled = available(&self.playback);
+        let enabled = self.transport_available(action);
         let button = compact_control(id, label, icon, order, enabled, false);
         let button = self.control_glyph(
             button,
@@ -816,8 +802,8 @@ impl PlayerBar {
         button.on_click(cx.listener(move |bar, _, window, cx| {
             let focused = bar.skip_focus[index].is_focused(window);
             icons::pulse(window, cx, id);
-            bar.command(cx, skip);
-            if focused && !available(&bar.playback) {
+            bar.transport(action, cx);
+            if focused && !bar.transport_available(action) {
                 window.focus(&bar.queue_focus, cx);
             }
         }))
@@ -870,6 +856,9 @@ impl PlayerBar {
                             cx.notify();
                         } else if change == PollChange::Position {
                             cx.emit(PositionChanged(bar.playback.position()));
+                            if bar.in_shared_room() {
+                                cx.notify();
+                            }
                         }
                         if bar.playback.cache_revision() != cache_revision {
                             cx.emit(SoundCacheChanged);
@@ -905,8 +894,10 @@ impl PlayerBar {
     }
 
     fn sync_progress(&self, cx: &mut Context<Self>) {
-        self.progress
-            .update(cx, |progress, cx| progress.sync(&self.playback, cx));
+        let can_seek = self.transport_available(SharedRoomUserAction::Seek(Duration::ZERO));
+        self.progress.update(cx, |progress, cx| {
+            progress.sync(&self.playback, can_seek, cx)
+        });
     }
 
     fn publish_listening(&mut self, cx: &mut Context<Self>) {
@@ -1176,9 +1167,9 @@ impl PlayerBar {
         let status = self.playback.status();
         let playing = matches!(status, Status::Playing);
         let loading = matches!(status, Status::Loading);
-        let enabled = self.can_toggle_playback();
-        let shuffle = self.playback.shuffle();
-        let repeat = self.playback.repeat() != Repeat::Off;
+        let enabled = self.transport_available(SharedRoomUserAction::Toggle);
+        let shuffle = !self.in_shared_room() && self.playback.shuffle();
+        let repeat = !self.in_shared_room() && self.playback.repeat() != Repeat::Off;
         let (repeat_label, repeat_icon) = match self.playback.repeat() {
             Repeat::Off => ("Повтор выключен", IconName::Repeat),
             Repeat::All => ("Повтор очереди", IconName::Repeat),
@@ -1220,7 +1211,9 @@ impl PlayerBar {
             )
         };
         let play = if enabled {
-            play.on_click(cx.listener(|bar, _, _, cx| bar.command(cx, Playback::toggle_pause)))
+            play.on_click(
+                cx.listener(|bar, _, _, cx| bar.transport(SharedRoomUserAction::Toggle, cx)),
+            )
         } else {
             play
         };
@@ -1230,7 +1223,10 @@ impl PlayerBar {
             "Перемешать очередь",
             IconName::Shuffle,
             601,
-            (self.playback.entries().len() > 1, shuffle),
+            (
+                !self.in_shared_room() && self.playback.entries().len() > 1,
+                shuffle,
+            ),
             Playback::toggle_shuffle,
             cx,
         )
@@ -1240,7 +1236,10 @@ impl PlayerBar {
             repeat_label,
             repeat_icon,
             605,
-            (self.playback.entries().len() > 0, repeat),
+            (
+                !self.in_shared_room() && self.playback.entries().len() > 0,
+                repeat,
+            ),
             Playback::cycle_repeat,
             cx,
         )
@@ -1333,7 +1332,7 @@ impl PlayerBar {
         )
     }
 
-    fn transport(&self, compact: bool, layout: Layout, cx: &Context<Self>) -> Div {
+    fn transport_section(&self, compact: bool, layout: Layout, cx: &Context<Self>) -> Div {
         let reveal = self.listening_reveal.filter(|motion| motion.active());
         let controls = self.controls.clone().cached(Controls::style(compact));
         let controls = if let Some(motion) = reveal {
@@ -1429,7 +1428,7 @@ impl PlayerBar {
                 } else {
                     bar.audible_volume
                 };
-                bar.command(cx, |playback| playback.set_volume(target));
+                bar.set_volume(target, cx);
             }))
         });
         let queue = compact_control(
@@ -1511,7 +1510,7 @@ impl PlayerBar {
                                 "Устройство вывода",
                                 IconName::MonitorSpeaker,
                                 609,
-                                true,
+                                !self.in_shared_room(),
                                 self.devices_open,
                             ),
                             !self.devices_open,
@@ -1577,7 +1576,7 @@ impl Render for PlayerBar {
             .h_full()
             .gap(px(layout.gap()))
             .child(self.track_details(compact, geometry, layout, listening_tool, window, cx))
-            .child(self.transport(compact, layout, cx))
+            .child(self.transport_section(compact, layout, cx))
             .child(
                 self.tools(compact, layout, listening_tool, cx)
                     .when(!self.listening_presentation, |tools| {

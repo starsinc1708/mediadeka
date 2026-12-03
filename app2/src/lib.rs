@@ -8,6 +8,7 @@ pub mod playlist;
 mod profile;
 pub mod providers;
 mod runtime;
+mod shared_listening;
 mod soloist;
 mod state;
 mod storage;

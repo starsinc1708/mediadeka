@@ -140,6 +140,9 @@ impl PlayerBar {
         command: Command,
         cx: &mut Context<Self>,
     ) {
+        if self.in_shared_room() {
+            return;
+        }
         let panel = &self.spotify_connect;
         if generation == panel.generation
             && let Some(snapshot) = &panel.snapshot
