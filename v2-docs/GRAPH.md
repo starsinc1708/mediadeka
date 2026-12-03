@@ -15,6 +15,7 @@ flowchart TD
     http[integrations.http-transport]
     openSubsonic[integrations.opensubsonic]
     spotifyConnect[integrations.spotify-connect]
+    lrcRed[integrations.lrc-red]
     updates[integrations.release-updates]
     soloist[integrations.soloist]
     credentials[security.credentials]
@@ -63,6 +64,9 @@ flowchart TD
     spotifyConnect --> auth
     spotifyConnect --> http
     spotifyConnect --> executors
+    lrcRed --> model
+    lrcRed --> cache
+    lrcRed --> http
     updates --> http
     updates --> executors
     soloist --> credentials
@@ -102,6 +106,7 @@ flowchart TD
     interaction --> executors
     interaction --> provider
     interaction --> spotifyConnect
+    interaction --> lrcRed
     interaction --> database
     interaction --> dlna
     interaction --> listeningRoom
@@ -132,6 +137,7 @@ flowchart TD
     userActions --> androidCast
     userActions --> updates
     userActions --> provider
+    userActions --> lrcRed
 ```
 
 Пунктирные обратные связи вычисляются из `depends_on` спецификаций; `used_by` в

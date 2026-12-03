@@ -230,7 +230,9 @@ impl Requests {
                                 .lines
                                 .iter()
                                 .map(|line| {
-                                    line.text.capacity() + line.words.capacity() * size_of::<Word>()
+                                    line.text.capacity()
+                                        + line.romanization.as_ref().map_or(0, String::capacity)
+                                        + line.words.capacity() * size_of::<Word>()
                                 })
                                 .sum::<usize>()
                             + lyrics.attribution.as_ref().map_or(0, String::capacity)

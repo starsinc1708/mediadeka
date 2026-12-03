@@ -50,6 +50,8 @@ jobs:
           rustc -vV
           test "$(rustc --print host-tuple)" = x86_64-unknown-linux-gnu
       - name: Assemble native Linux package
+        env:
+          MEDIADEKA_LRC_RED_CONTACT_EMAIL: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.MEDIADEKA_LRC_RED_CONTACT_EMAIL || '' }}
         run: |
           bash ../scripts/Build-Libmpv.sh "$RUNNER_TEMP/mediadeka-libmpv"
           bash ../scripts/Build-Desktop-Release.sh "$RUNNER_TEMP/mediadeka-libmpv" "$GITHUB_WORKSPACE/dist"
@@ -111,6 +113,8 @@ jobs:
           rustc -vV
           test "$(rustc --print host-tuple)" = aarch64-apple-darwin
       - name: Assemble native macOS package
+        env:
+          MEDIADEKA_LRC_RED_CONTACT_EMAIL: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.MEDIADEKA_LRC_RED_CONTACT_EMAIL || '' }}
         run: |
           bash ../scripts/Build-Libmpv.sh "$RUNNER_TEMP/mediadeka-libmpv"
           bash ../scripts/Build-Desktop-Release.sh "$RUNNER_TEMP/mediadeka-libmpv" "$GITHUB_WORKSPACE/dist"

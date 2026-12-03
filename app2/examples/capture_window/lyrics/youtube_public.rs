@@ -88,7 +88,7 @@ async fn verify(
 
     press(raw, "music-object-lyrics", cx)?;
     press(raw, "lyrics-source", cx)?;
-    // Starting at Auto, wrap past Genius to YouTube Music.
+    key(raw, "up", cx)?;
     key(raw, "up", cx)?;
     key(raw, "up", cx)?;
     key(raw, "enter", cx)?;

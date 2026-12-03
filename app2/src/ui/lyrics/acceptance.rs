@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use super::MainView;
 use crate::{
+    appearance::LyricsTextSize,
     music::lyrics::{self, Lyrics, LyricsVersions, Source, parse_lrc},
     playback::QueueEntry,
     playlist::PlaylistKey,
@@ -71,12 +72,19 @@ impl MainView {
         let snapshot = player.snapshot();
         let mode = self.listening.mode();
         let (upcoming, completed, prepared) = view.prefetch.counts();
+        let current_row = view.highlight.line.and_then(|index| {
+            self.lyrics_line_target_for_capture(index, cx)?;
+            view.scroll.bounds_for_item(index)
+        });
         json!({
             "source": text.map(|text| text.source.label()),
             "selection": view.selection.map_or("Авто", Source::label),
             "display_plain": view.display_plain && view.plain_source().is_some(),
             "plain_available": view.plain_source().is_some(),
             "timed_lines": text.map_or(0, |text| text.lines.iter().filter(|line| line.time_ms.is_some()).count()),
+            "word_timed_lines": text.map_or(0, |text| text.lines.iter().filter(|line| !line.words.is_empty()).count()),
+            "romanized_lines": text.map_or(0, |text| text.lines.iter().filter(|line| line.romanization.is_some()).count()),
+            "lrc_red_available": lyrics::lrc_red_available(),
             "loading": view.load.is_some() || view.genius.is_pending(),
             "track": view.entry.as_ref().map(|entry| entry.index),
             "lyrics_track": view.entry.as_ref().map(|entry| entry.track.id.as_str()),
@@ -84,6 +92,7 @@ impl MainView {
             "seekable": view.seekable,
             "lines": text.map_or(0, |text| text.lines.len()),
             "line": view.highlight.line,
+            "active_row_height": current_row.map(|row| f32::from(row.size.height)),
             "word": view.highlight.word,
             "clock_ms": view.clock.position_ms(),
             "scroll_y": f32::from(view.scroll.offset().y),
@@ -118,6 +127,40 @@ impl MainView {
 
     pub fn seek_lyrics_playback_for_capture(&mut self, seconds: f64, cx: &mut Context<Self>) {
         self.player.update(cx, |bar, cx| bar.seek(seconds, cx));
+    }
+
+    pub fn set_lyrics_size_for_capture(&mut self, large: bool, cx: &mut Context<Self>) {
+        let mut typography = self.appearance.lyrics;
+        typography.size = if large {
+            LyricsTextSize::Large
+        } else {
+            LyricsTextSize::Standard
+        };
+        self.update_lyrics_typography(typography, cx);
+    }
+
+    pub fn advance_lyrics_follow_for_capture(&mut self, cx: &mut Context<Self>) {
+        self.lyrics.update(cx, |view, cx| {
+            let reduced = view.reduced_motion(cx);
+            if view
+                .follow_scroll
+                .advance(&view.scroll, view.highlight.line, reduced)
+            {
+                cx.notify();
+            }
+        });
+    }
+
+    pub fn show_lrc_red_credit_for_capture(&mut self, cx: &mut Context<Self>) {
+        let mut sample = Lyrics::plain(Source::LrcRed, "Контрольная строка источника");
+        sample.attribution = Some("https://lrc.red/s/ZZZZZ0000001".into());
+        self.lyrics.update(cx, |view, cx| {
+            view.selection = Some(Source::LrcRed);
+            view.display_plain = false;
+            view.text = Some(sample.into());
+            view.indices_changed(cx);
+            cx.notify();
+        });
     }
 
     pub fn lyrics_line_target_for_capture(&self, index: usize, cx: &App) -> Option<Point<Pixels>> {

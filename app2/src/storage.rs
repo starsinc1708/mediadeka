@@ -207,6 +207,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[smart_playlists::MIGRATION],
     &[sound_cache::PROVENANCE_MIGRATION],
     &[catalog_identity::SCOPED_PROVIDER_MIGRATION],
+    &[appearance::LYRICS_TYPOGRAPHY_MIGRATION],
 ];
 
 #[derive(Clone, Debug)]

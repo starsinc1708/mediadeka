@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{storage::Store, visual::VisualSettings};
 
+mod lyrics;
+pub(crate) use lyrics::{LyricsFont, LyricsTextSize, LyricsTypography};
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum TrackDensity {
@@ -164,6 +167,7 @@ impl GlassPalette {
 pub struct Appearance {
     pub palette: GlassPalette,
     pub visual: VisualSettings,
+    pub(crate) lyrics: LyricsTypography,
 }
 
 static PRELOADED: std::sync::OnceLock<Appearance> = std::sync::OnceLock::new();

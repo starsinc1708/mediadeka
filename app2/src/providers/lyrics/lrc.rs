@@ -41,6 +41,7 @@ pub(crate) fn parse_lrc(source: Source, input: &str) -> Option<Lyrics> {
             lines.push(Line {
                 time_ms: Some(time),
                 text: text.clone(),
+                romanization: None,
                 words,
             });
         }

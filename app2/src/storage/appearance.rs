@@ -2,7 +2,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{Result, Store, StoreError};
 use crate::{
-    appearance::{Appearance, GlassPalette},
+    appearance::{Appearance, GlassPalette, LyricsFont, LyricsTextSize, LyricsTypography},
     visual::{
         AudioProfile, AudioResponse, PatternSelection, QualityChoice, SurfaceAppearance,
         VisualFlags, VisualSettings,
@@ -110,12 +110,21 @@ pub(super) const SURFACE_MIGRATION: &str = "
     ALTER TABLE appearance ADD COLUMN neutral_background INTEGER NOT NULL DEFAULT 0
         CHECK (neutral_background IN (0, 1));";
 
+pub(super) const LYRICS_TYPOGRAPHY_MIGRATION: &str = "
+    ALTER TABLE appearance ADD COLUMN lyrics_font TEXT NOT NULL DEFAULT 'default'
+        CHECK (lyrics_font IN ('default', 'system-sans', 'serif'));
+    ALTER TABLE appearance ADD COLUMN lyrics_size TEXT NOT NULL DEFAULT 'standard'
+        CHECK (lyrics_size IN ('small', 'standard', 'large'));";
+
 impl Store {
     pub(crate) fn appearance(&self) -> Result<Option<Appearance>> {
         let saved = self
             .connect()?
             .query_row(
-                &format!("SELECT {COLUMNS}, {AUDIO_COLUMNS}, {SURFACE_COLUMNS} FROM appearance WHERE id = 1"),
+                &format!(
+                    "SELECT {COLUMNS}, {AUDIO_COLUMNS}, {SURFACE_COLUMNS}, lyrics_font, lyrics_size
+                          FROM appearance WHERE id = 1"
+                ),
                 [],
                 |row| {
                     Ok((
@@ -134,6 +143,8 @@ impl Store {
                             blur: row.get(11)?,
                             neutral: row.get(12)?,
                         },
+                        row.get::<_, String>(13)?,
+                        row.get::<_, String>(14)?,
                     ))
                 },
             )
@@ -152,9 +163,16 @@ impl Store {
                     sensitivity,
                     channels,
                     surface,
+                    lyrics_font,
+                    lyrics_size,
                 )| {
                     Ok(Appearance {
                         palette: GlassPalette::parse(&palette).ok_or(StoreError::InvalidData)?,
+                        lyrics: LyricsTypography {
+                            font: LyricsFont::parse(&lyrics_font).ok_or(StoreError::InvalidData)?,
+                            size: LyricsTextSize::parse(&lyrics_size)
+                                .ok_or(StoreError::InvalidData)?,
+                        },
                         visual: VisualSettings {
                             pattern: PatternSelection::parse(&pattern)
                                 .ok_or(StoreError::InvalidData)?,
@@ -244,6 +262,21 @@ impl Store {
         )?;
         Ok(())
     }
+
+    pub(super) fn save_lyrics_typography_in(
+        connection: &Connection,
+        typography: LyricsTypography,
+    ) -> Result<()> {
+        connection.execute(
+            "INSERT INTO appearance (id, glass_palette, lyrics_font, lyrics_size)
+             VALUES (1, 'auto', ?1, ?2)
+             ON CONFLICT (id) DO UPDATE SET
+                 lyrics_font = excluded.lyrics_font,
+                 lyrics_size = excluded.lyrics_size",
+            params![typography.font.as_str(), typography.size.as_str()],
+        )?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -275,7 +308,7 @@ mod tests {
         store.save_glass_palette(GlassPalette::Rosewood).unwrap();
         let expected = Appearance {
             palette: GlassPalette::Rosewood,
-            visual: VisualSettings::default(),
+            ..Appearance::default()
         };
         assert_eq!(
             Store::open(directory.path()).unwrap().appearance().unwrap(),
@@ -295,12 +328,35 @@ mod tests {
             Store::open(directory.path()).unwrap().appearance().unwrap(),
             Some(chosen)
         );
+        let appearance = Appearance {
+            lyrics: LyricsTypography {
+                font: LyricsFont::Serif,
+                size: LyricsTextSize::Large,
+            },
+            ..chosen
+        };
+        assert!(matches!(
+            store
+                .write_local_change(crate::storage::LocalChange::LyricsTypography(
+                    appearance.lyrics,
+                ))
+                .unwrap(),
+            crate::storage::LocalChangeState::Applied
+        ));
+        assert_eq!(
+            Store::open(directory.path()).unwrap().appearance().unwrap(),
+            Some(appearance)
+        );
         store.save_glass_palette(GlassPalette::Auto).unwrap();
+        store
+            .save_visual(VisualSettings::default(), GlassPalette::Rosewood)
+            .unwrap();
         assert_eq!(
             Store::open(directory.path()).unwrap().appearance().unwrap(),
             Some(Appearance {
                 palette: GlassPalette::Auto,
-                ..chosen
+                visual: VisualSettings::default(),
+                ..appearance
             })
         );
     }
@@ -327,6 +383,7 @@ mod tests {
         let migrated = Store::open(directory.path()).unwrap();
         let saved = migrated.appearance().unwrap().unwrap();
         assert_eq!(saved.palette, GlassPalette::Abyss);
+        assert_eq!(saved.lyrics, LyricsTypography::default());
         let has_shell: bool = migrated
             .connect()
             .unwrap()

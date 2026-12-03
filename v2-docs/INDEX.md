@@ -23,6 +23,7 @@
 - [HTTP-транспорт](integrations/http-transport.md) — таймауты, rate limiting.
 - [OpenSubsonic](integrations/opensubsonic.md) — подключение к Navidrome, каталог и настольное воспроизведение.
 - [Spotify Connect](integrations/spotify-connect.md) — список устройств, перенос воспроизведения и громкость.
+- [lrc.red](integrations/lrc-red.md) — ручной источник текстов, синхронизация TTML и LRC.
 - [Настольные обновления](integrations/release-updates.md) — версии, заметки и граница проверки установщика.
 - [Soloist](integrations/soloist.md) — запуск, API-ключ, жизненный цикл.
 - [Учётные данные](security/credentials.md) — vault, DLL/URL-границы.
@@ -40,7 +41,7 @@
 - [Вывод на UPnP/DLNA](media/dlna-output.md) — локальные файлы, управление рендерером, возврат к системному выводу.
 - [Видео](media/local-video.md) — локальные файлы, TorrServer и восстановление позиции.
 - [Навигация](gui/navigation.md) — маршруты и фоновая каноникализация.
-- [Взаимодействие](gui/interaction.md) — autoscroll, кадры скрытого окна, громкость.
+- [Взаимодействие](gui/interaction.md) — autoscroll, кадры скрытого окна, громкость, оформление текстов.
 - [Мини-плеер и системный трей](gui/desktop-controls.md) — отдельное окно, геометрия и команды плеера.
 - [Quality Gates](quality/quality-gates.md)
 - [Стратегия тестирования](quality/testing-strategy.md)

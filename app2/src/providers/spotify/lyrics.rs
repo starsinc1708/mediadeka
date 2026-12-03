@@ -87,6 +87,7 @@ fn line(verse: &Value, synced: bool) -> Option<Line> {
     Some(Line {
         time_ms,
         text,
+        romanization: None,
         words,
     })
 }
