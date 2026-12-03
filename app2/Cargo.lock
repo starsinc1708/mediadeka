@@ -3888,6 +3888,7 @@ dependencies = [
  "windows-core 0.62.2",
  "windows-sys 0.61.2",
  "wry",
+ "zbus 5.19.0",
  "zip",
 ]
 

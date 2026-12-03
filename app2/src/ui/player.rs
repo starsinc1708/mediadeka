@@ -336,6 +336,7 @@ impl PlayerBar {
             return false;
         }
         self.publish_queue_resume(true, cx);
+        self.publish_media_snapshot();
         cx.notify();
         true
     }
@@ -351,6 +352,7 @@ impl PlayerBar {
             return false;
         }
         self.publish_queue_resume(true, cx);
+        self.publish_media_snapshot();
         cx.notify();
         true
     }
@@ -360,6 +362,7 @@ impl PlayerBar {
             return false;
         }
         self.publish_queue_resume(true, cx);
+        self.publish_media_snapshot();
         cx.notify();
         true
     }
@@ -367,6 +370,7 @@ impl PlayerBar {
     pub(in crate::ui) fn remove_unlisted_local_file(&mut self, path: &str, cx: &mut Context<Self>) {
         if self.playback.remove_unlisted_local_file(path) {
             self.publish_queue_resume(true, cx);
+            self.publish_media_snapshot();
             cx.notify();
         }
     }
@@ -545,11 +549,13 @@ impl PlayerBar {
         }
         match command {
             MediaCommand::Play => {
-                if matches!(
+                let can_play = matches!(
                     self.playback.status(),
                     Status::Paused | Status::Idle | Status::Failed(_)
-                ) && self.playback.current().is_some()
-                {
+                ) && self.playback.current().is_some();
+                #[cfg(target_os = "linux")]
+                let can_play = can_play || self.media_queue_can_start();
+                if can_play {
                     self.command(cx, Playback::toggle_pause);
                 }
             }
@@ -558,11 +564,15 @@ impl PlayerBar {
                     self.command(cx, Playback::toggle_pause);
                 }
             }
-            MediaCommand::Next => {
-                if self.playback.can_next() {
-                    self.command(cx, Playback::next);
+            #[cfg(target_os = "linux")]
+            MediaCommand::PlayPause => {
+                if self.playback.current().is_some() || self.media_queue_can_start() {
+                    self.command(cx, Playback::toggle_pause);
                 }
             }
+            MediaCommand::Next => self.media_next(cx),
+            #[cfg(target_os = "linux")]
+            MediaCommand::SeekNext { .. } => self.media_next(cx),
             MediaCommand::Previous => {
                 if self.playback.can_previous() {
                     self.command(cx, Playback::previous);
@@ -570,6 +580,20 @@ impl PlayerBar {
             }
             MediaCommand::Seek { position, .. } => self.seek(position.as_secs_f64(), cx),
         }
+    }
+
+    fn media_next(&mut self, cx: &mut Context<Self>) {
+        if self.playback.can_next() {
+            self.command(cx, Playback::next);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn media_queue_can_start(&self) -> bool {
+        self.playback.current().is_none()
+            && matches!(self.playback.status(), Status::Idle)
+            && !self.playback.video_holds_audio()
+            && self.playback.can_next()
     }
 
     fn media_snapshot(&self) -> Option<MediaSnapshot> {
@@ -596,7 +620,17 @@ impl PlayerBar {
 
     fn publish_media_snapshot(&mut self) {
         let snapshot = self.media_snapshot();
+        #[cfg(target_os = "linux")]
+        let queued_start = self.media_queue_can_start();
+        #[cfg(target_os = "linux")]
+        let seek_revision = self
+            .playback
+            .listening_sample()
+            .map(|sample| sample.seek_revision);
         if let Some(media) = &mut self.media {
+            #[cfg(target_os = "linux")]
+            media.update(snapshot, queued_start, seek_revision);
+            #[cfg(not(target_os = "linux"))]
             media.update(snapshot);
         }
     }

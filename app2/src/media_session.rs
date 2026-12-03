@@ -13,6 +13,8 @@ use crate::{playback::Status, providers::is_public_artwork_url};
 
 #[cfg(all(test, feature = "capture", windows))]
 mod acceptance;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(test)]
 mod tests;
 #[cfg(windows)]
@@ -66,15 +68,26 @@ impl MediaSnapshot {
 pub(crate) enum MediaCommand {
     Play,
     Pause,
+    #[cfg(target_os = "linux")]
+    PlayPause,
     Next,
     Previous,
-    Seek { generation: u64, position: Duration },
+    Seek {
+        generation: u64,
+        position: Duration,
+    },
+    #[cfg(target_os = "linux")]
+    SeekNext {
+        generation: u64,
+    },
 }
 
 impl MediaCommand {
     pub(crate) fn applies_to(self, current_generation: u64) -> bool {
         match self {
             Self::Seek { generation, .. } => generation == current_generation,
+            #[cfg(target_os = "linux")]
+            Self::SeekNext { generation } => generation == current_generation,
             _ => true,
         }
     }
@@ -83,6 +96,9 @@ impl MediaCommand {
 pub(crate) struct MediaSession {
     #[cfg(windows)]
     inner: windows::Session,
+    #[cfg(target_os = "linux")]
+    inner: linux::Session,
+    #[cfg(not(target_os = "linux"))]
     last: Option<MediaSnapshot>,
     commands: Receiver<MediaCommand>,
 }
@@ -91,15 +107,19 @@ impl MediaSession {
     pub(crate) fn new(window: Option<RawWindowHandle>) -> Self {
         #[cfg(windows)]
         let (inner, commands) = windows::Session::new(window);
+        #[cfg(target_os = "linux")]
+        let (inner, commands) = linux::Session::new();
         #[cfg(not(windows))]
+        let _ = window;
+        #[cfg(not(any(windows, target_os = "linux")))]
         let commands = {
-            let _ = window;
             let (_commands, commands) = async_channel::unbounded();
             commands
         };
         Self {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             inner,
+            #[cfg(not(target_os = "linux"))]
             last: None,
             commands,
         }
@@ -109,6 +129,17 @@ impl MediaSession {
         self.commands.clone()
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn update(
+        &mut self,
+        snapshot: Option<MediaSnapshot>,
+        queued_start: bool,
+        seek_revision: Option<u64>,
+    ) {
+        self.inner.update(snapshot, queued_start, seek_revision);
+    }
+
+    #[cfg(not(target_os = "linux"))]
     pub(crate) fn update(&mut self, snapshot: Option<MediaSnapshot>) {
         if self.last == snapshot {
             return;
@@ -120,9 +151,9 @@ impl MediaSession {
 
     pub(crate) fn shutdown(&self) -> Option<Receiver<()>> {
         self.commands.close();
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         let finished = Some(self.inner.shutdown());
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         let finished = None;
         finished
     }
