@@ -31,6 +31,7 @@ used_by:
   - gui.interaction
   - media.local-library
   - media.dlna-output
+  - media.desktop-sound
   - quality.testing-strategy
 ---
 

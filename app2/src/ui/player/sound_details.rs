@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use gpui::{
     AnyElement, App, Context, Div, FocusHandle, FontWeight, IntoElement, Role, Stateful, Window,
     div, prelude::*, px,
@@ -5,7 +7,7 @@ use gpui::{
 use guise::{Icon, IconName};
 
 use crate::{
-    playback::{AudioQuality, SoundDetails, SoundSource},
+    playback::{AudioQuality, SleepTimer, SoundDetails, SoundSource},
     ui::{
         Escape,
         assets::provider_mark,
@@ -30,6 +32,7 @@ pub(super) struct SoundPopover {
     anchor: TriggerBounds,
     focus: FocusHandle,
     trigger: FocusHandle,
+    sleep_seconds: Option<u64>,
 }
 
 impl SoundPopover {
@@ -39,7 +42,16 @@ impl SoundPopover {
             anchor: TriggerBounds::default(),
             focus: cx.focus_handle(),
             trigger: cx.focus_handle().tab_index(QUALITY_ORDER).tab_stop(true),
+            sleep_seconds: None,
         }
+    }
+
+    pub(super) fn sleep_countdown_changed(&mut self, timer: Option<SleepTimer>) -> bool {
+        if !self.open {
+            return false;
+        }
+        let seconds = timer.and_then(|timer| timer.remaining_seconds(Instant::now()));
+        std::mem::replace(&mut self.sleep_seconds, seconds) != seconds
     }
 }
 
@@ -71,13 +83,28 @@ impl PlayerBar {
     }
 
     pub(super) fn sound_control(&self, labeled: bool, cx: &Context<Self>) -> Option<Div> {
-        let source = *self.playback.sound_source()?;
+        let source = self.playback.sound_source().copied();
+        let timer_active = self.playback.sleep_timer().is_some();
+        if source.is_none() && self.current().is_none() && !timer_active {
+            return None;
+        }
         let quality = self.playback.audio_quality();
-        let label = stream_summary(source, quality);
+        let label = source.map_or_else(
+            || "Звук и таймер сна".into(),
+            |source| stream_summary(source, quality),
+        );
         let expanded = self.sound_popover.open;
+        let icon = source.filter(|_| !timer_active).map_or_else(
+            || {
+                Icon::new(IconName::Clock)
+                    .pixel_size(px(13.))
+                    .into_any_element()
+            },
+            sound_icon,
+        );
         let state = ControlState {
             expanded,
-            active: expanded,
+            active: expanded || timer_active,
             ..ControlState::default()
         };
         let trigger = ControlVariant::GhostIcon
@@ -88,7 +115,11 @@ impl PlayerBar {
             )
             .track_focus(&self.sound_popover.trigger)
             .aria_expanded(expanded)
-            .aria_description(QUALITY_LABEL)
+            .aria_description(if timer_active {
+                "Таймер сна включён"
+            } else {
+                QUALITY_LABEL
+            })
             .when(!expanded, |control| {
                 control.tooltip(guise::tooltip(format!("{QUALITY_LABEL} · {label}")))
             })
@@ -96,10 +127,10 @@ impl PlayerBar {
             .max_w(px(QUALITY_COMPACT_WIDTH))
             .px(px(space::XS))
             .gap(px(space::XS))
-            .child(sound_icon(source))
+            .child(icon)
             .when(labeled, |trigger| {
                 trigger.child(div().min_w_0().truncate().child(quality.map_or_else(
-                    || source.label().to_owned(),
+                    || source.map_or("Таймер сна", SoundSource::label).to_owned(),
                     |quality| quality.compact_label(),
                 )))
             })
@@ -129,7 +160,7 @@ impl PlayerBar {
                 fields.push(("Битрейт", bitrate));
             }
         }
-        let items = fields.len() + 1;
+        let items = fields.len() + 4;
         let panel = layout
             .frame("player-sound-popover", QUALITY_LABEL, material)
             .role(Role::Dialog)
@@ -181,7 +212,8 @@ impl PlayerBar {
                     .text_size(px(text::CAPTION))
                     .child(div().text_color(secondary()).child(field))
                     .child(value)
-            }));
+            }))
+            .child(self.sleep_section(layout, material, cx));
         Some(
             layout
                 .place(

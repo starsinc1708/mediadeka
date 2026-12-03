@@ -7,6 +7,7 @@ use crate::{
     appearance::{GlassPalette, TrackColumnVisibility, TrackDensity},
     integrations::Preferences,
     model::ProviderId,
+    playback::SoundPreferences,
     visual::{AudioResponse, VisualFlags, VisualSettings},
 };
 
@@ -50,6 +51,7 @@ pub(crate) enum LocalChange {
     LikeDefaults(Vec<Option<ProviderId>>),
     SoundDownload(ProviderId, bool),
     ListeningPreferences(Preferences),
+    SoundPreferences(SoundPreferences),
 }
 
 impl LocalChange {
@@ -76,6 +78,9 @@ impl LocalChange {
                         .any(|(index, provider)| defaults[..index].contains(provider)) =>
             {
                 Err(StoreError::InvalidData)
+            }
+            Self::SoundPreferences(preferences) => {
+                preferences.validate().map_err(|_| StoreError::InvalidData)
             }
             Self::ListeningPreferences(preferences) => preferences
                 .clone()
@@ -141,6 +146,9 @@ impl LocalChange {
             Self::LikeDefaults(defaults) => Store::set_like_defaults_in(connection, &defaults)?,
             Self::SoundDownload(provider, enabled) => {
                 Store::set_sound_download_enabled_in(connection, provider, enabled)?
+            }
+            Self::SoundPreferences(preferences) => {
+                Store::set_sound_preferences_in(connection, &preferences)?
             }
             Self::ListeningPreferences(preferences) => {
                 Store::set_listening_preferences_in(connection, &preferences)?

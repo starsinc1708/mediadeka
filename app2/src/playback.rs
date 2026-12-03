@@ -8,6 +8,9 @@ mod collection;
 mod quality;
 mod queue;
 mod queue_resume;
+mod sleep;
+mod sound_preferences;
+mod transitions;
 pub(crate) mod video;
 
 #[cfg(test)]
@@ -27,6 +30,10 @@ pub(crate) use collection::{
 pub(crate) use quality::AudioQuality;
 use queue::{Placement, Queue};
 pub(crate) use queue_resume::{QueueResume, QueueResumePlan, QueueResumeUpdate};
+pub(crate) use sleep::SleepTimer;
+pub(crate) use sound_preferences::{EqBand, EqBands, EqualizerSettings, SoundPreferences};
+pub(crate) use transitions::{ReplayGain, TransitionPreferences};
+use transitions::{TransitionHandoff, TransitionPlan, same_local_album};
 use worker::{Command, Frame, WORKER_STOPPED, Worker};
 
 const DEFAULT_AUDIO_DEVICE: &str = "auto";
@@ -207,8 +214,11 @@ pub(crate) struct Playback {
     queue: Queue,
     queued_selection_revision: u64,
     frame: Frame,
+    equalizer: EqualizerSettings,
     generation: u64,
     sequence: u64,
+    sleep_update_sequence: Option<u64>,
+    automatic_start_from: Option<usize>,
     repeat: Repeat,
     reported_generation: Option<u64>,
     started: Option<SoundStarted>,
@@ -217,6 +227,7 @@ pub(crate) struct Playback {
     collection: Option<CollectionListening>,
     collection_update: Option<CollectionProgressUpdate>,
     prefetched_near_end: bool,
+    transition_preferences: TransitionPreferences,
     resume_position: Option<f64>,
     video_holds_audio: bool,
 }
@@ -446,6 +457,35 @@ impl Playback {
         self.frame.renderer.as_deref().unwrap_or(&self.frame.device)
     }
 
+    pub(crate) fn equalizer_output(&self) -> Option<AudioDevice> {
+        if self.frame.renderer.is_some() || !self.can_select_device() {
+            return None;
+        }
+        let id = &self.frame.device;
+        let label = if id == DEFAULT_AUDIO_DEVICE {
+            "Системный по умолчанию".into()
+        } else {
+            self.frame
+                .devices
+                .iter()
+                .find(|device| &device.id == id)
+                .map_or_else(|| id.clone(), |device| device.label.clone())
+        };
+        Some(AudioDevice {
+            id: id.clone(),
+            label,
+        })
+    }
+
+    pub(crate) fn apply_equalizer_settings(&mut self, settings: EqualizerSettings) {
+        if settings != self.equalizer {
+            self.equalizer = settings;
+            if self.worker.is_some() {
+                self.send(Command::Equalizer(Box::new(self.equalizer.clone())));
+            }
+        }
+    }
+
     pub(crate) fn can_select_device(&self) -> bool {
         !self.video_holds_audio && self.frame.output.as_deref() != Some("soloist")
     }
@@ -541,11 +581,15 @@ impl Playback {
     }
 
     fn start_queued(&mut self, index: usize) -> bool {
+        self.start_queued_from(index, None)
+    }
+
+    fn start_queued_from(&mut self, index: usize, automatic_from: Option<usize>) -> bool {
         self.report_collection_progress(false, true);
         if !self.queue.select(index) {
             return false;
         }
-        self.start_current(0.);
+        self.start_current_from(0., automatic_from);
         true
     }
 
@@ -562,18 +606,20 @@ impl Playback {
     pub(crate) fn append_continuation(&mut self, entries: Vec<QueueEntry>) {
         self.queue.insert(entries, Placement::FeedEnd);
         self.update_prefetch(false);
-        if self.frame.completed {
+        if self.frame.completed && !self.frame.sleep_halted {
             self.advance();
         }
     }
 
     pub(crate) fn continuation_point(&self) -> Option<ContinuationPoint> {
-        (!self.video_holds_audio && self.frame.completed && self.repeat == Repeat::Off).then_some(
-            ContinuationPoint {
+        (!self.video_holds_audio
+            && !self.frame.sleep_halted
+            && self.frame.completed
+            && self.repeat == Repeat::Off)
+            .then_some(ContinuationPoint {
                 queue: self.queue.replacement_revision(),
                 generation: self.generation,
-            },
-        )
+            })
     }
 
     pub(crate) fn has_queued_next(&self) -> bool {
@@ -630,6 +676,10 @@ impl Playback {
         self.frame.sequence = self.sequence;
         self.frame.status = Status::Idle;
         self.frame.completed = false;
+        self.frame.sleep_timer = None;
+        self.frame.sleep_halted = false;
+        self.sleep_update_sequence = None;
+        self.automatic_start_from = None;
         self.frame.seekable = false;
         self.frame.output = None;
         self.frame.source = None;
@@ -660,8 +710,15 @@ impl Playback {
 
     fn advance(&mut self) {
         if let Some(next) = self.queue.next(self.repeat == Repeat::All) {
-            self.start_queued(next);
+            self.start_queued_from(next, self.current_queue_id());
         }
+    }
+
+    fn current_queue_id(&self) -> Option<usize> {
+        self.queue
+            .current_index()
+            .and_then(|index| self.queue.at(index))
+            .map(|(id, _)| id)
     }
 
     pub(crate) fn seek(&mut self, seconds: f64) {
@@ -674,6 +731,17 @@ impl Playback {
     pub(crate) fn set_volume(&mut self, volume: f64) {
         if !self.video_holds_audio && volume.is_finite() {
             self.send(Command::Volume(volume.clamp(0., 1.)));
+        }
+    }
+
+    pub(crate) fn apply_transition_preferences(&mut self, preferences: TransitionPreferences) {
+        let preferences = preferences.normalized();
+        if self.transition_preferences == preferences {
+            return;
+        }
+        self.transition_preferences = preferences;
+        if self.worker.is_some() {
+            self.send(Command::TransitionPreferences(preferences));
         }
     }
 
@@ -709,13 +777,14 @@ impl Playback {
             Status::Loading | Status::Playing | Status::Paused
         ) || self.sequence != self.frame.sequence
             || self.frame.discovering_renderers
+            || self.frame.sleep_timer.is_some()
     }
 
     pub(crate) fn poll(&mut self) -> PollChange {
         let Some(worker) = &self.worker else {
             return PollChange::None;
         };
-        let frame = match worker.frames.try_recv() {
+        let mut frame = match worker.frames.try_recv() {
             Ok(frame) if frame.generation == self.generation => frame,
             Err(async_channel::TryRecvError::Closed) => {
                 self.engine_failed(WORKER_STOPPED);
@@ -723,14 +792,50 @@ impl Playback {
             }
             _ => return PollChange::None,
         };
+        if !frame.sleep_blocked_load
+            && let Some(handoff) = frame.handoff.take()
+        {
+            return self.accept_transition(frame, handoff);
+        }
+        if let Some(sequence) = self.sleep_update_sequence {
+            if frame.sequence.wrapping_sub(sequence) >= (1 << 63) {
+                return PollChange::None;
+            }
+            self.sleep_update_sequence = None;
+        }
+        if frame.sleep_blocked_load {
+            let selected = self.queue.current_index();
+            if self
+                .automatic_start_from
+                .is_some_and(|id| self.queue.select_entry(id))
+            {
+                if self.reported_generation == Some(self.generation.wrapping_sub(1)) {
+                    self.reported_generation = Some(self.generation);
+                }
+            } else {
+                frame.clear_track();
+            }
+            let changed = if selected != self.queue.current_index() {
+                PollChange::Transport
+            } else {
+                self.frame.change(&frame)
+            };
+            self.frame = frame;
+            return changed;
+        }
+        self.automatic_start_from = None;
         let changed = self.frame.change(&frame);
         let completed = frame.completed && !self.frame.completed;
+        let halted = frame.sleep_halted && !self.frame.sleep_halted;
         let paused = matches!(frame.status, Status::Paused)
             && (self.frame.status != frame.status || self.frame.position != frame.position);
         self.frame = frame;
         let first_sound = self.reported_generation != Some(self.generation);
         self.report_start();
-        self.report_collection_progress(completed, paused || first_sound);
+        if halted && !completed && self.current().is_some() && self.frame.status == Status::Idle {
+            self.resume_position = Some(self.frame.position);
+        }
+        self.report_collection_progress(completed, paused || halted || first_sound);
         if completed {
             self.completed_listening = self.listening_sample_in(ListeningPhase::Ended);
             if self.video_holds_audio {
@@ -738,8 +843,11 @@ impl Playback {
                 return PollChange::Transport;
             }
             self.report_station_end(false);
+            if self.frame.sleep_halted {
+                return PollChange::Transport;
+            }
             if self.repeat == Repeat::One {
-                self.start_current(0.);
+                self.start_current_from(0., self.current_queue_id());
             } else {
                 self.advance();
             }
@@ -759,6 +867,61 @@ impl Playback {
             }
         }
         changed
+    }
+
+    fn accept_transition(&mut self, mut frame: Frame, handoff: TransitionHandoff) -> PollChange {
+        self.frame.position = handoff.outgoing_position;
+        self.frame.listened = handoff.outgoing_listened;
+        self.report_collection_progress(true, true);
+        self.completed_listening = self.listening_sample_in(ListeningPhase::Ended);
+        self.report_station_end(false);
+
+        let next = self.queue.next(self.repeat == Repeat::All);
+        let valid = !self.video_holds_audio
+            && self.repeat != Repeat::One
+            && next
+                .and_then(|index| self.queue.at(index))
+                .is_some_and(|(id, _)| id == handoff.entry_id);
+        if !valid {
+            self.frame.status = Status::Idle;
+            self.frame.completed = true;
+            if self.video_holds_audio {
+                self.send(Command::RejectTransition);
+            } else if self.repeat == Repeat::One {
+                self.start_current_from(0., self.current_queue_id());
+            } else if let Some(next) = next {
+                self.start_queued_from(next, self.current_queue_id());
+            } else {
+                self.send(Command::RejectTransition);
+            }
+            return PollChange::Transport;
+        }
+        if let Some(next) = next {
+            self.queue.select(next);
+        }
+        let move_end_timer = self
+            .sleep_timer()
+            .is_some_and(|timer| timer.stops_at_end(self.generation));
+        self.generation = self.generation.wrapping_add(1);
+        frame.generation = self.generation;
+        frame.sleep_timer = frame
+            .sleep_timer
+            .filter(|timer| timer.for_generation(self.generation));
+        let resume_position =
+            (frame.sleep_halted && !frame.completed && frame.status == Status::Idle)
+                .then_some(frame.position);
+        frame.completed = false;
+        self.frame = frame;
+        self.resume_position = None;
+        self.prefetched_near_end = false;
+        self.send(Command::AdoptTransition);
+        if move_end_timer && self.worker.is_some() {
+            self.arm_sleep_at_track_end();
+        }
+        self.report_start();
+        self.resume_position = resume_position;
+        self.update_prefetch(false);
+        PollChange::Transport
     }
 
     /// Take the first sound of the current generation. Pauses, resumes and
@@ -860,6 +1023,10 @@ impl Playback {
     }
 
     fn start_current(&mut self, position: f64) {
+        self.start_current_from(position, None);
+    }
+
+    fn start_current_from(&mut self, position: f64, automatic_from: Option<usize>) {
         if self.video_holds_audio {
             return;
         }
@@ -868,6 +1035,7 @@ impl Playback {
             return;
         };
         self.generation = self.generation.wrapping_add(1);
+        self.automatic_start_from = automatic_from;
         self.resume_position = None;
         self.prefetched_near_end = false;
         self.frame.status = Status::Loading;
@@ -876,6 +1044,11 @@ impl Playback {
         self.frame.seekable = false;
         self.frame.error = None;
         self.frame.completed = false;
+        self.frame.sleep_halted = false;
+        self.frame.sleep_timer = self
+            .frame
+            .sleep_timer
+            .filter(|timer| timer.for_generation(self.generation));
         self.frame.soloist_setup_required = false;
         self.frame.source = None;
         self.frame.sound = SoundDetails::default();
@@ -883,17 +1056,45 @@ impl Playback {
             entry: Box::new(entry),
             position,
             requested_at,
+            transition_preferences: self.transition_preferences,
+            automatic: automatic_from.is_some(),
         });
         self.update_prefetch(false);
     }
 
     fn update_prefetch(&mut self, near_end: bool) {
         if self.worker.is_some() {
+            let plan = self.transition_plan();
+            self.send(Command::TransitionPlan(plan.map(Box::new)));
+            if self.worker.is_none() {
+                return;
+            }
             self.send(Command::Prefetch {
                 entries: self.upcoming().cloned().collect(),
                 near_end,
             });
         }
+    }
+
+    fn transition_plan(&self) -> Option<TransitionPlan> {
+        let current = self.current()?;
+        if self.repeat == Repeat::One
+            || self.video_holds_audio
+            || matches!(current.playlist, PlaylistKey::Station { .. })
+        {
+            return None;
+        }
+        let (id, next) = self
+            .queue
+            .at(self.queue.next(self.repeat == Repeat::All)?)?;
+        if matches!(next.playlist, PlaylistKey::Station { .. }) {
+            return None;
+        }
+        Some(TransitionPlan {
+            id,
+            entry: next.clone(),
+            same_local_album: same_local_album(current, next),
+        })
     }
 
     fn send(&mut self, command: Command) {
@@ -902,6 +1103,7 @@ impl Playback {
             assert!(self.worker.is_none());
             match command {
                 Command::Pause(_) => self.silent_pause_attempts += 1,
+                Command::SetSleepTimer(timer) => self.frame.sleep_timer = timer,
                 Command::Volume(volume) => {
                     self.silent_volume_commands.push(volume);
                     self.frame.volume = volume;
@@ -911,7 +1113,18 @@ impl Playback {
             return;
         }
         let result = if self.worker.is_none() {
-            Worker::spawn(self.frame.volume).map(|worker| self.worker.insert(worker))
+            Worker::spawn(self.frame.volume).and_then(|worker| {
+                if !self.equalizer.outputs.is_empty() {
+                    let sequence = self.sequence.wrapping_add(1);
+                    worker.send(
+                        sequence,
+                        self.generation,
+                        Command::Equalizer(Box::new(self.equalizer.clone())),
+                    )?;
+                    self.sequence = sequence;
+                }
+                Ok(self.worker.insert(worker))
+            })
         } else {
             self.worker
                 .as_mut()
@@ -932,6 +1145,9 @@ impl Playback {
         self.worker = None;
         self.frame.sequence = self.sequence;
         self.frame.discovering_renderers = false;
+        self.frame.sleep_timer = None;
+        self.sleep_update_sequence = None;
+        self.automatic_start_from = None;
         self.frame.renderer = None;
         self.frame.soloist_setup_required = false;
         if matches!(

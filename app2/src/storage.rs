@@ -22,6 +22,7 @@ mod recommendations;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod soloist;
 mod sound_cache;
+mod sound_preferences;
 mod vault;
 mod video_resume;
 mod workspace;
@@ -186,6 +187,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[lyrics::SNAPSHOT_BUDGET_MIGRATION],
     &[home_cache::SNAPSHOT_BUDGET_MIGRATION],
     &[playlists::TAG_CACHE_BUDGET_MIGRATION],
+    &[sound_preferences::MIGRATION],
 ];
 
 #[derive(Clone, Debug)]

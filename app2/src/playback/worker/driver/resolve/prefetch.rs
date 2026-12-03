@@ -193,6 +193,20 @@ impl Prefetch {
             None
         }
     }
+
+    pub(in crate::playback::worker::driver) fn ready_matching(
+        &self,
+        entry: &QueueEntry,
+    ) -> Option<Resolved> {
+        let task = self
+            .upcoming
+            .as_ref()
+            .filter(|task| task.entry.same_recording(entry))?;
+        task.ticket.ready().filter(|input| {
+            input.source == crate::playback::SoundSource::Cached
+                && matches!(&input.input, super::Input::Mpv { url, .. } if std::path::Path::new(url).is_absolute())
+        })
+    }
 }
 
 impl Drop for Prefetch {

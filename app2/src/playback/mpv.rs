@@ -2,6 +2,7 @@ mod library;
 mod video;
 
 use std::{
+    cell::Cell,
     ffi::{CStr, CString, c_char, c_int, c_ulong, c_void},
     ptr::{self, NonNull},
 };
@@ -46,6 +47,12 @@ struct EndFileEvent {
     playlist_insert_num_entries: c_int,
 }
 
+#[repr(C)]
+struct HookEvent {
+    name: *const c_char,
+    id: u64,
+}
+
 pub(super) enum Event {
     Start(i64),
     End { id: i64, result: Result<(), String> },
@@ -67,6 +74,7 @@ pub(super) enum Event {
     Device,
     DecodeError,
     Overflow,
+    StartHook(u64),
     UnexpectedStop,
     Other,
 }
@@ -113,12 +121,16 @@ mpv_api! {
     mpv_observe_property: unsafe extern "C" fn(Handle, u64, *const c_char, c_int) -> c_int,
     mpv_request_log_messages: unsafe extern "C" fn(Handle, *const c_char) -> c_int,
     mpv_wait_event: unsafe extern "C" fn(Handle, f64) -> *const RawEvent,
+    mpv_hook_add: unsafe extern "C" fn(Handle, u64, *const c_char, c_int) -> c_int,
+    mpv_hook_continue: unsafe extern "C" fn(Handle, u64) -> c_int,
     mpv_free: unsafe extern "C" fn(*mut c_void),
 }
 
 pub(super) struct Mpv {
     api: Api,
     handle: NonNull<c_void>,
+    pub(super) equalizer: Cell<Option<super::EqBands>>,
+    gapless_hook: Cell<bool>,
 }
 
 impl Mpv {
@@ -203,7 +215,12 @@ impl Mpv {
         }
         let handle = NonNull::new(unsafe { (api.mpv_create)() })
             .ok_or("Не удалось создать аудиодвижок libmpv.")?;
-        let mpv = Self { api, handle };
+        let mpv = Self {
+            api,
+            handle,
+            equalizer: Cell::new(None),
+            gapless_hook: Cell::new(false),
+        };
         let defaults = [
             (c"config", c"no"),
             (c"vid", c"no"),
@@ -244,6 +261,50 @@ impl Mpv {
 
     pub(super) fn enqueue(&self, input: &str, position: f64) -> Result<i64, String> {
         self.enqueue_with_headers(input, position, &[])
+    }
+
+    pub(super) fn append_audio(&self, input: &str) -> Result<i64, String> {
+        if !self.gapless_hook.get() {
+            self.check(unsafe {
+                (self.api.mpv_hook_add)(self.raw(), 0, c"on_before_start_file".as_ptr(), 0)
+            })?;
+            self.gapless_hook.set(true);
+        }
+        self.command(&["loadfile", input, "append"])?;
+        let last = self
+            .integer(c"playlist/count")?
+            .checked_sub(1)
+            .filter(|index| *index >= 0)
+            .ok_or("libmpv не подтвердил следующий трек.")?;
+        self.playlist_id(last)
+    }
+
+    pub(super) fn remove_audio(&self, id: i64) -> Result<(), String> {
+        let count = self.integer(c"playlist/count")?;
+        for index in 0..count {
+            if self.playlist_id(index)? == id {
+                return self.command(&["playlist-remove", &index.to_string()]);
+            }
+        }
+        Ok(())
+    }
+
+    fn playlist_id(&self, index: i64) -> Result<i64, String> {
+        let property = CString::new(format!("playlist/{index}/id"))
+            .map_err(|_| "Неверная позиция очереди libmpv.")?;
+        self.integer(&property)
+    }
+
+    pub(super) fn current_playlist_id(&self) -> Option<i64> {
+        let index = self
+            .integer(c"playlist-current-pos")
+            .ok()
+            .filter(|index| *index >= 0)?;
+        self.playlist_id(index).ok()
+    }
+
+    pub(super) fn continue_start(&self, hook: u64) -> Result<(), String> {
+        self.check(unsafe { (self.api.mpv_hook_continue)(self.raw(), hook) })
     }
 
     pub(super) fn enqueue_with_headers(
@@ -291,10 +352,23 @@ impl Mpv {
 
     pub(super) fn set(&self, name: &CStr, value: &str) -> Result<(), String> {
         let value = CString::new(value).map_err(|_| "Значение параметра libmpv недопустимо.")?;
+        self.set_option(name, &value)
+    }
+
+    pub(super) fn set_option(&self, name: &CStr, value: &CStr) -> Result<(), String> {
         // Both strings stay valid until libmpv finishes the operation.
         self.check(unsafe {
             (self.api.mpv_set_property_string)(self.raw(), name.as_ptr(), value.as_ptr())
         })
+    }
+
+    pub(super) fn set_blend_gain(&self, amplitude: f64) -> Result<(), String> {
+        if amplitude <= 0. {
+            return self.set_option(c"mute", c"yes");
+        }
+        let gain = (20. * amplitude.min(1.).log10()).max(-96.);
+        self.set(c"volume-gain", &format!("{gain:.2}"))?;
+        self.set_option(c"mute", c"no")
     }
 }
 
@@ -475,6 +549,7 @@ impl Mpv {
                 property(change)
             }
             24 => Event::Overflow,
+            25 => Event::StartHook(unsafe { event.data.cast::<HookEvent>().as_ref()? }.id),
             _ => Event::Other,
         })
     }

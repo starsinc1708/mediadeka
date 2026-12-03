@@ -8,8 +8,11 @@ use std::time::{Duration, Instant};
 use async_channel::Receiver;
 
 use super::{
-    AudioDevice, DEFAULT_AUDIO_DEVICE, PollChange, QueueEntry, SoundDetails, SoundSource, Status,
+    AudioDevice, DEFAULT_AUDIO_DEVICE, PollChange, QueueEntry, SleepTimer, SoundDetails,
+    SoundSource, Status,
 };
+
+use super::transitions::{TransitionHandoff, TransitionPlan, TransitionPreferences};
 
 mod driver;
 #[cfg(test)]
@@ -29,6 +32,10 @@ pub(super) struct Frame {
     pub volume: f64,
     pub seekable: bool,
     pub completed: bool,
+    pub handoff: Option<TransitionHandoff>,
+    pub sleep_timer: Option<SleepTimer>,
+    pub sleep_halted: bool,
+    pub sleep_blocked_load: bool,
     pub soloist_setup_required: bool,
     pub error: Option<String>,
     pub device: String,
@@ -56,6 +63,10 @@ impl Default for Frame {
             volume: 1.,
             seekable: false,
             completed: false,
+            handoff: None,
+            sleep_timer: None,
+            sleep_halted: false,
+            sleep_blocked_load: false,
             soloist_setup_required: false,
             error: None,
             device: DEFAULT_AUDIO_DEVICE.into(),
@@ -73,12 +84,33 @@ impl Default for Frame {
 }
 
 impl Frame {
+    pub(super) fn clear_track(&mut self) {
+        self.status = Status::Idle;
+        self.position = 0.;
+        self.listened = Duration::ZERO;
+        self.seek_revision = 0;
+        self.duration = None;
+        self.seekable = false;
+        self.completed = false;
+        self.handoff = None;
+        self.soloist_setup_required = false;
+        self.output = None;
+        self.source = None;
+        self.sound = SoundDetails::default();
+        #[cfg(test)]
+        {
+            self.test_audio_format = None;
+        }
+    }
+
     pub(super) fn change(&self, next: &Self) -> PollChange {
         if self.generation != next.generation
             || self.status != next.status
             || self.duration != next.duration
             || self.volume != next.volume
             || self.seekable != next.seekable
+            || self.sleep_timer != next.sleep_timer
+            || self.sleep_halted != next.sleep_halted
             || self.soloist_setup_required != next.soloist_setup_required
             || self.error != next.error
             || self.device != next.device
@@ -103,17 +135,25 @@ pub(super) enum Command {
         entry: Box<QueueEntry>,
         position: f64,
         requested_at: Instant,
+        transition_preferences: TransitionPreferences,
+        automatic: bool,
     },
+    TransitionPreferences(TransitionPreferences),
+    TransitionPlan(Option<Box<TransitionPlan>>),
+    AdoptTransition,
+    RejectTransition,
     Prefetch {
         entries: Vec<QueueEntry>,
         near_end: bool,
     },
     Pause(bool),
+    SetSleepTimer(Option<SleepTimer>),
     StopForVideo(async_channel::Sender<Result<Option<f64>, String>>),
     Seek(f64),
     Volume(f64),
     Devices,
     Device(String),
+    Equalizer(Box<super::EqualizerSettings>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,6 +182,20 @@ impl Failure {
     }
 }
 
+impl Command {
+    fn updates_transition(&self) -> bool {
+        matches!(
+            self,
+            Self::TransitionPlan(_)
+                | Self::TransitionPreferences(_)
+                | Self::SetSleepTimer(_)
+                | Self::Seek(_)
+                | Self::Device(_)
+                | Self::Equalizer(_)
+        )
+    }
+}
+
 enum Message {
     Request {
         sequence: u64,
@@ -167,6 +221,7 @@ enum Message {
 #[derive(Default)]
 struct Signals {
     requested: AtomicU64,
+    transition_requested: AtomicU64,
     closing: AtomicBool,
     soloist: AtomicBool,
 }
@@ -222,6 +277,11 @@ impl Worker {
         command: Command,
     ) -> Result<(), &'static str> {
         self.signals.requested.store(generation, Ordering::Release);
+        if command.updates_transition() {
+            self.signals
+                .transition_requested
+                .store(sequence, Ordering::Release);
+        }
         self.commands
             .send(Message::Request {
                 sequence,

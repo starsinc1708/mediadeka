@@ -6,6 +6,7 @@ mod layout;
 mod panels;
 mod progress;
 mod queue_resume;
+mod sleep;
 mod sound_details;
 
 use std::time::{Duration, Instant};
@@ -44,9 +45,9 @@ use crate::{
     media_session::{self, MediaCommand, MediaSession, MediaSnapshot, MediaState},
     music::{ObjectRef, likes::Subject, recording::Recording},
     playback::{
-        AudioQuality, CollectionProgressUpdate, ContinuationPoint, ListeningSample, Playback,
-        PollChange, QueueEntry, Repeat, SoundCacheChanged, SoundSource, SoundStarted,
-        StationTrackEnded, Status, VideoAudioStop,
+        AudioDevice, AudioQuality, CollectionProgressUpdate, ContinuationPoint, ListeningSample,
+        Playback, PollChange, QueueEntry, Repeat, SoundCacheChanged, SoundPreferences, SoundSource,
+        SoundStarted, StationTrackEnded, Status, VideoAudioStop,
     },
     playlist::{PlaylistKey, PlaylistTrack},
 };
@@ -68,6 +69,7 @@ pub(super) struct Snapshot {
     pub continuation: Option<ContinuationPoint>,
     pub(super) sound_source: Option<SoundSource>,
     pub(super) audio_quality: Option<AudioQuality>,
+    pub(super) equalizer_output: Option<AudioDevice>,
 }
 
 impl Snapshot {
@@ -405,6 +407,7 @@ impl PlayerBar {
             continuation: self.playback.continuation_point(),
             sound_source: self.playback.sound_source().copied(),
             audio_quality: self.playback.audio_quality().cloned(),
+            equalizer_output: self.playback.equalizer_output(),
         }
     }
 
@@ -452,6 +455,18 @@ impl PlayerBar {
         self.notice = None;
         self.sync_progress(cx);
         cx.notify();
+    }
+
+    pub(super) fn apply_sound_preferences(
+        &mut self,
+        preferences: &SoundPreferences,
+        cx: &mut Context<Self>,
+    ) {
+        self.playback
+            .apply_equalizer_settings(preferences.equalizer.clone());
+        self.playback
+            .apply_transition_preferences(preferences.transitions);
+        self.start_polling(cx);
     }
 
     pub(super) fn collection_checkpoint(&mut self) -> Option<CollectionProgressUpdate> {
@@ -812,6 +827,9 @@ impl PlayerBar {
                         }
                         if change == PollChange::Transport
                             || could_go_back != bar.playback.can_previous()
+                            || bar
+                                .sound_popover
+                                .sleep_countdown_changed(bar.playback.sleep_timer())
                         {
                             bar.refresh_cover();
                             cx.notify();

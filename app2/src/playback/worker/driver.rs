@@ -1,10 +1,14 @@
 mod cast;
 mod dlna_output;
+mod equalizer;
 mod listening;
 mod resolve;
+#[cfg(test)]
+mod sleep_tests;
 mod source;
 #[cfg(all(test, windows))]
 mod tests;
+mod transition;
 
 use std::{
     sync::{
@@ -22,13 +26,14 @@ use super::super::{
     mpv::{Event, Mpv},
     soloist::SoloistPlayback,
 };
-use super::{Command, Failure, Frame, Message, Signals, Status};
+use super::{Command, Failure, Frame, Message, Signals, SleepTimer, SoundDetails, Status};
 pub(super) use cast::CastEvent;
 use dlna_output::DlnaOutput;
 use listening::ListeningClock;
 pub(super) use resolve::Resolved;
 use resolve::{Prefetch, Resolver};
 use source::Pending;
+use transition::Transitions;
 
 const TICK: Duration = Duration::from_millis(40);
 #[derive(Default)]
@@ -36,6 +41,7 @@ struct Driver {
     frame: Frame,
     listening: ListeningClock,
     mpv: Option<Mpv>,
+    equalizer: super::super::EqualizerSettings,
     opening: Option<Instant>,
     file: Option<MpvFile>,
     soloist: Option<SoloistPlayback>,
@@ -45,6 +51,7 @@ struct Driver {
     pending: Option<Pending>,
     signals: Arc<Signals>,
     dlna: DlnaOutput,
+    transition: Transitions,
     #[cfg(all(test, windows))]
     direct_failure_url: Option<String>,
 }
@@ -85,19 +92,18 @@ fn run_driver(
     let signals = Arc::clone(&driver.signals);
     let mut previous = driver.frame.clone();
     loop {
-        let message =
-            if driver.opening.is_some() || driver.file.is_some() || driver.soloist.is_some() {
-                match receiver.recv_timeout(TICK) {
-                    Ok(message) => Some(message),
-                    Err(RecvTimeoutError::Timeout) => None,
-                    Err(RecvTimeoutError::Disconnected) => break,
-                }
-            } else {
-                match receiver.recv() {
-                    Ok(message) => Some(message),
-                    Err(_) => break,
-                }
-            };
+        let message = if let Some(wait) = driver.next_poll_wait(Instant::now()) {
+            match receiver.recv_timeout(wait) {
+                Ok(message) => Some(message),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            match receiver.recv() {
+                Ok(message) => Some(message),
+                Err(_) => break,
+            }
+        };
         match message {
             Some(Message::Shutdown) => break,
             _ if signals.closing.load(Ordering::SeqCst) => break,
@@ -107,8 +113,13 @@ fn run_driver(
                 command,
             }) => {
                 let current = generation == signals.requested.load(Ordering::Acquire);
-                let global = matches!(&command, Command::Volume(_) | Command::Devices)
-                    || matches!(&command, Command::Device(id) if !id.starts_with("dlna:"));
+                let global = matches!(
+                    &command,
+                    Command::Volume(_)
+                        | Command::Devices
+                        | Command::SetSleepTimer(_)
+                        | Command::Equalizer(_)
+                ) || matches!(&command, Command::Device(id) if !id.starts_with("dlna:"));
                 if !current && !global {
                     continue;
                 }
@@ -145,6 +156,7 @@ fn run_driver(
             }
             _ => {}
         }
+        driver.poll_sleep_deadline(Instant::now());
         driver.poll();
         driver.listening.sample(&mut driver.frame, Instant::now());
         if driver.frame != previous {
@@ -158,25 +170,144 @@ fn run_driver(
 }
 
 impl Driver {
+    fn next_poll_wait(&self, now: Instant) -> Option<Duration> {
+        let deadline = self.frame.sleep_timer.and_then(|timer| timer.wait(now));
+        if self.opening.is_some() || self.file.is_some() || self.soloist.is_some() {
+            Some(deadline.map_or(TICK, |wait| wait.min(TICK)))
+        } else {
+            deadline
+        }
+    }
+
+    fn set_sleep_timer(&mut self, timer: Option<SleepTimer>) {
+        let generation = self.signals.requested.load(Ordering::Acquire);
+        self.frame.sleep_timer = timer.filter(|timer| {
+            timer.for_generation(generation)
+                && !(matches!(self.frame.status, Status::Failed(_))
+                    && matches!(timer, SleepTimer::TrackEnd { .. }))
+        });
+        if self.end_sleep_armed() {
+            self.cancel_transition();
+            if self.frame.completed {
+                self.frame.sleep_timer = None;
+                self.frame.sleep_halted = true;
+            }
+        }
+    }
+
+    pub(super) fn end_sleep_armed(&self) -> bool {
+        self.frame
+            .sleep_timer
+            .is_some_and(|timer| timer.stops_at_end(self.frame.generation))
+    }
+
+    fn poll_sleep_deadline(&mut self, now: Instant) {
+        if !self
+            .frame
+            .sleep_timer
+            .is_some_and(|timer| timer.elapsed(now))
+        {
+            return;
+        }
+        self.frame.sleep_timer = None;
+        self.frame.sleep_halted = true;
+        self.cancel_transition();
+        self.prefetch = None;
+        if self.frame.completed || matches!(self.frame.status, Status::Idle | Status::Failed(_)) {
+            return;
+        }
+        self.listening.sample(&mut self.frame, now);
+        if let Err(error) = self.stop() {
+            self.fail(error.into());
+            return;
+        }
+        self.frame.status = Status::Idle;
+        self.frame.seekable = false;
+        self.frame.output = None;
+        self.frame.renderer = None;
+    }
+
     fn handle(&mut self, command: Command, sender: &mpsc::Sender<Message>) {
-        if !matches!(&command, Command::Prefetch { .. }) {
+        if command.updates_transition() {
+            self.ack_transition_configuration();
+        }
+        if !matches!(
+            &command,
+            Command::Prefetch { .. } | Command::TransitionPlan(_)
+        ) {
             self.frame.error = None;
+        }
+        if matches!(&command, Command::Seek(_) | Command::Device(_)) {
+            self.cancel_transition();
         }
         let result = match command {
             Command::Load {
                 entry,
                 position,
                 requested_at,
+                transition_preferences,
+                automatic,
             } => {
+                self.poll_sleep_deadline(Instant::now());
+                self.frame.sleep_blocked_load = automatic && self.frame.sleep_halted;
+                if self.frame.sleep_blocked_load {
+                    if let Some(handoff) = self.frame.handoff.take() {
+                        self.frame.position = handoff.outgoing_position;
+                        self.frame.duration =
+                            Some(handoff.outgoing_position).filter(|time| *time > 0.);
+                        self.frame.listened = handoff.outgoing_listened;
+                        self.frame.completed = true;
+                        self.frame.source = None;
+                        self.frame.sound = SoundDetails::default();
+                    }
+                    self.reset_transition();
+                    return;
+                }
+                self.frame.sleep_timer = self
+                    .frame
+                    .sleep_timer
+                    .filter(|timer| timer.for_generation(self.frame.generation));
+                self.frame.sleep_halted = false;
                 self.listening = ListeningClock::default();
                 self.frame.listened = Duration::ZERO;
                 self.frame.seek_revision = 0;
-                if let Err(error) = self.open(*entry, position, requested_at, sender) {
+                self.reset_transition();
+                if let Err(error) = self
+                    .set_transition_preferences(transition_preferences)
+                    .and_then(|()| self.open(*entry, position, requested_at, sender))
+                {
                     self.fail(error.into());
                 }
                 return;
             }
+            Command::TransitionPreferences(preferences) => {
+                self.set_transition_preferences(preferences)
+            }
+            Command::TransitionPlan(plan) => {
+                self.replace_transition_plan(plan);
+                return;
+            }
+            Command::AdoptTransition => {
+                self.frame.handoff = None;
+                self.frame.sleep_timer = self
+                    .frame
+                    .sleep_timer
+                    .filter(|timer| timer.for_generation(self.frame.generation));
+                return;
+            }
+            Command::RejectTransition => {
+                self.reset_transition();
+                self.frame.status = Status::Idle;
+                self.frame.completed = true;
+                self.frame.seekable = false;
+                self.frame.output = None;
+                self.frame.source = None;
+                self.stop()
+            }
             Command::Prefetch { entries, near_end } => {
+                if self.frame.sleep_halted {
+                    return;
+                }
                 if self.prefetch.is_none() && !entries.is_empty() {
                     self.prefetch = Prefetch::spawn().ok();
                 }
@@ -186,7 +317,13 @@ impl Driver {
                 return;
             }
             Command::Pause(paused) => self.pause(paused),
+            Command::SetSleepTimer(timer) => {
+                self.set_sleep_timer(timer);
+                return;
+            }
             Command::StopForVideo(reply) => {
+                self.frame.sleep_timer = None;
+                self.frame.sleep_halted = false;
                 let position = (self.opening.is_some()
                     || self.file.is_some()
                     || self.soloist.is_some()
@@ -206,7 +343,9 @@ impl Driver {
                 }
                 return;
             }
-            Command::Seek(seconds) => self.seek(seconds),
+            Command::Equalizer(settings) => self.set_equalizer(*settings),
+            Command::Seek(seconds) if self.frame.handoff.is_none() => self.seek(seconds),
+            Command::Seek(_) => Ok(()),
             Command::Volume(volume) => self.volume(volume),
             Command::Devices => {
                 self.discover_renderers(sender);
@@ -229,6 +368,10 @@ impl Driver {
     fn mpv(&mut self) -> Result<&Mpv, String> {
         if self.mpv.is_none() {
             let mpv = Mpv::open()?;
+            mpv.set_option(
+                c"replaygain",
+                self.transition.preferences.replay_gain.mpv_option(),
+            )?;
             mpv.set(c"volume", &Self::percent(self.frame.volume).to_string())?;
             if self.frame.device != DEFAULT_AUDIO_DEVICE {
                 let selected = mpv
@@ -243,6 +386,9 @@ impl Driver {
                     .string(c"audio-device")
                     .ok_or("libmpv не подтвердил устройство вывода.")?;
             }
+            if let Err(error) = self.apply_equalizer(&mpv) {
+                self.frame.error = Some(error);
+            }
             self.mpv = Some(mpv);
         }
         self.mpv.as_ref().ok_or_else(|| "libmpv недоступен.".into())
@@ -254,6 +400,7 @@ impl Driver {
     }
 
     fn stop_input(&mut self) -> Result<(), String> {
+        self.cancel_transition();
         self.stop_cast();
         self.opening = None;
         if let Some(cancelled) = self.cancelled.take() {
@@ -274,6 +421,10 @@ impl Driver {
     }
 
     fn fail(&mut self, error: Failure) {
+        self.frame.sleep_timer = self
+            .frame
+            .sleep_timer
+            .filter(|timer| matches!(timer, SleepTimer::Deadline { .. }));
         let shutdown = self.stop().err();
         self.frame.soloist_setup_required = matches!(error, Failure::SoloistSetup(_));
         let error = error.into_message();
@@ -289,8 +440,18 @@ impl Driver {
     }
 
     fn finish(&mut self) {
+        let now = Instant::now();
+        if self.end_sleep_armed()
+            || self
+                .frame
+                .sleep_timer
+                .is_some_and(|timer| timer.elapsed(now))
+        {
+            self.frame.sleep_timer = None;
+            self.frame.sleep_halted = true;
+        }
         self.frame.status = Status::Idle;
-        self.listening.sample(&mut self.frame, Instant::now());
+        self.listening.sample(&mut self.frame, now);
         if let Err(error) = self.stop() {
             self.fail(error.into());
             return;
@@ -308,6 +469,7 @@ impl Driver {
                 self.start_failed(error.into());
             }
         }
+        self.poll_transition();
         if let Some(soloist) = &mut self.soloist {
             match soloist.poll() {
                 Ok(Some(state)) => {
@@ -336,6 +498,7 @@ impl Driver {
 
     fn event(&mut self, event: Event) -> Result<(), String> {
         match event {
+            Event::StartHook(hook) => self.guard_transition_start(hook)?,
             Event::Volume(value) if self.soloist.is_none() && self.dlna.active.is_none() => {
                 self.frame.volume = (value / 100.).clamp(0., 1.);
             }
@@ -351,7 +514,10 @@ impl Driver {
                     .as_ref()
                     .and_then(|mpv| mpv.string(c"audio-device"))
                 {
-                    self.frame.device = device;
+                    if device != self.frame.device {
+                        self.cancel_transition();
+                    }
+                    self.sync_equalizer_for_output(device);
                 }
             }
             Event::UnexpectedStop => {
@@ -371,6 +537,11 @@ impl Driver {
     }
 
     fn file_event(&mut self, event: Event) -> Result<(), String> {
+        if let Event::Start(id) = event
+            && self.transition_start(id)?
+        {
+            return Ok(());
+        }
         let Some(file) = &mut self.file else {
             return Ok(());
         };
@@ -381,7 +552,9 @@ impl Driver {
                 if self.opening.is_some() {
                     return Err("Источник завершился до начала аудио.".into());
                 }
-                self.finish();
+                if !self.transition_end()? {
+                    self.finish();
+                }
             }
             Event::Loaded if file.started => file.loaded = true,
             Event::Restarted if file.loaded && self.opening.is_some() => {
@@ -476,7 +649,9 @@ impl Driver {
         } else if let Some(soloist) = &self.soloist {
             soloist.set_paused(paused)
         } else if self.file.is_some() {
-            self.mpv()?.set(c"pause", if paused { "yes" } else { "no" })
+            self.mpv()?
+                .set(c"pause", if paused { "yes" } else { "no" })?;
+            self.pause_transition(paused)
         } else {
             Ok(())
         }
@@ -504,13 +679,14 @@ impl Driver {
         } else if let Some(soloist) = &self.soloist {
             soloist.set_volume(volume)
         } else {
+            let volume = volume.to_string();
             let mpv = self.mpv()?;
-            mpv.set(c"volume", &volume.to_string())?;
+            mpv.set(c"volume", &volume)?;
             let confirmed = mpv
                 .double(c"volume")
                 .ok_or("libmpv не подтвердил громкость.")?;
             self.frame.volume = (confirmed / 100.).clamp(0., 1.);
-            Ok(())
+            self.transition_volume(&volume)
         }
     }
 
@@ -529,9 +705,10 @@ impl Driver {
             return Err("Выбранное устройство вывода недоступно.".into());
         }
         mpv.set(c"audio-device", id)?;
-        self.frame.device = mpv
+        let device = mpv
             .string(c"audio-device")
             .ok_or("libmpv не подтвердил устройство вывода.")?;
+        self.sync_equalizer_for_output(device);
         Ok(())
     }
 

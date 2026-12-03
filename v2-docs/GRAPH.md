@@ -16,6 +16,7 @@ flowchart TD
     soloist[integrations.soloist]
     credentials[security.credentials]
     library[media.local-library]
+    sound[media.desktop-sound]
     android[media.android-playback]
     androidTv[media.android-tv]
     androidSession[decision.android-media-session]
@@ -46,6 +47,9 @@ flowchart TD
     credentials --> database
     library --> database
     library --> executors
+    sound --> executors
+    sound --> database
+    sound --> dlna
     androidSession --> android
     androidTv --> credentials
     dlna --> executors
@@ -64,6 +68,7 @@ flowchart TD
     testing --> video
     testing --> interaction
     testing --> dlna
+    testing --> sound
     testing --> androidTv
     gates --> testing
     gates --> interaction
