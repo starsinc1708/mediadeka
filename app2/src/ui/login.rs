@@ -1,3 +1,4 @@
+mod opensubsonic;
 mod panel;
 #[cfg(all(test, windows, feature = "capture"))]
 mod tests;
@@ -21,7 +22,7 @@ use crate::{
 
 use super::{
     MainView,
-    assets::{BRAND_MARKS, mark, provider_index},
+    assets::{provider_index, provider_mark},
     components::{
         Activate, button,
         glass_control::{Material, Tone},
@@ -29,6 +30,8 @@ use super::{
     },
     design_system::controls::{ControlState, ControlVariant},
 };
+
+use opensubsonic::OpenSubsonicForm;
 
 fn soundcloud_input(window: &Window) -> LoginInput {
     LoginInput::SoundCloudBrowser {
@@ -76,6 +79,7 @@ impl Connection {
                 password: cx
                     .new(|cx| login_field("jellyfin-password", "Пароль", 22, cx).password(true)),
             }),
+            ProviderId::OpenSubsonic => Some(Form::OpenSubsonic(OpenSubsonicForm::new(cx))),
             ProviderId::Spotify | ProviderId::YandexMusic | ProviderId::SoundCloud => None,
         };
         Self {
@@ -95,6 +99,7 @@ impl Connection {
         match self.form.as_ref()? {
             Form::YouTube { session, .. } => Some(session),
             Form::Jellyfin { server, .. } => Some(server),
+            Form::OpenSubsonic(form) => Some(&form.server),
         }
     }
 }
@@ -135,6 +140,7 @@ enum Form {
         username: Entity<TextInput>,
         password: Entity<TextInput>,
     },
+    OpenSubsonic(OpenSubsonicForm),
 }
 
 enum Outcome {
@@ -247,12 +253,19 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.login = Some(Connection::new(provider, cx));
+        let mut login = Connection::new(provider, cx);
+        if let Some(Form::OpenSubsonic(form)) = login.form.as_mut() {
+            form.subscribe(window, cx);
+        }
+        self.login = Some(login);
         self.focus_connection(window, cx);
         match provider {
             ProviderId::Spotify => self.submit_connection(LoginInput::Spotify, window, cx),
             ProviderId::YandexMusic => self.submit_connection(LoginInput::YandexDevice, window, cx),
-            _ => cx.notify(),
+            ProviderId::YouTubeMusic
+            | ProviderId::SoundCloud
+            | ProviderId::Jellyfin
+            | ProviderId::OpenSubsonic => cx.notify(),
         }
     }
 
@@ -464,11 +477,25 @@ impl MainView {
                                 cx.notify();
                             }
                             Outcome::Done(screen) => {
-                                let restore_field = youtube_validation_error(&screen).is_some()
-                                    && view.connection_focus.is_focused(window);
+                                let restore_field = view.connection_focus.is_focused(window);
+                                let field = match (&login.form, &screen) {
+                                    (
+                                        Some(Form::OpenSubsonic(form)),
+                                        Screen::Failed(Failure {
+                                            issue: Issue::Provider(error),
+                                            ..
+                                        }),
+                                    ) => Some(form.recovery_field(error.kind)),
+                                    (Some(Form::YouTube { session, .. }), _)
+                                        if youtube_validation_error(&screen).is_some() =>
+                                    {
+                                        Some(session.clone())
+                                    }
+                                    _ => None,
+                                };
                                 view.finish(&request, screen, cx);
-                                if restore_field {
-                                    view.focus_connection(window, cx);
+                                if restore_field && let Some(field) = field {
+                                    field.update(cx, |input, cx| input.focus(window, cx));
                                 }
                             }
                         }
@@ -662,7 +689,7 @@ impl MainView {
             ProviderId::SoundCloud => {
                 self.submit_connection(soundcloud_input(window), window, cx);
             }
-            _ => {
+            ProviderId::YouTubeMusic | ProviderId::Jellyfin | ProviderId::OpenSubsonic => {
                 if !modal {
                     self.state.reset();
                 }
@@ -804,16 +831,11 @@ fn pending_title(intent: Intent) -> &'static str {
 }
 
 fn provider_heading(provider: ProviderId) -> Div {
-    let path = ProviderId::ALL
-        .into_iter()
-        .zip(BRAND_MARKS)
-        .find_map(|(id, path)| (id == provider).then_some(path))
-        .expect("provider mark");
     div()
         .flex()
         .items_center()
         .gap(px(12.))
-        .child(mark(path, px(25.)))
+        .child(provider_mark(provider, 25.))
         .child(
             div()
                 .id("login-provider-name")

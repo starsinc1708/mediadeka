@@ -142,6 +142,9 @@ pub(crate) fn alternate_streams(
     let (Some(source), Some(wanted)) = (recording(playlist, track), isrc(wanted)) else {
         return Ok(Vec::new());
     };
+    if source.provider == ProviderId::OpenSubsonic {
+        return Ok(Vec::new());
+    }
     let accounts = STREAM_PROVIDERS
         .into_iter()
         .filter(|provider| *provider != source.provider)

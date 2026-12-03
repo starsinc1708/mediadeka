@@ -41,7 +41,7 @@ impl MatchLinks {
             {
                 join(&mut parents, previous, index);
             }
-            if let Some(object) = object.filter(|object| object.provider != ProviderId::Jellyfin)
+            if let Some(object) = object.filter(|object| !object.provider.is_profile_scoped())
                 && let Some(previous) = objects.insert(native_key(object), index)
             {
                 join(&mut parents, previous, index);
@@ -49,8 +49,7 @@ impl MatchLinks {
         }
         let member_count = parents.len();
         for (a, b) in &self.native {
-            // Jellyfin IDs are server-scoped. Only explicitly scoped choices can link them.
-            if a.provider == ProviderId::Jellyfin || b.provider == ProviderId::Jellyfin {
+            if a.provider.is_profile_scoped() || b.provider.is_profile_scoped() {
                 continue;
             }
             let mut node = |object: &ObjectRef| {
@@ -73,7 +72,7 @@ impl MatchLinks {
                     parents.push(index);
                     if let Some(object) = identity
                         .reference()
-                        .filter(|object| object.provider != ProviderId::Jellyfin)
+                        .filter(|object| !object.provider.is_profile_scoped())
                         && let Some(previous) = objects.insert(native_key(object), index)
                     {
                         join(&mut parents, previous, index);

@@ -405,6 +405,7 @@ pub(crate) fn valid_playlist_id(provider: ProviderId, id: &str) -> bool {
         ProviderId::YandexMusic => yandex_valid_playlist_id(id),
         ProviderId::SoundCloud => soundcloud_valid_playlist_id(id),
         ProviderId::Jellyfin => jellyfin_item_id(id),
+        ProviderId::OpenSubsonic => simple_id(id),
     }
 }
 
@@ -423,7 +424,7 @@ pub(crate) fn valid_id(provider: ProviderId, kind: ObjectKind, id: &str) -> bool
         (P::YandexMusic, K::Track) => yandex_valid_track_id(id),
         (P::YandexMusic, _) => digits(id),
         (P::SoundCloud, _) => id.split('/').all(simple_id),
-        (P::Jellyfin, _) => simple_id(id),
+        (P::Jellyfin | P::OpenSubsonic, _) => simple_id(id),
     }
 }
 
@@ -468,7 +469,7 @@ pub(crate) fn search_url(provider: ProviderId, query: &str) -> Option<Url> {
         ProviderId::YouTubeMusic => ("https://music.youtube.com/search", Some("q")),
         ProviderId::YandexMusic => ("https://music.yandex.ru/search", Some("text")),
         ProviderId::SoundCloud => ("https://soundcloud.com/search", Some("q")),
-        ProviderId::Jellyfin => return None,
+        ProviderId::Jellyfin | ProviderId::OpenSubsonic => return None,
     };
     let mut url = Url::parse(endpoint).ok()?;
     if let Some(parameter) = parameter {

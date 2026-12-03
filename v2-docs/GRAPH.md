@@ -13,6 +13,8 @@ flowchart TD
     provider[integrations.provider-contract]
     auth[integrations.authentication]
     http[integrations.http-transport]
+    openSubsonic[integrations.opensubsonic]
+    spotifyConnect[integrations.spotify-connect]
     updates[integrations.release-updates]
     soloist[integrations.soloist]
     credentials[security.credentials]
@@ -50,6 +52,15 @@ flowchart TD
     auth --> http
     auth --> credentials
     http --> credentials
+    openSubsonic --> provider
+    openSubsonic --> auth
+    openSubsonic --> http
+    openSubsonic --> database
+    openSubsonic --> credentials
+    spotifyConnect --> provider
+    spotifyConnect --> auth
+    spotifyConnect --> http
+    spotifyConnect --> executors
     updates --> http
     updates --> executors
     soloist --> credentials
@@ -81,6 +92,7 @@ flowchart TD
     navigation --> smartPlaylists
     interaction --> executors
     interaction --> provider
+    interaction --> spotifyConnect
     interaction --> database
     interaction --> dlna
     desktopControls --> database

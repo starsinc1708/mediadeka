@@ -46,6 +46,7 @@ pub(crate) fn direct_stream(
     let preview = match raw_stream(&agent, token, canonical_id) {
         Ok(StreamOffer::Full(stream)) => return Ok(StreamOffer::Full(stream)),
         Ok(StreamOffer::Preview) => true,
+        Ok(StreamOffer::OpenSubsonic(_)) => return Err(invalid_response(PROVIDER)),
         Err(error) if error.kind == ErrorKind::Expired => return Err(error),
         Err(_) => false,
     };

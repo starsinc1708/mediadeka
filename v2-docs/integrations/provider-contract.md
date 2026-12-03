@@ -6,6 +6,7 @@ sources:
   - app2/src/providers.rs
   - app2/src/providers/catalog.rs
   - app2/src/providers/streams.rs
+  - app2/src/providers/opensubsonic.rs
   - app2/src/providers/playlist_edit.rs
   - app2/src/providers/yandex/playlist_visibility.rs
   - app2/src/providers/yandex/suppression.rs
@@ -15,6 +16,7 @@ depends_on:
   - integrations.http-transport
 used_by:
   - integrations.authentication
+  - integrations.opensubsonic
   - gui.interaction
   - quality.user-actions
 ---
@@ -50,6 +52,7 @@ pub(crate) fn renew(
 
 pub(crate) enum StreamOffer {
     Full(DirectStream),
+    OpenSubsonic(Box<OpenSubsonicStream>),
     Preview,
 }
 ```
@@ -69,6 +72,9 @@ pub(crate) enum StreamOffer {
   заголовки потока передаются отдельно от URL и не сериализуются.
 - Home и поиск Jellyfin запрашивают `MediaType=Audio` для плейлистов, поэтому
   видеоплейлисты не попадают в музыкальную медиатеку.
+- OpenSubsonic возвращает объект авторизованного запроса оригинала для
+  настольного ретранслятора. Плейлисты и избранное сервера доступны для
+  чтения. [Контракт OpenSubsonic](opensubsonic.md).
 
 ### Запись в плейлист
 
@@ -107,6 +113,7 @@ pub(crate) enum StreamOffer {
 - `app2/src/providers/youtube/`
 - `app2/src/providers/soundcloud/`
 - `app2/src/providers/jellyfin.rs`
+- `app2/src/providers/opensubsonic.rs`
 - `app2/src/providers/streams.rs`
 
 ## Verification boundary

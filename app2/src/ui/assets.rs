@@ -1,27 +1,46 @@
 use std::{borrow::Cow, collections::HashMap, sync::Arc};
 
 use gpui::{
-    App, AssetSource, DevicePixels, Global, IntoElement, ObjectFit, Pixels, RenderImage,
-    RenderOnce, SharedString, Styled, SvgSize, Window, div, img, prelude::*, px, size,
+    AnyElement, App, AssetSource, DevicePixels, Global, IntoElement, ObjectFit, Pixels,
+    RenderImage, RenderOnce, SharedString, Styled, SvgSize, Window, div, img, prelude::*, px, size,
 };
+use guise::{Icon, IconName};
 
 pub(super) use crate::model::provider_index;
 use crate::providers::ProviderId;
 
 pub struct Assets;
 
-pub(super) const BRAND_MARKS: [&str; 5] = [
-    "spotify.svg",
-    "youtubemusic.svg",
-    "yandex.svg",
-    "soundcloud.svg",
-    "jellyfin.svg",
-];
 const MARK_CACHE_ENTRIES: usize = 128;
 const MAX_MARK_RASTER_EDGE: i32 = 320;
 
 pub(super) fn provider_mark(provider: ProviderId, edge: f32) -> impl IntoElement {
-    mark(BRAND_MARKS[provider_index(provider)], px(edge))
+    colored_provider_mark(provider, px(edge), false)
+}
+
+pub(super) fn colored_provider_mark(
+    provider: ProviderId,
+    edge: Pixels,
+    monochrome: bool,
+) -> AnyElement {
+    let path = match provider {
+        ProviderId::Spotify => "spotify.svg",
+        ProviderId::YouTubeMusic => "youtubemusic.svg",
+        ProviderId::YandexMusic => "yandex.svg",
+        ProviderId::SoundCloud => "soundcloud.svg",
+        ProviderId::Jellyfin => "jellyfin.svg",
+        ProviderId::OpenSubsonic => {
+            return div()
+                .size(edge)
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new(IconName::Server).pixel_size(edge))
+                .into_any_element();
+        }
+    };
+    colored_mark(path, edge, monochrome).into_any_element()
 }
 
 macro_rules! embedded_assets {

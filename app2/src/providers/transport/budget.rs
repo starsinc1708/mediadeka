@@ -214,7 +214,7 @@ pub(crate) fn provider(provider: ProviderId) -> &'static Budget {
                     burst: 4.0,
                     per_second: 4.0,
                 },
-                ProviderId::Jellyfin => Limits {
+                ProviderId::Jellyfin | ProviderId::OpenSubsonic => Limits {
                     concurrent: 3,
                     background: 1,
                     burst: 8.0,

@@ -8,6 +8,7 @@ mod collection;
 mod quality;
 mod queue;
 mod queue_resume;
+mod relay;
 mod sleep;
 mod sound_preferences;
 mod transitions;
@@ -87,7 +88,23 @@ impl QueueEntry {
 }
 
 pub(crate) fn can_resolve(key: &PlaylistKey, track: &PlaylistTrack) -> bool {
+    if is_opensubsonic_track(key, track) {
+        return matches!(
+            key.connected_source(),
+            Some((ProviderId::OpenSubsonic, Some(profile))) if !profile.is_empty()
+        ) && crate::music::sound::recording(key, track).is_some();
+    }
     track.media.is_some() || crate::music::sound::recording(key, track).is_some()
+}
+
+fn is_opensubsonic_track(key: &PlaylistKey, track: &PlaylistTrack) -> bool {
+    matches!(
+        track.media,
+        Some(Media::Provider {
+            provider: ProviderId::OpenSubsonic,
+            ..
+        })
+    ) || (track.media.is_none() && key.provider() == Some(ProviderId::OpenSubsonic))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -114,6 +131,7 @@ impl SoundSource {
             Self::Stream(ProviderId::SoundCloud) => "Поток SoundCloud",
             Self::Stream(ProviderId::YouTubeMusic) => "Поток YouTube Music",
             Self::Stream(ProviderId::Jellyfin) => "Поток Jellyfin",
+            Self::Stream(ProviderId::OpenSubsonic) => "Поток OpenSubsonic",
             Self::Link => "Поток по ссылке",
         }
     }

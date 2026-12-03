@@ -61,11 +61,38 @@ pub(super) fn prepare_after_expired(
     )
 }
 
+pub(crate) fn prepare_for_account(
+    store: &Store,
+    account: &Account,
+    cancelled: &AtomicBool,
+    rejected: Option<&Credentials>,
+) -> Result<(Account, Credentials), AccessError> {
+    prepare_bound_with(
+        store,
+        &account.profile.id,
+        cancelled,
+        rejected,
+        Some(account),
+        refresh_spotify_library_access,
+    )
+}
+
 fn prepare_with(
     store: &Store,
     profile: &str,
     cancelled: &AtomicBool,
     rejected: Option<&Credentials>,
+    refresh: impl FnOnce(&mut Credentials, &Profile, &AtomicBool, bool) -> Result<bool, ProviderError>,
+) -> Result<(Account, Credentials), AccessError> {
+    prepare_bound_with(store, profile, cancelled, rejected, None, refresh)
+}
+
+fn prepare_bound_with(
+    store: &Store,
+    profile: &str,
+    cancelled: &AtomicBool,
+    rejected: Option<&Credentials>,
+    expected: Option<&Account>,
     refresh: impl FnOnce(&mut Credentials, &Profile, &AtomicBool, bool) -> Result<bool, ProviderError>,
 ) -> Result<(Account, Credentials), AccessError> {
     check_cancelled(cancelled)?;
@@ -78,6 +105,9 @@ fn prepare_with(
     };
     check_cancelled(cancelled)?;
     let (account, mut credentials) = current_access(store, profile)?;
+    if expected.is_some_and(|expected| !account.same_binding(expected)) {
+        return Err(changed_connection());
+    }
     let force = rejected.is_some_and(|rejected| rejected == &credentials);
     let updated = refresh(&mut credentials, &account.profile, cancelled, force)
         .map_err(AccessError::Provider)?;
@@ -95,17 +125,12 @@ fn prepare_with(
         capabilities: account.capabilities,
         credentials,
     };
-    // The exchange has already succeeded. Save any rotated access before
-    // returning cancellation for the favorite request.
-    if store
-        .update_account_with_receipt(&session, &account, || Some(()))?
-        .is_none()
-    {
+    let Some(receipt) = store.update_account_with_receipt(&session, &account, || Some(()))? else {
         return Err(changed_connection());
-    }
+    };
     check_cancelled(cancelled)?;
     let (saved, credentials) = current_access(store, profile)?;
-    if credentials != session.credentials {
+    if !saved.same_binding(&receipt) || credentials != session.credentials {
         return Err(changed_connection());
     }
     Ok((saved, credentials))
@@ -122,11 +147,7 @@ fn current_access(store: &Store, profile: &str) -> Result<(Account, Credentials)
             message: "Подтвердите вход в Spotify заново.".into(),
         })
     })?;
-    // The vault lookup may have opened a newer reference than the account
-    // read. Use the pair only if the same binding is still current.
-    if store.account(provider, profile)?.as_ref() != Some(&account)
-        || store.account_revoked(&account)?
-    {
+    if !store.account_binding_is_current(&account)? {
         return Err(changed_connection());
     }
     Ok((account, credentials))
@@ -209,6 +230,50 @@ mod tests {
                 .store
                 .disconnect_account(ProviderId::Spotify, PROFILE, || Some(()));
         }
+    }
+
+    #[test]
+    fn account_bound_access_rejects_a_reconnected_profile_before_refresh() {
+        let session = session("same-access", "same-refresh", u64::MAX);
+        let fixture = Fixture::new(&session);
+        let store = &fixture.store;
+        let previous = store
+            .preferred_account(ProviderId::Spotify)
+            .unwrap()
+            .unwrap();
+        assert!(store.account_binding_is_current(&previous).unwrap());
+        let replacement = store
+            .update_account_with_receipt(&session, &previous, || Some(()))
+            .unwrap()
+            .unwrap();
+        assert!(!previous.same_binding(&replacement));
+        assert!(!store.account_binding_is_current(&previous).unwrap());
+        assert!(store.account_binding_is_current(&replacement).unwrap());
+
+        let result = prepare_bound_with(
+            store,
+            PROFILE,
+            &AtomicBool::new(false),
+            Some(&session.credentials),
+            Some(&previous),
+            |_, _, _, _| panic!("a new binding must not refresh for an old command"),
+        );
+        assert!(matches!(
+            result,
+            Err(AccessError::Provider(ProviderError {
+                kind: ErrorKind::InvalidInput,
+                ..
+            }))
+        ));
+        assert!(
+            store
+                .preferred_account(ProviderId::Spotify)
+                .unwrap()
+                .unwrap()
+                .same_binding(&replacement)
+        );
+        assert!(store.forget_music_account(&replacement).unwrap());
+        assert!(!store.account_binding_is_current(&replacement).unwrap());
     }
 
     #[test]

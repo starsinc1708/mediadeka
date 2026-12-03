@@ -76,6 +76,13 @@ impl CatalogBinding {
                 address: Some(address),
             });
         }
+        if object.provider == ProviderId::OpenSubsonic {
+            return Some(Self {
+                object,
+                profile: Some(profile.filter(|value| !value.is_empty())?),
+                address: None,
+            });
+        }
         let address = address
             .as_deref()
             .and_then(|address| public_address(&object, address))
@@ -104,7 +111,7 @@ impl CatalogBinding {
     }
 
     pub(crate) fn identity_scope(&self) -> &str {
-        if self.object.provider == ProviderId::Jellyfin {
+        if self.object.provider.is_profile_scoped() {
             self.access_scope()
         } else {
             ""

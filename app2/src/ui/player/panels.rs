@@ -23,6 +23,7 @@ impl PlayerBar {
             return false;
         }
         self.devices_open = false;
+        self.spotify_connect.dismiss();
         if let Some(focus) = self.devices_return.take() {
             window.focus(&focus, cx);
         }
@@ -38,7 +39,9 @@ impl PlayerBar {
             self.dismiss_sound_popover(window, cx);
             self.devices_open = true;
             window.focus(&self.devices_focus, cx);
-            self.command(cx, Playback::request_devices);
+            if self.playback.can_select_device() {
+                self.command(cx, Playback::request_devices);
+            }
             cx.notify();
         }
     }
@@ -51,7 +54,15 @@ impl PlayerBar {
             materials::Material::new(materials::Kind::SmokedGlass, materials::accent(cx))
                 .high_contrast(fluid_high_contrast(cx));
         let layout = MenuLayout::new(window, 310.);
-        let empty = self.playback.devices().is_empty();
+        let local_available = self.playback.can_select_device();
+        let local_rows = if local_available {
+            self.playback.devices().len()
+        } else {
+            0
+        };
+        let (spotify, spotify_rows) =
+            self.spotify_device_rows(layout, material, 620 + local_rows as isize, cx);
+        let (_, rule, _) = overlay::menu_colors(material);
         let panel = layout
             .frame("player-panel", "Устройство вывода", material)
             .role(Role::Group)
@@ -70,27 +81,36 @@ impl PlayerBar {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Устройство вывода"),
             )
-            .when(empty, |panel| {
+            .when(local_rows == 0, |panel| {
                 panel.child(
                     div()
                         .h(px(layout.item_height))
+                        .flex_none()
                         .flex()
                         .items_center()
                         .px(px(8.))
                         .text_size(px(13.))
                         .child(
-                            self.playback
-                                .error()
-                                .unwrap_or("Читаем доступные устройства…")
-                                .to_owned(),
+                            if local_available {
+                                self.playback
+                                    .error()
+                                    .unwrap_or("Читаем доступные устройства…")
+                            } else {
+                                "Системный вывод сейчас недоступен."
+                            }
+                            .to_owned(),
                         ),
                 )
             })
-            .child(self.device_rows(layout, material, cx));
+            .when(local_rows != 0, |panel| {
+                panel.child(self.device_rows(layout, material, cx))
+            })
+            .child(layout.rule(rule))
+            .child(spotify);
         Some(div().child(layout.place(
             self.devices_anchor.get(),
             true,
-            (1 + self.playback.devices().len().max(1), 0),
+            (1 + local_rows.max(1) + spotify_rows, 1),
             panel,
             self.fluid_motion && !self.reduced_motion && !fluid_high_contrast(cx),
             cx.listener(|bar, _, window, cx| {
@@ -135,7 +155,9 @@ impl PlayerBar {
                         let row = overlay::menu_item(row, layout, material, false);
                         overlay::menu_value(row, title.into(), selected).on_activate(cx.listener(
                             move |bar, _, _, cx| {
-                                bar.command(cx, |playback| playback.select_device(id.clone()))
+                                if bar.playback.can_select_device() {
+                                    bar.command(cx, |playback| playback.select_device(id.clone()));
+                                }
                             },
                         ))
                     }),

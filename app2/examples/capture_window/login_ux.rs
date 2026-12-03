@@ -122,6 +122,9 @@ async fn capture(
     )?;
 
     key(raw, "escape", cx)?;
+    capture_opensubsonic(view, raw, scene, output, cx)?;
+
+    key(raw, "escape", cx)?;
     view.update(cx, |view, window, cx| {
         view.select_connection_for_capture(ProviderId::YouTubeMusic, window, cx)
     })?;
@@ -177,6 +180,7 @@ async fn capture(
         serde_json::to_vec_pretty(&json!({
             "jellyfin_password_setup_visible": setup_visible,
             "jellyfin_password_error_visible": error_visible,
+            "opensubsonic_password_and_api_key": true,
             "youtube_empty_and_invalid": true,
             "youtube_invalid_input_focused": has_focus(&invalid, "youtube-session"),
             "youtube_help_overflow_dip": help_overflow,
@@ -185,6 +189,77 @@ async fn capture(
     )?;
     raw.update(cx, |_, window, _| window.remove_window())?;
     Ok(())
+}
+
+fn capture_opensubsonic(
+    view: WindowHandle<MainView>,
+    raw: AnyWindowHandle,
+    scene: Scene,
+    output: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    activate_control(raw, "opensubsonic", cx)?;
+    draw(
+        raw,
+        scene,
+        Some(&output.join("opensubsonic-password.png")),
+        cx,
+    )?;
+    let password = accessibility(raw, &output.join("opensubsonic-password.json"), cx)?;
+    ensure(
+        has_focus(&password, "opensubsonic-server")
+            && node_label(&password, "opensubsonic-username") == Some("Имя пользователя")
+            && node(&password, "opensubsonic-use-password")
+                .is_some_and(|choice| choice["aria"]["toggled"] == "True")
+            && node(&password, "opensubsonic-password")
+                .is_some_and(|input| input["aria"]["role"] == "PasswordInput")
+            && node(&password, "opensubsonic-api-key").is_none(),
+        "Форма OpenSubsonic не открылась в режиме пароля с фокусом на адресе.",
+    )?;
+
+    let server = "http://localhost:4533";
+    raw.update(cx, |_, window, cx| {
+        for character in server.chars() {
+            let character = character.to_string();
+            window.dispatch_keystroke(
+                Keystroke {
+                    key: character.clone(),
+                    key_char: Some(character),
+                    ..Default::default()
+                },
+                cx,
+            );
+        }
+        window.draw(cx).clear(cx);
+    })?;
+    activate_control(raw, "opensubsonic-use-api-key", cx)?;
+    draw(raw, scene, None, cx)?;
+    focus(raw, "opensubsonic-api-key", cx)?;
+    key(raw, "enter", cx)?;
+    draw(raw, scene, None, cx)?;
+    draw(
+        raw,
+        scene,
+        Some(&output.join("opensubsonic-api-key.png")),
+        cx,
+    )?;
+    let api_key = accessibility(raw, &output.join("opensubsonic-api-key.json"), cx)?;
+    ensure(
+        node(&api_key, "opensubsonic-use-api-key")
+            .is_some_and(|choice| choice["aria"]["toggled"] == "True")
+            && node(&api_key, "opensubsonic-server")
+                .is_some_and(|input| input["aria"]["value"] == server)
+            && node(&api_key, "opensubsonic-api-key")
+                .is_some_and(|input| input["aria"]["role"] == "PasswordInput")
+            && node(&api_key, "opensubsonic-password").is_none()
+            && node(&api_key, "opensubsonic-username").is_none()
+            && node_label(&api_key, "opensubsonic-field-error") == Some("Введите API-ключ.")
+            && has_focus(&api_key, "opensubsonic-api-key")
+            && view
+                .update(cx, |view, _, _| view.login_scroll_for_capture())?
+                .is_some_and(|(_, visible)| visible),
+        "Режим API-ключа не сохранил адрес или пустой ключ не получил пояснение.",
+    )
 }
 
 pub(super) async fn submit_invalid_youtube(

@@ -53,6 +53,43 @@ pub(super) const MIGRATION: &str = "
         binding_id INTEGER NOT NULL REFERENCES catalog_binding (binding_id)
     ) STRICT;";
 
+pub(super) const SCOPED_PROVIDER_MIGRATION: &str = "
+    CREATE TABLE catalog_binding_scoped (
+        binding_id INTEGER PRIMARY KEY,
+        entity_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        object_id TEXT NOT NULL,
+        native_key TEXT NOT NULL,
+        identity_scope TEXT NOT NULL,
+        profile_scope TEXT NOT NULL,
+        address TEXT,
+        CHECK ((provider IN ('jellyfin', 'opensubsonic') AND profile_scope <> ''
+                    AND identity_scope = profile_scope)
+            OR (provider NOT IN ('jellyfin', 'opensubsonic') AND identity_scope = '')),
+        UNIQUE (kind, provider, native_key, identity_scope, profile_scope),
+        FOREIGN KEY (entity_id, kind) REFERENCES catalog_entity (id, kind)
+    ) STRICT;
+    CREATE TABLE catalog_address_scoped (
+        address TEXT NOT NULL,
+        binding_id INTEGER NOT NULL REFERENCES catalog_binding_scoped (binding_id) ON DELETE CASCADE,
+        PRIMARY KEY (address, binding_id)
+    ) STRICT;
+    CREATE TABLE catalog_preference_scoped (
+        entity_id TEXT PRIMARY KEY NOT NULL REFERENCES catalog_entity (id),
+        binding_id INTEGER NOT NULL REFERENCES catalog_binding_scoped (binding_id)
+    ) STRICT;
+    INSERT INTO catalog_binding_scoped SELECT * FROM catalog_binding;
+    INSERT INTO catalog_address_scoped SELECT * FROM catalog_address;
+    INSERT INTO catalog_preference_scoped SELECT * FROM catalog_preference;
+    DROP TABLE catalog_preference;
+    DROP TABLE catalog_address;
+    DROP TABLE catalog_binding;
+    ALTER TABLE catalog_binding_scoped RENAME TO catalog_binding;
+    ALTER TABLE catalog_address_scoped RENAME TO catalog_address;
+    ALTER TABLE catalog_preference_scoped RENAME TO catalog_preference;
+    CREATE INDEX catalog_binding_entity ON catalog_binding (entity_id);";
+
 impl Store {
     pub(crate) fn resolve_catalog_binding(&self, binding: &CatalogBinding) -> Result<CatalogId> {
         let binding = binding.checked().ok_or(StoreError::InvalidData)?;

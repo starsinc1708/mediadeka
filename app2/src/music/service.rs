@@ -149,6 +149,9 @@ pub(super) fn cached_links(
     region: &str,
     object: &ObjectRef,
 ) -> Result<Vec<ConfirmedLink>, crate::storage::StoreError> {
+    if object.provider == ProviderId::OpenSubsonic {
+        return Ok(Vec::new());
+    }
     Ok(store
         .music_match::<MatchSnapshot>(region, object)?
         .map_or_else(Vec::new, |snapshot| snapshot.links))
@@ -268,6 +271,10 @@ fn load(
         emit(PageUpdate::Data(page.clone()));
         page
     };
+
+    if object.provider == ProviderId::OpenSubsonic {
+        return Ok(());
+    }
 
     let source = source_link(&page.page);
     let has_source = source.is_some();

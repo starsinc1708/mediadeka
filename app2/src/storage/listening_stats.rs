@@ -172,22 +172,25 @@ impl Store {
                 }
                 let transport = checkpoint.account.as_ref();
                 let explicit = listening_metadata_scope(&checkpoint.playlist, &checkpoint.track);
-                let jellyfin = checkpoint.playlist.provider() == Some(ProviderId::Jellyfin)
-                    || LikeIdentity::from_track(&checkpoint.playlist, &checkpoint.track)
-                        .is_some_and(|identity| identity.provider == Some(ProviderId::Jellyfin));
+                let private_provider = checkpoint
+                    .playlist
+                    .provider()
+                    .or_else(|| {
+                        LikeIdentity::from_track(&checkpoint.playlist, &checkpoint.track)
+                            .and_then(|identity| identity.provider)
+                    })
+                    .filter(|provider| provider.is_profile_scoped());
+                let requires_profile = explicit.is_some() || private_provider.is_some();
                 let matches_metadata = |account: &Account| {
                     explicit.as_ref().is_none_or(|(provider, profile)| {
                         account.provider == *provider && account.profile.id == profile.as_ref()
-                    }) && (!jellyfin || account.provider == ProviderId::Jellyfin)
+                    }) && private_provider.is_none_or(|provider| account.provider == provider)
                 };
                 let metadata = checkpoint.metadata_account.as_ref().or_else(|| {
-                    transport.filter(|account| {
-                        (explicit.is_some() || jellyfin) && matches_metadata(account)
-                    })
+                    transport.filter(|account| requires_profile && matches_metadata(account))
                 });
-                if metadata.map_or(explicit.is_some() || jellyfin, |account| {
-                    !matches_metadata(account)
-                }) || !current_account(&mut active_account, transport)?
+                if metadata.map_or(requires_profile, |account| !matches_metadata(account))
+                    || !current_account(&mut active_account, transport)?
                     || !current_account(&mut active_account, metadata)?
                 {
                     continue;

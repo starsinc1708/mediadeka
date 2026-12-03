@@ -410,6 +410,21 @@ impl Store {
         )?)
     }
 
+    pub(crate) fn account_binding_is_current(&self, account: &Account) -> Result<bool> {
+        Ok(self.connect()?.query_row(
+            "SELECT EXISTS (SELECT 1 FROM account_source JOIN account USING (provider, profile_id)
+             WHERE provider=?1 AND profile_id=?2 AND credential_ref=?3
+               AND NOT EXISTS (SELECT 1 FROM music_revoked
+                 WHERE provider=?1 AND profile_id=?2 AND credential_ref=?3))",
+            params![
+                account.provider.as_str(),
+                account.profile.id,
+                account.credential_ref
+            ],
+            |row| row.get(0),
+        )?)
+    }
+
     pub(crate) fn music_match<T: DeserializeOwned>(
         &self,
         region: &str,

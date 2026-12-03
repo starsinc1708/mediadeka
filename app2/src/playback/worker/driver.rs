@@ -24,6 +24,7 @@ use async_channel::Sender;
 use super::super::{
     DEFAULT_AUDIO_DEVICE, dlna,
     mpv::{Event, Mpv},
+    relay::Relay,
     soloist::SoloistPlayback,
 };
 use super::{Command, Failure, Frame, Message, Signals, SleepTimer, SoundDetails, Status};
@@ -65,6 +66,7 @@ struct MpvFile {
     paused: bool,
     buffering: bool,
     _lease: Option<Arc<tempfile::TempPath>>,
+    relay: Option<Relay>,
 }
 
 pub(super) fn run(
@@ -545,6 +547,15 @@ impl Driver {
     }
 
     fn poll(&mut self) {
+        if self
+            .file
+            .as_ref()
+            .and_then(|file| file.relay.as_ref())
+            .is_some_and(Relay::stopped)
+        {
+            self.start_failed("Подключение OpenSubsonic изменилось.".into());
+            return;
+        }
         while let Some(event) = self.mpv.as_ref().and_then(Mpv::next_event) {
             let result = self.event(event);
             if let Err(error) = result {

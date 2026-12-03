@@ -20,11 +20,11 @@ use librespot_core::SpotifyUri;
 use crate::{
     music::sound::{self, AlternateStream},
     playback::{
-        AudioQuality, QueueEntry, SoundSource,
+        AudioQuality, QueueEntry, SoundSource, is_opensubsonic_track,
         soloist::{Preparation, SoloistAudio},
     },
     playlist::Media,
-    providers::{self, ProviderId, StreamOffer},
+    providers::{self, OpenSubsonicStream, ProviderId, StreamOffer},
     storage::{Account, Store, StoreError, listening_metadata_scope},
 };
 
@@ -38,6 +38,7 @@ pub(in crate::playback::worker) enum Input {
         url: String,
         headers: Vec<(String, String)>,
     },
+    OpenSubsonic(Box<OpenSubsonicStream>),
     Soloist(SoloistAudio),
 }
 
@@ -94,7 +95,7 @@ impl Resolver {
                     if request.cancelled.load(Ordering::Acquire) {
                         continue;
                     }
-                    let input = match resolve(&request, || {
+                    let input = match resolve(&request, Store::open_default, || {
                         let _ = sender.send(Message::Downloading {
                             generation: request.generation,
                         });
@@ -185,7 +186,11 @@ enum Route {
     Download(Box<download::Plan>),
 }
 
-fn resolve(request: &Resolve, download_started: impl FnOnce()) -> Result<Route, Failure> {
+fn resolve(
+    request: &Resolve,
+    open_store: impl FnOnce() -> Result<Store, StoreError>,
+    download_started: impl FnOnce(),
+) -> Result<Route, Failure> {
     let mut decision = Decision::new(
         &request.cancelled,
         &request.rejected,
@@ -196,7 +201,15 @@ fn resolve(request: &Resolve, download_started: impl FnOnce()) -> Result<Route, 
         return Ok(Route::Ready(Box::new(file)));
     }
     decision.check_cancelled()?;
-    let store = Store::open_default();
+    let store = open_store();
+    if is_opensubsonic_track(&request.entry.playlist, &request.entry.track) {
+        let store = store.map_err(|error| format!("Профиль: {error}"))?;
+        if let Some(stream) = decision.streams(&store, &request.entry, None)? {
+            return Ok(Route::Ready(Box::new(decision.accept(stream))));
+        }
+        decision.note("Не удалось получить оригинал OpenSubsonic.".into());
+        return Err(Failure::Track(decision.notes.join(" · ")));
+    }
     if let Ok(store) = &store
         && album::is_entry(&request.entry)
     {
@@ -416,6 +429,24 @@ impl<'a> Decision<'a> {
             .connected_source()
             .filter(|(provider, _)| *provider == origin)
             .and_then(|(_, profile)| profile);
+        if origin == ProviderId::OpenSubsonic {
+            let Some(profile) = explicit_profile.filter(|profile| !profile.is_empty()) else {
+                self.note("Для записи OpenSubsonic не указан профиль.".into());
+                return Ok(None);
+            };
+            let candidate = Candidate::Provider {
+                provider: origin,
+                profile: profile.to_owned(),
+                id: recording.id,
+            };
+            return self.direct(
+                store,
+                entry,
+                candidate,
+                "Полный поток исходной площадки",
+                &mut None,
+            );
+        }
         let account = match explicit_profile {
             Some(profile) => store.account(origin, profile),
             None => store.preferred_account(origin),
@@ -525,6 +556,16 @@ impl<'a> Decision<'a> {
         else {
             unreachable!("direct playback requires a provider");
         };
+        if *provider == ProviderId::OpenSubsonic
+            && (!matches!(
+                entry.playlist.connected_source(),
+                Some((ProviderId::OpenSubsonic, Some(bound)))
+                    if !bound.is_empty() && bound == profile
+            ) || !sound::recording(&entry.playlist, &entry.track)
+                .is_some_and(|track| track.provider == *provider && track.id == *id))
+        {
+            return Ok(None);
+        }
         if providers::downloads::PROVIDERS.contains(provider)
             && !self.downloads.contains(&candidate)
             && !self.rejected(&Candidate::Download(*provider))
@@ -594,6 +635,9 @@ impl<'a> Decision<'a> {
                         account,
                     ))
                 }
+                StreamOffer::OpenSubsonic(stream) => {
+                    Ok((Input::OpenSubsonic(stream), None, None, account))
+                }
                 StreamOffer::Preview => Err("Площадка предложила только отрывок.".into()),
             }
         })();
@@ -636,11 +680,14 @@ fn bound_credentials(store: &Store, account: &Account) -> Result<providers::Cred
         .credentials(account)
         .map_err(|error| error.to_string())?
         .ok_or("Вход в профиль нужно подтвердить заново.")?;
-    if !store
-        .account(account.provider, &account.profile.id)
-        .map_err(|error| error.to_string())?
-        .is_some_and(|active| active.same_binding(account))
-    {
+    let current = if account.provider == ProviderId::OpenSubsonic {
+        store.account_binding_is_current(account)
+    } else {
+        store
+            .account(account.provider, &account.profile.id)
+            .map(|active| active.is_some_and(|active| active.same_binding(account)))
+    };
+    if !current.map_err(|error| error.to_string())? {
         return Err("Привязка профиля изменилась во время выбора источника.".into());
     }
     Ok(credentials)

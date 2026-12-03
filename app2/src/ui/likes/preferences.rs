@@ -2,6 +2,7 @@ use gpui::{Context, Div, div, prelude::*, px};
 use guise::{Button, Variant};
 
 use crate::{
+    providers::ProviderId,
     state::HomeView,
     storage::{LocalChange, Store},
     ui::{MainView, components::heading},
@@ -47,7 +48,13 @@ impl MainView {
             .child(
                 div().flex().flex_wrap().gap(px(6.)).children(
                     std::iter::once(None)
-                        .chain(home.accounts.iter().map(|account| Some(account.provider)))
+                        .chain(
+                            home.accounts
+                                .iter()
+                                .map(|account| account.provider)
+                                .filter(|provider| *provider != ProviderId::OpenSubsonic)
+                                .map(Some),
+                        )
                         .enumerate()
                         .map(|(index, provider)| {
                             let name = display_name(provider);
@@ -55,7 +62,11 @@ impl MainView {
                             let has_other_active = self.likes.defaults.iter().any(|other| {
                                 *other != provider
                                     && other.is_none_or(|id| {
-                                        home.accounts.iter().any(|account| account.provider == id)
+                                        id != ProviderId::OpenSubsonic
+                                            && home
+                                                .accounts
+                                                .iter()
+                                                .any(|account| account.provider == id)
                                     })
                             });
                             let enabled = interactive

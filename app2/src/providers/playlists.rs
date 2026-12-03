@@ -4,7 +4,7 @@ use crate::model::reference::valid_playlist_id;
 use crate::model::{Playlist, PlaylistTrack};
 
 use super::{
-    Credentials, ErrorKind, ProviderError, ProviderId, jellyfin, soundcloud, spotify,
+    Credentials, ErrorKind, ProviderError, ProviderId, jellyfin, opensubsonic, soundcloud, spotify,
     transport::check_cancelled, yandex, youtube,
 };
 
@@ -68,6 +68,9 @@ pub(crate) fn read_playlist_with_progress(
                 access_token,
             }),
         ) => jellyfin::playlist(server, device, access_token, id, cancelled, progress),
+        (ProviderId::OpenSubsonic, Some(credential @ Credentials::OpenSubsonic { .. })) => {
+            opensubsonic::playlist(credential, id, cancelled)
+        }
         _ => Err(no_connection(provider)),
     };
     if credentials.is_none()

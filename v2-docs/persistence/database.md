@@ -4,6 +4,8 @@ status: implemented
 type: architecture
 sources:
   - app2/src/storage.rs
+  - app2/src/storage/catalog_identity.rs
+  - app2/src/music/catalog_identity.rs
   - app2/src/storage/credential_cleanup.rs
   - app2/src/storage/home_cache.rs
   - app2/src/storage/history.rs
@@ -34,6 +36,7 @@ used_by:
   - gui.interaction
   - cache.architecture
   - security.credentials
+  - integrations.opensubsonic
 ---
 
 # База данных
@@ -72,6 +75,10 @@ journal_mode = WAL;
 - `account_source` допускает один подключённый профиль на площадку.
   При смене привязки или отключении SQLite удаляет только домашний снимок
   прежнего аккаунта. Гостевой снимок сохраняется.
+- Для привязок каталога артистов и альбомов Jellyfin и OpenSubsonic
+  `catalog_binding` требует непустой `profile_scope`, совпадающий с
+  `identity_scope`. При миграции сохраняются сущности, ID привязок, адреса
+  и предпочтительные привязки. Привязка OpenSubsonic хранится без адреса.
 - `credential_staging` хранит цели незавершённых записей vault.
   `credential_cleanup` хранит цели для удаления после замены или отключения.
   Транзакция публикации удаляет новую цель из staging и добавляет
@@ -157,7 +164,7 @@ journal_mode = WAL;
 | --- | --- |
 | Аккаунты | `account`, `startup`, `account_source`, `credential_staging`, `credential_cleanup`, `music_revoked` |
 | Избранное | `liked_local_record`, `liked_remote_change`, `confirmed_track_link`, `like_destinations` |
-| Каталог | `home_cache`, `music_snapshot`, `music_match`, `music_public_alias` |
+| Каталог | `home_cache`, `music_snapshot`, `music_match`, `music_public_alias`, `catalog_entity`, `catalog_binding`, `catalog_address`, `catalog_preference` |
 | Медиатека | `local_playlist`, `local_playlist_folder`, `local_playlist_track`, `favorite_track`, `local_tag_cache`, `local_tag_cache_budget`, `smart_playlist` |
 | История | `listening_history`, `collection_listening`, `queue_resume`, `local_video_resume` |
 | Статистика | `listening_stats_play`, `listening_stats_day`, `listening_stats_credit`, представления `visible_listening_stats_day` и `listening_stats_active_profile` |

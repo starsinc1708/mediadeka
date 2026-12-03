@@ -13,7 +13,7 @@ pub(super) fn cached_variants(
     origin: &ObjectRef,
     accounts: &[Account],
 ) -> BTreeMap<ProviderId, Variant> {
-    if origin.provider == ProviderId::Jellyfin {
+    if origin.provider.is_profile_scoped() {
         return BTreeMap::new();
     }
     let links =
@@ -27,7 +27,7 @@ pub(super) fn cached_variants(
             is_release(address)
                 && link.platform == address.provider.as_str()
                 && address.provider != origin.provider
-                && address.provider != ProviderId::Jellyfin
+                && !address.provider.is_profile_scoped()
         }) else {
             continue;
         };

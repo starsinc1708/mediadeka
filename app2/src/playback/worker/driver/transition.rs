@@ -252,6 +252,7 @@ impl Driver {
             paused: false,
             buffering: false,
             _lease: source.lease.clone(),
+            relay: None,
         };
         self.promote(file, source, handoff);
         Ok(true)
@@ -302,6 +303,7 @@ impl Driver {
                 paused: false,
                 buffering: false,
                 _lease: None,
+                relay: None,
             },
             opened_at: Instant::now(),
             fade: None,

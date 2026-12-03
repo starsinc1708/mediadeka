@@ -71,7 +71,7 @@ impl TorrServerStream {
         })
     }
 
-    pub(super) fn input(&self) -> &str {
+    pub(in crate::playback) fn input(&self) -> &str {
         &self.url
     }
     pub(super) fn key(&self) -> [u8; 32] {

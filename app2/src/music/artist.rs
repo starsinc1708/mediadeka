@@ -266,8 +266,8 @@ fn edition_match(
         && (barcode(a.metadata.barcode.as_deref())
             .zip(barcode(b.metadata.barcode.as_deref()))
             .is_some_and(|(a, b)| a == b)
-            || (a.object.provider != ProviderId::Jellyfin
-                && b.object.provider != ProviderId::Jellyfin
+            || (!a.object.provider.is_profile_scoped()
+                && !b.object.provider.is_profile_scoped()
                 && editions.iter().any(|(left, right)| {
                     (left == &a.object && right == &b.object)
                         || (left == &b.object && right == &a.object)

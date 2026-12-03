@@ -93,6 +93,7 @@ fn live_stage5_soundcloud_original_candidates() {
                 format!("full {:?} {:?}", stream.codec, stream.bitrate_kbps)
             }
             Ok(StreamOffer::Preview) => "preview".to_owned(),
+            Ok(StreamOffer::OpenSubsonic(_)) => panic!("unexpected OpenSubsonic stream"),
             Err(error) => error.to_string(),
         };
         println!("  Direct stream: {stream}");

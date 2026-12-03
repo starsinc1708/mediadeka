@@ -15,7 +15,7 @@ use crate::{
     providers::ProviderId,
     ui::{
         Escape, MainView,
-        assets::{BRAND_MARKS, provider_index},
+        assets::{colored_mark, colored_provider_mark},
         components::{
             Activate, button,
             overlay::{self, MenuLayout},
@@ -529,10 +529,11 @@ pub(super) fn liked_marks(scopes: &[Scope], index: usize) -> Div {
 }
 
 fn scope_mark(scope: &Scope, edge: f32, monochrome: bool) -> impl IntoElement {
-    let path = scope.provider().map_or("mediadeka.svg", |provider| {
-        BRAND_MARKS[provider_index(provider)]
-    });
-    crate::ui::assets::colored_mark(path, px(edge), monochrome)
+    if let Some(provider) = scope.provider() {
+        colored_provider_mark(provider, px(edge), monochrome)
+    } else {
+        colored_mark("mediadeka.svg", px(edge), monochrome).into_any_element()
+    }
 }
 
 struct ColumnDrag;

@@ -27,6 +27,7 @@ depends_on: []
 used_by:
   - gui.desktop-controls
   - integrations.release-updates
+  - integrations.spotify-connect
   - architecture.overview
   - runtime.graceful-shutdown
   - gui.navigation

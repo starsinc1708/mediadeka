@@ -95,6 +95,10 @@ pub(crate) fn set(
             liked,
             cancelled,
         ),
+        Credentials::OpenSubsonic { .. } => Err(ProviderError::new(
+            super::ErrorKind::Unavailable,
+            "Изменение избранного на сервере OpenSubsonic недоступно.",
+        )),
     }
 }
 

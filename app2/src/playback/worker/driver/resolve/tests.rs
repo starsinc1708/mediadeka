@@ -52,7 +52,7 @@ fn cancellation_stops_the_decision_before_provider_work() {
         prefetched: None,
     };
     assert!(
-        matches!(resolve(&request, || {}), Err(Failure::Track(message)) if message.contains("отменён"))
+        matches!(resolve(&request, Store::open_default, || {}), Err(Failure::Track(message)) if message.contains("отменён"))
     );
 }
 

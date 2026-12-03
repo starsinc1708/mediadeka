@@ -87,9 +87,7 @@ impl<'a> Recording<'a> {
                     original: other_original,
                 },
             ) if provider == other_provider => {
-                if *provider == ProviderId::Jellyfin
-                    && (profile.is_none() || profile != other_profile)
-                {
+                if provider.is_profile_scoped() && (profile.is_none() || profile != other_profile) {
                     return false;
                 }
                 std::iter::once(id.as_ref()).chain(*original).any(|id| {

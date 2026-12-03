@@ -150,10 +150,11 @@ impl Prefetch {
     ) {
         // Audio preparation follows the actual next occurrence. A local file
         // already needs no network preparation.
-        let next = entries
-            .into_iter()
-            .next()
-            .filter(|entry| sound::recording(&entry.playlist, &entry.track).is_some());
+        let next = entries.into_iter().next().filter(|entry| {
+            sound::recording(&entry.playlist, &entry.track).is_some_and(|recording| {
+                recording.provider != crate::providers::ProviderId::OpenSubsonic
+            })
+        });
         if self
             .upcoming
             .as_ref()
