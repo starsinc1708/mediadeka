@@ -20,15 +20,18 @@ use super::{
 
 const LOAD_TIMEOUT: Duration = Duration::from_secs(35);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(75);
+const UNCENSORED_LOAD_TIMEOUT: Duration = Duration::from_secs(8);
 
 pub(super) struct Pending {
     entry: QueueEntry,
+    position: f64,
     started_at: Instant,
     room_account: Option<Account>,
     selected: Option<Selected>,
     rejected: Vec<(Candidate, String)>,
     setup_failed: bool,
     prefetched: Option<Ticket>,
+    uncensored_deadline: Option<Instant>,
     downloading: bool,
 }
 
@@ -49,6 +52,7 @@ impl Driver {
         self.opening = Some(started_at);
         self.pending = Some(Pending {
             entry,
+            position: self.frame.position,
             started_at,
             room_account: None,
             selected: Some(Selected {
@@ -61,6 +65,7 @@ impl Driver {
             rejected: Vec::new(),
             setup_failed: false,
             prefetched: None,
+            uncensored_deadline: None,
             downloading: false,
         });
     }
@@ -79,6 +84,7 @@ impl Driver {
         self.frame.seekable = false;
         self.frame.output = None;
         self.frame.source = None;
+        self.frame.uncensored = false;
         self.frame.sound = Default::default();
         self.frame.soloist_setup_required = false;
         if self.dlna.active.as_ref().is_some_and(|active| {
@@ -110,12 +116,14 @@ impl Driver {
             .and_then(|prefetch| prefetch.take(&entry));
         self.pending = Some(Pending {
             entry,
+            position,
             started_at,
             room_account: None,
             selected: None,
             rejected: Vec::new(),
             setup_failed: false,
             prefetched,
+            uncensored_deadline: None,
             downloading: false,
         });
         if let Some(local) = local? {
@@ -156,12 +164,14 @@ impl Driver {
         self.frame.position = position;
         self.pending = Some(Pending {
             entry,
+            position,
             started_at: Instant::now(),
             room_account: Some(account),
             selected: None,
             rejected: Vec::new(),
             setup_failed: false,
             prefetched: None,
+            uncensored_deadline: None,
             downloading: false,
         });
         if self.resolver.is_none() {
@@ -186,7 +196,8 @@ impl Driver {
             room_account: pending.room_account.clone(),
             rejected: pending.rejected.clone(),
             setup_failed: pending.setup_failed,
-            prefetched: pending.prefetched.take(),
+            prefetched: pending.prefetched.clone(),
+            prefer_uncensored: self.prefer_uncensored,
             cancelled: Arc::clone(&cancelled),
         })?;
         self.cancelled = Some(cancelled);
@@ -197,6 +208,7 @@ impl Driver {
     pub(super) fn load(&mut self, input: Resolved) -> Result<(), String> {
         let volume = Self::percent(self.frame.volume);
         let account = input.account;
+        let started_at = Instant::now();
         #[cfg(all(test, windows))]
         let failed_stream = self
             .direct_failure_url
@@ -204,6 +216,10 @@ impl Driver {
             .filter(|_| matches!(input.source, SoundSource::Stream(_)))
             .map(str::to_owned);
         if let Some(pending) = &mut self.pending {
+            pending.uncensored_deadline = input
+                .candidate
+                .is_uncensored()
+                .then(|| started_at + UNCENSORED_LOAD_TIMEOUT);
             pending.selected = Some(Selected {
                 candidate: input.candidate,
                 source: input.source,
@@ -214,7 +230,7 @@ impl Driver {
             pending.downloading = false;
         }
         self.frame.sound.reason = Some(input.reason);
-        self.opening = Some(Instant::now());
+        self.opening = Some(started_at);
         let position = self.frame.position;
         let (id, relay) = match input.input {
             Input::Mpv { url, headers } => {
@@ -280,6 +296,14 @@ impl Driver {
         {
             let setup_required = matches!(error, Failure::SoloistSetup(_));
             pending.setup_failed |= setup_required;
+            pending.uncensored_deadline = None;
+            if candidate.is_uncensored() {
+                self.frame.position = pending.position;
+                self.frame.duration = None;
+                self.frame.seekable = false;
+                self.frame.output = None;
+                self.frame.sound.quality = None;
+            }
             let reason = format!("{}: {}", source.label(), error.into_message());
             pending.rejected.push((candidate, reason.clone()));
             match self.stop_input().and_then(|_| self.resolve()) {
@@ -304,6 +328,15 @@ impl Driver {
     }
 
     pub(super) fn opening_expired(&self) -> bool {
+        if self.frame.status == Status::Loading
+            && self
+                .pending
+                .as_ref()
+                .and_then(|pending| pending.uncensored_deadline)
+                .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            return true;
+        }
         let timeout = if self
             .pending
             .as_ref()
@@ -331,6 +364,7 @@ impl Driver {
                 MeasuredPlay::new(pending.entry, account, metadata_account, Instant::now())
             });
             self.frame.source = Some(source);
+            self.frame.uncensored = candidate.is_uncensored();
             self.frame.sound.time_to_sound_ms = Some(
                 pending
                     .started_at

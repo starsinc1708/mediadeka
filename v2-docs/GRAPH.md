@@ -88,6 +88,7 @@ flowchart TD
     sound --> database
     sound --> dlna
     sound --> localization
+    sound -.-> provider
     listeningRoom --> sound
     listeningRoom --> openSubsonic
     listeningRoom --> database

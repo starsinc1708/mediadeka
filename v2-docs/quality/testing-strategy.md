@@ -11,6 +11,7 @@ sources:
   - docs/QUALITY.md
   - app2/examples/capture_window.rs
   - app2/examples/capture_window/localization.rs
+  - app2/src/playback/worker/driver/resolve/uncensored_native.rs
   - app2/examples/capture_window/silent_player.rs
   - app2/examples/capture_window/silent_player/porcelain.rs
   - app2/examples/capture_window/silent_player/volume.rs
@@ -366,6 +367,18 @@ WASAPI Application Loopback выделяет звук дерева процес�
 воспроизведение требует отдельного безопасного аудиовыхода. Замер пика
 подтверждает наличие звука. Для паузы между треками, сведения и эквалайзера
 нужны последовательные PCM-сэмплы и указание фактически проверенного backend.
+- `capture-window --uncensored-settings <каталог кадров>` проверяет выключенный
+  по умолчанию переключатель через интерфейс и применение предпочтения в новом
+  процессе с тем же временным профилем.
+- `cargo test --locked --features capture --lib windows_uncensored_playback_keeps_queue_and_falls_back -- --ignored --nocapture`
+  проверяет заместитель и исходную запись через локальную имитацию Яндекс Музыки.
+  Для Windows разместить `libmpv-2.dll` рядом с тестовым исполняемым файлом.
+  Сценарий использует выход `null` и синтетический WAV. Он проверяет сохранение
+  элемента очереди, возврат к исходной записи при отказе до начала звука,
+  появление доступной метки в основном плеере и её исчезновение после
+  перехода на обычную запись.
+  Проверка того, какие варианты реальной записи содержат запикивание, выполняется
+  отдельно на разрешённом профиле.
 [Контракты настольного звука](../media/desktop-sound.md).
 
 ## Совместное прослушивание

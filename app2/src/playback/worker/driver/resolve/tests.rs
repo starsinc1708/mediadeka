@@ -51,6 +51,7 @@ fn cancellation_stops_the_decision_before_provider_work() {
         rejected: Vec::new(),
         setup_failed: false,
         prefetched: None,
+        prefer_uncensored: false,
     };
     assert!(
         matches!(resolve(&request, Store::open_default, || {}), Err(Failure::Track(message)) if message.contains("отменён"))
@@ -85,6 +86,68 @@ fn album_fallback_skips_attempted_original_but_keeps_another_exact_recording() {
         Ok(None)
     ));
     assert_eq!(decision.downloads, [source("222")]);
+}
+
+#[test]
+fn rejected_uncensored_yandex_recording_keeps_the_ordinary_provider_candidate() {
+    let cancelled = AtomicBool::new(false);
+    let replacement = Candidate::UncensoredYandex {
+        profile: "7".into(),
+        id: "149665384".into(),
+    };
+    let normal = Candidate::Provider {
+        provider: ProviderId::YandexMusic,
+        profile: "7".into(),
+        id: "149360077".into(),
+    };
+    let rejected = [(replacement.clone(), String::new())];
+    let decision = Decision::new(&cancelled, &rejected, false, Preparation::Playback);
+
+    assert!(decision.rejected(&replacement));
+    assert!(!decision.rejected(&normal));
+}
+
+#[test]
+fn yandex_origin_account_respects_the_playlist_profile() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let db = rusqlite::Connection::open(directory.path().join("mediadeka.sqlite3")).unwrap();
+    db.execute_batch(
+        "INSERT INTO account VALUES ('yandex-music', '7', 'Fixture',
+            '{\"home\":false,\"profile_selection\":false,\"device_code\":false}', 'binding');
+         INSERT INTO account_source VALUES ('yandex-music', '7');",
+    )
+    .unwrap();
+    let provider = ProviderId::YandexMusic;
+    let mut entry = entry();
+    entry.playlist = PlaylistKey::Source {
+        provider,
+        id: "fixture".into(),
+        profile: Some("8".into()),
+    };
+    assert!(origin_account(&store, &entry, provider).unwrap().is_none());
+    entry.playlist = PlaylistKey::Source {
+        provider,
+        id: "fixture".into(),
+        profile: Some("7".into()),
+    };
+    assert_eq!(
+        origin_account(&store, &entry, provider)
+            .unwrap()
+            .unwrap()
+            .profile
+            .id,
+        "7"
+    );
+    entry.playlist = PlaylistKey::Local(1);
+    assert_eq!(
+        origin_account(&store, &entry, provider)
+            .unwrap()
+            .unwrap()
+            .profile
+            .id,
+        "7"
+    );
 }
 
 #[test]

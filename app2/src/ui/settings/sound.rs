@@ -1,6 +1,7 @@
 mod equalizer;
 
 use gpui::{Context, Div, Role, Stateful, Task, Toggled, div, prelude::*, px};
+use guise::{Size, Switch};
 
 use crate::{
     playback::{ReplayGain, SoundPreferences},
@@ -12,8 +13,10 @@ use crate::{
             glass_control::{Material, Tone},
             heading,
         },
+        design_system::controls::switch_color,
         fluid_glass::tokens::{radius, size, space, text},
         music::status,
+        theme::secondary,
     },
 };
 
@@ -90,6 +93,19 @@ impl MainView {
         self.run_sound_settings(Work::Load, cx);
     }
 
+    #[cfg(all(windows, feature = "capture"))]
+    pub fn load_sound_settings_for_capture(&mut self, cx: &mut Context<Self>) {
+        self.load_sound_settings(cx);
+    }
+
+    #[cfg(all(windows, feature = "capture"))]
+    pub fn prefer_uncensored_for_capture(&self) -> Option<bool> {
+        self.sound_settings
+            .preferences
+            .as_ref()
+            .map(|preferences| preferences.prefer_uncensored)
+    }
+
     fn save_sound_settings(&mut self, preferences: SoundPreferences, cx: &mut Context<Self>) {
         if self.sound_settings.task.is_some() || self.sound_settings.pending.is_some() {
             return;
@@ -146,6 +162,7 @@ impl MainView {
             .when_some(settings.preferences.as_ref(), |section, preferences| {
                 section
                     .child(self.transition_settings(preferences, enabled, glass, cx))
+                    .child(self.uncensored_setting(preferences, enabled, glass, cx))
                     .child(self.equalizer_settings(preferences, enabled, interactive, glass, cx))
             })
             .when(
@@ -206,6 +223,56 @@ impl MainView {
             .when_some(settings.error.as_deref(), |section, error| {
                 section.child(status("sound-settings-error", error.to_owned()))
             })
+    }
+
+    fn uncensored_setting(
+        &self,
+        preferences: &SoundPreferences,
+        interactive: bool,
+        glass: Material,
+        cx: &Context<Self>,
+    ) -> Div {
+        let label = crate::tr!("settings.prefer-uncensored");
+        let description = crate::tr!("settings.prefer-uncensored-description");
+        let checked = preferences.prefer_uncensored;
+        let control = button("settings-prefer-uncensored", label, 1_110)
+            .role(Role::Switch)
+            .tab_stop(interactive)
+            .aria_toggled(Toggled::from(checked))
+            .aria_description(description)
+            .min_h(px(size::SM))
+            .gap(px(space::SM))
+            .px(px(space::XS))
+            .rounded(px(radius::CONTROL))
+            .text_size(px(text::METADATA))
+            .child(label)
+            .child(
+                Switch::new("settings-prefer-uncensored-switch")
+                    .size(Size::Sm)
+                    .color(switch_color(glass))
+                    .checked(checked)
+                    .disabled(!interactive),
+            )
+            .when(interactive, |control| {
+                control.on_activate(cx.listener(|view, _, _, cx| {
+                    if let Some(mut preferences) = view.sound_settings.preferences.clone() {
+                        preferences.prefer_uncensored = !preferences.prefer_uncensored;
+                        view.save_sound_settings(preferences, cx);
+                    }
+                }))
+            });
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(space::XS))
+            .child(glass.paint_enabled(control, Tone::Quiet, interactive))
+            .child(
+                div()
+                    .text_size(px(text::METADATA))
+                    .text_color(secondary())
+                    .child(description),
+            )
     }
 
     fn transition_settings(

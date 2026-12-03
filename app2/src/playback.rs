@@ -260,6 +260,7 @@ pub(crate) struct Playback {
     collection: Option<CollectionListening>,
     collection_update: Option<CollectionProgressUpdate>,
     prefetched_near_end: bool,
+    prefer_uncensored: bool,
     transition_preferences: TransitionPreferences,
     resume_position: Option<f64>,
     video_holds_audio: bool,
@@ -334,6 +335,20 @@ impl Playback {
 
     pub(crate) fn sound_source(&self) -> Option<&SoundSource> {
         self.frame.source.as_ref()
+    }
+
+    pub(crate) fn is_uncensored(&self) -> bool {
+        self.frame.generation == self.generation
+            && self.frame.uncensored
+            && self.frame.source == Some(SoundSource::Stream(ProviderId::YandexMusic))
+            && matches!(
+                self.frame.status,
+                Status::Playing | Status::Paused | Status::Loading
+            )
+    }
+
+    pub(crate) fn set_prefer_uncensored(&mut self, prefer: bool) {
+        self.prefer_uncensored = prefer;
     }
 
     pub(crate) fn audio_quality(&self) -> Option<&AudioQuality> {
@@ -1125,12 +1140,14 @@ impl Playback {
             .filter(|timer| timer.for_generation(self.generation));
         self.frame.soloist_setup_required = false;
         self.frame.source = None;
+        self.frame.uncensored = false;
         self.frame.sound = SoundDetails::default();
         self.send(Command::Load {
             entry: Box::new(entry),
             position,
             requested_at,
             transition_preferences: self.transition_preferences,
+            prefer_uncensored: self.prefer_uncensored,
             automatic: automatic_from.is_some(),
         });
         self.update_prefetch(false);

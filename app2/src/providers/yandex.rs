@@ -13,6 +13,7 @@ mod streams;
 pub(crate) mod suppression;
 #[cfg(all(test, windows))]
 pub(crate) mod test_server;
+mod uncensored;
 #[cfg(all(test, windows))]
 mod user_preferences_tests;
 
@@ -22,6 +23,8 @@ pub(crate) use playlist_visibility::{
 };
 pub(super) use playlists::playlist;
 pub(super) use streams::direct_stream;
+pub(crate) use streams::uncensored_stream;
+pub(crate) use uncensored::uncensored_track_id;
 
 use std::sync::atomic::AtomicBool;
 

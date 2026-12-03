@@ -9,7 +9,7 @@ use gpui::{
 use guise::{ActionIcon, IconName};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use super::{ControlKind, PlayerBar, PositionChanged, SharedRoomUserAction};
+use super::{ControlKind, PlayerBar, PositionChanged, SharedRoomUserAction, sound_details};
 use crate::{
     playback::Status,
     storage::{LocalChange, MiniPlayerGeometry, Store},
@@ -393,10 +393,25 @@ impl Render for MiniPlayer {
                                     )
                                     .child(
                                         div()
-                                            .truncate()
-                                            .text_size(px(tokens::text::METADATA))
-                                            .text_color(rgb(secondary))
-                                            .child(artist),
+                                            .flex()
+                                            .min_w_0()
+                                            .items_center()
+                                            .gap(px(tokens::space::XS))
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_size(px(tokens::text::METADATA))
+                                                    .text_color(rgb(secondary))
+                                                    .child(artist),
+                                            )
+                                            .when(player.playback.is_uncensored(), |row| {
+                                                row.child(sound_details::uncensored_badge(
+                                                    "mini-player-uncensored",
+                                                    cx,
+                                                ))
+                                            }),
                                     ),
                             )
                             .child(

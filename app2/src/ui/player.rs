@@ -479,6 +479,8 @@ impl PlayerBar {
             .apply_equalizer_settings(preferences.equalizer.clone());
         self.playback
             .apply_transition_preferences(preferences.transitions);
+        self.playback
+            .set_prefer_uncensored(preferences.prefer_uncensored);
         self.start_polling(cx);
     }
 
@@ -1104,6 +1106,19 @@ impl PlayerBar {
                 ));
             }
         }
+        let subtitle = if self.playback.is_uncensored() {
+            Some(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(fluid::space::XS))
+                    .children(subtitle.map(|artist| artist.flex_1().min_w_0()))
+                    .child(sound_details::uncensored_badge("player-uncensored", cx)),
+            )
+        } else {
+            subtitle
+        };
         let headline = div()
             .flex()
             .items_center()

@@ -51,6 +51,7 @@ struct Driver {
     soloist: Option<SoloistPlayback>,
     resolver: Option<Resolver>,
     prefetch: Option<Prefetch>,
+    prefer_uncensored: bool,
     cancelled: Option<Arc<AtomicBool>>,
     pending: Option<Pending>,
     signals: Arc<Signals>,
@@ -330,6 +331,7 @@ impl Driver {
                 position,
                 requested_at,
                 transition_preferences,
+                prefer_uncensored,
                 automatic,
             } => {
                 if self.closing_checkpoint {
@@ -370,6 +372,7 @@ impl Driver {
                 self.frame.seek_revision = 0;
                 self.reset_transition();
                 self.measured_play = None;
+                self.prefer_uncensored = prefer_uncensored;
                 if let Err(error) = self
                     .set_transition_preferences(transition_preferences)
                     .and_then(|()| self.open(*entry, position, requested_at, sender))
@@ -926,6 +929,7 @@ fn rapid_plays_keep_both_final_checkpoints_before_the_player_reads_them() {
             position: 0.,
             requested_at: now,
             transition_preferences: Default::default(),
+            prefer_uncensored: false,
             automatic: false,
         },
         &sender,
@@ -1010,6 +1014,7 @@ fn listening_checkpoint_acknowledges_after_the_final_frame_and_measurement() {
                 position: 0.,
                 requested_at: Instant::now(),
                 transition_preferences: Default::default(),
+                prefer_uncensored: false,
                 automatic: false,
             },
         )

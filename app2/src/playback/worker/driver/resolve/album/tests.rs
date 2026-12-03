@@ -38,6 +38,7 @@ fn private_album_track_with_equal_ids_requires_its_own_queue_profile() {
         rejected: Vec::new(),
         setup_failed: false,
         prefetched: None,
+        prefer_uncensored: false,
     };
     let playlist = |provider, profile: Option<&str>| PlaylistKey::Source {
         provider,
