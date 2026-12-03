@@ -8,7 +8,10 @@ use guise::{Icon, IconName};
 
 use crate::{
     appearance::TrackDensity,
-    music::library::{EntryAction, LibraryRow, LibrarySort, Scope},
+    music::{
+        library::{EntryAction, LibraryRow, LibrarySort, Scope},
+        likes::LikeIdentity,
+    },
     providers::ProviderId,
     ui::{
         Escape, MainView,
@@ -116,8 +119,8 @@ impl MainView {
         let cover = if self.tracks_compact() { 26. } else { 42. };
         let available = (width - cover - TRACK_ACTION_WIDTH - 36.).max(0.);
         let duration = duration.min((available * 0.18).max(40.));
-        let source = Some(source.min((available * 0.22).max(32.)));
-        let text_room = available - source.unwrap_or_default() - duration;
+        let source = source.min((available * 0.22).max(32.));
+        let text_room = available - source - duration;
         let artist = (text_room >= 230.).then_some(artist.min(text_room - 140.));
         let album = (width >= 790. && text_room - artist.unwrap_or_default() - album >= 140.)
             .then_some(album);
@@ -127,7 +130,7 @@ impl MainView {
             columns: TrackColumns {
                 album,
                 artist,
-                source,
+                source: Some(source),
                 duration,
                 date: None,
             },
@@ -467,41 +470,42 @@ impl MainView {
     }
 
     pub(super) fn track_liked_scopes(&self, row: &LibraryRow) -> Vec<Scope> {
-        let marks = row
+        let identities = row
             .entries()
             .filter_map(|entry| match &entry.action {
-                EntryAction::Track(key, track) => Some((key, track, entry)),
+                EntryAction::Track(key, track) => LikeIdentity::from_track(key, track),
                 _ => None,
             })
             .collect::<Vec<_>>();
-        let liked = |scope: &Scope| {
-            marks.iter().any(|(key, track, entry)| {
-                self.track_destination_mark(
-                    key,
-                    track,
-                    scope.provider(),
-                    &entry.key.0 == scope && entry.liked,
-                )
-            })
-        };
+        let accounts = self
+            .state
+            .home_view()
+            .map_or(&[][..], |(home, _)| home.accounts.as_slice());
         [Scope::Local]
             .into_iter()
+            .chain(accounts.iter().map(|account| Scope::Provider {
+                provider: account.provider,
+                profile: account.profile.id.clone(),
+            }))
             .chain(
-                self.state
-                    .home_view()
-                    .into_iter()
-                    .flat_map(|(home, _)| &home.accounts)
-                    .map(|account| Scope::Provider {
-                        provider: account.provider,
-                        profile: account.profile.id.clone(),
-                    }),
+                row.scopes()
+                    .filter(|scope| {
+                        !accounts
+                            .iter()
+                            .any(|account| Some(account.provider) == scope.provider())
+                    })
+                    .cloned(),
             )
-            .chain(row.scopes().cloned())
             .fold(Vec::new(), |mut scopes, scope| {
                 if !scopes
                     .iter()
                     .any(|marked: &Scope| marked.provider() == scope.provider())
-                    && liked(&scope)
+                    && self.track_destination_mark(
+                        &identities,
+                        &scope,
+                        row.entries()
+                            .any(|entry| entry.key.0 == scope && entry.liked),
+                    )
                 {
                     scopes.push(scope);
                 }

@@ -4,7 +4,10 @@ use gpui::{App, Context, Div, ElementId, KeyDownEvent, MouseButton, Window, div,
 use guise::IconName;
 
 use crate::{
-    music::likes::{LikeIdentity, Subject},
+    music::{
+        library::Scope,
+        likes::{LikeIdentity, Subject},
+    },
     playlist::{PlaylistKey, PlaylistTrack},
     ui::{
         MainView,
@@ -18,37 +21,60 @@ use crate::{
     },
 };
 
-use super::{Gesture, LikeAction, Provider, effective_defaults};
+use super::{Gesture, LikeAction, LikeUi, Provider, effective_defaults};
 
 const PRESS_DURATION: Duration = Duration::from_millis(450);
+
+impl LikeUi {
+    fn row_mark(
+        &self,
+        identities: &[LikeIdentity],
+        destination: Provider,
+        profile: Option<&str>,
+    ) -> Option<bool> {
+        if self.profile(destination) != profile {
+            return None;
+        }
+        identities
+            .iter()
+            .find_map(|identity| self.pending_mark(identity, destination, profile))
+            .or_else(|| {
+                identities
+                    .iter()
+                    .filter_map(|identity| self.cached_marks.get(identity)?.get(&destination))
+                    .max_by_key(|mark| mark.revision)
+                    .map(|mark| mark.liked)
+            })
+    }
+}
 
 impl MainView {
     pub(in crate::ui) fn track_destination_mark(
         &self,
-        key: &PlaylistKey,
-        track: &PlaylistTrack,
-        destination: Provider,
+        identities: &[LikeIdentity],
+        scope: &Scope,
         known_liked: bool,
     ) -> bool {
-        let Some(identity) = LikeIdentity::from_track(key, track) else {
-            return known_liked;
+        let destination = scope.provider();
+        let profile = match scope {
+            Scope::Local => None,
+            Scope::Provider { profile, .. } => Some(profile.as_str()),
         };
         self.likes
-            .pending_mark(&identity, destination, self.likes.profile(destination))
-            .or_else(|| {
-                self.likes
-                    .cached_marks
-                    .get(&identity)?
-                    .get(&destination)
-                    .copied()
+            .row_mark(identities, destination, profile)
+            .unwrap_or_else(|| {
+                known_liked
+                    || identities.iter().any(|identity| {
+                        (destination.is_none()
+                            || (identity.provider == destination
+                                && identity.profile.as_deref() == profile))
+                            && self
+                                .playlist
+                                .favorites
+                                .destination_mark(identity, destination)
+                                == Some(true)
+                    })
             })
-            .or_else(|| known_liked.then_some(true))
-            .or_else(|| {
-                self.playlist
-                    .favorites
-                    .destination_mark(&identity, destination)
-            })
-            .unwrap_or(false)
     }
 
     pub(in crate::ui) fn track_like_action(
@@ -65,7 +91,7 @@ impl MainView {
         let action = LikeAction::for_destinations(selected, |destination| {
             self.likes
                 .pending_mark(&identity, destination, self.likes.profile(destination))
-                .or_else(|| marks.and_then(|marks| marks.get(&destination).copied()))
+                .or_else(|| marks.and_then(|marks| marks.get(&destination).map(|mark| mark.liked)))
                 .or_else(|| known_liked.contains(&destination).then_some(true))
                 .or_else(|| {
                     self.playlist
@@ -254,4 +280,79 @@ pub(in crate::ui) fn like_button(
                     }
                 })
         })
+}
+
+#[cfg(test)]
+#[test]
+fn row_like_marks_use_the_current_profile_before_projected_members() {
+    use std::sync::{Arc, atomic::AtomicBool};
+
+    use crate::providers::ProviderId::{Spotify, YouTubeMusic};
+
+    use super::{PendingWrite, Work};
+
+    let spotify = LikeIdentity {
+        provider: Some(Spotify),
+        profile: Some("current".into()),
+        id: "spotify-track".into(),
+    };
+    let youtube = LikeIdentity {
+        provider: Some(YouTubeMusic),
+        profile: Some("youtube-account".into()),
+        id: "youtube-track".into(),
+    };
+    let identities = [spotify.clone(), youtube.clone()];
+    let destination = Some(Spotify);
+    let mut likes = LikeUi::default();
+    likes.accounts.insert(Spotify, "current".into());
+    let menu_revision = likes.next_mark_revision();
+    likes.cache_mark_snapshot(spotify.clone(), menu_revision, [(destination, true)]);
+    likes.writes.insert(
+        (youtube.clone(), destination),
+        PendingWrite {
+            work: Work {
+                cancelled: Arc::new(AtomicBool::new(false)),
+                _task: gpui::Task::ready(()),
+            },
+            profile: Some("current".into()),
+            liked: false,
+            staging: false,
+            retry_at: None,
+        },
+    );
+    let projected_spotify_mark = true;
+    assert!(
+        !likes
+            .row_mark(&identities, destination, Some("current"))
+            .unwrap_or(projected_spotify_mark)
+    );
+    assert_eq!(
+        likes.row_mark(&identities, destination, Some("other")),
+        None
+    );
+
+    likes.writes.clear();
+    likes.cache_confirmed_mark(youtube.clone(), destination, false);
+    likes.cache_mark_snapshot(spotify.clone(), menu_revision, [(destination, true)]);
+    assert!(
+        !likes
+            .row_mark(&identities, destination, Some("current"))
+            .unwrap_or(projected_spotify_mark)
+    );
+
+    let menu_revision = likes.next_mark_revision();
+    likes.cache_mark_snapshot(spotify, menu_revision, [(destination, false)]);
+    likes.cache_confirmed_mark(youtube.clone(), destination, true);
+    likes.cache_mark_snapshot(youtube, menu_revision, [(destination, false)]);
+    assert_eq!(
+        likes.row_mark(&identities, destination, Some("current")),
+        Some(true)
+    );
+
+    likes.remove_account(Spotify);
+    likes.accounts.insert(Spotify, "other".into());
+    assert_eq!(
+        likes.row_mark(&identities, destination, Some("other")),
+        None
+    );
 }

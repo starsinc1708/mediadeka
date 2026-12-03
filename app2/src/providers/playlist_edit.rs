@@ -10,7 +10,7 @@ use crate::model::{
 use super::{
     Credentials, ErrorKind, Profile, ProviderError, ProviderId,
     collections::{self, Collection, CollectionKind, MAX_PAGES},
-    jellyfin, soundcloud, spotify,
+    jellyfin, spotify,
     transport::{
         Idempotency, agent, check_cancelled, fetch, fetch_once, invalid_response, request,
     },
@@ -22,12 +22,25 @@ pub(crate) struct Playlist {
     pub title: String,
 }
 
+pub(crate) fn supports_append(provider: ProviderId) -> bool {
+    matches!(
+        provider,
+        ProviderId::Spotify
+            | ProviderId::YandexMusic
+            | ProviderId::YouTubeMusic
+            | ProviderId::Jellyfin
+    )
+}
+
 pub(crate) fn writable(
     provider: ProviderId,
     credentials: &Credentials,
     profile: &Profile,
     cancelled: &AtomicBool,
 ) -> Result<Vec<Playlist>, ProviderError> {
+    if !supports_append(provider) {
+        return Ok(Vec::new());
+    }
     if provider == ProviderId::Spotify {
         return spotify_lists(credentials, profile, cancelled);
     }
@@ -158,24 +171,6 @@ fn has_access(
         (ProviderId::YandexMusic, Credentials::YandexMusic { .. }) => {
             Ok(yandex_kind(&profile.id, id).is_some())
         }
-        (ProviderId::SoundCloud, Credentials::SoundCloud { token, client_id }) => {
-            if !soundcloud::valid_track_id(id) {
-                return Ok(false);
-            }
-            let data = soundcloud::get_with_cancelled(
-                &agent(),
-                &format!("/playlists/{id}?show_tracks=false"),
-                token,
-                client_id,
-                Some(cancelled),
-            )?;
-            Ok(data["is_album"] != true
-                && data["user_id"]
-                    .as_u64()
-                    .or_else(|| data["user"]["id"].as_u64())
-                    == profile.id.parse::<u64>().ok()
-                && profile.id.parse::<u64>().is_ok())
-        }
         (ProviderId::YouTubeMusic, Credentials::YouTubeMusic { .. }) => {
             youtube::playlist::writable(credentials, id, cancelled)
         }
@@ -217,6 +212,12 @@ pub(crate) fn append(
     track: &str,
     cancelled: &AtomicBool,
 ) -> Result<(), ProviderError> {
+    if !supports_append(provider) {
+        return Err(ProviderError::new(
+            ErrorKind::Rejected,
+            "Площадка недоступна для добавления треков в плейлисты.",
+        ));
+    }
     if !valid_playlist_id(provider, id) || !valid_id(provider, ObjectKind::Track, track) {
         return Err(invalid_response(provider));
     }
@@ -281,47 +282,6 @@ pub(crate) fn append(
                 return Err(invalid_response(provider));
             }
         }
-        (ProviderId::SoundCloud, Credentials::SoundCloud { token, client_id }) => {
-            let path = format!("/playlists/{id}");
-            if !soundcloud::valid_track_id(id) || !soundcloud::valid_track_id(track) {
-                return Err(invalid_response(provider));
-            }
-            let data =
-                soundcloud::get_with_cancelled(&agent, &path, token, client_id, Some(cancelled))?;
-            if data["is_album"] == true
-                || data["user_id"]
-                    .as_u64()
-                    .or_else(|| data["user"]["id"].as_u64())
-                    != profile.id.parse::<u64>().ok()
-                || profile.id.parse::<u64>().is_err()
-            {
-                return Err(denied());
-            }
-            let tracks = data["tracks"]
-                .as_array()
-                .ok_or_else(|| invalid_response(provider))?;
-            if data["track_count"].as_u64() != Some(tracks.len() as u64) {
-                return Err(invalid_response(provider));
-            }
-            let mut tracks = tracks
-                .iter()
-                .map(|row| row["id"].as_u64().ok_or_else(|| invalid_response(provider)))
-                .collect::<Result<Vec<_>, _>>()?;
-            let track = track
-                .parse::<u64>()
-                .map_err(|_| invalid_response(provider))?;
-            if !tracks.contains(&track) {
-                tracks.push(track);
-                let tracks = tracks.iter().map(|id| json!({"id":id})).collect::<Vec<_>>();
-                let _: Value = fetch_once(provider, Some(cancelled), || {
-                    agent
-                        .put(format!("{}{path}", soundcloud::API))
-                        .query("client_id", client_id)
-                        .header("Authorization", format!("OAuth {token}"))
-                        .send_json(json!({"playlist":{"tracks":tracks}}))
-                })?;
-            }
-        }
         (ProviderId::YouTubeMusic, Credentials::YouTubeMusic { .. }) => {
             let credentials =
                 youtube::restore(&mut credentials.clone(), profile, cancelled)?.credentials;
@@ -362,4 +322,34 @@ pub(crate) fn append(
         _ => return Err(invalid_response(provider)),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn soundcloud_is_read_only_for_playlists() {
+        let provider = ProviderId::SoundCloud;
+        let credentials = Credentials::SoundCloud {
+            token: "token".into(),
+            client_id: "client".into(),
+        };
+        let profile = Profile {
+            id: "1".into(),
+            name: "Listener".into(),
+        };
+        let cancelled = AtomicBool::new(false);
+
+        assert!(!supports_append(provider));
+        assert!(
+            writable(provider, &credentials, &profile, &cancelled)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(matches!(
+            append(provider, &credentials, &profile, "2", "3", &cancelled),
+            Err(error) if error.kind == ErrorKind::Rejected
+        ));
+    }
 }

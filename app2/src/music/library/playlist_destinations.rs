@@ -81,6 +81,7 @@ pub(crate) fn choices(
         for destination in likes::destinations(&store, &subject)? {
             if let (Some(provider), Some(profile), State::Ready { recording, .. }) =
                 (destination.provider, destination.profile, destination.state)
+                && playlist_edit::supports_append(provider)
             {
                 let direct = subject.identity.provider == Some(provider)
                     && subject.identity.profile.as_ref() == Some(&profile);

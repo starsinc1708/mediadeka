@@ -764,9 +764,11 @@ impl MainView {
             && cols.source.is_none()
             && self.track_column_visibility.shows(TrackColumn::Source);
         let downloaded = track.is_some() && row.downloaded;
-        let liked_scopes = tracks_table
-            .then(|| self.track_liked_scopes(row))
-            .unwrap_or_default();
+        let liked_scopes = if tracks_table {
+            self.track_liked_scopes(row)
+        } else {
+            Vec::new()
+        };
         let marks = if tracks_table {
             liked_scopes
                 .iter()

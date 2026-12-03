@@ -112,6 +112,7 @@ enum Presentation {
 struct Dialog {
     subject: Subject,
     presentation: Presentation,
+    mark_revision: u64,
     return_focus: Option<FocusHandle>,
     choices: Option<Vec<Destination>>,
     named_errors: BTreeMap<Provider, String>,
@@ -153,6 +154,11 @@ struct Mutation {
     explicit_match: bool,
 }
 
+struct CachedMark {
+    liked: bool,
+    revision: u64,
+}
+
 impl Drop for Work {
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Relaxed);
@@ -165,7 +171,8 @@ pub(super) struct LikeUi {
     settings_error: Option<String>,
     settings_task: Option<Task<()>>,
     settings_saving: bool,
-    cached_marks: HashMap<LikeIdentity, BTreeMap<Provider, bool>>,
+    cached_marks: HashMap<LikeIdentity, BTreeMap<Provider, CachedMark>>,
+    mark_revision: u64,
     write_errors: HashMap<LikeIdentity, BTreeMap<Provider, String>>,
     accounts: BTreeMap<ProviderId, String>,
     writes: HashMap<(LikeIdentity, Provider), PendingWrite>,
@@ -177,6 +184,34 @@ pub(super) struct LikeUi {
 }
 
 impl LikeUi {
+    fn next_mark_revision(&mut self) -> u64 {
+        self.mark_revision += 1;
+        self.mark_revision
+    }
+
+    fn cache_confirmed_mark(&mut self, identity: LikeIdentity, provider: Provider, liked: bool) {
+        let revision = self.next_mark_revision();
+        self.cached_marks
+            .entry(identity)
+            .or_default()
+            .insert(provider, CachedMark { liked, revision });
+    }
+
+    fn cache_mark_snapshot(
+        &mut self,
+        identity: LikeIdentity,
+        revision: u64,
+        snapshot: impl IntoIterator<Item = (Provider, bool)>,
+    ) {
+        let marks = self.cached_marks.entry(identity).or_default();
+        marks.retain(|_, mark| mark.revision > revision);
+        for (provider, liked) in snapshot {
+            marks
+                .entry(provider)
+                .or_insert(CachedMark { liked, revision });
+        }
+    }
+
     pub(super) fn is_writing_local(&self) -> bool {
         self.settings_saving
             || self
@@ -323,9 +358,11 @@ impl MainView {
             cx.notify();
             return;
         }
+        let mark_revision = self.likes.next_mark_revision();
         self.likes.dialog = Some(Dialog {
             subject: subject.clone(),
             presentation,
+            mark_revision,
             return_focus: window.focused(cx),
             choices: None,
             named_errors: self
@@ -685,10 +722,7 @@ impl MainView {
                         };
                     }
                     view.likes
-                        .cached_marks
-                        .entry(tracked.0.clone())
-                        .or_default()
-                        .insert(tracked.1, liked);
+                        .cache_confirmed_mark(tracked.0.clone(), tracked.1, liked);
                     if tracked.1.is_none() {
                         view.playlist
                             .favorites
@@ -731,6 +765,7 @@ impl MainView {
             .choices
             .iter()
             .flatten()
+            .filter(|row| row.profile.as_deref() == self.likes.profile(row.provider))
             .filter_map(|row| {
                 let liked = match row.state {
                     State::Local { liked }
@@ -741,10 +776,12 @@ impl MainView {
                 };
                 Some((row.provider, liked))
             })
-            .collect();
-        self.likes
-            .cached_marks
-            .insert(dialog.subject.identity.clone(), marks);
+            .collect::<Vec<_>>();
+        self.likes.cache_mark_snapshot(
+            dialog.subject.identity.clone(),
+            dialog.mark_revision,
+            marks,
+        );
         self.update_player_favorite(cx);
     }
 }
