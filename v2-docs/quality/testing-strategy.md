@@ -4,6 +4,8 @@ status: implemented
 type: architecture
 sources:
   - .github/workflows/linux-macos.yml
+  - android/app/src/test/java/io/github/starsinc1708/mediadeka/CastMediaRelayTest.kt
+  - android/app/src/test/java/io/github/starsinc1708/mediadeka/CastPlaybackRouteTest.kt
   - android/tv/src/test/java/io/github/starsinc1708/mediadeka/tv/JellyfinClientTest.kt
   - docs/AUDIT-2026-12-01.md
   - docs/QUALITY.md
@@ -50,6 +52,7 @@ depends_on:
   - media.dlna-output
   - media.desktop-sound
   - media.android-tv
+  - media.android-cast
   - media.local-video
   - media.smart-playlists
   - media.listening-history
@@ -284,6 +287,13 @@ used_by:
   отключение и offline-кэш. `-TestExecutable` позволяет использовать уже
   собранный тестовый бинарник; `-PlaylistRecovery` отдельно проверяет
   воспроизведение и восстановление снимка плейлиста.
+
+## Google Cast на Android
+
+- Из `android/` запускать `./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest`. `CastMediaRelayTest` сверяет заголовки и байтовые диапазоны бесшумного файла, отклонение неверных запросов и постороннего адреса, отзыв URL, прерывание текущей выдачи и закрытие слушателя. Тесты читают байты через локальные сокеты без запуска плеера.
+- `CastPlaybackRouteTest` проверяет подтверждение загрузки на паузе, допустимое расхождение позиции, обработку ошибки текущей загрузки и игнорирование запоздавшего ответа на остановку. Тест возврата на телефон различает активную запись и подтверждённое окончание очереди. Удалённые статусы в тесте задаются напрямую.
+- Первый аппаратный smoke выполняется на телефоне и совместимом приёмнике в одной сети с пустой очередью, без аудио. В приложении открыть выбор устройства и проверить имя, подключение, состояние кнопки Cast и отключение. Системный показ экрана Android относится к отдельному сценарию.
+- Отдельная аппаратная проверка с разрешённым аудио и двумя поддерживаемыми локальными файлами сверяет перенос текущей записи с ненулевой позиции на паузе, возобновление, следующую запись и перемотку. После отключения сверить сохранённую очередь, последнюю позицию и режим на телефоне. Повторить с потерей связи и ошибкой загрузки. [Контракт Google Cast](../media/android-cast.md).
 
 ## Настольный звук
 

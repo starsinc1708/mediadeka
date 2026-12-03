@@ -1,7 +1,5 @@
 package io.github.starsinc1708.mediadeka
 
-import android.annotation.SuppressLint
-import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -32,18 +30,21 @@ import android.widget.ListView
 import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
-import android.window.OnBackInvokedCallback
-import android.window.OnBackInvokedDispatcher
+import androidx.activity.OnBackPressedCallback
+import androidx.fragment.app.FragmentActivity
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.mediarouter.app.MediaRouteButton
+import com.google.android.gms.cast.framework.CastButtonFactory
 import com.google.common.util.concurrent.ListenableFuture
 import java.text.NumberFormat
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.Future
 
-class MainActivity : Activity() {
+class MainActivity : FragmentActivity() {
     private val reader = Executors.newSingleThreadExecutor()
     private val lyricsReader = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
@@ -71,7 +72,11 @@ class MainActivity : Activity() {
     private var trackContext = emptyList<LocalTrack>()
     private var lastMediaId: String? = null
     private var keyboardVisible = false
-    private var platformBack: OnBackInvokedCallback? = null
+    private val navigationBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            if (stack.isNotEmpty()) back() else openBase(Route.Library)
+        }
+    }
 
     private lateinit var artwork: LocalArtwork
     private lateinit var lyrics: LocalLyrics
@@ -82,6 +87,7 @@ class MainActivity : Activity() {
     private var lines = emptyList<LyricLine>()
     private var activeLine = -1
 
+    private val browserCastButton by lazy(LazyThreadSafetyMode.NONE) { createCastButton() }
     private lateinit var browser: LinearLayout
     private lateinit var footer: LinearLayout
     private lateinit var navigation: LinearLayout
@@ -114,6 +120,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(this, navigationBack)
         base = if (savedInstanceState?.getBoolean("searchPage") == true) Route.Search else Route.Library
         query = savedInstanceState?.getString("query").orEmpty()
         searchCategory = Category.entries[savedInstanceState?.getInt("searchCategory") ?: 0]
@@ -151,9 +158,6 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            platformBack?.let(onBackInvokedDispatcher::unregisterOnBackInvokedCallback)
-        }
         reader.shutdownNow()
         lyricsReader.shutdownNow()
         artwork.close()
@@ -169,16 +173,6 @@ class MainActivity : Activity() {
         outState.putString("lyricsSelection", selectingLyricsFor)
         outState.putStringArrayList("detailRoutes", ArrayList(stack.mapNotNull(::saveRoute)))
         super.onSaveInstanceState(outState)
-    }
-
-    @SuppressLint("GestureBackNavigation")
-    @Deprecated("Compatibility with Android releases before platform back callbacks")
-    override fun onBackPressed() {
-        when {
-            stack.isNotEmpty() -> back()
-            base != Route.Library -> openBase(Route.Library)
-            else -> super.onBackPressed()
-        }
     }
 
     @Deprecated("The Activity receives the audio permission result")
@@ -353,7 +347,7 @@ class MainActivity : Activity() {
             }
         }
         panels = PlaybackPanels(
-            this, artwork,
+            this, artwork, createCastButton(),
             open = { push(Route.NowPlaying) }, close = ::back,
             queue = { push(Route.Queue) }, lyrics = { push(Route.Lyrics) },
             retry = ::connect, toggle = ::togglePlayback,
@@ -403,7 +397,7 @@ class MainActivity : Activity() {
 
     private fun renderRoute() {
         val page = route
-        updatePlatformBack()
+        navigationBack.isEnabled = stack.isNotEmpty() || base != Route.Library
         seekTarget = null
         panels.layoutControls(page == Route.Lyrics)
         panels.full.show(page == Route.NowPlaying)
@@ -449,21 +443,6 @@ class MainActivity : Activity() {
         offsets[page]?.let { (index, offset) -> list.setSelectionFromTop(index, offset) }
     }
 
-    private fun updatePlatformBack() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        val intercept = stack.isNotEmpty() || base != Route.Library
-        if (intercept && platformBack == null) {
-            val callback = OnBackInvokedCallback {
-                if (stack.isNotEmpty()) back() else openBase(Route.Library)
-            }
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
-            platformBack = callback
-        } else if (!intercept) {
-            platformBack?.let(onBackInvokedDispatcher::unregisterOnBackInvokedCallback)
-            platformBack = null
-        }
-    }
-
     private fun navButton(name: Int, icon: Glyph, selected: Boolean, click: () -> Unit): View = column().apply {
         gravity = Gravity.CENTER
         minimumHeight = dp(58)
@@ -486,8 +465,21 @@ class MainActivity : Activity() {
         })
     }
 
+    private fun createCastButton(): View = MediaRouteButton(this).apply {
+        background = ghostBackground()
+        visibility = View.INVISIBLE
+        CastButtonFactory.setUpMediaRouteButton(this@MainActivity, ForkJoinPool.commonPool(), this)
+            .addOnSuccessListener(uiExecutor) { visibility = View.VISIBLE }
+    }
+
+    private fun LinearLayout.addBrowserCastButton() {
+        val button = browserCastButton
+        (button.parent as? ViewGroup)?.removeView(button)
+        addView(button, LinearLayout.LayoutParams(dp(48), dp(48)))
+    }
+
     private fun addBrowserHeader(isSearch: Boolean) {
-        val header = column().apply { setPadding(dp(18), dp(8), dp(18), 0) }
+        val header = column().apply { setPadding(dp(18), 0, dp(18), 0) }
         header.addView(row().apply {
             addView(ImageView(this@MainActivity).apply {
                 setImageResource(R.drawable.ic_mediadeka)
@@ -496,7 +488,8 @@ class MainActivity : Activity() {
             addView(text(15f, MUTED, bold = true).apply {
                 setText(R.string.app_name)
                 setPadding(dp(6), 0, 0, 0)
-            })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addBrowserCastButton()
         })
         header.addView(text(36f, bold = true).apply {
             setText(if (isSearch) R.string.search else R.string.library)
@@ -611,7 +604,13 @@ class MainActivity : Activity() {
                 is Route.ArtistPage -> R.string.artist
                 else -> null
             }
-            if (title != null) addView(text(19f, bold = true).apply { setText(title); markHeading() })
+            if (title != null) {
+                addView(text(19f, bold = true).apply { setText(title); markHeading() },
+                    LinearLayout.LayoutParams(0, -2, 1f))
+            } else {
+                addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
+            }
+            addBrowserCastButton()
         })
         if (page is Route.ArtistPage) {
             val artist = catalog.artists.firstOrNull { it.key == page.key } ?: return

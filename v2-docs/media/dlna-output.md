@@ -119,8 +119,9 @@ used_by:
 и временного HTTP-ресурса. Аппаратная приёмка вывода ожидает совместимый
 телевизор или ресивер в той же сети. Она должна подтвердить звук, паузу,
 следующую запись, перемотку на поддерживаемом устройстве и продолжение
-на компьютере после отключения. Google Cast и воспроизведение с сетевых
-источников входят в следующий этап с отдельной реализацией и аппаратной
-приёмкой. [Статус внешней приёмки](../USER-ACTIONS.md).
+на компьютере после отключения. Вывод Google Cast с телефона имеет отдельную
+аппаратную приёмку. Воспроизведение с сетевых источников проверяется отдельно
+для каждого адаптера. [Google Cast на Android](android-cast.md) ·
+[Статус внешней приёмки](../USER-ACTIONS.md).
 
 [Спецификация UPnP MediaRenderer](https://openconnectivity.org/developer/specifications/upnp-resources/upnp/mediaserver4-and-mediarenderer3/) · [AVTransport:3, §5.4.14](https://upnp.org/specs/av/UPnP-av-AVTransport-v3-Service.pdf#page=61) · [RFC 9110, Range Requests](https://www.rfc-editor.org/rfc/rfc9110.html#section-14).

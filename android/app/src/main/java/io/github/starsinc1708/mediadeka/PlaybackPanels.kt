@@ -31,6 +31,7 @@ internal data class PlaybackUiState(
 internal class PlaybackPanels(
     private val context: Context,
     private val artwork: LocalArtwork,
+    castButton: View,
     open: () -> Unit,
     close: () -> Unit,
     queue: () -> Unit,
@@ -167,7 +168,7 @@ internal class PlaybackPanels(
                 setText(R.string.now_playing)
                 gravity = Gravity.CENTER
             }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(View(context), LinearLayout.LayoutParams(context.dp(48), 1))
+            addView(castButton, LinearLayout.LayoutParams(context.dp(48), context.dp(48)))
         })
         val content = context.column().apply {
             val inset = context.dp(22)

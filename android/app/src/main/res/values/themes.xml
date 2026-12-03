@@ -1,5 +1,7 @@
 <resources>
-    <style name="Theme.Mediadeka" parent="android:style/Theme.Material.NoActionBar">
+    <style name="Theme.Mediadeka" parent="Theme.AppCompat.NoActionBar">
+        <item name="colorPrimary">#0E0D12</item>
+        <item name="colorAccent">#FFB778</item>
         <item name="android:colorAccent">#FFB778</item>
         <item name="android:colorBackground">#0E0D12</item>
         <item name="android:colorControlHighlight">#24F0EDF4</item>
