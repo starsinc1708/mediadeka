@@ -91,5 +91,5 @@ members = [".", "vendor/guise", "xtask"]
 default-members = ["."]
 
 [workspace.dependencies]
-gpui = { git = "https://github.com/starsinc1708/mediadeka.git", rev = "5f40dd8caf1a5572c19321750452c6fcd310b03c", default-features = false }
-gpui_platform = { git = "https://github.com/starsinc1708/mediadeka.git", rev = "5f40dd8caf1a5572c19321750452c6fcd310b03c", default-features = false }
+gpui = { git = "https://github.com/starsinc1708/mediadeka.git", rev = "af0cc28193ba62dc5377a6e95d04f7a47634e7bc", default-features = false }
+gpui_platform = { git = "https://github.com/starsinc1708/mediadeka.git", rev = "af0cc28193ba62dc5377a6e95d04f7a47634e7bc", default-features = false }

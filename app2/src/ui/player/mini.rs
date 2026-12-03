@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext, Bounds, Context, CursorStyle, Decorations, DisplayId, Div, Entity, FontWeight,
+    App, AppContext, Bounds, Context, CursorStyle, Decorations, Div, Entity, FontWeight,
     MouseButton, Pixels, ResizeEdge, Role, Subscription, Task, TitlebarOptions, WeakEntity, Window,
     WindowBounds, WindowDecorations, WindowHandle, WindowOptions, div, point, prelude::*, px, rgb,
     size,
@@ -64,24 +64,12 @@ impl MainView {
             return;
         }
 
-        let (display_id, bounds) = restore_bounds(self.mini_player.geometry, parent, cx);
+        let options = mini_player_options(self.mini_player.geometry, parent, cx);
         let owner = cx.weak_entity();
         let player = self.player.clone();
-        let result = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(TITLE.into()),
-                    ..Default::default()
-                }),
-                window_decorations: Some(WindowDecorations::Server),
-                display_id,
-                app_id: Some("mediadeka".into()),
-                ..Default::default()
-            },
-            move |window, cx| cx.new(|cx| MiniPlayer::new(player, Some(owner), window, cx)),
-        );
+        let result = cx.open_window(options, move |window, cx| {
+            cx.new(|cx| MiniPlayer::new(player, Some(owner), window, cx))
+        });
         self.mini_player.window = match result {
             Ok(window) => Some(window),
             Err(error) => {
@@ -535,11 +523,11 @@ fn window_geometry(window: &Window, cx: &App) -> Option<MiniPlayerGeometry> {
     geometry.validate().ok().map(|()| geometry)
 }
 
-fn restore_bounds(
+fn mini_player_options(
     saved: Option<MiniPlayerGeometry>,
     parent: &Window,
     cx: &App,
-) -> (Option<DisplayId>, Bounds<Pixels>) {
+) -> WindowOptions {
     let saved_origin = saved
         .and_then(|saved| saved.origin)
         .filter(|_| allows_position(parent))
@@ -564,10 +552,19 @@ fn restore_bounds(
         let visible = workspace_bounds(display.bounds(), visible);
         visible
     });
-    (
-        display.map(|display| display.id()),
-        fitted_bounds(saved, origin, area),
-    )
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(fitted_bounds(saved, origin, area))),
+        restore_position: origin.is_some(),
+        window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
+        titlebar: Some(TitlebarOptions {
+            title: Some(TITLE.into()),
+            ..Default::default()
+        }),
+        window_decorations: Some(WindowDecorations::Server),
+        display_id: display.map(|display| display.id()),
+        app_id: Some("mediadeka".into()),
+        ..Default::default()
+    }
 }
 
 #[cfg(windows)]
@@ -631,6 +628,56 @@ mod tests {
             fitted_bounds(Some(oversized), None, Some(fallback)),
             fallback
         );
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn mini_player_requests_explicit_position_only_for_saved_origin_on_available_display() {
+        let context = gpui::TestAppContext::single();
+        context.update(|cx| {
+            let display = cx.primary_display().unwrap();
+            let display_uuid = *display.uuid().unwrap().as_bytes();
+            let mut unavailable_uuid = display_uuid;
+            unavailable_uuid[0] ^= 1;
+            let saved = MiniPlayerGeometry {
+                width: 583.,
+                height: 284.,
+                origin: Some((500., 411.)),
+                display: Some(display_uuid),
+            };
+            let parent = cx
+                .open_window(WindowOptions::default(), |_, cx| cx.new(|_| gpui::Empty))
+                .unwrap();
+            parent
+                .update(cx, |_, parent, cx| {
+                    let restored = mini_player_options(Some(saved), parent, cx);
+                    assert!(restored.restore_position);
+                    assert_eq!(restored.display_id, Some(display.id()));
+                    assert_eq!(
+                        restored.window_bounds.unwrap().get_bounds(),
+                        Bounds::new(point(px(500.), px(411.)), size(px(583.), px(284.)))
+                    );
+
+                    let missing = MiniPlayerGeometry {
+                        display: Some(unavailable_uuid),
+                        ..saved
+                    };
+                    let fallback = mini_player_options(Some(missing), parent, cx);
+                    assert!(!fallback.restore_position);
+                    let bounds = fallback.window_bounds.unwrap().get_bounds();
+                    assert_eq!(bounds.center(), display.visible_bounds().center());
+                    assert_eq!(bounds.size, size(px(583.), px(284.)));
+
+                    let size_only = MiniPlayerGeometry {
+                        origin: None,
+                        display: None,
+                        ..saved
+                    };
+                    assert!(!mini_player_options(Some(size_only), parent, cx).restore_position);
+                    assert!(!mini_player_options(None, parent, cx).restore_position);
+                })
+                .unwrap();
+        });
     }
 
     #[cfg(windows)]
