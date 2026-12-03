@@ -1,3 +1,17 @@
+---
+id: quality.agent-orchestration
+status: active
+type: policy
+sources:
+  - AGENTS.md
+  - .agents/skills/mediadeka-issue-workflow/SKILL.md
+  - .agents/skills/mediadeka-docs-sync/SKILL.md
+  - .agents/skills/mediadeka-quality-review/SKILL.md
+depends_on:
+  - quality.engineering-directive
+  - quality.quality-gates
+---
+
 # Mediadeka — последовательное выполнение GitHub Issues с обязательной мультиагентной разработкой и синхронизацией документации
 
 ## 1. Основная цель
