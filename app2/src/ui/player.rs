@@ -564,9 +564,12 @@ impl PlayerBar {
                     self.command(cx, Playback::toggle_pause);
                 }
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             MediaCommand::PlayPause => {
-                if self.playback.current().is_some() || self.media_queue_can_start() {
+                let can_toggle = self.playback.current().is_some();
+                #[cfg(target_os = "linux")]
+                let can_toggle = can_toggle || self.media_queue_can_start();
+                if can_toggle {
                     self.command(cx, Playback::toggle_pause);
                 }
             }
@@ -622,7 +625,7 @@ impl PlayerBar {
         let snapshot = self.media_snapshot();
         #[cfg(target_os = "linux")]
         let queued_start = self.media_queue_can_start();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let seek_revision = self
             .playback
             .listening_sample()
@@ -630,7 +633,9 @@ impl PlayerBar {
         if let Some(media) = &mut self.media {
             #[cfg(target_os = "linux")]
             media.update(snapshot, queued_start, seek_revision);
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(target_os = "macos")]
+            media.update(snapshot, seek_revision);
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
             media.update(snapshot);
         }
     }

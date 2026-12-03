@@ -15,6 +15,8 @@ use crate::{playback::Status, providers::is_public_artwork_url};
 mod acceptance;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(test)]
 mod tests;
 #[cfg(windows)]
@@ -68,7 +70,7 @@ impl MediaSnapshot {
 pub(crate) enum MediaCommand {
     Play,
     Pause,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     PlayPause,
     Next,
     Previous,
@@ -98,7 +100,9 @@ pub(crate) struct MediaSession {
     inner: windows::Session,
     #[cfg(target_os = "linux")]
     inner: linux::Session,
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    inner: macos::Session,
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     last: Option<MediaSnapshot>,
     commands: Receiver<MediaCommand>,
 }
@@ -109,17 +113,19 @@ impl MediaSession {
         let (inner, commands) = windows::Session::new(window);
         #[cfg(target_os = "linux")]
         let (inner, commands) = linux::Session::new();
+        #[cfg(target_os = "macos")]
+        let (inner, commands) = macos::Session::new();
         #[cfg(not(windows))]
         let _ = window;
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         let commands = {
             let (_commands, commands) = async_channel::unbounded();
             commands
         };
         Self {
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             inner,
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
             last: None,
             commands,
         }
@@ -139,7 +145,12 @@ impl MediaSession {
         self.inner.update(snapshot, queued_start, seek_revision);
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    pub(crate) fn update(&mut self, snapshot: Option<MediaSnapshot>, seek_revision: Option<u64>) {
+        self.inner.update(snapshot, seek_revision);
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     pub(crate) fn update(&mut self, snapshot: Option<MediaSnapshot>) {
         if self.last == snapshot {
             return;
@@ -151,6 +162,8 @@ impl MediaSession {
 
     pub(crate) fn shutdown(&self) -> Option<Receiver<()>> {
         self.commands.close();
+        #[cfg(target_os = "macos")]
+        self.inner.shutdown();
         #[cfg(any(windows, target_os = "linux"))]
         let finished = Some(self.inner.shutdown());
         #[cfg(not(any(windows, target_os = "linux")))]
