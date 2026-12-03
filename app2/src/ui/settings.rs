@@ -1,3 +1,4 @@
+mod antislop;
 mod appearance;
 mod artwork_cache;
 mod catalog_cache;
@@ -37,6 +38,7 @@ use super::{
     fluid_glass::tokens::{self, radius, size, space, text},
     theme::SETTINGS_ERROR_BACKGROUND,
 };
+pub(super) use antislop::AntislopSettings;
 #[cfg(feature = "capture")]
 pub(super) use appearance::menus::Samples as EditorialMenuSamples;
 pub(super) use genius::GeniusSettings;
@@ -145,6 +147,7 @@ impl MainView {
                                     &anchors[1],
                                     cx,
                                 ))
+                                .child(self.antislop_settings(interactive, cx))
                                 .child(self.local_folder_settings(interactive, cx))
                                 .child(self.lyrics_typography_settings(interactive, cx))
                                 .child(self.sound_download_settings(interactive, cx))

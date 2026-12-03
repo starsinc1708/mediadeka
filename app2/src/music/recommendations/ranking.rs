@@ -126,6 +126,15 @@ impl Ranking {
         candidates: &[QueueEntry],
         excluded: &[QueueEntry],
     ) -> Vec<QueueEntry> {
+        self.entries_up_to(candidates, excluded, MIX_LENGTH)
+    }
+
+    pub(super) fn entries_up_to(
+        &self,
+        candidates: &[QueueEntry],
+        excluded: &[QueueEntry],
+        limit: usize,
+    ) -> Vec<QueueEntry> {
         let groups = self.links.groups(
             candidates
                 .iter()
@@ -194,7 +203,7 @@ impl Ranking {
             let promoted = matches!(recording.reaction, Some((Reaction::MoreLikeThis, _)));
             Reverse((preferred, promoted, !promoted && recording.preferred_artist))
         });
-        selected.truncate(MIX_LENGTH);
+        selected.truncate(limit);
 
         let mut positions = HashMap::new();
         let mut entries = Vec::with_capacity(selected.len());

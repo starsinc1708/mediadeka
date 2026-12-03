@@ -17,6 +17,11 @@ sources:
   - app2/examples/capture_window/silent_player/porcelain.rs
   - app2/examples/capture_window/silent_player/volume.rs
   - app2/examples/capture_window/settings.rs
+  - app2/examples/capture_window/settings/antislop.rs
+  - app2/src/music/recommendations/antislop/tests.rs
+  - app2/src/music/station/tests.rs
+  - app2/src/providers/yandex/ai_credits.rs
+  - app2/src/storage/antislop.rs
   - app2/scripts/check-native-e2e.ps1
   - app2/scripts/check-playlist-window.ps1
   - app2/scripts/check-sonora-controls.ps1
@@ -67,6 +72,7 @@ depends_on:
   - media.local-video
   - media.smart-playlists
   - media.listening-history
+  - media.recommendations
   - gui.interaction
   - gui.localization
   - gui.desktop-controls
@@ -161,6 +167,22 @@ used_by:
   блокировкой подключения. Свежие запросы к серверу после каждой записи
   подтверждают ожидаемое состояние. Итоговое состояние включает приватный
   тестовый плейлист и исходные списки дизлайков.
+
+## Антислоп
+
+- Тесты адаптера Яндекс Музыки сравнивают точные отметки полного и частичного
+  использования ИИ, предположение, отсутствие отметки и ошибку формата.
+  Три публичных ответа дополнительно проверяются без входа.
+  [Примеры каталога](../integrations/provider-contract.md#маркировка-ии-в-яндекс-музыке).
+- Тесты подготовки подборок проверяют подтверждённое исключение, сохранение
+  кандидатов без достаточных сведений, фильтр автопродолжения, возврат
+  отдельной записи и состояние старого профиля после миграции.
+- Сценарий Windows `capture-window --antislop-settings <каталог кадров>`
+  действует на временном профиле. Дерево доступности проверяет состояние
+  переключателя до включения и после перезапуска, кнопку отдельной записи
+  и пустой список после восстановления. Повторный запуск фильтра проверяет
+  сохранённое разрешение.
+  [Контракт рекомендаций](../media/recommendations.md#антислоп).
 
 ## Запуск
 

@@ -158,13 +158,14 @@ impl MainView {
             let result = crate::runtime::network()
                 .spawn(move || {
                     let store = Store::open_default()?;
+                    let queued = if track { queued.as_slice() } else { &[] };
                     let batch = match provider {
                         Some(provider) => {
-                            radio::start_on(&store, &seed, provider, mode, access, &work)?
+                            radio::start_on(&store, &seed, provider, mode, access, queued, &work)?
                         }
-                        None => radio::start(&store, &seed, mode, access, &work)?,
+                        None => radio::start(&store, &seed, mode, access, queued, &work)?,
                     };
-                    let entries = batch.entries(if track { &queued } else { &[] });
+                    let entries = batch.entries(queued);
                     Ok::<_, crate::storage::StoreError>((batch, entries))
                 })
                 .await;

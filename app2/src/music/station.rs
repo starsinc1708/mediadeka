@@ -1,4 +1,7 @@
-use std::{fmt, sync::atomic::AtomicBool};
+use std::{
+    fmt,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use crate::{
     playlist::{
@@ -6,9 +9,14 @@ use crate::{
         library::{AccessError, source_credentials},
     },
     providers::{self, Credentials, ErrorKind, ProviderError, ProviderId, yandex::station},
+    storage::Store,
 };
 
+use super::recommendations::{antislop, wave::Access};
+
 pub(crate) mod recommendations;
+#[cfg(test)]
+mod tests;
 
 pub(crate) const MY_WAVE: &str = "user:onyourwave";
 
@@ -63,7 +71,9 @@ pub(crate) fn start(key: &PlaylistKey, cancelled: &AtomicBool) -> Result<Feed, S
     }
     let credentials =
         source_credentials(*provider, profile.as_deref()).map_err(StationError::Access)?;
-    start_provider(*provider, id, credentials.as_ref(), cancelled).map_err(StationError::Provider)
+    let feed = start_provider(*provider, id, credentials.as_ref(), cancelled)
+        .map_err(StationError::Provider)?;
+    filter_feed(key, feed, credentials.as_ref(), &[], cancelled).map_err(StationError::Provider)
 }
 
 fn start_provider(
@@ -91,8 +101,10 @@ pub(crate) fn refill(
     recent: &[String],
     cancelled: &AtomicBool,
 ) -> Result<Feed, StationError> {
-    refill_provider(Some(&yandex_credentials(key)?), session, recent, cancelled)
-        .map_err(StationError::Provider)
+    let credentials = yandex_credentials(key)?;
+    let feed = refill_provider(Some(&credentials), session, recent, cancelled)
+        .map_err(StationError::Provider)?;
+    filter_feed(key, feed, Some(&credentials), recent, cancelled).map_err(StationError::Provider)
 }
 
 fn refill_provider(
@@ -102,6 +114,53 @@ fn refill_provider(
     cancelled: &AtomicBool,
 ) -> Result<Feed, ProviderError> {
     station::refill(yandex_access(credentials)?, session, recent, cancelled).map(from_batch)
+}
+
+fn filter_feed(
+    key: &PlaylistKey,
+    feed: Feed,
+    credentials: Option<&Credentials>,
+    recent: &[String],
+    cancelled: &AtomicBool,
+) -> Result<Feed, ProviderError> {
+    if feed.rotor.is_none() || cancelled.load(Ordering::Relaxed) {
+        return Ok(feed);
+    }
+    let Ok(store) = Store::open_default() else {
+        return Ok(feed);
+    };
+    let mut filter = antislop::Filter::new(&store, Access::Live, cancelled);
+    filter_feed_with(
+        feed,
+        recent,
+        cancelled,
+        |tracks| filter.station_tracks(key, tracks),
+        |session, recent| refill_provider(credentials, session, recent, cancelled),
+    )
+}
+
+fn filter_feed_with(
+    mut feed: Feed,
+    recent: &[String],
+    cancelled: &AtomicBool,
+    mut filter: impl FnMut(&mut Vec<PlaylistTrack>) -> Vec<String>,
+    refill: impl FnOnce(&str, &[String]) -> Result<Feed, ProviderError>,
+) -> Result<Feed, ProviderError> {
+    let omitted = filter(&mut feed.tracks);
+    if !omitted.is_empty()
+        && feed.tracks.is_empty()
+        && !cancelled.load(Ordering::Relaxed)
+        && let Some(rotor) = feed.rotor.as_ref()
+    {
+        let previous = recent.iter().chain(&omitted);
+        let queue = previous
+            .skip((recent.len() + omitted.len()).saturating_sub(station::MAX_RECENT_TRACKS))
+            .cloned()
+            .collect::<Vec<_>>();
+        feed = refill(&rotor.session_id, &queue)?;
+        filter(&mut feed.tracks);
+    }
+    Ok(feed)
 }
 
 pub(crate) fn feedback(

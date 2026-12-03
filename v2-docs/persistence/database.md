@@ -4,6 +4,7 @@ status: implemented
 type: architecture
 sources:
   - app2/src/storage.rs
+  - app2/src/storage/antislop.rs
   - app2/src/storage/appearance.rs
   - app2/src/storage/local_changes.rs
   - app2/src/storage/catalog_identity.rs
@@ -32,6 +33,7 @@ used_by:
   - runtime.graceful-shutdown
   - media.local-library
   - media.smart-playlists
+  - media.recommendations
   - media.listening-history
   - media.desktop-sound
   - media.local-video
@@ -48,7 +50,7 @@ used_by:
 ## Responsibility
 
 Хранить аккаунты, маршрут, историю, плейлисты, избранное, панель, кэш аудио
-и настройки оформления, языка и звука в одном профиле SQLite.
+и настройки оформления, языка, звука и Антислопа в одном профиле SQLite.
 
 ## Contracts
 
@@ -84,6 +86,17 @@ journal_mode = WAL;
   валидацию и сохраняется целиком через `LocalChange::SoundPreferences` на
   исполнителе БД. Настройки входят в журнал локальных изменений и выполненные
   изменения сохраняются при штатном завершении приложения.
+- Миграция Антислопа создаёт две таблицы локального профиля. Пустая
+  `antislop_setting` означает, что фильтр выключен. `antislop_track` хранит
+  исключённые треки и их восстановление по точному ID Яндекс Музыки без
+  суффикса альбома. ID содержит от 1 до 20 цифр ASCII и хотя бы одну ненулевую
+  цифру. Повторное подтверждённое исключение обновляет подписи и порядок.
+  В списке видны исключения от новых к старым, в том числе при выключенном
+  фильтре. Восстановление убирает строку из списка и сохраняет разрешение с тем
+  же ID при дальнейших проверках и переключении фильтра. Запись группы
+  исключений сверяет флаг и учитывает разрешения в одной транзакции `Immediate`.
+  Если задача отменена до получения блокировки или до фиксации, транзакция
+  не публикуется. Метод возвращает ID исключённых кандидатов этой партии.
 - Таблицы `STRICT` с CHECK-ограничениями; внешние ключи включены.
 - Записи выполняются в транзакции `Immediate`.
 - `account_source` допускает один подключённый профиль на площадку.
@@ -182,7 +195,7 @@ journal_mode = WAL;
 | Медиатека | `local_playlist`, `local_playlist_folder`, `local_playlist_track`, `favorite_track`, `local_tag_cache`, `local_tag_cache_budget`, `smart_playlist` |
 | История | `listening_history`, `collection_listening`, `queue_resume`, `local_video_resume` |
 | Статистика | `listening_stats_play`, `listening_stats_day`, `listening_stats_credit`, представления `visible_listening_stats_day` и `listening_stats_active_profile` |
-| Рекомендации | `recommendation_reaction`, представление `visible_hidden_recommendation` |
+| Рекомендации | `antislop_setting`, `antislop_track`, `recommendation_reaction`, представление `visible_hidden_recommendation` |
 | Панель | `pinned_object`, `right_panel` |
 | Восстановление записей интерфейса | `local_change`, `invalid_local_change` |
 | Звук | `sound_cache`, `sound_cache_garbage`, `sound_cache_origin` |

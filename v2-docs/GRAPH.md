@@ -21,6 +21,7 @@ flowchart TD
     credentials[security.credentials]
     library[media.local-library]
     smartPlaylists[media.smart-playlists]
+    recommendations[media.recommendations]
     listeningHistory[media.listening-history]
     statisticsScope[decision.listening-statistics-scope]
     sound[media.desktop-sound]
@@ -114,6 +115,7 @@ flowchart TD
     video --> localization
     interaction --> executors
     interaction --> provider
+    interaction --> recommendations
     interaction --> spotifyConnect
     interaction --> lrcRed
     interaction --> database
@@ -138,6 +140,10 @@ flowchart TD
     testing --> androidCast
     testing --> smartPlaylists
     testing --> listeningHistory
+    testing --> recommendations
+    recommendations --> provider
+    recommendations --> database
+    recommendations --> executors
     gates --> testing
     gates --> interaction
     directive -.-> gates

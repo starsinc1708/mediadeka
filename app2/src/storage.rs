@@ -1,3 +1,4 @@
+mod antislop;
 mod appearance;
 mod artwork_palette;
 mod catalog_identity;
@@ -50,6 +51,7 @@ use rusqlite::{
 
 use crate::providers::{Capabilities, Credentials, Profile, ProviderId, Session};
 
+pub(crate) use antislop::AntislopTrack;
 pub(crate) use collection_layout::{
     CollectionDisplay, CollectionDisplayChange, CollectionKind, CollectionView,
 };
@@ -210,6 +212,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[catalog_identity::SCOPED_PROVIDER_MIGRATION],
     &[appearance::LYRICS_TYPOGRAPHY_MIGRATION],
     &[interface_language::MIGRATION],
+    &[antislop::MIGRATION],
 ];
 
 #[derive(Clone, Debug)]

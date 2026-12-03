@@ -19,13 +19,15 @@ use super::{library::PlaylistScope, region};
 
 #[cfg(all(test, windows))]
 pub(crate) mod acceptance;
+pub(in crate::music) mod antislop;
 pub(crate) mod radio;
 mod ranking;
 #[cfg(test)]
 mod tests;
 pub(crate) mod wave;
 
-pub(crate) use ranking::{Mode, Ranking, Reaction, set_reaction};
+use ranking::Ranking;
+pub(crate) use ranking::{Mode, Reaction, set_reaction};
 
 pub(crate) const PLAYLISTS_PER_PROVIDER: usize = 2;
 
@@ -77,7 +79,13 @@ pub(crate) fn assemble(
     cancelled: &AtomicBool,
 ) -> Result<Mix, StoreError> {
     let mut mix = assemble_candidates(store, selections, cancelled)?;
-    mix.entries = Ranking::unranked(store)?.entries(&mix.entries, &[]);
+    let ranking = Ranking::unranked(store)?;
+    antislop::Filter::new(store, wave::Access::Live, cancelled).entries(
+        &mut mix.entries,
+        &ranking,
+        &[],
+    );
+    mix.entries = ranking.entries(&mix.entries, &[]);
     Ok(mix)
 }
 
@@ -108,7 +116,13 @@ pub(crate) fn assemble_cached(
     cancelled: &AtomicBool,
 ) -> Result<Mix, StoreError> {
     let mut mix = assemble_cached_candidates(store, selections, cancelled)?;
-    mix.entries = Ranking::unranked(store)?.entries(&mix.entries, &[]);
+    let ranking = Ranking::unranked(store)?;
+    antislop::Filter::new(store, wave::Access::Saved, cancelled).entries(
+        &mut mix.entries,
+        &ranking,
+        &[],
+    );
+    mix.entries = ranking.entries(&mix.entries, &[]);
     Ok(mix)
 }
 
@@ -184,6 +198,24 @@ fn assemble_with(
         entries: build_candidates(&playlists),
         unavailable,
     })
+}
+
+pub(crate) fn home_mix(
+    store: &Store,
+    selections: Vec<Selection>,
+    mode: Mode,
+    access: wave::Access,
+    cancelled: &AtomicBool,
+) -> Result<Mix, StoreError> {
+    let mut mix = match access {
+        wave::Access::Live => assemble_candidates(store, selections, cancelled),
+        #[cfg(any(test, feature = "capture"))]
+        wave::Access::Saved => assemble_cached_candidates(store, selections, cancelled),
+    }?;
+    let ranking = Ranking::load(store, mode)?;
+    antislop::Filter::new(store, access, cancelled).entries(&mut mix.entries, &ranking, &[]);
+    mix.entries = ranking.entries(&mix.entries, &[]);
+    Ok(mix)
 }
 
 struct LoadedPlaylist {

@@ -36,10 +36,11 @@ pub(crate) fn start(
     seed: &Seed,
     mode: Mode,
     access: wave::Access,
+    queued: &[QueueEntry],
     cancelled: &AtomicBool,
 ) -> Result<wave::Batch, StoreError> {
     let sources = sources(store, seed)?;
-    wave::start(store, Vec::new(), sources, mode, access, cancelled)
+    wave::start(store, Vec::new(), sources, mode, access, queued, cancelled)
 }
 
 pub(crate) fn track_source_available(
@@ -60,11 +61,12 @@ pub(crate) fn start_on(
     provider: ProviderId,
     mode: Mode,
     access: wave::Access,
+    queued: &[QueueEntry],
     cancelled: &AtomicBool,
 ) -> Result<wave::Batch, StoreError> {
     let mut sources = sources(store, seed)?;
     sources.retain(|source| source.key.provider() == Some(provider));
-    wave::start(store, Vec::new(), sources, mode, access, cancelled)
+    wave::start(store, Vec::new(), sources, mode, access, queued, cancelled)
 }
 
 fn sources(store: &Store, seed: &Seed) -> Result<Vec<StationSource>, StoreError> {

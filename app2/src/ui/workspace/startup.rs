@@ -345,6 +345,7 @@ impl MainView {
             || self.integrations.read(cx).is_saving()
             || self.genius_settings.is_saving()
             || self.suppression.writing()
+            || self.antislop.writing()
             || self.playlist_visibility.writing()
             || self.lyrics.read(cx).is_writing()
             || self.playlist.is_saving()

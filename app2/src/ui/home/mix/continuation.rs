@@ -149,7 +149,7 @@ impl MainView {
         let task = cx.spawn(async move |view, cx| {
             let batch = crate::runtime::network()
                 .spawn(move || {
-                    let batch = feed.refill(&Store::open_default()?, &work)?;
+                    let batch = feed.refill(&Store::open_default()?, &queued, &work)?;
                     let entries = batch.entries(&queued);
                     Ok::<_, crate::storage::StoreError>((batch, entries))
                 })

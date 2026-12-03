@@ -67,15 +67,16 @@ fn windows_ordinary_queue_autoplay_wasapi() {
     assert_eq!(playback.status(), &Status::Idle);
     assert_eq!(playback.entries().len(), 2);
 
+    let queued = playback.entries().cloned().collect::<Vec<_>>();
     let batch = radio::start(
         &store,
         &Seed::Track(Box::new(seed.clone())),
         Mode::Familiar,
         Access::Live,
+        &queued,
         &cancelled,
     )
     .unwrap();
-    let queued = playback.entries().cloned().collect::<Vec<_>>();
     let recommendations = batch.entries(&queued);
     let first = recommendations
         .first()
@@ -125,6 +126,7 @@ fn contextual_radio_partial_provider_failure() {
         &Seed::Track(Box::new(seed.clone())),
         Mode::Familiar,
         Access::Live,
+        std::slice::from_ref(&seed),
         &cancelled,
     )
     .unwrap();
@@ -150,6 +152,7 @@ fn contextual_radio_partial_provider_failure() {
         &Seed::Track(Box::new(seed.clone())),
         Mode::Familiar,
         Access::Saved,
+        std::slice::from_ref(&seed),
         &cancelled,
     )
     .unwrap();
