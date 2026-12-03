@@ -1,3 +1,5 @@
+#![doc = "Modified by Mediadeka. See NOTICE."]
+
 #[cfg(feature = "profiler")]
 use crate::DebugFrameOverlayMode;
 #[cfg(any(feature = "inspector", debug_assertions))]
@@ -7314,6 +7316,11 @@ impl Window {
     /// Focus the current window and bring it to the foreground at the platform level.
     pub fn activate_window(&self) {
         self.platform_window.activate();
+    }
+
+    #[expect(missing_docs)]
+    pub fn activate_with_token(&self, token: String) -> bool {
+        self.platform_window.activate_with_token(token)
     }
 
     /// Requests that the operating system draw attention to this window.

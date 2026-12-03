@@ -1,3 +1,5 @@
+#![doc = "Modified by Mediadeka. See NOTICE."]
+
 mod app_menu;
 mod keyboard;
 mod keystroke;
@@ -1247,6 +1249,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         answers: &[PromptButton],
     ) -> Option<oneshot::Receiver<usize>>;
     fn activate(&self);
+    fn activate_with_token(&self, _token: String) -> bool {
+        false
+    }
     /// Requests that the operating system draw attention to this window.
     fn request_attention(&self) {}
     fn is_active(&self) -> bool;

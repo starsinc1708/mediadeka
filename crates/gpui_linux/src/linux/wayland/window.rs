@@ -1,3 +1,5 @@
+#![doc = "Modified by Mediadeka. See NOTICE."]
+
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
     ffi::c_void,
@@ -20,6 +22,7 @@ use wayland_client::{
 };
 use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_surface_v1;
 use wayland_protocols::wp::viewporter::client::wp_viewport;
+use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1;
 use wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1;
 use wayland_protocols::xdg::shell::client::xdg_popup;
 use wayland_protocols::xdg::shell::client::xdg_positioner;
@@ -1971,6 +1974,22 @@ impl PlatformWindow for WaylandWindow {
             token.set_surface(&state.surface);
             token.commit();
         }
+    }
+
+    fn activate_with_token(&self, token: String) -> bool {
+        if token.is_empty() || token.contains('\0') {
+            return false;
+        }
+        let state = self.borrow();
+        let Some(activation) = &state.globals.activation else {
+            return false;
+        };
+        activation
+            .send_request(xdg_activation_v1::Request::Activate {
+                token,
+                surface: state.surface.clone(),
+            })
+            .is_ok()
     }
 
     fn request_attention(&self) {}
