@@ -48,7 +48,7 @@ internal class PlaybackPanels(
     private val status = context.text(14f, MUTED).apply {
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
-    private val retryButton = context.action(R.string.retry, retry)
+    private val retryButton = context.action(R.string.retry, secondary = true, handler = retry)
     private val cover = context.cover(20, 72)
     private val miniCover = context.cover(8, 24)
     private val miniOpen = context.row()
@@ -61,8 +61,8 @@ internal class PlaybackPanels(
     private val play = context.iconButton(Glyph.Play, R.string.play, edge = 68, filled = true, action = toggle)
     private val previousButton = context.iconButton(Glyph.Previous, R.string.previous, action = previous)
     private val nextButton = context.iconButton(Glyph.Next, R.string.next, action = next)
-    private val lyricButton = context.action(R.string.lyrics, lyrics)
-    private val queueButton = context.action(R.string.queue, queue)
+    private val lyricButton = context.action(R.string.lyrics, handler = lyrics)
+    private val queueButton = context.action(R.string.queue, handler = queue)
     private val played = context.text(13f, MUTED)
     private val length = context.text(13f, MUTED)
     private val miniPosition = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -76,11 +76,12 @@ internal class PlaybackPanels(
     private val seek = SeekBar(context).apply {
         max = SEEK_STEPS
         minimumHeight = context.dp(48)
+        background = context.ghostBackground(8)
         paddingForTrack()
         contentDescription = context.getString(R.string.seek_label)
-        progressTintList = ColorStateList.valueOf(COPPER)
+        progressTintList = controlTint(COPPER)
         progressBackgroundTintList = ColorStateList.valueOf(RULE)
-        thumbTintList = ColorStateList.valueOf(INK)
+        thumbTintList = controlTint(INK)
         setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onStartTrackingTouch(bar: SeekBar) {
                 tracking = true
@@ -138,7 +139,7 @@ internal class PlaybackPanels(
         val progress = miniPosition
         addView(context.row().apply {
             addView(miniOpen.apply {
-                background = context.ripple()
+                background = context.ghostBackground()
                 isFocusable = true
                 setOnClickListener { open() }
                 addView(miniCover, LinearLayout.LayoutParams(context.dp(46), context.dp(46)))
@@ -222,8 +223,7 @@ internal class PlaybackPanels(
         lyricButton.isEnabled = state.hasTrack
         for (button in listOf(play, miniPlay)) {
             button.isEnabled = state.canPlay
-            val color = if (button === play) PORCELAIN_INK else INK
-            button.setGlyph(if (state.paused) Glyph.Play else Glyph.Pause, color)
+            button.setControlGlyph(if (state.paused) Glyph.Play else Glyph.Pause, filled = button === play)
             button.contentDescription = context.getString(if (state.paused) R.string.play else R.string.pause)
         }
         if (coverUri != state.uri) {
