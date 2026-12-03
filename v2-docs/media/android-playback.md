@@ -15,8 +15,10 @@ sources:
   - android/app/src/main/java/io/github/starsinc1708/mediadeka/PlaybackService.kt
   - android/app/src/main/res/values/strings.xml
   - android/app/src/main/res/values/themes.xml
-  - android/app/src/main/res/font/golos_text.ttf
-  - android/app/src/main/assets/licenses/GolosText-OFL.txt
+  - android/shared-ui/src/main/java/io/github/starsinc1708/mediadeka/FluidGlassColors.kt
+  - android/shared-ui/src/main/res/drawable/ic_mediadeka.xml
+  - android/shared-ui/src/main/res/font/golos_text.ttf
+  - android/shared-ui/src/main/assets/licenses/GolosText-OFL.txt
   - app2/src/ui/fluid_glass/tokens.rs
   - app2/src/ui/design_system/controls.rs
   - app2/src/ui/design_system/materials.rs

@@ -1,0 +1,14 @@
+<resources>
+    <style name="Theme.MediadekaTv" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#FFB778</item>
+        <item name="android:colorPrimary">#0E0D12</item>
+        <item name="android:colorBackground">#0E0D12</item>
+        <item name="android:colorControlHighlight">#24F0EDF4</item>
+        <item name="android:textColorPrimary">#F0EDF4</item>
+        <item name="android:textColorSecondary">#B5AFBE</item>
+        <item name="android:windowBackground">#0E0D12</item>
+        <item name="android:fontFamily">@font/golos_text</item>
+        <item name="android:windowAllowEnterTransitionOverlap">true</item>
+        <item name="android:windowAllowReturnTransitionOverlap">true</item>
+    </style>
+</resources>

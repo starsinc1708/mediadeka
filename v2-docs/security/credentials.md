@@ -17,6 +17,7 @@ used_by:
   - integrations.authentication
   - integrations.http-transport
   - integrations.soloist
+  - media.android-tv
 ---
 
 # Учётные данные и границы секретов
@@ -68,12 +69,14 @@ Windows использует Credential Manager, Linux — Secret Service, macOS
   `Authorization: MediaBrowser Token="…"` в
   per-file опциях libmpv и отсутствует в URL; это канонический заголовок
   Jellyfin, тогда как legacy `X-Emby-Token` удалён в Jellyfin 12 и, кроме
-  того, пересылается libmpv через редирект. На остальных платформах
+  того, пересылается libmpv через редирект. На Linux и macOS
   сохраняется `api_key`, пока тот же redirect-тест не подтвердит изоляцию
   заголовка в системном libmpv. Токен проверяется до воспроизведения, URL не
   сохраняется в модели плейлиста и не логируется.
 - Заголовок авторизации Jellyfin действует только на текущий файл mpv:
   следующий источник загружается без него.
+- Клиент Android TV хранит зашифрованный сеанс в своём профиле и передаёт
+  токен Jellyfin в заголовке авторизации разрешённых запросов. [Контракт Android TV](../media/android-tv.md).
 - OAuth client id — публичная идентичность, не секрет.
 - OAuth redirect URI Spotify и Last.fm принимается только как loopback HTTP
   с явным портом; пользовательские данные в URI, query и fragment
