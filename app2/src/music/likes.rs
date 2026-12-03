@@ -1,6 +1,9 @@
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
 };
 
 use serde::{Deserialize, Serialize};
@@ -102,6 +105,7 @@ pub(crate) struct Destination {
     pub state: State,
 }
 
+#[derive(Clone)]
 pub(crate) struct RemoteIntent {
     target: LikeIdentity,
     recording: Match,
@@ -109,11 +113,50 @@ pub(crate) struct RemoteIntent {
     written_at_ms: i64,
 }
 
+#[derive(Debug)]
+pub(crate) struct RemoteWriteError {
+    pub retry_at: Option<Instant>,
+    pub message: String,
+}
+
+impl From<String> for RemoteWriteError {
+    fn from(message: String) -> Self {
+        Self {
+            retry_at: None,
+            message,
+        }
+    }
+}
+
+impl From<spotify_access::AccessError> for RemoteWriteError {
+    fn from(error: spotify_access::AccessError) -> Self {
+        let retry_at = match &error {
+            spotify_access::AccessError::Provider(ProviderError {
+                kind: ErrorKind::RateLimited { retry_at },
+                ..
+            }) => Some(*retry_at),
+            _ => None,
+        };
+        Self {
+            retry_at,
+            message: error.to_string(),
+        }
+    }
+}
+
 pub(crate) fn timestamp_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
 pub(crate) fn destinations(store: &Store, subject: &Subject) -> Result<Vec<Destination>, String> {
+    destinations_for_recordings(store, subject, &[])
+}
+
+pub(crate) fn destinations_for_recordings(
+    store: &Store,
+    subject: &Subject,
+    recordings: &[Subject],
+) -> Result<Vec<Destination>, String> {
     let local = store.local_like(&subject.identity).map_err(message)?;
     let mut destinations = vec![Destination {
         provider: None,
@@ -163,7 +206,17 @@ pub(crate) fn destinations(store: &Store, subject: &Subject) -> Result<Vec<Desti
                     })
                 })
             };
-            let Some(reference) = native.or_else(|| references.next()).or_else(confirmed) else {
+            let member = recordings.iter().find(|member| {
+                member.identity.provider == Some(provider)
+                    && member.identity.profile.as_deref() == Some(&profile)
+                    && member.identity.reference().is_some()
+            });
+            let Some(reference) = member
+                .and_then(|member| member.identity.reference())
+                .or(native)
+                .or_else(|| references.next())
+                .or_else(confirmed)
+            else {
                 return Ok(State::Unmatched);
             };
             let snapshot = liked_snapshot(store, &account, &region).map_err(message)?;
@@ -173,10 +226,11 @@ pub(crate) fn destinations(store: &Store, subject: &Subject) -> Result<Vec<Desti
             let liked = store
                 .remote_like_override(&account, &reference.id)
                 .map_err(message)?
+                .or_else(|| member.map(|_| true))
                 .or_else(|| snapshot.as_ref().map(|_| native_saved.is_some()));
             let recording = Arc::new(Match {
                 track: native_saved.unwrap_or_else(|| {
-                    let mut track = subject.track.clone();
+                    let mut track = member.unwrap_or(subject).track.clone();
                     track.id = reference.id.clone();
                     track.media = Some(Media::Provider {
                         provider,
@@ -362,7 +416,7 @@ pub(crate) fn set_remote(
     intent: RemoteIntent,
     explicit_match: bool,
     cancelled: &AtomicBool,
-) -> Result<Option<super::library::LikeChange>, String> {
+) -> Result<Option<super::library::LikeChange>, RemoteWriteError> {
     let RemoteIntent {
         target,
         recording,
@@ -378,9 +432,10 @@ pub(crate) fn set_remote(
         .lock_remote_like_send(&target, cancelled)
         .map_err(message)?;
     if cancelled.load(Ordering::Relaxed) {
-        return Err("Сохранение отменено.".into());
+        return Err("Сохранение отменено.".to_owned().into());
     }
-    let _guard = guard.ok_or("Отметка ожидает отправки. Другая отправка ещё выполняется.")?;
+    let _guard = guard
+        .ok_or_else(|| "Отметка ожидает отправки. Другая отправка ещё выполняется.".to_owned())?;
     let (mut account, mut credentials) =
         remote_account_access(store, provider, profile, cancelled)?;
     if explicit_match {
@@ -400,9 +455,7 @@ pub(crate) fn set_remote(
         written_at_ms,
         liked,
         cancelled,
-    )
-    .map_err(message)?
-    {
+    )? {
         return Ok(None);
     }
     if !explicit_match && target != subject.identity {
@@ -613,7 +666,10 @@ fn database<T: Send + 'static>(
 fn retry_like_error(kind: crate::providers::ErrorKind) -> bool {
     use crate::providers::ErrorKind;
 
-    matches!(kind, ErrorKind::Network | ErrorKind::Cancelled)
+    matches!(
+        kind,
+        ErrorKind::Network | ErrorKind::RateLimited { .. } | ErrorKind::Cancelled
+    )
 }
 
 fn message(error: impl std::fmt::Display) -> String {

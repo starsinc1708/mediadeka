@@ -39,25 +39,34 @@ use crate::ui::music::detail::hero_motion::{cover_span, painted_fragment, shared
 const TILE_PADDING: f32 = 8.;
 const TILE_INSET: f32 = TILE_PADDING + 1.;
 const GAP: f32 = 12.;
+const PREFERRED_EDGE: f32 = 152.;
+const MIN_EDGE: f32 = 124.;
+const DESKTOP_COLUMNS: usize = 8;
 const CAPTION_HEIGHT: f32 = 72.;
 const PIN_HITBOX: f32 = 28.;
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Grid {
     pub(super) columns: usize,
-    edge: u16,
+    edge: f32,
 }
 
 impl Grid {
-    pub(super) fn new(width: f32, preferred_edge: u16) -> Self {
-        let edge = preferred_edge.min((width - 2. * TILE_INSET).floor().max(1.) as u16);
-        let tile = f32::from(edge) + 2. * TILE_INSET;
-        let columns = (((width + GAP) / (tile + GAP)).floor() as usize).max(1);
+    pub(super) fn new(width: f32) -> Self {
+        let spacing = 2. * TILE_INSET + GAP;
+        let fit = ((width + GAP) / (MIN_EDGE + spacing)) as usize;
+        let preferred = ((width + GAP) / (PREFERRED_EDGE + spacing)) as usize;
+        let columns = fit.min(preferred.max(DESKTOP_COLUMNS)).max(1);
+        let edge = ((width + GAP) / columns as f32 - GAP - 2. * TILE_INSET).max(1.);
         Self { columns, edge }
     }
 
     pub(super) fn row_height(self) -> f32 {
-        f32::from(self.edge) + CAPTION_HEIGHT + 2. * TILE_INSET
+        self.edge + CAPTION_HEIGHT + 2. * TILE_INSET
+    }
+
+    fn tile_width(self) -> f32 {
+        self.edge + 2. * TILE_INSET
     }
 }
 
@@ -69,7 +78,7 @@ impl MainView {
     ) -> Option<gpui::Bounds<gpui::Pixels>> {
         let library = &self.music.collections;
         let row = library.row_at(0)?;
-        let entry = row.entry(library.row_source());
+        let entry = row.entry(library.row_sources());
         window.rendered_span(cover_span(("library", &entry.key)))
     }
 
@@ -94,7 +103,7 @@ impl MainView {
                             .into_any_element(),
                         None => div()
                             .flex_none()
-                            .w(px(f32::from(grid.edge) + 2. * TILE_INSET))
+                            .w(px(grid.tile_width()))
                             .into_any_element(),
                     },
                 ),
@@ -110,7 +119,7 @@ impl MainView {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let library = &self.music.collections;
-        let entry = row.entry(library.row_source());
+        let entry = row.entry(library.row_sources());
         let actions = library.library_action_token();
         let byline = collection_subtitle(entry);
         let year = entry.year.map(|year| year.to_string()).unwrap_or_default();
@@ -135,7 +144,7 @@ impl MainView {
         let origin_id = cover_span(("library", &entry.key));
         let (layout_motion, opacity) =
             self.collection_motion(origin_id, Surface::Cover, window, cx);
-        let edge = f32::from(grid.edge);
+        let edge = grid.edge;
         let order = 102 + index as isize * 3;
         let id = match &entry.action {
             EntryAction::LocalPlaylist { id, .. } => format!("local-playlist-{id}"),
@@ -155,7 +164,7 @@ impl MainView {
                     .flex_col()
                     .items_start()
                     .justify_start()
-                    .w(px(edge + 2. * TILE_INSET))
+                    .w(px(grid.tile_width()))
                     .min_w_0()
                     .p(px(TILE_PADDING))
                     .gap(px(4.))
@@ -234,10 +243,12 @@ impl MainView {
             ControlVariant::GhostIcon
                 .paint(
                     button(id.clone(), format!("{label} · {}", entry.title), order)
+                        .debug_selector(|| id.clone())
                         .absolute()
                         .right(px(TILE_PADDING))
                         .bottom(px(4.))
                         .size(px(PIN_HITBOX))
+                        .block_mouse_except_scroll()
                         .justify_center()
                         .aria_toggled(Toggled::from(pinned))
                         .when_some(status, |button, status| button.aria_description(status))
@@ -249,12 +260,13 @@ impl MainView {
                     },
                 )
                 .when(!pinned, |pin| {
-                    pin.opacity(0.)
+                    pin.opacity(0.55)
                         .group_hover("collection-card", |style| style.opacity(1.))
                         .focus_visible(|style| style.opacity(1.))
                 })
                 .tooltip(guise::tooltip(status.unwrap_or(label)))
                 .on_activate(cx.listener(move |view, _, _, cx| {
+                    cx.stop_propagation();
                     if view
                         .music
                         .collections
@@ -318,5 +330,27 @@ fn collection_pin(entry: &Entry) -> Option<PinRequest> {
             artwork: entry.artwork.clone(),
         }),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn covers_shrink_to_keep_eight_columns_until_the_minimum_edge() {
+        let wide = Grid::new(1_552.);
+        let docked = Grid::new(1_240.);
+        assert_eq!(wide.columns, 8);
+        assert_eq!(docked.columns, wide.columns);
+        assert!(docked.edge < wide.edge);
+        assert_eq!(Grid::new(1_200.).columns, 7);
+
+        for width in [396., 800., 1_200., 1_240., 1_552., 2_500.] {
+            let grid = Grid::new(width);
+            let occupied = grid.columns as f32 * grid.tile_width()
+                + grid.columns.saturating_sub(1) as f32 * GAP;
+            assert!((occupied - width).abs() < 0.01);
+        }
     }
 }

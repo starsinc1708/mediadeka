@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::{
@@ -5,7 +7,7 @@ use crate::{
     providers::ProviderId,
 };
 
-use super::{Result, Store, StoreError};
+use super::{Result, Store, StoreError, playlists::library_has_local_file};
 
 const MAX_PLAN_BYTES: usize = 32 * 1024 * 1024;
 
@@ -103,19 +105,31 @@ impl Store {
             return Ok(None);
         };
         let active = active_sources(&tx)?;
-        tx.commit()?;
         let mut queue = QueueResume {
             plan: serde_json::from_str(&plan)?,
             progress: serde_json::from_str(&progress)?,
         };
-        let valid = queue.retain_accessible(|entry| {
-            entry.track.media.as_ref().is_none_or(
-                |media| !matches!(media, crate::playlist::Media::File(path) if !path.is_file()),
-            ) && source_available(entry, &active)
-        });
+        let mut library_files = HashMap::new();
+        let valid = queue.retain_accessible(|entry, upcoming| -> Result<bool> {
+            if matches!(&entry.track.media, Some(crate::playlist::Media::File(path)) if !path.is_file())
+                || !source_available(entry, &active)
+            {
+                return Ok(false);
+            }
+            let Some(path) = entry.library_file().filter(|_| upcoming) else {
+                return Ok(true);
+            };
+            if let Some(&known) = library_files.get(path) {
+                return Ok(known);
+            }
+            let available = library_has_local_file(&tx, path)?;
+            library_files.insert(path.to_owned(), available);
+            Ok(available)
+        })?;
         if !valid {
             return Err(StoreError::InvalidData);
         }
+        tx.commit()?;
         Ok((!queue.plan.order.is_empty()).then_some(queue))
     }
 }

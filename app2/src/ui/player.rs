@@ -364,6 +364,13 @@ impl PlayerBar {
         true
     }
 
+    pub(in crate::ui) fn remove_unlisted_local_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.playback.remove_unlisted_local_file(path) {
+            self.publish_queue_resume(true, cx);
+            cx.notify();
+        }
+    }
+
     pub(super) fn queue_replacement_revision(&self) -> u64 {
         self.playback.queue_replacement_revision()
     }

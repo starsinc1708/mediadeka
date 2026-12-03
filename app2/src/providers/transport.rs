@@ -104,6 +104,10 @@ pub(crate) fn request_limit(name: &str, error: &ureq::Error) -> Option<String> {
     Some(format!("{name} вернул {limit}"))
 }
 
+pub(super) fn request_rate_limit(error: &ureq::Error) -> Option<Instant> {
+    cooldown::limit_from_error(error)?.rate_limit_deadline()
+}
+
 pub fn network(provider: ProviderId, error: ureq::Error) -> ProviderError {
     network_named(provider.display_name(), error)
 }

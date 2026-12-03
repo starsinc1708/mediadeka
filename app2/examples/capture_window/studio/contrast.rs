@@ -116,7 +116,7 @@ pub(super) fn verify(
     let filters = if compact {
         let library_tree = read_tree(output, "library")?;
         Some(FilterSample {
-            accessible_label: node_label(&library_tree, "library-filters").map(str::to_owned),
+            accessible_label: node_label(&library_tree, "tracks-sort-trigger").map(str::to_owned),
             label: ContrastSample::sample(
                 "library_filters_glyph",
                 &library,

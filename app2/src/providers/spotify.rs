@@ -28,7 +28,7 @@ use super::{
     Credentials, ErrorKind, Home, LoginPrompt, Profile, ProviderError, ProviderId, Session,
     transport::*,
 };
-use rate_limit::{ACCOUNTS, LIBRARY, LoginRetry, Step};
+use rate_limit::{ACCOUNTS, LoginRetry, Step};
 
 const PROVIDER: ProviderId = ProviderId::Spotify;
 
@@ -83,7 +83,7 @@ fn token_url() -> String {
     TOKEN_URL.to_owned()
 }
 const CALLBACK_LIMIT: u64 = 8192;
-const SCOPES: &str = "streaming user-read-private user-read-email user-library-read user-library-modify user-follow-read";
+const SCOPES: &str = "streaming user-read-private user-read-email user-library-read user-library-modify user-follow-read playlist-read-private playlist-read-collaborative playlist-modify-private playlist-modify-public";
 
 #[derive(Deserialize)]
 struct Token {
@@ -414,7 +414,7 @@ pub(crate) fn refresh_library_access(
     Ok(true)
 }
 
-fn library_access_token<'a>(
+pub(super) fn library_access_token<'a>(
     credentials: &'a Credentials,
     profile: &Profile,
     cancelled: &AtomicBool,
@@ -443,7 +443,6 @@ fn library_grant<'a>(
     if saved.username != profile.id {
         return Err(missing_library_profile());
     }
-    LIBRARY.check()?;
     Ok(access_token)
 }
 

@@ -26,7 +26,7 @@ const PROVIDER: ProviderId = ProviderId::YandexMusic;
 const API: &str = "https://api.music.yandex.net";
 const TOKEN_LIMIT: usize = 4096;
 
-fn api_endpoint(path: &str) -> String {
+pub(super) fn api_endpoint(path: &str) -> String {
     endpoint(API, path)
 }
 
@@ -38,7 +38,7 @@ fn endpoint(origin: &str, path: &str) -> String {
     format!("{origin}{path}")
 }
 
-fn get(
+pub(super) fn get(
     agent: &ureq::Agent,
     path: &str,
     token: &str,
@@ -122,7 +122,7 @@ pub fn home(token: &str, user: &str, cancelled: &AtomicBool) -> Result<Home, Pro
     Ok(home)
 }
 
-fn numeric_id(value: &Value) -> Option<String> {
+pub(super) fn numeric_id(value: &Value) -> Option<String> {
     value.as_u64().map(|id| id.to_string()).or_else(|| {
         value
             .as_str()

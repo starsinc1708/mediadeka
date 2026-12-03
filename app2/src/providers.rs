@@ -8,6 +8,7 @@ pub(crate) mod likes;
 pub(crate) mod live_tests;
 pub(crate) mod lrclib;
 pub(crate) mod lyrics;
+pub(crate) mod playlist_edit;
 mod playlists;
 mod soundcloud;
 #[cfg(target_os = "linux")]
@@ -177,6 +178,7 @@ pub(crate) fn personal_mix(home: &Home, provider: ProviderId, index: usize) -> b
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ErrorKind {
     Network,
+    RateLimited { retry_at: std::time::Instant },
     Rejected,
     Expired,
     Revoked,

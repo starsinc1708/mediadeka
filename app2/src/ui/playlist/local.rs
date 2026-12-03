@@ -3,13 +3,13 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use gpui::{Context, Div, IntoElement, Role, div, prelude::*, px, rgb};
+use gpui::{Context, Div, Role, div, prelude::*, px, rgb};
 use guise::{Button, Icon, IconName, Variant};
 
 use crate::{
     storage::ImportProgress,
     ui::{
-        components::{Activate, button},
+        components::{Activate, button, heading},
         design_system::controls::{ControlState, ControlVariant},
         theme::PRIMARY,
     },
@@ -208,6 +208,7 @@ impl PlaylistUi {
 
 pub(super) struct Import {
     pub(super) target: Option<i64>,
+    pub(super) connected_folder: bool,
     pub(super) cancelled: Arc<AtomicBool>,
     pub(super) progress: ImportProgress,
 }
@@ -226,7 +227,7 @@ impl MainView {
         }
     }
 
-    pub(in crate::ui) fn local_playlist_actions(&self, cx: &Context<Self>) -> impl IntoElement {
+    pub(in crate::ui) fn local_playlist_toolbar(&self, cx: &Context<Self>) -> Div {
         let ui = &self.playlist;
         let create = ControlVariant::TextAction
             .paint(
@@ -247,49 +248,78 @@ impl MainView {
                 control.on_activate(cx.listener(|view, _, window, cx| {
                     view.edit_local_playlist(Edit::Create, window, cx);
                 }))
-            })
-            .into_any_element();
+            });
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .text_color(rgb(PRIMARY))
+            .child(create)
+            .child(self.playlist_menu_trigger(
+                "playlist-import",
+                "Импорт",
+                IconName::Import,
+                26,
+                MenuKind::Import,
+                cx,
+            ))
+    }
+
+    pub(in crate::ui) fn local_playlist_feedback(&self, cx: &Context<Self>) -> Option<Div> {
+        let operation = self.playlist_operation_status(None, cx);
+        let editor = self.local_editor(cx);
+        let notice = self.playlist.notice.as_ref();
+        if operation.is_none() && editor.is_none() && notice.is_none() {
+            return None;
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .text_color(rgb(PRIMARY))
+                .children(operation)
+                .children(editor)
+                .children(
+                    notice.map(|notice| status_label("playlist-library-notice", notice.clone())),
+                ),
+        )
+    }
+
+    pub(in crate::ui) fn local_folder_settings(
+        &self,
+        interactive: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        let ui = &self.playlist;
+        let button = Button::new("settings-connect-folder", "Подключить папку")
+            .variant(Variant::Default)
+            .disabled(!interactive || ui.local_busy)
+            .tab_order(699)
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.choose_playlist_paths(super::actions::ImportPaths::ConnectedFolder, cx);
+            }));
         div()
             .flex()
             .flex_col()
-            .gap(px(6.))
-            .text_color(rgb(PRIMARY))
+            .gap(px(8.))
+            .child(heading("Локальные папки", 18.))
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(create)
-                    .child({
-                        let button = Button::new("playlist-connect-folder", "Подключить папку")
-                            .variant(Variant::Default);
-                        ControlVariant::DialogAction
-                            .dialog_button(button, self.glass_controls(cx))
-                            .disabled(ui.local_busy)
-                            .tab_order(26)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.choose_playlist_paths(
-                                    super::actions::ImportPaths::ConnectedFolder,
-                                    cx,
-                                );
-                            }))
-                    })
-                    .child(self.playlist_menu_trigger(
-                        "playlist-import",
-                        "Импорт",
-                        IconName::Import,
-                        26,
-                        MenuKind::Import,
-                        cx,
-                    )),
+                div().child(
+                    ControlVariant::DialogAction.dialog_button(button, self.glass_controls(cx)),
+                ),
             )
-            .children(self.playlist_operation_status(None, cx))
-            .children(self.local_editor(cx))
             .children(
-                ui.notice
+                ui.import
                     .as_ref()
-                    .map(|notice| status_label("playlist-library-notice", notice.clone())),
+                    .filter(|import| import.connected_folder)
+                    .map(|import| self.import_status(import, cx)),
+            )
+            .children(
+                ui.folder_notice
+                    .as_ref()
+                    .map(|notice| status_label("settings-folder-notice", notice.clone())),
             )
     }
 
@@ -301,7 +331,7 @@ impl MainView {
         self.playlist
             .import
             .as_ref()
-            .filter(|import| import.target == target)
+            .filter(|import| !import.connected_folder && import.target == target)
             .map(|import| self.import_status(import, cx))
             .or_else(|| {
                 if self.playlist.edit.is_some() {
@@ -383,11 +413,13 @@ impl MainView {
                             "playlist-cancel-import",
                             if cancelled {
                                 "Отменяем…"
+                            } else if import.connected_folder {
+                                "Отменить подключение"
                             } else {
                                 "Отменить импорт"
                             },
                         )
-                        .tab_order(29)
+                        .tab_order(if import.connected_folder { 700 } else { 29 })
                         .disabled(cancelled)
                         .on_click(cx.listener(|view, _, _, cx| view.cancel_playlist_import(cx))),
                     ),

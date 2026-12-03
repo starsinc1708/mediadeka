@@ -10,8 +10,8 @@ use std::{
 };
 
 use gpui::{
-    AnyWindowHandle, AsyncApp, InputEvent as _, ScrollDelta, ScrollWheelEvent, WindowHandle, point,
-    px,
+    AnyWindowHandle, AsyncApp, InputEvent as _, MouseMoveEvent, ScrollDelta, ScrollWheelEvent,
+    WindowHandle, point, px,
 };
 use mediadeka::{CaptureLayout, MainView};
 use rusqlite::{Connection, OpenFlags};
@@ -80,6 +80,7 @@ pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> g
                     name: if wide { "1920x1080" } else { "1500x850" },
                     width: if wide { 1920. } else { 1500. },
                     height: if wide { 1080. } else { 850. },
+                    reduced: false,
                     ..SCENES[0]
                 },
                 Scene {
@@ -119,11 +120,37 @@ async fn capture_library(
         view.start_home_skeleton_for_capture(window, cx);
         view.sample_library_for_capture(sound, window, cx);
     })?;
-    wait_library_snapshot(view, cx).await?;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+        let state = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
+        if state["pending"] == false && state["tracks"] == 14 {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(
+                io::Error::other(format!("Не открылись проверочные треки: {state}")).into(),
+            );
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+    }
+    raw.update(cx, |_, window, cx| {
+        window.dispatch_event(
+            MouseMoveEvent {
+                position: point(px(8.), px(8.)),
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })?;
     let all = frame(view, scene, &directory, "tracks", cx)?;
-    if all["tracks"] != 13
+    if all["tracks"] != 14
         || all["downloaded"] != 2
         || all["counts"]["spotify"] != 4
+        || all["counts"]["yandex-music"] != 2
         || all["counts"]["youtube-music"] != 4
         || all["counts"]["jellyfin"] != 4
         || all["counts"]["local"] != 2
@@ -136,7 +163,7 @@ async fn capture_library(
         serde_json::to_vec_pretty(&evidence)?,
     )?;
     println!(
-        "{}: unified tracks, 4 source counts, keyboard filters, Escape, history and reset",
+        "{}: unified tracks, 5 source counts, wheel, resizable columns, keyboard menus, search and playlist writes",
         scene.name
     );
     if let Some(profile) = spotify_profile {

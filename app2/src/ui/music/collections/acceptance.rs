@@ -23,7 +23,7 @@ impl MainView {
     ) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
         let library = &self.music.collections;
         let row = library.row_at(index)?;
-        let entry = row.entry(library.row_source());
+        let entry = row.entry(library.row_sources());
         Some((
             window.rendered_span(cover_span(("library-row", &entry.key)))?,
             window.rendered_span(cover_span(("library", &entry.key)))?,
@@ -72,6 +72,30 @@ impl MainView {
         cx.notify();
     }
 
+    pub async fn create_track_destination_for_capture(name: String) -> Result<i64, String> {
+        crate::runtime::database()
+            .spawn(move || {
+                crate::storage::Store::open_default()
+                    .and_then(|store| store.create_local_playlist(&name, &[]))
+                    .map_err(|error| error.to_string())
+            })
+            .await
+    }
+
+    pub async fn track_destination_count_for_capture(id: i64) -> Result<usize, String> {
+        crate::runtime::database()
+            .spawn(move || {
+                crate::storage::Store::open_default()
+                    .and_then(|store| store.local_playlists())
+                    .map_err(|error| error.to_string())?
+                    .into_iter()
+                    .find(|playlist| playlist.id == id)
+                    .map(|playlist| playlist.track_count)
+                    .ok_or_else(|| "Проверочный плейлист недоступен.".to_owned())
+            })
+            .await
+    }
+
     pub fn sample_library_for_capture(
         &mut self,
         file: &std::path::Path,
@@ -79,37 +103,47 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         let spotify = ProviderId::Spotify;
+        let yandex = ProviderId::YandexMusic;
         let youtube = ProviderId::YouTubeMusic;
         let jellyfin = ProviderId::Jellyfin;
         self.show_combined_home_for_capture(cx);
         self.show_music_page(Page::Tracks, window, cx);
+        if self.music.collections.library_pages.is_none() {
+            self.restore_library(LibraryTab::Tracks, cx);
+        }
         self.music.request = None;
 
         for (provider, titles) in [
             (
                 spotify,
-                ["Огни", "Улица без названия", "Ночью", "Тёплый ветер"],
+                ["Огни", "Улица без названия", "Ночью", "Тёплый ветер"].as_slice(),
             ),
-            (youtube, ["City Lights", "Рассвет", "Над рекой", "Касание"]),
+            (
+                youtube,
+                ["City Lights", "Рассвет", "Над рекой", "Касание"].as_slice(),
+            ),
             (
                 jellyfin,
-                ["Осенний сад", "К морю", "Северный берег", "Медленный танец"],
+                ["Осенний сад", "К морю", "Северный берег", "Медленный танец"].as_slice(),
             ),
+            (yandex, ["Огни", "Огни (Live)"].as_slice()),
         ] {
             let profile = format!("capture-{}", provider.as_str());
             let tracks = titles
-                .into_iter()
+                .iter()
                 .enumerate()
-                .map(|(index, title)| {
+                .map(|(index, &title)| {
                     let id = if provider == spotify {
                         format!("1AbCdEfgHiJkL0mNOpQR{index:02}")
+                    } else if provider == yandex {
+                        format!("{}:400", 100 + index)
                     } else {
                         format!("xyzabc01_{index:02}")
                     };
                     PlaylistTrack {
                         id: id.clone(),
                         title: title.into(),
-                        artist: if index % 2 == 0 {
+                        artist: if index % 2 == 0 || provider == yandex {
                             "Фонари"
                         } else {
                             "Море"
@@ -129,7 +163,7 @@ impl MainView {
                         artwork: None,
                         added: Some(format!(
                             "2026-11-{}",
-                            if index == 0 && provider == spotify {
+                            if index == 0 && (provider == spotify || provider == yandex) {
                                 24
                             } else if index == 0 && provider == youtube {
                                 23
@@ -139,7 +173,11 @@ impl MainView {
                                 21 - index
                             }
                         )),
-                        duration: Some(160 + index as u32 * 19),
+                        duration: Some(if provider == yandex {
+                            161
+                        } else {
+                            160 + index as u32 * 19
+                        }),
                         media: Some(Media::Provider { provider, id }),
                     }
                 })
@@ -200,7 +238,7 @@ impl MainView {
 
     pub fn set_library_filters_for_capture(&mut self, cx: &mut Context<Self>) {
         let library = &mut self.music.collections;
-        library.location.source = Some(Scope::Local);
+        library.location.sources = vec![Scope::Local];
         library.location.downloaded = true;
         library.location.sort = crate::music::library::LibrarySort::Title;
         self.music
@@ -272,7 +310,7 @@ impl MainView {
             cx,
         );
         let library = &mut self.music.collections;
-        library.location.source = Some(Scope::Provider { provider, profile });
+        library.location.sources = vec![Scope::Provider { provider, profile }];
         library.location.downloaded = true;
         self.music
             .filter

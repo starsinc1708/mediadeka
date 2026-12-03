@@ -91,6 +91,7 @@ fn failure_ttl(kind: ErrorKind) -> Option<Duration> {
         }
         ErrorKind::Expired
         | ErrorKind::Revoked
+        | ErrorKind::RateLimited { .. }
         | ErrorKind::Cancelled
         | ErrorKind::InvalidInput => None,
     }

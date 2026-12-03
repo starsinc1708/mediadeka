@@ -16,7 +16,7 @@ mod collection;
 mod feed;
 pub(super) mod likes;
 pub(super) mod lyrics;
-mod playlist;
+pub(super) mod playlist;
 
 pub use account::{YouTubeChoices, youtube_profiles};
 pub(super) use account::{restore, sign_in};
@@ -137,7 +137,11 @@ fn request_with_agent<'a>(
             })
         })
         .transpose()?;
-    fetch(PROVIDER, cancelled, || {
+    let send = match endpoint {
+        ApiEndpoint::Method("browse/edit_playlist") => fetch_once,
+        _ => fetch,
+    };
+    send(PROVIDER, cancelled, || {
         let mut request = agent
             .post(endpoint.url(origin))
             .header("Origin", origin)

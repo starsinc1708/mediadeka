@@ -134,7 +134,7 @@ fn failed_window_keeps_cached_rows_and_waits_for_explicit_retry() {
 fn large_grid_loads_every_visible_rank_from_bounded_sql_chunks() {
     let mut library = library(3_000);
     let actions = library.library_action_token();
-    let grid = Grid::new(7_400., 112);
+    let grid = Grid::new(7_400.);
     let visible = grid.columns..grid.columns * (4_000.0 / grid.row_height()).ceil() as usize;
     assert!(visible.len() > 512);
 
@@ -149,7 +149,7 @@ fn large_grid_loads_every_visible_rank_from_bounded_sql_chunks() {
     for rank in visible.clone() {
         let row = library.row_at(rank).unwrap();
         assert_eq!(
-            row.entry(library.row_source()).title,
+            row.entry(library.row_sources()).title,
             format!("Playlist {rank:04}")
         );
     }
@@ -187,7 +187,7 @@ fn failed_group_projection_cannot_plan_from_the_previous_filter() {
         ..Default::default()
     };
     library.location.group = Some(LibraryGroup::Artist("Fixture artist".into()));
-    library.location.source = Some(Scope::Local);
+    library.location.sources = vec![Scope::Local];
     library.publish_test_library_snapshot(false);
     assert_eq!(
         library.local_group_projection().unwrap().results.downloaded,
@@ -310,7 +310,7 @@ fn newer_queue_playback_supersedes_group_start_without_fencing_append() {
 #[test]
 fn failed_first_page_preserves_the_saved_key_and_offset_until_retry() {
     let mut library = library(2_000);
-    let key = library.row_at(16).unwrap().entry(None).key.clone();
+    let key = library.row_at(16).unwrap().entry(&[]).key.clone();
     let position = LibraryScroll {
         row: Some(key.clone()),
         offset: ListOffset {
@@ -410,7 +410,7 @@ fn revoked_playlist_scope_rejects_stale_click_and_failed_replacement() {
                 has_files: false,
             })]
             .into();
-            library.location.source = Some(first.0.clone());
+            library.location.sources = vec![first.0.clone()];
             library.publish_test_library_snapshot(false);
             assert_eq!(library.row_len(), 400);
         })
@@ -458,7 +458,7 @@ fn revoked_playlist_scope_rejects_stale_click_and_failed_replacement() {
             assert!(!library.finish_library_read(&stale, reply, false));
             assert!(!library.accepts_library_action(actions.as_ref()));
             assert_eq!(library.row_len(), 0);
-            assert!(library.location.source.is_none());
+            assert!(library.location.sources.is_empty());
             assert!(library.row_rank(&first).is_none());
             view.rebuild_active_library(cx);
         })
@@ -494,8 +494,7 @@ fn revoked_playlist_scope_rejects_stale_click_and_failed_replacement() {
             assert!(library.row_at(256).is_none());
             let index = LibraryIndex::build([library.local.clone()], &library.matches);
             let generation = Arc::new(
-                LibraryGeneration::new(index, None, None, "", false, library.location.sort)
-                    .unwrap(),
+                LibraryGeneration::new(index, &[], None, "", false, library.location.sort).unwrap(),
             );
             let pages = library.library_pages.as_mut().unwrap();
             pages.build = None;
@@ -529,7 +528,11 @@ fn revoked_playlist_scope_rejects_stale_click_and_failed_replacement() {
             assert_eq!(library.row_len(), 1);
             assert!(library.collection_error().is_none());
             assert_eq!(
-                library.row_at(0).unwrap().entry(library.row_source()).title,
+                library
+                    .row_at(0)
+                    .unwrap()
+                    .entry(library.row_sources())
+                    .title,
                 "Surviving local playlist"
             );
             assert!(library.row_rank(&first).is_none());

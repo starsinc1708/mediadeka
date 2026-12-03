@@ -140,7 +140,7 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     wait_node(raw, "liked-empty", cx).await?;
     let tracks = frame(raw, scene, output, "library-tracks", cx)?;
     require_label(&tracks, "music-liked-title", "Медиатека")?;
-    check_empty_library(&tracks)?;
+    check_empty_library(&tracks, false)?;
     for tab in ["albums", "artists"] {
         let sidebar_tab = format!("studio-library-{tab}");
         let target = if node(&tracks, &sidebar_tab).is_some() {
@@ -151,7 +151,7 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
         activate(raw, &target, cx)?;
         wait_node(raw, "library-empty", cx).await?;
         let tree = frame(raw, scene, output, &format!("library-{tab}"), cx)?;
-        check_empty_library(&tree)?;
+        check_empty_library(&tree, tab == "albums")?;
     }
     activate(raw, "library-empty-import", cx)?;
     require_node(
@@ -202,10 +202,14 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     Ok(())
 }
 
-fn check_empty_library(tree: &Value) -> gpui::Result<()> {
+fn check_empty_library(tree: &Value, has_format_menu: bool) -> gpui::Result<()> {
     require_node(tree, "library-empty-connect")?;
     require_node(tree, "library-empty-import")?;
-    require_absent(tree, "library-filters")?;
+    if has_format_menu {
+        require_node(tree, "library-filters")?;
+    } else {
+        require_absent(tree, "library-filters")?;
+    }
     require_absent(tree, "music-filter")
 }
 

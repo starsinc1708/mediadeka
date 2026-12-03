@@ -91,32 +91,35 @@ impl QueueResumePlan {
 }
 
 impl QueueResume {
-    pub(crate) fn retain_accessible(
+    pub(crate) fn retain_accessible<E>(
         &mut self,
-        mut allowed: impl FnMut(&QueueEntry) -> bool,
-    ) -> bool {
+        mut allowed: impl FnMut(&QueueEntry, bool) -> Result<bool, E>,
+    ) -> Result<bool, E> {
         let count = self.plan.entries.len();
         if count > RESUME_LIMIT
             || self.plan.order.len() != count
             || self.progress.current.is_some_and(|cursor| cursor >= count)
         {
-            return false;
+            return Ok(false);
         }
-        let mut seen = vec![false; count];
-        for &index in &self.plan.order {
-            let Some(entry) = seen.get_mut(index) else {
-                return false;
+        let mut upcoming = vec![None; count];
+        for (position, &index) in self.plan.order.iter().enumerate() {
+            let Some(entry) = upcoming.get_mut(index) else {
+                return Ok(false);
             };
-            if std::mem::replace(entry, true) {
-                return false;
+            if entry
+                .replace(self.progress.current.is_none_or(|cursor| position > cursor))
+                .is_some()
+            {
+                return Ok(false);
             }
         }
         let mut remap = Vec::with_capacity(count);
         let mut entries = Vec::with_capacity(count);
-        for entry in self.plan.entries.drain(..) {
+        for (entry, upcoming) in self.plan.entries.drain(..).zip(upcoming) {
             if let Some(entry) = entry
                 && entry.entry.is_playable()
-                && allowed(&entry.entry)
+                && allowed(&entry.entry, upcoming.expect("validated playback position"))?
             {
                 remap.push(Some(entries.len()));
                 entries.push(Some(entry));
@@ -152,7 +155,7 @@ impl QueueResume {
         });
         self.plan.entries = entries;
         self.plan.order = order;
-        true
+        Ok(true)
     }
 }
 

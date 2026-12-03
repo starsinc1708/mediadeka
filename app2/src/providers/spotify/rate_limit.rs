@@ -26,6 +26,7 @@ pub(super) enum Step {
     RefreshToken,
     Feed,
     Library,
+    LikeWrite,
 }
 
 impl Step {
@@ -35,6 +36,7 @@ impl Step {
             Self::RefreshToken => "обновления сеанса",
             Self::Feed => "загрузки рекомендаций",
             Self::Library => "запроса медиатеки",
+            Self::LikeWrite => "изменения лайка",
         }
     }
 
@@ -173,6 +175,15 @@ impl Cooldown {
                     return Ok(response);
                 }
                 Attempt::Limited(limit) => {
+                    if matches!(step, Step::LikeWrite)
+                        && limit.status == StatusCode::TOO_MANY_REQUESTS
+                    {
+                        let mut error = limit.error();
+                        error.kind = ErrorKind::RateLimited {
+                            retry_at: limit.observed + limit.delay,
+                        };
+                        return Err(error);
+                    }
                     let remaining = limit.remaining();
                     if attempt < transport::RETRY_ATTEMPTS
                         && limit.status == StatusCode::TOO_MANY_REQUESTS
@@ -230,8 +241,23 @@ impl Cooldown {
         if let Some(limit) = self.active() {
             return Ok(Attempt::Limited(limit));
         }
-        let response = with_budget(PROVIDER, current_priority(), cancelled, request)?
-            .map_err(|error| transport::network(PROVIDER, error))?;
+        let response = match with_budget(PROVIDER, current_priority(), cancelled, request)? {
+            Ok(response) => response,
+            Err(error) => {
+                if matches!(step, Step::LikeWrite)
+                    && let Some(retry_at) = transport::request_rate_limit(&error)
+                {
+                    let observed = Instant::now();
+                    return Ok(Attempt::Limited(Limit {
+                        step,
+                        status: StatusCode::TOO_MANY_REQUESTS,
+                        observed,
+                        delay: retry_at.saturating_duration_since(observed),
+                    }));
+                }
+                return Err(transport::network(PROVIDER, error));
+            }
+        };
         if response.status() != StatusCode::TOO_MANY_REQUESTS {
             return Ok(Attempt::Response(response));
         }
@@ -414,6 +440,24 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.kind, ErrorKind::Cancelled);
         assert_eq!(requests.get(), 1);
+    }
+
+    #[test]
+    fn a_like_write_defers_to_the_deadline_of_a_limited_library_read() {
+        let cooldown = Cooldown::new();
+        let before = Instant::now();
+        let limited = reply(StatusCode::TOO_MANY_REQUESTS, "51");
+        cooldown
+            .limited(Step::Library, limited.status(), limited.headers())
+            .unwrap();
+        let error = cooldown
+            .call_retryable(Step::LikeWrite, &AtomicBool::new(false), || {
+                panic!("a write reached Spotify before Retry-After elapsed")
+            })
+            .unwrap_err();
+        assert!(
+            matches!(error.kind, ErrorKind::RateLimited { retry_at } if retry_at >= before + Duration::from_secs(51))
+        );
     }
 
     #[test]

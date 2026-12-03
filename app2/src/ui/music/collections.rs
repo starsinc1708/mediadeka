@@ -6,10 +6,14 @@ mod group;
 mod header;
 mod library_pages;
 mod list;
+mod menu;
 mod motion;
 #[cfg(all(test, windows, feature = "capture"))]
 mod native_refresh;
+mod tracks;
+pub(super) use tracks::TrackTable;
 mod views;
+pub(super) use menu::CollectionMenu;
 pub(super) use views::CollectionViews;
 
 use std::{
@@ -23,7 +27,7 @@ use crate::{
     music::{
         ObjectKind,
         library::{
-            CollectionUpdate, Entry, EntryAction, EntryKey, LibraryGroup, LibraryResults,
+            CollectionUpdate, Entry, EntryAction, EntryId, EntryKey, LibraryGroup, LibraryResults,
             LikeChange, MatchLinks, Scope, load_collections, playlist_entry, read_local_library,
         },
         likes::LikeIdentity,
@@ -79,13 +83,13 @@ impl LibraryTab {
 
 impl Library {
     fn group_artwork(&self) -> Option<&str> {
-        self.row_at(0)?.entry(self.row_source()).artwork.as_deref()
+        self.row_at(0)?.entry(self.row_sources()).artwork.as_deref()
     }
 
     fn narrows_results(&self) -> bool {
         !self.location.query.trim().is_empty()
             || self.location.downloaded
-            || self.location.source.is_some()
+            || !self.location.sources.is_empty()
             || self.location.group.is_some()
     }
 
@@ -193,10 +197,14 @@ impl MainView {
             PageState::Library(location) => location.clone(),
             _ => LibraryLocation::default(),
         };
-        if let Some(Scope::Provider { provider, profile }) = &location.source
-            && !self.library_profile_is_current(*provider, profile)
-        {
-            location.source = None;
+        let count = location.sources.len();
+        location.sources.retain(|scope| match scope {
+            Scope::Local => true,
+            Scope::Provider { provider, profile } => {
+                self.library_profile_is_current(*provider, profile)
+            }
+        });
+        if location.sources.len() != count {
             location.scroll = Default::default();
         }
         self.music.filter.update(cx, |field, cx| {
@@ -270,6 +278,24 @@ impl MainView {
             .changes
             .insert(change.key, change.entry.map(|entry| Arc::from([entry])));
         self.rebuild_active_library(cx);
+    }
+
+    pub(in crate::ui) fn remove_unlisted_library_row(
+        &mut self,
+        path: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.music_page() != Page::Tracks {
+            return;
+        }
+        let library = &mut self.music.collections;
+        library
+            .changes
+            .insert(EntryKey(Scope::Local, EntryId::Source(path)), None);
+        if library.revoke_library_projection() {
+            self.reset_list_prefetch(cx);
+            self.dismiss_library_track_menu(cx);
+        }
     }
 
     pub(in crate::ui) fn refresh_library_downloads(&mut self, cx: &mut Context<Self>) {
@@ -419,13 +445,13 @@ impl MainView {
                     library
                         .changes
                         .retain(|key, _| key.0.provider() != Some(provider));
-                    let selected = matches!(&library.location.source,
-                        Some(Scope::Provider { provider: selected, profile: id })
-                            if *selected == provider && id == &profile
-                    );
-                    if selected {
-                        library.location.source = None;
-                    }
+                    let revoked = Scope::Provider {
+                        provider,
+                        profile: profile.clone(),
+                    };
+                    let count = library.location.sources.len();
+                    library.location.sources.retain(|scope| *scope != revoked);
+                    let selected = library.location.sources.len() != count;
                     if (removed || selected) && library.revoke_library_projection() {
                         self.reset_list_prefetch(cx);
                         self.dismiss_library_track_menu(cx);
@@ -447,8 +473,9 @@ impl MainView {
     }
 
     pub(in crate::ui) fn reveal_library_filter(&mut self) -> bool {
+        let tracks = self.is_tracks_table();
         let library = &mut self.music.collections;
-        if !library.shows_filter_controls() {
+        if !tracks && !library.shows_filter_controls() {
             return false;
         }
         library.filters_open = true;
@@ -465,7 +492,7 @@ impl MainView {
         self.show_music_page(Page::Tracks, window, cx);
         let library = &mut self.music.collections;
         library.location.group = Some(group);
-        library.location.source = Some(Scope::Local);
+        library.location.sources = vec![Scope::Local];
         self.rebuild_active_library(cx);
         self.reset_list_prefetch(cx);
         cx.notify();

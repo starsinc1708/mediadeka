@@ -3,6 +3,7 @@
 Продуктовая спецификация: [SPEC.md](SPEC.md). Карта зависимостей: [GRAPH.md](GRAPH.md).
 Историческая хронология: [PROGRESS.md](PROGRESS.md).
 Правила работы и документации: [DIRECTIVE.md](DIRECTIVE.md).
+Выполнение GitHub Issues, роли и приёмка: [руководство LEAD-агента](goal-prompt.md).
 
 ## Архитектура
 

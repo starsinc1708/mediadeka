@@ -185,7 +185,8 @@ impl Capture<'_> {
             let empty = |tree: &Value| {
                 collection_empty(tree, title)
                     && button(tree, "library-empty-import", "Перейти к импорту")
-                    && absent(tree, &["library-filters", "music-filter"])
+                    && node(tree, "music-filter").is_none()
+                    && (node(tree, "library-filters").is_some() == (tab == "library-tab-albums"))
                     && if use_rail {
                         node(tree, rail).is_some_and(|link| link["aria"]["toggled"] == "True")
                     } else {

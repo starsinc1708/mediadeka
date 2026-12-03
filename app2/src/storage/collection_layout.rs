@@ -70,7 +70,6 @@ pub(crate) struct CollectionDisplay {
 impl CollectionDisplay {
     pub(crate) const MIN_CARD_EDGE: u16 = 112;
     pub(crate) const MAX_CARD_EDGE: u16 = 256;
-    pub(crate) const CARD_EDGE_STEP: u16 = 8;
 }
 
 impl Default for CollectionDisplay {

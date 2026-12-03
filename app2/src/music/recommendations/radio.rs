@@ -42,6 +42,31 @@ pub(crate) fn start(
     wave::start(store, Vec::new(), sources, mode, access, cancelled)
 }
 
+pub(crate) fn track_source_available(
+    store: &Store,
+    entry: &QueueEntry,
+    provider: ProviderId,
+) -> Result<bool, StoreError> {
+    Ok(
+        track_sources(store, &region(), &entry.playlist, &entry.track)?
+            .iter()
+            .any(|source| source.key.provider() == Some(provider)),
+    )
+}
+
+pub(crate) fn start_on(
+    store: &Store,
+    seed: &Seed,
+    provider: ProviderId,
+    mode: Mode,
+    access: wave::Access,
+    cancelled: &AtomicBool,
+) -> Result<wave::Batch, StoreError> {
+    let mut sources = sources(store, seed)?;
+    sources.retain(|source| source.key.provider() == Some(provider));
+    wave::start(store, Vec::new(), sources, mode, access, cancelled)
+}
+
 fn sources(store: &Store, seed: &Seed) -> Result<Vec<StationSource>, StoreError> {
     let region = region();
     let mut sources = Vec::new();

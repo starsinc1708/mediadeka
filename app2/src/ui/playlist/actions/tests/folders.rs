@@ -44,7 +44,7 @@ fn connected_folder_picker_refreshes_the_open_playlist() {
         .update(&mut context, |view, window, cx| {
             view.state.begin(Intent::Startup);
             view.start_local_folder_watch(store.clone(), cx);
-            view.show_music_page(Page::Playlists, window, cx);
+            view.show_music_page(Page::Settings, window, cx);
             view.choose_playlist_paths(ImportPaths::ConnectedFolder, cx);
         })
         .unwrap();
@@ -56,11 +56,18 @@ fn connected_folder_picker_refreshes_the_open_playlist() {
     context.run_until_parked();
     let id = store.connected_local_folders().unwrap()[0].0;
     window
-        .update(&mut context, |view, _, _| {
-            assert!(
-                matches!(view.workspace.routes.current(), Route::Playlist(target)
-                if target.key == PlaylistKey::Local(id))
+        .update(&mut context, |view, window, cx| {
+            assert!(view.workspace.routes.current() == &Route::Settings);
+            assert_eq!(
+                view.playlist.folder_notice.as_deref(),
+                Some("Подключена папка «Music».")
             );
+            view.show_playlist(Target::local(id, "Music".into()), window, cx);
+        })
+        .unwrap();
+    context.run_until_parked();
+    window
+        .update(&mut context, |view, _, _| {
             assert_eq!(view.playlist_status_for_capture(), Some(Ok(0)));
         })
         .unwrap();

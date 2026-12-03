@@ -554,6 +554,8 @@ async fn flow(
         })
         .await?;
     press(raw, &append_control, cx)?;
+    key(raw, "down", cx)?;
+    key(raw, "enter", cx)?;
     let undocked = window.update(cx, |view, window, _| {
         view.adaptive_content_for_capture(window)
     })?;
@@ -824,8 +826,8 @@ fn queue_candidate(tree: &Value) -> Option<(&str, &str)> {
         let id = row["element_id"].as_str()?;
         let title = row["aria"]["label"]
             .as_str()?
-            .strip_prefix("Добавить в очередь · ")?;
-        (id.starts_with("Name(\"studio-library-queue-") && title != TITLE).then_some((id, title))
+            .strip_prefix("Действия с треком · ")?;
+        (id.starts_with("Name(\"library-track-menu-") && title != TITLE).then_some((id, title))
     })
 }
 

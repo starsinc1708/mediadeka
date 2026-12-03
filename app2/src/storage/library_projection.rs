@@ -19,11 +19,17 @@ const SCHEMA: &str = "
         tokens TEXT NOT NULL,
         title_sort TEXT NOT NULL,
         artist_sort TEXT NOT NULL,
+        album_sort TEXT NOT NULL,
         downloaded INTEGER NOT NULL,
         PRIMARY KEY (row_id, ordinal)
     ) STRICT;
     CREATE UNIQUE INDEX library_member_key ON library_member(provider, profile, entry_id);
     CREATE TABLE query_word (value TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
+    CREATE TABLE query_scope (
+        provider TEXT NOT NULL,
+        profile TEXT NOT NULL,
+        PRIMARY KEY (provider, profile)
+    ) STRICT, WITHOUT ROWID;
     CREATE TABLE eligible_row (row_id INTEGER PRIMARY KEY) STRICT;
     CREATE TABLE ranked_row (
         rank INTEGER PRIMARY KEY,
@@ -48,8 +54,9 @@ const MATCH_QUERY: &str = "
 const RANK_QUERY: &str = "
     INSERT INTO ranked_row (rank, row_id, representative)
     SELECT row_number() OVER (
-               ORDER BY CASE WHEN ?3 = 'recent' THEN row.added END DESC,
-                        CASE WHEN ?3 = 'artist' THEN member.artist_sort END,
+               ORDER BY CASE WHEN ?1 = 'recent' THEN row.added END DESC,
+                        CASE WHEN ?1 = 'artist' THEN member.artist_sort END,
+                        CASE WHEN ?1 = 'album' THEN member.album_sort END,
                         member.title_sort, row.row_id
            ) - 1,
            row.row_id, member.ordinal
@@ -58,7 +65,10 @@ const RANK_QUERY: &str = "
     JOIN library_member AS member ON member.row_id = row.row_id AND member.ordinal = (
         SELECT candidate.ordinal FROM library_member AS candidate
         WHERE candidate.row_id = row.row_id
-          AND (?1 IS NULL OR (candidate.provider = ?1 AND candidate.profile = ?2))
+          AND (NOT EXISTS (SELECT 1 FROM query_scope) OR EXISTS (
+              SELECT 1 FROM query_scope AS scope
+              WHERE scope.provider = candidate.provider AND scope.profile = candidate.profile
+          ))
         ORDER BY candidate.downloaded DESC, candidate.ordinal
         LIMIT 1
     )
@@ -102,6 +112,7 @@ pub(crate) struct ProjectionMember<'a> {
     pub tokens: &'a str,
     pub title_sort: &'a str,
     pub artist_sort: &'a str,
+    pub album_sort: &'a str,
     pub downloaded: bool,
 }
 
@@ -139,7 +150,7 @@ impl LibraryProjection {
             let mut row_insert =
                 transaction.prepare("INSERT INTO library_row VALUES (?1, ?2, ?3)")?;
             let mut member_insert = transaction.prepare(
-                "INSERT INTO library_member VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT INTO library_member VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             )?;
             for (row_id, added, downloaded, members) in rows {
                 row_insert.execute(params![sql_rank(row_id), added, downloaded])?;
@@ -153,6 +164,7 @@ impl LibraryProjection {
                         member.tokens,
                         member.title_sort,
                         member.artist_sort,
+                        member.album_sort,
                         member.downloaded,
                     ])?;
                 }
@@ -164,7 +176,7 @@ impl LibraryProjection {
 
     pub(crate) fn rank<'a>(
         &mut self,
-        scope: Option<(&str, &str)>,
+        scopes: impl IntoIterator<Item = (&'a str, &'a str)>,
         words: impl IntoIterator<Item = &'a str>,
         downloaded: bool,
         sort: &str,
@@ -172,7 +184,8 @@ impl LibraryProjection {
         crate::runtime::assert_not_foreground("SQLite library rank");
         let transaction = self.0.transaction()?;
         transaction.execute_batch(
-            "DELETE FROM query_word; DELETE FROM eligible_row; DELETE FROM ranked_row;",
+            "DELETE FROM query_word; DELETE FROM query_scope;
+             DELETE FROM eligible_row; DELETE FROM ranked_row;",
         )?;
         {
             let mut insert_word =
@@ -180,10 +193,14 @@ impl LibraryProjection {
             for word in words {
                 insert_word.execute([word])?;
             }
+            let mut insert_scope =
+                transaction.prepare("INSERT OR IGNORE INTO query_scope VALUES (?1, ?2)")?;
+            for (provider, profile) in scopes {
+                insert_scope.execute([provider, profile])?;
+            }
         }
         transaction.execute(MATCH_QUERY, [downloaded])?;
-        let (provider, profile) = scope.unzip();
-        transaction.execute(RANK_QUERY, params![provider, profile, sort])?;
+        transaction.execute(RANK_QUERY, [sort])?;
         transaction.commit()?;
         let counts = self
             .0

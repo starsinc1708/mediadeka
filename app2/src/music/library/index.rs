@@ -12,6 +12,7 @@ use chrono::{DateTime, NaiveDate};
 
 use crate::{
     music::{ObjectKind, ObjectRef, likes::LikeIdentity, normalized},
+    playback::{QueueEntry, can_resolve},
     playlist::{Media, PlaylistKey, PlaylistTrack},
     providers::{HomeItem, ProviderId, collections::Collection},
     storage::{
@@ -22,6 +23,7 @@ use crate::{
 
 use super::MatchLinks;
 
+mod recordings;
 #[cfg(test)]
 mod sql_projection_tests;
 
@@ -112,6 +114,7 @@ pub(crate) struct Entry {
     tokens: String,
     title_sort: String,
     subtitle_sort: String,
+    album_sort: String,
 }
 
 impl Entry {
@@ -138,6 +141,7 @@ impl Entry {
             action: EntryAction::Track(key, track),
             title_sort,
             subtitle_sort,
+            album_sort: album,
             tokens,
         }
     }
@@ -162,6 +166,7 @@ impl Entry {
             liked: false,
             action,
             tokens: format!("{title_sort} {subtitle_sort}"),
+            album_sort: String::new(),
             title_sort,
             subtitle_sort,
         }
@@ -275,6 +280,7 @@ pub(crate) enum LibrarySort {
     Recent,
     Title,
     Artist,
+    Album,
 }
 
 impl LibrarySort {
@@ -283,6 +289,7 @@ impl LibrarySort {
             Self::Recent => "По дате добавления",
             Self::Title => "По названию",
             Self::Artist => "По исполнителю",
+            Self::Album => "По альбому",
         }
     }
 }
@@ -323,15 +330,25 @@ impl LibraryRow {
         })
     }
 
-    pub(crate) fn entry(&self, scope: Option<&Scope>) -> &Entry {
-        let in_scope = |entry: &&Entry| scope.is_none_or(|scope| *scope == entry.key.0);
-        self.members
+    pub(crate) fn entry(&self, scopes: &[Scope]) -> &Entry {
+        let mut members = self
+            .members
             .iter()
-            .filter(|member| in_scope(&member.entry()))
+            .filter(|member| scopes.is_empty() || scopes.contains(&member.entry().key.0));
+        members
+            .clone()
             .find(|member| member.downloaded())
+            .or_else(|| members.next())
             .map(Member::entry)
-            .or_else(|| self.entries().find(in_scope))
             .unwrap_or_else(|| self.members[0].entry())
+    }
+
+    pub(crate) fn playback_entry(&self, scopes: &[Scope], only_downloaded: bool) -> &Entry {
+        self.entry(if only_downloaded && self.downloaded {
+            &[]
+        } else {
+            scopes
+        })
     }
 
     pub(crate) fn scopes(&self) -> impl Iterator<Item = &Scope> {
@@ -388,6 +405,7 @@ impl LibrarySort {
             Self::Recent => "recent",
             Self::Title => "title",
             Self::Artist => "artist",
+            Self::Album => "album",
         }
     }
 }
@@ -395,7 +413,7 @@ impl LibrarySort {
 pub(crate) struct LibraryGeneration {
     index: LibraryIndex,
     projection: Mutex<LibraryProjection>,
-    pub scope: Option<Scope>,
+    pub scopes: Vec<Scope>,
     pub group: Option<LibraryGroup>,
     pub only_downloaded: bool,
     pub total: usize,
@@ -405,7 +423,7 @@ pub(crate) struct LibraryGeneration {
 impl LibraryGeneration {
     pub(crate) fn new(
         index: LibraryIndex,
-        scope: Option<&Scope>,
+        scopes: &[Scope],
         group: Option<&LibraryGroup>,
         text: &str,
         downloaded: bool,
@@ -413,7 +431,7 @@ impl LibraryGeneration {
     ) -> Result<Self, StoreError> {
         let mut projection = index.library_projection(group)?;
         let summary = projection.rank(
-            scope.map(scope_fields),
+            scopes.iter().map(scope_fields),
             normalized(text).split_whitespace(),
             downloaded,
             sort.projection_key(),
@@ -435,7 +453,7 @@ impl LibraryGeneration {
         Ok(Self {
             index,
             projection: Mutex::new(projection),
-            scope: scope.cloned(),
+            scopes: scopes.to_vec(),
             group: group.cloned(),
             only_downloaded: downloaded,
             total: summary.total,
@@ -472,6 +490,41 @@ impl LibraryGeneration {
         Ok(projection.anchor_rank(provider, profile, &id)?)
     }
 
+    pub(crate) fn track_queue(
+        &self,
+        selected: usize,
+        cancelled: &AtomicBool,
+    ) -> Result<Option<(Vec<QueueEntry>, usize)>, StoreError> {
+        let mut entries = Vec::new();
+        let mut current = None;
+        for start in (0..self.total).step_by(LIBRARY_PAGE_SIZE) {
+            if cancelled.load(Ordering::Acquire) {
+                return Ok(None);
+            }
+            let end = start.saturating_add(LIBRARY_PAGE_SIZE).min(self.total);
+            for (rank, row) in (start..end).zip(self.window(start..end)?) {
+                let entry = row.playback_entry(&self.scopes, self.only_downloaded);
+                let EntryAction::Track(playlist, track) = &entry.action else {
+                    continue;
+                };
+                if !can_resolve(playlist, track) {
+                    continue;
+                }
+                if rank == selected {
+                    current = Some(entries.len());
+                }
+                entries.push(QueueEntry {
+                    playlist: playlist.clone(),
+                    playlist_revision: None,
+                    index: rank,
+                    track: track.clone(),
+                    recommendations: Vec::new(),
+                });
+            }
+        }
+        Ok(current.map(|index| (entries, index)))
+    }
+
     pub(crate) fn local_group_tracks(
         &self,
         cancelled: &AtomicBool,
@@ -483,7 +536,7 @@ impl LibraryGeneration {
             }
             let end = start.saturating_add(LIBRARY_PAGE_SIZE).min(self.total);
             tracks.extend(self.window(start..end)?.into_iter().filter_map(|row| {
-                let entry = row.entry(self.scope.as_ref());
+                let entry = row.entry(&self.scopes);
                 match &entry.action {
                     EntryAction::Track(key @ PlaylistKey::Local(_), track) if entry.downloaded => {
                         Some((key.clone(), track.clone()))
@@ -517,6 +570,7 @@ impl LibraryIndex {
                             tokens: &entry.tokens,
                             title_sort: &entry.title_sort,
                             artist_sort: &entry.subtitle_sort,
+                            album_sort: &entry.album_sort,
                             downloaded: member.downloaded(),
                         }
                     });
@@ -570,10 +624,11 @@ impl LibraryIndex {
                 });
             }
         }
-        let matching = matches.groups(members.iter().map(|member| {
+        let mut matching = matches.groups(members.iter().map(|member| {
             let entry = member.entry();
             (entry.object(), entry.identity())
         }));
+        recordings::merge_saved_recordings(&members, &mut matching);
         let mut groups: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for (group, member) in matching.into_iter().zip(members) {
             groups.entry(group).or_default().push(member);
@@ -608,7 +663,7 @@ impl LibraryIndex {
     #[cfg(test)]
     pub(crate) fn project(
         &self,
-        scope: Option<&Scope>,
+        scopes: &[Scope],
         group: Option<&LibraryGroup>,
         query: &str,
         downloaded: bool,
@@ -635,7 +690,7 @@ impl LibraryIndex {
             for source in row.scopes() {
                 *result.counts.entry(source.provider()).or_default() += 1;
             }
-            if scope.is_some_and(|scope| !row.scopes().any(|source| source == scope)) {
+            if !scopes.is_empty() && !row.scopes().any(|source| scopes.contains(source)) {
                 continue;
             }
             result.visible.push(index);
@@ -647,12 +702,13 @@ impl LibraryIndex {
         result.visible.sort_by(|&a, &b| {
             let left = &self.rows[a];
             let right = &self.rows[b];
-            let a = left.entry(scope);
-            let b = right.entry(scope);
+            let a = left.entry(scopes);
+            let b = right.entry(scopes);
             let order = match sort {
                 LibrarySort::Recent => right.added.cmp(&left.added),
                 LibrarySort::Title => std::cmp::Ordering::Equal,
                 LibrarySort::Artist => a.subtitle_sort.cmp(&b.subtitle_sort),
+                LibrarySort::Album => a.album_sort.cmp(&b.album_sort),
             };
             order.then_with(|| a.title_sort.cmp(&b.title_sort))
         });

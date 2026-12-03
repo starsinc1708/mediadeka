@@ -1,10 +1,11 @@
 use gpui::{
-    Context, Div, FocusHandle, FontWeight, MouseButton, Role, Stateful, Window, accesskit::Toggled,
-    div, hsla, prelude::*, px, rgb,
+    Context, Div, FocusHandle, FontWeight, MouseButton, Role, SharedString, Stateful, Window,
+    accesskit::Toggled, div, hsla, prelude::*, px, rgb,
 };
 use guise::{Button, Icon, IconName, Variant};
 
 use crate::{
+    music::likes::Match,
     providers::ProviderId,
     ui::{
         MainView,
@@ -15,11 +16,20 @@ use crate::{
     },
 };
 
-use super::{Arc, Destination, Mutation, Provider, State};
+use super::{Arc, Destination, Dialog, Mutation, Presentation, Provider, State};
+
+#[derive(Clone, Copy)]
+pub(in crate::ui) enum TrackLikeChoice {
+    Destination(usize),
+    Candidate(usize),
+}
 
 impl MainView {
     pub(in crate::ui) fn like_menu_focus(&self) -> Option<&FocusHandle> {
-        self.likes.dialog.as_ref().filter(|dialog| dialog.visible)?;
+        self.likes
+            .dialog
+            .as_ref()
+            .filter(|dialog| dialog.presentation == Presentation::Modal)?;
         self.likes.focus.as_ref()
     }
 
@@ -37,7 +47,7 @@ impl MainView {
             .likes
             .dialog
             .as_ref()
-            .is_none_or(|dialog| !dialog.visible)
+            .is_none_or(|dialog| dialog.presentation != Presentation::Modal)
         {
             return false;
         }
@@ -56,7 +66,11 @@ impl MainView {
         window: &Window,
         cx: &Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let dialog = self.likes.dialog.as_ref().filter(|dialog| dialog.visible)?;
+        let dialog = self
+            .likes
+            .dialog
+            .as_ref()
+            .filter(|dialog| dialog.presentation == Presentation::Modal)?;
         let max_height = (f32::from(window.viewport_size().height) - 58.).max(285.);
         let material = self.glass_controls(cx);
         let overlay = div()
@@ -143,13 +157,231 @@ impl MainView {
                             .iter()
                             .flatten()
                             .enumerate()
-                            .map(|(index, row)| self.like_destination_row(index, row, cx)),
+                            .map(|(index, row)| self.like_destination_row(index, row, None, cx)),
                     ),
             );
         Some(overlay.child(panel))
     }
 
-    fn like_destination_row(&self, index: usize, row: &Destination, cx: &Context<Self>) -> Div {
+    fn can_activate_like_destination(&self, dialog: &Dialog, row: &Destination) -> bool {
+        !matches!(row.state, State::Error(_))
+            && dialog
+                .search
+                .as_ref()
+                .is_none_or(|(provider, _)| Some(*provider) != row.provider)
+            && self
+                .likes
+                .pending_mark(
+                    &dialog.subject.identity,
+                    row.provider,
+                    row.profile.as_deref(),
+                )
+                .is_none()
+    }
+
+    pub(in crate::ui) fn track_like_status(&self) -> Option<Stateful<Div>> {
+        let dialog = self
+            .likes
+            .dialog
+            .as_ref()
+            .filter(|dialog| dialog.presentation == Presentation::TrackSubmenu);
+        if let Some(error) = dialog.and_then(|dialog| dialog.error.as_ref()) {
+            return Some(notice("like-menu-error", error.clone()));
+        }
+        dialog
+            .is_some_and(|dialog| dialog.choices.is_none())
+            .then(|| notice("like-loading", "Читаем сохранённые отметки…".into()))
+    }
+
+    pub(in crate::ui) fn track_like_choices(&self) -> Vec<(TrackLikeChoice, bool)> {
+        let Some(dialog) = self
+            .likes
+            .dialog
+            .as_ref()
+            .filter(|dialog| dialog.presentation == Presentation::TrackSubmenu)
+        else {
+            return Vec::new();
+        };
+        let mut choices = Vec::new();
+        for (index, row) in dialog.choices.iter().flatten().enumerate() {
+            let enabled = self.can_activate_like_destination(dialog, row);
+            choices.push((TrackLikeChoice::Destination(index), enabled));
+            if let Some((_, candidates)) = dialog
+                .candidates
+                .as_ref()
+                .filter(|(search, _)| search.provider == row.provider)
+            {
+                choices.extend(
+                    (0..candidates.len()).map(|index| (TrackLikeChoice::Candidate(index), enabled)),
+                );
+            }
+        }
+        choices
+    }
+
+    pub(in crate::ui) fn track_like_row(
+        &self,
+        choice: TrackLikeChoice,
+        layout: overlay::MenuLayout,
+        pointed: bool,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let Some(dialog) = self.likes.dialog.as_ref() else {
+            return div().into_any_element();
+        };
+        let submenu = Some((layout, pointed));
+        match choice {
+            TrackLikeChoice::Destination(index) => dialog
+                .choices
+                .as_ref()
+                .and_then(|rows| rows.get(index))
+                .map(|row| {
+                    self.like_destination_row(index, row, submenu, cx)
+                        .into_any_element()
+                }),
+            TrackLikeChoice::Candidate(index) => dialog
+                .candidates
+                .as_ref()
+                .and_then(|(_, rows)| rows.get(index))
+                .map(|row| {
+                    self.like_candidate_row(index, row, submenu, cx)
+                        .into_any_element()
+                }),
+        }
+        .unwrap_or_else(|| div().into_any_element())
+    }
+
+    pub(in crate::ui) fn activate_like_choice(
+        &mut self,
+        choice: TrackLikeChoice,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dialog) = self.likes.dialog.as_ref() else {
+            return;
+        };
+        let subject = dialog.subject.clone();
+        let (row, mutation) = match choice {
+            TrackLikeChoice::Destination(index) => {
+                let Some(row) = dialog
+                    .choices
+                    .as_ref()
+                    .and_then(|rows| rows.get(index))
+                    .filter(|row| self.can_activate_like_destination(dialog, row))
+                else {
+                    return;
+                };
+                let mutation = match &row.state {
+                    State::Local { liked } => Mutation {
+                        recording: None,
+                        liked: !liked,
+                        explicit_match: false,
+                    },
+                    State::Ready { recording, liked } => Mutation {
+                        recording: Some(recording.clone()),
+                        liked: *liked != Some(true),
+                        explicit_match: false,
+                    },
+                    State::Unmatched => return self.search_like_tracks(row.clone(), cx),
+                    State::Error(_) => return,
+                };
+                (row.clone(), mutation)
+            }
+            TrackLikeChoice::Candidate(index) => {
+                let Some((row, candidates)) = &dialog.candidates else {
+                    return;
+                };
+                let Some(recording) = candidates
+                    .get(index)
+                    .filter(|_| self.can_activate_like_destination(dialog, row))
+                else {
+                    return;
+                };
+                let value = (
+                    row.clone(),
+                    Mutation {
+                        recording: Some(Arc::new(recording.clone())),
+                        liked: true,
+                        explicit_match: true,
+                    },
+                );
+                self.likes.dialog.as_mut().unwrap().candidates = None;
+                value
+            }
+        };
+        self.save_like(subject, row, mutation, window, cx);
+    }
+
+    fn like_candidate_row(
+        &self,
+        index: usize,
+        candidate: &Match,
+        submenu: Option<(overlay::MenuLayout, bool)>,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let mut info = [
+            candidate.track.artist.as_str(),
+            candidate.track.album.as_deref().unwrap_or(""),
+        ]
+        .into_iter()
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+        if let Some(duration) = candidate.track.duration {
+            if !info.is_empty() {
+                info.push_str(" · ");
+            }
+            info.push_str(&time_label(f64::from(duration)));
+        }
+        let title = candidate.track.title.clone();
+        let material = self.glass_controls(cx);
+        let row = button(
+            ("like-candidate", index),
+            format!("{title} · {info}"),
+            790 + index as isize,
+        )
+        .role(Role::MenuItem)
+        .w_full()
+        .flex_col()
+        .items_start();
+        let row = if let Some((layout, pointed)) = submenu {
+            overlay::menu_item(
+                row.tab_stop(false)
+                    .when(pointed, |row| row.aria_active_descendant()),
+                layout,
+                material,
+                pointed,
+            )
+            .gap_0()
+            .justify_center()
+        } else {
+            ControlVariant::MenuItem.paint(
+                row.px(px(7.)).py(px(5.)).gap(px(1.)),
+                material,
+                ControlState::default(),
+            )
+        };
+        row.child(div().w_full().truncate().text_size(px(13.)).child(title))
+            .child(
+                div()
+                    .w_full()
+                    .truncate()
+                    .text_color(secondary())
+                    .text_size(px(11.))
+                    .child(info),
+            )
+            .on_activate(cx.listener(move |view, _, window, cx| {
+                view.activate_like_choice(TrackLikeChoice::Candidate(index), window, cx);
+            }))
+    }
+
+    fn like_destination_row(
+        &self,
+        index: usize,
+        row: &Destination,
+        submenu: Option<(overlay::MenuLayout, bool)>,
+        cx: &Context<Self>,
+    ) -> Div {
         let Some(dialog) = self.likes.dialog.as_ref() else {
             return div();
         };
@@ -157,6 +389,11 @@ impl MainView {
         let pending =
             self.likes
                 .pending_mark(&dialog.subject.identity, provider, row.profile.as_deref());
+        let retry = self
+            .likes
+            .writes
+            .get(&(dialog.subject.identity.clone(), provider))
+            .and_then(|write| write.retry_caption());
         let searching = dialog
             .search
             .as_ref()
@@ -183,90 +420,88 @@ impl MainView {
             (_, State::Unmatched) => ("Найти запись", None),
             (_, State::Error(_)) => ("Недоступно", None),
         };
+        let caption = match (pending, retry) {
+            (Some(_), Some(retry)) => SharedString::from(retry),
+            _ => SharedString::from(caption),
+        };
         let name = display_name(provider);
         let id = format!("like-destination-{}", slug(provider));
-        let data = row.clone();
-        let subject = dialog.subject.clone();
         let material = self.glass_controls(cx);
-        let enabled = pending.is_none() && !searching && !matches!(row.state, State::Error(_));
-        let row_button = ControlVariant::MenuItem
-            .paint(
-                button(id, format!("{name} · {caption}"), 760 + index as isize)
-                    .role(Role::MenuItem)
-                    .when_some(liked, |button, liked| {
-                        button.aria_toggled(Toggled::from(liked))
-                    })
-                    .when(provider.is_none(), |button| {
-                        button.debug_selector(|| "like-destination-mediadeka".into())
-                    })
-                    .when(
-                        pending.is_none() && matches!(row.state, State::Ready { liked: None, .. }),
-                        |button| button.aria_description("Текущая отметка пока неизвестна"),
-                    )
-                    .px(px(9.))
-                    .gap(px(8.))
-                    .min_h(px(35.))
-                    .justify_between()
-                    .w_full()
-                    .rounded(px(7.)),
+        let enabled = self.can_activate_like_destination(dialog, row);
+        let row_button = button(id, format!("{name} · {caption}"), 760 + index as isize)
+            .role(Role::MenuItem)
+            .when_some(liked, |button, liked| {
+                button.aria_toggled(Toggled::from(liked))
+            })
+            .when(provider.is_none(), |button| {
+                button.debug_selector(|| "like-destination-mediadeka".into())
+            })
+            .when(
+                pending.is_none() && matches!(row.state, State::Ready { liked: None, .. }),
+                |button| button.aria_description("Текущая отметка пока неизвестна"),
+            )
+            .px(px(9.))
+            .gap(px(8.))
+            .min_h(px(35.))
+            .justify_between()
+            .w_full()
+            .rounded(px(7.));
+        let row_button = if let Some((layout, pointed)) = submenu {
+            let row = row_button
+                .tab_stop(false)
+                .when(pointed, |row| row.aria_active_descendant());
+            if enabled {
+                overlay::menu_item(row, layout, material, pointed)
+            } else {
+                overlay::menu_item_disabled(row, layout, material)
+            }
+        } else {
+            ControlVariant::MenuItem.paint(
+                row_button,
                 material,
                 ControlState {
                     disabled: !enabled,
                     ..ControlState::default()
                 },
             )
+        };
+        let row_button = row_button
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap(px(8.))
                     .child(destination_icon(provider))
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(if submenu.is_some() { 13. } else { 14. }))
                             .font_weight(FontWeight::MEDIUM)
                             .child(name),
                     ),
             )
             .child(
                 div()
+                    .flex_none()
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .text_size(px(13.))
+                    .text_size(px(if submenu.is_some() { 12. } else { 13. }))
                     .child(div().text_color(secondary()).child(caption))
                     .children(liked.filter(|liked| *liked).map(|_| {
                         Icon::new(IconName::Check)
                             .pixel_size(px(15.))
-                            .color(gpui::Hsla::from(rgb(ACCENT)))
+                            .when(submenu.is_none(), |check| {
+                                check.color(gpui::Hsla::from(rgb(ACCENT)))
+                            })
                     })),
             )
             .when(enabled, |element| {
-                element.on_activate(cx.listener(move |view, _, window, cx| match &data.state {
-                    State::Local { liked } => view.save_like(
-                        subject.clone(),
-                        data.clone(),
-                        Mutation {
-                            recording: None,
-                            liked: !liked,
-                            explicit_match: false,
-                        },
-                        window,
-                        cx,
-                    ),
-                    State::Ready { recording, liked } => view.save_like(
-                        subject.clone(),
-                        data.clone(),
-                        Mutation {
-                            recording: Some(recording.clone()),
-                            liked: *liked != Some(true),
-                            explicit_match: false,
-                        },
-                        window,
-                        cx,
-                    ),
-                    State::Unmatched => view.search_like_tracks(data.clone(), cx),
-                    State::Error(_) => {}
+                element.on_activate(cx.listener(move |view, _, window, cx| {
+                    view.activate_like_choice(TrackLikeChoice::Destination(index), window, cx);
                 }))
             });
         let error = dialog.named_errors.get(&row.provider).or(match &row.state {
@@ -283,11 +518,10 @@ impl MainView {
                 ))
             })
             .when_some(
-                dialog
-                    .candidates
-                    .as_ref()
-                    .filter(|(search, _)| search.provider == provider),
-                |entry, (search, candidates)| {
+                dialog.candidates.as_ref().filter(|(search, candidates)| {
+                    search.provider == provider && (submenu.is_none() || candidates.is_empty())
+                }),
+                |entry, (_, candidates)| {
                     entry.child(
                         div()
                             .w_full()
@@ -301,71 +535,13 @@ impl MainView {
                                     "Совпадения не найдены.".into(),
                                 ))
                             })
-                            .children(candidates.iter().enumerate().map(|(index, candidate)| {
-                                let info = [
-                                    &candidate.track.artist,
-                                    candidate.track.album.as_deref().unwrap_or(""),
-                                ]
-                                .into_iter()
-                                .filter(|text| !text.is_empty())
-                                .collect::<Vec<_>>()
-                                .join(" · ");
-                                let info = match candidate.track.duration {
-                                    Some(duration) => {
-                                        format!("{info} · {}", time_label(f64::from(duration)))
-                                    }
-                                    None => info,
-                                };
-                                let title = candidate.track.title.clone();
-                                let recording = candidate.clone();
-                                let row = search.clone();
-                                let subject = dialog.subject.clone();
-                                ControlVariant::MenuItem
-                                    .paint(
-                                        button(
-                                            ("like-candidate", index),
-                                            format!("{title} · {info}"),
-                                            790 + index as isize,
-                                        )
-                                        .role(Role::MenuItem)
-                                        .w_full()
-                                        .px(px(7.))
-                                        .py(px(5.))
-                                        .flex_col()
-                                        .items_start()
-                                        .gap(px(1.))
-                                        .rounded(px(6.)),
-                                        material,
-                                        ControlState::default(),
-                                    )
-                                    .child(
-                                        div().w_full().truncate().text_size(px(13.)).child(title),
-                                    )
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .truncate()
-                                            .text_color(secondary())
-                                            .text_size(px(11.))
-                                            .child(info),
-                                    )
-                                    .on_activate(cx.listener(move |view, _, window, cx| {
-                                        if let Some(dialog) = view.likes.dialog.as_mut() {
-                                            dialog.candidates = None;
-                                        }
-                                        view.save_like(
-                                            subject.clone(),
-                                            row.clone(),
-                                            Mutation {
-                                                recording: Some(Arc::new(recording.clone())),
-                                                liked: true,
-                                                explicit_match: true,
-                                            },
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                            })),
+                            .when(submenu.is_none(), |group| {
+                                group.children(candidates.iter().enumerate().map(
+                                    |(index, candidate)| {
+                                        self.like_candidate_row(index, candidate, None, cx)
+                                    },
+                                ))
+                            }),
                     )
                 },
             )

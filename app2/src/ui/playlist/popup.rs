@@ -1,23 +1,29 @@
+use std::sync::{Arc, atomic::AtomicBool};
+
 use gpui::{
-    AnyWindowHandle, ClipboardItem, Context, Div, ElementId, FocusHandle, KeyDownEvent, Role,
-    SharedString, Window, div, prelude::*, px,
+    AnyWindowHandle, App, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle,
+    KeyDownEvent, Role, ScrollHandle, SharedString, Stateful, Subscription, Window, div,
+    prelude::*, px,
 };
-use guise::IconName;
+use guise::{IconName, TextInput};
 
 use crate::{
     appearance::{TrackColumn, TrackDensity},
-    music::likes::Subject,
+    music::{
+        library::playlist_destinations,
+        likes::{LikeIdentity, Subject},
+    },
     playback::QueueEntry,
+    playlist::library::LocalChange,
     playlist::{Media, PlaylistKey},
+    providers::ProviderId,
 };
 
 use crate::ui::{
-    ShiftTab, Tab,
+    Escape, ShiftTab, Tab,
     components::overlay::{self, MenuLayout, TriggerBounds},
-    design_system::{
-        controls::{ControlState, ControlVariant},
-        icons::{Glyph, animated_glyph},
-    },
+    design_system::controls::{ControlState, ControlVariant},
+    likes::TrackLikeChoice,
     theme::playlist,
     workspace::LibraryTab,
 };
@@ -53,21 +59,62 @@ pub(super) struct Menu {
     selected: usize,
     radio: Option<QueueEntry>,
     recording: Option<QueueEntry>,
+    submenu: Option<TrackSubmenu>,
+    parent_selection: usize,
+    scroll: ScrollHandle,
+    submenu_scroll: ScrollHandle,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PopupLevel {
+    Root,
+    Parent { opens_left: bool },
+    Side,
+    Inline,
+}
+
+enum TrackSubmenu {
+    Radio,
+    Likes {
+        recordings: Vec<LikeIdentity>,
+    },
+    Playlists {
+        search: Entity<TextInput>,
+        _observe: Subscription,
+        result: Option<Result<playlist_destinations::Choices, String>>,
+        _request: Option<super::Request>,
+    },
 }
 
 #[derive(Clone)]
 enum Command {
     Queue(QueueAction, Option<usize>),
     TrackRadio,
+    LibraryRadioMenu,
+    LibraryRadio(ProviderId),
+    LibraryPlaylists,
+    AddToPlaylist(playlist_destinations::Target),
+    LibraryQueue {
+        next: bool,
+    },
+    Back,
+    Unavailable,
     Details(usize),
     Navigate(Destination),
     LibraryLikeDestinations,
+    LikeChoice {
+        choice: TrackLikeChoice,
+        enabled: bool,
+    },
     OpenSource(String),
     Density(TrackDensity),
     Album,
     Date,
     CopyLink(String),
-    CopyMusicLink { platform: String, url: String },
+    CopyMusicLink {
+        platform: String,
+        url: String,
+    },
     ToggleMusicPlatformSearch,
     ObjectAppend,
     ObjectRadio,
@@ -86,6 +133,22 @@ struct Item {
     separator: bool,
 }
 
+impl Command {
+    fn opens_submenu(&self) -> bool {
+        matches!(
+            self,
+            Self::LibraryPlaylists | Self::LibraryRadioMenu | Self::LibraryLikeDestinations
+        )
+    }
+
+    fn enabled(&self) -> bool {
+        !matches!(
+            self,
+            Self::Unavailable | Self::LikeChoice { enabled: false, .. }
+        )
+    }
+}
+
 impl Item {
     fn new(title: impl Into<SharedString>, glyph: IconName, command: Command) -> Self {
         Self {
@@ -100,6 +163,13 @@ impl Item {
         self.separator = separate;
         self
     }
+}
+
+fn menu_metrics(items: &[Item], searching: bool) -> (usize, usize) {
+    (
+        items.len() + usize::from(searching) * 2,
+        items.iter().filter(|item| item.separator).count(),
+    )
 }
 
 impl MainView {
@@ -179,17 +249,20 @@ impl MainView {
             } else {
                 playlist::metrics::CONTROL
             };
-            let trigger = button(id.clone(), title.clone(), order)
+            let trigger = button(id, title.clone(), order)
                 .size(px(size))
                 .flex_none()
-                .justify_center();
-            let trigger = if matches!(glyph, IconName::Ellipsis | IconName::EllipsisVertical) {
-                trigger.child(animated_glyph(id, Glyph::More, expanded, 18., None, cx))
-            } else {
-                trigger.child(overlay::menu_icon(glyph))
-            };
+                .justify_center()
+                .child(overlay::menu_icon(glyph));
             ControlVariant::GhostIcon
-                .paint(trigger, material, ControlState::default())
+                .paint(
+                    trigger,
+                    material,
+                    ControlState {
+                        expanded,
+                        ..ControlState::default()
+                    },
+                )
                 .when(!expanded, |trigger| trigger.tooltip(guise::tooltip(title)))
         };
         let trigger = if kind == MenuKind::Import && self.playlist.local_busy {
@@ -233,6 +306,7 @@ impl MainView {
             return;
         }
         self.dismiss_lyrics_picker(window, cx);
+        self.close_track_like_destinations();
         let restore = window.focused(cx);
         let ui = &mut self.playlist;
         let selected = 0;
@@ -244,6 +318,10 @@ impl MainView {
             selected,
             radio,
             recording,
+            submenu: None,
+            parent_selection: 0,
+            scroll: ScrollHandle::new(),
+            submenu_scroll: ScrollHandle::new(),
         });
         window.focus(&ui.menu_focus, cx);
         cx.notify();
@@ -256,6 +334,7 @@ impl MainView {
     ) -> bool {
         let ui = &mut self.playlist;
         if let Some(menu) = ui.menu.take() {
+            self.close_track_like_destinations();
             if let Some(restore) = menu.restore {
                 window.focus(&restore, cx);
             }
@@ -278,6 +357,7 @@ impl MainView {
         else {
             return;
         };
+        self.close_track_like_destinations();
         let owner = menu.window;
         let view = cx.weak_entity();
         cx.defer(move |cx| {
@@ -300,9 +380,24 @@ impl MainView {
         else {
             return;
         };
-        let updated = self
-            .library_recording(*rank)
-            .filter(|row| row.playlist == recording.playlist && row.track.id == recording.track.id);
+        let matches_submenu = match self
+            .playlist
+            .menu
+            .as_ref()
+            .and_then(|menu| menu.submenu.as_ref())
+        {
+            Some(TrackSubmenu::Likes { recordings }) => {
+                self.library_recordings(*rank).iter().any(|entry| {
+                    LikeIdentity::from_track(&entry.playlist, &entry.track)
+                        .is_some_and(|identity| recordings.contains(&identity))
+                })
+            }
+            _ => false,
+        };
+        let updated = self.library_recording(*rank).filter(|row| {
+            matches_submenu
+                || row.playlist == recording.playlist && row.track.id == recording.track.id
+        });
         if let Some(updated) = updated {
             if let Some(menu) = self.playlist.menu.as_mut() {
                 menu.recording = Some(updated);
@@ -325,47 +420,179 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Option<Div> {
         let menu = self.playlist.menu.as_ref()?;
-        let material = self.glass_controls(cx);
-        let width = if matches!(menu.kind, MenuKind::ObjectLinks { .. }) {
+        let width = if matches!(
+            menu.kind,
+            MenuKind::ObjectLinks { .. } | MenuKind::LibraryTrack(_)
+        ) {
             LINKS_WIDTH
         } else {
             WIDTH
         };
-        let focused = self.playlist.menu_focus.is_focused(window);
-        let items = self.menu_items(menu);
+        let align_end = matches!(
+            menu.kind,
+            MenuKind::Track(_)
+                | MenuKind::LibraryTrack(_)
+                | MenuKind::ObjectTrack(_)
+                | MenuKind::ObjectLinks { .. }
+                | MenuKind::ObjectHero { .. }
+                | MenuKind::NowPlaying
+        );
+        let anchor = menu.bounds.get();
         let layout = MenuLayout::new(window, width);
+        let items = self.root_menu_items(menu);
+        let bounds = layout.geometry(anchor, align_end, menu_metrics(&items, false));
+        let (bounds, panel, child) = if let Some(submenu) = &menu.submenu {
+            let searching = matches!(submenu, TrackSubmenu::Playlists { .. });
+            let likes = matches!(submenu, TrackSubmenu::Likes { .. });
+            let choices = self.track_submenu_items(submenu, cx);
+            let child_layout = MenuLayout::new(window, LINKS_WIDTH);
+            let (rows, rules) = menu_metrics(&choices, searching);
+            let metrics = (
+                rows + usize::from(likes && self.track_like_status().is_some()),
+                rules,
+            );
+            let parent_index = menu.parent_selection.min(items.len().saturating_sub(1));
+            let preceding_rules = items
+                .iter()
+                .take(parent_index + 1)
+                .filter(|item| item.separator)
+                .count();
+            let row_top =
+                layout.row_top(bounds, parent_index, preceding_rules) + menu.scroll.offset().y;
+            if let Some(child_bounds) = child_layout.beside(bounds, row_top, metrics) {
+                let panel = self.playlist_menu_panel(
+                    menu,
+                    items,
+                    layout,
+                    PopupLevel::Parent {
+                        opens_left: child_bounds.right() <= bounds.left(),
+                    },
+                    window,
+                    cx,
+                );
+                let child = self
+                    .playlist_menu_panel(menu, choices, child_layout, PopupLevel::Side, window, cx)
+                    .when(likes, |child| {
+                        child.max_h(window.viewport_size().height - child_bounds.top() - px(4.))
+                    });
+                (bounds, panel, Some((child_bounds, child)))
+            } else {
+                let bounds = child_layout.geometry(anchor, align_end, metrics);
+                let panel = self
+                    .playlist_menu_panel(
+                        menu,
+                        choices,
+                        child_layout,
+                        PopupLevel::Inline,
+                        window,
+                        cx,
+                    )
+                    .when(likes, |panel| {
+                        panel.max_h(window.viewport_size().height - bounds.top() - px(4.))
+                    });
+                (bounds, panel, None)
+            }
+        } else {
+            let panel = self.playlist_menu_panel(menu, items, layout, PopupLevel::Root, window, cx);
+            (bounds, panel, None)
+        };
+        Some(div().child(layout.overlay(
+            anchor,
+            bounds,
+            panel,
+            child,
+            !self.reduced_motion && !self.fluid_high_contrast(cx),
+            cx.listener(|view, _, window, cx| {
+                view.dismiss_playlist_overlay(window, cx);
+                cx.stop_propagation();
+            }),
+        )))
+    }
+
+    fn playlist_menu_panel(
+        &self,
+        menu: &Menu,
+        items: Vec<Item>,
+        layout: MenuLayout,
+        level: PopupLevel,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let material = self.glass_controls(cx);
+        let active = !matches!(level, PopupLevel::Parent { .. });
+        let child = matches!(level, PopupLevel::Side | PopupLevel::Inline);
+        let likes = child && matches!(menu.submenu, Some(TrackSubmenu::Likes { .. }));
+        let like_status = likes.then(|| self.track_like_status()).flatten();
+        let focused = active && self.playlist.menu_focus.is_focused(window);
         let count = items.len();
-        let rules = items.iter().filter(|item| item.separator).count();
-        let cursor = menu.selected.min(count.saturating_sub(1));
+        let cursor = if active {
+            menu.selected
+        } else {
+            menu.parent_selection
+        }
+        .min(count.saturating_sub(1));
         let actions = if matches!(menu.kind, MenuKind::LibraryTrack(_)) {
             self.library_action_token()
         } else {
             None
         };
         let keyboard_actions = actions.clone();
-        let panel = layout
+        layout
             .frame(
-                "playlist-menu",
-                if menu.kind == MenuKind::Import {
-                    "Импорт"
+                if likes {
+                    "like-destinations-submenu"
+                } else if level == PopupLevel::Side {
+                    "playlist-submenu"
                 } else {
-                    "Действия"
+                    "playlist-menu"
+                },
+                match (&menu.submenu, child, menu.kind) {
+                    (Some(TrackSubmenu::Playlists { .. }), true, _) => "Добавить в плейлист",
+                    (Some(TrackSubmenu::Radio), true, _) => "Радио по треку",
+                    (Some(TrackSubmenu::Likes { .. }), true, _) => "Куда сохранить лайк",
+                    (_, _, MenuKind::Import) => "Импорт",
+                    _ => "Действия",
                 },
                 material,
             )
-            .track_focus(&self.playlist.menu_focus)
+            .when(active, |panel| panel.track_focus(&self.playlist.menu_focus))
+            .track_scroll(if child {
+                &menu.submenu_scroll
+            } else {
+                &menu.scroll
+            })
+            .when_some(
+                match (&menu.submenu, child) {
+                    (Some(TrackSubmenu::Playlists { search, .. }), true) => Some(search),
+                    _ => None,
+                },
+                |panel, search| {
+                    panel.child(crate::ui::components::search_input::SearchInput::new(
+                        "track-playlist-search",
+                        search.clone(),
+                        material,
+                        crate::ui::components::search_input::Scope::Local,
+                        0,
+                        true,
+                    ))
+                },
+            )
+            .on_action(cx.listener(|view, _: &Escape, window, cx| {
+                view.back_from_track_menu(window, cx);
+                cx.stop_propagation();
+            }))
             .on_action(cx.listener(|view, _: &Tab, window, cx| {
                 view.dismiss_playlist_overlay(window, cx);
             }))
             .on_action(cx.listener(|view, _: &ShiftTab, window, cx| {
                 view.dismiss_playlist_overlay(window, cx);
             }))
-            .on_key_down(cx.listener(move |view, event, window, cx| {
+            .capture_key_down(cx.listener(move |view, event, window, cx| {
                 if view.accepts_library_action(keyboard_actions.as_ref()) {
                     view.playlist_menu_key(event, window, cx);
                 }
             }))
-            .when(items.is_empty(), |panel| {
+            .when(items.is_empty() && like_status.is_none(), |panel| {
                 panel.child(
                     div()
                         .h(px(layout.item_height))
@@ -375,9 +602,23 @@ impl MainView {
                 )
             })
             .children(items.into_iter().enumerate().map(|(index, item)| {
+                if let Command::LikeChoice { choice, .. } = item.command {
+                    return self.track_like_row(choice, layout, index == cursor && focused, cx);
+                }
                 let actions = actions.clone();
                 let id: ElementId = match (menu.kind, &item.command) {
-                    (_, Command::TrackRadio) => "track-radio-action".into(),
+                    (_, Command::TrackRadio | Command::LibraryRadioMenu) => {
+                        "track-radio-action".into()
+                    }
+                    (_, Command::LibraryRadio(provider)) => {
+                        format!("track-radio-{}", provider.as_str()).into()
+                    }
+                    (_, Command::LibraryPlaylists) => "track-playlist-action".into(),
+                    (_, Command::LibraryQueue { next: false }) => "library-track-enqueue".into(),
+                    (_, Command::LibraryQueue { next: true }) => "library-track-next".into(),
+                    (_, Command::LibraryLikeDestinations) => {
+                        "library-track-like-destinations".into()
+                    }
                     (_, Command::Import(ImportPaths::Files)) => "playlist-import-files".into(),
                     (_, Command::Import(ImportPaths::Folder)) => "playlist-import-folder".into(),
                     (_, Command::Import(ImportPaths::M3u)) => "playlist-import-m3u".into(),
@@ -390,6 +631,8 @@ impl MainView {
                     _ => ("playlist-menu-action", index).into(),
                 };
                 let pointed = index == cursor;
+                let submenu = item.command.opens_submenu();
+                let enabled = item.command.enabled();
                 let checked = match item.command {
                     Command::Density(density) => Some(self.track_density == density),
                     _ => None,
@@ -397,47 +640,44 @@ impl MainView {
                 let row = button(id, item.title.clone(), 400 + index as isize)
                     .tab_stop(false)
                     .role(Role::MenuItem)
+                    .when(submenu, |row| row.aria_expanded(!active && pointed))
                     .when(pointed && focused, |row| row.aria_active_descendant())
-                    .when_some(checked, |row, checked| row.aria_selected(checked));
-                let row = overlay::menu_item(row, layout, material, pointed && focused);
-                let row = row.when(checked.is_none(), |row| {
-                    row.child(overlay::menu_icon(item.glyph))
+                    .when_some(checked, |row, checked| row.aria_selected(checked))
+                    .when(!enabled, |row| row.opacity(0.55).cursor_default());
+                let row =
+                    overlay::menu_item(row, layout, material, pointed && (focused || !active));
+                let row = row.when(checked.is_none(), |row| match &item.command {
+                    Command::LibraryRadio(provider) => {
+                        row.child(crate::ui::assets::provider_mark(*provider, 16.))
+                    }
+                    _ => row.child(overlay::menu_icon(item.glyph)),
                 });
-                let rule = material
-                    .kind(crate::ui::design_system::materials::Kind::SmokedGlass)
-                    .style(crate::ui::design_system::materials::Interaction::Rest)
-                    .edge
-                    .unwrap_or_else(gpui::transparent_black);
+                let rule = overlay::menu_colors(material).1;
                 div()
                     .when(item.separator, |group| group.child(layout.rule(rule)))
                     .child(
-                        overlay::menu_value(row, item.title, checked == Some(true)).on_activate(
-                            cx.listener(move |view, _, window, cx| {
-                                if view.accepts_library_action(actions.as_ref()) {
-                                    view.execute_menu(item.command.clone(), window, cx);
-                                }
+                        overlay::menu_value(row, item.title, checked == Some(true))
+                            .when(submenu, |row| {
+                                let glyph = if pointed
+                                    && matches!(level, PopupLevel::Parent { opens_left: true })
+                                {
+                                    IconName::ChevronLeft
+                                } else {
+                                    IconName::ChevronRight
+                                };
+                                row.child(overlay::menu_icon(glyph))
+                            })
+                            .when(enabled, |row| {
+                                row.on_activate(cx.listener(move |view, _, window, cx| {
+                                    if view.accepts_library_action(actions.as_ref()) {
+                                        view.execute_menu(item.command.clone(), window, cx);
+                                    }
+                                }))
                             }),
-                        ),
                     )
-            }));
-        Some(div().child(layout.place(
-            menu.bounds.get(),
-            matches!(
-                menu.kind,
-                MenuKind::Track(_)
-                    | MenuKind::ObjectTrack(_)
-                    | MenuKind::ObjectLinks { .. }
-                    | MenuKind::ObjectHero { .. }
-                    | MenuKind::NowPlaying
-            ),
-            (count, rules),
-            panel,
-            !self.reduced_motion && !self.fluid_high_contrast(cx),
-            cx.listener(|view, _, window, cx| {
-                view.dismiss_playlist_overlay(window, cx);
-                cx.stop_propagation();
-            }),
-        )))
+                    .into_any_element()
+            }))
+            .children(like_status)
     }
 
     fn playlist_menu_key(
@@ -449,13 +689,28 @@ impl MainView {
         let Some(menu) = self.playlist.menu.as_ref() else {
             return;
         };
-        let items = self.menu_items(menu);
+        let items = self.menu_items(menu, cx);
         let key = event.keystroke.key.as_str();
-        if key == "escape" {
-            self.dismiss_playlist_overlay(window, cx);
-        } else if key == "enter" && self.playlist.menu_focus.is_focused(window) {
-            let selected = menu.selected.min(items.len().saturating_sub(1));
-            if let Some(item) = items.get(selected) {
+        let searching = matches!(menu.submenu, Some(TrackSubmenu::Playlists { .. }));
+        let submenu_open = menu.submenu.is_some();
+        if key == "escape"
+            || (key == "left" && submenu_open && self.playlist.menu_focus.is_focused(window))
+        {
+            self.back_from_track_menu(window, cx);
+        } else if (matches!(key, "enter" | "space" | "right")
+            && self.playlist.menu_focus.is_focused(window))
+            || (searching && key == "enter")
+        {
+            let selected = if !self.playlist.menu_focus.is_focused(window) {
+                items
+                    .iter()
+                    .position(|item| matches!(item.command, Command::AddToPlaylist(_)))
+            } else {
+                Some(menu.selected.min(items.len().saturating_sub(1)))
+            };
+            if let Some(item) = selected.and_then(|selected| items.get(selected))
+                && (key != "right" || item.command.opens_submenu())
+            {
                 self.execute_menu(item.command.clone(), window, cx);
             }
         } else if matches!(key, "up" | "down") {
@@ -480,17 +735,37 @@ impl MainView {
         let Some(menu) = self.playlist.menu.as_ref() else {
             return false;
         };
-        let count = self.menu_items(menu).len();
+        let items = self.menu_items(menu, cx);
+        let count = items.len();
         if let Some(menu) = self.playlist.menu.as_mut().filter(|_| count > 0) {
             let step = if reverse { count - 1 } else { 1 };
-            menu.selected = (menu.selected.min(count - 1) + step) % count;
+            if let Some(index) = (1..=count)
+                .map(|offset| (menu.selected.min(count - 1) + offset * step) % count)
+                .find(|&index| items[index].command.enabled())
+            {
+                menu.selected = index;
+                let search =
+                    usize::from(matches!(menu.submenu, Some(TrackSubmenu::Playlists { .. })));
+                if menu.submenu.is_some() {
+                    menu.submenu_scroll.scroll_to_item(index + search);
+                } else {
+                    menu.scroll.scroll_to_item(index);
+                }
+            }
             window.focus(&self.playlist.menu_focus, cx);
             cx.notify();
         }
         true
     }
 
-    fn menu_items(&self, menu: &Menu) -> Vec<Item> {
+    fn menu_items(&self, menu: &Menu, cx: &App) -> Vec<Item> {
+        if let Some(submenu) = &menu.submenu {
+            return self.track_submenu_items(submenu, cx);
+        }
+        self.root_menu_items(menu)
+    }
+
+    fn root_menu_items(&self, menu: &Menu) -> Vec<Item> {
         let kind = menu.kind;
         let radio = menu
             .radio
@@ -517,7 +792,37 @@ impl MainView {
                             Command::LibraryLikeDestinations,
                         )
                     });
-                    destination.into_iter().chain(like)
+                    let mut items = Vec::new();
+                    if self.is_tracks_table()
+                        && let MenuKind::LibraryTrack(index) = kind
+                    {
+                        items.push(Item::new(
+                            "Добавить в плейлист",
+                            IconName::ListMusic,
+                            Command::LibraryPlaylists,
+                        ));
+                        if self
+                            .library_queue_recording(index)
+                            .is_some_and(|entry| entry.is_playable())
+                        {
+                            items.push(Item::new(
+                                "Добавить в очередь",
+                                IconName::ListPlus,
+                                Command::LibraryQueue { next: false },
+                            ));
+                            items.push(Item::new(
+                                "Играть следующим",
+                                IconName::ListStart,
+                                Command::LibraryQueue { next: true },
+                            ));
+                        }
+                        items.push(Item::new(
+                            "Радио по треку",
+                            IconName::Radio,
+                            Command::LibraryRadioMenu,
+                        ));
+                    }
+                    items.into_iter().chain(destination).chain(like)
                 })
                 .collect(),
             (MenuKind::NowPlaying, _) => menu
@@ -828,15 +1133,48 @@ impl MainView {
     }
 
     fn execute_menu(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
-        let like = if matches!(command, Command::LibraryLikeDestinations) {
-            self.playlist
-                .menu
-                .as_ref()
-                .and_then(|menu| menu.recording.as_ref())
-                .and_then(|entry| Subject::new(&entry.playlist, &entry.track))
-        } else {
-            None
-        };
+        match command {
+            Command::Unavailable => return,
+            Command::Back => return self.close_track_submenu(window, cx),
+            Command::LibraryPlaylists => return self.open_track_playlists(window, cx),
+            Command::LibraryLikeDestinations => return self.open_track_likes(window, cx),
+            Command::LikeChoice { choice, enabled } => {
+                if enabled {
+                    self.activate_like_choice(choice, window, cx);
+                }
+                return;
+            }
+            Command::LibraryRadioMenu => {
+                self.close_track_like_destinations();
+                let parent = self
+                    .playlist
+                    .menu
+                    .as_ref()
+                    .and_then(|menu| {
+                        self.root_menu_items(menu)
+                            .iter()
+                            .position(|item| matches!(item.command, Command::LibraryRadioMenu))
+                    })
+                    .unwrap_or_default();
+                if let Some(menu) = &mut self.playlist.menu {
+                    menu.parent_selection = parent;
+                    menu.submenu = Some(TrackSubmenu::Radio);
+                    menu.selected = 0;
+                    menu.submenu_scroll = ScrollHandle::new();
+                    window.focus(&self.playlist.menu_focus, cx);
+                    cx.notify();
+                }
+                return;
+            }
+            _ => {}
+        }
+        let library_queue_entry = self.playlist.menu.as_ref().and_then(|menu| {
+            let MenuKind::LibraryTrack(rank) = menu.kind else {
+                return None;
+            };
+            self.library_queue_recording(rank)
+                .filter(|entry| entry.is_playable())
+        });
         let radio = self
             .playlist
             .menu
@@ -845,6 +1183,41 @@ impl MainView {
         self.dismiss_playlist_overlay(window, cx);
         match command {
             Command::Queue(action, row) => self.playlist_queue(action, row, cx),
+            Command::LibraryQueue { next } => {
+                if let Some(entry) = library_queue_entry {
+                    self.ensure_playlist_favorites(&entry.playlist, cx);
+                    self.player.update(cx, |bar, cx| {
+                        bar.command(cx, |playback| {
+                            if next {
+                                playback.insert_next(vec![entry]);
+                            } else {
+                                playback.append(vec![entry]);
+                            }
+                        });
+                        bar.show_notice(
+                            if next {
+                                "Будет играть следующим"
+                            } else {
+                                "Добавлено в очередь"
+                            }
+                            .into(),
+                            cx,
+                        );
+                    });
+                }
+            }
+            Command::LibraryRadio(provider) => {
+                if let Some(entry) = library_queue_entry {
+                    self.start_library_track_radio(entry, provider, window, cx);
+                }
+            }
+            Command::AddToPlaylist(target) => self.write_track_playlist(target, cx),
+            Command::Unavailable
+            | Command::Back
+            | Command::LibraryPlaylists
+            | Command::LibraryLikeDestinations
+            | Command::LikeChoice { .. }
+            | Command::LibraryRadioMenu => {}
             Command::TrackRadio => {
                 if let Some(entry) = radio {
                     self.start_track_radio(entry, window, cx);
@@ -852,11 +1225,6 @@ impl MainView {
             }
             Command::Details(index) => self.show_playlist_details(index, window, cx),
             Command::Navigate(destination) => self.follow_playlist_link(destination, window, cx),
-            Command::LibraryLikeDestinations => {
-                if let Some(subject) = like {
-                    self.open_like_destinations(subject, false, window, cx);
-                }
-            }
             Command::OpenSource(url) => cx.open_url(&url),
             Command::CopyLink(link) => cx.write_to_clipboard(ClipboardItem::new_string(link)),
             Command::CopyMusicLink { platform, url } => self.copy_music_link(platform, url, cx),
@@ -880,5 +1248,280 @@ impl MainView {
             }
         }
         cx.notify();
+    }
+}
+impl MainView {
+    fn open_track_likes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(
+            menu @ Menu {
+                kind: MenuKind::LibraryTrack(rank),
+                ..
+            },
+        ) = &self.playlist.menu
+        else {
+            return;
+        };
+        if matches!(menu.submenu, Some(TrackSubmenu::Likes { .. })) {
+            return self.close_track_submenu(window, cx);
+        }
+        let Some(subject) = menu
+            .recording
+            .as_ref()
+            .and_then(|entry| Subject::new(&entry.playlist, &entry.track))
+        else {
+            return;
+        };
+        let parent = self
+            .root_menu_items(menu)
+            .iter()
+            .position(|item| matches!(item.command, Command::LibraryLikeDestinations))
+            .unwrap_or_default();
+        let recordings: Vec<_> = self
+            .library_recordings(*rank)
+            .iter()
+            .filter_map(|entry| Subject::new(&entry.playlist, &entry.track))
+            .collect();
+        let identities = recordings
+            .iter()
+            .map(|recording| recording.identity.clone())
+            .collect();
+        if let Some(menu) = &mut self.playlist.menu {
+            menu.submenu = Some(TrackSubmenu::Likes {
+                recordings: identities,
+            });
+            menu.parent_selection = parent;
+            menu.selected = 0;
+            menu.submenu_scroll = ScrollHandle::new();
+        }
+        self.open_track_like_destinations(subject, recordings, window, cx);
+        window.focus(&self.playlist.menu_focus, cx);
+        cx.notify();
+    }
+
+    fn open_track_playlists(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(
+            menu @ Menu {
+                kind: MenuKind::LibraryTrack(rank),
+                ..
+            },
+        ) = &self.playlist.menu
+        else {
+            return;
+        };
+        let parent = self
+            .root_menu_items(menu)
+            .iter()
+            .position(|item| matches!(item.command, Command::LibraryPlaylists))
+            .unwrap_or_default();
+        let recordings = self.library_recordings(*rank);
+        self.close_track_like_destinations();
+        let search = cx.new(|cx| {
+            crate::ui::components::search_input::editor(
+                "track-playlist-query",
+                "Поиск плейлиста",
+                0,
+                cx,
+            )
+        });
+        let observe = cx.observe(&search, |view, _, cx| {
+            if let Some(menu) = &mut view.playlist.menu {
+                menu.selected = 0;
+            }
+            cx.notify();
+        });
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let work = cancelled.clone();
+        let task = cx.spawn(async move |view, cx| {
+            let check = work.clone();
+            let result = crate::runtime::network()
+                .spawn(move || playlist_destinations::choices(&recordings, &check))
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                let Some(Menu {
+                    submenu:
+                        Some(TrackSubmenu::Playlists {
+                            result: ready,
+                            _request: request,
+                            ..
+                        }),
+                    ..
+                }) = &mut view.playlist.menu
+                else {
+                    return;
+                };
+                if !request
+                    .as_ref()
+                    .is_some_and(|request| Arc::ptr_eq(&request.cancelled, &work))
+                {
+                    return;
+                }
+                *request = None;
+                *ready = Some(result);
+                cx.notify();
+            });
+        });
+        if let Some(menu) = &mut self.playlist.menu {
+            menu.submenu = Some(TrackSubmenu::Playlists {
+                search: search.clone(),
+                _observe: observe,
+                result: None,
+                _request: Some(super::Request {
+                    cancelled,
+                    _task: task,
+                }),
+            });
+            menu.parent_selection = parent;
+            menu.selected = 0;
+            menu.submenu_scroll = ScrollHandle::new();
+        }
+        search.update(cx, |field, cx| field.focus(window, cx));
+        cx.notify();
+    }
+
+    fn back_from_track_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .playlist
+            .menu
+            .as_ref()
+            .is_some_and(|menu| menu.submenu.is_some())
+        {
+            self.close_track_submenu(window, cx);
+        } else {
+            self.dismiss_playlist_overlay(window, cx);
+        }
+    }
+
+    fn close_track_submenu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_track_like_destinations();
+        if let Some(menu) = &mut self.playlist.menu {
+            menu.submenu = None;
+            menu.selected = menu.parent_selection;
+            window.focus(&self.playlist.menu_focus, cx);
+            cx.notify();
+        }
+    }
+
+    fn track_submenu_items(&self, submenu: &TrackSubmenu, cx: &App) -> Vec<Item> {
+        let mut items = Vec::new();
+        if !matches!(submenu, TrackSubmenu::Likes { .. }) {
+            items.push(Item::new("Назад", IconName::ChevronLeft, Command::Back));
+        }
+        let unavailable = |label| Item::new(label, IconName::Info, Command::Unavailable);
+        match submenu {
+            TrackSubmenu::Likes { .. } => items.extend(self.track_like_choices().into_iter().map(
+                |(choice, enabled)| {
+                    Item::new("", IconName::Heart, Command::LikeChoice { choice, enabled })
+                },
+            )),
+            TrackSubmenu::Radio => {
+                for provider in [ProviderId::Spotify, ProviderId::YandexMusic] {
+                    let connected = self.connected_provider_profile(provider).is_some();
+                    let item = if connected {
+                        Item::new(
+                            provider.display_name(),
+                            IconName::Radio,
+                            Command::LibraryRadio(provider),
+                        )
+                    } else {
+                        Item::new(
+                            format!("{} · нет подключения", provider.display_name()),
+                            IconName::Radio,
+                            Command::Unavailable,
+                        )
+                    };
+                    items.push(item);
+                }
+                items.push(unavailable("Mediadeka · скоро".into()));
+            }
+            TrackSubmenu::Playlists { search, result, .. } => match result {
+                None => items.push(unavailable("Загрузка плейлистов…".into())),
+                Some(Err(error)) => items.push(unavailable(error.clone())),
+                Some(Ok(choices)) => {
+                    let query = crate::music::normalized(&search.read(cx).text());
+                    items.extend(
+                        choices
+                            .targets
+                            .iter()
+                            .filter(|target| {
+                                let name = crate::music::normalized(&format!(
+                                    "{} {}",
+                                    target.title,
+                                    target.platform()
+                                ));
+                                query.split_whitespace().all(|word| name.contains(word))
+                            })
+                            .map(|target| {
+                                Item::new(
+                                    format!("{} · {}", target.title, target.platform()),
+                                    IconName::ListMusic,
+                                    Command::AddToPlaylist(target.clone()),
+                                )
+                            }),
+                    );
+                    if items.len() == 1 {
+                        items.push(unavailable(if query.is_empty() {
+                            "Нет плейлистов с доступом на запись".into()
+                        } else {
+                            "Ничего не найдено".into()
+                        }));
+                    }
+                    if !choices.unavailable.is_empty() {
+                        items.push(unavailable(format!(
+                            "Недоступны · {}",
+                            choices.unavailable.join(", ")
+                        )));
+                    }
+                }
+            },
+        }
+        items
+    }
+
+    fn write_track_playlist(
+        &mut self,
+        target: playlist_destinations::Target,
+        cx: &mut Context<Self>,
+    ) {
+        if let playlist_destinations::Destination::Local { id, file } = target.destination {
+            self.start_local_change(
+                LocalChange::Append {
+                    id,
+                    files: vec![file],
+                },
+                cx,
+            );
+            return;
+        }
+        if self.playlist.track_playlist_writing {
+            return;
+        }
+        self.playlist.track_playlist_writing = true;
+        cx.spawn(async move |view, cx| {
+            let result = crate::runtime::network()
+                .spawn(move || {
+                    playlist_destinations::append(&target).map(|key| (key, target.title))
+                })
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                view.playlist.track_playlist_writing = false;
+                let notice = match result {
+                    Ok((key, title)) => {
+                        view.playlist.snapshots.forget(&key);
+                        if let Some(open) = &mut view.playlist.open
+                            && open.target.key == key
+                        {
+                            open.request.take();
+                            view.refresh_playlist(cx);
+                        }
+                        format!("Добавлено в плейлист «{title}»")
+                    }
+                    Err(error) => format!("Не удалось добавить трек. {error}"),
+                };
+                view.player
+                    .update(cx, |bar, cx| bar.show_notice(notice, cx));
+                view.finish_shutdown(cx);
+            });
+        })
+        .detach();
     }
 }

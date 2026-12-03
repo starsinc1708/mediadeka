@@ -189,11 +189,11 @@ impl ControlVariant {
             Self::SearchInput if global_search => 22.,
             Self::SearchInput => radius::INPUT,
             Self::Tab => radius::THUMB,
+            Self::MenuItem => 7.,
             Self::SecondaryButton
             | Self::GhostIcon
             | Self::TextAction
             | Self::SelectTrigger
-            | Self::MenuItem
             | Self::DialogAction => radius::CONTROL,
         }
     }
@@ -277,10 +277,37 @@ impl ControlVariant {
                 transparent_black()
             };
             (bg, if state.active { accent } else { focus }, edge)
+        } else if self == Self::SelectTrigger {
+            let engaged = state.active || state.expanded;
+            let (bg, edge) = if hc {
+                (
+                    rgb(if pressed || engaged {
+                        contrast::SELECTED
+                    } else if hovered {
+                        contrast::ELEVATED
+                    } else {
+                        contrast::SURFACE
+                    })
+                    .into(),
+                    rgb(contrast::RULE).into(),
+                )
+            } else {
+                (
+                    wash(if pressed {
+                        0.15
+                    } else if hovered || engaged {
+                        0.10
+                    } else {
+                        0.055
+                    }),
+                    neutral.alpha(if hovered || engaged { 0.15 } else { 0.10 }),
+                )
+            };
+            (bg, focus, edge)
         } else {
             let bg = if pressed {
                 wash(0.14)
-            } else if hovered || menu_cursor || state.expanded {
+            } else if hovered || state.expanded {
                 wash(0.07)
             } else if state.active && self == Self::GhostIcon {
                 if hc {
@@ -293,15 +320,17 @@ impl ControlVariant {
             };
             let fg = if state.active && self != Self::MenuItem {
                 accent
-            } else if matches!(self, Self::MenuItem | Self::SelectTrigger)
-                || hovered
-                || state.focused
-            {
+            } else if self == Self::MenuItem || hovered || state.focused {
                 focus
             } else {
                 muted
             };
-            (bg, fg, transparent_black())
+            let edge = if menu_cursor {
+                neutral.alpha(0.19)
+            } else {
+                transparent_black()
+            };
+            (bg, fg, edge)
         };
         ControlStyle {
             bg,

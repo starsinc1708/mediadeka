@@ -169,7 +169,7 @@ pub(super) fn set_fluid_contrast(cx: &mut App, high_contrast: bool) {
     let (background, tooltip_border, foreground) =
         super::components::overlay::menu_colors(material);
     cx.set_global(guise::overlay::TooltipSurface {
-        background,
+        background: background.alpha(if high_contrast { 1. } else { 0.96 }),
         border: tooltip_border,
         foreground,
     });

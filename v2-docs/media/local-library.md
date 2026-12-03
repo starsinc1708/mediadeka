@@ -8,6 +8,10 @@ sources:
   - app2/src/storage/playlists/folders.rs
   - app2/src/storage/playlists/imports.rs
   - app2/src/storage/playlists/imports/cache.rs
+  - app2/src/ui/settings.rs
+  - app2/src/ui/playlist/actions.rs
+  - app2/src/ui/playlist/local.rs
+  - app2/src/playback/queue.rs
 depends_on:
   - persistence.database
   - runtime.executors
@@ -22,6 +26,11 @@ related:
 
 Подключить папку, поддерживать её содержимое в актуальном состоянии и не
 терять последний снимок при временной недоступности накопителя.
+
+«Настройки → Библиотека и тексты» запускает выбор папки и показывает ход
+подключения, отмену и результат. Готовая папка появляется в плейлистах.
+Подключение сохраняет текущий маршрут. Разовый импорт папки доступен через
+меню «Импорт» коллекции плейлистов.
 
 ## Contracts
 
@@ -54,6 +63,11 @@ pub(crate) fn apply_local_folder_changes(
 ```
 
 ## Invariants
+
+- Удаление позиции локального плейлиста проверяет оставшиеся ссылки на её
+  канонический путь в той же транзакции. Когда файл уходит из медиатеки,
+  плеер удаляет его предстоящие позиции после коммита, сохраняет текущую
+  запись и курсор, обновляет предзагрузку и сохраняет новый снимок очереди.
 
 - `local_library_tracks` дедуплицирует пути в SQLite оконной функцией
   `ROW_NUMBER() OVER (PARTITION BY path ORDER BY added, playlist_id, ordinal)`

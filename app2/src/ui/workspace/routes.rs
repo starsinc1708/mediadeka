@@ -202,11 +202,10 @@ impl Route {
 #[derive(Clone, Default)]
 pub(in crate::ui) struct LibraryLocation {
     pub(in crate::ui) query: String,
-    pub(in crate::ui) source: Option<Scope>,
+    pub(in crate::ui) sources: Vec<Scope>,
     pub(in crate::ui) scroll: LibraryScroll,
     pub(in crate::ui) sort: LibrarySort,
     pub(in crate::ui) downloaded: bool,
-    pub(in crate::ui) album_list: bool,
     pub(in crate::ui) group: Option<LibraryGroup>,
 }
 
@@ -593,13 +592,17 @@ mod tests {
     #[test]
     fn library_filters_and_scroll_belong_to_history_entries() {
         let mut routes = Routes::default();
+        let sources = vec![
+            Scope::Provider {
+                provider: ProviderId::Spotify,
+                profile: "first-profile".into(),
+            },
+            Scope::Local,
+        ];
         routes.push(Route::Library(LibraryTab::Tracks));
         routes.remember(PageState::Library(LibraryLocation {
             query: "First Filter".into(),
-            source: Some(Scope::Provider {
-                provider: ProviderId::Spotify,
-                profile: "first-profile".into(),
-            }),
+            sources: sources.clone(),
             scroll: LibraryScroll {
                 offset: ListOffset {
                     item_ix: 42,
@@ -614,7 +617,6 @@ mod tests {
         routes.push(Route::Library(LibraryTab::Albums));
         routes.remember(PageState::Library(LibraryLocation {
             query: "Saved albums".into(),
-            album_list: true,
             ..Default::default()
         }));
         routes.push(Route::Library(LibraryTab::Tracks));
@@ -625,16 +627,14 @@ mod tests {
         }));
         routes.step(false);
         assert!(
-            matches!(routes.state(), PageState::Library(place) if place.query == "Saved albums" && place.album_list)
+            matches!(routes.state(), PageState::Library(place) if place.query == "Saved albums")
         );
         routes.step(false);
         let PageState::Library(restored) = routes.state() else {
             panic!("the first Liked entry lost its state");
         };
         assert_eq!(restored.query, "First Filter");
-        assert!(
-            matches!(restored.source.as_ref(), Some(Scope::Provider { profile, .. }) if profile == "first-profile")
-        );
+        assert_eq!(restored.sources, sources);
         assert_eq!(restored.sort, LibrarySort::Artist);
         assert!(restored.downloaded);
         assert_eq!(restored.scroll.offset.item_ix, 42);

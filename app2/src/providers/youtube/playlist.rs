@@ -276,6 +276,65 @@ pub(super) fn duration_seconds(value: &str) -> Option<u32> {
     })
 }
 
+pub(in crate::providers) fn writable(
+    credentials: &Credentials,
+    id: &str,
+    cancelled: &AtomicBool,
+) -> Result<bool, ProviderError> {
+    let auth = Some(Auth::from_credentials(credentials));
+    let data = request_with_agent(
+        &agent(),
+        false,
+        "browse",
+        json!({"browseId": format!("VL{id}")}),
+        auth,
+        None,
+        None,
+        Some(cancelled),
+    )?;
+    check_access(auth, &data)?;
+    let mut headers = Vec::new();
+    named(
+        &data,
+        "musicEditablePlaylistDetailHeaderRenderer",
+        &mut headers,
+    );
+    if !headers.is_empty() {
+        return Ok(true);
+    }
+    let mut controls = Vec::new();
+    named(&data, "playlistEditEndpoint", &mut controls);
+    Ok(controls
+        .iter()
+        .any(|endpoint| endpoint["playlistId"].as_str() == Some(id)))
+}
+
+pub(in crate::providers) fn append(
+    credentials: &Credentials,
+    id: &str,
+    track: &str,
+    cancelled: &AtomicBool,
+) -> Result<(), ProviderError> {
+    let auth = Some(Auth::from_credentials(credentials));
+    let data = request_with_agent(
+        &agent(),
+        false,
+        "browse/edit_playlist",
+        json!({"playlistId": id, "actions": [{"action": "ACTION_ADD_VIDEO", "addedVideoId": track}]}),
+        auth,
+        None,
+        None,
+        Some(cancelled),
+    )?;
+    if data["status"] != "STATUS_SUCCEEDED" {
+        return Err(ProviderError::new(
+            ErrorKind::Rejected,
+            "YouTube Music не добавил трек в плейлист.",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -9,6 +9,110 @@ use crate::{
 use super::*;
 
 #[test]
+fn saved_recordings_share_a_row_when_the_release_and_recording_agree() {
+    let spotify = ProviderId::Spotify;
+    let yandex = ProviderId::YandexMusic;
+    let first = saved_recording("12AbCdEfgHiJkL0mNOpQRs", "It Is What It Is", "Y’all", 142);
+    let second = saved_recording("100:200", "It Is What It Is", "Y'all", 143);
+    let variants = [
+        saved_recording("101:200", "It Is What It Is (Live)", "Y’all", 142),
+        saved_recording("102:210", "It Is What It Is", "Another Release", 142),
+        saved_recording("103:200", "It Is What It Is", "Y’all", 154),
+    ];
+    let index = LibraryIndex::build(
+        [
+            source_entries(spotify, "sample", Collection::Liked(vec![first])).into(),
+            source_entries(
+                yandex,
+                "sample",
+                Collection::Liked([second].into_iter().chain(variants).collect()),
+            )
+            .into(),
+        ],
+        &MatchLinks::default(),
+    );
+    assert_eq!(index.rows.len(), 4);
+    let merged = index
+        .rows
+        .iter()
+        .find(|row| row.entries().count() == 2)
+        .unwrap();
+    assert_eq!(
+        merged
+            .scopes()
+            .filter_map(Scope::provider)
+            .collect::<Vec<_>>(),
+        [spotify, yandex]
+    );
+    let result = index.project(
+        &[Scope::Provider {
+            provider: spotify,
+            profile: "sample".into(),
+        }],
+        None,
+        "It Is What It Is",
+        false,
+        LibrarySort::Recent,
+    );
+    assert_eq!(result.visible.len(), 1);
+    assert_eq!(index.rows[result.visible[0]].scopes().count(), 2);
+}
+
+#[test]
+fn ambiguous_saved_recordings_do_not_create_cross_service_groups() {
+    let spotify = [
+        saved_recording("12AbCdEfgHiJkL0mNOpQRs", "Weird", "Y’all", 85),
+        saved_recording("12AbCdEfgHiJkL0mNOpQRt", "Weird", "Y’all", 86),
+        saved_recording("12AbCdEfgHiJkL0mNOpQRu", "Seconds", "Y’all", 100),
+    ];
+    let yandex = [
+        saved_recording("100:200", "Weird", "Y’all", 85),
+        saved_recording("101:200", "Seconds", "Y’all", 102),
+    ];
+    let youtube = [saved_recording("xyzabc01_00", "Seconds", "Y’all", 104)];
+    let index = LibraryIndex::build(
+        [
+            source_entries(
+                ProviderId::Spotify,
+                "sample",
+                Collection::Liked(spotify.into()),
+            )
+            .into(),
+            source_entries(
+                ProviderId::YandexMusic,
+                "sample",
+                Collection::Liked(yandex.into()),
+            )
+            .into(),
+            source_entries(
+                ProviderId::YouTubeMusic,
+                "sample",
+                Collection::Liked(youtube.into()),
+            )
+            .into(),
+        ],
+        &MatchLinks::default(),
+    );
+    assert_eq!(index.rows.len(), 6);
+}
+
+fn saved_recording(id: &str, title: &str, album: &str, duration: u32) -> PlaylistTrack {
+    PlaylistTrack {
+        id: id.into(),
+        title: title.into(),
+        artist: "glaive".into(),
+        artists: vec!["glaive".into()],
+        artist_credits: Vec::new(),
+        album: Some(album.into()),
+        album_ref: None,
+        artwork: None,
+        added: None,
+        duration: Some(duration),
+        media: None,
+    }
+}
+
+#[test]
 fn confirmed_recordings_share_one_row_and_keep_the_earliest_known_date() {
     let spotify = ProviderId::Spotify;
     let yandex = ProviderId::YandexMusic;
@@ -54,7 +158,7 @@ fn confirmed_recordings_share_one_row_and_keep_the_earliest_known_date() {
     let reopened = Store::open(directory.path()).unwrap();
     let links = MatchLinks::load(&reopened, &region, ObjectKind::Track).unwrap();
     let index = LibraryIndex::build([spotify_rows, yandex_rows, soundcloud_rows], &links);
-    let summary = index.project(None, None, "", false, LibrarySort::Recent);
+    let summary = index.project(&[], None, "", false, LibrarySort::Recent);
     assert_eq!(summary.visible.len(), 2);
     assert_eq!(summary.visible_sources, 3);
     assert_eq!(summary.counts[&Some(spotify)], 1);
@@ -70,7 +174,7 @@ fn confirmed_recordings_share_one_row_and_keep_the_earliest_known_date() {
         profile: "sample".into(),
     };
     let filtered = index.project(
-        Some(&source),
+        std::slice::from_ref(&source),
         None,
         "Spotify Name",
         false,
@@ -78,7 +182,9 @@ fn confirmed_recordings_share_one_row_and_keep_the_earliest_known_date() {
     );
     assert_eq!(filtered.visible.len(), 1);
     assert_eq!(
-        index.rows[filtered.visible[0]].entry(Some(&source)).title,
+        index.rows[filtered.visible[0]]
+            .entry(std::slice::from_ref(&source))
+            .title,
         "Yandex Name"
     );
     assert_eq!(filtered.unfiltered, 2);
@@ -88,7 +194,7 @@ fn confirmed_recordings_share_one_row_and_keep_the_earliest_known_date() {
     };
     assert!(
         index
-            .project(Some(&other_profile), None, "", false, LibrarySort::Title)
+            .project(&[other_profile], None, "", false, LibrarySort::Title)
             .visible
             .is_empty()
     );
@@ -201,7 +307,7 @@ fn local_folder_files_supply_the_downloaded_and_saved_groups() {
     let local = local::read(&store, CollectionKind::Liked).unwrap();
     let index = LibraryIndex::build([local.into()], &MatchLinks::default());
     let result = index.project(
-        Some(&Scope::Local),
+        &[Scope::Local],
         Some(group),
         "blue",
         true,
@@ -343,7 +449,7 @@ fn live_spotify_unified_library() {
                 .any(|cached| cached.key == entry.key && cached.year == entry.year)
         );
         let index = LibraryIndex::build([entries], &MatchLinks::default());
-        let projection = index.project(None, None, "", false, LibrarySort::Recent);
+        let projection = index.project(&[], None, "", false, LibrarySort::Recent);
         assert_eq!(projection.counts[&Some(ProviderId::Spotify)], cached.len());
         println!(
             "{kind:?}: {} Spotify library entries, persisted and projected",
@@ -394,7 +500,7 @@ fn probe_jellyfin(store: &Store, cancelled: &AtomicBool, playlist: &str) -> Resu
             ));
         }
         let index = LibraryIndex::build([rows], &MatchLinks::default());
-        let projection = index.project(None, None, "", false, LibrarySort::Recent);
+        let projection = index.project(&[], None, "", false, LibrarySort::Recent);
         assert_eq!(
             projection.counts[&Some(ProviderId::Jellyfin)],
             projection.visible.len()

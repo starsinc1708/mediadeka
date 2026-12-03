@@ -29,6 +29,8 @@ use crate::{
 
 use super::LikeIdentity;
 
+mod spotify;
+
 const TEST: &str = "ui::likes::native::optimistic_like_follows_delayed_native_yandex_writes";
 const CHILD: &str = "MEDIADEKA_OPTIMISTIC_LIKE_CHILD";
 const EVIDENCE: &str = "MEDIADEKA_OPTIMISTIC_LIKE_EVIDENCE";

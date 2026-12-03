@@ -23,7 +23,7 @@ use crate::{
 
 use super::LIBRARY_FILTER_ORDER;
 
-const SORT_OPTIONS: [(LibrarySort, &str, &str); 3] = [
+pub(super) const SORT_OPTIONS: [(LibrarySort, &str, &str); 3] = [
     (
         LibrarySort::Recent,
         "library-sort-recent",
@@ -39,7 +39,8 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.music.library_source_select.close(window, cx)
+        if self.dismiss_collection_menu(window, cx)
+            || self.music.library_source_select.close(window, cx)
             || self.music.library_sort_select.close(window, cx)
         {
             cx.notify();
@@ -51,7 +52,11 @@ impl MainView {
         }
         library.filters_open = false;
         library.reveal();
-        window.focus(&self.music.library_filters_focus, cx);
+        if self.is_tracks_table() {
+            self.close_track_search(window, cx);
+        } else {
+            window.focus(&self.music.library_filters_focus, cx);
+        }
         cx.notify();
         true
     }
@@ -61,10 +66,27 @@ impl MainView {
         compact: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let library = &self.music.collections;
+        let expanded = self.music.collections.filters_open;
+        self.library_filter_button(compact, expanded, cx).on_toggle(
+            expanded,
+            cx.listener(|view, _, window, cx| {
+                if !view.dismiss_library_filters(window, cx) {
+                    view.music.collections.filters_open = true;
+                    cx.notify();
+                }
+            }),
+        )
+    }
+
+    pub(super) fn library_filter_button(
+        &self,
+        compact: bool,
+        expanded: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let controls = self.glass_controls(cx);
         let icon_only = compact;
-        let applied = applied_filters(&library.location);
+        let applied = applied_filters(&self.music.collections.location);
         let count = applied.iter().flatten().count();
         let label = if count > 0 {
             format!("Фильтры · {count}")
@@ -96,7 +118,7 @@ impl MainView {
             })
             .when(!icon_only, |trigger| {
                 trigger.child(label).child(
-                    Icon::new(if library.filters_open {
+                    Icon::new(if expanded {
                         IconName::ChevronUp
                     } else {
                         IconName::ChevronDown
@@ -104,25 +126,15 @@ impl MainView {
                     .pixel_size(px(12.)),
                 )
             });
-        ControlVariant::SecondaryButton
-            .paint(
-                trigger,
-                controls,
-                ControlState {
-                    active: count > 0 || library.filters_open,
-                    expanded: library.filters_open,
-                    ..Default::default()
-                },
-            )
-            .on_toggle(
-                library.filters_open,
-                cx.listener(|view, _, window, cx| {
-                    if !view.dismiss_library_filters(window, cx) {
-                        view.music.collections.filters_open = true;
-                        cx.notify();
-                    }
-                }),
-            )
+        ControlVariant::SelectTrigger.paint(
+            trigger,
+            controls,
+            ControlState {
+                active: count > 0 || expanded,
+                expanded,
+                ..Default::default()
+            },
+        )
     }
 
     pub(super) fn library_applied_filters(&self) -> Option<String> {
@@ -138,6 +150,10 @@ impl MainView {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let library = &self.music.collections;
+        let collection = self
+            .music_page()
+            .library_tab()
+            .and_then(|tab| tab.collection_kind());
         let controls = self.glass_controls(cx);
         let panel = div()
             .id("library-filter-options")
@@ -155,7 +171,9 @@ impl MainView {
         let panel = controls.group(panel);
         panel
             .child(filter_row("Площадка").child(self.library_sources(window, cx)))
-            .child(filter_row("Сортировка").child(self.library_sort(window, cx)))
+            .when(collection.is_none(), |panel| {
+                panel.child(filter_row("Сортировка").child(self.library_sort(window, cx)))
+            })
             .child(
                 filter_row("Список")
                     .child(filter_choice(
@@ -181,7 +199,7 @@ impl MainView {
                             cx.listener(|view, _, window, cx| {
                                 view.change_library_filters(
                                     |location| {
-                                        location.source = None;
+                                        location.sources.clear();
                                         location.group = None;
                                         location.downloaded = false;
                                         location.sort = LibrarySort::default();
@@ -210,7 +228,7 @@ impl MainView {
 
     fn library_sources(&self, window: &Window, cx: &Context<Self>) -> Div {
         let library = &self.music.collections;
-        let selected = &library.location.source;
+        let selected = library.location.sources.first();
         let accounts = self
             .state
             .home_view()
@@ -246,7 +264,7 @@ impl MainView {
                 SelectChoice::new(
                     format!("liked-source-{suffix}"),
                     format!("{label} · {count}"),
-                    scope == selected,
+                    scope.as_ref() == selected,
                 )
             })
             .collect();
@@ -255,18 +273,18 @@ impl MainView {
                 trigger: "library-source-select",
                 menu: "liked-sources",
                 label: "Площадки медиатеки",
-                value: selected.as_ref().map_or("Все", scope_label).into(),
+                value: selected.map_or("Все", scope_label).into(),
                 enabled: true,
             },
             choices,
             |view| &mut view.music.library_source_select,
             move |view, index, _, cx| {
                 let scope = &scopes[index];
-                if &view.music.collections.location.source != scope {
+                if view.music.collections.location.sources.first() != scope.as_ref() {
                     view.change_library_filters(
                         |location| {
-                            location.source = scope.clone();
-                            if location.source != Some(Scope::Local) {
+                            location.sources = scope.iter().cloned().collect();
+                            if scope != &Some(Scope::Local) {
                                 location.group = None;
                             }
                         },
@@ -380,7 +398,7 @@ fn filter_row(label: &'static str) -> Div {
 
 fn applied_filters(location: &LibraryLocation) -> [Option<&str>; 3] {
     [
-        location.source.as_ref().map(scope_label),
+        location.sources.first().map(scope_label),
         location.downloaded.then_some("Скачанные"),
         (location.sort != LibrarySort::default()).then_some(location.sort.label()),
     ]

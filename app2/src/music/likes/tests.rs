@@ -10,7 +10,8 @@ fn save_remote_for_test(
     cancelled: &AtomicBool,
 ) -> Result<super::super::library::LikeChange, String> {
     let intent = stage_remote_intent(store, destination, recording, liked, cancelled)?;
-    set_remote(store, subject, intent, explicit_match, cancelled)?
+    set_remote(store, subject, intent, explicit_match, cancelled)
+        .map_err(|error| error.message)?
         .ok_or("the fixture like was superseded".into())
 }
 

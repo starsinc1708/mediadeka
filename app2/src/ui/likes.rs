@@ -7,6 +7,7 @@ mod view;
 mod native;
 
 pub(super) use controls::like_button;
+pub(super) use view::TrackLikeChoice;
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -14,6 +15,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use gpui::{Context, FocusHandle, Task, Window};
@@ -26,6 +28,8 @@ use crate::{
 
 use super::MainView;
 type Provider = Option<ProviderId>;
+const LIKE_RATE_LIMIT_RETRIES: usize = 2;
+const LIKE_RATE_LIMIT_WAIT: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::ui) enum LikeAction {
@@ -98,9 +102,18 @@ pub(super) enum Gesture {
     EndPress,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Presentation {
+    Hidden,
+    Modal,
+    TrackSubmenu,
+}
+
 struct Dialog {
     subject: Subject,
-    visible: bool,
+    recording_aliases: Vec<LikeIdentity>,
+    presentation: Presentation,
+    mark_revision: u64,
     return_focus: Option<FocusHandle>,
     choices: Option<Vec<Destination>>,
     named_errors: BTreeMap<Provider, String>,
@@ -120,6 +133,7 @@ struct PendingWrite {
     profile: Option<String>,
     liked: bool,
     staging: bool,
+    retry_at: Option<Instant>,
 }
 
 impl PendingWrite {
@@ -127,12 +141,23 @@ impl PendingWrite {
         (self.profile.as_deref() == profile && !self.work.cancelled.load(Ordering::Relaxed))
             .then_some(self.liked)
     }
+
+    fn retry_caption(&self) -> Option<String> {
+        let delay = self.retry_at?.saturating_duration_since(Instant::now());
+        let seconds = delay.as_secs() + u64::from(delay.subsec_nanos() > 0);
+        (seconds > 0).then(|| format!("Повтор через {seconds} с"))
+    }
 }
 
 struct Mutation {
     recording: Option<Arc<Match>>,
     liked: bool,
     explicit_match: bool,
+}
+
+struct CachedMark {
+    liked: bool,
+    revision: u64,
 }
 
 impl Drop for Work {
@@ -147,7 +172,8 @@ pub(super) struct LikeUi {
     settings_error: Option<String>,
     settings_task: Option<Task<()>>,
     settings_saving: bool,
-    cached_marks: HashMap<LikeIdentity, BTreeMap<Provider, bool>>,
+    cached_marks: HashMap<LikeIdentity, BTreeMap<Provider, CachedMark>>,
+    mark_revision: u64,
     write_errors: HashMap<LikeIdentity, BTreeMap<Provider, String>>,
     accounts: BTreeMap<ProviderId, String>,
     writes: HashMap<(LikeIdentity, Provider), PendingWrite>,
@@ -159,6 +185,53 @@ pub(super) struct LikeUi {
 }
 
 impl LikeUi {
+    fn next_mark_revision(&mut self) -> u64 {
+        self.mark_revision += 1;
+        self.mark_revision
+    }
+
+    fn cache_confirmed_marks(
+        &mut self,
+        identities: impl IntoIterator<Item = LikeIdentity>,
+        provider: Provider,
+        liked: bool,
+    ) {
+        let revision = self.next_mark_revision();
+        for identity in identities {
+            self.cached_marks
+                .entry(identity)
+                .or_default()
+                .insert(provider, CachedMark { liked, revision });
+        }
+    }
+
+    fn cache_mark_snapshot(
+        &mut self,
+        identity: LikeIdentity,
+        revision: u64,
+        snapshot: impl IntoIterator<Item = (Provider, bool)>,
+    ) {
+        const MARK_CACHE_LIMIT: usize = 128;
+        if self.cached_marks.len() >= MARK_CACHE_LIMIT {
+            self.cached_marks.retain(|_, marks| {
+                marks.retain(|_, mark| mark.revision > revision);
+                !marks.is_empty()
+            });
+            if self.cached_marks.len() >= MARK_CACHE_LIMIT
+                && !self.cached_marks.contains_key(&identity)
+            {
+                return;
+            }
+        }
+        let marks = self.cached_marks.entry(identity).or_default();
+        marks.retain(|_, mark| mark.revision > revision);
+        for (provider, liked) in snapshot {
+            marks
+                .entry(provider)
+                .or_insert(CachedMark { liked, revision });
+        }
+    }
+
     pub(super) fn is_writing_local(&self) -> bool {
         self.settings_saving
             || self
@@ -243,27 +316,78 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let presentation = if quick {
+            Presentation::Hidden
+        } else {
+            Presentation::Modal
+        };
+        self.open_like_picker(subject, Vec::new(), presentation, window, cx);
+    }
+
+    pub(in crate::ui) fn open_track_like_destinations(
+        &mut self,
+        subject: Subject,
+        recordings: Vec<Subject>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_like_picker(subject, recordings, Presentation::TrackSubmenu, window, cx);
+    }
+
+    pub(in crate::ui) fn close_track_like_destinations(&mut self) {
+        if let Some(dialog) = self
+            .likes
+            .dialog
+            .take_if(|dialog| dialog.presentation == Presentation::TrackSubmenu)
+        {
+            self.likes.loading.remove(&dialog.subject.identity);
+        }
+    }
+
+    fn open_like_picker(
+        &mut self,
+        subject: Subject,
+        recordings: Vec<Subject>,
+        presentation: Presentation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.disconnecting() || self.is_settings_login() {
             return;
+        }
+        let quick = presentation == Presentation::Hidden;
+        let modal = presentation == Presentation::Modal;
+        if presentation == Presentation::TrackSubmenu {
+            self.likes.loading.remove(&subject.identity);
         }
         let pending_read = self.likes.loading.contains_key(&subject.identity);
         let pending_write = self.likes.has_pending(&subject.identity);
         if quick && (pending_read || pending_write) {
             return;
         }
-        if !quick
+        if presentation != Presentation::TrackSubmenu
+            && !quick
             && (pending_read || pending_write)
             && let Some(dialog) = self.likes.dialog.as_mut()
             && dialog.subject.identity == subject.identity
         {
-            dialog.visible = true;
-            self.focus_likes(window, cx);
+            dialog.presentation = presentation;
+            if modal {
+                self.focus_likes(window, cx);
+            }
             cx.notify();
             return;
         }
+        let mark_revision = self.likes.next_mark_revision();
         self.likes.dialog = Some(Dialog {
             subject: subject.clone(),
-            visible: !quick,
+            recording_aliases: recordings
+                .iter()
+                .filter(|recording| recording.identity != subject.identity)
+                .map(|recording| recording.identity.clone())
+                .collect(),
+            presentation,
+            mark_revision,
             return_focus: window.focused(cx),
             choices: None,
             named_errors: self
@@ -276,7 +400,7 @@ impl MainView {
             search: None,
             status_checks: BTreeMap::new(),
         });
-        if !quick {
+        if modal {
             self.focus_likes(window, cx);
         }
         if pending_read {
@@ -289,7 +413,11 @@ impl MainView {
             let result = crate::runtime::database()
                 .spawn(move || {
                     let store = Store::open_default().map_err(|error| error.to_string())?;
-                    likes::destinations(&store, &requested)
+                    if recordings.is_empty() {
+                        likes::destinations(&store, &requested)
+                    } else {
+                        likes::destinations_for_recordings(&store, &requested, &recordings)
+                    }
                 })
                 .await;
             let _ = view.update_in(cx, |view, window, cx| {
@@ -320,8 +448,10 @@ impl MainView {
             Err(error) => {
                 if let Some(dialog) = current {
                     dialog.error = Some(error);
-                    dialog.visible = true;
-                    self.focus_likes(window, cx);
+                    if dialog.presentation != Presentation::TrackSubmenu {
+                        dialog.presentation = Presentation::Modal;
+                        self.focus_likes(window, cx);
+                    }
                 }
                 return;
             }
@@ -337,7 +467,7 @@ impl MainView {
             .likes
             .dialog
             .as_ref()
-            .is_some_and(|dialog| dialog.visible)
+            .is_some_and(|dialog| dialog.presentation != Presentation::Hidden)
         {
             self.check_unknown_like_marks(cx);
         }
@@ -372,7 +502,10 @@ impl MainView {
             && let Some(dialog) = self.likes.dialog.as_mut()
             && dialog.subject.identity == subject.identity
         {
-            dialog.visible = true;
+            if dialog.presentation == Presentation::TrackSubmenu {
+                return;
+            }
+            dialog.presentation = Presentation::Modal;
             self.focus_likes(window, cx);
         }
         if new_value {
@@ -435,6 +568,16 @@ impl MainView {
         if let Some(dialog) = self.likes.dialog.as_mut() {
             dialog.named_errors.remove(&row.provider);
         }
+        let recording_aliases = self
+            .likes
+            .dialog
+            .as_ref()
+            .filter(|dialog| {
+                row.provider.is_some()
+                    && dialog.presentation == Presentation::TrackSubmenu
+                    && dialog.subject.identity == subject.identity
+            })
+            .map_or_else(Vec::new, |dialog| dialog.recording_aliases.clone());
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = cancelled.clone();
         let cancelled_for_result = cancelled.clone();
@@ -468,19 +611,82 @@ impl MainView {
                     });
                     match staged {
                         Ok(intent) => {
-                            crate::runtime::network()
-                                .spawn(move || {
-                                    let store =
-                                        Store::open_default().map_err(|error| error.to_string())?;
-                                    likes::set_remote(
-                                        &store,
-                                        &subject,
-                                        intent,
-                                        explicit_match,
-                                        &flag,
-                                    )
-                                })
-                                .await
+                            let mut retries = LIKE_RATE_LIMIT_RETRIES;
+                            let mut wait_until = None;
+                            loop {
+                                let subject = subject.clone();
+                                let intent = intent.clone();
+                                let send_flag = flag.clone();
+                                let result = crate::runtime::network()
+                                    .spawn(move || {
+                                        let store = Store::open_default()
+                                            .map_err(|error| error.to_string())?;
+                                        likes::set_remote(
+                                            &store,
+                                            &subject,
+                                            intent,
+                                            explicit_match,
+                                            &send_flag,
+                                        )
+                                    })
+                                    .await;
+                                let error = match result {
+                                    Ok(change) => break Ok(change),
+                                    Err(error) => error,
+                                };
+                                let Some(retry_at) = error.retry_at else {
+                                    break Err(error.message);
+                                };
+                                let deadline = *wait_until
+                                    .get_or_insert_with(|| Instant::now() + LIKE_RATE_LIMIT_WAIT);
+                                if flag.load(Ordering::Relaxed) {
+                                    break Err(error.message);
+                                }
+                                if retries == 0 || retry_at > deadline {
+                                    break Err(
+                                        "Spotify ограничил запросы. Изменение отложено до следующей проверки подключения."
+                                            .into(),
+                                    );
+                                }
+                                retries -= 1;
+                                let _ = view.update(cx, |view, cx| {
+                                    if let Some(write) = view.likes.writes.get_mut(&tracked)
+                                        && Arc::ptr_eq(&write.work.cancelled, &cancelled_for_result)
+                                    {
+                                        write.retry_at = Some(retry_at);
+                                        cx.notify();
+                                    }
+                                });
+                                while !flag.load(Ordering::Relaxed) {
+                                    let remaining =
+                                        retry_at.saturating_duration_since(Instant::now());
+                                    if remaining.is_zero() {
+                                        break;
+                                    }
+                                    cx.background_executor()
+                                        .timer(remaining.min(Duration::from_secs(1)))
+                                        .await;
+                                    let _ = view.update(cx, |view, cx| {
+                                        if view.likes.dialog.as_ref().is_some_and(|dialog| {
+                                            dialog.presentation != Presentation::Hidden
+                                                && dialog.subject.identity == tracked.0
+                                        }) {
+                                            cx.notify();
+                                        }
+                                    });
+                                }
+                                if flag.load(Ordering::Relaxed) {
+                                    break Err(error.message);
+                                }
+                                let _ = view.update(cx, |view, cx| {
+                                    if let Some(write) = view.likes.writes.get_mut(&tracked)
+                                        && Arc::ptr_eq(&write.work.cancelled, &cancelled_for_result)
+                                    {
+                                        write.retry_at = None;
+                                        cx.notify();
+                                    }
+                                });
+                            }
                         }
                         Err(error) => Err(error),
                     }
@@ -522,8 +728,8 @@ impl MainView {
                 if let Err(error) = result {
                     if let Some(dialog) = updated {
                         dialog.named_errors.insert(finished_row.provider, error);
-                        if !dialog.visible {
-                            dialog.visible = true;
+                        if dialog.presentation == Presentation::Hidden {
+                            dialog.presentation = Presentation::Modal;
                             view.focus_likes(window, cx);
                         }
                     } else {
@@ -550,11 +756,11 @@ impl MainView {
                             None => State::Local { liked },
                         };
                     }
-                    view.likes
-                        .cached_marks
-                        .entry(tracked.0.clone())
-                        .or_default()
-                        .insert(tracked.1, liked);
+                    view.likes.cache_confirmed_marks(
+                        std::iter::once(tracked.0.clone()).chain(recording_aliases),
+                        tracked.1,
+                        liked,
+                    );
                     if tracked.1.is_none() {
                         view.playlist
                             .favorites
@@ -577,6 +783,7 @@ impl MainView {
                 profile,
                 liked,
                 staging,
+                retry_at: None,
             },
         );
         self.update_player_favorite(cx);
@@ -587,15 +794,11 @@ impl MainView {
         let Some(dialog) = self.likes.dialog.as_ref() else {
             return;
         };
-        // This cache is for visible control state. Durable state lives in the profile store.
-        const MARK_CACHE_LIMIT: usize = 128;
-        if self.likes.cached_marks.len() >= MARK_CACHE_LIMIT {
-            self.likes.cached_marks.clear();
-        }
         let marks = dialog
             .choices
             .iter()
             .flatten()
+            .filter(|row| row.profile.as_deref() == self.likes.profile(row.provider))
             .filter_map(|row| {
                 let liked = match row.state {
                     State::Local { liked }
@@ -606,10 +809,12 @@ impl MainView {
                 };
                 Some((row.provider, liked))
             })
-            .collect();
-        self.likes
-            .cached_marks
-            .insert(dialog.subject.identity.clone(), marks);
+            .collect::<Vec<_>>();
+        self.likes.cache_mark_snapshot(
+            dialog.subject.identity.clone(),
+            dialog.mark_revision,
+            marks,
+        );
         self.update_player_favorite(cx);
     }
 }

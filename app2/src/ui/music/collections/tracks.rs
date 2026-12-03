@@ -1,0 +1,685 @@
+use std::cell::Cell;
+
+use gpui::{
+    Animation, AnimationExt, Context, CursorStyle, Div, DragMoveEvent, KeyDownEvent, Role, Window,
+    div, prelude::*, px,
+};
+use guise::{Icon, IconName};
+
+use crate::{
+    appearance::TrackDensity,
+    music::{
+        library::{EntryAction, LibraryRow, LibrarySort, Scope},
+        likes::LikeIdentity,
+    },
+    providers::ProviderId,
+    ui::{
+        Escape, MainView,
+        assets::{BRAND_MARKS, provider_index},
+        components::{
+            Activate, button,
+            overlay::{self, MenuLayout},
+        },
+        design_system::{
+            adaptive_layout::TrackColumns,
+            controls::{ControlState, ControlVariant},
+            motion::{MOTION, out_cubic},
+        },
+        fluid_glass::tokens,
+        music::search_box,
+        theme::{secondary, surface_border},
+        workspace::Page,
+    },
+};
+
+use super::list::{BUTTON_BORDER, COLUMN_HEADER_HEIGHT, ROW_INSET, Table};
+
+pub(super) const TRACK_ACTION_WIDTH: f32 = 40.;
+
+const SORTS: [(LibrarySort, &str, &str); 4] = [
+    (LibrarySort::Title, "track-sort-title", "Название"),
+    (
+        LibrarySort::Recent,
+        "track-sort-recent",
+        "По дате добавления",
+    ),
+    (LibrarySort::Artist, "track-sort-artist", "Исполнитель"),
+    (LibrarySort::Album, "track-sort-album", "Альбом"),
+];
+const FORMATS: [(bool, &str, &str, IconName); 2] = [
+    (true, "tracks-compact", "Компактный", IconName::AlignJustify),
+    (false, "tracks-list", "Список", IconName::List),
+];
+
+#[derive(Clone, Copy)]
+enum Column {
+    Album,
+    Artist,
+    Source,
+    Duration,
+}
+
+impl Column {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Album => "Альбом",
+            Self::Artist => "Исполнители",
+            Self::Source => "Площадки",
+            Self::Duration => "Время",
+        }
+    }
+
+    fn width_range(self) -> std::ops::RangeInclusive<f32> {
+        match self {
+            Self::Album | Self::Artist => 88. ..=520.,
+            Self::Source => 32. ..=182.,
+            Self::Duration => 40. ..=140.,
+        }
+    }
+}
+
+pub(super) struct ResizeColumn {
+    column: Column,
+    width: f32,
+    start: Cell<f32>,
+}
+
+pub(in crate::ui::music) struct TrackTable {
+    widths: [f32; 4],
+    compact: Option<bool>,
+    #[cfg(feature = "capture")]
+    search_bounds: overlay::TriggerBounds,
+}
+
+impl Default for TrackTable {
+    fn default() -> Self {
+        Self {
+            widths: [220., 205., 104., 52.],
+            compact: None,
+            #[cfg(feature = "capture")]
+            search_bounds: overlay::TriggerBounds::default(),
+        }
+    }
+}
+
+impl MainView {
+    pub(in crate::ui) fn is_tracks_table(&self) -> bool {
+        self.music_page() == Page::Tracks && self.music.collections.location.group.is_none()
+    }
+
+    fn tracks_compact(&self) -> bool {
+        self.music
+            .track_table
+            .compact
+            .unwrap_or(self.track_density == TrackDensity::Compact)
+    }
+
+    pub(super) fn tracks_table_geometry(&self, width: f32) -> Table {
+        let [album, artist, source, duration] = self.music.track_table.widths;
+        let cover = if self.tracks_compact() { 26. } else { 42. };
+        let available = (width - cover - TRACK_ACTION_WIDTH - 36.).max(0.);
+        let duration = duration.min((available * 0.18).max(40.));
+        let source = source.min((available * 0.22).max(32.));
+        let text_room = available - source - duration;
+        let artist = (text_room >= 230.).then_some(artist.min(text_room - 140.));
+        let album = (width >= 790. && text_room - artist.unwrap_or_default() - album >= 140.)
+            .then_some(album);
+        Table {
+            width,
+            cover,
+            columns: TrackColumns {
+                album,
+                artist,
+                source: Some(source),
+                duration,
+                date: None,
+            },
+        }
+    }
+
+    pub(super) fn tracks_table_height(&self, width: f32) -> u16 {
+        let columns = self.tracks_table_geometry(width).columns;
+        if !self.tracks_compact() {
+            54
+        } else if columns.artist.is_none() && columns.album.is_none() {
+            52
+        } else if columns.album.is_none() {
+            43
+        } else {
+            36
+        }
+    }
+
+    pub(super) fn track_table_header(&self, width: f32, cx: &Context<Self>) -> Div {
+        let table = self.tracks_table_geometry(width);
+        let columns = table.columns;
+        let title = div().flex_1().min_w_0().child("Название");
+        div()
+            .h(px(COLUMN_HEADER_HEIGHT))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .pl(px(ROW_INSET + BUTTON_BORDER))
+            .pr(px(ROW_INSET + TRACK_ACTION_WIDTH))
+            .border_b_1()
+            .border_color(surface_border())
+            .text_size(px(tokens::text::CAPTION))
+            .text_color(secondary())
+            .child(div().w(px(table.cover)).flex_none())
+            .child(title)
+            .children(
+                [
+                    (Column::Album, columns.album),
+                    (Column::Artist, columns.artist),
+                    (Column::Source, columns.source),
+                    (Column::Duration, Some(columns.duration)),
+                ]
+                .into_iter()
+                .filter_map(|(column, width)| {
+                    let width = width?;
+                    Some(self.track_column_header(column, width, cx))
+                }),
+            )
+    }
+
+    fn track_column_header(&self, column: Column, width: f32, cx: &Context<Self>) -> Div {
+        let label = column.label();
+        let name = format!("Изменить ширину колонки «{label}»");
+        let control = button(
+            format!("track-column-{label}"),
+            name.clone(),
+            42 + column as isize,
+        )
+        .absolute()
+        .left(px(-8.))
+        .top_0()
+        .bottom_0()
+        .w(px(10.))
+        .justify_center()
+        .cursor(CursorStyle::ResizeLeftRight)
+        .tooltip(guise::tooltip(name))
+        .hover(|control| control.bg(surface_border()))
+        .focus_visible(|control| control.bg(surface_border()))
+        .on_drag(
+            ResizeColumn {
+                column,
+                width,
+                start: Cell::new(0.),
+            },
+            |value, _, window, cx| {
+                value.start.set(f32::from(window.mouse_position().x));
+                cx.new(|_| ColumnDrag)
+            },
+        )
+        .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+            let delta = match event.keystroke.key.as_str() {
+                "left" => -12.,
+                "right" => 12.,
+                _ => return,
+            };
+            view.resize_track_column(column, width - delta);
+            window.refresh();
+            cx.notify();
+            cx.stop_propagation();
+        }))
+        .child(div().w(px(1.)).h(px(12.)).bg(surface_border()));
+        div()
+            .relative()
+            .flex_none()
+            .w(px(width))
+            .h_full()
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .w_full()
+                    .truncate()
+                    .when(matches!(column, Column::Duration), |text| text.text_right())
+                    .child(label),
+            )
+            .child(control)
+    }
+
+    fn resize_track_column(&mut self, column: Column, width: f32) {
+        let range = column.width_range();
+        self.music.track_table.widths[column as usize] = width.clamp(*range.start(), *range.end());
+    }
+
+    pub(super) fn track_table_controls(
+        &self,
+        width: f32,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let material = self.glass_controls(cx);
+        let query_active = !self.music.filter.read(cx).is_empty();
+        let track_search = if self.music.collections.filters_open {
+            let width = (width * 0.22).clamp(125., 240.);
+            let field = div()
+                .id("tracks-local-search")
+                .w(px(width))
+                .flex_none()
+                .overflow_hidden()
+                .on_mouse_down_out(cx.listener(|view, _, window, cx| {
+                    view.music.collections.filters_open = false;
+                    if view.music.filter.read(cx).is_focused(window) {
+                        window.focus(&view.music.tracks_search_focus, cx);
+                    }
+                    cx.notify();
+                }))
+                .on_action(cx.listener(|view, _: &Escape, window, cx| {
+                    view.close_track_search(window, cx);
+                    cx.stop_propagation();
+                }))
+                .child(search_box(self.music.filter.clone(), material, true));
+            if self.reduced_motion || cx.reduce_motion() || material.contrast() {
+                field.into_any_element()
+            } else {
+                field
+                    .with_animation(
+                        "tracks-search-reveal",
+                        Animation::new(MOTION.fast()),
+                        move |field, progress| {
+                            let progress = out_cubic(progress);
+                            field
+                                .w(px(70. + (width - 70.) * progress))
+                                .opacity(0.64 + 0.36 * progress)
+                        },
+                    )
+                    .into_any_element()
+            }
+        } else {
+            ControlVariant::GhostIcon
+                .paint(
+                    button("tracks-search-trigger", "Искать в треках", 30)
+                        .track_focus(&self.music.tracks_search_focus)
+                        .size(px(32.))
+                        .justify_center()
+                        .when(query_active, |button| {
+                            button.aria_description("Поиск активен")
+                        })
+                        .tooltip(guise::tooltip("Искать в треках · Ctrl+F"))
+                        .child(Icon::new(IconName::Search).pixel_size(px(17.))),
+                    material,
+                    ControlState {
+                        active: query_active,
+                        ..ControlState::default()
+                    },
+                )
+                .on_activate(cx.listener(|view, _, window, cx| {
+                    view.reveal_library_filter();
+                    view.music
+                        .filter
+                        .update(cx, |field, cx| field.focus(window, cx));
+                    cx.notify();
+                }))
+                .into_any_element()
+        };
+        #[cfg(feature = "capture")]
+        let track_search = self.music.track_table.search_bounds.capture(track_search);
+        div()
+            .id("tracks-toolbar")
+            .accessibility_id("tracks-toolbar")
+            .role(Role::Toolbar)
+            .aria_label("Поиск и фильтры треков")
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(track_search)
+            .child(self.track_source_filters(cx))
+            .child(self.track_sort_menu(width, window, cx))
+    }
+
+    pub(super) fn move_track_column(
+        &mut self,
+        event: &DragMoveEvent<ResizeColumn>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let drag = event.drag(cx);
+        let delta = f32::from(event.event.position.x) - drag.start.get();
+        self.resize_track_column(drag.column, drag.width - delta);
+        window.refresh();
+        cx.notify();
+    }
+
+    #[cfg(feature = "capture")]
+    pub fn track_search_width_for_capture(&self) -> f32 {
+        self.music.track_table.search_bounds.get().size.width.into()
+    }
+
+    pub(super) fn close_track_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.music.collections.filters_open = false;
+        self.music
+            .filter
+            .update(cx, |field, cx| field.set_text("", cx));
+        self.filter_library(String::new(), cx);
+        window.focus(&self.music.tracks_search_focus, cx);
+        cx.notify();
+    }
+
+    fn track_source_filters(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let home = self.state.home_view();
+        let accounts = home.into_iter().flat_map(|(home, _)| &home.accounts);
+        let material = self.glass_controls(cx);
+        let selected = &self.music.collections.location.sources;
+        div()
+            .id("track-source-filters")
+            .accessibility_id("track-source-filters")
+            .role(Role::Group)
+            .aria_label("Площадки и скачанные треки")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(5.))
+            .children(
+                std::iter::once(Scope::Local)
+                    .chain(accounts.map(|account| Scope::Provider {
+                        provider: account.provider,
+                        profile: account.profile.id.clone(),
+                    }))
+                    .enumerate()
+                    .map(|(index, scope)| {
+                        let active = selected.contains(&scope);
+                        let label = scope.label();
+                        let key = scope.provider().map_or("local", ProviderId::as_str);
+                        let icon = scope_mark(&scope, 15., !active);
+                        ControlVariant::GhostIcon
+                            .paint(
+                                button(format!("liked-source-{key}"), label, 32 + index as isize)
+                                    .size(px(26.))
+                                    .justify_center()
+                                    .rounded(px(5.))
+                                    .role(Role::CheckBox)
+                                    .aria_toggled(gpui::Toggled::from(active))
+                                    .tooltip(guise::tooltip(label))
+                                    .child(
+                                        div().when(!active, |icon| icon.opacity(0.65)).child(icon),
+                                    ),
+                                material,
+                                ControlState {
+                                    active,
+                                    ..ControlState::default()
+                                },
+                            )
+                            .on_activate(cx.listener(move |view, _, _, cx| {
+                                view.change_library_filters(
+                                    |location| {
+                                        if let Some(index) = location
+                                            .sources
+                                            .iter()
+                                            .position(|source| source == &scope)
+                                        {
+                                            location.sources.remove(index);
+                                        } else {
+                                            location.sources.push(scope.clone());
+                                        }
+                                    },
+                                    cx,
+                                );
+                            }))
+                    }),
+            )
+            .child(self.track_download_filter(cx))
+    }
+
+    fn track_download_filter(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let active = self.music.collections.location.downloaded;
+        let label = "Только скачанные";
+        ControlVariant::GhostIcon
+            .paint(
+                button("library-downloaded", label, 40)
+                    .size(px(26.))
+                    .justify_center()
+                    .role(Role::CheckBox)
+                    .aria_toggled(gpui::Toggled::from(active))
+                    .tooltip(guise::tooltip(label))
+                    .child(Icon::new(IconName::Download).pixel_size(px(15.))),
+                self.glass_controls(cx),
+                ControlState {
+                    active,
+                    ..ControlState::default()
+                },
+            )
+            .on_activate(cx.listener(|view, _, _, cx| {
+                view.change_library_filters(
+                    |location| location.downloaded = !location.downloaded,
+                    cx,
+                );
+            }))
+    }
+
+    #[cfg(feature = "capture")]
+    pub fn track_column_grip_for_capture(
+        &self,
+        window: &Window,
+    ) -> Option<(gpui::Point<gpui::Pixels>, f32)> {
+        let (row, _) = self.library_track_geometry_for_capture(0, window)?;
+        let duration = self
+            .tracks_table_geometry(self.adaptive_content(window).width)
+            .columns
+            .duration;
+        Some((
+            gpui::point(
+                row.right() - px(ROW_INSET + TRACK_ACTION_WIDTH + duration + 3.),
+                row.top() - px(COLUMN_HEADER_HEIGHT / 2.),
+            ),
+            duration,
+        ))
+    }
+
+    pub(super) fn track_liked_scopes(&self, row: &LibraryRow) -> Vec<Scope> {
+        let identities = row
+            .entries()
+            .filter_map(|entry| match &entry.action {
+                EntryAction::Track(key, track) => LikeIdentity::from_track(key, track),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let accounts = self
+            .state
+            .home_view()
+            .map_or(&[][..], |(home, _)| home.accounts.as_slice());
+        [Scope::Local]
+            .into_iter()
+            .chain(accounts.iter().map(|account| Scope::Provider {
+                provider: account.provider,
+                profile: account.profile.id.clone(),
+            }))
+            .chain(
+                row.scopes()
+                    .filter(|scope| {
+                        !accounts
+                            .iter()
+                            .any(|account| Some(account.provider) == scope.provider())
+                    })
+                    .cloned(),
+            )
+            .fold(Vec::new(), |mut scopes, scope| {
+                if !scopes
+                    .iter()
+                    .any(|marked: &Scope| marked.provider() == scope.provider())
+                    && self.track_destination_mark(
+                        &identities,
+                        &scope,
+                        row.entries()
+                            .any(|entry| entry.key.0 == scope && entry.liked),
+                    )
+                {
+                    scopes.push(scope);
+                }
+                scopes
+            })
+    }
+}
+
+pub(super) fn liked_marks(scopes: &[Scope], index: usize) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .children(scopes.iter().enumerate().map(|(mark, scope)| {
+            div()
+                .id(("library-liked-platform", index * 8 + mark))
+                .flex_none()
+                .tooltip(guise::tooltip(scope.label()))
+                .child(scope_mark(scope, 14., false))
+        }))
+}
+
+fn scope_mark(scope: &Scope, edge: f32, monochrome: bool) -> impl IntoElement {
+    let path = scope.provider().map_or("mediadeka.svg", |provider| {
+        BRAND_MARKS[provider_index(provider)]
+    });
+    crate::ui::assets::colored_mark(path, px(edge), monochrome)
+}
+
+struct ColumnDrag;
+
+impl gpui::Render for ColumnDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().cursor(CursorStyle::ResizeLeftRight)
+    }
+}
+impl MainView {
+    fn track_sort_menu(&self, width: f32, window: &Window, cx: &Context<Self>) -> Div {
+        use crate::ui::{ShiftTab, Tab};
+        let menu = &self.music.collection_menu;
+        let current = self.music.collections.location.sort;
+        let compact = self.tracks_compact();
+        let opened = menu.cursor.is_some();
+        let material = self.glass_controls(cx);
+        let full = width >= 850.;
+        let label = format!("Сортировка и формат · {}", current.label());
+        let trigger = overlay::dropdown_trigger(
+            button("tracks-sort-trigger", label.clone(), 41)
+                .track_focus(&self.music.library_filters_focus.clone().tab_index(41))
+                .when(!opened, |button| button.tooltip(guise::tooltip(label)))
+                .child(Icon::new(IconName::ListFilter).pixel_size(px(15.)))
+                .when(full, |button| button.child(current.label())),
+            "tracks-sort-trigger",
+            opened,
+            material,
+            cx,
+        )
+        .on_toggle(
+            opened,
+            cx.listener(|view, _, window, cx| {
+                if !view.dismiss_collection_menu(window, cx) {
+                    let current = view.music.collections.location.sort;
+                    let menu = &mut view.music.collection_menu;
+                    menu.cursor = SORTS.iter().position(|&(sort, _, _)| sort == current);
+                    window.focus(&menu.focus, cx);
+                    cx.notify();
+                }
+            }),
+        );
+        menu.bounds
+            .capture(trigger)
+            .when_some(menu.cursor, |trigger, cursor| {
+                let layout = MenuLayout::new(window, 216.);
+                let heading = |label| {
+                    div()
+                        .flex_none()
+                        .px(px(8.))
+                        .h(px(layout.item_height))
+                        .flex()
+                        .items_center()
+                        .text_color(secondary())
+                        .text_size(px(tokens::text::CAPTION))
+                        .child(label)
+                };
+                let rows =
+                    SORTS
+                        .into_iter()
+                        .map(|(value, id, label)| (id, label, None, current == value))
+                        .chain(FORMATS.into_iter().map(|(value, id, label, icon)| {
+                            (id, label, Some(icon), compact == value)
+                        }));
+                let panel = layout
+                    .frame("tracks-sort-menu", "Сортировка и формат", material)
+                    .track_focus(&menu.focus)
+                    .on_action(cx.listener(|view, _: &Escape, window, cx| {
+                        view.dismiss_collection_menu(window, cx);
+                        cx.stop_propagation();
+                    }))
+                    .on_action(cx.listener(|view, _: &Tab, window, cx| {
+                        view.dismiss_collection_menu(window, cx);
+                    }))
+                    .on_action(cx.listener(|view, _: &ShiftTab, window, cx| {
+                        view.dismiss_collection_menu(window, cx);
+                    }))
+                    .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+                        let count = SORTS.len() + FORMATS.len();
+                        let next = match event.keystroke.key.as_str() {
+                            "up" => (cursor + count - 1) % count,
+                            "down" => (cursor + 1) % count,
+                            "home" => 0,
+                            "end" => count - 1,
+                            "enter" | "space" => {
+                                view.choose_tracks_sort(cursor, window, cx);
+                                cx.stop_propagation();
+                                return;
+                            }
+                            _ => return,
+                        };
+                        view.music.collection_menu.cursor = Some(next);
+                        cx.notify();
+                        cx.stop_propagation();
+                    }))
+                    .child(heading("Сортировка"))
+                    .children(rows.enumerate().map(|(index, (id, title, icon, checked))| {
+                        let item = button(id, title, 0)
+                            .tab_stop(false)
+                            .role(Role::MenuItem)
+                            .aria_selected(checked)
+                            .when(cursor == index, |item| item.aria_active_descendant());
+                        div()
+                            .when(index == SORTS.len(), |section| {
+                                section
+                                    .child(layout.rule(overlay::menu_colors(material).1))
+                                    .child(heading("Формат библиотеки"))
+                            })
+                            .child(
+                                overlay::menu_value(
+                                    overlay::menu_item(item, layout, material, cursor == index)
+                                        .when_some(icon, |item, icon| {
+                                            item.child(overlay::menu_icon(icon))
+                                        }),
+                                    title.into(),
+                                    checked,
+                                )
+                                .on_activate(cx.listener(
+                                    move |view, _, window, cx| {
+                                        view.choose_tracks_sort(index, window, cx)
+                                    },
+                                )),
+                            )
+                    }));
+                trigger.child(layout.place(
+                    menu.bounds.get(),
+                    true,
+                    (SORTS.len() + FORMATS.len() + 2, 1),
+                    panel,
+                    !self.reduced_motion && !material.contrast(),
+                    cx.listener(|view, _, window, cx| {
+                        view.dismiss_collection_menu(window, cx);
+                        cx.stop_propagation();
+                    }),
+                ))
+            })
+    }
+
+    fn choose_tracks_sort(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_collection_menu(window, cx);
+        if let Some(&(sort, _, _)) = SORTS.get(index) {
+            if self.music.collections.location.sort != sort {
+                self.change_library_filters(|location| location.sort = sort, cx);
+            }
+        } else if let Some(&(compact, _, _, _)) = FORMATS.get(index - SORTS.len()) {
+            self.music.track_table.compact = Some(compact);
+            cx.notify();
+        }
+    }
+}

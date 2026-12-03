@@ -1,23 +1,20 @@
 use gpui::{App, Context, Div, Pixels, Role, Window, accesskit::Live, div, prelude::*, px};
 use guise::{Button, IconName, Size, Variant};
 
-use crate::{
-    music::library::Scope,
-    ui::{
-        MainView,
-        assets::provider_mark,
-        components::{
-            Activate,
-            content_state::{empty_state, error_state, loading_state, refresh_indicator},
-            section_tab,
-        },
-        design_system::controls::ControlVariant,
-        fluid_glass::tokens::text,
-        labels::{counted, track_count},
-        music::{heading, search_box, status},
-        theme::{secondary, surface_border},
-        workspace::{LibraryTab, Page},
+use crate::ui::{
+    MainView,
+    assets::provider_mark,
+    components::{
+        Activate,
+        content_state::{empty_state, error_state, loading_state, refresh_indicator},
+        section_tab,
     },
+    design_system::controls::ControlVariant,
+    fluid_glass::tokens::text,
+    labels::{counted, track_count},
+    music::{heading, search_box, status},
+    theme::{secondary, surface_border},
+    workspace::{LibraryTab, Page},
 };
 
 use super::list::{COLUMN_HEADER_HEIGHT, columns, date_label};
@@ -40,8 +37,9 @@ impl MainView {
             .library_tab()
             .unwrap_or(LibraryTab::Tracks);
         let tracks = tab == LibraryTab::Tracks;
+        let collection = tab.collection_kind();
         let list = self.shows_library_rows();
-        let filter_controls = library.shows_filter_controls();
+        let filter_controls = collection.is_some() || library.shows_filter_controls();
         let show_filter_row = library.filters_open
             || !library.location.query.is_empty()
             || library.location.group.is_some()
@@ -105,6 +103,9 @@ impl MainView {
                     div()
                         .flex()
                         .items_center()
+                        .when(self.is_tracks_table() && width < 625., |row| {
+                            row.flex_col().items_start()
+                        })
                         .gap(px(12.))
                         .child(
                             div()
@@ -118,11 +119,26 @@ impl MainView {
                                 .child(
                                     status("library-counts", count_label)
                                         .text_size(px(text::CAPTION)),
-                                )
-                                .when(filter_controls, |title| {
-                                    title
-                                        .child(div().flex_1())
-                                        .child(self.library_filters_trigger(!wide, cx))
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(8.))
+                                .when(tab == LibraryTab::Playlists, |actions| {
+                                    actions.child(self.local_playlist_toolbar(cx))
+                                })
+                                .when(self.is_tracks_table(), |actions| {
+                                    actions.child(self.track_table_controls(width, window, cx))
+                                })
+                                .when(filter_controls && !self.is_tracks_table(), |actions| {
+                                    if let Some(kind) = collection {
+                                        actions.child(self.collection_menu(kind, !wide, window, cx))
+                                    } else {
+                                        actions.child(self.library_filters_trigger(!wide, cx))
+                                    }
                                 }),
                         )
                         .child(refresh_slot(refreshing, cx)),
@@ -160,63 +176,68 @@ impl MainView {
                         ),
                 )
             })
-            .when(filter_controls && show_filter_row, |header| {
-                header.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .flex_wrap()
-                        .gap(px(8.))
-                        .when(
-                            library.filters_open || !library.location.query.is_empty(),
-                            |row| {
-                                row.child(
-                                    div()
-                                        .w(px(if wide { 330. } else { 236. }))
-                                        .max_w_full()
-                                        .child(search_box(
-                                            self.music.filter.clone(),
-                                            controls,
-                                            !wide,
-                                        )),
-                                )
-                            },
-                        )
-                        .when(local_group.is_some(), |row| {
-                            row.child(self.library_filters_trigger(!wide, cx))
-                        })
-                        .children(self.library_applied_filters().map(|labels| {
-                            status("library-applied-filters", labels)
-                                .min_w_0()
-                                .text_size(px(12.))
-                        }))
-                        .when_some(library.location.group.as_ref(), |row, _group| {
-                            row.child(
-                                Button::new("library-group", "Все локальные треки".to_owned())
-                                    .size(Size::Xs)
-                                    .tab_order(46)
-                                    .on_click(cx.listener(|view, _, _, cx| {
-                                        view.change_library_filters(
-                                            |location| location.group = None,
-                                            cx,
-                                        );
-                                    })),
-                            )
-                        })
-                        .when(local_group.is_some(), |row| {
-                            row.child(refresh_slot(refreshing, cx))
-                        }),
-                )
-            })
             .when(
-                library.filters_open && library.shows_filter_controls(),
+                !self.is_tracks_table() && filter_controls && show_filter_row,
+                |header| {
+                    header.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .flex_wrap()
+                            .gap(px(8.))
+                            .when(
+                                library.filters_open || !library.location.query.is_empty(),
+                                |row| {
+                                    row.child(
+                                        div()
+                                            .w(px(if wide { 330. } else { 236. }))
+                                            .max_w_full()
+                                            .child(search_box(
+                                                self.music.filter.clone(),
+                                                controls,
+                                                !wide,
+                                            )),
+                                    )
+                                },
+                            )
+                            .when(local_group.is_some(), |row| {
+                                row.child(self.library_filters_trigger(!wide, cx))
+                            })
+                            .children(self.library_applied_filters().map(|labels| {
+                                status("library-applied-filters", labels)
+                                    .min_w_0()
+                                    .text_size(px(12.))
+                            }))
+                            .when_some(library.location.group.as_ref(), |row, _group| {
+                                row.child(
+                                    Button::new("library-group", "Все локальные треки".to_owned())
+                                        .size(Size::Xs)
+                                        .tab_order(46)
+                                        .on_click(cx.listener(|view, _, _, cx| {
+                                            view.change_library_filters(
+                                                |location| location.group = None,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                            })
+                            .when(local_group.is_some(), |row| {
+                                row.child(refresh_slot(refreshing, cx))
+                            }),
+                    )
+                },
+            )
+            .when(
+                !self.is_tracks_table() && library.filters_open && filter_controls,
                 |header| header.child(self.library_filters_panel(summary(), window, cx)),
             )
-            .when_some(tab.collection_kind(), |header, kind| {
-                header.child(self.collection_view_controls(kind, cx))
-            })
+            .children(
+                collection
+                    .and_then(|_| self.collection_display_error())
+                    .map(|error| status("collection-layout-error", error.to_owned())),
+            )
             .when(tab == LibraryTab::Playlists, |header| {
-                header.child(self.local_playlist_actions(cx))
+                header.children(self.local_playlist_feedback(cx))
             })
             .children(self.collection_status(tab, cx))
             .when(
@@ -226,6 +247,8 @@ impl MainView {
             .when(count > 0 && list, |header| {
                 if group_hero_height.is_some() {
                     header.child(div().h(px(COLUMN_HEADER_HEIGHT)).flex_none())
+                } else if self.is_tracks_table() {
+                    header.child(self.track_table_header(width, cx))
                 } else {
                     header.child(
                         columns(self.library_table(width, tracks), tracks)
@@ -273,7 +296,7 @@ impl MainView {
             ),
             LibraryTab::Playlists => (
                 "Нет плейлистов",
-                "Создайте плейлист, подключите папку или импортируйте музыку.",
+                "Создайте плейлист или импортируйте музыку.",
                 IconName::ListMusic,
             ),
         };
@@ -323,10 +346,13 @@ impl MainView {
         let cold_loading = loading && library.row_len() == 0;
         let error = library.collection_error();
         let errors = || {
-            library.errors.iter().filter(|&(&provider, _)| match &library.location.source {
-            None => true,
-            Some(scope) => matches!(scope, Scope::Provider { provider: selected, .. } if provider == *selected),
-        })
+            let sources = &library.location.sources;
+            library.errors.iter().filter(move |&(&provider, _)| {
+                sources.is_empty()
+                    || sources
+                        .iter()
+                        .any(|scope| scope.provider() == Some(provider))
+            })
         };
         if !cold_loading && error.is_none() && errors().next().is_none() {
             return None;
