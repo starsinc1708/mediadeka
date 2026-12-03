@@ -11,8 +11,9 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.LayerDrawable
-import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -23,13 +24,19 @@ import android.widget.TextView
 import kotlin.math.roundToInt
 
 internal val CANVAS = 0xff0e0d12.toInt()
-internal val SURFACE = 0xff211e27.toInt()
+internal val SURFACE = 0xff201e26.toInt()
 internal val INK = 0xfff0edf4.toInt()
 internal val MUTED = 0xffb5afbe.toInt()
 internal val COPPER = 0xffffb778.toInt()
 internal val RULE = 0xff3b3642.toInt()
 internal val PORCELAIN = 0xfff0edf0.toInt()
 internal val PORCELAIN_INK = 0xff17151b.toInt()
+internal val DISABLED_INK = 0xff827c88.toInt()
+
+private val ENABLED = android.R.attr.state_enabled
+private val FOCUSED = android.R.attr.state_focused
+private val HOVERED = android.R.attr.state_hovered
+private val PRESSED = android.R.attr.state_pressed
 
 internal fun Context.dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 
@@ -47,13 +54,15 @@ internal fun Context.text(size: Float, color: Int = INK, bold: Boolean = false) 
         typeface = Typeface.create(resources.getFont(R.font.golos_text), if (bold) Typeface.BOLD else Typeface.NORMAL)
     }
 
-internal fun Context.action(label: Int, handler: () -> Unit) = Button(this).apply {
+internal fun Context.action(label: Int, secondary: Boolean = false, handler: () -> Unit) = Button(this).apply {
     setText(label)
-    setTextColor(INK)
+    setTextColor(controlTint(if (secondary) INK else MUTED, INK))
     textSize = 14f
     typeface = resources.getFont(R.font.golos_text)
     isAllCaps = false
-    background = ripple()
+    backgroundTintList = null
+    stateListAnimator = null
+    background = controlBackground(if (secondary) ControlSurface.Secondary else ControlSurface.Ghost, 12)
     minHeight = dp(48)
     setPadding(dp(12), dp(6), dp(12), dp(6))
     setOnClickListener { handler() }
@@ -65,11 +74,45 @@ internal fun Context.surface(color: Int, radius: Int, border: Int = 0) = Gradien
     if (border != 0) setStroke(dp(1), border)
 }
 
-internal fun Context.ripple(radius: Int = 12, color: Int = Color.TRANSPARENT) = RippleDrawable(
-    ColorStateList.valueOf(0x33f3a979),
-    surface(color, radius),
-    surface(Color.WHITE, radius),
+internal fun controlTint(rest: Int, interaction: Int = rest) = ColorStateList(
+    arrayOf(intArrayOf(-ENABLED), intArrayOf(FOCUSED), intArrayOf(HOVERED), intArrayOf(PRESSED), intArrayOf()),
+    intArrayOf(DISABLED_INK, interaction, interaction, interaction, rest),
 )
+
+internal fun Context.ghostBackground(radius: Int = 12): Drawable = controlBackground(ControlSurface.Ghost, radius)
+
+internal fun Context.recessedInput(focused: Boolean) = GradientDrawable(
+    GradientDrawable.Orientation.TOP_BOTTOM,
+    intArrayOf(CANVAS, SURFACE),
+).apply {
+    cornerRadius = dp(14).toFloat()
+    setStroke(dp(if (focused) 2 else 1), if (focused) INK else RULE)
+}
+
+private enum class ControlSurface(val rest: Int, val hover: Int, val press: Int, val disabled: Int) {
+    Ghost(Color.TRANSPARENT, 0x12f0edf4, 0x24f0edf4, Color.TRANSPARENT),
+    Secondary(0xc7201e26.toInt(), 0xd937333e.toInt(), 0xe617151d.toInt(), 0xc7201e26.toInt()),
+    Porcelain(PORCELAIN, 0xfffbf8fb.toInt(), 0xffdedbe0.toInt(), RULE),
+}
+
+private fun Context.controlBackground(role: ControlSurface, radius: Int) = StateListDrawable().apply {
+    fun face(color: Int, focus: Boolean = false): Drawable {
+        val border = if (focus) INK else Color.TRANSPARENT
+        if (role != ControlSurface.Porcelain) return surface(color, radius, border)
+        return LayerDrawable(arrayOf(
+            surface(Color.TRANSPARENT, radius, border),
+            InsetDrawable(surface(color, radius - 3), dp(3)),
+        ))
+    }
+
+    addState(intArrayOf(-ENABLED), face(role.disabled))
+    addState(intArrayOf(FOCUSED, PRESSED), face(role.press, focus = true))
+    addState(intArrayOf(FOCUSED, HOVERED), face(role.hover, focus = true))
+    addState(intArrayOf(FOCUSED), face(role.rest, focus = true))
+    addState(intArrayOf(PRESSED), face(role.press))
+    addState(intArrayOf(HOVERED), face(role.hover))
+    addState(intArrayOf(), face(role.rest))
+}
 
 internal fun Context.backdrop() = LayerDrawable(arrayOf(
     GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xff19171d.toInt(), CANVAS, 0xff1d1619.toInt())),
@@ -89,10 +132,13 @@ internal fun Context.iconButton(
     action: () -> Unit,
 ) = ImageButton(this).apply {
     val inset = (edge - if (filled) 30 else 24) / 2
+    backgroundTintList = null
+    stateListAnimator = null
+    val role = if (filled) ControlSurface.Porcelain else ControlSurface.Ghost
+    background = controlBackground(role, edge / 2)
     setPadding(dp(inset), dp(inset), dp(inset), dp(inset))
     scaleType = ImageView.ScaleType.FIT_CENTER
-    background = ripple(edge / 2, if (filled) PORCELAIN else Color.TRANSPARENT)
-    setGlyph(glyph, if (filled) PORCELAIN_INK else INK)
+    setControlGlyph(glyph, filled)
     contentDescription = context.getString(description)
     isFocusable = true
     minimumWidth = dp(48)
@@ -105,7 +151,12 @@ internal fun View.show(enabled: Boolean) {
 }
 
 internal fun ImageView.setGlyph(glyph: Glyph, color: Int = INK) {
-    setImageDrawable(GlyphDrawable(glyph, color, context.dp(24)))
+    setImageDrawable(GlyphDrawable(glyph, ColorStateList.valueOf(color), context.dp(24)))
+}
+
+internal fun ImageButton.setControlGlyph(glyph: Glyph, filled: Boolean) {
+    val colors = if (filled) controlTint(PORCELAIN_INK) else controlTint(MUTED, INK)
+    setImageDrawable(GlyphDrawable(glyph, colors, context.dp(24)))
 }
 
 internal fun Context.cover(radius: Int, iconSize: Int) = ImageView(this).apply {
@@ -116,7 +167,8 @@ internal fun Context.cover(radius: Int, iconSize: Int) = ImageView(this).apply {
         cornerRadius = dp(radius).toFloat()
         setStroke(dp(1), RULE)
     }
-    background = LayerDrawable(arrayOf(shape, GlyphDrawable(Glyph.Note, 0xffad8571.toInt(), dp(iconSize)))).apply {
+    val symbol = GlyphDrawable(Glyph.Note, ColorStateList.valueOf(0xffad8571.toInt()), dp(iconSize))
+    background = LayerDrawable(arrayOf(shape, symbol)).apply {
         setLayerGravity(1, Gravity.CENTER)
         setLayerSize(1, dp(iconSize), dp(iconSize))
     }
@@ -127,12 +179,26 @@ internal fun Context.cover(radius: Int, iconSize: Int) = ImageView(this).apply {
 
 internal enum class Glyph { Search, Library, Back, Down, Clear, More, Play, Pause, Previous, Next, Queue, Note, Active }
 
-private class GlyphDrawable(private val glyph: Glyph, color: Int, private val size: Int) : Drawable() {
+private class GlyphDrawable(
+    private val glyph: Glyph,
+    private val colors: ColorStateList,
+    private val size: Int,
+) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        this.color = color
+        color = this@GlyphDrawable.colors.defaultColor
         strokeWidth = 1.8f
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
+    }
+
+    override fun isStateful() = colors.isStateful
+
+    override fun onStateChange(state: IntArray): Boolean {
+        val next = colors.getColorForState(state, colors.defaultColor)
+        if (next == paint.color) return false
+        paint.color = next
+        invalidateSelf()
+        return true
     }
 
     override fun draw(canvas: Canvas) {

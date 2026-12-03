@@ -423,7 +423,7 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(10), dp(20), dp(2))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        recovery = action(R.string.refresh) {
+        recovery = action(R.string.refresh, secondary = true) {
             when {
                 route == Route.Lyrics -> selectLyrics()
                 libraryState == LoadState.Permission -> requestLibraryAccess()
@@ -467,7 +467,7 @@ class MainActivity : Activity() {
     private fun navButton(name: Int, icon: Glyph, selected: Boolean, click: () -> Unit): View = column().apply {
         gravity = Gravity.CENTER
         minimumHeight = dp(58)
-        background = ripple()
+        background = ghostBackground()
         contentDescription = getString(name)
         isSelected = selected
         isFocusable = true
@@ -477,10 +477,13 @@ class MainActivity : Activity() {
             setGlyph(icon, color)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(dp(23), dp(23)))
-        addView(text(12f, color).apply {
+        addView(text(12f, if (selected) INK else MUTED).apply {
             setText(name)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(-2, -2))
+        addView(selectionMark(selected), LinearLayout.LayoutParams(dp(18), dp(2)).apply {
+            topMargin = dp(3)
+        })
     }
 
     private fun addBrowserHeader(isSearch: Boolean) {
@@ -507,15 +510,18 @@ class MainActivity : Activity() {
     }
 
     private fun searchField(): View = row().apply {
-        background = surface(SURFACE, 14, RULE)
+        val container = this
+        background = recessedInput(focused = false)
         minimumHeight = dp(50)
         setPadding(dp(12), 0, 0, 0)
-        addView(ImageView(this@MainActivity).apply {
+        val searchIcon = ImageView(this@MainActivity).apply {
             setGlyph(Glyph.Search, MUTED)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(dp(22), dp(22)))
+        }
+        addView(searchIcon, LinearLayout.LayoutParams(dp(22), dp(22)))
         val field = EditText(this@MainActivity).apply {
             background = null
+            minimumHeight = dp(50)
             inputType = InputType.TYPE_CLASS_TEXT
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             setSingleLine(true)
@@ -526,19 +532,26 @@ class MainActivity : Activity() {
             setPadding(dp(10), 0, 0, 0)
             setHint(R.string.search_hint)
             setText(query)
+            setOnFocusChangeListener { _, focused ->
+                container.background = recessedInput(focused)
+                searchIcon.setGlyph(Glyph.Search, if (focused) INK else MUTED)
+            }
             setOnEditorActionListener { _, action, _ ->
                 if (action == EditorInfo.IME_ACTION_SEARCH) { hideKeyboard(); true } else false
             }
         }
-        addView(field, LinearLayout.LayoutParams(0, dp(50), 1f))
-        val clear = iconButton(Glyph.Clear, R.string.clear_search) { field.text.clear() }
-        clear.show(query.isNotEmpty())
+        addView(field, LinearLayout.LayoutParams(0, -2, 1f))
+        val clear = iconButton(Glyph.Clear, R.string.clear_search) {
+            field.text.clear()
+            field.requestFocus()
+        }
+        clear.visibility = if (query.isEmpty()) View.INVISIBLE else View.VISIBLE
         addView(clear, LinearLayout.LayoutParams(dp(48), dp(48)))
         field.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 query = s?.toString().orEmpty()
-                clear.show(query.isNotEmpty())
+                clear.visibility = if (query.isEmpty()) View.INVISIBLE else View.VISIBLE
                 renderRows()
                 list.setSelection(0)
             }
@@ -551,7 +564,7 @@ class MainActivity : Activity() {
         for (category in categories) {
             val tab = column().apply {
                 gravity = Gravity.CENTER
-                background = ripple(8)
+                background = ghostBackground(8)
                 contentDescription = getString(category.label)
                 isFocusable = true
                 minimumHeight = dp(48)
@@ -560,10 +573,8 @@ class MainActivity : Activity() {
                     gravity = Gravity.CENTER
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(11) })
-                addView(View(this@MainActivity), LinearLayout.LayoutParams(-1, dp(3)).apply {
+                addView(selectionMark(false), LinearLayout.LayoutParams(dp(24), dp(3)).apply {
                     topMargin = dp(9)
-                    marginStart = dp(9)
-                    marginEnd = dp(9)
                 })
             }
             markTab(tab, category == selected)
@@ -580,8 +591,14 @@ class MainActivity : Activity() {
 
     private fun markTab(view: LinearLayout, selected: Boolean) {
         view.isSelected = selected
-        (view.getChildAt(0) as TextView).setTextColor(if (selected) COPPER else MUTED)
-        view.getChildAt(1).background = surface(if (selected) COPPER else RULE, 2)
+        (view.getChildAt(0) as TextView).setTextColor(if (selected) INK else MUTED)
+        view.getChildAt(1).visibility = if (selected) View.VISIBLE else View.INVISIBLE
+    }
+
+    private fun selectionMark(selected: Boolean) = View(this).apply {
+        background = surface(COPPER, 2)
+        visibility = if (selected) View.VISIBLE else View.INVISIBLE
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     private fun addBackHeader(page: Route) {
@@ -946,7 +963,7 @@ class MainActivity : Activity() {
 
     private fun lyricRow(item: Item.Lyric, reused: TextView?): TextView {
         val line = reused ?: text(24f, bold = true).apply {
-            background = ripple()
+            background = ghostBackground()
             minimumHeight = dp(48)
             setPadding(dp(6), dp(10), dp(6), dp(10))
         }
@@ -987,7 +1004,7 @@ class MainActivity : Activity() {
                 })
                 addView(subtitle)
             }
-            action.background = ripple()
+            action.background = ghostBackground()
             action.minimumHeight = dp(64)
             action.setPadding(dp(4), dp(4), dp(4), dp(4))
             action.addView(photo, LayoutParams(artworkEdge, artworkEdge))
