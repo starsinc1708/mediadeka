@@ -1,0 +1,496 @@
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashSet},
+};
+
+use chrono::{Datelike, Days, NaiveDate};
+use rusqlite::{
+    OptionalExtension, Statement, Transaction, TransactionBehavior,
+    functions::{Aggregate, Context, FunctionFlags},
+    params,
+};
+use sha2::{Digest, Sha256};
+
+use crate::{
+    model::{ObjectKind, reference::yandex_track_id},
+    music::{likes::LikeIdentity, recording::Recording},
+    playback::ListeningCheckpoint,
+    playlist::{Media, PlaylistKey, PlaylistTrack},
+    providers::ProviderId,
+};
+
+use super::{Account, Result, Store, StoreError, account_columns, account_from_columns};
+
+pub(super) const MIGRATION: &str = "CREATE TABLE listening_stats_play (
+    play_id TEXT PRIMARY KEY NOT NULL CHECK (length(play_id) > 0),
+    transport_provider TEXT NOT NULL,
+    transport_profile TEXT NOT NULL,
+    metadata_provider TEXT NOT NULL,
+    metadata_profile TEXT NOT NULL,
+    recording TEXT NOT NULL CHECK (length(recording) > 0),
+    title TEXT NOT NULL,
+    artist TEXT NOT NULL,
+    CHECK ((transport_provider = '') = (transport_profile = '')),
+    CHECK ((metadata_provider = '') = (metadata_profile = ''))
+) STRICT;
+CREATE INDEX listening_stats_play_transport
+    ON listening_stats_play (transport_provider, transport_profile);
+CREATE INDEX listening_stats_play_metadata
+    ON listening_stats_play (metadata_provider, metadata_profile);
+CREATE TABLE listening_stats_day (
+    play_id TEXT NOT NULL REFERENCES listening_stats_play (play_id) ON DELETE CASCADE,
+    day INTEGER NOT NULL CHECK (day BETWEEN -100000000 AND 100000000),
+    listened_ms INTEGER NOT NULL CHECK (listened_ms > 0),
+    PRIMARY KEY (play_id, day)
+) STRICT;
+CREATE INDEX listening_stats_day_range ON listening_stats_day (day);
+CREATE TABLE listening_stats_credit (
+    play_id TEXT NOT NULL REFERENCES listening_stats_play (play_id) ON DELETE CASCADE,
+    credit TEXT NOT NULL CHECK (length(credit) > 0),
+    name TEXT NOT NULL CHECK (length(name) > 0),
+    PRIMARY KEY (play_id, credit)
+) STRICT;
+CREATE VIEW listening_stats_active_profile AS
+    SELECT provider, profile_id FROM account_source JOIN account USING (provider, profile_id)
+    WHERE NOT EXISTS (
+        SELECT 1 FROM music_revoked WHERE music_revoked.provider = account.provider
+        AND music_revoked.profile_id = account.profile_id
+        AND music_revoked.credential_ref = account.credential_ref
+    );
+CREATE VIEW visible_listening_stats_day AS
+    SELECT day.play_id, day.day, day.listened_ms, play.recording
+    FROM listening_stats_day AS day
+    JOIN listening_stats_play AS play USING (play_id)
+    WHERE (play.transport_provider = '' OR EXISTS (
+        SELECT 1 FROM listening_stats_active_profile
+        WHERE provider = play.transport_provider AND profile_id = play.transport_profile
+    )) AND (play.metadata_provider = '' OR EXISTS (
+        SELECT 1 FROM listening_stats_active_profile
+        WHERE provider = play.metadata_provider AND profile_id = play.metadata_profile
+    ));";
+
+const RANK_LIMIT: i64 = 10;
+
+struct ListeningTimeSum;
+
+impl Aggregate<i64, i64> for ListeningTimeSum {
+    fn init(&self, _: &mut Context<'_>) -> rusqlite::Result<i64> {
+        Ok(0)
+    }
+
+    fn step(&self, context: &mut Context<'_>, sum: &mut i64) -> rusqlite::Result<()> {
+        *sum = sum.saturating_add(context.get(0)?);
+        Ok(())
+    }
+
+    fn finalize(&self, _: &mut Context<'_>, sum: Option<i64>) -> rusqlite::Result<i64> {
+        Ok(sum.unwrap_or_default())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum ListeningStatsPeriod {
+    #[default]
+    Four,
+    Twelve,
+    FiftyTwo,
+}
+
+impl ListeningStatsPeriod {
+    fn weeks(self) -> usize {
+        match self {
+            Self::Four => 4,
+            Self::Twelve => 12,
+            Self::FiftyTwo => 52,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ListeningStatsReport {
+    pub weeks: Vec<ListeningStatsWeek>,
+    pub tracks: Vec<ListeningStatsTrack>,
+    pub artists: Vec<ListeningStatsArtist>,
+    pub coverage_start: Option<NaiveDate>,
+    pub today: NaiveDate,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ListeningStatsWeek {
+    pub start: NaiveDate,
+    pub listened_ms: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ListeningStatsTrack {
+    pub title: String,
+    pub artist: String,
+    pub plays: u64,
+    pub listened_ms: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ListeningStatsArtist {
+    pub name: String,
+    pub plays: u64,
+    pub listened_ms: u64,
+}
+
+impl Store {
+    pub(crate) fn write_listening_stats(&self, checkpoints: &[ListeningCheckpoint]) -> Result<()> {
+        if checkpoints.is_empty() {
+            return Ok(());
+        }
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        {
+            let mut active_account = transaction.prepare(
+                "SELECT provider, profile_id, display_name, capabilities, credential_ref
+                 FROM listening_stats_active_profile JOIN account USING (provider, profile_id)
+                 WHERE provider = ?1 AND profile_id = ?2",
+            )?;
+            let mut play = transaction.prepare(
+                "INSERT INTO listening_stats_play
+                    (play_id, transport_provider, transport_profile, metadata_provider, metadata_profile,
+                     recording, title, artist)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT (play_id) DO NOTHING",
+            )?;
+            let mut credit = transaction.prepare(
+                "INSERT INTO listening_stats_credit (play_id, credit, name) VALUES (?1, ?2, ?3)",
+            )?;
+            let mut day = transaction.prepare(
+                "INSERT INTO listening_stats_day (play_id, day, listened_ms)
+                 SELECT ?1, ?2, ?3 FROM listening_stats_play
+                 WHERE play_id = ?1 AND transport_provider = ?4 AND transport_profile = ?5
+                   AND metadata_provider = ?6 AND metadata_profile = ?7 AND recording = ?8
+                 ON CONFLICT (play_id, day) DO UPDATE SET listened_ms = excluded.listened_ms
+                 WHERE listening_stats_day.listened_ms < excluded.listened_ms",
+            )?;
+            for checkpoint in checkpoints {
+                if checkpoint.listened_ms == 0 || checkpoint.play_id.is_empty() {
+                    continue;
+                }
+                let transport = checkpoint.account.as_ref();
+                let explicit = listening_metadata_scope(&checkpoint.playlist, &checkpoint.track);
+                let jellyfin = checkpoint.playlist.provider() == Some(ProviderId::Jellyfin)
+                    || LikeIdentity::from_track(&checkpoint.playlist, &checkpoint.track)
+                        .is_some_and(|identity| identity.provider == Some(ProviderId::Jellyfin));
+                let matches_metadata = |account: &Account| {
+                    explicit.as_ref().is_none_or(|(provider, profile)| {
+                        account.provider == *provider && account.profile.id == profile.as_ref()
+                    }) && (!jellyfin || account.provider == ProviderId::Jellyfin)
+                };
+                let metadata = checkpoint.metadata_account.as_ref().or_else(|| {
+                    transport.filter(|account| {
+                        (explicit.is_some() || jellyfin) && matches_metadata(account)
+                    })
+                });
+                if metadata.map_or(explicit.is_some() || jellyfin, |account| {
+                    !matches_metadata(account)
+                }) || !current_account(&mut active_account, transport)?
+                    || !current_account(&mut active_account, metadata)?
+                {
+                    continue;
+                }
+                let (transport_provider, transport_profile) = account_scope(transport);
+                let (metadata_provider, metadata_profile) = account_scope(metadata);
+                let recording = recording_key(checkpoint, metadata)?;
+                if play.execute(params![
+                    checkpoint.play_id,
+                    transport_provider,
+                    transport_profile,
+                    metadata_provider,
+                    metadata_profile,
+                    recording.key,
+                    checkpoint.track.title,
+                    checkpoint.track.artist
+                ])? != 0
+                {
+                    for (key, name) in artist_credits(&checkpoint.track, &recording)? {
+                        credit.execute(params![checkpoint.play_id, key, name])?;
+                    }
+                }
+                day.execute(params![
+                    checkpoint.play_id,
+                    checkpoint.day.num_days_from_ce(),
+                    i64::try_from(checkpoint.listened_ms).unwrap_or(i64::MAX),
+                    transport_provider,
+                    transport_profile,
+                    metadata_provider,
+                    metadata_profile,
+                    recording.key,
+                ])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn listening_stats(
+        &self,
+        period: ListeningStatsPeriod,
+        today: NaiveDate,
+    ) -> Result<ListeningStatsReport> {
+        let week_count = period.weeks();
+        let offset = today.weekday().num_days_from_monday() as u64 + 7 * (week_count as u64 - 1);
+        let start = today
+            .checked_sub_days(Days::new(offset))
+            .ok_or(StoreError::InvalidData)?;
+        let first = start.num_days_from_ce();
+        let last = today.num_days_from_ce();
+        let mut weeks = (0..week_count)
+            .map(|index| ListeningStatsWeek {
+                start: start + Days::new(index as u64 * 7),
+                listened_ms: 0,
+            })
+            .collect::<Vec<_>>();
+        let mut connection = self.connect()?;
+        connection.create_aggregate_function(
+            "listening_time_sum",
+            1,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            ListeningTimeSum,
+        )?;
+        let transaction = connection.transaction()?;
+        let coverage_start = transaction
+            .query_row(
+                "SELECT MIN(day) FROM visible_listening_stats_day WHERE day <= ?1",
+                [last],
+                |row| row.get::<_, Option<i32>>(0),
+            )?
+            .and_then(NaiveDate::from_num_days_from_ce_opt);
+        {
+            let mut statement = transaction.prepare(
+                "SELECT (day - ?1) / 7, listening_time_sum(listened_ms)
+                 FROM visible_listening_stats_day WHERE day BETWEEN ?1 AND ?2 GROUP BY 1",
+            )?;
+            let totals = statement.query_map(params![first, last], |row| {
+                Ok((unsigned_column::<usize>(row, 0)?, unsigned_column(row, 1)?))
+            })?;
+            for total in totals {
+                let (index, listened_ms) = total?;
+                weeks
+                    .get_mut(index)
+                    .ok_or(StoreError::InvalidData)?
+                    .listened_ms = listened_ms;
+            }
+        }
+        let tracks = transaction
+            .prepare(
+                "WITH ranked AS (
+                SELECT recording, MIN(play_id) AS representative,
+                       COUNT(DISTINCT play_id) AS plays,
+                       listening_time_sum(listened_ms) AS listened_ms
+                FROM visible_listening_stats_day
+                WHERE day BETWEEN ?1 AND ?2 GROUP BY recording
+                ORDER BY plays DESC, listened_ms DESC, recording LIMIT ?3
+             )
+             SELECT play.title, play.artist, ranked.plays, ranked.listened_ms
+             FROM ranked JOIN listening_stats_play AS play ON play.play_id = ranked.representative
+             ORDER BY ranked.plays DESC, ranked.listened_ms DESC, ranked.recording",
+            )?
+            .query_map(params![first, last, RANK_LIMIT], |row| {
+                Ok(ListeningStatsTrack {
+                    title: row.get(0)?,
+                    artist: row.get(1)?,
+                    plays: unsigned_column(row, 2)?,
+                    listened_ms: unsigned_column(row, 3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let artists = transaction
+            .prepare(
+                "SELECT MIN(credit.name), COUNT(DISTINCT credit.play_id),
+                    listening_time_sum(day.listened_ms)
+             FROM visible_listening_stats_day AS day
+             JOIN listening_stats_credit AS credit USING (play_id)
+             WHERE day.day BETWEEN ?1 AND ?2 GROUP BY credit.credit
+             ORDER BY 2 DESC, 3 DESC, credit.credit LIMIT ?3",
+            )?
+            .query_map(params![first, last, RANK_LIMIT], |row| {
+                Ok(ListeningStatsArtist {
+                    name: row.get(0)?,
+                    plays: unsigned_column(row, 1)?,
+                    listened_ms: unsigned_column(row, 2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        transaction.commit()?;
+        Ok(ListeningStatsReport {
+            weeks,
+            tracks,
+            artists,
+            coverage_start,
+            today,
+        })
+    }
+}
+
+fn unsigned_column<T: TryFrom<i64>>(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<T> {
+    let value = row.get(index)?;
+    T::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, value))
+}
+
+pub(crate) fn listening_metadata_scope<'a>(
+    playlist: &'a PlaylistKey,
+    track: &'a PlaylistTrack,
+) -> Option<(ProviderId, Cow<'a, str>)> {
+    if let Some((provider, Some(profile))) = playlist.connected_source() {
+        return Some((provider, Cow::Borrowed(profile)));
+    }
+    if playlist.provider().is_none() && track.id.starts_with("liked:") {
+        let identity = LikeIdentity::from_track(playlist, track)?;
+        return Some((identity.provider?, Cow::Owned(identity.profile?)));
+    }
+    None
+}
+
+fn account_scope(account: Option<&Account>) -> (&str, &str) {
+    account.map_or(("", ""), |account| {
+        (account.provider.as_str(), account.profile.id.as_str())
+    })
+}
+
+fn current_account(statement: &mut Statement<'_>, account: Option<&Account>) -> Result<bool> {
+    let Some(account) = account else {
+        return Ok(true);
+    };
+    let current = statement
+        .query_row(
+            params![account.provider.as_str(), account.profile.id],
+            account_columns,
+        )
+        .optional()?
+        .map(account_from_columns)
+        .transpose()?;
+    Ok(current.is_some_and(|current| current.same_binding(account)))
+}
+
+pub(super) fn delete_account_listening_stats(
+    transaction: &Transaction<'_>,
+    provider: &ProviderId,
+    profile: &str,
+) -> Result<()> {
+    transaction.execute(
+        "DELETE FROM listening_stats_play
+         WHERE (transport_provider = ?1 AND transport_profile = ?2)
+            OR (metadata_provider = ?1 AND metadata_profile = ?2)",
+        params![provider.as_str(), profile],
+    )?;
+    Ok(())
+}
+
+struct RecordingKey<'a> {
+    key: String,
+    provider: Option<ProviderId>,
+    source: &'static str,
+    profile: &'a str,
+}
+
+fn recording_key<'a>(
+    checkpoint: &'a ListeningCheckpoint,
+    metadata: Option<&'a Account>,
+) -> Result<RecordingKey<'a>> {
+    let track = &checkpoint.track;
+    let (source, provider, id) = match Recording::from_track(&checkpoint.playlist, track) {
+        Some(Recording::Catalogue { provider, id, .. }) => {
+            let id = if provider == ProviderId::YandexMusic {
+                yandex_track_id(&id).to_owned()
+            } else {
+                id.into_owned()
+            };
+            (provider.as_str(), Some(provider), id)
+        }
+        Some(Recording::File(path)) => (
+            "local",
+            None,
+            format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes())),
+        ),
+        Some(Recording::Url(url)) => ("link", None, format!("{:x}", Sha256::digest(url))),
+        None => {
+            let provider = match &track.media {
+                Some(Media::Provider { provider, .. }) => Some(*provider),
+                _ => checkpoint.playlist.provider(),
+            };
+            let id = match &track.media {
+                Some(Media::Provider { id, .. }) => id,
+                _ => &track.id,
+            };
+            (
+                provider.map_or("local", ProviderId::as_str),
+                provider,
+                format!("{:x}", Sha256::digest(id)),
+            )
+        }
+    };
+    let profile = metadata
+        .into_iter()
+        .chain(checkpoint.account.as_ref())
+        .find(|account| Some(account.provider) == provider)
+        .map_or("", |account| account.profile.id.as_str());
+    let (metadata_provider, metadata_profile) =
+        account_scope(metadata.filter(|account| Some(account.provider) != provider));
+    Ok(RecordingKey {
+        key: serde_json::to_string(&(source, profile, id, metadata_provider, metadata_profile))?,
+        provider: metadata.map(|account| account.provider).or(provider),
+        source: metadata.map_or(source, |account| account.provider.as_str()),
+        profile: metadata.map_or(profile, |account| account.profile.id.as_str()),
+    })
+}
+
+fn artist_credits(
+    track: &PlaylistTrack,
+    recording: &RecordingKey<'_>,
+) -> Result<BTreeMap<String, String>> {
+    let verified = track
+        .artist_credits
+        .iter()
+        .filter_map(|credit| {
+            let reference = credit.reference.as_ref()?;
+            (Some(reference.provider) == recording.provider
+                && reference.kind == ObjectKind::Artist
+                && reference.is_valid()
+                && !credit.name.trim().is_empty())
+            .then_some((credit.name.trim(), reference.id.as_str()))
+        })
+        .collect::<Vec<_>>();
+    let verified_names = verified
+        .iter()
+        .map(|(name, _)| normalized_name(name))
+        .collect::<HashSet<_>>();
+    let names = if !track.artist_credits.is_empty() {
+        track
+            .artist_credits
+            .iter()
+            .map(|credit| credit.name.as_str())
+            .collect::<Vec<_>>()
+    } else if !track.artists.is_empty() {
+        track.artists.iter().map(String::as_str).collect()
+    } else {
+        vec![track.artist.as_str()]
+    };
+    let mut credits = BTreeMap::new();
+    for (name, id) in verified {
+        let key = serde_json::to_string(&(recording.source, recording.profile, "id", id))?;
+        credits.entry(key).or_insert_with(|| name.to_owned());
+    }
+    for name in names {
+        let normalized = normalized_name(name);
+        if !normalized.is_empty() && !verified_names.contains(&normalized) {
+            let key =
+                serde_json::to_string(&(recording.source, recording.profile, "name", normalized))?;
+            credits.entry(key).or_insert_with(|| name.trim().to_owned());
+        }
+    }
+    Ok(credits)
+}
+
+fn normalized_name(name: &str) -> String {
+    name.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+#[cfg(test)]
+mod tests;

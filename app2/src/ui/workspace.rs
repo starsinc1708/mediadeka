@@ -207,7 +207,7 @@ impl MainView {
     }
 
     pub(super) fn prepare_library_view(&mut self, window: &Window) {
-        if self.music_page().library_tab().is_some() {
+        if self.music_page().library_tab().is_some() || self.music_page() == Page::SmartPlaylist {
             let width = self.adaptive_content(window).width;
             self.set_library_layout(width);
         }
@@ -262,7 +262,12 @@ impl MainView {
         let page = self.music_page();
         let visibility = (matches!(
             page,
-            Page::Home | Page::History | Page::Playlist | Page::Search | Page::Object
+            Page::Home
+                | Page::History
+                | Page::Playlist
+                | Page::SmartPlaylist
+                | Page::Search
+                | Page::Object
         ) || page.library_tab().is_some())
         .then(|| self.flush_prefetch_visibility(cx));
         if self.panel_replaces_page(window) {
@@ -276,7 +281,7 @@ impl MainView {
             Page::Playlist => self
                 .playlist_viewport(content_width, layout.content_width, margin, window, cx)
                 .into_any_element(),
-            page if page.library_tab().is_some() => self
+            page if page.library_tab().is_some() || page == Page::SmartPlaylist => self
                 .library_view(
                     margin,
                     content_width,
@@ -422,7 +427,8 @@ impl MainView {
     /// Record the state of the page being left in its history entry.
     pub(in crate::ui) fn remember_page_state(&mut self, cx: &Context<Self>) {
         let state = match self.workspace.routes.current().page() {
-            Page::Tracks | Page::Albums | Page::Artists | Page::Playlists => {
+            Page::SmartPlaylist if self.smart_playlist().is_none() => return,
+            Page::Tracks | Page::Albums | Page::Artists | Page::Playlists | Page::SmartPlaylist => {
                 PageState::Library(self.library_location(cx))
             }
             Page::History => PageState::History(self.history_position()),
@@ -464,7 +470,7 @@ impl MainView {
             Page::Artists => Route::Library(LibraryTab::Artists),
             Page::Playlists => Route::Library(LibraryTab::Playlists),
             Page::Settings => Route::Settings,
-            Page::Playlist | Page::Object | Page::Station => return,
+            Page::Playlist | Page::SmartPlaylist | Page::Object | Page::Station => return,
         };
         self.navigate(route, window, cx);
     }
@@ -595,6 +601,14 @@ impl MainView {
         self.workspace.pending_focus = Some(focus);
     }
 
+    pub(in crate::ui) fn library_row_fallback_focus(&self) -> &FocusHandle {
+        if self.music_page() == Page::SmartPlaylist {
+            &self.workspace.page_focus
+        } else {
+            self.library_tab_focus(LibraryTab::Tracks)
+        }
+    }
+
     pub(super) fn focus_workspace_page(&mut self) {
         self.request_workspace_focus(self.workspace.page_focus.clone());
     }
@@ -613,6 +627,7 @@ impl MainView {
     }
 
     fn show_route_with(&mut self, immediate: bool, cx: &mut Context<Self>) {
+        self.close_playlist_visibility();
         self.music.reset_selects();
         self.appearance_quality_select.reset();
         self.cancel_fluid_row_launch(cx);
@@ -633,6 +648,7 @@ impl MainView {
             self.load_sound_download_settings(cx);
             self.load_genius_settings(cx);
         } else {
+            self.close_suppression_settings();
             self.clear_integration_secrets(cx);
         }
         let route = self.workspace.routes.current().clone();
@@ -641,6 +657,7 @@ impl MainView {
         self.restore_scroll_state();
         self.open_playlist_route(cx);
         self.open_music_route(cx);
+        self.open_smart_playlist_route(cx);
         if self.music_page() == Page::History {
             self.open_history_route(cx);
         }

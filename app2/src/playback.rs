@@ -145,6 +145,17 @@ pub(crate) struct SoundStarted {
 
 pub(crate) struct SoundCacheChanged;
 
+#[derive(Clone)]
+pub(crate) struct ListeningCheckpoint {
+    pub play_id: String,
+    pub day: chrono::NaiveDate,
+    pub listened_ms: u64,
+    pub playlist: PlaylistKey,
+    pub track: PlaylistTrack,
+    pub account: Option<crate::storage::Account>,
+    pub metadata_account: Option<crate::storage::Account>,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ListeningSample {
     pub generation: u64,
@@ -171,6 +182,7 @@ pub(crate) enum PollChange {
 }
 
 pub(crate) type VideoAudioStop = async_channel::Receiver<Result<Option<f64>, String>>;
+pub(crate) type ListeningStop = async_channel::Receiver<Result<(), String>>;
 
 pub(crate) struct StationTrackEnded {
     pub entry: QueueEntry,
@@ -211,6 +223,7 @@ pub(crate) struct Playback {
     #[cfg(feature = "capture")]
     silent_volume_commands: Vec<f64>,
     worker: Option<Worker>,
+    listening_checkpoints: Vec<ListeningCheckpoint>,
     queue: Queue,
     queued_selection_revision: u64,
     frame: Frame,
@@ -780,6 +793,24 @@ impl Playback {
             || self.frame.sleep_timer.is_some()
     }
 
+    pub(crate) fn take_listening_checkpoints(&mut self) -> Vec<ListeningCheckpoint> {
+        let mut checkpoints = std::mem::take(&mut self.listening_checkpoints);
+        if let Some(worker) = &self.worker {
+            checkpoints.extend(worker.take_listening_checkpoints());
+        }
+        checkpoints
+    }
+
+    pub(crate) fn checkpoint_listening(&self) -> Option<ListeningStop> {
+        self.worker.as_ref()?.checkpoint_listening()
+    }
+
+    pub(crate) fn release_listening_checkpoint(&self) {
+        if let Some(worker) = &self.worker {
+            worker.release_listening_checkpoint();
+        }
+    }
+
     pub(crate) fn poll(&mut self) -> PollChange {
         let Some(worker) = &self.worker else {
             return PollChange::None;
@@ -832,10 +863,17 @@ impl Playback {
         self.frame = frame;
         let first_sound = self.reported_generation != Some(self.generation);
         self.report_start();
-        if halted && !completed && self.current().is_some() && self.frame.status == Status::Idle {
+        if (halted || self.frame.checkpoint_stopped)
+            && !self.frame.completed
+            && self.current().is_some()
+            && self.frame.status == Status::Idle
+        {
             self.resume_position = Some(self.frame.position);
         }
-        self.report_collection_progress(completed, paused || halted || first_sound);
+        self.report_collection_progress(
+            completed,
+            paused || halted || first_sound || self.frame.checkpoint_stopped,
+        );
         if completed {
             self.completed_listening = self.listening_sample_in(ListeningPhase::Ended);
             if self.video_holds_audio {
@@ -843,7 +881,7 @@ impl Playback {
                 return PollChange::Transport;
             }
             self.report_station_end(false);
-            if self.frame.sleep_halted {
+            if self.frame.sleep_halted || self.frame.checkpoint_stopped {
                 return PollChange::Transport;
             }
             if self.repeat == Repeat::One {
@@ -907,9 +945,10 @@ impl Playback {
         frame.sleep_timer = frame
             .sleep_timer
             .filter(|timer| timer.for_generation(self.generation));
-        let resume_position =
-            (frame.sleep_halted && !frame.completed && frame.status == Status::Idle)
-                .then_some(frame.position);
+        let resume_position = ((frame.sleep_halted || frame.checkpoint_stopped)
+            && !frame.completed
+            && frame.status == Status::Idle)
+            .then_some(frame.position);
         frame.completed = false;
         self.frame = frame;
         self.resume_position = None;
@@ -971,7 +1010,9 @@ impl Playback {
 
     fn report_collection_progress(&mut self, completed: bool, force: bool) {
         if self.reported_generation != Some(self.generation)
-            || !completed && !matches!(self.frame.status, Status::Playing | Status::Paused)
+            || !completed
+                && !self.frame.checkpoint_stopped
+                && !matches!(self.frame.status, Status::Playing | Status::Paused)
         {
             return;
         }
@@ -1044,6 +1085,7 @@ impl Playback {
         self.frame.seekable = false;
         self.frame.error = None;
         self.frame.completed = false;
+        self.frame.checkpoint_stopped = false;
         self.frame.sleep_halted = false;
         self.frame.sleep_timer = self
             .frame
@@ -1142,7 +1184,10 @@ impl Playback {
     }
 
     fn engine_failed(&mut self, error: &str) {
-        self.worker = None;
+        if let Some(worker) = self.worker.take() {
+            self.listening_checkpoints
+                .extend(worker.take_listening_checkpoints());
+        }
         self.frame.sequence = self.sequence;
         self.frame.discovering_renderers = false;
         self.frame.sleep_timer = None;

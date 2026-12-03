@@ -1,35 +1,48 @@
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
+    io::ErrorKind,
     sync::{Arc, Weak},
+    time::Duration,
 };
 
 use gpui::{Context, Task};
 
 use crate::{
     playback::{
-        CollectionPlan, CollectionProgressUpdate, QueueResumePlan, QueueResumeUpdate, SoundStarted,
+        CollectionPlan, CollectionProgressUpdate, ListeningCheckpoint, QueueResumePlan,
+        QueueResumeUpdate, SoundStarted,
     },
-    storage::Store,
+    storage::{Store, StoreError},
 };
 
 use super::{MainView, Page};
+
+const STATISTICS_RETRY_DELAYS: [Duration; 2] =
+    [Duration::from_millis(150), Duration::from_millis(500)];
+const STATISTICS_SAVE_NOTICE: &str =
+    "Не удалось сохранить статистику. Замеры остаются в очереди до повторной попытки закрытия.";
 
 enum Write {
     Track(Box<SoundStarted>),
     Collection(CollectionProgressUpdate),
     Queue(QueueResumeUpdate),
+    Statistics(Arc<[ListeningCheckpoint]>),
 }
 
 enum Saved {
     Track,
     Collection(Arc<CollectionPlan>),
     Queue(Arc<QueueResumePlan>),
+    Statistics,
 }
 
 #[derive(Default)]
 pub(super) struct Journal {
     writes: VecDeque<Write>,
     writer: Option<Task<()>>,
+    checkpoint: Option<Task<()>>,
+    checkpoint_failed: bool,
+    statistics: StatisticsJournal,
     saved_plan: Weak<CollectionPlan>,
     saved_queue: Weak<QueueResumePlan>,
 }
@@ -37,6 +50,89 @@ pub(super) struct Journal {
 impl Journal {
     pub(super) fn is_writing(&self) -> bool {
         self.writer.is_some()
+            || self.checkpoint.is_some()
+            || self.checkpoint_failed
+            || self.statistics.has_pending()
+    }
+}
+
+#[derive(Default)]
+struct StatisticsJournal {
+    queued: BTreeMap<(String, chrono::NaiveDate), ListeningCheckpoint>,
+    pending: Option<Arc<[ListeningCheckpoint]>>,
+    attempts: usize,
+    suspended: bool,
+}
+
+impl StatisticsJournal {
+    fn has_pending(&self) -> bool {
+        self.pending.is_some() || !self.queued.is_empty()
+    }
+
+    fn push(&mut self, checkpoints: &[ListeningCheckpoint]) {
+        for checkpoint in checkpoints {
+            let key = (checkpoint.play_id.clone(), checkpoint.day);
+            if self
+                .queued
+                .get(&key)
+                .is_none_or(|queued| queued.listened_ms < checkpoint.listened_ms)
+            {
+                self.queued.insert(key, checkpoint.clone());
+            }
+        }
+    }
+
+    fn next(&mut self) -> Option<Arc<[ListeningCheckpoint]>> {
+        if self.suspended || !self.has_pending() {
+            return None;
+        }
+        Some(Arc::clone(self.pending.get_or_insert_with(|| {
+            std::mem::take(&mut self.queued).into_values().collect()
+        })))
+    }
+
+    fn committed(&mut self) {
+        self.pending = None;
+        self.attempts = 0;
+    }
+
+    fn failed(&mut self, error: &StoreError) -> Option<Duration> {
+        if temporary_statistics_error(error)
+            && let Some(&delay) = STATISTICS_RETRY_DELAYS.get(self.attempts)
+        {
+            self.attempts += 1;
+            return Some(delay);
+        }
+        self.suspended = true;
+        None
+    }
+
+    fn resume(&mut self) {
+        if self.suspended {
+            self.suspended = false;
+            self.attempts = 0;
+        }
+    }
+}
+
+fn temporary_statistics_error(error: &StoreError) -> bool {
+    match error {
+        StoreError::Sqlite(rusqlite::Error::SqliteFailure(error, _)) => matches!(
+            error.code,
+            rusqlite::ErrorCode::DatabaseBusy
+                | rusqlite::ErrorCode::DatabaseLocked
+                | rusqlite::ErrorCode::CannotOpen
+        ),
+        StoreError::Io(error) => {
+            matches!(
+                error.kind(),
+                ErrorKind::WouldBlock
+                    | ErrorKind::Interrupted
+                    | ErrorKind::TimedOut
+                    | ErrorKind::ResourceBusy
+            ) || (cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33)))
+        }
+        _ => false,
     }
 }
 
@@ -125,10 +221,92 @@ impl MainView {
         }
     }
 
+    pub(in crate::ui) fn record_listening_checkpoints(
+        &mut self,
+        checkpoints: Arc<[ListeningCheckpoint]>,
+        cx: &mut Context<Self>,
+    ) {
+        if !checkpoints.is_empty() {
+            self.history.journal.statistics.push(&checkpoints);
+            self.start_listening_writer(cx);
+        }
+    }
+
+    pub(in crate::ui) fn checkpoint_listening_on_close(&mut self, cx: &mut Context<Self>) {
+        if self.history.journal.checkpoint.is_some() {
+            return;
+        }
+        self.history.journal.checkpoint_failed = false;
+        if let Some(ready) = self.player.read(cx).checkpoint_listening() {
+            self.history.journal.checkpoint = Some(cx.spawn(async move |view, cx| {
+                let result = ready.recv().await;
+                let _ = view.update(cx, |view, cx| {
+                    view.history.journal.checkpoint = None;
+                    if let Ok(Err(error)) = result {
+                        view.history.journal.checkpoint_failed = true;
+                        let notice =
+                            format!("Не удалось подтвердить остановку воспроизведения. {error}");
+                        view.player
+                            .update(cx, |player, cx| player.show_notice(notice, cx));
+                    }
+                    view.settle_listening_checkpoint(cx);
+                    view.drain_listening_checkpoints(cx);
+                    view.retry_listening_statistics(cx);
+                    view.finish_shutdown(cx);
+                });
+            }));
+        } else {
+            self.drain_listening_checkpoints(cx);
+            self.retry_listening_statistics(cx);
+        }
+    }
+
+    pub(in crate::ui) fn release_listening_checkpoint(&self, cx: &Context<Self>) {
+        self.player.read(cx).release_listening_checkpoint();
+    }
+
+    fn settle_listening_checkpoint(&mut self, cx: &mut Context<Self>) {
+        let (started, collection, queue) = self.player.update(cx, |player, cx| {
+            (
+                player.settle_listening_checkpoint(cx),
+                player.collection_checkpoint(),
+                player.queue_resume_on_close(),
+            )
+        });
+        if let Some(started) = started {
+            self.record_listening(started, cx);
+        }
+        if let Some(update) = collection {
+            self.record_collection_listening(update, cx);
+        }
+        if let Some(update) = queue {
+            self.record_queue_resume(update, cx);
+        }
+    }
+
+    fn retry_listening_statistics(&mut self, cx: &mut Context<Self>) {
+        self.history.journal.statistics.resume();
+        self.start_listening_writer(cx);
+    }
+
+    fn drain_listening_checkpoints(&mut self, cx: &mut Context<Self>) {
+        let checkpoints = self
+            .player
+            .update(cx, |player, _| player.take_listening_checkpoints());
+        self.record_listening_checkpoints(checkpoints.into(), cx);
+    }
+
     fn write_listening(&mut self, write: Write, cx: &mut Context<Self>) {
+        self.history.journal.writes.push_back(write);
+        self.start_listening_writer(cx);
+    }
+
+    fn start_listening_writer(&mut self, cx: &mut Context<Self>) {
         let journal = &mut self.history.journal;
-        journal.writes.push_back(write);
-        if journal.writer.is_some() {
+        if journal.writer.is_some()
+            || (journal.writes.is_empty()
+                && (journal.statistics.suspended || !journal.statistics.has_pending()))
+        {
             return;
         }
         // Journal writes follow playback events in order. Only the first
@@ -136,12 +314,16 @@ impl MainView {
         journal.writer = Some(cx.spawn(async move |view, cx| {
             let mut recorded_tracks = false;
             let mut recorded_collection = false;
+            let mut recorded_statistics = false;
             loop {
                 let operation = view.update(cx, |view, _| {
                     let journal = &mut view.history.journal;
-                    let write = journal.writes.pop_front()?;
+                    let write = journal
+                        .writes
+                        .pop_front()
+                        .or_else(|| journal.statistics.next().map(Write::Statistics))?;
                     let replace_plan = match &write {
-                        Write::Track(_) => false,
+                        Write::Track(_) | Write::Statistics(_) => false,
                         Write::Collection(update) => {
                             journal.saved_plan.as_ptr() != Arc::as_ptr(&update.plan)
                         }
@@ -154,6 +336,7 @@ impl MainView {
                 let Ok(Some((write, replace_plan))) = operation else {
                     break;
                 };
+                let statistics = matches!(&write, Write::Statistics(_));
                 let result = crate::runtime::database()
                     .spawn(move || {
                         let store = Store::open_default()?;
@@ -169,6 +352,10 @@ impl MainView {
                             Write::Queue(update) => {
                                 store.save_queue_resume(&update, replace_plan)?;
                                 Ok(Saved::Queue(update.plan))
+                            }
+                            Write::Statistics(checkpoints) => {
+                                store.write_listening_stats(&checkpoints)?;
+                                Ok(Saved::Statistics)
                             }
                         }
                     })
@@ -186,6 +373,32 @@ impl MainView {
                         });
                     }
                     Ok(Saved::Track) => recorded_tracks = true,
+                    Ok(Saved::Statistics) => {
+                        recorded_statistics = true;
+                        let _ = view.update(cx, |view, cx| {
+                            view.history.journal.statistics.committed();
+                            view.player.update(cx, |player, cx| {
+                                player.clear_notice(STATISTICS_SAVE_NOTICE, cx)
+                            });
+                        });
+                    }
+                    Err(error) if statistics => {
+                        let Ok(delay) = view.update(cx, |view, cx| {
+                            let delay = view.history.journal.statistics.failed(&error);
+                            if delay.is_none() {
+                                eprintln!("Не удалось сохранить статистику Mediadeka: {error}");
+                                view.player.update(cx, |player, cx| {
+                                    player.show_notice(STATISTICS_SAVE_NOTICE.into(), cx)
+                                });
+                            }
+                            delay
+                        }) else {
+                            break;
+                        };
+                        if let Some(delay) = delay {
+                            cx.background_executor().timer(delay).await;
+                        }
+                    }
                     Err(error) => eprintln!("Не удалось записать историю Mediadeka: {error}"),
                 }
             }
@@ -196,8 +409,85 @@ impl MainView {
                 {
                     view.read_listening(recorded_tracks, cx);
                 }
+                if recorded_statistics {
+                    view.refresh_listening_stats(cx);
+                }
+                if recorded_tracks {
+                    view.smart_history_changed(cx);
+                }
                 view.finish_shutdown(cx);
             });
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::playlist::{PlaylistKey, PlaylistTrack};
+
+    fn checkpoint(listened_ms: u64) -> ListeningCheckpoint {
+        ListeningCheckpoint {
+            play_id: "play".into(),
+            day: chrono::NaiveDate::from_ymd_opt(2026, 12, 3).unwrap(),
+            listened_ms,
+            playlist: PlaylistKey::Local(1),
+            track: PlaylistTrack {
+                id: "track".into(),
+                title: "Track".into(),
+                artist: "Artist".into(),
+                artists: Vec::new(),
+                artist_credits: Vec::new(),
+                album: None,
+                album_ref: None,
+                artwork: None,
+                added: None,
+                duration: None,
+                media: None,
+            },
+            account: None,
+            metadata_account: None,
+        }
+    }
+
+    #[test]
+    fn statistics_busy_retries_keep_the_exact_in_flight_batch_until_commit() {
+        let mut journal = StatisticsJournal::default();
+        journal.push(&[checkpoint(100)]);
+        let first = journal.next().unwrap();
+        journal.push(&[checkpoint(800), checkpoint(200)]);
+
+        let busy = StoreError::Sqlite(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+            None,
+        ));
+        for wait in STATISTICS_RETRY_DELAYS {
+            assert_eq!(journal.failed(&busy), Some(wait));
+            assert!(Arc::ptr_eq(&first, &journal.next().unwrap()));
+        }
+        assert_eq!(journal.failed(&busy), None);
+        assert!(journal.next().is_none());
+        assert!(journal.has_pending());
+
+        journal.resume();
+        assert!(Arc::ptr_eq(&first, &journal.next().unwrap()));
+        journal.committed();
+        let next = journal.next().unwrap();
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].listened_ms, 800);
+        journal.committed();
+        assert!(!journal.has_pending());
+    }
+
+    #[test]
+    fn statistics_permanent_error_suspends_without_discarding_the_batch() {
+        let mut journal = StatisticsJournal::default();
+        journal.push(&[checkpoint(100)]);
+        let first = journal.next().unwrap();
+        assert_eq!(journal.failed(&StoreError::InvalidData), None);
+        assert!(journal.next().is_none());
+        assert!(journal.has_pending());
+        journal.resume();
+        assert!(Arc::ptr_eq(&first, &journal.next().unwrap()));
     }
 }

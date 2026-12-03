@@ -1,5 +1,6 @@
 #[cfg(windows)]
 mod acceptance;
+mod provenance;
 
 use std::{
     io::{BufRead, BufReader, Write},
@@ -135,6 +136,7 @@ fn result(directory: &Path, codec: &str, bitrate: u32) -> Verified {
         path,
         quality: AudioQuality::new(codec.into(), Some(bitrate), 48_000),
         declared: Vec::new(),
+        account: None,
     }
 }
 

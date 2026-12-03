@@ -110,7 +110,7 @@ fn windows_stage5_two_originals_start_then_improve_and_replay_offline() {
                 let mut candidate = DownloadCandidate::new(fixture.url.clone());
                 candidate.bytes = fixture.bytes;
                 candidate.sha1 = fixture.sha1;
-                Ok(candidate)
+                Ok((candidate, None))
             };
             Plan {
                 store: store.clone(),

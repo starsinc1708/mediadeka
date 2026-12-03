@@ -11,7 +11,7 @@ use crate::{
         Media, PlaylistKey,
         library::{ChangeError, LocalChange, LocalChanged, local_playlists},
     },
-    storage::{ImportProgress, is_m3u_path},
+    storage::{ImportProgress, Store, is_m3u_path},
     ui::workspace::{LibraryTab, Page, PageState, PlaylistLocation, Route},
 };
 
@@ -88,6 +88,72 @@ impl MainView {
 
     pub(super) fn add_files_to_playlist(&mut self, id: i64, cx: &mut Context<Self>) {
         self.choose_local_import(ImportPaths::Files, Some(id), cx);
+    }
+
+    pub(super) fn export_local_playlist(&mut self, id: i64, cx: &mut Context<Self>) {
+        if self.playlist.local_busy {
+            return;
+        }
+        let Some(playlist) = self
+            .playlist
+            .open
+            .as_ref()
+            .filter(|open| open.target.key == PlaylistKey::Local(id))
+            .and_then(|open| open.playlist())
+        else {
+            return;
+        };
+        let name: String = playlist
+            .name
+            .chars()
+            .take(100)
+            .map(|character| {
+                if character.is_control() || "<>:\"/\\|?*".contains(character) {
+                    '_'
+                } else {
+                    character
+                }
+            })
+            .collect();
+        let name = format!("Плейлист — {}.m3u8", name.trim_end_matches([' ', '.']));
+        let directory = std::env::home_dir().unwrap_or_default();
+        let path = cx.prompt_for_new_path(&directory, Some(&name));
+        self.playlist.local_busy = true;
+        self.playlist.notice = None;
+        self.playlist.local_task = Some(cx.spawn(async move |view, cx| {
+            let result = match path.await {
+                Ok(Ok(Some(path))) => {
+                    let playlist = crate::runtime::database()
+                        .spawn(move || Store::open_default()?.local_playlist(id))
+                        .await;
+                    match playlist {
+                        Ok(Some(playlist)) => crate::runtime::disk()
+                            .spawn(move || Store::write_m3u8(&playlist, &path))
+                            .await
+                            .map(|()| Some("Плейлист сохранён в M3U8.".to_owned()))
+                            .map_err(|error| error.to_string()),
+                        Ok(None) => Err("Плейлист больше недоступен.".to_owned()),
+                        Err(error) => Err(error.to_string()),
+                    }
+                }
+                Ok(Ok(None)) => Ok(None),
+                Ok(Err(error)) => Err(format!("Не удалось открыть сохранение файла. {error}")),
+                Err(_) => Err("Диалог сохранения файла завершился без ответа.".to_owned()),
+            };
+            let _ = view.update(cx, |view, cx| {
+                view.playlist.local_busy = false;
+                if view.shows_import_destination(Some(id)) {
+                    view.playlist.notice = match result {
+                        Ok(notice) => notice,
+                        Err(error) => Some(format!("Не удалось экспортировать плейлист. {error}")),
+                    };
+                }
+                view.refresh_folder_playlist_list(cx);
+                view.finish_shutdown(cx);
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
 
     fn choose_local_import(
@@ -380,7 +446,7 @@ impl MainView {
                         view.refresh_pins(cx);
                     }
                     Ok(LocalChanged::Appended(id, snapshot)) => {
-                        view.finish_local_tracks_change(id, snapshot, preview, cx);
+                        view.finish_local_tracks_change(id, snapshot, preview, false, cx);
                     }
                     Ok(LocalChanged::TrackRemoved {
                         id,
@@ -392,7 +458,7 @@ impl MainView {
                                 .update(cx, |bar, cx| bar.remove_unlisted_local_file(&path, cx));
                             view.remove_unlisted_library_row(path, cx);
                         }
-                        view.finish_local_tracks_change(id, playlist, preview, cx);
+                        view.finish_local_tracks_change(id, playlist, preview, false, cx);
                     }
                     Ok(LocalChanged::ConnectedFolder(_, name)) => {
                         view.playlist.folder_notice = Some(format!("Подключена папка «{name}»."));
@@ -436,11 +502,21 @@ impl MainView {
         cx.notify();
     }
 
+    pub(super) fn finish_manual_playlist_membership(
+        &mut self,
+        id: i64,
+        snapshot: Arc<Snapshot>,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_local_tracks_change(id, snapshot, None, true, cx);
+    }
+
     fn finish_local_tracks_change(
         &mut self,
         id: i64,
         snapshot: Arc<Snapshot>,
         pending: Option<PendingEdit>,
+        preserve_menu: bool,
         cx: &mut Context<Self>,
     ) {
         let ui = &mut self.playlist;
@@ -492,12 +568,18 @@ impl MainView {
             }
             ui.restore_playlist_selection();
             ui.pending_selection = None;
-            ui.menu = None;
+            if !preserve_menu {
+                ui.menu = None;
+            }
             ui.project(false, cx);
         }
         self.sync_library_local_playlists(cx);
         self.refresh_local_playlists(cx);
-        self.refresh_library(cx);
+        if preserve_menu {
+            self.refresh_local_folder_library(cx);
+        } else {
+            self.refresh_library(cx);
+        }
     }
 
     pub(super) fn refresh_local_playlists(&mut self, cx: &mut Context<Self>) {

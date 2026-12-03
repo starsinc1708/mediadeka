@@ -186,7 +186,11 @@ impl MainView {
     pub(in crate::ui) fn library_location(&self, cx: &App) -> LibraryLocation {
         let library = &self.music.collections;
         LibraryLocation {
-            query: self.music.filter.read(cx).text(),
+            query: if self.music_page() == Page::SmartPlaylist {
+                String::new()
+            } else {
+                self.music.filter.read(cx).text()
+            },
             scroll: library.scroll(),
             ..library.location.clone()
         }
@@ -220,8 +224,95 @@ impl MainView {
         self.sync_library_local_playlists(cx);
     }
 
+    pub(in crate::ui) fn open_smart_collection(&mut self, cx: &mut Context<Self>) {
+        let location = match self.workspace.routes.state() {
+            PageState::Library(location) => location.clone(),
+            _ => Default::default(),
+        };
+        self.music.collections.init(location, cx);
+        self.music.collections.library_pages = Some(Default::default());
+        self.load_music_collections(LibraryTab::Tracks, cx);
+        self.rebuild_active_library(cx);
+    }
+
+    pub(in crate::ui) fn rebuild_smart_collection(&mut self, cx: &mut Context<Self>) {
+        if self.smart_playlist().is_some() {
+            self.rebuild_active_library(cx);
+        }
+    }
+
+    pub(in crate::ui) fn reset_smart_collection(&mut self, cx: &mut Context<Self>) {
+        self.schedule_smart_expiry(None, cx);
+        if self.music.collections.revoke_library_projection() {
+            self.reset_list_prefetch(cx);
+            self.dismiss_library_track_menu(cx);
+        }
+        self.rebuild_smart_collection(cx);
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn refresh_smart_accounts(&mut self, cx: &mut Context<Self>) {
+        if self.music_page() != Page::SmartPlaylist || self.smart_playlist().is_none() {
+            return;
+        }
+        let current: Vec<_> = self
+            .state
+            .home_view()
+            .into_iter()
+            .flat_map(|(home, _)| &home.accounts)
+            .map(|account| (account.provider, account.profile.id.clone()))
+            .collect();
+        let library = &mut self.music.collections;
+        let active = |scope: &Scope| match scope {
+            Scope::Local => true,
+            Scope::Provider { provider, profile } => current
+                .iter()
+                .any(|(id, name)| provider == id && profile == name),
+        };
+        library
+            .sources
+            .retain(|_, source| source.entries.iter().all(|entry| active(&entry.key.0)));
+        library.changes.retain(|key, _| active(&key.0));
+        self.refresh_library(cx);
+        self.reset_smart_collection(cx);
+    }
+
+    pub(in crate::ui) fn invalidate_smart_account(
+        &mut self,
+        provider: ProviderId,
+        profile: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.music_page() != Page::SmartPlaylist || self.smart_playlist().is_none() {
+            return;
+        }
+        let library = &mut self.music.collections;
+        let revoked = |scope: &Scope| {
+            matches!(
+                scope,
+                Scope::Provider { provider: id, profile: name }
+                    if *id == provider && profile.is_none_or(|profile| profile == name)
+            )
+        };
+        if library.sources.get(&provider).is_some_and(|source| {
+            profile.is_none() || source.entries.iter().any(|entry| revoked(&entry.key.0))
+        }) {
+            library.sources.remove(&provider);
+        }
+        library.changes.retain(|key, _| !revoked(&key.0));
+        self.reset_smart_collection(cx);
+    }
+
+    fn active_collection_tab(&self) -> Option<LibraryTab> {
+        if self.smart_playlist().is_some() {
+            Some(LibraryTab::Tracks)
+        } else {
+            self.music_page().library_tab()
+        }
+    }
+
     pub(in crate::ui) fn refresh_library(&mut self, cx: &mut Context<Self>) {
-        if let Some(tab) = self.music_page().library_tab() {
+        if let Some(tab) = self.active_collection_tab() {
             self.music.request = None;
             self.load_music_collections(tab, cx);
         }
@@ -229,8 +320,7 @@ impl MainView {
 
     pub(in crate::ui) fn refresh_local_folder_library(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self
-            .music_page()
-            .library_tab()
+            .active_collection_tab()
             .filter(|tab| *tab != LibraryTab::Playlists)
         else {
             return;
@@ -238,12 +328,14 @@ impl MainView {
         let library = &mut self.music.collections;
         library.local_read += 1;
         let read = library.local_read;
+        let selection = self.workspace.routes.selection().0;
         library.folder_refresh = Some(cx.spawn(async move |view, cx| {
             let result = crate::runtime::database()
                 .spawn(move || read_local_library(&Store::open_default()?, tab.kind()))
                 .await;
             let _ = view.update(cx, |view, cx| {
-                if view.music_page().library_tab() != Some(tab)
+                if view.workspace.routes.selection().0 != selection
+                    || view.active_collection_tab() != Some(tab)
                     || view.music.collections.local_read != read
                 {
                     return;
@@ -262,7 +354,7 @@ impl MainView {
     }
 
     pub(in crate::ui) fn apply_library_like(&mut self, change: LikeChange, cx: &mut Context<Self>) {
-        if self.music_page() != Page::Tracks
+        if self.active_collection_tab() != Some(LibraryTab::Tracks)
             || matches!(&change.key.0, Scope::Provider { provider, profile }
                 if !self.library_profile_is_current(*provider, profile))
         {
@@ -285,21 +377,23 @@ impl MainView {
         path: String,
         cx: &mut Context<Self>,
     ) {
-        if self.music_page() != Page::Tracks {
+        if self.active_collection_tab() != Some(LibraryTab::Tracks) {
             return;
         }
         let library = &mut self.music.collections;
         library
             .changes
             .insert(EntryKey(Scope::Local, EntryId::Source(path)), None);
-        if library.revoke_library_projection() {
+        if self.smart_playlist().is_some() {
+            self.reset_smart_collection(cx);
+        } else if self.music.collections.revoke_library_projection() {
             self.reset_list_prefetch(cx);
             self.dismiss_library_track_menu(cx);
         }
     }
 
     pub(in crate::ui) fn refresh_library_downloads(&mut self, cx: &mut Context<Self>) {
-        if self.music_page() != Page::Tracks {
+        if self.active_collection_tab() != Some(LibraryTab::Tracks) {
             return;
         }
         self.music.collections.download_refresh = Some(cx.spawn(async |view, cx| {

@@ -24,6 +24,7 @@ use crate::{
 use super::MatchLinks;
 
 mod recordings;
+mod smart;
 #[cfg(test)]
 mod sql_projection_tests;
 
@@ -299,6 +300,7 @@ struct Member {
     batch: Arc<[Entry]>,
     index: usize,
     cached: bool,
+    selectable: bool,
 }
 
 impl Member {
@@ -331,10 +333,9 @@ impl LibraryRow {
     }
 
     pub(crate) fn entry(&self, scopes: &[Scope]) -> &Entry {
-        let mut members = self
-            .members
-            .iter()
-            .filter(|member| scopes.is_empty() || scopes.contains(&member.entry().key.0));
+        let mut members = self.members.iter().filter(|member| {
+            member.selectable && (scopes.is_empty() || scopes.contains(&member.entry().key.0))
+        });
         members
             .clone()
             .find(|member| member.downloaded())
@@ -418,6 +419,7 @@ pub(crate) struct LibraryGeneration {
     pub only_downloaded: bool,
     pub total: usize,
     pub results: LibraryResults,
+    next_smart_refresh_at: Option<i64>,
 }
 
 impl LibraryGeneration {
@@ -457,6 +459,7 @@ impl LibraryGeneration {
             group: group.cloned(),
             only_downloaded: downloaded,
             total: summary.total,
+            next_smart_refresh_at: None,
             results: LibraryResults {
                 #[cfg(test)]
                 visible: Vec::new(),
@@ -572,6 +575,7 @@ impl LibraryIndex {
                             artist_sort: &entry.subtitle_sort,
                             album_sort: &entry.album_sort,
                             downloaded: member.downloaded(),
+                            selectable: member.selectable,
                         }
                     });
                     (index, row.added, row.downloaded, members)
@@ -591,6 +595,15 @@ impl LibraryIndex {
         matches: &MatchLinks,
         changes: &BTreeMap<EntryKey, Option<Arc<[Entry]>>>,
     ) -> Self {
+        Self::build_filtered(batches, matches, changes, |_| true)
+    }
+
+    fn build_filtered(
+        batches: impl IntoIterator<Item = Arc<[Entry]>>,
+        matches: &MatchLinks,
+        changes: &BTreeMap<EntryKey, Option<Arc<[Entry]>>>,
+        include: impl Fn(&Entry) -> bool,
+    ) -> Self {
         let mut members = Vec::new();
         let mut keys = HashSet::new();
         for batch in batches {
@@ -606,21 +619,26 @@ impl LibraryIndex {
                     }
                     _ => (batch.clone(), index),
                 };
-                members.push(Member {
-                    batch,
-                    index,
-                    cached: false,
-                });
+                if include(&batch[index]) {
+                    members.push(Member {
+                        batch,
+                        index,
+                        cached: false,
+                        selectable: true,
+                    });
+                }
             }
         }
         for (key, entries) in changes {
             if !keys.contains(key)
                 && let Some(entries) = entries
+                && include(&entries[0])
             {
                 members.push(Member {
                     batch: entries.clone(),
                     index: 0,
                     cached: false,
+                    selectable: true,
                 });
             }
         }

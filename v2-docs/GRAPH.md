@@ -17,6 +17,9 @@ flowchart TD
     soloist[integrations.soloist]
     credentials[security.credentials]
     library[media.local-library]
+    smartPlaylists[media.smart-playlists]
+    listeningHistory[media.listening-history]
+    statisticsScope[decision.listening-statistics-scope]
     sound[media.desktop-sound]
     android[media.android-playback]
     androidTv[media.android-tv]
@@ -51,6 +54,14 @@ flowchart TD
     credentials --> database
     library --> database
     library --> executors
+    smartPlaylists --> database
+    smartPlaylists --> listeningHistory
+    listeningHistory --> database
+    listeningHistory --> executors
+    statisticsScope --> listeningHistory
+    statisticsScope --> cache
+    shutdown --> listeningHistory
+    shutdown --> dlna
     sound --> executors
     sound --> database
     sound --> dlna
@@ -63,6 +74,7 @@ flowchart TD
     navigation --> executors
     navigation --> database
     navigation --> boundaries
+    navigation --> smartPlaylists
     interaction --> executors
     interaction --> provider
     interaction --> database
@@ -79,6 +91,8 @@ flowchart TD
     testing --> dlna
     testing --> sound
     testing --> androidTv
+    testing --> smartPlaylists
+    testing --> listeningHistory
     gates --> testing
     gates --> interaction
     directive -.-> gates
@@ -87,6 +101,7 @@ flowchart TD
     userActions --> orchestration
     userActions --> dlna
     userActions --> updates
+    userActions --> provider
 ```
 
 Пунктирные обратные связи вычисляются из `depends_on` спецификаций; `used_by` в

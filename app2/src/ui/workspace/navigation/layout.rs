@@ -81,7 +81,7 @@ impl SidebarLayout {
     pub(super) fn current(self, page: Page) -> Page {
         match page {
             Page::Albums | Page::Artists if self != Self::Full => Page::Tracks,
-            Page::Playlist => Page::Playlists,
+            Page::Playlist | Page::SmartPlaylist => Page::Playlists,
             page => page,
         }
     }

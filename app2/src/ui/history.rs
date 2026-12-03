@@ -5,6 +5,7 @@ use std::ops::Range;
 
 mod fluid;
 mod jobs;
+mod statistics;
 
 use crate::{
     playback::{QueueEntry, SoundDetails, SoundSource, can_resolve},
@@ -652,6 +653,7 @@ pub(super) struct HistoryUi {
     pending: Option<ListOffset>,
     pub(super) collections: Vec<CollectionRecord>,
     journal: jobs::Journal,
+    statistics: statistics::StatisticsUi,
 }
 
 impl HistoryUi {
@@ -673,6 +675,7 @@ impl Default for HistoryUi {
             pending: None,
             collections: Vec::new(),
             journal: jobs::Journal::default(),
+            statistics: statistics::StatisticsUi::default(),
         }
     }
 }
@@ -818,6 +821,7 @@ impl MainView {
         self.history.pending =
             offset.filter(|offset| offset.item_ix > 0 || offset.offset_in_item > px(0.));
         self.load_history(cx);
+        self.refresh_listening_stats(cx);
     }
 
     pub(super) fn history_position(&self) -> ListOffset {
@@ -829,6 +833,28 @@ impl MainView {
     }
 
     pub(in crate::ui) fn history_view(
+        &self,
+        margin: f32,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .child(self.history_sections(margin, cx))
+            .child(if self.history.statistics.is_open() {
+                self.listening_stats_view(margin, window, cx)
+                    .into_any_element()
+            } else {
+                self.history_journal_view(margin, window, cx)
+                    .into_any_element()
+            })
+    }
+
+    fn history_journal_view(
         &self,
         margin: f32,
         window: &Window,
@@ -971,7 +997,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.music_page() != Page::History {
+        if self.music_page() != Page::History || self.history.statistics.is_open() {
             return false;
         }
         let Some((index, target)) = window

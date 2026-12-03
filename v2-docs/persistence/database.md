@@ -6,7 +6,9 @@ sources:
   - app2/src/storage.rs
   - app2/src/storage/credential_cleanup.rs
   - app2/src/storage/home_cache.rs
+  - app2/src/storage/history.rs
   - app2/src/storage/library_projection.rs
+  - app2/src/storage/listening_stats.rs
   - app2/src/music/library/index/recordings.rs
   - app2/src/storage/lyrics.rs
   - app2/src/storage/music.rs
@@ -14,6 +16,8 @@ sources:
   - app2/src/storage/playlists.rs
   - app2/src/storage/playlists/imports/cache.rs
   - app2/src/storage/queue_resume.rs
+  - app2/src/storage/recommendations.rs
+  - app2/src/storage/smart_playlists.rs
   - app2/src/storage/sound_cache.rs
   - app2/src/storage/sound_preferences.rs
   - app2/src/storage/video_resume.rs
@@ -22,6 +26,8 @@ used_by:
   - gui.desktop-controls
   - runtime.graceful-shutdown
   - media.local-library
+  - media.smart-playlists
+  - media.listening-history
   - media.desktop-sound
   - media.local-video
   - gui.navigation
@@ -71,6 +77,28 @@ journal_mode = WAL;
   Транзакция публикации удаляет новую цель из staging и добавляет
   заменённую цель в cleanup. Протокол описан в [спецификации vault](../security/credentials.md).
 - `local_playlist.revision` растёт при изменении состава или порядка.
+- `smart_playlist` содержит имя и версионированный набор правил без сохранённого
+  состава. Выборка строится из текущей медиатеки. Миграция создаёт отдельную
+  таблицу без преобразования ручных плейлистов.
+- Статистика хранит отдельно воспроизведения, накопления по датам и кредиты
+  исполнителей. Существующий журнал не участвует в заполнении новых таблиц.
+  Строка воспроизведения хранит пары провайдера и профиля звука и метаданных.
+  Чекпоинт сверяет обе действующие привязки внутри транзакции.
+  `(play_id, day)` хранит наибольшее подтверждённое накопление. Покрытие,
+  недельные итоги и рейтинги читают `visible_listening_stats_day`.
+  Представление сверяет оба профиля с `listening_stats_active_profile`.
+  Отключение аккаунта удаляет воспроизведения по обеим ролям, дневные
+  накопления и кредиты удаляются каскадно.
+- `recommendation_reaction` хранит последнее действие по известному
+  идентификатору. `visible_hidden_recommendation` включает только скрытия
+  без профиля и скрытия действующей привязки `account_source`. Пометка
+  `music_revoked` для её текущих credentials скрывает строки и запрещает их
+  отмену до восстановления доступа. Добавление скрытия сверяет привязку
+  в самой SQL-записи. Миграция
+  добавляет необязательные подписи трека и исполнителя; у старой строки
+  без подписи виден ID. Выборка идёт от новых действий к старым по `ordinal`.
+  Отмена по этому ключу удаляет только то скрытие, которое ещё входит
+  в представление. Повторное скрытие получает новый ключ.
 - `sound_cache_origin` хранит принадлежность файла provider/profile/playlist.
   Публикация с профилем требует существующей привязки к `account_source`
   в той же транзакции, которая изменяет индекс кэша.
@@ -130,8 +158,10 @@ journal_mode = WAL;
 | Аккаунты | `account`, `startup`, `account_source`, `credential_staging`, `credential_cleanup`, `music_revoked` |
 | Избранное | `liked_local_record`, `liked_remote_change`, `confirmed_track_link`, `like_destinations` |
 | Каталог | `home_cache`, `music_snapshot`, `music_match`, `music_public_alias` |
-| Медиатека | `local_playlist`, `local_playlist_folder`, `local_playlist_track`, `favorite_track`, `local_tag_cache`, `local_tag_cache_budget` |
+| Медиатека | `local_playlist`, `local_playlist_folder`, `local_playlist_track`, `favorite_track`, `local_tag_cache`, `local_tag_cache_budget`, `smart_playlist` |
 | История | `listening_history`, `collection_listening`, `queue_resume`, `local_video_resume` |
+| Статистика | `listening_stats_play`, `listening_stats_day`, `listening_stats_credit`, представления `visible_listening_stats_day` и `listening_stats_active_profile` |
+| Рекомендации | `recommendation_reaction`, представление `visible_hidden_recommendation` |
 | Панель | `pinned_object`, `right_panel` |
 | Восстановление записей интерфейса | `local_change`, `invalid_local_change` |
 | Звук | `sound_cache`, `sound_cache_garbage`, `sound_cache_origin` |

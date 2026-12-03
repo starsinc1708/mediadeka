@@ -1,5 +1,7 @@
+mod exports;
 mod folders;
 mod imports;
+pub(super) mod membership;
 
 use std::{
     collections::HashSet,
@@ -10,6 +12,7 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use std::sync::atomic::Ordering;
 
@@ -33,6 +36,17 @@ pub(super) const LOCAL_PATH_NOCASE_MIGRATION: &str =
 pub(super) const LIBRARY_ORDER_MIGRATION: &str =
     "CREATE INDEX local_playlist_track_added ON local_playlist_track(added, playlist_id, ordinal);";
 pub(super) const LOCAL_PLAYLIST_REVISION_MIGRATION: &str = "ALTER TABLE local_playlist ADD COLUMN revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0);";
+
+const M3U_BYTES_LIMIT: usize = 8 * 1024 * 1024;
+const M3U_TRACK_METADATA_PREFIX: &str = "#MEDIADEKA-TRACK-V1:";
+
+#[derive(Deserialize, Serialize)]
+struct M3uTrackMetadata {
+    title: String,
+    artist: String,
+    album: Option<String>,
+    duration: Option<u32>,
+}
 
 pub(super) const MIGRATION: &str = "CREATE TABLE local_playlist (
         id INTEGER PRIMARY KEY AUTOINCREMENT,

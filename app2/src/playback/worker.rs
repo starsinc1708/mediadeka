@@ -1,5 +1,6 @@
+use std::collections::BTreeMap;
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc,
 };
@@ -8,8 +9,8 @@ use std::time::{Duration, Instant};
 use async_channel::Receiver;
 
 use super::{
-    AudioDevice, DEFAULT_AUDIO_DEVICE, PollChange, QueueEntry, SleepTimer, SoundDetails,
-    SoundSource, Status,
+    AudioDevice, DEFAULT_AUDIO_DEVICE, ListeningCheckpoint, PollChange, QueueEntry, SleepTimer,
+    SoundDetails, SoundSource, Status,
 };
 
 use super::transitions::{TransitionHandoff, TransitionPlan, TransitionPreferences};
@@ -32,6 +33,7 @@ pub(super) struct Frame {
     pub volume: f64,
     pub seekable: bool,
     pub completed: bool,
+    pub checkpoint_stopped: bool,
     pub handoff: Option<TransitionHandoff>,
     pub sleep_timer: Option<SleepTimer>,
     pub sleep_halted: bool,
@@ -63,6 +65,7 @@ impl Default for Frame {
             volume: 1.,
             seekable: false,
             completed: false,
+            checkpoint_stopped: false,
             handoff: None,
             sleep_timer: None,
             sleep_halted: false,
@@ -92,6 +95,7 @@ impl Frame {
         self.duration = None;
         self.seekable = false;
         self.completed = false;
+        self.checkpoint_stopped = false;
         self.handoff = None;
         self.soloist_setup_required = false;
         self.output = None;
@@ -215,6 +219,8 @@ enum Message {
         epoch: u64,
         event: driver::CastEvent,
     },
+    CheckpointListening(async_channel::Sender<Result<(), String>>),
+    ReleaseListeningCheckpoint,
     Shutdown,
 }
 
@@ -224,6 +230,22 @@ struct Signals {
     transition_requested: AtomicU64,
     closing: AtomicBool,
     soloist: AtomicBool,
+    listening: Mutex<BTreeMap<(String, chrono::NaiveDate), ListeningCheckpoint>>,
+}
+
+impl Signals {
+    fn publish_listening(&self, checkpoints: Vec<ListeningCheckpoint>) {
+        if checkpoints.is_empty() {
+            return;
+        }
+        let mut pending = self
+            .listening
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        for checkpoint in checkpoints {
+            pending.insert((checkpoint.play_id.clone(), checkpoint.day), checkpoint);
+        }
+    }
 }
 
 pub(super) struct Worker {
@@ -234,6 +256,27 @@ pub(super) struct Worker {
 }
 
 impl Worker {
+    pub(super) fn take_listening_checkpoints(&self) -> Vec<ListeningCheckpoint> {
+        let mut pending = self
+            .signals
+            .listening
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        std::mem::take(&mut *pending).into_values().collect()
+    }
+
+    pub(super) fn checkpoint_listening(&self) -> Option<super::ListeningStop> {
+        let (reply, result) = async_channel::bounded(1);
+        self.commands
+            .send(Message::CheckpointListening(reply))
+            .ok()?;
+        Some(result)
+    }
+
+    pub(super) fn release_listening_checkpoint(&self) {
+        let _ = self.commands.send(Message::ReleaseListeningCheckpoint);
+    }
+
     pub(super) fn spawn(volume: f64) -> Result<Self, &'static str> {
         Self::spawn_with_driver(volume, driver::run)
     }

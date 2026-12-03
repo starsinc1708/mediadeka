@@ -210,6 +210,9 @@ impl Driver {
         match &self.transition.prepared {
             Some(Prepared::Gapless { .. }) => {
                 let outgoing = self.outgoing_handoff();
+                if outgoing.is_some() {
+                    self.measured_play = None;
+                }
                 if let Some(Prepared::Gapless { handoff, .. }) = &mut self.transition.prepared {
                     *handoff = outgoing;
                 }
@@ -392,11 +395,10 @@ impl Driver {
 
     fn outgoing_handoff(&mut self) -> Option<TransitionHandoff> {
         let entry_id = self.transition.plan.as_ref()?.id;
-        self.frame.position = self.frame.duration.unwrap_or(self.frame.position);
-        self.listening.sample(&mut self.frame, Instant::now());
+        self.separate_listening(Instant::now());
         Some(TransitionHandoff {
             entry_id,
-            outgoing_position: self.frame.position,
+            outgoing_position: self.frame.duration.unwrap_or(self.frame.position),
             outgoing_listened: self.frame.listened,
         })
     }
@@ -407,6 +409,7 @@ impl Driver {
         };
         self.transition.attempted = false;
         self.frame.handoff = Some(handoff);
+        self.measured_play = None;
         self.listening = ListeningClock::default();
         self.frame.listened = Duration::ZERO;
         self.frame.seek_revision = 0;

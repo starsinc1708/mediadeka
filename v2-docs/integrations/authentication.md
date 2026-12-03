@@ -7,9 +7,11 @@ sources:
   - app2/src/providers/yandex/auth.rs
   - app2/src/providers/spotify.rs
   - app2/src/providers/soundcloud/account.rs
+  - app2/src/state.rs
   - app2/src/state/recovery.rs
   - app2/src/storage/connection_lock.rs
   - app2/src/music/spotify_access.rs
+  - app2/src/ui/connections/yandex.rs
 depends_on:
   - integrations.provider-contract
   - integrations.http-transport
@@ -65,6 +67,14 @@ credentials сразу после успешного обмена токена �
   блокировку площадки в каталоге профиля до чтения текущих credentials и
   удерживает её до завершения записи. Библиотечные операции Spotify используют
   ту же блокировку Spotify.
+- Вход, подключение, переподключение и отключение Яндекс Музыки меняют
+  привязку под той же файловой блокировкой, что и запись видимости плейлиста
+  и отмена скрытия в рекомендациях. Если блокировка остаётся занята, смена
+  привязки завершается с предложением повторить действие. Сетевая операция
+  под блокировкой проверяет ожидаемую привязку и сохранённый признак отзыва,
+  читает credentials и держит блокировку до завершения запроса записи.
+  Смена привязки ждёт на исполнителе сессии и освобождает блокировку до
+  загрузки ленты и возможного восстановления подключения.
 - После чтения vault восстановление сверяет исходный `Account` с текущей
   привязкой до сетевого запроса. При смене привязки запрос завершается
   ошибкой изменившегося аккаунта. Условная запись по `credential_ref`
@@ -126,6 +136,11 @@ flowchart TD
   прежним профилем и прежними возможностями.
 - `state::recovery_tests::recovery_rejects_an_account_snapshot_after_its_binding_is_replaced`
   — чтение актуальных credentials со старым `Account` отклоняется перед сетью.
+- `yandex_mutations_share_connection_order_with_disconnect_and_reconnect` —
+  локальный HTTP-сервер останавливает проверку плейлиста или профиля до
+  запроса записи. Отключение и переподключение проверяются через штатные
+  запросы состояния. Тест также проверяет отказ записей с устаревшей или
+  отозванной привязкой.
 - `music::likes::tests::spotify_like_refreshes_once_after_a_rejected_access_token`
   — один refresh после 401, повтор записи и сохранение ротированных токенов.
 - `music::spotify_access::tests::another_process_reuses_the_rotated_grant_after_waiting_on_the_exchange`

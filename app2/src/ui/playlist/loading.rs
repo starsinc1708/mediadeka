@@ -208,6 +208,9 @@ impl MainView {
         if first {
             self.ensure_playlist_favorites(key, cx);
         }
+        if self.playlist.menu.is_none() {
+            self.close_playlist_visibility();
+        }
         cx.notify();
     }
 
@@ -297,6 +300,9 @@ impl MainView {
                 ui.list.reset(super::page::PREFIX_ROWS);
             }
         }
+        if self.playlist.menu.is_none() {
+            self.close_playlist_visibility();
+        }
         cx.notify();
     }
 
@@ -306,6 +312,10 @@ impl MainView {
         profile: Option<&str>,
         cx: &mut Context<Self>,
     ) {
+        self.close_suppression_settings();
+        self.close_playlist_visibility();
+        self.invalidate_listening_stats(cx);
+        self.invalidate_smart_account(provider, profile, cx);
         let ui = &mut self.playlist;
         ui.snapshots.forget_account(provider, profile);
         if let Some(open) = &mut ui.open

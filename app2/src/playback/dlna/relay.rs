@@ -84,11 +84,15 @@ impl Relay {
             .map_err(|_| "Не удалось запустить локальную передачу аудио.")?;
         Ok(Self { url, closed })
     }
+
+    pub(super) fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+    }
 }
 
 impl Drop for Relay {
     fn drop(&mut self) {
-        self.closed.store(true, Ordering::Release);
+        self.close();
     }
 }
 

@@ -1,8 +1,11 @@
-use std::{sync::mpsc, time::Instant};
+use std::{
+    sync::{Arc, mpsc},
+    time::Instant,
+};
 
 use super::{
     Driver, Message, Status,
-    cast::{Action, CastEvent, CastWorker},
+    cast::{Action, CastEvent, CastWorker, StopReceipt},
     dlna::{self, RemoteState, Renderer},
     resolve,
 };
@@ -16,6 +19,7 @@ pub(super) struct DlnaOutput {
     renderers: Vec<Renderer>,
     local_devices: Vec<AudioDevice>,
     worker: Option<CastWorker>,
+    stop_receipt: Option<Arc<StopReceipt>>,
     pub(super) active: Option<Active>,
     pub(super) local_entry: Option<QueueEntry>,
     pub(super) restore_paused: bool,
@@ -133,6 +137,8 @@ impl Driver {
             }
             return Err(error);
         }
+        self.separate_listening(Instant::now());
+        self.listening.discontinuity();
         self.frame.status = Status::Loading;
         self.frame.seekable = false;
         Ok(())
@@ -183,6 +189,7 @@ impl Driver {
             returning: false,
             seeked: false,
         });
+        self.dlna.stop_receipt = None;
         Ok(())
     }
 
@@ -201,10 +208,11 @@ impl Driver {
 
     pub(super) fn stop_cast(&mut self) {
         self.dlna.after_stop = None;
-        if self.dlna.active.take().is_some()
+        if let Some(active) = self.dlna.active.take()
+            && (!active.returning || self.dlna.stop_receipt.is_none())
             && let Some(worker) = &self.dlna.worker
         {
-            worker.stop();
+            self.dlna.stop_receipt = Some(worker.stop().1);
         }
     }
 
@@ -213,16 +221,49 @@ impl Driver {
         reply: async_channel::Sender<Result<Option<f64>, String>>,
         position: Option<f64>,
     ) -> bool {
-        if self.dlna.active.take().is_some()
+        let active = self.dlna.active.take();
+        let previous = self.dlna.stop_receipt.as_ref();
+        let receipt = if let Some(receipt) = previous.filter(|receipt| receipt.pending())
+            && active.as_ref().is_none_or(|active| active.returning)
+        {
+            Arc::clone(receipt)
+        } else if (active.is_some() || previous.is_some_and(|receipt| receipt.failed()))
             && let Some(worker) = &self.dlna.worker
         {
-            worker.stop_for_video(reply, position);
-            return true;
+            let receipt = worker.stop_detached();
+            self.dlna.stop_receipt = Some(Arc::clone(&receipt));
+            receipt
+        } else {
+            return false;
+        };
+        receipt.for_video(reply, position);
+        true
+    }
+
+    pub(super) fn stop_cast_for_shutdown(&mut self) -> Option<Arc<StopReceipt>> {
+        self.dlna.active = None;
+        self.dlna
+            .stop_receipt
+            .take()
+            .or_else(|| self.dlna.worker.as_ref().map(CastWorker::stop_detached))
+    }
+
+    pub(super) fn wait_for_cast_shutdown(
+        &mut self,
+        receipt: Option<Arc<StopReceipt>>,
+    ) -> Result<(), String> {
+        let Some(receipt) = receipt else {
+            return Ok(());
+        };
+        let result = receipt.wait();
+        if receipt.pending() {
+            self.dlna.stop_receipt = Some(receipt);
         }
-        false
+        result
     }
 
     pub(super) fn return_from_cast(&mut self, id: &str) -> Result<(), String> {
+        self.separate_listening(Instant::now());
         self.select_device(id)?;
         self.request_cast_stop()?;
         self.frame.renderer = None;
@@ -230,10 +271,19 @@ impl Driver {
     }
 
     pub(super) fn request_cast_stop(&mut self) -> Result<(), String> {
-        if let Some(active) = &mut self.dlna.active {
+        if let Some(active) = &mut self.dlna.active
+            && (!active.returning
+                || !self
+                    .dlna
+                    .stop_receipt
+                    .as_ref()
+                    .is_some_and(|receipt| receipt.pending()))
+        {
             let worker = self.dlna.worker.as_ref().ok_or("Вывод DLNA недоступен.")?;
-            active.epoch = worker.stop();
+            let (epoch, receipt) = worker.stop();
+            active.epoch = epoch;
             active.returning = true;
+            self.dlna.stop_receipt = Some(receipt);
         }
         Ok(())
     }
@@ -316,9 +366,8 @@ impl Driver {
         self.frame.position = snapshot.position;
         self.frame.duration = snapshot.duration.or(self.frame.duration);
         self.frame.seekable = snapshot.seekable;
-        if std::mem::take(&mut active.seeked) {
-            self.listening.landed();
-        }
+        self.listening
+            .cast_position(std::mem::take(&mut active.seeked), Instant::now());
         if !buffering {
             active.paused = matches!(snapshot.state, RemoteState::Paused);
         }
@@ -330,7 +379,9 @@ impl Driver {
         let Some(active) = self.dlna.active.take() else {
             return;
         };
+        self.separate_listening(Instant::now());
         self.frame.renderer = None;
+        self.listening.discontinuity();
         if let Some(deferred) = self.dlna.after_stop.take() {
             if let Err(failure) = self.open(
                 deferred.entry,
@@ -501,4 +552,58 @@ fn next_local_track_waits_for_a_new_stop_ack_after_selecting_the_pc() {
     assert!(
         matches!(new, Message::Cast { epoch, event: CastEvent::Stopped(Ok(())) } if epoch == latest)
     );
+}
+
+#[cfg(test)]
+#[test]
+fn video_and_shutdown_wait_for_the_pending_dlna_stop_and_retry_an_error() {
+    use std::{fs, time::Duration};
+
+    use crate::playback::tests::entry;
+
+    let remote = dlna::tests::Receiver::start();
+    let renderer = remote.renderer();
+    let renderer_id = renderer.id.clone();
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("track.wav");
+    fs::write(&file, b"RIFF data").unwrap();
+    let (sender, events) = mpsc::channel();
+    let mut driver = Driver::default();
+    driver.dlna.renderers.push(renderer);
+    driver.dlna.local_entry = Some(entry(0, Some(Media::File(file))));
+    driver
+        .start_selected_cast(&renderer_id, 0., false, &sender)
+        .unwrap();
+    let Message::Cast {
+        epoch,
+        event: event @ CastEvent::Snapshot(_),
+    } = events.recv_timeout(Duration::from_secs(2)).unwrap()
+    else {
+        panic!("expected a confirmed DLNA playback snapshot");
+    };
+    driver.cast_event(epoch, event);
+
+    let address = remote.relay_address();
+    let (arrived, release) = remote.gate_stop();
+    driver.request_cast_stop().unwrap();
+    arrived.recv_timeout(Duration::from_secs(2)).unwrap();
+    let (reply, video) = async_channel::bounded(1);
+    assert!(driver.stop_cast_for_video(reply, Some(0.)));
+    let shutdown = driver.stop_cast_for_shutdown().unwrap();
+    assert!(shutdown.pending());
+    assert!(matches!(
+        video.try_recv(),
+        Err(async_channel::TryRecvError::Empty)
+    ));
+
+    release.send(false).unwrap();
+    let error = driver.wait_for_cast_shutdown(Some(shutdown)).unwrap_err();
+    assert_eq!(video.recv_blocking().unwrap(), Err(error));
+    assert_eq!(remote.stops(), 0);
+    dlna::tests::assert_relay_closed(address);
+
+    let retry = driver.stop_cast_for_shutdown();
+    assert!(retry.is_some());
+    driver.wait_for_cast_shutdown(retry).unwrap();
+    assert_eq!(remote.stops(), 1);
 }

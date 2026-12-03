@@ -108,6 +108,120 @@ pub(super) fn write_wave(path: &Path) {
 }
 
 #[test]
+fn m3u8_round_trip_preserves_order_duplicates_and_offline_metadata_after_move() {
+    let temp = tempfile::tempdir().unwrap();
+    let original = temp.path().join("source");
+    let lists = original.join("Списки");
+    let music = original.join("Музыка");
+    fs::create_dir_all(&lists).unwrap();
+    fs::create_dir_all(&music).unwrap();
+    write_wave(&lists.join("#Голос.wav"));
+    let offline = music.join("Пропал.wav");
+    write_wave(&offline);
+
+    let source = lists.join("input.m3u");
+    fs::write(
+        &source,
+        "#EXTM3U\n./#Голос.wav\n../Музыка/Пропал.wav\n./#Голос.wav\n../Музыка/Пропал.wav\n",
+    )
+    .unwrap();
+    let store = Store::open(temp.path().join("profile")).unwrap();
+    let id = store.create_local_playlist("Мой микс", &[source]).unwrap();
+    store
+        .connect()
+        .unwrap()
+        .execute(
+            "UPDATE local_playlist_track SET title = ?2, album = ?3
+             WHERE playlist_id = ?1 AND ordinal = 1",
+            params![id, " Прежнее,\nназвание ", "Альбом"],
+        )
+        .unwrap();
+    let snapshot = store.local_playlist(id).unwrap().unwrap();
+    assert_eq!(snapshot.tracks[1].artist, "Synth");
+    fs::remove_file(offline).unwrap();
+
+    let destination = lists.join("Экспорт.m3u8");
+    fs::write(&destination, "previous export").unwrap();
+    Store::write_m3u8(&snapshot, &destination).unwrap();
+    let exported = fs::read_to_string(&destination).unwrap();
+    assert!(exported.starts_with("#EXTM3U\n"));
+    assert_eq!(
+        exported
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .collect::<Vec<_>>(),
+        [
+            "./#Голос.wav",
+            "../Музыка/Пропал.wav",
+            "./#Голос.wav",
+            "../Музыка/Пропал.wav",
+        ]
+    );
+
+    let moved = temp.path().join("moved");
+    fs::rename(original, &moved).unwrap();
+    let imported = Store::open(temp.path().join("other-profile")).unwrap();
+    let id = imported
+        .create_local_playlist("Экспорт", &[moved.join("Списки/Экспорт.m3u8")])
+        .unwrap();
+    let round_trip = imported.local_playlist(id).unwrap().unwrap();
+    assert_eq!(round_trip.tracks.len(), snapshot.tracks.len());
+    let moved = fs::canonicalize(moved).unwrap();
+    let moved = imports::display_path(&moved);
+    for (index, (actual, expected)) in round_trip.tracks.iter().zip(snapshot.tracks).enumerate() {
+        let path = if index % 2 == 0 {
+            moved.join("Списки").join("#Голос.wav")
+        } else {
+            moved.join("Музыка").join("Пропал.wav")
+        };
+        assert_eq!(path.is_file(), index % 2 == 0);
+        assert_eq!(actual.media, Some(Media::File(path)));
+        assert_eq!(actual.title, expected.title);
+        assert_eq!(actual.artist, expected.artist);
+        assert_eq!(actual.album, expected.album);
+        assert_eq!(actual.duration, expected.duration);
+    }
+}
+
+#[test]
+fn m3u8_export_with_unrepresentable_path_preserves_existing_destination() {
+    let temp = tempfile::tempdir().unwrap();
+    let track = temp.path().join("first.wav");
+    write_wave(&track);
+    let store = Store::open(temp.path().join("profile")).unwrap();
+    let id = store.create_local_playlist("Tracks", &[track]).unwrap();
+    let mut snapshot = store.local_playlist(id).unwrap().unwrap();
+    let mut invalid_track = snapshot.tracks[0].clone();
+    let invalid_path = if cfg!(windows) {
+        let absolute = fs::canonicalize(temp.path()).unwrap();
+        let base = imports::display_path(&absolute);
+        let drive = if base
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("C:")
+        {
+            "D"
+        } else {
+            "C"
+        };
+        PathBuf::from(format!(r"{drive}:\unavailable.wav"))
+    } else {
+        PathBuf::from("relative.wav")
+    };
+    invalid_track.media = Some(Media::File(invalid_path));
+    snapshot.tracks.push(invalid_track);
+    let destination = temp.path().join("existing.m3u8");
+    fs::write(&destination, "previous export").unwrap();
+    let before = fs::read_dir(temp.path()).unwrap().count();
+    assert!(matches!(
+        Store::write_m3u8(&snapshot, &destination),
+        Err(StoreError::PlaylistInput(_))
+    ));
+    assert_eq!(fs::read_to_string(destination).unwrap(), "previous export");
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), before);
+}
+
+#[test]
 fn current_profile_migrates_with_home_cache_and_guest_route_intact() {
     let directory = tempfile::tempdir().unwrap();
     let legacy = Connection::open(directory.path().join(DATABASE)).unwrap();

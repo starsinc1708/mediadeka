@@ -180,6 +180,17 @@ impl MainView {
                     .local_group_atmosphere()
                     .map(|page| page.with_hero_light(self.local_album_hero_light(window, cx)));
             }
+            Route::SmartPlaylist(id) => {
+                let name = self
+                    .smart_playlist()
+                    .map_or("", |playlist| playlist.name.as_str());
+                let identity = id.to_string();
+                return Some(PageAtmosphere::local(
+                    ObjectKind::Playlist,
+                    &[&identity, name],
+                    None,
+                ));
+            }
             Route::Library(_) | Route::LocalTrack(_) => Ambient::Library,
             Route::Settings => return Some(PageAtmosphere::settings()),
         };
@@ -194,7 +205,7 @@ fn exposure(route: &Route, local_group: Option<f32>) -> f32 {
         Route::Home | Route::Station(_) => atmosphere::HOME,
         Route::Search { .. } => atmosphere::SEARCH,
         Route::Settings => atmosphere::SETTINGS,
-        Route::Playlist(_) => atmosphere::PLAYLIST,
+        Route::Playlist(_) | Route::SmartPlaylist(_) => atmosphere::PLAYLIST,
         Route::Object(target) | Route::Catalog { hint: target, .. } => match target.object.kind {
             ObjectKind::Artist => atmosphere::ARTIST,
             ObjectKind::Album => atmosphere::ALBUM,

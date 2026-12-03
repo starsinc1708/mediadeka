@@ -17,6 +17,8 @@ sources:
   - app2/scripts/check-sonora-controls.ps1
   - app2/scripts/window-uia-search.ps1
   - app2/src/music/library/index/sql_projection_tests.rs
+  - app2/src/music/library/index/smart/tests.rs
+  - app2/src/providers/yandex/user_preferences_tests.rs
   - app2/src/media_session/linux.rs
   - app2/src/media_session/macos.rs
   - app2/src/media_session/windows/tests.rs
@@ -35,6 +37,11 @@ sources:
   - app2/src/profile.rs
   - app2/src/ui/video/tests/visual.rs
   - app2/src/storage/tests.rs
+  - app2/src/storage/listening_stats/tests.rs
+  - app2/src/storage/playlists/membership.rs
+  - app2/src/storage/playlists/tests.rs
+  - app2/src/storage/recommendations.rs
+  - app2/src/storage/smart_playlists/tests.rs
   - app2/src/ui/design_system/icons.rs
   - app2/src/ui/music/collections/views.rs
   - scripts/Check-Desktop-Release.sh
@@ -44,6 +51,8 @@ depends_on:
   - media.desktop-sound
   - media.android-tv
   - media.local-video
+  - media.smart-playlists
+  - media.listening-history
   - gui.interaction
   - gui.desktop-controls
   - integrations.release-updates
@@ -65,6 +74,38 @@ used_by:
 3. Нативные проверки окна и GPU.
 4. Ручной визуальный аудит.
 5. Единичные unit-тесты для критических преобразований.
+
+## Медиатека, история и рекомендации
+
+- `storage::smart_playlists::tests` проверяет сохранение правил и чтение после
+  перезапуска, подтверждённые лайки и текущую привязку. Тесты
+  `music::library::index::smart::tests` проверяют совпадение источника
+  и исполнителя у одного участника, известные факты по связанным версиям,
+  границы истории и чтение страниц.
+- Сценарий `m3u8_round_trip_preserves_order_duplicates_and_offline_metadata_after_move`
+  переносит каталог с выгрузкой и повторно импортирует список. Сценарии
+  `m3u8_exported_metadata_` проверяют отказ доступа, потерю связи, исчезновение
+  файла, сохранение повторов и отклонение пути к каталогу. Сценарий
+  `m3u8_export_with_unrepresentable_path_preserves_existing_destination`
+  проверяет сохранность уже существующего назначения при ошибке.
+- `storage::playlists::membership::tests` покрывает повтор команд членства,
+  сохранение порядка остальных вхождений и отказ записи в подключённую папку.
+- `storage::listening_stats::tests` проверяет недели, повторы чекпоинтов,
+  рейтинги, дедупликацию кредитов и отзыв либо замену привязки аккаунта.
+  `listening_stats_require_both_metadata_and_transport_accounts` проверяет
+  зависимость отчёта от двух подтверждённых профилей.
+  `alternate_original_keeps_playback_and_checks_both_owners_on_cached_replay`
+  проверяет старый кэш, альтернативный оригинал и чтение после отзыва.
+- Тесты `storage::recommendations::tests` покрывают прежние записи скрытий,
+  страницы скрытых треков, смену области и устаревшую отмену. Тест
+  `preferences_use_authenticated_account_and_confirm_remote_changes`
+  использует управляемый HTTP-сервер для проверки контракта Яндекс Музыки.
+  `yandex_mutations_share_connection_order_with_disconnect_and_reconnect`
+  проверяет очередность конкурентной смены привязки и удалённой записи.
+- Нативная приёмка проверяет штатные входы к правилам плейлиста, импорту
+  и экспорту, меню трека, статистике и настройке «Меньше такого».
+  Видимость и отмена скрытий на площадке требуют отдельной живой проверки
+  с разрешённым тестовым профилем.
 
 ## Запуск
 

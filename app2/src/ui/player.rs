@@ -10,7 +10,10 @@ mod queue_resume;
 mod sleep;
 mod sound_details;
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui::{
     App, AppContext, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, KeyDownEvent,
@@ -46,9 +49,10 @@ use crate::{
     media_session::{self, MediaCommand, MediaSession, MediaSnapshot, MediaState},
     music::{ObjectRef, likes::Subject, recording::Recording},
     playback::{
-        AudioDevice, AudioQuality, CollectionProgressUpdate, ContinuationPoint, ListeningSample,
-        Playback, PollChange, QueueEntry, Repeat, SoundCacheChanged, SoundPreferences, SoundSource,
-        SoundStarted, StationTrackEnded, Status, VideoAudioStop,
+        AudioDevice, AudioQuality, CollectionProgressUpdate, ContinuationPoint,
+        ListeningCheckpoint, ListeningSample, ListeningStop, Playback, PollChange, QueueEntry,
+        Repeat, SoundCacheChanged, SoundPreferences, SoundSource, SoundStarted, StationTrackEnded,
+        Status, VideoAudioStop,
     },
     playlist::{PlaylistKey, PlaylistTrack},
 };
@@ -112,6 +116,7 @@ pub(super) struct TrackMenuRequested(pub gpui::Bounds<gpui::Pixels>);
 pub(super) struct SeekRequested(pub f64);
 pub(super) struct PositionChanged(pub f64);
 pub(super) struct ListeningChanged(pub Option<ListeningSample>);
+pub(super) struct ListeningCheckpoints(pub Arc<[ListeningCheckpoint]>);
 
 struct CoverTransition {
     started: Option<Instant>,
@@ -166,6 +171,7 @@ impl EventEmitter<TrackMenuRequested> for PlayerBar {}
 impl EventEmitter<SeekRequested> for PlayerBar {}
 impl EventEmitter<PositionChanged> for PlayerBar {}
 impl EventEmitter<ListeningChanged> for PlayerBar {}
+impl EventEmitter<ListeningCheckpoints> for PlayerBar {}
 impl EventEmitter<SoundCacheChanged> for PlayerBar {}
 impl EventEmitter<SoundStarted> for PlayerBar {}
 impl EventEmitter<StationTrackEnded> for PlayerBar {}
@@ -472,6 +478,31 @@ impl PlayerBar {
 
     pub(super) fn collection_checkpoint(&mut self) -> Option<CollectionProgressUpdate> {
         self.playback.collection_checkpoint()
+    }
+
+    pub(super) fn checkpoint_listening(&self) -> Option<ListeningStop> {
+        self.playback.checkpoint_listening()
+    }
+
+    pub(super) fn release_listening_checkpoint(&self) {
+        self.playback.release_listening_checkpoint();
+    }
+
+    pub(super) fn settle_listening_checkpoint(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<SoundStarted> {
+        if self.playback.poll() != PollChange::None {
+            self.sync_progress(cx);
+            self.refresh_cover();
+            self.publish_media_snapshot();
+            cx.notify();
+        }
+        self.playback.take_sound_started()
+    }
+
+    pub(super) fn take_listening_checkpoints(&mut self) -> Vec<ListeningCheckpoint> {
+        self.playback.take_listening_checkpoints()
     }
 
     pub(super) fn command(&mut self, cx: &mut Context<Self>, action: impl FnOnce(&mut Playback)) {
@@ -876,6 +907,10 @@ impl PlayerBar {
     }
 
     fn publish_listening(&mut self, cx: &mut Context<Self>) {
+        let checkpoints = self.take_listening_checkpoints();
+        if !checkpoints.is_empty() {
+            cx.emit(ListeningCheckpoints(checkpoints.into()));
+        }
         if let Some(completed) = self.playback.take_completed_listening() {
             cx.emit(ListeningChanged(Some(completed)));
         }

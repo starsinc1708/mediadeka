@@ -29,6 +29,9 @@ impl MainView {
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
+        if self.music_page() == Page::SmartPlaylist {
+            return self.smart_library_header(width, window, cx);
+        }
         let controls = self.glass_controls(cx);
         let library = &self.music.collections;
         let local_group = library.location.group.as_ref();
@@ -45,13 +48,20 @@ impl MainView {
             || library.location.group.is_some()
             || self.library_applied_filters().is_some();
         let count = library.row_len();
+        let smart_count = if tab == LibraryTab::Playlists {
+            self.smart_playlist_count(&library.location.query)
+        } else {
+            0
+        };
         let loading = self.music_request_pending() || library.projection_loading();
         let refreshing = count > 0 && loading;
         let count_label = match tab {
             LibraryTab::Tracks => track_count(count),
             LibraryTab::Albums => counted(count, "альбом", "альбома", "альбомов"),
             LibraryTab::Artists => counted(count, "исполнитель", "исполнителя", "исполнителей"),
-            LibraryTab::Playlists => counted(count, "плейлист", "плейлиста", "плейлистов"),
+            LibraryTab::Playlists => {
+                counted(count + smart_count, "плейлист", "плейлиста", "плейлистов")
+            }
         };
         let summary = || {
             format!(
@@ -103,6 +113,7 @@ impl MainView {
                     div()
                         .flex()
                         .items_center()
+                        .when(tab == LibraryTab::Playlists, |row| row.flex_wrap())
                         .when(self.is_tracks_table() && width < 625., |row| {
                             row.flex_col().items_start()
                         })
@@ -128,7 +139,9 @@ impl MainView {
                                 .items_center()
                                 .gap(px(8.))
                                 .when(tab == LibraryTab::Playlists, |actions| {
-                                    actions.child(self.local_playlist_toolbar(cx))
+                                    actions
+                                        .child(self.local_playlist_toolbar(cx))
+                                        .child(self.smart_playlist_commands(cx))
                                 })
                                 .when(self.is_tracks_table(), |actions| {
                                     actions.child(self.track_table_controls(width, window, cx))
@@ -237,11 +250,13 @@ impl MainView {
                     .map(|error| status("collection-layout-error", error.to_owned())),
             )
             .when(tab == LibraryTab::Playlists, |header| {
-                header.children(self.local_playlist_feedback(cx))
+                header
+                    .children(self.local_playlist_feedback(cx))
+                    .child(self.smart_playlist_definitions(&library.location.query, window, cx))
             })
             .children(self.collection_status(tab, cx))
             .when(
-                !loading && count == 0 && library.collection_error().is_none(),
+                !loading && count + smart_count == 0 && library.collection_error().is_none(),
                 |header| header.child(self.library_empty(tab, cx)),
             )
             .when(count > 0 && list, |header| {
@@ -256,6 +271,41 @@ impl MainView {
                             .border_color(surface_border()),
                     )
                 }
+            })
+    }
+
+    fn smart_library_header(&self, width: f32, window: &Window, cx: &Context<Self>) -> Div {
+        let library = &self.music.collections;
+        let count = library.row_len();
+        let loading = self.music_request_pending() || library.projection_loading();
+        div()
+            .flex()
+            .flex_col()
+            .pt(px(12.))
+            .gap(px(8.))
+            .child(self.smart_playlist_detail(track_count(count), window, cx))
+            .children(self.collection_status(LibraryTab::Tracks, cx))
+            .when(
+                self.smart_playlist().is_some()
+                    && count == 0
+                    && !loading
+                    && library.collection_error().is_none(),
+                |header| {
+                    header.child(empty_state(
+                        "smart-playlist-empty",
+                        "Нет треков, подходящих под правила",
+                        None,
+                        IconName::Music,
+                        cx,
+                    ))
+                },
+            )
+            .when(count > 0, |header| {
+                header.child(
+                    columns(self.library_table(width, true), true)
+                        .border_b_1()
+                        .border_color(surface_border()),
+                )
             })
     }
 

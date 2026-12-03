@@ -6,13 +6,20 @@ pub(super) mod likes;
 pub(super) use collection::read_collection;
 mod landing;
 pub(super) mod lyrics;
+mod playlist_visibility;
 mod playlists;
 pub(crate) mod station;
 mod streams;
+pub(crate) mod suppression;
 #[cfg(all(test, windows))]
 pub(crate) mod test_server;
+#[cfg(all(test, windows))]
+mod user_preferences_tests;
 
 pub(super) use auth::{renew, restore, sign_in};
+pub(crate) use playlist_visibility::{
+    PlaylistVisibility, playlist_visibility, set_playlist_visibility,
+};
 pub(super) use playlists::playlist;
 pub(super) use streams::direct_stream;
 
@@ -20,7 +27,7 @@ use std::sync::atomic::AtomicBool;
 
 use serde_json::Value;
 
-use super::{ErrorKind, Home, ProviderError, ProviderId, transport::*};
+use super::{Credentials, ErrorKind, Home, Profile, ProviderError, ProviderId, transport::*};
 
 const PROVIDER: ProviderId = ProviderId::YandexMusic;
 const API: &str = "https://api.music.yandex.net";
@@ -61,6 +68,29 @@ fn check_access(token: &str) -> Result<(), ProviderError> {
         ));
     }
     Ok(())
+}
+
+fn confirmed_account<'a>(
+    agent: &ureq::Agent,
+    credentials: &'a Credentials,
+    profile: &Profile,
+    cancelled: &AtomicBool,
+) -> Result<&'a str, ProviderError> {
+    check_cancelled(cancelled)?;
+    let Credentials::YandexMusic { access_token, .. } = credentials else {
+        return Err(invalid_response(PROVIDER));
+    };
+    if profile.id.is_empty() || !profile.id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(invalid_response(PROVIDER));
+    }
+    if auth::confirm_profile(agent, access_token, Some(cancelled))?.id != profile.id {
+        return Err(ProviderError::new(
+            ErrorKind::Expired,
+            "Подключите нужный профиль Яндекс Музыки.",
+        ));
+    }
+    check_cancelled(cancelled)?;
+    Ok(access_token)
 }
 
 pub fn home(token: &str, user: &str, cancelled: &AtomicBool) -> Result<Home, ProviderError> {

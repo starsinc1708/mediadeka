@@ -10,7 +10,7 @@ use crate::{
 };
 
 use super::super::connections::ConnectionWorker;
-use super::{MainView, Route};
+use super::{LibraryTab, MainView, Route};
 
 #[cfg(all(test, windows, feature = "capture"))]
 mod tests;
@@ -64,6 +64,14 @@ impl MainView {
                                 store.local_playlist_exists(id).unwrap_or(false)
                             }
                             _ => true,
+                        })
+                        .map(|route| match route {
+                            Route::SmartPlaylist(id)
+                                if matches!(store.smart_playlist(id), Ok(None)) =>
+                            {
+                                Route::Library(LibraryTab::Playlists)
+                            }
+                            _ => route,
                         });
                     let queue = store.queue_resume().unwrap_or_else(|error| {
                         eprintln!("Не удалось восстановить очередь Mediadeka: {error}");
@@ -227,6 +235,7 @@ impl MainView {
         if self.shutdown_window.is_some() {
             return false;
         }
+        self.checkpoint_listening_on_close(cx);
         self.checkpoint_mini_player(cx);
         if let Some(update) = self.player.update(cx, |bar, _| bar.collection_checkpoint()) {
             self.record_collection_listening(update, cx);
@@ -296,6 +305,7 @@ impl MainView {
         }
         self.workspace.startup.network_grace_elapsed = false;
         self.tray_quit_pending = false;
+        self.release_listening_checkpoint(cx);
         let notice = "Закрытие отложено. Mediadeka ещё сохраняет изменения.";
         eprintln!("{notice}");
         self.player
@@ -332,8 +342,11 @@ impl MainView {
             || self.sound_settings.is_saving()
             || self.integrations.read(cx).is_saving()
             || self.genius_settings.is_saving()
+            || self.suppression.writing()
+            || self.playlist_visibility.writing()
             || self.lyrics.read(cx).is_writing()
             || self.playlist.is_saving()
+            || self.smart_playlist_saving()
             || self.home.is_saving()
             || (!self.workspace.startup.network_grace_elapsed && self.likes.is_writing_remote())
             || self.music.is_saving_collection_display()

@@ -18,12 +18,11 @@ use tempfile::TempPath;
 
 use crate::{
     playback::{AudioQuality, QueueEntry, SoundSource, quality::validate},
-    playlist::library::connected_credentials,
     providers::{ProviderId, downloads},
-    storage::Store,
+    storage::{Account, Store, StoreError},
 };
 
-use super::{Candidate, Failure, Input, Message, Resolved};
+use super::{Candidate, Failure, Input, Message, Resolved, bound_credentials, metadata_account};
 
 const IMPROVEMENT_WINDOW: Duration = Duration::from_secs(12);
 const CANCEL_INTERVAL: Duration = Duration::from_millis(80);
@@ -40,19 +39,25 @@ pub(super) struct Plan {
 
 pub(super) struct Downloader(Sender<Plan>);
 
+type Original = (downloads::DownloadCandidate, Option<Account>);
+
 pub(super) fn original_for_connection(
     store: &Store,
     provider: ProviderId,
     profile: &str,
     id: &str,
     cancelled: &AtomicBool,
-) -> Result<downloads::DownloadCandidate, String> {
+) -> Result<Original, String> {
     if cancelled.load(Ordering::Acquire) {
         return Err("Действие отменено.".into());
     }
-    let credentials =
-        connected_credentials(store, provider, profile).map_err(|error| error.to_string())?;
-    downloads::original(&credentials, profile, id, cancelled)
+    let account = store
+        .account(provider, profile)
+        .map_err(|error| error.to_string())?
+        .ok_or("Профиль отключён.")?;
+    let credentials = bound_credentials(store, &account)?;
+    let original = downloads::original(&credentials, profile, id, cancelled)?;
+    Ok((original, Some(account)))
 }
 
 impl Downloader {
@@ -77,9 +82,10 @@ impl Downloader {
 }
 
 pub(super) struct Verified {
-    pub(super) path: Arc<TempPath>,
+    path: Arc<TempPath>,
     pub(super) quality: AudioQuality,
     declared: Vec<String>,
+    account: Option<Account>,
 }
 
 impl Verified {
@@ -88,6 +94,7 @@ impl Verified {
         provider: ProviderId,
         candidate: Candidate,
         description: &str,
+        metadata_account: Option<Account>,
     ) -> Option<Resolved> {
         let path = self.path.to_str()?;
         let declared = if self.declared.is_empty() {
@@ -104,8 +111,15 @@ impl Verified {
             candidate,
             reason: format!("{description}{declared} · {}", self.quality.label()),
             lease: Some(Arc::clone(&self.path)),
+            account: self.account.clone(),
+            metadata_account,
+            statistics_eligible: self.account.is_some(),
             quality: Some(self.quality.clone()),
         })
+    }
+
+    pub(super) fn publish(&self, store: &Store, entry: &QueueEntry) -> Result<bool, StoreError> {
+        store.publish_cached_audio(entry, &self.path, &self.quality, self.account.as_ref())
     }
 }
 
@@ -113,13 +127,7 @@ impl Plan {
     fn run(
         mut self,
         sender: &mpsc::Sender<Message>,
-        original: impl Fn(
-            &Store,
-            ProviderId,
-            &str,
-            &str,
-            &AtomicBool,
-        ) -> Result<downloads::DownloadCandidate, String>
+        original: impl Fn(&Store, ProviderId, &str, &str, &AtomicBool) -> Result<Original, String>
         + Sync,
     ) {
         if self.cancelled.load(Ordering::Acquire) {
@@ -146,13 +154,7 @@ impl Plan {
     fn download(
         &mut self,
         sender: &mpsc::Sender<Message>,
-        original: impl Fn(
-            &Store,
-            ProviderId,
-            &str,
-            &str,
-            &AtomicBool,
-        ) -> Result<downloads::DownloadCandidate, String>
+        original: impl Fn(&Store, ProviderId, &str, &str, &AtomicBool) -> Result<Original, String>
         + Sync,
     ) -> Result<(), String> {
         let directory = self
@@ -185,6 +187,7 @@ impl Plan {
             return Err("Среди включённых источников загрузки нет подтверждённой записи.".into());
         }
         let notes = self.notes.join(" · ");
+        let metadata_account = metadata_account(&self.entry, Some(&self.store));
         let (played, errors) = race(
             jobs,
             self.cancelled.as_ref(),
@@ -195,6 +198,7 @@ impl Plan {
                     provider,
                     Candidate::Download(provider),
                     "Первый проверенный оригинал",
+                    metadata_account,
                 ) else {
                     return false;
                 };
@@ -208,10 +212,7 @@ impl Plan {
                     })
                     .is_ok()
             },
-            |file| match self
-                .store
-                .publish_cached_audio(&self.entry, &file.path, &file.quality)
-            {
+            |file| match file.publish(&self.store, &self.entry) {
                 Ok(true) => {
                     let _ = sender.send(Message::CacheChanged);
                 }
@@ -232,13 +233,7 @@ impl Plan {
         candidates: Vec<&Candidate>,
         directory: &Path,
         cancelled: &AtomicBool,
-        original: impl Fn(
-            &Store,
-            ProviderId,
-            &str,
-            &str,
-            &AtomicBool,
-        ) -> Result<downloads::DownloadCandidate, String>,
+        original: impl Fn(&Store, ProviderId, &str, &str, &AtomicBool) -> Result<Original, String>,
     ) -> Result<Verified, String> {
         let mut failure = "Источник не подтвердил исходный файл.".to_owned();
         for candidate in candidates {
@@ -268,13 +263,7 @@ pub(super) fn fetch_verified(
     candidate: &Candidate,
     duration: Option<u32>,
     cancelled: &AtomicBool,
-    original: impl Fn(
-        &Store,
-        ProviderId,
-        &str,
-        &str,
-        &AtomicBool,
-    ) -> Result<downloads::DownloadCandidate, String>,
+    original: impl Fn(&Store, ProviderId, &str, &str, &AtomicBool) -> Result<Original, String>,
 ) -> Result<Verified, String> {
     let Candidate::Provider {
         provider,
@@ -284,7 +273,7 @@ pub(super) fn fetch_verified(
     else {
         return Err("Источник не подтвердил исходный файл.".into());
     };
-    let original = original(store, *provider, profile, id, cancelled)?;
+    let (original, account) = original(store, *provider, profile, id, cancelled)?;
     let mut declared: Vec<_> = original.format.iter().cloned().collect();
     if let Some(bitrate) = original.bitrate_bps {
         declared.push(format!("{} кбит/с", bitrate / 1000));
@@ -300,6 +289,7 @@ pub(super) fn fetch_verified(
         path: Arc::new(path),
         quality,
         declared,
+        account,
     })
 }
 

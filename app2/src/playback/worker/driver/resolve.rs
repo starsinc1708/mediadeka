@@ -25,7 +25,7 @@ use crate::{
     },
     playlist::Media,
     providers::{self, ProviderId, StreamOffer},
-    storage::{Store, StoreError},
+    storage::{Account, Store, StoreError, listening_metadata_scope},
 };
 
 use super::{Failure, Message};
@@ -66,6 +66,9 @@ pub(in crate::playback::worker) struct Resolved {
     pub(super) candidate: Candidate,
     pub(super) reason: String,
     pub(super) lease: Option<Arc<tempfile::TempPath>>,
+    pub(super) account: Option<Account>,
+    pub(super) metadata_account: Option<Account>,
+    pub(super) statistics_eligible: bool,
     quality: Option<AudioQuality>,
 }
 
@@ -162,6 +165,9 @@ pub(super) fn local_file(entry: &QueueEntry) -> Result<Option<Resolved>, String>
         candidate: Candidate::File,
         reason: "Файл пользователя".into(),
         lease: None,
+        account: None,
+        metadata_account: metadata_account(entry, None),
+        statistics_eligible: true,
         quality: None,
     }))
 }
@@ -203,7 +209,7 @@ fn resolve(request: &Resolve, download_started: impl FnOnce()) -> Result<Route, 
     }
 
     let prefetched = request.prefetched.as_ref().and_then(Ticket::ready);
-    if let Some(link) = decision.link(&request.entry) {
+    if let Some(link) = decision.link(&request.entry, store.as_ref().ok()) {
         return Ok(Route::Ready(Box::new(decision.accept(link))));
     }
     provider_route(request, decision, store, prefetched)
@@ -256,6 +262,9 @@ fn cached_selection(
         return None;
     }
     let input = file_input(&cached.path).ok()?;
+    let account = cached
+        .owner
+        .and_then(|(provider, profile)| active_account(store, provider, &profile));
     Some(Resolved {
         input: Input::Mpv {
             url: input,
@@ -265,8 +274,24 @@ fn cached_selection(
         candidate,
         reason: format!("Проверенный файл профиля · {}", cached.quality.label()),
         lease: None,
+        statistics_eligible: account.is_some(),
+        account,
+        metadata_account: metadata_account(entry, Some(store)),
         quality: Some(cached.quality),
     })
+}
+
+fn active_account(store: &Store, provider: ProviderId, profile: &str) -> Option<Account> {
+    let account = store.account(provider, profile).ok().flatten()?;
+    (store.account_revoked(&account).ok() == Some(false)).then_some(account)
+}
+
+fn metadata_account(entry: &QueueEntry, store: Option<&Store>) -> Option<Account> {
+    let (provider, profile) = listening_metadata_scope(&entry.playlist, &entry.track)?;
+    match store {
+        Some(store) => active_account(store, provider, &profile),
+        None => active_account(&Store::open_default().ok()?, provider, &profile),
+    }
 }
 
 fn speculative(entry: &QueueEntry, cancelled: &AtomicBool) -> Option<Resolved> {
@@ -345,7 +370,7 @@ impl<'a> Decision<'a> {
         }
     }
 
-    fn link(&mut self, entry: &QueueEntry) -> Option<Resolved> {
+    fn link(&mut self, entry: &QueueEntry, store: Option<&Store>) -> Option<Resolved> {
         let Some(Media::Url(url)) = &entry.track.media else {
             return None;
         };
@@ -362,6 +387,9 @@ impl<'a> Decision<'a> {
                 candidate: Candidate::Link,
                 reason: "Аудиопоток по ссылке".into(),
                 lease: None,
+                account: None,
+                metadata_account: metadata_account(entry, store),
+                statistics_eligible: true,
                 quality: None,
             }),
             Err(error) => {
@@ -410,15 +438,18 @@ impl<'a> Decision<'a> {
             Err(error) => self.note(format!("{}: {error}", origin.display_name())),
         }
         self.check_cancelled()?;
-        if let Some(stream) = prefetched.take()
+        if let Some(mut stream) = prefetched.take()
             && let Candidate::Provider {
                 provider, profile, ..
             } = &stream.candidate
             && *provider != origin
-            && store
-                .preferred_account(*provider)
-                .is_ok_and(|account| account.is_some_and(|active| active.profile.id == *profile))
+            && stream.account.as_ref().is_some_and(|prepared| {
+                store.account(*provider, profile).is_ok_and(|account| {
+                    account.is_some_and(|active| active.same_binding(prepared))
+                })
+            })
         {
+            stream.metadata_account = metadata_account(entry, Some(store));
             return Ok(Some(stream));
         }
 
@@ -508,17 +539,21 @@ impl<'a> Decision<'a> {
         if self.rejected(&candidate) {
             return Ok(None);
         }
+        let metadata_account = metadata_account(entry, Some(store));
         let result = (|| {
             let account = store
                 .account(*provider, profile)
                 .map_err(|error| error.to_string())?
                 .ok_or("Профиль отключён.")?;
-            let credentials = store
-                .credentials(&account)
-                .map_err(|error| error.to_string())?
-                .ok_or("Вход в профиль нужно подтвердить заново.")?;
-            if let Some(stream) = prefetched.take_if(|stream| stream.candidate == candidate) {
-                return Ok((stream.input, None, stream.quality));
+            let credentials = bound_credentials(store, &account)?;
+            if let Some(stream) = prefetched.take_if(|stream| {
+                stream.candidate == candidate
+                    && stream
+                        .account
+                        .as_ref()
+                        .is_some_and(|prepared| account.same_binding(prepared))
+            }) {
+                return Ok((stream.input, None, stream.quality, account));
             }
             if *provider == ProviderId::Spotify {
                 let uri = SpotifyUri::from_uri(&format!("spotify:track:{id}"))
@@ -533,7 +568,7 @@ impl<'a> Decision<'a> {
                     self.cancelled,
                     self.preparation,
                 )
-                .map(|audio| (Input::Soloist(audio), None, None));
+                .map(|audio| (Input::Soloist(audio), None, None, account));
             }
             match providers::direct_stream(*provider, Some(&credentials), id, self.cancelled)
                 .map_err(|error| error.to_string())?
@@ -556,6 +591,7 @@ impl<'a> Decision<'a> {
                         },
                         format,
                         quality,
+                        account,
                     ))
                 }
                 StreamOffer::Preview => Err("Площадка предложила только отрывок.".into()),
@@ -563,11 +599,11 @@ impl<'a> Decision<'a> {
         })();
         self.check_cancelled()?;
         let source = match &result {
-            Ok((Input::Soloist(_), _, _)) => SoundSource::Soloist,
+            Ok((Input::Soloist(_), ..)) => SoundSource::Soloist,
             _ => SoundSource::Stream(*provider),
         };
         match result {
-            Ok((input, declared_format, quality)) => Ok(Some(Resolved {
+            Ok((input, declared_format, quality, account)) => Ok(Some(Resolved {
                 input,
                 source,
                 candidate,
@@ -576,6 +612,9 @@ impl<'a> Decision<'a> {
                     |format| format!("{reason} · Площадка сообщает {format}"),
                 ),
                 lease: None,
+                account: Some(account),
+                metadata_account,
+                statistics_eligible: true,
                 quality,
             })),
             Err(error) => {
@@ -590,6 +629,21 @@ impl<'a> Decision<'a> {
             }
         }
     }
+}
+
+fn bound_credentials(store: &Store, account: &Account) -> Result<providers::Credentials, String> {
+    let credentials = store
+        .credentials(account)
+        .map_err(|error| error.to_string())?
+        .ok_or("Вход в профиль нужно подтвердить заново.")?;
+    if !store
+        .account(account.provider, &account.profile.id)
+        .map_err(|error| error.to_string())?
+        .is_some_and(|active| active.same_binding(account))
+    {
+        return Err("Привязка профиля изменилась во время выбора источника.".into());
+    }
+    Ok(credentials)
 }
 
 fn declared_stream_quality(codec: Option<&str>, bitrate_kbps: Option<u32>) -> Option<AudioQuality> {

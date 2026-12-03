@@ -21,6 +21,7 @@ const SCHEMA: &str = "
         artist_sort TEXT NOT NULL,
         album_sort TEXT NOT NULL,
         downloaded INTEGER NOT NULL,
+        selectable INTEGER NOT NULL,
         PRIMARY KEY (row_id, ordinal)
     ) STRICT;
     CREATE UNIQUE INDEX library_member_key ON library_member(provider, profile, entry_id);
@@ -65,6 +66,7 @@ const RANK_QUERY: &str = "
     JOIN library_member AS member ON member.row_id = row.row_id AND member.ordinal = (
         SELECT candidate.ordinal FROM library_member AS candidate
         WHERE candidate.row_id = row.row_id
+          AND candidate.selectable
           AND (NOT EXISTS (SELECT 1 FROM query_scope) OR EXISTS (
               SELECT 1 FROM query_scope AS scope
               WHERE scope.provider = candidate.provider AND scope.profile = candidate.profile
@@ -114,6 +116,7 @@ pub(crate) struct ProjectionMember<'a> {
     pub artist_sort: &'a str,
     pub album_sort: &'a str,
     pub downloaded: bool,
+    pub selectable: bool,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -150,7 +153,7 @@ impl LibraryProjection {
             let mut row_insert =
                 transaction.prepare("INSERT INTO library_row VALUES (?1, ?2, ?3)")?;
             let mut member_insert = transaction.prepare(
-                "INSERT INTO library_member VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                "INSERT INTO library_member VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             )?;
             for (row_id, added, downloaded, members) in rows {
                 row_insert.execute(params![sql_rank(row_id), added, downloaded])?;
@@ -166,6 +169,7 @@ impl LibraryProjection {
                         member.artist_sort,
                         member.album_sort,
                         member.downloaded,
+                        member.selectable,
                     ])?;
                 }
             }

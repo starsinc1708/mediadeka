@@ -5,6 +5,8 @@ type: architecture
 sources:
   - app2/src/ui/workspace.rs
   - app2/src/ui/workspace/routes.rs
+  - app2/src/ui/smart_playlists.rs
+  - app2/src/ui/smart_playlists/editor.rs
   - app2/src/ui/workspace/scrolling.rs
   - app2/src/ui/components/scroll_viewport.rs
   - app2/src/ui/music/catalog_route.rs
@@ -26,6 +28,7 @@ depends_on:
   - runtime.executors
   - persistence.database
   - architecture.module-boundaries
+  - media.smart-playlists
 used_by: []
 ---
 
@@ -138,6 +141,20 @@ fn show_route_with(&mut self, immediate: bool, cx: &mut Context<Self>);
   Пока строится групповой запуск или перемешивание, новая замена очереди
   или выбор записи из очереди сохраняет приоритет. Добавление группы
   сохраняет действие добавления.
+- В разделе «Плейлисты» команда «Умный плейлист» открывает форму названия,
+  источника, исполнителя, истории и отметки «Нравится». Список сохранённых
+  определений открывает `Route::SmartPlaylist(id)`. Назад и вперёд восстанавливают
+  ключ и смещение строки. Пока определение загружается, новый переход
+  сохраняет ранее записанное положение. При запуске маршрут восстанавливается
+  по идентификатору. После удаления определения его записи удаляются из истории. Если удалён
+  текущий плейлист, открывается раздел «Плейлисты».
+- Страница умного плейлиста использует окна той же библиотечной проекции и те же
+  действия треков. Результаты заменяются после сохранения правил, изменений
+  каталога и подтверждённых отметок, сохранённого старта и истечения окна истории.
+  Таймер назначается на ближайшую границу окна и отменяется при уходе со страницы.
+  Отзыв профиля сразу снимает показанный снимок и ожидающие действия. Ключ
+  источника в очереди совпадает с ключом представителя строки.
+  [Контракт умных плейлистов](../media/smart-playlists.md).
 - Ответ фоновой операции не открывает чужой маршрут.
 - Названия трека, альбома и артиста кликабельны там, где определён переход.
 
@@ -160,6 +177,8 @@ flowchart LR
 
 - `app2/src/ui/workspace.rs`
 - `app2/src/ui/workspace/routes.rs`
+- `app2/src/ui/smart_playlists.rs`
+- `app2/src/ui/smart_playlists/editor.rs`
 - `app2/src/ui/workspace/scrolling.rs`
 - `app2/src/ui/components/scroll_viewport.rs`
 - `app2/src/ui/music/catalog_route.rs`
