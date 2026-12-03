@@ -605,6 +605,14 @@ async fn check_like_submenu(
             "Команда лайка не открыла вложенное меню рядом с действиями трека.",
         )?;
         if node(&like, "like-destination-mediadeka").is_some() {
+            require(
+                like["nodes"].as_object().is_some_and(|nodes| {
+                    nodes.values().all(|node| {
+                        node["aria"]["role"] != "MenuItem" || node["aria"]["label"] != "Назад"
+                    })
+                }),
+                "Подменю лайков содержит лишнюю команду «Назад».",
+            )?;
             break;
         }
         require(
@@ -634,7 +642,6 @@ async fn check_like_submenu(
             .await;
     }
     frame(view, scene, directory, "tracks-likes-submenu", cx)?;
-    key(raw, "down", cx)?;
     key(raw, "enter", cx)?;
     wait_saved_like(raw, directory, cx).await?;
     wait_library_snapshot(view, cx).await?;
@@ -645,12 +652,54 @@ async fn check_like_submenu(
         cx,
     )?;
     require(
-        focused(&actions, "playlist-menu"),
+        focused(&actions, "playlist-menu") && node(&actions, "like-destinations-submenu").is_none(),
         "Стрелка влево не вернула фокус в меню трека.",
     )?;
     key(raw, "right", cx)?;
     wait_saved_like(raw, directory, cx).await?;
-    key(raw, "down", cx)?;
+    key(raw, "escape", cx)?;
+    let actions = accessibility(
+        raw,
+        &directory.join("tracks-liked-menu-escape-a11y.json"),
+        cx,
+    )?;
+    require(
+        focused(&actions, "playlist-menu") && node(&actions, "like-destinations-submenu").is_none(),
+        "Escape не закрыл подменю лайков.",
+    )?;
+    key(raw, "right", cx)?;
+    let parent = parent.ok_or_else(|| io::Error::other("Не измерено меню трека."))?;
+    click(
+        raw,
+        point(parent.left() + px(56.), parent.bottom() - px(20.)),
+        cx,
+    )?;
+    let actions = accessibility(
+        raw,
+        &directory.join("tracks-liked-menu-toggle-a11y.json"),
+        cx,
+    )?;
+    require(
+        focused(&actions, "playlist-menu") && node(&actions, "like-destinations-submenu").is_none(),
+        "Повторное нажатие команды лайка не закрыло его подменю.",
+    )?;
+    key(raw, "right", cx)?;
+    click(raw, point(px(10.), px(scene.height * 0.5)), cx)?;
+    let closed = accessibility(
+        raw,
+        &directory.join("tracks-liked-menu-outside-a11y.json"),
+        cx,
+    )?;
+    require(
+        focused(&closed, "library-track-menu-0")
+            && node(&closed, "playlist-menu").is_none()
+            && node(&closed, "like-destinations-submenu").is_none(),
+        "Клик за пределами меню лайков не закрыл обе панели.",
+    )?;
+    key(raw, "enter", cx)?;
+    key(raw, "up", cx)?;
+    key(raw, "right", cx)?;
+    wait_saved_like(raw, directory, cx).await?;
     key(raw, "enter", cx)?;
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {

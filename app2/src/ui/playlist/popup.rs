@@ -522,6 +522,7 @@ impl MainView {
         let active = !matches!(level, PopupLevel::Parent { .. });
         let child = matches!(level, PopupLevel::Side | PopupLevel::Inline);
         let likes = child && matches!(menu.submenu, Some(TrackSubmenu::Likes { .. }));
+        let like_status = likes.then(|| self.track_like_status()).flatten();
         let focused = active && self.playlist.menu_focus.is_focused(window);
         let count = items.len();
         let cursor = if active {
@@ -591,7 +592,7 @@ impl MainView {
                     view.playlist_menu_key(event, window, cx);
                 }
             }))
-            .when(items.is_empty(), |panel| {
+            .when(items.is_empty() && like_status.is_none(), |panel| {
                 panel.child(
                     div()
                         .h(px(layout.item_height))
@@ -676,7 +677,7 @@ impl MainView {
                     )
                     .into_any_element()
             }))
-            .when(likes, |panel| panel.children(self.track_like_status()))
+            .children(like_status)
     }
 
     fn playlist_menu_key(
@@ -1261,7 +1262,7 @@ impl MainView {
             return;
         };
         if matches!(menu.submenu, Some(TrackSubmenu::Likes { .. })) {
-            return;
+            return self.close_track_submenu(window, cx);
         }
         let Some(subject) = menu
             .recording
@@ -1401,7 +1402,10 @@ impl MainView {
     }
 
     fn track_submenu_items(&self, submenu: &TrackSubmenu, cx: &App) -> Vec<Item> {
-        let mut items = vec![Item::new("Назад", IconName::ChevronLeft, Command::Back)];
+        let mut items = Vec::new();
+        if !matches!(submenu, TrackSubmenu::Likes { .. }) {
+            items.push(Item::new("Назад", IconName::ChevronLeft, Command::Back));
+        }
         let unavailable = |label| Item::new(label, IconName::Info, Command::Unavailable);
         match submenu {
             TrackSubmenu::Likes { .. } => items.extend(self.track_like_choices().into_iter().map(
