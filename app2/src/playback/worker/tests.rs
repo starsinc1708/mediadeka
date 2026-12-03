@@ -449,3 +449,69 @@ fn explicit_selection_cancels_end_timer_even_with_an_old_handoff_queued() {
         }
     )));
 }
+
+#[test]
+fn shared_room_eof_and_stale_commands_leave_the_personal_queue_parked() {
+    use super::{Command, Duration, Message, PollChange};
+
+    let (mut playback, requests, output) = transition_playback();
+    playback.frame.position = 14.5;
+    let personal = playback.current().unwrap().clone();
+    assert!(playback.begin_shared_room());
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Message::Request {
+            command: Command::StopRoom,
+            ..
+        })
+    ));
+    let generation = playback.generation();
+    playback.shared_room.as_mut().unwrap().entry = Some(personal.clone());
+
+    assert!(!playback.apply_shared_room(generation.wrapping_sub(1), 8, None, false, None));
+    assert!(requests.try_recv().is_err());
+    output
+        .try_send(Frame {
+            generation,
+            sequence: playback.sequence,
+            room_ready: true,
+            room_timeline: Some(7),
+            completed: true,
+            position: 72.,
+            ..Frame::default()
+        })
+        .unwrap();
+
+    assert_eq!(playback.poll(), PollChange::Transport);
+    let room = playback.shared_room_audio().unwrap();
+    assert!(room.ready && room.ended);
+    assert_eq!(room.timeline, Some(7));
+    assert_eq!(room.position, Duration::from_secs(72));
+    assert!(playback.continuation_point().is_none());
+    assert!(requests.try_recv().is_err());
+    assert_eq!(
+        playback
+            .queue_resume_update(None)
+            .unwrap()
+            .progress
+            .position_ms,
+        14_500
+    );
+
+    playback.end_shared_room();
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Message::Request {
+            command: Command::StopRoom,
+            ..
+        })
+    ));
+    assert_eq!(
+        playback.current().map(|entry| entry.index),
+        Some(personal.index)
+    );
+    assert_eq!(playback.entries().len(), 3);
+    assert_eq!(playback.position(), 14.5);
+    assert_eq!(playback.status(), &Status::Idle);
+    assert!(!playback.apply_shared_room(generation, 8, None, false, None));
+}

@@ -9,6 +9,7 @@ mod quality;
 mod queue;
 mod queue_resume;
 mod relay;
+mod shared_room;
 mod sleep;
 mod sound_preferences;
 mod transitions;
@@ -31,6 +32,7 @@ pub(crate) use collection::{
 pub(crate) use quality::AudioQuality;
 use queue::{Placement, Queue};
 pub(crate) use queue_resume::{QueueResume, QueueResumePlan, QueueResumeUpdate};
+pub(crate) use shared_room::SharedRoomAudio;
 pub(crate) use sleep::SleepTimer;
 pub(crate) use sound_preferences::{EqBand, EqBands, EqualizerSettings, SoundPreferences};
 pub(crate) use transitions::{ReplayGain, TransitionPreferences};
@@ -243,6 +245,7 @@ pub(crate) struct Playback {
     worker: Option<Worker>,
     listening_checkpoints: Vec<ListeningCheckpoint>,
     queue: Queue,
+    shared_room: Option<shared_room::SharedRoom>,
     queued_selection_revision: u64,
     frame: Frame,
     equalizer: EqualizerSettings,
@@ -347,7 +350,10 @@ impl Playback {
     }
 
     pub(crate) fn current(&self) -> Option<&QueueEntry> {
-        self.queue.current()
+        match &self.shared_room {
+            Some(room) => room.entry.as_ref(),
+            None => self.queue.current(),
+        }
     }
 
     pub(crate) fn upcoming(&self) -> impl Iterator<Item = &QueueEntry> {
@@ -644,6 +650,7 @@ impl Playback {
 
     pub(crate) fn continuation_point(&self) -> Option<ContinuationPoint> {
         (!self.video_holds_audio
+            && self.shared_room.is_none()
             && !self.frame.sleep_halted
             && self.frame.completed
             && self.repeat == Repeat::Off)
@@ -881,6 +888,13 @@ impl Playback {
         self.frame = frame;
         let first_sound = self.reported_generation != Some(self.generation);
         self.report_start();
+        if self.shared_room.is_some() {
+            if completed {
+                self.completed_listening = self.listening_sample_in(ListeningPhase::Ended);
+                return PollChange::Transport;
+            }
+            return changed;
+        }
         if (halted || self.frame.checkpoint_stopped)
             && !self.frame.completed
             && self.current().is_some()
@@ -1027,7 +1041,8 @@ impl Playback {
     }
 
     fn report_collection_progress(&mut self, completed: bool, force: bool) {
-        if self.reported_generation != Some(self.generation)
+        if self.shared_room.is_some()
+            || self.reported_generation != Some(self.generation)
             || !completed
                 && !self.frame.checkpoint_stopped
                 && !matches!(self.frame.status, Status::Playing | Status::Paused)
@@ -1086,7 +1101,7 @@ impl Playback {
     }
 
     fn start_current_from(&mut self, position: f64, automatic_from: Option<usize>) {
-        if self.video_holds_audio {
+        if self.video_holds_audio || self.shared_room.is_some() {
             return;
         }
         let requested_at = Instant::now();
@@ -1123,7 +1138,7 @@ impl Playback {
     }
 
     fn update_prefetch(&mut self, near_end: bool) {
-        if self.worker.is_some() {
+        if self.worker.is_some() && self.shared_room.is_none() {
             let plan = self.transition_plan();
             self.send(Command::TransitionPlan(plan.map(Box::new)));
             if self.worker.is_none() {

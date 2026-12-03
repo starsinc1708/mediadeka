@@ -4,6 +4,9 @@ status: implemented
 type: architecture
 sources:
   - app2/src/runtime.rs
+  - app2/src/shared_listening/executor.rs
+  - app2/src/ui/shared_room.rs
+  - app2/src/ui/shared_room/playback.rs
   - app2/src/state/home_sources.rs
   - app2/src/state/recovery.rs
   - app2/src/storage/home_cache.rs
@@ -35,6 +38,7 @@ used_by:
   - media.local-library
   - media.dlna-output
   - media.desktop-sound
+  - media.shared-listening
   - media.listening-history
   - quality.testing-strategy
 ---
@@ -110,6 +114,13 @@ cx.background_executor().spawn(async move { work() }).await;
 - Долгие подсистемы имеют собственные потоки: `playback::worker`, загрузки,
   scrobble, SoundCloud browser, монитор локальных папок и адаптеры
   системных медиасессий.
+- Совместное прослушивание по первому запросу запускает поток
+  `shared-listening` с однопоточным Tokio, таймерами и сетевым вводом-выводом.
+  `executor::run` возвращает результат в GPUI и отменяет ожидающую задачу
+  при её снятии. Перечисление интерфейсов исполняется через
+  `spawn_blocking`. GPUI опрашивает последний снимок каждые 50 мс,
+  проверку привязки выполняет пул БД, запросы `getSong` — сетевой пул.
+  [Транспорт комнаты](../media/shared-listening.md).
 - Поиск DLNA-устройств выполняется на отдельном потоке. Признак
   незавершённого поиска сохраняет опрос кадра в плеере без активной записи.
   Воркер плеера применяет изменения выхода. Временный HTTP-слушатель
@@ -182,6 +193,13 @@ cx.background_executor().spawn(async move { work() }).await;
   системы отправляет команды плееру через неблокирующий канал на 16 команд.
   При закрытии сеанса канал закрывается, адаптер очищает метаданные,
   публикует состояние `Stopped` и снимает свои обработчики.
+- В режиме гостя плеер Windows передаёт пустой снимок, и SMTC снимает
+  публикацию. На Linux и macOS `MediaSnapshot` сохраняет метаданные,
+  статус и позицию с выключенными `can_toggle`, `can_next`,
+  `can_previous` и `seekable`. MPRIS публикует недоступность команд,
+  а macOS отключает их в `MPRemoteCommandCenter`. Обработчик плеера
+  проверяет роль при получении команды.
+  [Команды в комнате](../gui/desktop-controls.md#команды-в-общей-комнате).
 
 ## Invariants
 

@@ -51,6 +51,8 @@ pub(crate) struct MediaSnapshot {
     pub state: MediaState,
     pub position: Duration,
     pub duration: Option<Duration>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub can_toggle: bool,
     pub seekable: bool,
     pub can_next: bool,
     pub can_previous: bool,

@@ -235,6 +235,7 @@ impl MainView {
         if self.shutdown_window.is_some() {
             return false;
         }
+        self.leave_shared_room(None, cx);
         self.checkpoint_listening_on_close(cx);
         self.checkpoint_mini_player(cx);
         if let Some(update) = self.player.update(cx, |bar, _| bar.collection_checkpoint()) {

@@ -11,6 +11,7 @@ use guise::{Icon, IconName};
 use super::{
     panel_icon_action,
     queue_motion::{Drag, HEADING_HEIGHT, QueueMotion, Row, queue_span, row_bounds, target_at},
+    shared_listening::room_error,
 };
 
 use crate::{
@@ -114,7 +115,15 @@ impl MainView {
             .map(|bounds| bounds.bottom())
     }
 
-    pub(super) fn queue_section(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn queue_section(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let room = self.shared_room_panel_state();
+        if self.panel.room.open {
+            return self.shared_room_section(room, window, cx);
+        }
+        let entry = self.shared_room_entry(room.status, cx);
+        if let Some(queue) = self.shared_room_queue() {
+            return self.shared_room_queue_section(queue, entry, room.error, cx);
+        }
         let player = self.player.read(cx);
         let entries = player.queue_len();
         let clear = player.has_queued_next().then(|| {
@@ -152,6 +161,8 @@ impl MainView {
             .w_full()
             .px(px(fluid::space::MD))
             .pb(px(fluid::space::SM))
+            .child(div().pb(px(fluid::space::XS)).child(entry))
+            .children(room.error.map(room_error))
             .child(
                 div()
                     .flex()

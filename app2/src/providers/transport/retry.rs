@@ -72,13 +72,26 @@ pub(crate) fn send_until(
     deadline: Option<Instant>,
     mut request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
 ) -> Result<Response<Body>, ProviderError> {
+    send_checked_until(budget, label, cancelled, idempotency, deadline, || {
+        Ok(request())
+    })
+}
+
+pub(super) fn send_checked_until(
+    budget: &'static Budget,
+    label: &'static str,
+    cancelled: Option<&AtomicBool>,
+    idempotency: Idempotency,
+    deadline: Option<Instant>,
+    mut request: impl FnMut() -> Result<Result<Response<Body>, ureq::Error>, ProviderError>,
+) -> Result<Response<Body>, ProviderError> {
     let idempotent = idempotency == Idempotency::Idempotent;
     let mut attempt = 1;
     loop {
         let outcome = {
             let _budget = budget.acquire_until(current_priority(), cancelled, deadline)?;
             check_deadline(deadline)?;
-            request()
+            request()?
         };
         let response = match outcome {
             Ok(response) => response,

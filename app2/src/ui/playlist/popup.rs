@@ -1327,6 +1327,10 @@ impl MainView {
             Command::Queue(action, row) => self.playlist_queue(action, row, cx),
             Command::LibraryQueue { next } => {
                 if let Some(entry) = library_queue_entry {
+                    if self.shared_room_accept_entries(std::slice::from_ref(&entry), None, next, cx)
+                    {
+                        return;
+                    }
                     self.ensure_playlist_favorites(&entry.playlist, cx);
                     self.player.update(cx, |bar, cx| {
                         bar.command(cx, |playback| {

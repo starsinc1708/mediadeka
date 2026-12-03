@@ -29,6 +29,10 @@ sources:
   - app2/src/playback/worker/driver/sleep_tests.rs
   - app2/src/playback/dlna/tests.rs
   - app2/src/playback/worker.rs
+  - app2/src/playback/worker/tests.rs
+  - app2/src/shared_listening/tests.rs
+  - app2/src/shared_listening/transport/tests.rs
+  - app2/src/ui/shared_room/native_tests.rs
   - app2/src/playback/worker/driver/cast.rs
   - app2/src/playback/worker/driver/dlna_output.rs
   - app2/src/storage/mini_player_geometry.rs
@@ -51,6 +55,7 @@ depends_on:
   - runtime.executors
   - media.dlna-output
   - media.desktop-sound
+  - media.shared-listening
   - media.android-tv
   - media.android-cast
   - media.local-video
@@ -325,6 +330,25 @@ WASAPI Application Loopback выделяет звук дерева процес�
 подтверждает наличие звука. Для паузы между треками, сведения и эквалайзера
 нужны последовательные PCM-сэмплы и указание фактически проверенного backend.
 [Контракты настольного звука](../media/desktop-sound.md).
+
+## Совместное прослушивание
+
+Тесты модели, loopback-транспорта и воркера можно отфильтровать по
+`shared_listening::` и `shared_room_` в библиотеке `app2`. Они проверяют
+допуск, проверку сертификатов, протокол снимков и изоляцию личной очереди.
+
+Сценарий `native_navidrome_room_synchronizes_two_players` помечен
+`ignored`. Он запускает два дочерних процесса Windows с окнами GPUI и
+независимыми временными профилями. Для него нужны сборка тестов с
+`--features capture`, libmpv рядом с тестовым EXE и изолированный
+Navidrome на `http://127.0.0.1:14533`. Стенд использует двух тестовых
+пользователей и беззвучные записи `QA Twelve Alpha` и `QA Twelve Bravo`
+длиной по 45 секунд. Учётные данные берутся из
+`MEDIADEKA_ROOM_QA_HOST_USER`, `MEDIADEKA_ROOM_QA_HOST_PASSWORD`,
+`MEDIADEKA_ROOM_QA_GUEST_USER` и `MEDIADEKA_ROOM_QA_GUEST_PASSWORD`.
+Нативная проверка синхронизации, локальной сети и команд системных
+медиасессий на двух устройствах остаётся отдельным сценарием.
+[Сценарий и метрика приёмки](../media/shared-listening.md#проверки-и-нативная-приёмка).
 
 ## Мини-плеер, трей и обновления
 

@@ -3,6 +3,7 @@ mod dlna_output;
 mod equalizer;
 mod listening;
 mod resolve;
+mod room;
 #[cfg(test)]
 mod sleep_tests;
 mod source;
@@ -55,6 +56,7 @@ struct Driver {
     signals: Arc<Signals>,
     dlna: DlnaOutput,
     transition: Transitions,
+    room: room::RoomPlayback,
     #[cfg(all(test, windows))]
     direct_failure_url: Option<String>,
 }
@@ -165,6 +167,9 @@ fn run_driver(
         }
         driver.poll_sleep_deadline(Instant::now());
         driver.poll();
+        if driver.frame.generation == signals.requested.load(Ordering::Acquire) {
+            driver.poll_room(Instant::now());
+        }
         let checkpoint_result =
             checkpoint_reply.map(|reply| (reply, driver.stop_for_listening_checkpoint()));
         if checkpoint_result.is_none() {
@@ -246,7 +251,12 @@ impl Driver {
     }
 
     fn next_poll_wait(&self, now: Instant) -> Option<Duration> {
-        let deadline = self.frame.sleep_timer.and_then(|timer| timer.wait(now));
+        let sleep = self.frame.sleep_timer.and_then(|timer| timer.wait(now));
+        let room = self.room_wait(now);
+        let deadline = match (sleep, room) {
+            (Some(sleep), Some(room)) => Some(sleep.min(room)),
+            (sleep, room) => sleep.or(room),
+        };
         if self.opening.is_some() || self.file.is_some() || self.soloist.is_some() {
             Some(deadline.map_or(TICK, |wait| wait.min(TICK)))
         } else {
@@ -328,6 +338,11 @@ impl Driver {
                     self.frame.checkpoint_stopped = true;
                     return;
                 }
+                self.room = Default::default();
+                self.frame.room_ready = false;
+                self.frame.room_paused = true;
+                self.frame.room_seeking = false;
+                self.frame.room_buffering = false;
                 self.poll_sleep_deadline(Instant::now());
                 self.frame.sleep_blocked_load = automatic && self.frame.sleep_halted;
                 if self.frame.sleep_blocked_load {
@@ -359,6 +374,31 @@ impl Driver {
                     .set_transition_preferences(transition_preferences)
                     .and_then(|()| self.open(*entry, position, requested_at, sender))
                 {
+                    self.fail(error.into());
+                }
+                return;
+            }
+            Command::PrepareRoom {
+                entry,
+                account,
+                position,
+            } => {
+                if let Err(error) = self.prepare_room(*entry, *account, position, sender) {
+                    self.fail(error.into());
+                }
+                return;
+            }
+            Command::ApplyRoom {
+                timeline,
+                position,
+                paused,
+                at,
+            } => {
+                self.set_room_action(timeline, position, paused, at);
+                return;
+            }
+            Command::StopRoom => {
+                if let Err(error) = self.stop_room() {
                     self.fail(error.into());
                 }
                 return;
@@ -506,6 +546,11 @@ impl Driver {
     }
 
     fn fail(&mut self, error: Failure) {
+        self.clear_room_action();
+        self.frame.room_ready = false;
+        self.frame.room_paused = true;
+        self.frame.room_seeking = false;
+        self.frame.room_buffering = false;
         self.frame.sleep_timer = self
             .frame
             .sleep_timer
@@ -535,6 +580,10 @@ impl Driver {
             self.frame.sleep_timer = None;
             self.frame.sleep_halted = true;
         }
+        self.clear_room_action();
+        self.frame.room_paused = true;
+        self.frame.room_seeking = false;
+        self.frame.room_buffering = false;
         self.frame.status = Status::Idle;
         if let Err(error) = self.stop() {
             self.fail(error.into());
@@ -651,7 +700,13 @@ impl Driver {
                 }
             }
             Event::Loaded if file.started => file.loaded = true,
-            Event::Restarted if file.loaded && self.opening.is_some() => {
+            Event::Restarted
+                if file.loaded
+                    && self.opening.is_some()
+                    && (!self.room.active
+                        || self.mpv.as_ref().and_then(Mpv::current_playlist_id)
+                            == Some(file.id)) =>
+            {
                 let mpv = self.mpv.as_ref().ok_or("libmpv недоступен.")?;
                 let output = mpv
                     .string(c"current-ao")
@@ -677,15 +732,25 @@ impl Driver {
                 self.opening = None;
                 let (paused, buffering) = (file.paused, file.buffering);
                 self.update_status(paused, buffering);
+                if self.room.active {
+                    self.frame.room_ready = true;
+                }
             }
             Event::Seek if file.loaded && self.opening.is_none() => {
                 self.listening.mpv_seeking();
             }
-            Event::Restarted if file.loaded && self.listening.mpv_seek_pending() => {
+            Event::Restarted
+                if file.loaded
+                    && self.listening.mpv_seek_pending()
+                    && (!self.room.active
+                        || self.mpv.as_ref().and_then(Mpv::current_playlist_id)
+                            == Some(file.id)) =>
+            {
                 if let Some(position) = self.mpv.as_ref().and_then(|mpv| mpv.double(c"time-pos")) {
                     self.frame.position = position.max(0.);
                 }
                 self.listening.landed();
+                self.frame.room_seeking = false;
             }
             Event::AudioChanged if file.loaded && self.opening.is_none() => {
                 let output = self.mpv.as_ref().and_then(|mpv| mpv.string(c"current-ao"));
@@ -696,7 +761,9 @@ impl Driver {
                     self.frame.sound.quality = Some(quality);
                 }
             }
-            Event::Position(position) if file.started => self.frame.position = position.max(0.),
+            Event::Position(position) if file.started && !self.frame.room_seeking => {
+                self.frame.position = position.max(0.);
+            }
             Event::Duration(duration) if file.started => {
                 self.frame.duration = duration.filter(|value| *value > 0.)
             }
@@ -705,6 +772,7 @@ impl Driver {
                 file.paused = paused;
                 let buffering = file.buffering;
                 if paused
+                    && !self.frame.room_seeking
                     && let Some(position) =
                         self.mpv.as_ref().and_then(|mpv| mpv.double(c"time-pos"))
                 {

@@ -192,7 +192,9 @@ impl Playback {
                 Arc::new(self.queue.resume_plan(start))
             });
         let current = self.current_index().map(|index| index - plan.start);
-        let position = if self.frame.completed || current.is_none() {
+        let position = if let Some(room) = &self.shared_room {
+            room.personal_position.unwrap_or_default()
+        } else if self.frame.completed || current.is_none() {
             0.
         } else {
             self.position()

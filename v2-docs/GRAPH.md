@@ -23,6 +23,8 @@ flowchart TD
     listeningHistory[media.listening-history]
     statisticsScope[decision.listening-statistics-scope]
     sound[media.desktop-sound]
+    listeningRoom[media.shared-listening]
+    listeningRoomTrust[decision.shared-listening-lan]
     android[media.android-playback]
     androidCast[media.android-cast]
     androidCastRelay[decision.android-cast-relay]
@@ -75,9 +77,16 @@ flowchart TD
     statisticsScope --> cache
     shutdown --> listeningHistory
     shutdown --> dlna
+    shutdown --> listeningRoom
     sound --> executors
     sound --> database
     sound --> dlna
+    listeningRoom --> sound
+    listeningRoom --> openSubsonic
+    listeningRoom --> database
+    listeningRoom --> executors
+    listeningRoom --> credentials
+    listeningRoomTrust --> listeningRoom
     androidSession --> android
     androidCast --> android
     androidCastRelay --> androidCast
@@ -95,9 +104,11 @@ flowchart TD
     interaction --> spotifyConnect
     interaction --> database
     interaction --> dlna
+    interaction --> listeningRoom
     desktopControls --> database
     desktopControls --> executors
     desktopControls --> shutdown
+    desktopControls --> listeningRoom
     provider --> boundaries
     testing --> executors
     testing --> video
@@ -106,6 +117,7 @@ flowchart TD
     testing --> updates
     testing --> dlna
     testing --> sound
+    testing --> listeningRoom
     testing --> androidTv
     testing --> androidCast
     testing --> smartPlaylists

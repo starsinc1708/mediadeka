@@ -34,7 +34,7 @@ impl Publication {
         self.snapshot
             .as_ref()
             .map_or(self.queued_start, |snapshot| {
-                snapshot.state != MediaState::Loading
+                snapshot.can_toggle && snapshot.state != MediaState::Loading
             })
     }
 
@@ -46,7 +46,8 @@ impl Publication {
 
     fn can_pause(&self) -> bool {
         self.snapshot.as_ref().is_some_and(|snapshot| {
-            matches!(snapshot.state, MediaState::Playing | MediaState::Paused)
+            snapshot.can_toggle
+                && matches!(snapshot.state, MediaState::Playing | MediaState::Paused)
         })
     }
 
@@ -525,6 +526,7 @@ mod tests {
             position: Duration::from_secs(8),
             duration: Some(Duration::from_secs(24)),
             seekable: true,
+            can_toggle: true,
             can_next: true,
             can_previous: false,
         }

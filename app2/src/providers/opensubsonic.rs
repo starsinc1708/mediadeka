@@ -21,7 +21,7 @@ use super::{
     transport::{self, Idempotency, check_cancelled, field, invalid_response},
 };
 
-pub(super) use catalog::{home, playlist, read, read_collection, search};
+pub(super) use catalog::{home, playlist, read, read_bound_song, read_collection, search};
 
 const PROVIDER: ProviderId = ProviderId::OpenSubsonic;
 const API_VERSION: &str = "1.16.1";
@@ -104,6 +104,16 @@ fn profile_id(server: &str, username: &str) -> String {
     format!("{:x}", digest.finalize())
 }
 
+pub(super) fn canonical_server(credentials: &Credentials) -> Result<Url, ProviderError> {
+    let Credentials::OpenSubsonic {
+        server: address, ..
+    } = credentials
+    else {
+        return Err(super::catalog::missing_access(PROVIDER));
+    };
+    server(address)
+}
+
 fn server(address: &str) -> Result<Url, ProviderError> {
     let input = address.trim();
     let invalid = || {
@@ -163,6 +173,7 @@ struct Client {
 enum RequestKind<'a> {
     Login,
     Read,
+    BoundRead(&'a dyn Fn() -> bool),
     Stream {
         range: Option<&'a str>,
         has_access: &'a dyn Fn() -> bool,
@@ -304,6 +315,18 @@ impl Client {
             RequestKind::Read => {
                 transport::request(PROVIDER, Some(cancelled), Idempotency::Idempotent, send)
             }
+            RequestKind::BoundRead(has_access) => transport::request_checked(
+                PROVIDER,
+                cancelled,
+                || {
+                    if has_access() {
+                        Ok(())
+                    } else {
+                        Err(super::catalog::missing_access(PROVIDER))
+                    }
+                },
+                send,
+            ),
             RequestKind::Stream { has_access, .. } => transport::with_budget(
                 PROVIDER,
                 transport::current_priority(),

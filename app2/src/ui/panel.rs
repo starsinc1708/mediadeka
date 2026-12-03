@@ -6,6 +6,7 @@
 mod queue;
 mod queue_motion;
 mod resize;
+mod shared_listening;
 mod track;
 #[cfg(feature = "capture")]
 pub(super) use queue::queue_row;
@@ -169,6 +170,7 @@ pub(super) struct RightPanel {
     queue_list: ListState,
     queue_focus: super::components::focus_rows::FocusRows<usize>,
     queue_motion: std::rc::Rc<std::cell::RefCell<queue_motion::QueueMotion>>,
+    room: shared_listening::RoomPanel,
     track_scroll: ScrollHandle,
     inspector: track::InspectorTransition,
     resize: resize::Resize,
@@ -184,7 +186,7 @@ pub(super) struct RightPanel {
 }
 
 impl RightPanel {
-    pub(super) fn new(cx: &mut Context<MainView>) -> Self {
+    pub(super) fn new(window: &Window, cx: &mut Context<MainView>) -> Self {
         Self {
             open: false,
             tab: PanelTab::Queue,
@@ -195,6 +197,7 @@ impl RightPanel {
             queue_list: ListState::new(0, ListAlignment::Top, px(100.)),
             queue_focus: Default::default(),
             queue_motion: Default::default(),
+            room: shared_listening::RoomPanel::new(window, cx),
             track_scroll: ScrollHandle::new(),
             inspector: track::InspectorTransition::default(),
             resize: resize::Resize::new(cx),
@@ -281,6 +284,9 @@ impl MainView {
 
     pub(super) fn suspend_panel_for_entity(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.panel_replaces_page(window) {
+            if self.panel.room.open {
+                self.panel.room.dismiss(cx);
+            }
             self.panel.compact_suspended = true;
             self.panel.return_focus = None;
             self.focus_workspace_page();
@@ -473,6 +479,9 @@ impl MainView {
 
     fn set_panel_tab(&mut self, tab: PanelTab, cx: &mut Context<Self>) {
         if self.panel.tab != tab {
+            if self.panel.room.open {
+                self.panel.room.dismiss(cx);
+            }
             if tab != PanelTab::Track {
                 self.panel.inspector = track::InspectorTransition::default();
             }
@@ -496,6 +505,9 @@ impl MainView {
     fn set_panel_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.panel.compact_suspended = false;
         if !open {
+            if self.panel.room.open {
+                self.panel.room.dismiss(cx);
+            }
             self.clear_inspector_subject();
             self.panel.follow_playing_track = false;
             self.panel.tab_motion = None;
@@ -610,7 +622,7 @@ impl MainView {
             self.reset_unavailable_panel_resize(window, cx);
         }
         let body = match self.panel.tab {
-            PanelTab::Queue => self.queue_section(cx),
+            PanelTab::Queue => self.queue_section(window, cx),
             PanelTab::Track => self.track_section(window, cx),
             PanelTab::Lyrics => self.lyrics.clone().into_any_element(),
         };

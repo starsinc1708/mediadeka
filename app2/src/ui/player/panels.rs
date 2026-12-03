@@ -32,6 +32,9 @@ impl PlayerBar {
     }
 
     pub(super) fn show_devices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_shared_room() {
+            return;
+        }
         if self.devices_open {
             self.dismiss_devices(window, cx);
         } else {

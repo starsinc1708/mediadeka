@@ -45,11 +45,11 @@ impl Progress {
         }
     }
 
-    pub(super) fn sync(&mut self, playback: &Playback, cx: &mut Context<Self>) {
+    pub(super) fn sync(&mut self, playback: &Playback, can_seek: bool, cx: &mut Context<Self>) {
         let state = State {
             position: playback.position(),
             duration: playback.duration(),
-            seekable: playback.seekable(),
+            seekable: can_seek,
         };
         if self.state != state {
             if !state.seekable || state.duration != self.state.duration {

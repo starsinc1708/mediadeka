@@ -8,7 +8,7 @@ use crate::model::{
     PlaylistTrack, ReleaseDetails, normalized, reference::valid_id, scoped_key, valid_mbid,
 };
 
-use super::{Client, PROVIDER};
+use super::{Client, PROVIDER, RequestKind};
 use crate::providers::{
     Credentials, ProviderError,
     catalog::{SEARCH_LIMIT, invalid_id},
@@ -77,6 +77,32 @@ pub(in crate::providers) fn read(
     credentials: &Credentials,
     cancelled: &AtomicBool,
 ) -> Result<MusicPage, ProviderError> {
+    read_page(reference, credentials, cancelled, RequestKind::Read)
+}
+
+pub(in crate::providers) fn read_bound_song(
+    reference: &ObjectRef,
+    credentials: &Credentials,
+    cancelled: &AtomicBool,
+    has_access: &dyn Fn() -> bool,
+) -> Result<MusicPage, ProviderError> {
+    if reference.kind != ObjectKind::Track {
+        return Err(invalid_id(PROVIDER));
+    }
+    read_page(
+        reference,
+        credentials,
+        cancelled,
+        RequestKind::BoundRead(has_access),
+    )
+}
+
+fn read_page(
+    reference: &ObjectRef,
+    credentials: &Credentials,
+    cancelled: &AtomicBool,
+    kind: RequestKind<'_>,
+) -> Result<MusicPage, ProviderError> {
     let id = reference.id.as_str();
     if reference.provider != PROVIDER || !valid_id(PROVIDER, reference.kind, id) {
         return Err(invalid_id(PROVIDER));
@@ -88,7 +114,7 @@ pub(in crate::providers) fn read(
         _ => return Err(invalid_id(PROVIDER)),
     };
     let client = Client::from_credentials(credentials)?;
-    let data = client.read(endpoint, &[("id", id)], cancelled)?;
+    let data = client.json(endpoint, &[("id", id)], kind, cancelled)?;
     let row = selected(&data, key, id)?;
     let mut result = page(row, reference.kind).ok_or_else(|| invalid_response(PROVIDER))?;
     match reference.kind {

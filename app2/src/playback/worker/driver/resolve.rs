@@ -76,6 +76,7 @@ pub(in crate::playback::worker) struct Resolved {
 pub(super) struct Resolve {
     pub generation: u64,
     pub entry: QueueEntry,
+    pub room_account: Option<Account>,
     pub cancelled: Arc<AtomicBool>,
     pub rejected: Vec<(Candidate, String)>,
     pub setup_failed: bool,
@@ -197,6 +198,20 @@ fn resolve(
         request.setup_failed,
         Preparation::Playback,
     );
+    if let Some(account) = request.room_account.as_ref() {
+        decision.check_cancelled()?;
+        if account.provider != ProviderId::OpenSubsonic
+            || !is_opensubsonic_track(&request.entry.playlist, &request.entry.track)
+        {
+            return Err("Для комнаты требуется точная запись OpenSubsonic.".into());
+        }
+        let store = open_store().map_err(|error| format!("Профиль: {error}"))?;
+        decision.room_account = Some(account);
+        if let Some(stream) = decision.streams(&store, &request.entry, None)? {
+            return Ok(Route::Ready(Box::new(decision.accept(stream))));
+        }
+        return Err("Точный источник комнаты недоступен.".into());
+    }
     if let Ok(Some(file)) = local_file(&request.entry) {
         return Ok(Route::Ready(Box::new(file)));
     }
@@ -328,6 +343,7 @@ struct Decision<'a> {
     notes: Vec<String>,
     setup_failure: bool,
     preparation: Preparation,
+    room_account: Option<&'a Account>,
 }
 
 impl<'a> Decision<'a> {
@@ -345,6 +361,7 @@ impl<'a> Decision<'a> {
             notes: rejected.iter().map(|(_, reason)| reason.clone()).collect(),
             setup_failure,
             preparation,
+            room_account: None,
         }
     }
 
@@ -582,10 +599,17 @@ impl<'a> Decision<'a> {
         }
         let metadata_account = metadata_account(entry, Some(store));
         let result = (|| {
-            let account = store
-                .account(*provider, profile)
-                .map_err(|error| error.to_string())?
-                .ok_or("Профиль отключён.")?;
+            let account = if let Some(account) = self.room_account {
+                if account.provider != *provider || account.profile.id != *profile {
+                    return Err("Привязка записи не совпадает с профилем комнаты.".into());
+                }
+                account.clone()
+            } else {
+                store
+                    .account(*provider, profile)
+                    .map_err(|error| error.to_string())?
+                    .ok_or("Профиль отключён.")?
+            };
             let credentials = bound_credentials(store, &account)?;
             if let Some(stream) = prefetched.take_if(|stream| {
                 stream.candidate == candidate

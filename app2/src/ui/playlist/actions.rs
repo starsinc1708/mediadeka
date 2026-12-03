@@ -696,6 +696,17 @@ impl MainView {
                 entry
             })
             .collect::<Vec<_>>();
+        if self.player.read(cx).in_shared_room() {
+            if !matches!(action, QueueAction::Shuffle) {
+                self.shared_room_accept_entries(
+                    &entries,
+                    matches!(action, QueueAction::Play).then_some(start),
+                    matches!(action, QueueAction::Next),
+                    cx,
+                );
+            }
+            return;
+        }
         let plan = || {
             open.complete_snapshot().map(|_| {
                 Arc::new(CollectionPlan::new(

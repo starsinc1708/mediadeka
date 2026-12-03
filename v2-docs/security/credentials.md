@@ -21,6 +21,7 @@ used_by:
   - integrations.opensubsonic
   - integrations.soloist
   - media.android-tv
+  - media.shared-listening
 ---
 
 # Учётные данные и границы секретов

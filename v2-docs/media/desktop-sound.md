@@ -6,6 +6,8 @@ sources:
   - app2/src/playback.rs
   - app2/src/playback/mpv.rs
   - app2/src/playback/relay.rs
+  - app2/src/playback/queue_resume.rs
+  - app2/src/playback/shared_room.rs
   - app2/src/playback/sleep.rs
   - app2/src/playback/sound_preferences.rs
   - app2/src/playback/transitions.rs
@@ -15,6 +17,7 @@ sources:
   - app2/src/playback/worker/driver/resolve.rs
   - app2/src/playback/worker/driver/resolve/download.rs
   - app2/src/playback/worker/driver/resolve/prefetch.rs
+  - app2/src/playback/worker/driver/room.rs
   - app2/src/playback/worker/driver/sleep_tests.rs
   - app2/src/playback/worker/driver/source.rs
   - app2/src/playback/worker/driver/transition.rs
@@ -30,6 +33,7 @@ depends_on:
   - persistence.database
   - media.dlna-output
 used_by:
+  - media.shared-listening
   - quality.testing-strategy
 related:
   - integrations.opensubsonic
@@ -103,6 +107,23 @@ FFmpeg открывает самостоятельный аудиоконтей�
 вместе с текущим входом libmpv. Очередь хранит идентификатор записи и профиль.
 Ретранслятор доступен только настольному плееру, включая обычные команды
 паузы, позиции и громкости.
+
+## Совместное прослушивание
+
+Воркер применяет `PrepareRoom`, `ApplyRoom` и `StopRoom` по поколению
+загрузки. В режиме комнаты он выбирает оригинал по точному ID трека и
+привязке OpenSubsonic, открывает его в libmpv на паузе и сообщает
+готовность после подтверждения текущего файла. `ApplyRoom` передаёт
+поколение временной шкалы в пределах проверенной загрузки. Воркер возвращает
+подтверждённое поколение после перемотки, достижения назначенного
+монотонного момента и применения состояния паузы. Перемотка ждёт
+подтверждения текущего файла до 10 секунд. Адаптер сопоставляет
+полученное поколение с общей шкалой перед продвижением по очереди.
+
+Позиция личной очереди сохраняется при входе и используется для
+`queue_resume` и последующего возобновления. Комната выводит звук через
+локальный libmpv. Сведение, подготовка перехода, сетевой вывод и таймер
+сна относятся к обычному режиму. [Жизненный цикл комнаты](shared-listening.md).
 
 ## Эквалайзер
 
