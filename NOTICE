@@ -32,3 +32,8 @@ Mediadeka changed these files for Wayland tray activation:
   crates/gpui/src/platform.rs
   crates/gpui/src/window.rs
   crates/gpui_linux/src/linux/wayland/window.rs
+
+Mediadeka changed these files for X11 window position restoration:
+  crates/gpui/src/platform.rs
+  crates/gpui/src/window.rs
+  crates/gpui_linux/src/linux/x11/window.rs

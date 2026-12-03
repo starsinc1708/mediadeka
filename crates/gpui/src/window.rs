@@ -1706,6 +1706,7 @@ impl Window {
     ) -> Result<Self> {
         let WindowOptions {
             window_bounds,
+            restore_position,
             titlebar,
             focus,
             show,
@@ -1735,11 +1736,13 @@ impl Window {
             .as_ref()
             .and_then(|titlebar| titlebar.title.clone());
 
+        let restore_position = restore_position && window_bounds.is_some();
         let window_bounds = window_bounds.unwrap_or_else(|| default_bounds(display_id, cx));
         let mut platform_window = cx.platform.open_window(
             handle,
             WindowParams {
                 bounds: window_bounds.get_bounds(),
+                restore_position,
                 titlebar,
                 kind,
                 is_movable,
