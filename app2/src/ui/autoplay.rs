@@ -161,6 +161,7 @@ impl MainView {
                     &Seed::Track(Box::new(entry)),
                     mode,
                     access,
+                    &queued,
                     cancelled,
                 )
                 .map_err(|error| error.to_string())?;

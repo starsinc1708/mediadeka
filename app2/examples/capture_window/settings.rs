@@ -1,3 +1,8 @@
+#[path = "settings/antislop.rs"]
+mod antislop;
+
+pub(super) use antislop::run as run_antislop;
+
 use std::{
     env, fs, io,
     path::{Path, PathBuf},

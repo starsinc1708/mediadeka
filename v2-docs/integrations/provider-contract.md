@@ -12,6 +12,7 @@ sources:
   - app2/src/providers/yandex/suppression.rs
   - app2/src/providers/yandex/streams.rs
   - app2/src/providers/yandex/uncensored.rs
+  - app2/src/providers/yandex/ai_credits.rs
 depends_on:
   - architecture.module-boundaries
   - architecture.model
@@ -19,6 +20,7 @@ depends_on:
 used_by:
   - integrations.authentication
   - integrations.opensubsonic
+  - media.recommendations
   - gui.interaction
   - quality.user-actions
 related:
@@ -151,6 +153,27 @@ FckCensorData лицензия не указана. Mediadeka ссылается
 источник кандидатов и не включает его список, код или аудиофайлы.
 [Лицензия FckCensor](https://github.com/Hazzz895/FckCensor/blob/64ccdfc714d780bd1fc4497ff63427443c1b150a/LICENSE) ·
 [Репозиторий FckCensorData](https://github.com/Hazzz895/FckCensorData/tree/10187b7af56f311fe141a3c9b75483798bf0f589).
+
+### Маркировка ИИ в Яндекс Музыке
+
+`GET /tracks/{id}/credits` читает публичные сведения о конкретном треке
+с `Accept-Language: ru`. Адаптер проверяет ID целиком и передаёт в запросе
+часть с номером трека. OAuth, профиль слушателя и данные его очереди
+в запрос не передаются. Чтение подчиняется общему лимиту Яндекс Музыки,
+отмене и сроку, заданному вызывающей задачей.
+
+Подтверждённое использование ИИ определяется по точному полю
+«Использование ИИ» и значению «Трек полностью создан с использованием ИИ»
+или «Трек частично создан с использованием ИИ». Оба значения отмечают
+раскрытие правообладателя. Поле с формулировкой «Возможно», отсутствие,
+другие формулировки и противоречивые значения не подтверждают генерацию.
+Неверный формат или ошибка запроса возвращают ошибку адаптера. Политика
+фильтра проверяет только положительный результат. [Правила Яндекс Музыки](https://yandex.ru/support/music/ru/content-requirements/rules).
+
+Публичные ответы проверены на [подтверждённой записи](https://api.music.yandex.net/tracks/153486797/credits),
+[предположительной отметке](https://api.music.yandex.net/tracks/154484603/credits)
+и [записи без отметки](https://api.music.yandex.net/tracks/149360077/credits).
+[Политика рекомендаций](../media/recommendations.md#антислоп).
 
 ## Implementation
 

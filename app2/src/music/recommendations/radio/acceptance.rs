@@ -97,6 +97,7 @@ fn contextual_radio_saved_tracks_artist_and_capture_profile() {
             &seed,
             Mode::Familiar,
             wave::Access::Saved,
+            &excluded,
             &cancelled,
         )
         .unwrap();

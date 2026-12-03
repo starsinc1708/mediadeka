@@ -16,7 +16,7 @@ use crate::{
     storage::{Store, StoreError},
 };
 
-use super::{Mix, Mode, Ranking, Selection, assemble_candidates};
+use super::{Mix, Mode, Ranking, Selection, antislop, assemble_candidates};
 
 const REFILL_REMAINING: usize = 4;
 
@@ -53,6 +53,7 @@ pub(crate) fn start(
     sources: Vec<StationSource>,
     mode: Mode,
     access: Access,
+    queued: &[QueueEntry],
     cancelled: &AtomicBool,
 ) -> Result<Batch, StoreError> {
     let read = || {
@@ -90,13 +91,14 @@ pub(crate) fn start(
         mode,
         access,
     }
-    .finish_batch(store, station_batch)
+    .finish_batch(store, station_batch, queued, cancelled)
 }
 
 impl Feed {
     pub(crate) fn refill(
         mut self,
         store: &Store,
+        queued: &[QueueEntry],
         cancelled: &AtomicBool,
     ) -> Result<Batch, StoreError> {
         let stations = read_stations(
@@ -106,14 +108,35 @@ impl Feed {
             self.access,
             cancelled,
         );
-        self.finish_batch(store, stations)
+        self.finish_batch(store, stations, queued, cancelled)
     }
 
     fn finish_batch(
-        mut self,
+        self,
         store: &Store,
         stations: StationCandidates,
+        queued: &[QueueEntry],
+        cancelled: &AtomicBool,
     ) -> Result<Batch, StoreError> {
+        let mut batch = self.merge(store, stations)?;
+        let mut filter = antislop::Filter::new(store, batch.feed.access, cancelled);
+        let excluded = filter.entries(&mut batch.candidates, &batch.ranking, queued);
+        if excluded
+            && batch.entries(queued).is_empty()
+            && let Some(mut entries) = stations::retry_rotor(
+                store,
+                &batch.feed.stations,
+                &mut batch.feed.sessions,
+                cancelled,
+            )
+        {
+            filter.entries(&mut entries, &batch.ranking, queued);
+            batch.candidates.splice(..0, entries);
+        }
+        Ok(batch)
+    }
+
+    fn merge(mut self, store: &Store, stations: StationCandidates) -> Result<Batch, StoreError> {
         let StationCandidates {
             mut entries,
             unavailable,

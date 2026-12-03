@@ -647,8 +647,10 @@ impl MainView {
         if page == Page::Settings {
             self.load_sound_download_settings(cx);
             self.load_genius_settings(cx);
+            self.load_antislop_settings(cx);
         } else {
             self.close_suppression_settings();
+            self.close_antislop_settings();
             self.clear_integration_secrets(cx);
         }
         let route = self.workspace.routes.current().clone();

@@ -8,7 +8,7 @@ use guise::{Button, Size, Variant};
 
 use crate::{
     music::{
-        recommendations::{self, Mode, PLAYLISTS_PER_PROVIDER, Ranking, Selection, wave},
+        recommendations::{self, Mode, PLAYLISTS_PER_PROVIDER, Selection, wave},
         station::recommendations::{self as stations, StationSource},
     },
     playback::QueueEntry,
@@ -403,22 +403,16 @@ fn load_first(
     cancelled: &AtomicBool,
 ) -> Result<Started, StoreError> {
     if kind == Start::Wave {
-        let batch = wave::start(store, selections, stations, mode, access, cancelled)?;
+        let batch = wave::start(store, selections, stations, mode, access, &[], cancelled)?;
         return Ok(Started {
             entries: batch.entries(&[]),
             unavailable: batch.unavailable,
             wave: Some(batch.feed),
         });
     }
-    let mix = match access {
-        wave::Access::Live => recommendations::assemble_candidates(store, selections, cancelled),
-        #[cfg(any(test, feature = "capture"))]
-        wave::Access::Saved => {
-            recommendations::assemble_cached_candidates(store, selections, cancelled)
-        }
-    }?;
+    let mix = recommendations::home_mix(store, selections, mode, access, cancelled)?;
     Ok(Started {
-        entries: Ranking::load(store, mode)?.entries(&mix.entries, &[]),
+        entries: mix.entries,
         unavailable: mix.unavailable,
         wave: None,
     })

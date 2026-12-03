@@ -40,6 +40,7 @@ used_by:
   - media.desktop-sound
   - media.shared-listening
   - media.listening-history
+  - media.recommendations
   - quality.testing-strategy
 ---
 

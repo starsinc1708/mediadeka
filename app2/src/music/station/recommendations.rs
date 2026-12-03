@@ -102,6 +102,49 @@ pub(crate) fn load(
     load_with(store, sources, sessions, cancelled, true)
 }
 
+pub(crate) fn retry_rotor(
+    store: &Store,
+    sources: &[StationSource],
+    sessions: &mut StationSessions,
+    cancelled: &AtomicBool,
+) -> Option<Vec<QueueEntry>> {
+    if cancelled.load(Ordering::Relaxed) {
+        return None;
+    }
+    let (position, source) = sessions
+        .0
+        .iter()
+        .enumerate()
+        .find_map(|(position, session)| {
+            if !matches!(session.feed, StationFeed::Rotor { .. }) {
+                return None;
+            }
+            let account = &session.account;
+            if store
+                .account(account.provider, &account.profile.id)
+                .ok()?
+                .as_ref()
+                != Some(account)
+                || store.account_revoked(account).ok()?
+            {
+                return None;
+            }
+            let source = sources.iter().find(|source| source.key == session.key)?;
+            Some((position, source))
+        })?;
+    let (entries, session) = load_source(
+        store,
+        &region(),
+        source,
+        sessions.0.get(position),
+        cancelled,
+        true,
+    )
+    .ok()??;
+    sessions.0[position] = session;
+    Some(entries)
+}
+
 #[cfg(any(test, feature = "capture"))]
 pub(crate) fn load_cached(
     store: &Store,

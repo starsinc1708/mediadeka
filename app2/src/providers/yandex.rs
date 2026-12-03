@@ -1,3 +1,4 @@
+mod ai_credits;
 mod auth;
 pub(super) mod catalog;
 mod collection;
@@ -17,6 +18,7 @@ mod uncensored;
 #[cfg(all(test, windows))]
 mod user_preferences_tests;
 
+pub(crate) use ai_credits::confirmed_ai_generation;
 pub(super) use auth::{renew, restore, sign_in};
 pub(crate) use playlist_visibility::{
     PlaylistVisibility, playlist_visibility, set_playlist_visibility,

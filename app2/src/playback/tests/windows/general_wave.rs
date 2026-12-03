@@ -36,6 +36,7 @@ fn general_wave_saved_batches_and_stop() {
         station_input.clone(),
         Mode::Discoveries,
         Access::Saved,
+        &[],
         &cancelled,
     )
     .unwrap();
@@ -54,10 +55,11 @@ fn general_wave_saved_batches_and_stop() {
         playback.current_index(),
         playback.entries().len()
     ));
-    let second = first.feed.refill(&store, &cancelled).unwrap();
+    let queued = playback.entries().cloned().collect::<Vec<_>>();
+    let second = first.feed.refill(&store, &queued, &cancelled).unwrap();
     report("saved refill", &second);
 
-    let draft = second.entries(&playback.entries().cloned().collect::<Vec<_>>());
+    let draft = second.entries(&queued);
     assert_eq!(draft.len(), 20);
     let mut manual = draft[0].clone();
     manual.recommendations.clear();
@@ -82,8 +84,8 @@ fn general_wave_saved_batches_and_stop() {
     assert_eq!(identities(playback.entries()).len(), 41);
     assert_eq!(playback.current_index(), Some(15));
 
-    let pending = second.feed.refill(&store, &cancelled).unwrap();
     let snapshot = playback.entries().cloned().collect::<Vec<_>>();
+    let pending = second.feed.refill(&store, &snapshot, &cancelled).unwrap();
     cancelled.store(true, Ordering::Relaxed);
     assert!(
         pending
@@ -126,6 +128,7 @@ fn general_wave_saved_batches_and_stop() {
         station_input,
         Mode::Familiar,
         Access::Saved,
+        &[],
         &cancelled,
     )
     .unwrap();
@@ -140,7 +143,7 @@ fn general_wave_saved_batches_and_stop() {
     );
     let next = partial
         .feed
-        .refill(&store, &cancelled)
+        .refill(&store, &first, &cancelled)
         .unwrap()
         .entries(&first);
     assert!(!next.is_empty());
@@ -199,6 +202,7 @@ fn general_wave_live_sources_and_sound() {
         station_input,
         Mode::Discoveries,
         Access::Live,
+        &[],
         &cancelled,
     )
     .unwrap();
@@ -219,7 +223,8 @@ fn general_wave_live_sources_and_sound() {
         playback.current_index(),
         playback.entries().len()
     ));
-    let second = first.feed.refill(&store, &cancelled).unwrap();
+    let queued = playback.entries().cloned().collect::<Vec<_>>();
+    let second = first.feed.refill(&store, &queued, &cancelled).unwrap();
     report("live refill", &second);
     let queue = playback.queue_replacement_revision();
     let entries = second

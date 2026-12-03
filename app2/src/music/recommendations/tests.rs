@@ -1,6 +1,6 @@
 use crate::{
     music::{ObjectKind, ObjectRef, likes::LikeIdentity, matching::MatchLinks},
-    playback::SoundSource,
+    playback::{Playback, SoundSource},
     playlist::{Media, PlaylistTrack},
 };
 
@@ -345,4 +345,91 @@ fn confirmed_exclusions_cross_an_alias_absent_from_the_queue_and_batch() {
     let ranking = Ranking::without_signals(links);
     assert_eq!(ranking.entries(&batch, &[]).len(), 1);
     assert!(ranking.entries(&batch, &current).is_empty());
+}
+
+#[test]
+fn saved_mix_and_wave_refills_filter_automatic_entries_and_preserve_manual_tracks() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    connect_yandex_fixture(profile.path());
+    let provider = ProviderId::YandexMusic;
+    let list_id = "fixture-owner:101";
+    let confirmed = "940021701";
+    let confirmed_first_album = "940021701:1";
+    let confirmed_second_album = "940021701:2";
+    let ordinary = "940021702";
+    let unknown = "940021703";
+    let list = list(
+        provider,
+        list_id,
+        "Cached mix",
+        &[
+            (confirmed_first_album, "Marked"),
+            (confirmed_second_album, "Marked"),
+            (ordinary, "No mark"),
+            (unknown, "Unknown"),
+        ],
+    );
+    let account = store.account(provider, "profile").unwrap().unwrap();
+    let scope =
+        PlaylistScope::for_source(&store, provider, Some(account), list_id, &region()).unwrap();
+    assert!(scope.save(&list.data).unwrap());
+    antislop::remember_fixture(confirmed, true);
+    antislop::remember_fixture(ordinary, false);
+
+    let selection = Selection {
+        provider,
+        profile: "profile".into(),
+        id: list_id.into(),
+        title: list.data.name.clone(),
+    };
+    let cancelled = AtomicBool::new(false);
+    let load_mix = || {
+        home_mix(
+            &store,
+            vec![selection.clone()],
+            Mode::Discoveries,
+            wave::Access::Saved,
+            &cancelled,
+        )
+        .unwrap()
+        .entries
+    };
+    let ids = |entries: Vec<QueueEntry>| {
+        entries
+            .into_iter()
+            .map(|entry| entry.track.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(load_mix()), [confirmed_first_album, ordinary, unknown]);
+
+    store.set_antislop_enabled(true).unwrap();
+    assert_eq!(ids(load_mix()), [ordinary, unknown]);
+    let batch = wave::start(
+        &store,
+        vec![selection.clone()],
+        Vec::new(),
+        Mode::Discoveries,
+        wave::Access::Saved,
+        &[],
+        &cancelled,
+    )
+    .unwrap();
+    let wave_entries = batch.entries(&[]);
+    assert_eq!(ids(wave_entries.clone()), [ordinary, unknown]);
+    assert_eq!(store.antislop_exclusions().unwrap().len(), 1);
+
+    let mut playback = Playback::new();
+    assert_eq!(scope.cached().unwrap().unwrap(), list.data);
+    let manual = build_candidates(&[(0, list)]).remove(0);
+    playback.append(vec![manual.clone()]);
+    assert!(playback.entries().eq([&manual]));
+
+    assert!(store.restore_antislop_track(confirmed).unwrap());
+    let batch = batch
+        .feed
+        .refill(&store, &wave_entries, &cancelled)
+        .unwrap();
+    assert_eq!(ids(batch.entries(&wave_entries)), [confirmed_first_album]);
+    assert!(store.antislop_exclusions().unwrap().is_empty());
 }
