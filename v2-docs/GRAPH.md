@@ -21,6 +21,8 @@ flowchart TD
     interaction[gui.interaction]
     gates[quality.quality-gates]
     testing[quality.testing-strategy]
+    orchestration[quality.agent-orchestration]
+    directive[quality.engineering-directive]
 
     overview --> boundaries
     overview --> model
@@ -54,6 +56,9 @@ flowchart TD
     testing --> interaction
     gates --> testing
     gates --> interaction
+    directive -.-> gates
+    orchestration --> directive
+    orchestration --> gates
 ```
 
 Пунктирные обратные связи вычисляются из `depends_on` спецификаций; `used_by` в
