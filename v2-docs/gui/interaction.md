@@ -3,6 +3,8 @@ id: gui.interaction
 status: implemented
 type: architecture
 sources:
+  - app2/Cargo.toml
+  - app2/src/ui/theme.rs
   - app2/src/ui/player.rs
   - app2/src/ui/player/panels.rs
   - app2/src/ui/history.rs
@@ -49,6 +51,10 @@ used_by:
 
 ## Invariants
 
+- Графический пакет macOS использует `AppleTextSystem` через возможность
+  `font-kit` зависимости `gpui_platform`. Тема регистрирует встроенный
+  Golos Text и использует общую шкалу Fluid Glass. GPUI подбирает системный
+  шрифт при отсутствии подходящего шрифта или глифа.
 - В `--visual` полоса прокрутки достигает покоя после удержания, затухания,
   при неподвижном смещении и указателе за пределами полосы. Capture-проверка
   округляет остаточную погрешность прозрачности до значения покоя. После
