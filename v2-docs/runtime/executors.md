@@ -15,6 +15,9 @@ sources:
   - app2/src/media_session.rs
   - app2/src/media_session/windows.rs
   - app2/src/playback/worker.rs
+  - app2/src/playback/worker/driver/cast.rs
+  - app2/src/playback/worker/driver/dlna_output.rs
+  - app2/src/playback/dlna/relay.rs
 depends_on: []
 used_by:
   - architecture.overview
@@ -22,6 +25,7 @@ used_by:
   - gui.navigation
   - gui.interaction
   - media.local-library
+  - media.dlna-output
   - quality.testing-strategy
 ---
 
@@ -96,6 +100,13 @@ cx.background_executor().spawn(async move { work() }).await;
 - Долгие подсистемы имеют собственные потоки: `playback::worker`, загрузки,
   scrobble, SoundCloud browser, монитор локальных папок и системная
   медиапанель Windows.
+- Поиск DLNA-устройств выполняется на отдельном потоке. Признак
+  незавершённого поиска сохраняет опрос кадра в плеере без активной записи.
+  Воркер плеера применяет изменения выхода. Временный HTTP-слушатель
+  файла и обмен AVTransport работают на выделенных потоках. В AVTransport
+  последнее изменение сессии обрабатывается перед ограниченной очередью
+  команд. Подтверждения и снимки сверяются с поколением операции.
+  [Жизненный цикл DLNA-вывода](../media/dlna-output.md).
 - GPUI передаёт медиапанели целый снимок без ожидания. В очереди помещается
   один снимок. Новый заменяет ожидающий, включая пустой снимок, который
   убирает метаданные. Поток панели инициализирует WinRT MTA, получает SMTC

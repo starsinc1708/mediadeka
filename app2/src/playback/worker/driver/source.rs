@@ -14,6 +14,7 @@ use crate::{
 
 use super::{
     Driver, Failure, Message, MpvFile, Resolved, Status,
+    dlna_output::DeferredOpen,
     resolve::{self, Candidate, Input, Resolve, Resolver, Ticket},
 };
 
@@ -47,9 +48,29 @@ impl Driver {
         self.frame.source = None;
         self.frame.sound = Default::default();
         self.frame.soloist_setup_required = false;
+        if self.dlna.active.as_ref().is_some_and(|active| {
+            active.returning || !matches!(&entry.track.media, Some(crate::playlist::Media::File(_)))
+        }) {
+            self.opening = None;
+            self.pending = None;
+            self.request_cast_stop()?;
+            self.dlna.after_stop = Some(DeferredOpen {
+                entry,
+                position,
+                started_at,
+                sender: sender.clone(),
+            });
+            return Ok(());
+        }
         self.stop()?;
         self.opening = Some(Instant::now());
         let local = resolve::local_file(&entry);
+        self.dlna.local_entry = if matches!(local, Ok(Some(_))) {
+            Some(entry.clone())
+        } else {
+            self.frame.renderer = None;
+            None
+        };
         let prefetched = self
             .prefetch
             .as_mut()
@@ -64,6 +85,18 @@ impl Driver {
             downloading: false,
         });
         if let Some(local) = local? {
+            if let Some(renderer) = self.frame.renderer.clone()
+                && let Err(error) = self.start_selected_cast(&renderer, position, false, sender)
+            {
+                self.frame.renderer = None;
+                self.frame.error = Some(error);
+            } else if self.dlna.active.is_some() {
+                if let Some(pending) = &mut self.pending {
+                    pending.selected = Some((Candidate::File, SoundSource::LocalFile));
+                }
+                self.frame.sound.reason = Some(local.reason);
+                return Ok(());
+            }
             return self.load(local);
         }
         if self.resolver.is_none() {
@@ -117,9 +150,16 @@ impl Driver {
                     .map(|failure| (failure, Vec::new()))
                     .unwrap_or((url, headers));
                 let position = self.frame.position;
+                let paused = std::mem::take(&mut self.dlna.restore_paused);
                 let mpv = self.mpv()?;
                 mpv.set(c"volume", &volume.to_string())?;
-                let id = mpv.load_with_headers(&url, position, &headers)?;
+                let id = if paused {
+                    mpv.command(&["stop"])?;
+                    mpv.set(c"pause", "yes")?;
+                    mpv.enqueue_with_headers(&url, position, &headers)?
+                } else {
+                    mpv.load_with_headers(&url, position, &headers)?
+                };
                 self.file = Some(MpvFile {
                     id,
                     started: false,

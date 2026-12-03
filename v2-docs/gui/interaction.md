@@ -4,6 +4,7 @@ status: implemented
 type: architecture
 sources:
   - app2/src/ui/player.rs
+  - app2/src/ui/player/panels.rs
   - app2/src/ui/history.rs
   - app2/examples/capture_window/shell.rs
   - app2/examples/capture_window/shell/guest.rs
@@ -33,6 +34,7 @@ depends_on:
   - runtime.executors
   - integrations.provider-contract
   - persistence.database
+  - media.dlna-output
 used_by:
   - quality.quality-gates
   - quality.testing-strategy
@@ -68,6 +70,17 @@ used_by:
 - Windows-пакет загружает встроенные стадии Fluid Glass только при полном
   совпадении переведённого HLSL и точек входа. При отказе устройства кадр
   строится штатным путём из WGSL. [Проверка Direct3D](../quality/quality-gates.md).
+
+### Устройство вывода
+
+Плеер начинает поиск UPnP MediaRenderer при открытии меню «Устройство вывода».
+Список сохраняет доступ к системным выходам, показывает имя найденного
+устройства и отмечает текущий выход. Результат поиска обновляет меню и при
+остановленном плеере. При переносе текущей записи отметка переключается
+после подтверждения со стороны рендерера. Смена выхода сохраняет очередь и
+позицию. Пауза, переход к следующему треку и шкала позиции остаются в плеере.
+Шкала разрешает перемотку, когда её поддерживает активное устройство.
+[Контракт UPnP/DLNA](../media/dlna-output.md).
 
 ### Таблица треков медиатеки
 

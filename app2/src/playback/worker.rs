@@ -32,7 +32,9 @@ pub(super) struct Frame {
     pub soloist_setup_required: bool,
     pub error: Option<String>,
     pub device: String,
+    pub renderer: Option<String>,
     pub devices: Vec<AudioDevice>,
+    pub discovering_renderers: bool,
     pub output: Option<String>,
     pub source: Option<SoundSource>,
     pub sound: SoundDetails,
@@ -57,7 +59,9 @@ impl Default for Frame {
             soloist_setup_required: false,
             error: None,
             device: DEFAULT_AUDIO_DEVICE.into(),
+            renderer: None,
             devices: Vec::new(),
+            discovering_renderers: false,
             output: None,
             source: None,
             sound: SoundDetails::default(),
@@ -78,7 +82,9 @@ impl Frame {
             || self.soloist_setup_required != next.soloist_setup_required
             || self.error != next.error
             || self.device != next.device
+            || self.renderer != next.renderer
             || self.devices != next.devices
+            || self.discovering_renderers != next.discovering_renderers
             || self.output != next.output
             || self.source != next.source
             || self.sound != next.sound
@@ -150,6 +156,11 @@ enum Message {
         generation: u64,
     },
     CacheChanged,
+    Renderers(Result<Vec<super::dlna::Renderer>, String>),
+    Cast {
+        epoch: u64,
+        event: driver::CastEvent,
+    },
     Shutdown,
 }
 
@@ -234,4 +245,48 @@ impl Drop for Worker {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn idle_device_discovery_keeps_player_polling_after_local_ack() {
+    let (commands, requests) = mpsc::channel();
+    let (output, frames) = async_channel::bounded(1);
+    let mut playback = super::Playback {
+        worker: Some(Worker {
+            commands,
+            frames,
+            signals: Arc::default(),
+            stopped: mpsc::channel().1,
+        }),
+        ..super::Playback::default()
+    };
+    playback.request_devices();
+    let Message::Request {
+        sequence,
+        generation,
+        command: Command::Devices,
+    } = requests.try_recv().unwrap()
+    else {
+        panic!("expected a device request");
+    };
+    let mut frame = Frame {
+        sequence,
+        generation,
+        discovering_renderers: true,
+        ..Frame::default()
+    };
+    assert!(output.try_send(frame.clone()).is_ok());
+    assert_eq!(playback.poll(), PollChange::Transport);
+    assert!(playback.needs_poll());
+
+    frame.discovering_renderers = false;
+    frame.devices.push(AudioDevice {
+        id: "dlna:fixture".into(),
+        label: "Гостиная".into(),
+    });
+    assert!(output.try_send(frame).is_ok());
+    assert_eq!(playback.poll(), PollChange::Transport);
+    assert_eq!(playback.devices()[0].label, "Гостиная");
+    assert!(!playback.needs_poll());
 }

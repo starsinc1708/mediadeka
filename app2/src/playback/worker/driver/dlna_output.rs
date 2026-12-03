@@ -1,0 +1,504 @@
+use std::{sync::mpsc, time::Instant};
+
+use super::{
+    Driver, Message, Status,
+    cast::{Action, CastEvent, CastWorker},
+    dlna::{self, RemoteState, Renderer},
+    resolve,
+};
+use crate::{
+    playback::{AudioDevice, QueueEntry},
+    playlist::Media,
+};
+
+#[derive(Default)]
+pub(super) struct DlnaOutput {
+    renderers: Vec<Renderer>,
+    local_devices: Vec<AudioDevice>,
+    worker: Option<CastWorker>,
+    pub(super) active: Option<Active>,
+    pub(super) local_entry: Option<QueueEntry>,
+    pub(super) restore_paused: bool,
+    pub(super) after_stop: Option<DeferredOpen>,
+}
+
+pub(super) struct DeferredOpen {
+    pub(super) entry: QueueEntry,
+    pub(super) position: f64,
+    pub(super) started_at: Instant,
+    pub(super) sender: mpsc::Sender<Message>,
+}
+
+pub(super) struct Active {
+    epoch: u64,
+    renderer: String,
+    paused: bool,
+    confirmed: bool,
+    pub(super) returning: bool,
+    seeked: bool,
+}
+
+impl Driver {
+    pub(super) fn discover_renderers(&mut self, sender: &mpsc::Sender<Message>) {
+        if self.frame.discovering_renderers {
+            return;
+        }
+        let sender = sender.clone();
+        let work = std::thread::Builder::new()
+            .name("mediadeka-dlna-discovery".into())
+            .spawn(move || {
+                let result = dlna::discover();
+                let _ = sender.send(Message::Renderers(result));
+            });
+        match work {
+            Ok(_) => self.frame.discovering_renderers = true,
+            Err(error) => self.frame.error = Some(error.to_string()),
+        }
+    }
+
+    pub(super) fn renderers_discovered(&mut self, result: Result<Vec<Renderer>, String>) {
+        self.frame.discovering_renderers = false;
+        match result {
+            Ok(mut renderers) => {
+                if let Some(selected) = self.frame.renderer.as_ref()
+                    && !renderers.iter().any(|renderer| &renderer.id == selected)
+                    && let Some(renderer) = self
+                        .dlna
+                        .renderers
+                        .iter()
+                        .find(|renderer| &renderer.id == selected)
+                {
+                    renderers.push(renderer.clone());
+                }
+                self.dlna.renderers = renderers;
+                self.refresh_devices();
+            }
+            Err(error) => self.frame.error = Some(error),
+        }
+    }
+
+    pub(super) fn update_devices(&mut self, local: Vec<AudioDevice>) {
+        self.dlna.local_devices = local;
+        self.refresh_devices();
+    }
+
+    fn refresh_devices(&mut self) {
+        self.frame.devices = self.dlna.local_devices.clone();
+        self.frame
+            .devices
+            .extend(self.dlna.renderers.iter().map(|renderer| AudioDevice {
+                id: renderer.id.clone(),
+                label: renderer.label.clone(),
+            }));
+    }
+
+    pub(super) fn select_renderer(
+        &mut self,
+        id: &str,
+        sender: &mpsc::Sender<Message>,
+    ) -> Result<(), String> {
+        if self.frame.renderer.as_deref() == Some(id)
+            || self
+                .dlna
+                .active
+                .as_ref()
+                .is_some_and(|active| active.renderer == id)
+        {
+            return Ok(());
+        }
+        if self.frame.status == Status::Idle {
+            if !self.dlna.renderers.iter().any(|renderer| renderer.id == id) {
+                return Err("Устройство DLNA больше недоступно.".into());
+            }
+            self.frame.renderer = Some(id.to_owned());
+            return Ok(());
+        }
+        if self.dlna.local_entry.is_none() {
+            return Err("DLNA доступен для воспроизведения локальной музыки.".into());
+        }
+        if !matches!(self.frame.status, Status::Playing | Status::Paused) {
+            return Err("Дождитесь загрузки текущего трека.".into());
+        }
+        let paused = self.frame.status == Status::Paused;
+        if self.file.is_some() {
+            let mpv = self.mpv()?;
+            mpv.set(c"pause", "yes")?;
+            if let Some(position) = mpv.double(c"time-pos") {
+                self.frame.position = position;
+            }
+        }
+        if let Err(error) = self.start_selected_cast(id, self.frame.position, paused, sender) {
+            if self.file.is_some() && !paused {
+                self.mpv()?.set(c"pause", "no")?;
+            }
+            return Err(error);
+        }
+        self.frame.status = Status::Loading;
+        self.frame.seekable = false;
+        Ok(())
+    }
+
+    pub(super) fn start_selected_cast(
+        &mut self,
+        id: &str,
+        position: f64,
+        paused: bool,
+        sender: &mpsc::Sender<Message>,
+    ) -> Result<(), String> {
+        let renderer = self
+            .dlna
+            .renderers
+            .iter()
+            .find(|renderer| renderer.id == id)
+            .cloned()
+            .ok_or("Устройство DLNA больше недоступно.")?;
+        let entry = self
+            .dlna
+            .local_entry
+            .as_ref()
+            .ok_or("Локальный трек недоступен.")?;
+        let Some(Media::File(path)) = &entry.track.media else {
+            return Err("DLNA доступен для воспроизведения локальной музыки.".into());
+        };
+        if self.dlna.worker.is_none() {
+            self.dlna.worker = Some(CastWorker::spawn(sender.clone())?);
+        }
+        let epoch = self
+            .dlna
+            .worker
+            .as_ref()
+            .ok_or("Вывод DLNA недоступен.")?
+            .start(
+                renderer,
+                path.clone(),
+                entry.track.title.clone(),
+                position,
+                paused,
+            );
+        self.dlna.active = Some(Active {
+            epoch,
+            renderer: id.to_owned(),
+            paused,
+            confirmed: false,
+            returning: false,
+            seeked: false,
+        });
+        Ok(())
+    }
+
+    pub(super) fn cast_action(&self, action: Action) -> Result<(), String> {
+        let active = self
+            .dlna
+            .active
+            .as_ref()
+            .ok_or("Устройство DLNA недоступно.")?;
+        self.dlna
+            .worker
+            .as_ref()
+            .ok_or("Вывод DLNA недоступен.")?
+            .action(active.epoch, action)
+    }
+
+    pub(super) fn stop_cast(&mut self) {
+        self.dlna.after_stop = None;
+        if self.dlna.active.take().is_some()
+            && let Some(worker) = &self.dlna.worker
+        {
+            worker.stop();
+        }
+    }
+
+    pub(super) fn stop_cast_for_video(
+        &mut self,
+        reply: async_channel::Sender<Result<Option<f64>, String>>,
+        position: Option<f64>,
+    ) -> bool {
+        if self.dlna.active.take().is_some()
+            && let Some(worker) = &self.dlna.worker
+        {
+            worker.stop_for_video(reply, position);
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn return_from_cast(&mut self, id: &str) -> Result<(), String> {
+        self.select_device(id)?;
+        self.request_cast_stop()?;
+        self.frame.renderer = None;
+        Ok(())
+    }
+
+    pub(super) fn request_cast_stop(&mut self) -> Result<(), String> {
+        if let Some(active) = &mut self.dlna.active {
+            let worker = self.dlna.worker.as_ref().ok_or("Вывод DLNA недоступен.")?;
+            active.epoch = worker.stop();
+            active.returning = true;
+        }
+        Ok(())
+    }
+
+    pub(super) fn cast_event(&mut self, epoch: u64, event: CastEvent) {
+        let Some(active) = self
+            .dlna
+            .active
+            .as_mut()
+            .filter(|active| active.epoch == epoch)
+        else {
+            return;
+        };
+        if active.returning && !matches!(&event, CastEvent::Stopped(_) | CastEvent::Lost(_)) {
+            return;
+        }
+        match event {
+            CastEvent::Snapshot(snapshot) => self.cast_snapshot(snapshot),
+            CastEvent::Paused(paused) => active.paused = paused,
+            CastEvent::Seeked => active.seeked = true,
+            CastEvent::Volume(volume) => self.frame.volume = f64::from(volume) / 100.,
+            CastEvent::CommandFailed(error) => self.frame.error = Some(error),
+            CastEvent::Lost(error) => self.restore_local_after_cast(Some(error)),
+            CastEvent::Stopped(result) => self.restore_local_after_cast(result.err()),
+        }
+    }
+
+    fn cast_snapshot(&mut self, snapshot: dlna::Snapshot) {
+        let Some(active) = &mut self.dlna.active else {
+            return;
+        };
+        if matches!(snapshot.state, RemoteState::Stopped) {
+            let position = self.frame.position.max(snapshot.position);
+            if active.confirmed
+                && !active.paused
+                && position > 0.
+                && self
+                    .frame
+                    .duration
+                    .or(snapshot.duration)
+                    .is_some_and(|duration| position + 2. >= duration)
+            {
+                self.finish();
+            } else {
+                self.restore_local_after_cast(Some(
+                    "Воспроизведение на устройстве DLNA прервано.".into(),
+                ));
+            }
+            return;
+        }
+        let buffering = matches!(snapshot.state, RemoteState::Buffering);
+        if !active.confirmed {
+            if buffering {
+                return;
+            }
+            active.confirmed = true;
+            let renderer = active.renderer.clone();
+            if self.file.take().is_some()
+                && let Err(error) = self.mpv().and_then(|mpv| mpv.command(&["stop"]))
+            {
+                self.fail(error.into());
+                return;
+            }
+            self.opening = None;
+            self.frame.renderer = Some(renderer.clone());
+            self.frame.output = Some(renderer);
+            self.frame.duration = self.frame.duration.or_else(|| {
+                self.dlna
+                    .local_entry
+                    .as_ref()?
+                    .track
+                    .duration
+                    .map(f64::from)
+            });
+            self.frame.sound.quality = None;
+        }
+        let Some(active) = &mut self.dlna.active else {
+            return;
+        };
+        self.frame.position = snapshot.position;
+        self.frame.duration = snapshot.duration.or(self.frame.duration);
+        self.frame.seekable = snapshot.seekable;
+        if std::mem::take(&mut active.seeked) {
+            self.listening.landed();
+        }
+        if !buffering {
+            active.paused = matches!(snapshot.state, RemoteState::Paused);
+        }
+        let paused = active.paused;
+        self.update_status(paused, buffering);
+    }
+
+    fn restore_local_after_cast(&mut self, error: Option<String>) {
+        let Some(active) = self.dlna.active.take() else {
+            return;
+        };
+        self.frame.renderer = None;
+        if let Some(deferred) = self.dlna.after_stop.take() {
+            if let Err(failure) = self.open(
+                deferred.entry,
+                deferred.position,
+                deferred.started_at,
+                &deferred.sender,
+            ) {
+                self.fail(failure.into());
+            }
+            self.frame.error = error;
+            return;
+        }
+        let restored = if self.file.is_some() {
+            let paused = active.paused;
+            let restored = self
+                .mpv()
+                .and_then(|mpv| mpv.set(c"pause", if paused { "yes" } else { "no" }));
+            self.frame.seekable = self
+                .mpv
+                .as_ref()
+                .and_then(|mpv| mpv.flag(c"seekable"))
+                .unwrap_or(false);
+            self.update_status(paused, false);
+            restored
+        } else {
+            self.frame.status = Status::Loading;
+            self.frame.output = None;
+            self.frame.seekable = false;
+            self.dlna.restore_paused = active.paused;
+            self.dlna
+                .local_entry
+                .as_ref()
+                .ok_or_else(|| "Локальный трек недоступен.".to_owned())
+                .and_then(resolve::local_file)
+                .and_then(|local| local.ok_or_else(|| "Локальный трек недоступен.".to_owned()))
+                .and_then(|local| self.load(local))
+        };
+        match restored {
+            Ok(()) => self.frame.error = error,
+            Err(error) => {
+                self.dlna.restore_paused = false;
+                self.fail(error.into());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn remote_stop_completes_only_at_the_end_of_the_track() {
+    for (position, completed) in [(25., false), (99., true)] {
+        let mut driver = Driver::default();
+        driver.dlna.active = Some(Active {
+            epoch: 1,
+            renderer: "dlna:fixture".into(),
+            paused: false,
+            confirmed: true,
+            returning: false,
+            seeked: false,
+        });
+        driver.frame.status = Status::Playing;
+        driver.frame.position = position;
+        driver.frame.duration = Some(100.);
+        driver.cast_event(
+            1,
+            CastEvent::Snapshot(dlna::Snapshot {
+                position: 0.,
+                duration: Some(100.),
+                seekable: false,
+                state: RemoteState::Stopped,
+            }),
+        );
+        assert_eq!(driver.frame.completed, completed);
+        assert_eq!(
+            driver.frame.position,
+            if completed { 100. } else { position }
+        );
+        assert!(driver.dlna.active.is_none());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn remote_output_waits_for_the_first_confirmed_snapshot() {
+    let mut driver = Driver::default();
+    driver.dlna.active = Some(Active {
+        epoch: 1,
+        renderer: "dlna:fixture".into(),
+        paused: false,
+        confirmed: false,
+        returning: false,
+        seeked: false,
+    });
+    driver.frame.status = Status::Loading;
+    let snapshot = |state| {
+        CastEvent::Snapshot(dlna::Snapshot {
+            position: 11.,
+            duration: Some(90.),
+            seekable: true,
+            state,
+        })
+    };
+    driver.cast_event(1, snapshot(RemoteState::Buffering));
+    assert_eq!(driver.frame.status, Status::Loading);
+    assert!(driver.frame.renderer.is_none());
+    assert!(driver.frame.output.is_none());
+
+    driver.cast_event(1, snapshot(RemoteState::Playing));
+    assert_eq!(driver.frame.status, Status::Playing);
+    assert_eq!(driver.frame.output.as_deref(), Some("dlna:fixture"));
+    assert_eq!(driver.frame.position, 11.);
+    assert!(driver.frame.seekable);
+}
+
+#[cfg(test)]
+#[test]
+fn next_local_track_waits_for_a_new_stop_ack_after_selecting_the_pc() {
+    use std::time::Duration;
+
+    use crate::playlist::{PlaylistKey, PlaylistTrack};
+
+    let (sender, events) = mpsc::channel();
+    let mut driver = Driver::default();
+    driver.dlna.worker = Some(CastWorker::spawn(sender.clone()).unwrap());
+    driver.dlna.active = Some(Active {
+        epoch: 0,
+        renderer: "dlna:fixture".into(),
+        paused: false,
+        confirmed: true,
+        returning: false,
+        seeked: false,
+    });
+    driver.request_cast_stop().unwrap();
+    let first = driver.dlna.active.as_ref().unwrap().epoch;
+    let old = events.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(
+        matches!(old, Message::Cast { epoch, event: CastEvent::Stopped(Ok(())) } if epoch == first)
+    );
+
+    let entry = QueueEntry {
+        playlist: PlaylistKey::Local(1),
+        playlist_revision: None,
+        index: 1,
+        track: PlaylistTrack {
+            id: "next-local".into(),
+            title: "Следующий трек".into(),
+            artist: String::new(),
+            artists: Vec::new(),
+            artist_credits: Vec::new(),
+            album: None,
+            album_ref: None,
+            artwork: None,
+            added: None,
+            duration: None,
+            media: Some(Media::File("fixture.wav".into())),
+        },
+        recommendations: Vec::new(),
+    };
+    driver.open(entry, 0., Instant::now(), &sender).unwrap();
+    assert!(driver.file.is_none());
+    assert_eq!(
+        driver.dlna.after_stop.as_ref().unwrap().entry.track.id,
+        "next-local"
+    );
+    let latest = driver.dlna.active.as_ref().unwrap().epoch;
+    assert_ne!(latest, first);
+    let new = events.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(
+        matches!(new, Message::Cast { epoch, event: CastEvent::Stopped(Ok(())) } if epoch == latest)
+    );
+}

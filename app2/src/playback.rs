@@ -1,3 +1,4 @@
+mod dlna;
 mod mpv;
 mod soloist;
 pub(crate) use soloist::probe_managed_soloist;
@@ -442,7 +443,7 @@ impl Playback {
     }
 
     pub(crate) fn audio_device(&self) -> &str {
-        &self.frame.device
+        self.frame.renderer.as_deref().unwrap_or(&self.frame.device)
     }
 
     pub(crate) fn can_select_device(&self) -> bool {
@@ -707,6 +708,7 @@ impl Playback {
             self.frame.status,
             Status::Loading | Status::Playing | Status::Paused
         ) || self.sequence != self.frame.sequence
+            || self.frame.discovering_renderers
     }
 
     pub(crate) fn poll(&mut self) -> PollChange {
@@ -929,6 +931,8 @@ impl Playback {
     fn engine_failed(&mut self, error: &str) {
         self.worker = None;
         self.frame.sequence = self.sequence;
+        self.frame.discovering_renderers = false;
+        self.frame.renderer = None;
         self.frame.soloist_setup_required = false;
         if matches!(
             self.frame.status,
