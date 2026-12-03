@@ -70,8 +70,8 @@ impl ReleasePresentation {
 
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::Album => "Альбом",
-            Self::Single => "Сингл",
+            Self::Album => crate::tr!("track.album"),
+            Self::Single => crate::tr!("catalog.single"),
             Self::Ep => "EP",
         }
     }
@@ -310,27 +310,30 @@ pub(in crate::ui) fn catalogue(rows: Vec<(&'static str, String)>, ink: Ink) -> D
 
 pub(in crate::ui) fn duration_label(seconds: u64) -> String {
     if seconds >= 3600 {
-        format!("{} ч {} мин", seconds / 3600, seconds / 60 % 60)
+        crate::trf!(
+            "units.hours-minutes",
+            hours = seconds / 3600,
+            minutes = seconds / 60 % 60
+        )
     } else {
-        format!("{} мин", (seconds / 60).max(1))
+        crate::trf!("units.minutes", minutes = (seconds / 60).max(1))
     }
 }
 
 pub(in crate::ui) fn group_number(value: u64) -> String {
-    let digits = value.to_string();
-    let first = (digits.len() - 1) % 3 + 1;
-    let mut number = digits[..first].to_owned();
-    for group in digits.as_bytes()[first..].chunks(3) {
-        number.push('\u{202f}');
-        number.extend(group.iter().copied().map(char::from));
-    }
-    number
+    crate::localization::active().integer(value)
 }
 
 pub(in crate::ui) fn monthly_audience(details: &ArtistDetails) -> Option<String> {
     details.monthly_listeners.map_or_else(
         || details.monthly_listeners_caption.clone(),
-        |count| Some(format!("{} слушателей за месяц", group_number(count))),
+        |count| {
+            Some(crate::localization::format_count(
+                crate::localization::active(),
+                count,
+                "count.monthly-listener",
+            ))
+        },
     )
 }
 

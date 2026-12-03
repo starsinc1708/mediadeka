@@ -85,16 +85,16 @@ impl MainView {
             .current_index()
             .and_then(|index| bar.entries().nth(index + 1));
         let queue_count = bar.queue_len();
-        let queue_label = format!("Очередь · {queue_count}");
+        let queue_label = crate::trf!("home.queue-count", count = queue_count);
         let wave = wave.map(|source| {
             let profile = source.profile.clone();
             let wave = tile_base(
                 "home-yandex-wave",
-                "Запустить Мою волну в Mediadeka",
+                crate::tr!("home.my-wave-start"),
                 layout,
                 Tile {
-                    title: "Моя волна",
-                    detail: "Слушать станцию",
+                    title: crate::tr!("home.my-wave"),
+                    detail: crate::tr!("home.play-station"),
                     artwork: None,
                     fallback: None,
                     provider: Some(source.provider),
@@ -129,9 +129,9 @@ impl MainView {
                         Tile {
                             title: &item.title,
                             detail: if kind == ObjectKind::Station {
-                                "Слушать станцию"
+                                crate::tr!("home.play-station")
                             } else {
-                                "Персональный микс"
+                                crate::tr!("home.personal-mix")
                             },
                             artwork: item.artwork.as_deref(),
                             fallback: None,
@@ -152,7 +152,7 @@ impl MainView {
                         }
                     }))
                 });
-        let preview = next.map(|entry| format!("Далее · {}", entry.track.title));
+        let preview = next.map(|entry| crate::trf!("home.queue-next", title = entry.track.title));
         let material = layout.glass;
         let open = self.panel_is_open_on_queue();
         let detail = rgb(if material.contrast() {
@@ -168,7 +168,11 @@ impl MainView {
             .px(px(space::SM))
             .text_size(px(text::METADATA))
             .child(animated_glyph(QUEUE, Glyph::Queue, open, 16., None, cx))
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Очередь"))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(crate::tr!("home.queue")),
+            )
             .child(
                 div()
                     .min_w(px(space::LG))
@@ -196,8 +200,8 @@ impl MainView {
                 }),
             )
             .into_any_element();
-        let group = section("home-for-you", "Для вас");
-        let title = super::fluid::section_heading("Для вас");
+        let group = section("home-for-you", crate::tr!("home.for-you"));
+        let title = super::fluid::section_heading("home-for-you-title", crate::tr!("home.for-you"));
         #[cfg(feature = "capture")]
         let group = group
             .relative()

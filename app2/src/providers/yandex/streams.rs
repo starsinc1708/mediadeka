@@ -34,7 +34,7 @@ pub(crate) fn direct_stream(
     if !valid_track_id(id) {
         return Err(ProviderError::new(
             ErrorKind::InvalidInput,
-            "Некорректный идентификатор трека Яндекс Музыки.",
+            crate::tr!("provider.yandex.track-id-invalid"),
         ));
     }
     check_access(token)?;
@@ -62,7 +62,7 @@ fn require_subscription(status: &Value) -> Result<(), ProviderError> {
         Some(true) => Ok(()),
         Some(false) => Err(ProviderError::new(
             ErrorKind::Rejected,
-            "Для полного потока Яндекс Музыки нужна активная подписка.",
+            crate::tr!("provider.yandex.stream-subscription-required"),
         )),
         None => Err(invalid_response(PROVIDER)),
     }
@@ -277,7 +277,7 @@ fn stream_url(value: &str) -> Option<Url> {
 fn no_stream() -> ProviderError {
     ProviderError::new(
         ErrorKind::Unavailable,
-        "Яндекс Музыка не предоставила полный аудиопоток для этого трека.",
+        crate::tr!("provider.yandex.stream-unavailable"),
     )
 }
 

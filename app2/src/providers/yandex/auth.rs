@@ -89,13 +89,13 @@ pub(in crate::providers) fn sign_in(
             Some("expired_token" | "invalid_grant") => {
                 return Err(ProviderError::new(
                     ErrorKind::Expired,
-                    "Код Яндекса истёк. Получите новый код.",
+                    crate::tr!("provider.yandex.code-expired"),
                 ));
             }
             Some("access_denied" | "authorization_declined") => {
                 return Err(ProviderError::new(
                     ErrorKind::Cancelled,
-                    "Вход в Яндекс Музыку отменён в браузере.",
+                    crate::tr!("provider.yandex.cancelled"),
                 ));
             }
             _ => return Err(response_error(PROVIDER, status)),
@@ -253,16 +253,13 @@ fn verification_url(value: &str) -> Option<String> {
 }
 
 fn expired_connection() -> ProviderError {
-    ProviderError::new(
-        ErrorKind::Expired,
-        "Подключение Яндекс Музыки истекло. Войдите снова по коду устройства.",
-    )
+    ProviderError::new(ErrorKind::Expired, crate::tr!("provider.yandex.expired"))
 }
 
 fn unavailable_connection() -> ProviderError {
     ProviderError::new(
         ErrorKind::Unavailable,
-        "Яндекс Музыка временно не подтвердила подключение. Повторите проверку.",
+        crate::tr!("provider.yandex.unverified"),
     )
 }
 

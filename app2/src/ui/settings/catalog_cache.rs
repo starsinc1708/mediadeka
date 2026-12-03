@@ -36,15 +36,15 @@ pub(super) fn section(interactive: bool, glass: Material, cx: &Context<MainView>
         .map_or(Phase::Idle, |operation| operation.phase);
     let hint = match phase {
         Phase::Idle => None,
-        Phase::Clearing => Some("Очищаем снимки каталога…"),
-        Phase::Cleared => Some("Снимки каталога очищены."),
-        Phase::Failed => Some("Не удалось очистить снимки каталога."),
+        Phase::Clearing => Some(crate::tr!("settings.catalog.clearing")),
+        Phase::Cleared => Some(crate::tr!("settings.catalog.cleared")),
+        Phase::Failed => Some(crate::tr!("settings.catalog.failed")),
     };
     div()
         .flex()
         .flex_col()
         .gap(px(8.))
-        .child(heading("Снимки каталога", 18.))
+        .child(heading(crate::tr!("settings.catalog.heading"), 18.))
         .child(
             div()
                 .flex()
@@ -56,7 +56,7 @@ pub(super) fn section(interactive: bool, glass: Material, cx: &Context<MainView>
                         .text_button(
                             Button::new(
                                 "settings-clear-catalog",
-                                "Очистить снимки страниц и плейлистов",
+                                crate::tr!("settings.catalog.clear"),
                             )
                             .variant(Variant::Default),
                             glass,

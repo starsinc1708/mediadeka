@@ -31,17 +31,6 @@ impl ObjectKind {
         }
     }
 
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Artist => "Артист",
-            Self::Album => "Альбом",
-            Self::Track => "Трек",
-            Self::Playlist => "Плейлист",
-            Self::Collection => "Подборка",
-            Self::Station => "Станция",
-        }
-    }
-
     fn from_path(path: &str) -> Option<Self> {
         match path {
             "artist" => Some(Self::Artist),

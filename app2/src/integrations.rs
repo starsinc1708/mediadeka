@@ -19,6 +19,15 @@ pub(crate) struct Preferences {
     pub listenbrainz_enabled: bool,
 }
 
+#[derive(Debug)]
+pub(crate) struct InvalidDiscordId;
+
+impl InvalidDiscordId {
+    pub(crate) fn message(&self) -> &'static str {
+        crate::tr!("account.discord-numeric-id")
+    }
+}
+
 impl Preferences {
     pub(crate) fn enabled(&self, service: Service) -> bool {
         match service {
@@ -27,13 +36,13 @@ impl Preferences {
         }
     }
 
-    pub(crate) fn validate(&mut self) -> Result<(), String> {
+    pub(crate) fn validate(&mut self) -> Result<(), InvalidDiscordId> {
         let id = self.discord_application_id.trim();
         if (self.discord_enabled || !id.is_empty())
             && (!id.bytes().all(|byte| byte.is_ascii_digit())
                 || !id.parse::<u64>().is_ok_and(|value| value != 0))
         {
-            return Err("Укажите числовой ID приложения Discord.".into());
+            return Err(InvalidDiscordId);
         }
         self.discord_application_id = id.to_owned();
         Ok(())

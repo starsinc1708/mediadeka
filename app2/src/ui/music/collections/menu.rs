@@ -21,11 +21,15 @@ use super::{LIBRARY_FILTER_ORDER, filters::SORT_OPTIONS};
 const VIEWS: [(CollectionView, &str, IconName); 3] = [
     (
         CollectionView::Compact,
-        "Компактный",
+        "library.layout-compact",
         IconName::AlignJustify,
     ),
-    (CollectionView::List, "Список", IconName::List),
-    (CollectionView::Grid, "Сетка", IconName::LayoutGrid),
+    (CollectionView::List, "library.layout-list", IconName::List),
+    (
+        CollectionView::Grid,
+        "library.layout-grid",
+        IconName::LayoutGrid,
+    ),
 ];
 const FILTERS: usize = SORT_OPTIONS.len() + VIEWS.len();
 
@@ -74,9 +78,9 @@ impl MainView {
         let sort = self.music.collections.location.sort;
         let display = self.music.collection_views.get(kind).view;
         let more_filters = if self.music.collections.filters_open {
-            "Скрыть поиск и фильтры"
+            crate::tr!("library.hide-search-filters")
         } else {
-            "Поиск и фильтры"
+            crate::tr!("library.search-and-filters")
         };
         let current_view = SORT_OPTIONS.len()
             + VIEWS
@@ -119,7 +123,11 @@ impl MainView {
                         .child(label)
                 };
                 let panel = layout
-                    .frame("collection-filter-menu", "Фильтры коллекции", material)
+                    .frame(
+                        "collection-filter-menu",
+                        crate::tr!("library.collection-filters"),
+                        material,
+                    )
                     .track_focus(&menu.focus)
                     .on_action(cx.listener(|view, _: &Escape, window, cx| {
                         view.dismiss_collection_menu(window, cx);
@@ -158,14 +166,16 @@ impl MainView {
                         cx.stop_propagation();
                         cx.notify();
                     }))
-                    .child(heading("Сортировка"))
+                    .child(heading(crate::tr!("library.sort")))
                     .children(SORT_OPTIONS.into_iter().enumerate().map(
                         |(index, (option, id, label))| {
                             let label = match index {
-                                0 => "По дате добавления",
-                                1 => "По алфавиту",
-                                _ if matches!(kind, CollectionKind::Playlists) => "Автор",
-                                _ => label,
+                                0 => crate::tr!("library.sort-date"),
+                                1 => crate::tr!("library.sort-alphabetical"),
+                                _ if matches!(kind, CollectionKind::Playlists) => {
+                                    crate::tr!("library.author")
+                                }
+                                _ => crate::localization::text(label),
                             };
                             let checked = option == sort;
                             let row = button(id, label, LIBRARY_FILTER_ORDER + 1 + index as isize)
@@ -186,19 +196,20 @@ impl MainView {
                         },
                     ))
                     .child(layout.rule(rule))
-                    .child(heading("Формат библиотеки"))
+                    .child(heading(crate::tr!("library.layout")))
                     .child(
                         div()
                             .id("collection-view-modes")
                             .accessibility_id("collection-view-modes")
                             .role(Role::RadioGroup)
-                            .aria_label("Формат библиотеки")
+                            .aria_label(crate::tr!("library.layout"))
                             .flex()
                             .flex_none()
                             .gap(px(4.))
                             .h(px(layout.item_height))
                             .children(VIEWS.into_iter().enumerate().map(
-                                |(offset, (mode, label, icon))| {
+                                |(offset, (mode, key, icon))| {
+                                    let label = crate::localization::text(key);
                                     let index = SORT_OPTIONS.len() + offset;
                                     let checked = display == mode;
                                     ControlVariant::SecondaryButton

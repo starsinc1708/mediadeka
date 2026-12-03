@@ -60,6 +60,7 @@ depends_on:
   - persistence.database
   - media.dlna-output
   - media.shared-listening
+  - gui.localization
 used_by:
   - quality.quality-gates
   - quality.testing-strategy
@@ -74,6 +75,8 @@ used_by:
 
 ## Invariants
 
+- Подписи и доступные имена элементов настольного интерфейса следуют
+  выбранному языку. [Контракт локализации](localization.md).
 - Графический пакет macOS использует `AppleTextSystem` через возможность
   `font-kit` зависимости `gpui_platform`. Тема регистрирует встроенный
   Golos Text и использует общую шкалу Fluid Glass. GPUI подбирает системный

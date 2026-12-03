@@ -1,3 +1,5 @@
+use crate::{tr, trf};
+
 use std::{
     collections::{BTreeMap, VecDeque},
     io::ErrorKind,
@@ -8,6 +10,7 @@ use std::{
 use gpui::{Context, Task};
 
 use crate::{
+    localization::{Locale, text_for},
     playback::{
         CollectionPlan, CollectionProgressUpdate, ListeningCheckpoint, QueueResumePlan,
         QueueResumeUpdate, SoundStarted,
@@ -19,9 +22,6 @@ use super::{MainView, Page};
 
 const STATISTICS_RETRY_DELAYS: [Duration; 2] =
     [Duration::from_millis(150), Duration::from_millis(500)];
-const STATISTICS_SAVE_NOTICE: &str =
-    "Не удалось сохранить статистику. Замеры остаются в очереди до повторной попытки закрытия.";
-
 enum Write {
     Track(Box<SoundStarted>),
     Collection(CollectionProgressUpdate),
@@ -244,8 +244,7 @@ impl MainView {
                     view.history.journal.checkpoint = None;
                     if let Ok(Err(error)) = result {
                         view.history.journal.checkpoint_failed = true;
-                        let notice =
-                            format!("Не удалось подтвердить остановку воспроизведения. {error}");
+                        let notice = trf!("history.stats.stop-error", error);
                         view.player
                             .update(cx, |player, cx| player.show_notice(notice, cx));
                     }
@@ -378,7 +377,12 @@ impl MainView {
                         let _ = view.update(cx, |view, cx| {
                             view.history.journal.statistics.committed();
                             view.player.update(cx, |player, cx| {
-                                player.clear_notice(STATISTICS_SAVE_NOTICE, cx)
+                                for locale in Locale::ALL {
+                                    player.clear_notice(
+                                        text_for(locale, "history.stats.save-error"),
+                                        cx,
+                                    );
+                                }
                             });
                         });
                     }
@@ -388,7 +392,7 @@ impl MainView {
                             if delay.is_none() {
                                 eprintln!("Не удалось сохранить статистику Mediadeka: {error}");
                                 view.player.update(cx, |player, cx| {
-                                    player.show_notice(STATISTICS_SAVE_NOTICE.into(), cx)
+                                    player.show_notice(tr!("history.stats.save-error").into(), cx)
                                 });
                             }
                             delay

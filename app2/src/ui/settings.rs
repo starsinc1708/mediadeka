@@ -3,6 +3,7 @@ mod artwork_cache;
 mod catalog_cache;
 mod genius;
 mod integrations;
+mod language;
 mod lyrics_typography;
 #[cfg(feature = "capture")]
 mod shader_debug;
@@ -40,6 +41,7 @@ use super::{
 pub(super) use appearance::menus::Samples as EditorialMenuSamples;
 pub(super) use genius::GeniusSettings;
 pub(super) use integrations::IntegrationControls;
+pub(super) use language::{LanguageSettings, install_language};
 #[cfg(feature = "capture")]
 pub(super) use shader_debug::ShaderDebug;
 pub(super) use sound::SoundSettings;
@@ -47,11 +49,11 @@ pub(super) use sound_downloads::SoundDownloadSettings;
 pub(super) use suppression::SuppressionSettings;
 
 const SETTINGS_SECTIONS: [(&str, &str, isize); 5] = [
-    ("settings-connections", "Подключения", 30),
-    ("settings-library", "Библиотека и тексты", 699),
-    ("settings-integrations", "Интеграции", 729),
-    ("settings-appearance", "Оформление", 759),
-    ("settings-sound", "Звук", 1_100),
+    ("settings-connections", "settings.connections", 30),
+    ("settings-library", "settings.library", 699),
+    ("settings-integrations", "settings.integrations", 729),
+    ("settings-appearance", "settings.appearance", 759),
+    ("settings-sound", "settings.sound", 1_100),
 ];
 type SectionOffset = Rc<Cell<Option<Pixels>>>;
 
@@ -86,17 +88,17 @@ impl MainView {
             .id("settings-title")
             .accessibility_id("settings-title")
             .role(Role::Heading)
-            .aria_label("Настройки")
+            .aria_label(crate::tr!("settings.title"))
             .text_size(px(title_size))
             .line_height(px(title_size * 1.12))
             .font_weight(FontWeight::SEMIBOLD)
-            .child("Настройки");
+            .child(crate::tr!("settings.title"));
         div().w_full().flex().child(
             div()
                 .id("settings-page")
                 .accessibility_id("settings-page")
                 .role(Role::Group)
-                .aria_label("Настройки")
+                .aria_label(crate::tr!("settings.title"))
                 .w_full()
                 .max_w(px(1180.))
                 .flex()
@@ -115,6 +117,7 @@ impl MainView {
                         .child(title)
                         .child(self.settings_shortcuts(&anchors, cx)),
                 )
+                .child(self.language_settings(interactive, cx))
                 .child(
                     div()
                         .flex()
@@ -204,7 +207,7 @@ impl MainView {
             .id("settings-shortcuts")
             .accessibility_id("settings-shortcuts")
             .role(Role::Navigation)
-            .aria_label("Разделы настроек")
+            .aria_label(crate::tr!("settings.sections"))
             .flex()
             .flex_wrap()
             .gap(px(8.))
@@ -212,14 +215,15 @@ impl MainView {
                 SETTINGS_SECTIONS
                     .into_iter()
                     .enumerate()
-                    .map(|(index, (id, title, _))| {
+                    .map(|(index, (id, key, _))| {
+                        let title = crate::localization::text(key);
                         let anchor = anchors[index].clone();
                         let focus = self.settings_sections[index].clone();
                         glass
                             .paint(
                                 button(
                                     format!("{id}-shortcut"),
-                                    format!("Перейти к разделу «{title}»"),
+                                    crate::trf!("settings.jump-to", title),
                                     20 + index as isize,
                                 )
                                 .h(px(size::SM))
@@ -255,7 +259,8 @@ impl MainView {
         anchor: &SectionOffset,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let (id, title, order) = SETTINGS_SECTIONS[index];
+        let (id, key, order) = SETTINGS_SECTIONS[index];
+        let title = crate::localization::text(key);
         let anchor = anchor.clone();
         let scroll = self.scroll.clone();
         let focus_ink = theme(cx).primary();
@@ -307,7 +312,7 @@ impl MainView {
             .when(home.accounts.is_empty(), |column| {
                 column.child(empty_state(
                     "settings-accounts-empty",
-                    "Аккаунты не подключены",
+                    crate::tr!("settings.empty-accounts"),
                     None,
                     IconName::Plug,
                     cx,
@@ -371,9 +376,9 @@ impl MainView {
             Some(ActiveSession::Account { provider: current, .. }) if *current == provider);
         let operation = if connected { "sign-out" } else { "sign-in" };
         let label = if connected {
-            "Выйти"
+            crate::tr!("settings.sign-out")
         } else {
-            "Войти"
+            crate::tr!("settings.sign-in")
         };
         let name = provider.display_name();
         let id = format!("settings-{operation}-{}", provider.as_str());
@@ -427,10 +432,10 @@ impl MainView {
                             })
                             .child(match profile {
                                 Some(profile) if is_primary => {
-                                    format!("{} · основной", profile.name)
+                                    crate::trf!("settings.primary-detail", name = profile.name)
                                 }
                                 Some(profile) => profile.name.clone(),
-                                None => "Не подключён".to_owned(),
+                                None => crate::tr!("settings.disconnected").to_owned(),
                             }),
                     ),
             )
@@ -440,12 +445,12 @@ impl MainView {
                     .text_button(
                         Button::new(
                             format!("settings-primary-{}", provider.as_str()),
-                            "Сделать основной",
+                            crate::tr!("settings.make-primary"),
                         )
                         .variant(Variant::Subtle),
                         glass,
                     )
-                    .accessible_name(format!("Сделать основной · {name}"))
+                    .accessible_name(crate::trf!("settings.make-primary-provider", name))
                     .size(guise::Size::Xs)
                     .tab_order(36 + index as isize)
                     .disabled(!interactive)

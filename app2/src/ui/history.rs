@@ -1,6 +1,8 @@
 //! The listening history page. Rows are read from the profile and replayed as
 //! a one-entry queue; the journal is appended only when sound actually starts.
 
+use crate::{tr, trf};
+
 use std::ops::Range;
 
 mod fluid;
@@ -910,7 +912,7 @@ impl MainView {
         .id("history-list")
         .accessibility_id("history-list")
         .role(Role::List)
-        .aria_label("Прослушанные записи")
+        .aria_label(tr!("history.entries"))
     }
 
     fn prefetch_history_window(
@@ -948,7 +950,7 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let set = cx.weak_entity();
-        scrollbar_element("history-scrollbar", "Прокрутка истории", surface, chrome)
+        scrollbar_element("history-scrollbar", tr!("history.scroll"), surface, chrome)
             .tab_index(48)
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
                 let surface = ScrollSurface::VirtualList(view.history.list.clone());
@@ -1024,10 +1026,12 @@ impl MainView {
         };
         let row = &self.history.rows[index];
         let cover_plays = can_resolve(&row.key, &row.track);
-        let mut name = row.accessible_name();
-        if cover_plays {
-            name.insert_str(0, "Слушать снова · ");
-        }
+        let name = row.accessible_name();
+        let name = if cover_plays {
+            trf!("history.play-again", track = name)
+        } else {
+            name
+        };
         let track = row.track.clone();
         let key = row.key.clone();
         let platform = row.platform;
@@ -1056,7 +1060,7 @@ impl MainView {
                     row_style
                         .cover_play_button(
                             format!("history-cover-play-{}", row.id),
-                            format!("Слушать снова · {}", track.title),
+                            trf!("history.play-again", track = track.title),
                             order,
                             FLUID_COVER,
                         )

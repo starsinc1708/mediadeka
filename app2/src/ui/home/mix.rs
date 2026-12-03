@@ -28,7 +28,7 @@ mod continuation;
 mod feedback;
 mod radio;
 
-const MIX_EMPTY: &str = "Доступных треков для микса нет.";
+const MIX_EMPTY: &str = "home.mix-empty";
 
 #[derive(Default)]
 pub(super) struct MixUi {
@@ -95,7 +95,7 @@ impl MixUi {
         if message == MIX_EMPTY {
             return Some(crate::ui::components::content_state::empty_state(
                 "home-mix-status",
-                MIX_EMPTY,
+                crate::tr!("home.mix-empty"),
                 None,
                 guise::IconName::Music2,
                 cx,
@@ -197,19 +197,27 @@ impl MainView {
         }
         let mode = self.home.mix.mode;
         let modes = [
-            ("home-mix-familiar", "Знакомое", Mode::Familiar),
-            ("home-mix-discoveries", "Открытия", Mode::Discoveries),
+            (
+                "home-mix-familiar",
+                crate::tr!("home.mix-familiar"),
+                Mode::Familiar,
+            ),
+            (
+                "home-mix-discoveries",
+                crate::tr!("home.mix-discoveries"),
+                Mode::Discoveries,
+            ),
         ];
         let glass = self.glass_controls(cx);
         let mix_label = if starting_mix {
-            "Собираем микс…"
+            crate::tr!("home.mix-building")
         } else {
-            "Собрать микс"
+            crate::tr!("home.mix-build")
         };
         let wave_label = if running {
-            "Остановить волну"
+            crate::tr!("home.wave-stop")
         } else {
-            "Общая волна"
+            crate::tr!("home.wave")
         };
         Some(
             div()
@@ -222,7 +230,7 @@ impl MainView {
                         .id("home-mix-modes")
                         .accessibility_id("home-mix-modes")
                         .role(Role::TabList)
-                        .aria_label("Режим рекомендаций")
+                        .aria_label(crate::tr!("home.recommendation-mode"))
                         .flex()
                         .gap(px(4.))
                         .children(modes.into_iter().enumerate().map(
@@ -340,14 +348,13 @@ impl MainView {
                         .home_view()
                         .is_some_and(|(home, _)| FeedSource::available(home) == sources);
                     if !same_sources || view.player.read(cx).snapshot().queue_revision != before {
-                        view.home.mix.notice =
-                            Some("Подключения или очередь изменились. Соберите микс снова.".into());
+                        view.home.mix.notice = Some(crate::tr!("home.mix-stale").into());
                     } else {
                         match result {
                             Ok(mix) => view.play_home_mix(mix, window, cx),
                             Err(error) => {
                                 eprintln!("Не удалось собрать микс Mediadeka: {error}");
-                                view.home.mix.notice = Some("Не удалось собрать микс.".into());
+                                view.home.mix.notice = Some(crate::tr!("home.mix-error").into());
                             }
                         }
                     }
@@ -426,5 +433,8 @@ fn unavailable_notice(unavailable: &[ProviderId]) -> Option<String> {
         .map(|provider| provider.display_name())
         .collect::<Vec<_>>()
         .join(", ");
-    Some(format!("Часть рекомендаций недоступна · {providers}"))
+    Some(crate::trf!(
+        "home.mix-provider-failed",
+        providers = providers
+    ))
 }

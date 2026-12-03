@@ -27,6 +27,21 @@ pub(super) enum TrayCommand {
     Quit,
 }
 
+impl TrayCommand {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::TogglePlayback => crate::tr!("tray.play-pause"),
+            Self::Previous => crate::tr!("player.label-previous"),
+            Self::Next => crate::tr!("player.label-next"),
+            Self::Open => crate::tr!("tray.open"),
+            #[cfg(target_os = "linux")]
+            Self::OpenWithToken(_) => crate::tr!("tray.open"),
+            Self::Quit if cfg!(windows) => crate::tr!("tray.exit"),
+            Self::Quit => crate::tr!("tray.quit"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) struct TransportAvailability {
     pub(super) toggle: bool,

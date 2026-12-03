@@ -25,7 +25,7 @@ pub(super) use entity_navigation::run_known_release;
 #[path = "studio/filters.rs"]
 mod filters;
 #[path = "studio/fixture.rs"]
-mod fixture;
+pub(super) mod fixture;
 #[path = "studio/junction.rs"]
 mod junction;
 #[path = "studio/launch.rs"]

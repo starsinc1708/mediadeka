@@ -1,3 +1,5 @@
+use crate::tr;
+
 use gpui::{
     Context, Div, FocusHandle, FontWeight, MouseButton, Role, SharedString, Stateful, Window,
     accesskit::Toggled, div, hsla, prelude::*, px, rgb,
@@ -94,7 +96,7 @@ impl MainView {
             .debug_selector(|| "like-destinations-menu".into())
             .accessibility_id("like-destinations-menu")
             .role(Role::Menu)
-            .aria_label("Куда сохранить лайк")
+            .aria_label(tr!("likes.destinations"))
             .when_some(self.likes.focus.as_ref(), |panel, focus| {
                 panel.track_focus(focus)
             })
@@ -117,9 +119,9 @@ impl MainView {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(heading("Куда сохранить лайк", 21.))
+                    .child(heading(tr!("likes.destinations"), 21.))
                     .child(
-                        Button::new("like-menu-close", "Закрыть")
+                        Button::new("like-menu-close", tr!("likes.close"))
                             .variant(Variant::Subtle)
                             .tab_order(751)
                             .on_click(cx.listener(|view, _, window, cx| {
@@ -149,7 +151,7 @@ impl MainView {
                         body.child(notice("like-menu-error", error.clone()))
                     })
                     .when(dialog.choices.is_none() && dialog.error.is_none(), |body| {
-                        body.child(notice("like-loading", "Читаем сохранённые отметки…".into()))
+                        body.child(notice("like-loading", tr!("likes.loading").into()))
                     })
                     .children(
                         dialog
@@ -190,7 +192,7 @@ impl MainView {
         }
         dialog
             .is_some_and(|dialog| dialog.choices.is_none())
-            .then(|| notice("like-loading", "Читаем сохранённые отметки…".into()))
+            .then(|| notice("like-loading", tr!("likes.loading").into()))
     }
 
     pub(in crate::ui) fn track_like_choices(&self) -> Vec<(TrackLikeChoice, bool)> {
@@ -399,9 +401,9 @@ impl MainView {
             .as_ref()
             .is_some_and(|(active, _)| Some(*active) == provider);
         let (caption, liked) = match (pending, &row.state) {
-            (Some(true), _) => ("Сохраняем…", Some(true)),
-            (Some(false), _) => ("Убираем…", Some(false)),
-            _ if searching => ("Ищем запись…", None),
+            (Some(true), _) => (tr!("playlist.saving-short"), Some(true)),
+            (Some(false), _) => (tr!("likes.removing"), Some(false)),
+            _ if searching => (tr!("likes.searching"), None),
             (
                 _,
                 State::Local { liked }
@@ -410,15 +412,15 @@ impl MainView {
                 },
             ) => (
                 if *liked {
-                    "Сохранено"
+                    tr!("likes.saved")
                 } else {
-                    "Сохранить"
+                    tr!("likes.save")
                 },
                 Some(*liked),
             ),
-            (_, State::Ready { liked: None, .. }) => ("Сохранить", None),
-            (_, State::Unmatched) => ("Найти запись", None),
-            (_, State::Error(_)) => ("Недоступно", None),
+            (_, State::Ready { liked: None, .. }) => (tr!("likes.save"), None),
+            (_, State::Unmatched) => (tr!("likes.find-track"), None),
+            (_, State::Error(_)) => (tr!("likes.source-unavailable"), None),
         };
         let caption = match (pending, retry) {
             (Some(_), Some(retry)) => SharedString::from(retry),
@@ -438,7 +440,7 @@ impl MainView {
             })
             .when(
                 pending.is_none() && matches!(row.state, State::Ready { liked: None, .. }),
-                |button| button.aria_description("Текущая отметка пока неизвестна"),
+                |button| button.aria_description(tr!("likes.unknown-status")),
             )
             .px(px(9.))
             .gap(px(8.))
@@ -532,7 +534,7 @@ impl MainView {
                             .when(candidates.is_empty(), |group| {
                                 group.child(notice(
                                     "like-empty-candidates",
-                                    "Совпадения не найдены.".into(),
+                                    tr!("likes.no-matches").into(),
                                 ))
                             })
                             .when(submenu.is_none(), |group| {

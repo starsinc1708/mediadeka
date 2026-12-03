@@ -19,8 +19,12 @@ const POLL: Duration = Duration::from_millis(50);
 const LOG_LINE_BYTES: u64 = 16 * 1024;
 const LISTENING: &str = "Started ZeroConf service on port ";
 const REFUSED: &str = "login failed";
-const KEY_REJECTED: &str = "Spotify отклонил ключ Soloist. Проверьте ключ и повторите сопряжение.";
-const PROCESS_ERROR: &str = "Не удалось запустить сопряжение Spotify Soloist.";
+fn key_rejected() -> &'static str {
+    crate::tr!("soloist.pairing-key-rejected")
+}
+fn process_error() -> &'static str {
+    crate::tr!("soloist.pairing-start-failed")
+}
 const EXPIRED_CODE: i32 = 10;
 
 enum Event {
@@ -42,23 +46,23 @@ pub(super) fn run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|_| PROCESS_ERROR)?;
+        .map_err(|_| process_error())?;
     #[cfg(windows)]
     let job = match Job::attach(&child) {
         Ok(job) => job,
         Err(_) => {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(PROCESS_ERROR.into());
+            return Err(process_error().into());
         }
     };
 
     let (send, events) = mpsc::channel();
     let mut readers = Vec::with_capacity(2);
     let started = (|| {
-        let stdout = child.stdout.take().ok_or(PROCESS_ERROR)?;
+        let stdout = child.stdout.take().ok_or(process_error())?;
         readers.push(follow(stdout, send.clone())?);
-        let stderr = child.stderr.take().ok_or(PROCESS_ERROR)?;
+        let stderr = child.stderr.take().ok_or(process_error())?;
         readers.push(follow(stderr, send)?);
         Ok(())
     })();
@@ -83,11 +87,9 @@ pub(super) fn run(
     if status.success() {
         Ok(())
     } else if status.code() == Some(EXPIRED_CODE) {
-        Err("Установленная версия Spotify Soloist устарела.".into())
+        Err(crate::tr!("soloist.version-outdated").into())
     } else {
-        Err(format!(
-            "Процесс сопряжения Spotify Soloist завершился с ошибкой ({status})."
-        ))
+        Err(crate::trf!("soloist.pairing-process-failed", status))
     }
 }
 
@@ -102,13 +104,11 @@ fn watch(
     loop {
         check_cancelled(cancelled)?;
         drain(events, progress, listening)?;
-        if let Some(status) = child.try_wait().map_err(|_| PROCESS_ERROR)? {
+        if let Some(status) = child.try_wait().map_err(|_| process_error())? {
             return Ok(status);
         }
         if Instant::now() >= deadline {
-            return Err(
-                "Устройство Mediadeka Soloist не выбрали в Spotify за отведённое время.".into(),
-            );
+            return Err(crate::tr!("soloist.pairing-device-timeout").into());
         }
         thread::sleep(POLL);
     }
@@ -121,7 +121,7 @@ fn drain(
 ) -> Result<(), String> {
     for event in events.try_iter() {
         match event {
-            Event::Rejected => return Err(KEY_REJECTED.into()),
+            Event::Rejected => return Err(key_rejected().into()),
             Event::Listening(port) if !*listening => {
                 *listening = true;
                 progress(PairProgress::Waiting { port });
@@ -171,7 +171,7 @@ fn follow(
                 }
             }
         })
-        .map_err(|_| PROCESS_ERROR.into())
+        .map_err(|_| process_error().into())
 }
 
 fn port_in(line: &str) -> Option<u16> {

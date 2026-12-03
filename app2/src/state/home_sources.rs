@@ -293,9 +293,7 @@ fn current_account(
             .ok_or_else(missing_account);
     }
     if provider != ProviderId::YouTubeMusic {
-        return Err(input_issue(
-            "Гостевая подборка доступна только в YouTube Music.",
-        ));
+        return Err(input_issue(crate::tr!("session.guest-service")));
     }
     if store.preferred_account(provider)?.is_some() {
         return Err(missing_account());

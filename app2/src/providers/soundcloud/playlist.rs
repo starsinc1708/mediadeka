@@ -173,7 +173,7 @@ fn playlist_entries<'a>(
                 ) {
                     ProviderError::new(
                         ErrorKind::Unavailable,
-                        "SoundCloud не вернул оставшиеся треки плейлиста.",
+                        crate::tr!("provider.soundcloud.playlist-tracks-unavailable"),
                     )
                 } else {
                     error

@@ -1,3 +1,5 @@
+use crate::{tr, trf};
+
 use gpui::{
     AnyWindowHandle, App, ClipboardItem, Context, Div, ElementId, EntityId, FocusHandle,
     KeyDownEvent, Role, ScrollHandle, SharedString, Stateful, Toggled, Window, div, prelude::*, px,
@@ -277,7 +279,7 @@ impl MainView {
                 .tab_stop(false)
                 .cursor_default()
                 .opacity(0.55)
-                .aria_description("Импорт выполняется")
+                .aria_description(tr!("playlist.import.in-progress"))
         } else {
             trigger.on_toggle(expanded, activate)
         };
@@ -586,11 +588,11 @@ impl MainView {
                     "playlist-menu"
                 },
                 match (&menu.submenu, child, menu.kind) {
-                    (Some(TrackSubmenu::Playlists(_)), true, _) => "В плейлистах",
-                    (Some(TrackSubmenu::Radio), true, _) => "Радио по треку",
-                    (Some(TrackSubmenu::Likes { .. }), true, _) => "Куда сохранить лайк",
-                    (_, _, MenuKind::Import) => "Импорт",
-                    _ => "Действия",
+                    (Some(TrackSubmenu::Playlists(_)), true, _) => tr!("playlist.membership.title"),
+                    (Some(TrackSubmenu::Radio), true, _) => tr!("playlist.track-radio"),
+                    (Some(TrackSubmenu::Likes { .. }), true, _) => tr!("likes.destinations"),
+                    (_, _, MenuKind::Import) => tr!("playlist.import"),
+                    _ => tr!("playlist.actions-short"),
                 },
                 material,
             )
@@ -637,7 +639,7 @@ impl MainView {
                         .h(px(layout.item_height))
                         .pl(px(8.))
                         .text_size(px(13.))
-                        .child("Нет доступных действий"),
+                        .child(tr!("playlist.no-actions")),
                 )
             })
             .children(items.into_iter().enumerate().map(|(index, item)| {
@@ -685,10 +687,10 @@ impl MainView {
                 };
                 let label = match item.command {
                     Command::SetLocalMembership { present: true, .. } => {
-                        format!("Добавить в плейлист «{}»", item.title).into()
+                        trf!("playlist.membership.add-track", title = item.title).into()
                     }
                     Command::SetLocalMembership { present: false, .. } => {
-                        format!("Убрать из плейлиста «{}»", item.title).into()
+                        trf!("playlist.membership.remove-track", title = item.title).into()
                     }
                     _ => item.title.clone(),
                 };
@@ -838,10 +840,13 @@ impl MainView {
 
     fn root_menu_items(&self, menu: &Menu) -> Vec<Item> {
         let kind = menu.kind;
-        let radio = menu
-            .radio
-            .as_ref()
-            .map(|_| Item::new("Радио по треку", IconName::Radio, Command::TrackRadio));
+        let radio = menu.radio.as_ref().map(|_| {
+            Item::new(
+                tr!("playlist.track-radio"),
+                IconName::Radio,
+                Command::TrackRadio,
+            )
+        });
         let ui = &self.playlist;
         match (kind, &ui.open) {
             (MenuKind::LibraryTrack(_), _) => menu
@@ -851,14 +856,14 @@ impl MainView {
                     let destination = navigation::track_destination(&entry.playlist, &entry.track)
                         .map(|destination| {
                             Item::new(
-                                "Открыть страницу трека",
+                                tr!("playlist.open-track-page"),
                                 IconName::AudioLines,
                                 Command::Navigate(destination),
                             )
                         });
                     let like = Subject::new(&entry.playlist, &entry.track).map(|_| {
                         Item::new(
-                            "Куда сохранить лайк",
+                            tr!("likes.destinations"),
                             IconName::Heart,
                             Command::LibraryLikeDestinations,
                         )
@@ -868,7 +873,7 @@ impl MainView {
                         && let MenuKind::LibraryTrack(index) = kind
                     {
                         items.push(Item::new(
-                            "В плейлистах",
+                            tr!("playlist.membership.title"),
                             IconName::ListMusic,
                             Command::LibraryPlaylists,
                         ));
@@ -877,18 +882,18 @@ impl MainView {
                             .is_some_and(|entry| entry.is_playable())
                         {
                             items.push(Item::new(
-                                "Добавить в очередь",
+                                tr!("player.add-to-queue"),
                                 IconName::ListPlus,
                                 Command::LibraryQueue { next: false },
                             ));
                             items.push(Item::new(
-                                "Играть следующим",
+                                tr!("playlist.play-next"),
                                 IconName::ListStart,
                                 Command::LibraryQueue { next: true },
                             ));
                         }
                         items.push(Item::new(
-                            "Радио по треку",
+                            tr!("playlist.track-radio"),
                             IconName::Radio,
                             Command::LibraryRadioMenu,
                         ));
@@ -905,7 +910,7 @@ impl MainView {
                     });
                     let context = navigation::collection(&entry.playlist).map(|target| {
                         Item::new(
-                            "Контекст воспроизведения",
+                            tr!("playlist.playback-context"),
                             IconName::ListMusic,
                             Command::Navigate(target),
                         )
@@ -914,7 +919,7 @@ impl MainView {
                         .and_then(|target| target.object.url())
                         .map(|url| {
                             Item::new(
-                                "Открыть на площадке",
+                                tr!("playlist.open-provider"),
                                 IconName::ExternalLink,
                                 Command::OpenSource(url),
                             )
@@ -923,9 +928,21 @@ impl MainView {
                 })
                 .collect(),
             (MenuKind::Import, _) => [
-                ("Аудиофайлы", IconName::FileAudio, ImportPaths::Files),
-                ("Папка", IconName::FolderOpen, ImportPaths::Folder),
-                ("Плейлист M3U", IconName::ListMusic, ImportPaths::M3u),
+                (
+                    tr!("playlist.import.audio"),
+                    IconName::FileAudio,
+                    ImportPaths::Files,
+                ),
+                (
+                    tr!("playlist.import.folder"),
+                    IconName::FolderOpen,
+                    ImportPaths::Folder,
+                ),
+                (
+                    tr!("playlist.import.m3u"),
+                    IconName::ListMusic,
+                    ImportPaths::M3u,
+                ),
             ]
             .into_iter()
             .map(|(label, icon, kind)| Item::new(label, icon, Command::Import(kind)))
@@ -958,7 +975,7 @@ impl MainView {
                 playable
                     .then(|| {
                         Item::new(
-                            "Добавить в очередь",
+                            tr!("player.add-to-queue"),
                             IconName::ListEnd,
                             Command::ObjectAppend,
                         )
@@ -966,7 +983,7 @@ impl MainView {
                     .into_iter()
                     .chain(self.object_radio_available().then(|| {
                         Item::new(
-                            "Радио по исполнителю",
+                            tr!("playlist.artist-radio"),
                             IconName::Radio,
                             Command::ObjectRadio,
                         )
@@ -975,9 +992,9 @@ impl MainView {
                         let pinned = self.is_pinned(&pin.id);
                         Item::new(
                             if pinned {
-                                "Открепить"
+                                tr!("action.unpin")
                             } else {
-                                "Закрепить"
+                                tr!("action.pin")
                             },
                             if pinned {
                                 IconName::PinOff
@@ -989,7 +1006,7 @@ impl MainView {
                     }))
                     .chain(self.catalog_permalink().map(|url| {
                         Item::new(
-                            "Скопировать ссылку Mediadeka",
+                            tr!("playlist.copy-app-link"),
                             IconName::Copy,
                             Command::CopyMusicLink {
                                 platform: "mediadeka".into(),
@@ -1036,9 +1053,9 @@ impl MainView {
                 if album {
                     items.push(Item::new(
                         if show_album {
-                            "Скрыть альбом"
+                            tr!("playlist.hide-album")
                         } else {
-                            "Показать альбом"
+                            tr!("playlist.show-album")
                         },
                         IconName::LayoutGrid,
                         Command::Album,
@@ -1047,9 +1064,9 @@ impl MainView {
                 if date {
                     items.push(Item::new(
                         if added {
-                            "Скрыть дату"
+                            tr!("playlist.hide-date")
                         } else {
-                            "Показать дату"
+                            tr!("playlist.show-date")
                         },
                         IconName::LayoutGrid,
                         Command::Date,
@@ -1088,18 +1105,18 @@ impl MainView {
                 if playable {
                     if row.is_some() {
                         items.push(Item::new(
-                            "Слушать",
+                            tr!("action.listen"),
                             IconName::Play,
                             Command::Queue(QueueAction::Play, row),
                         ));
                     }
                     items.push(Item::new(
-                        "Играть следующим",
+                        tr!("playlist.play-next"),
                         IconName::ListStart,
                         Command::Queue(QueueAction::Next, row),
                     ));
                     items.push(Item::new(
-                        "В конец очереди",
+                        tr!("playlist.queue-end"),
                         IconName::ListEnd,
                         Command::Queue(QueueAction::End, row),
                     ));
@@ -1108,8 +1125,12 @@ impl MainView {
                 if let Some(track) = row.and_then(|index| playlist?.tracks.get(index)) {
                     if let Some(index) = row {
                         items.push(
-                            Item::new("Сведения", IconName::Info, Command::Details(index))
-                                .separated(!items.is_empty()),
+                            Item::new(
+                                tr!("playlist.details"),
+                                IconName::Info,
+                                Command::Details(index),
+                            )
+                            .separated(!items.is_empty()),
                         );
                     }
                     for (index, link) in track_links(&open.target.key, track).enumerate() {
@@ -1127,7 +1148,7 @@ impl MainView {
                     {
                         items.push(
                             Item::new(
-                                "Убрать из плейлиста",
+                                tr!("playlist.remove-track"),
                                 IconName::Trash,
                                 Command::RemoveLocalTrack(index),
                             )
@@ -1138,7 +1159,7 @@ impl MainView {
                     if let Some(destination) = navigation::owner(open) {
                         items.push(
                             Item::new(
-                                "Профиль автора",
+                                tr!("playlist.owner-profile"),
                                 IconName::UserRound,
                                 Command::Navigate(destination),
                             )
@@ -1150,7 +1171,7 @@ impl MainView {
                         && open.request.is_none()
                     {
                         items.push(
-                            Item::new("Обновить", IconName::Repeat, Command::Refresh)
+                            Item::new(tr!("playlist.refresh"), IconName::Repeat, Command::Refresh)
                                 .separated(!items.is_empty()),
                         );
                     }
@@ -1160,15 +1181,19 @@ impl MainView {
                         let mut separate = !items.is_empty();
                         if !ui.local_busy && !open.is_empty_local() && !open.follows_folder() {
                             items.push(
-                                Item::new("Добавить файлы", IconName::Plus, Command::AddFiles(id))
-                                    .separated(separate),
+                                Item::new(
+                                    tr!("playlist.add-files"),
+                                    IconName::Plus,
+                                    Command::AddFiles(id),
+                                )
+                                .separated(separate),
                             );
                             separate = false;
                         }
                         if !ui.local_busy {
                             items.push(
                                 Item::new(
-                                    "Экспортировать M3U8",
+                                    tr!("playlist.export"),
                                     IconName::FileMusic,
                                     Command::ExportLocalPlaylist(id),
                                 )
@@ -1178,7 +1203,7 @@ impl MainView {
                         }
                         items.push(
                             Item::new(
-                                "Переименовать плейлист",
+                                tr!("playlist.rename"),
                                 IconName::Pencil,
                                 Command::Edit(Edit::Rename(id)),
                             )
@@ -1186,9 +1211,9 @@ impl MainView {
                         );
                         items.push(Item::new(
                             if open.follows_folder() {
-                                "Отключить папку"
+                                tr!("playlist.folder.disconnect")
                             } else {
-                                "Удалить плейлист"
+                                tr!("playlist.delete")
                             },
                             IconName::Trash,
                             Command::Edit(Edit::Delete(id)),
@@ -1201,7 +1226,7 @@ impl MainView {
                         let separate = !items.is_empty();
                         items.push(
                             Item::new(
-                                "Копировать ссылку",
+                                tr!("playlist.copy-link"),
                                 IconName::Link,
                                 Command::CopyLink(link.clone()),
                             )
@@ -1210,12 +1235,14 @@ impl MainView {
                     }
                     let visibility: Option<(SharedString, Command)> =
                         match self.playlist_visibility_menu() {
-                            Some(VisibilityMenu::Loading) => {
-                                Some(("Проверка видимости…".into(), Command::Unavailable))
-                            }
-                            Some(VisibilityMenu::Saving) => {
-                                Some(("Сохранение видимости…".into(), Command::Unavailable))
-                            }
+                            Some(VisibilityMenu::Loading) => Some((
+                                tr!("playlist.visibility.loading").into(),
+                                Command::Unavailable,
+                            )),
+                            Some(VisibilityMenu::Saving) => Some((
+                                tr!("playlist.visibility.saving").into(),
+                                Command::Unavailable,
+                            )),
                             Some(VisibilityMenu::Error(error)) => {
                                 Some((error.into(), Command::Unavailable))
                             }
@@ -1342,9 +1369,9 @@ impl MainView {
                         });
                         bar.show_notice(
                             if next {
-                                "Будет играть следующим"
+                                tr!("playlist.queued-next")
                             } else {
-                                "Добавлено в очередь"
+                                tr!("playlist.queued")
                             }
                             .into(),
                             cx,
@@ -1533,7 +1560,11 @@ impl MainView {
     fn track_submenu_items(&self, submenu: &TrackSubmenu, cx: &App) -> Vec<Item> {
         let mut items = Vec::new();
         if !matches!(submenu, TrackSubmenu::Likes { .. }) {
-            items.push(Item::new("Назад", IconName::ChevronLeft, Command::Back));
+            items.push(Item::new(
+                tr!("navigation.back"),
+                IconName::ChevronLeft,
+                Command::Back,
+            ));
         }
         let unavailable = |label| Item::new(label, IconName::Info, Command::Unavailable);
         match submenu {
@@ -1553,14 +1584,17 @@ impl MainView {
                         )
                     } else {
                         Item::new(
-                            format!("{} · нет подключения", provider.display_name()),
+                            trf!(
+                                "playlist.membership.not-connected",
+                                provider = provider.display_name()
+                            ),
                             IconName::Radio,
                             Command::Unavailable,
                         )
                     };
                     items.push(item);
                 }
-                items.push(unavailable("Mediadeka · скоро".into()));
+                items.push(unavailable(tr!("playlist.membership.coming-soon").into()));
             }
             TrackSubmenu::Playlists(menu) => {
                 let query = crate::music::normalized(&menu.search.read(cx).text());
@@ -1571,7 +1605,9 @@ impl MainView {
                 let menu_id = menu.search.entity_id();
                 if let Some(local) = &menu.local {
                     match &local.rows {
-                        None => items.push(unavailable("Загрузка локальных плейлистов…".into())),
+                        None => {
+                            items.push(unavailable(tr!("playlist.membership.loading-local").into()))
+                        }
                         Some(Err(error)) => items.push(unavailable(error.clone())),
                         Some(Ok(rows)) => {
                             items.extend(
@@ -1579,7 +1615,7 @@ impl MainView {
                                     .filter(|row| matches_filter(&row.title, "Mediadeka"))
                                     .map(|row| {
                                         let title = if local.pending == Some(row.id) {
-                                            format!("{} · сохраняется…", row.title)
+                                            trf!("playlist.membership.saving", title = row.title)
                                         } else {
                                             row.title.clone()
                                         };
@@ -1602,7 +1638,9 @@ impl MainView {
                     }
                 }
                 match &menu.remote {
-                    None => items.push(unavailable("Загрузка плейлистов площадок…".into())),
+                    None => items.push(unavailable(
+                        tr!("playlist.membership.loading-providers").into(),
+                    )),
                     Some(Err(error)) => items.push(unavailable(error.clone())),
                     Some(Ok(choices)) => {
                         let separate = items.len() > 1;
@@ -1614,10 +1652,10 @@ impl MainView {
                                 .enumerate()
                                 .map(|(index, target)| {
                                     Item::new(
-                                        format!(
-                                            "Добавить в «{}» · {}",
-                                            target.title,
-                                            target.platform()
+                                        trf!(
+                                            "playlist.membership.add-provider",
+                                            title = target.title,
+                                            provider = target.platform()
                                         ),
                                         IconName::ListMusic,
                                         Command::AddToPlaylist(target.clone()),
@@ -1626,18 +1664,18 @@ impl MainView {
                                 }),
                         );
                         if !choices.unavailable.is_empty() {
-                            items.push(unavailable(format!(
-                                "Недоступны · {}",
-                                choices.unavailable.join(", ")
+                            items.push(unavailable(trf!(
+                                "playlist.membership.unavailable",
+                                providers = choices.unavailable.join(", ")
                             )));
                         }
                     }
                 }
                 if items.len() == 1 {
                     items.push(unavailable(if query.is_empty() {
-                        "Нет плейлистов с доступом на запись".into()
+                        tr!("playlist.membership.no-writable").into()
                     } else {
-                        "Ничего не найдено".into()
+                        tr!("playlist.membership.no-results").into()
                     }));
                 }
             }
@@ -1671,9 +1709,9 @@ impl MainView {
                             open.request.take();
                             view.refresh_playlist(cx);
                         }
-                        format!("Добавлено в плейлист «{title}»")
+                        trf!("playlist.membership.added", title)
                     }
-                    Err(error) => format!("Не удалось добавить трек. {error}"),
+                    Err(error) => trf!("playlist.membership.add-error", error),
                 };
                 view.player
                     .update(cx, |bar, cx| bar.show_notice(notice, cx));

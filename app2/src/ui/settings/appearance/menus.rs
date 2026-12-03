@@ -16,12 +16,12 @@ use crate::ui::{
 };
 
 const VALUES: [(&str, &str); 3] = [
-    ("editorial-select-auto", "Автоматически"),
-    ("editorial-select-local", "Локальный файл"),
-    ("editorial-select-catalog", "Каталог"),
+    ("editorial-select-auto", "settings.menu.auto"),
+    ("editorial-select-local", "settings.menu.local-file"),
+    ("editorial-select-catalog", "settings.menu.catalog"),
 ];
-const UNAVAILABLE: (&str, &str) = ("editorial-select-unavailable", "Копировать ссылку");
-const UNAVAILABLE_REASON: &str = "Ссылка недоступна";
+const UNAVAILABLE: (&str, &str) = ("editorial-select-unavailable", "settings.menu.copy-link");
+const UNAVAILABLE_REASON: &str = "settings.menu.unavailable";
 
 pub(in crate::ui) struct Samples {
     select: Select,
@@ -64,16 +64,20 @@ impl Samples {
         let expanded = self.menu_open;
         let trigger = ControlVariant::GhostIcon
             .paint(
-                button("editorial-menu-trigger", "Действия", 899)
-                    .track_focus(&self.action_focus)
-                    .justify_center()
-                    .size(px(36.))
-                    .child(overlay::menu_icon(IconName::Ellipsis)),
+                button(
+                    "editorial-menu-trigger",
+                    crate::tr!("settings.menu.actions"),
+                    899,
+                )
+                .track_focus(&self.action_focus)
+                .justify_center()
+                .size(px(36.))
+                .child(overlay::menu_icon(IconName::Ellipsis)),
                 material,
                 ControlState::default(),
             )
             .when(!expanded, |trigger| {
-                trigger.tooltip(guise::tooltip("Действия"))
+                trigger.tooltip(guise::tooltip(crate::tr!("settings.menu.actions")))
             })
             .on_toggle(
                 expanded,
@@ -92,18 +96,24 @@ impl Samples {
             SelectLabel {
                 trigger: "editorial-select",
                 menu: "editorial-select-options",
-                label: "Источник текста",
-                value: VALUES[self.value].1.into(),
+                label: crate::tr!("settings.menu.lyrics-source"),
+                value: crate::localization::text(VALUES[self.value].1).into(),
                 enabled: true,
             },
             VALUES
                 .into_iter()
                 .enumerate()
-                .map(|(index, (id, label))| SelectChoice::new(id, label, self.value == index))
+                .map(|(index, (id, key))| {
+                    SelectChoice::new(id, crate::localization::text(key), self.value == index)
+                })
                 .chain(std::iter::once(
-                    SelectChoice::new(UNAVAILABLE.0, UNAVAILABLE.1, false)
-                        .separated()
-                        .disabled(UNAVAILABLE_REASON),
+                    SelectChoice::new(
+                        UNAVAILABLE.0,
+                        crate::localization::text(UNAVAILABLE.1),
+                        false,
+                    )
+                    .separated()
+                    .disabled(crate::localization::text(UNAVAILABLE_REASON)),
                 ))
                 .collect(),
             |view| &mut view.editorial_menu_samples.select,
@@ -131,20 +141,28 @@ impl Samples {
                     };
                 let command = overlay::menu_value(
                     overlay::menu_item(
-                        button("editorial-menu-copy", "Копировать значение", 900)
-                            .role(Role::MenuItem)
-                            .aria_active_descendant(),
+                        button(
+                            "editorial-menu-copy",
+                            crate::tr!("settings.menu.copy-value"),
+                            900,
+                        )
+                        .role(Role::MenuItem)
+                        .aria_active_descendant(),
                         layout,
                         material,
                         true,
                     )
                     .child(overlay::menu_icon(IconName::Copy)),
-                    "Копировать значение".into(),
+                    crate::tr!("settings.menu.copy-value").into(),
                     false,
                 )
                 .on_activate(cx.listener(move |view, _, window, cx| copy(view, window, cx)));
                 let panel = layout
-                    .frame("editorial-menu", "Действия", material)
+                    .frame(
+                        "editorial-menu",
+                        crate::tr!("settings.menu.actions"),
+                        material,
+                    )
                     .track_focus(&self.menu_focus)
                     .on_action(cx.listener(|view, _: &Escape, window, cx| {
                         view.editorial_menu_samples.close_menu(window, cx);

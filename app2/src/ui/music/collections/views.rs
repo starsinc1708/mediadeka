@@ -94,9 +94,7 @@ impl CollectionViews {
                         views.error = None;
                     }
                     Ok(_) => {}
-                    Err(error) => {
-                        views.error = Some(format!("Не удалось прочитать вид коллекции. {error}"))
-                    }
+                    Err(error) => views.error = Some(crate::trf!("library.read-view-error", error)),
                 }
                 cx.notify();
             });
@@ -152,8 +150,7 @@ impl CollectionViews {
                         }
                         Ok(None) => views.error = None,
                         Err(error) => {
-                            views.error =
-                                Some(format!("Не удалось сохранить вид коллекции. {error}"))
+                            views.error = Some(crate::trf!("library.save-view-error", error))
                         }
                     }
                     cx.notify();

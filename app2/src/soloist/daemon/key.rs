@@ -51,13 +51,13 @@ pub(in crate::soloist) fn prepare_key(
             check(cancelled)?;
             if let Some(status) = child.try_wait().map_err(failed)? {
                 if !status.success() {
-                    return Err("Spotify Soloist не сохранил ключ для запуска.".into());
+                    return Err(crate::tr!("soloist.key-save-unconfirmed").into());
                 }
                 restrict_key(&cleanup.0).map_err(failed)?;
                 return Ok(cleanup);
             }
             if Instant::now() >= deadline {
-                return Err("Spotify Soloist не подтвердил подготовку ключа вовремя.".into());
+                return Err(crate::tr!("soloist.key-preparation-timeout").into());
             }
             thread::sleep(POLL);
         }

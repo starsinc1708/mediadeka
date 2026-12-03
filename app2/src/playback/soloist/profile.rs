@@ -1,7 +1,7 @@
 #[cfg(windows)]
 mod startup;
 
-use super::{CONNECT_TIMEOUT, DISCONNECTED, Preparation, wire::Client};
+use super::{CONNECT_TIMEOUT, Preparation, disconnected, wire::Client};
 use crate::playback::worker::Failure;
 #[cfg(windows)]
 use crate::{soloist::pairing::check_paired_account, storage::Store};
@@ -15,7 +15,9 @@ use std::{
 
 #[cfg(windows)]
 const INSTALL_DIRECTORY: &str = "Mediadeka-Soloist";
-pub(super) const SIGN_IN_REQUIRED: &str = "Войдите в Spotify в локальном Soloist.";
+pub(super) fn sign_in_required() -> &'static str {
+    crate::tr!("soloist.local-sign-in-required")
+}
 
 pub(super) fn prepare(
     account: &str,
@@ -35,7 +37,7 @@ pub(super) fn prepare(
         return legacy_session(account, &|| cancelled.load(Ordering::Acquire), preparation)
             .map_err(Failure::SoloistSetup);
     }
-    Err(Failure::SoloistSetup(DISCONNECTED.into()))
+    Err(Failure::SoloistSetup(disconnected().into()))
 }
 
 #[cfg(windows)]
@@ -47,7 +49,7 @@ fn legacy_session(
     let root = env::var_os("LOCALAPPDATA")
         .map(|root| Path::new(&root).join(INSTALL_DIRECTORY))
         .filter(|root| root.is_dir())
-        .ok_or(DISCONNECTED)?;
+        .ok_or(disconnected())?;
     let profile = root.join("data");
     check_paired_account(&profile, account).map_err(|error| error.message())?;
     let endpoint = match live_endpoint(&profile, cancelled)? {
@@ -56,7 +58,7 @@ fn legacy_session(
         None if matches!(preparation, Preparation::Playback) && !cancelled() => {
             startup::connect(&root, &profile, cancelled)?
         }
-        None => return Err(DISCONNECTED.into()),
+        None => return Err(disconnected().into()),
     };
     Ok((endpoint, profile))
 }
@@ -66,7 +68,7 @@ pub(crate) fn probe_managed_soloist(
     cancelled: &AtomicBool,
 ) -> Result<bool, String> {
     if !endpoint.ip().is_loopback() || endpoint.port() == 0 || cancelled.load(Ordering::Acquire) {
-        return Err(DISCONNECTED.into());
+        return Err(disconnected().into());
     }
     auth_status(&mut Client::connect(endpoint)?, || {
         cancelled.load(Ordering::Acquire)
@@ -87,7 +89,7 @@ fn live_endpoint(
     if auth_status(&mut client, cancelled)? {
         Ok(Some(endpoint))
     } else {
-        Err(SIGN_IN_REQUIRED.into())
+        Err(sign_in_required().into())
     }
 }
 
@@ -98,17 +100,20 @@ pub(super) fn auth_status(
     client.wait(CONNECT_TIMEOUT, cancelled, |state| {
         state.logged_in.is_some()
     })?;
-    client.state.logged_in.ok_or_else(|| DISCONNECTED.into())
+    client.state.logged_in.ok_or_else(|| disconnected().into())
 }
 
 #[cfg(windows)]
 fn endpoint(profile: &Path) -> Result<SocketAddr, String> {
-    let address = fs::read_to_string(profile.join("ws.addr")).map_err(|_| DISCONNECTED)?;
-    let address = address.trim().parse::<IpAddr>().map_err(|_| DISCONNECTED)?;
-    let port = fs::read_to_string(profile.join("ws.port")).map_err(|_| DISCONNECTED)?;
-    let port = port.trim().parse::<u16>().map_err(|_| DISCONNECTED)?;
+    let address = fs::read_to_string(profile.join("ws.addr")).map_err(|_| disconnected())?;
+    let address = address
+        .trim()
+        .parse::<IpAddr>()
+        .map_err(|_| disconnected())?;
+    let port = fs::read_to_string(profile.join("ws.port")).map_err(|_| disconnected())?;
+    let port = port.trim().parse::<u16>().map_err(|_| disconnected())?;
     if !address.is_loopback() || port == 0 {
-        return Err(DISCONNECTED.into());
+        return Err(disconnected().into());
     }
     Ok(SocketAddr::new(address, port))
 }
@@ -150,7 +155,7 @@ mod tests {
         } else {
             assert_eq!(
                 live_endpoint(&profile, || false).unwrap_err(),
-                SIGN_IN_REQUIRED
+                sign_in_required()
             );
         }
         println!("Installed Soloist authenticated: {authenticated}");

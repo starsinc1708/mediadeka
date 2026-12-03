@@ -491,11 +491,12 @@ impl MainView {
         let surface = ScrollSurface::VirtualList(state.clone());
         let chrome = ScrollChrome::new(window);
         let (id, title) = match page {
-            Page::Tracks => ("music-liked-page", "Треки"),
-            Page::SmartPlaylist => ("smart-playlist-page", "Умный плейлист"),
+            Page::Tracks => ("music-liked-page", crate::tr!("library.tracks")),
+            Page::SmartPlaylist => ("smart-playlist-page", crate::tr!("library.smart-playlist")),
             _ => (
                 "music-library-page",
-                page.library_tab().map_or("Медиатека", |tab| tab.label()),
+                page.library_tab()
+                    .map_or(crate::tr!("navigation.library"), |tab| tab.label()),
             ),
         };
         let short = window.viewport_size().height < px(560.);
@@ -596,7 +597,7 @@ impl MainView {
                             .id("library-group-columns")
                             .accessibility_id("library-group-columns")
                             .role(Role::Group)
-                            .aria_label("Столбцы треков")
+                            .aria_label(crate::tr!("library.track-columns"))
                             .absolute()
                             .top(columns_top.max(visible_hero_height))
                             .left(px(margin))
@@ -663,7 +664,7 @@ impl MainView {
         } else {
             "library-scrollbar"
         };
-        scrollbar_element(id, "Прокрутка медиатеки", surface, chrome)
+        scrollbar_element(id, crate::tr!("library.scroll"), surface, chrome)
             .tab_index(47)
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 let surface = ScrollSurface::VirtualList(view.music.collections.list.state.clone());
@@ -817,7 +818,11 @@ impl MainView {
             &marks,
             &added,
             &duration,
-            if downloaded { "Скачано" } else { "" },
+            if downloaded {
+                crate::tr!("library.downloaded")
+            } else {
+                ""
+            },
         ]
         .into_iter()
         .filter(|text| !text.is_empty() && *text != "—")
@@ -841,7 +846,7 @@ impl MainView {
         let playable =
             matches!(&activation, EntryAction::Track(key, track) if can_resolve(key, track));
         let description = if playable {
-            format!("Слушать · {description}")
+            crate::trf!("queue.play-title", title = description)
         } else {
             description
         };
@@ -914,7 +919,7 @@ impl MainView {
             })
             .when(playable, |button| button.cursor_pointer())
             .when(play_download && !current, |button| {
-                button.aria_description("Слушать без сети")
+                button.aria_description(crate::tr!("library.listen-offline"))
             })
             .child(cover)
             .child(
@@ -934,7 +939,7 @@ impl MainView {
                                     div()
                                         .id(("library-download-mark", index))
                                         .flex_none()
-                                        .tooltip(guise::tooltip("Скачано"))
+                                        .tooltip(guise::tooltip(crate::tr!("library.downloaded")))
                                         .child(
                                             Icon::new(IconName::Download)
                                                 .pixel_size(px(12.))
@@ -1024,7 +1029,7 @@ impl MainView {
                         ),
                         None => (
                             mark("mediadeka.svg", px(14.)).into_any_element(),
-                            "Локальные файлы",
+                            crate::tr!("playlist.local-files"),
                         ),
                     };
                     div()
@@ -1097,7 +1102,7 @@ impl MainView {
                 })
                 .child(self.playlist_menu_trigger(
                     SharedString::from(format!("library-track-menu-{index}")),
-                    format!("Действия с треком · {}", track.title),
+                    crate::trf!("track.actions-title", title = track.title),
                     IconName::Ellipsis,
                     order + if tracks_table { 1 } else { 2 },
                     MenuKind::LibraryTrack(index),
@@ -1226,8 +1231,12 @@ impl MainView {
 }
 
 pub(super) fn date_label(date: Option<i64>) -> String {
+    let pattern = match crate::localization::active() {
+        crate::localization::Locale::Russian => "%d.%m.%Y",
+        crate::localization::Locale::English => "%m/%d/%Y",
+    };
     date.and_then(|value| chrono::DateTime::from_timestamp(value, 0))
-        .map(|value| value.format("%d.%m.%Y").to_string())
+        .map(|value| value.format(pattern).to_string())
         .unwrap_or_else(|| "—".into())
 }
 
@@ -1284,19 +1293,35 @@ pub(super) fn columns(table: Table, tracks: bool) -> Div {
                 .flex_1()
                 .text_size(px(caption))
                 .text_color(secondary())
-                .child("Название"),
+                .child(crate::tr!("library.title-column")),
         )
         .when(tracks, |row| {
             row.children(
                 cols.artist
-                    .map(|width| column(width, "Исполнитель", caption)),
+                    .map(|width| column(width, crate::tr!("library.artist-column"), caption)),
             )
-            .children(cols.album.map(|width| column(width, "Альбом", caption)))
+            .children(
+                cols.album
+                    .map(|width| column(width, crate::tr!("track.album"), caption)),
+            )
         })
-        .children(cols.source.map(|width| column(width, "Площадки", caption)))
-        .children(cols.date.map(|width| column(width, "Добавлено", caption)))
+        .children(
+            cols.source
+                .map(|width| column(width, crate::tr!("library.services-column"), caption)),
+        )
+        .children(
+            cols.date
+                .map(|width| column(width, crate::tr!("track.added"), caption)),
+        )
         .when(tracks, |row| {
-            row.child(column(cols.duration, "Время", caption).text_right())
+            row.child(
+                column(
+                    cols.duration,
+                    crate::tr!("library.duration-column"),
+                    caption,
+                )
+                .text_right(),
+            )
         })
 }
 

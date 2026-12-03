@@ -39,10 +39,10 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Button {
         let name = match provider {
-            ProviderId::YandexMusic => "Яндекс Музыку",
+            ProviderId::YandexMusic => crate::tr!("connection.yandex-object"),
             provider => provider.display_name(),
         };
-        Button::new(id, format!("Подключить {name}"))
+        Button::new(id, crate::trf!("connection.connect-provider", name = name))
             .tab_order(order)
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.open_provider_recovery(provider, window, cx);

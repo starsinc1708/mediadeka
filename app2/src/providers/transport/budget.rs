@@ -128,7 +128,7 @@ impl Budget {
             if Instant::now() >= deadline {
                 return Err(ProviderError::new(
                     ErrorKind::Network,
-                    "Источник занят другими запросами. Повторите позже.",
+                    crate::tr!("provider.busy"),
                 ));
             }
             let wait = if available {
@@ -170,7 +170,10 @@ impl Budget {
 
 fn check_cancelled(cancelled: Option<&AtomicBool>) -> Result<(), ProviderError> {
     if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-        return Err(ProviderError::new(ErrorKind::Cancelled, "Запрос отменён."));
+        return Err(ProviderError::new(
+            ErrorKind::Cancelled,
+            crate::tr!("provider.request-cancelled"),
+        ));
     }
     Ok(())
 }
@@ -179,7 +182,7 @@ pub(super) fn check_deadline(deadline: Option<Instant>) -> Result<(), ProviderEr
     if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
         return Err(ProviderError::new(
             ErrorKind::Network,
-            "Истекло время ожидания ответа источника.",
+            crate::tr!("provider.response-timeout"),
         ));
     }
     Ok(())

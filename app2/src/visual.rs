@@ -155,9 +155,9 @@ impl PatternSelection {
         PatternId::parse(value).map(Self::Fixed)
     }
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Auto => "Авто по странице",
+            Self::Auto => crate::tr!("settings.auto-page"),
             Self::Fixed(pattern) => pattern.label(),
         }
     }
@@ -305,14 +305,14 @@ impl QualityChoice {
             .find(|quality| quality.as_str() == value)
     }
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Auto => "Авто",
-            Self::Ultra => "Ultra",
-            Self::High => "High",
-            Self::Balanced => "Balanced",
-            Self::Eco => "Eco",
-            Self::Static => "Static",
+            Self::Auto => crate::tr!("settings.automatic-short"),
+            Self::Ultra => crate::tr!("visual.quality-ultra"),
+            Self::High => crate::tr!("visual.quality-high"),
+            Self::Balanced => crate::tr!("visual.quality-balanced"),
+            Self::Eco => crate::tr!("visual.quality-eco"),
+            Self::Static => crate::tr!("visual.quality-static"),
         }
     }
 }

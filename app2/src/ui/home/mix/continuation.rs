@@ -69,13 +69,13 @@ impl MainView {
 
     pub(super) fn stop_recommendation_wave(&mut self, cx: &mut Context<Self>) {
         self.stop_recommendation_feed(Start::Wave);
-        self.home.mix.notice = Some("Общая волна остановлена.".into());
+        self.home.mix.notice = Some(crate::tr!("home.wave-stopped").into());
         cx.notify();
     }
 
     pub(super) fn stop_contextual_radio(&mut self, cx: &mut Context<Self>) {
         self.stop_recommendation_feed(Start::Radio);
-        self.home.mix.radio_notice = Some("Радио остановлено.".into());
+        self.home.mix.radio_notice = Some(crate::tr!("home.radio-stopped").into());
         cx.notify();
     }
 
@@ -189,9 +189,9 @@ impl MainView {
                             view.home.mix.wave.begin(None, 0);
                             *notice = Some(
                                 if kind == Start::Radio {
-                                    "Для радио пока нет новых рекомендаций."
+                                    crate::tr!("home.radio-no-new")
                                 } else {
-                                    "Для общей волны пока нет новых рекомендаций."
+                                    crate::tr!("home.wave-no-new")
                                 }
                                 .into(),
                             );
@@ -206,9 +206,11 @@ impl MainView {
                         eprintln!("Не удалось пополнить рекомендации Mediadeka: {error}");
                         view.home.mix.wave.begin(None, 0);
                         if kind == Start::Radio {
-                            view.home.mix.radio_notice = Some("Не удалось пополнить радио.".into());
+                            view.home.mix.radio_notice =
+                                Some(crate::tr!("home.radio-replenish-failed").into());
                         } else {
-                            view.home.mix.notice = Some("Не удалось пополнить общую волну.".into());
+                            view.home.mix.notice =
+                                Some(crate::tr!("home.wave-replenish-failed").into());
                         }
                     }
                 }

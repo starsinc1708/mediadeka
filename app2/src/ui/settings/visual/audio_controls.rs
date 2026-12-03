@@ -61,35 +61,35 @@ impl Percentage {
                 "appearance-intensity-group",
                 "appearance-intensity-slider",
                 "appearance-intensity-input",
-                "Интенсивность",
+                crate::tr!("settings.intensity"),
                 810,
             ),
             Self::Speed => (
                 "appearance-speed-group",
                 "appearance-speed-slider",
                 "appearance-speed-input",
-                "Скорость",
+                crate::tr!("settings.speed"),
                 815,
             ),
             Self::Opacity => (
                 "appearance-opacity-group",
                 "appearance-opacity-slider",
                 "appearance-opacity-input",
-                "Плотность стекла",
+                crate::tr!("settings.glass-opacity"),
                 820,
             ),
             Self::Blur => (
                 "appearance-blur-group",
                 "appearance-blur-slider",
                 "appearance-blur-input",
-                "Размытие преломления",
+                crate::tr!("settings.refraction-blur"),
                 825,
             ),
             Self::Sensitivity => (
                 "appearance-audio-sensitivity-group",
                 "appearance-audio-sensitivity",
                 "appearance-audio-sensitivity-input",
-                "Чувствительность",
+                crate::tr!("settings.sensitivity"),
                 879,
             ),
         };
@@ -163,15 +163,17 @@ struct Editor {
     field: Entity<TextInput>,
     applied: u8,
     invalid: bool,
+    locale: crate::localization::Locale,
 }
 
 impl RenderOnce for PrecisePercentage {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let locale = crate::localization::active();
         let editor = window.use_keyed_state(self.input, cx, |window, cx| {
             let field = cx.new(|cx| {
                 TextInput::new(cx)
                     .id(self.input)
-                    .accessible_name(format!("{} в процентах", self.label))
+                    .accessible_name(crate::trf!("visual.percent-field", label = self.label))
                     .tab_order(self.order)
                     .size(Size::Xs)
                     .value(&self.value.to_string())
@@ -204,18 +206,32 @@ impl RenderOnce for PrecisePercentage {
                 field,
                 applied: self.value,
                 invalid: false,
+                locale,
             }
         });
         let state = editor.read(cx);
         let field = state.field.clone();
         let invalid = state.invalid && state.applied == self.value;
-        if state.applied != self.value {
+        if state.applied != self.value || state.locale != locale {
             editor.update(cx, |state, cx| {
+                let value_changed = state.applied != self.value;
+                let language_changed = state.locale != locale;
+                state.field.update(cx, |field, cx| {
+                    if value_changed {
+                        field.set_text(&self.value.to_string(), cx);
+                    }
+                    if language_changed {
+                        field.set_labels(
+                            "",
+                            crate::trf!("visual.percent-field", label = self.label),
+                            "",
+                            cx,
+                        );
+                    }
+                });
                 state.applied = self.value;
-                state.invalid = false;
-                state
-                    .field
-                    .update(cx, |field, cx| field.set_text(&self.value.to_string(), cx));
+                state.invalid = invalid;
+                state.locale = locale;
             });
         }
         div()
@@ -266,7 +282,10 @@ impl RenderOnce for SignalStatus {
         } else {
             Some(AudioAvailability::Unavailable)
         };
-        let status = availability.map_or("Реакция на музыку выключена", AudioAvailability::label);
+        let status = availability.map_or(
+            crate::tr!("settings.audio-response-disabled"),
+            AudioAvailability::label,
+        );
         let ink = if availability == Some(AudioAvailability::Unavailable)
             && !crate::ui::theme::fluid_high_contrast(cx)
         {
@@ -323,7 +342,7 @@ impl MainView {
         let active = interactive && settings.enabled;
         let master = toggle(
             "appearance-audio-enabled".into(),
-            "Адаптировать окружение к музыке",
+            crate::tr!("settings.audio-adaptation"),
             settings.enabled,
             interactive,
             glass,
@@ -339,13 +358,17 @@ impl MainView {
         let mut presets = div()
             .id("appearance-audio-profiles")
             .role(Role::RadioGroup)
-            .aria_label("Режим реакции на музыку")
+            .aria_label(crate::tr!("settings.audio-response-mode"))
             .flex()
             .flex_wrap()
             .gap(px(5.));
         for (index, (profile, label)) in AudioProfile::ALL
             .into_iter()
-            .zip(["Спокойный", "Сбалансированный", "Иммерсивный"])
+            .zip([
+                crate::tr!("settings.audio-calm"),
+                crate::tr!("settings.audio-balanced"),
+                crate::tr!("settings.audio-immersive"),
+            ])
             .enumerate()
         {
             let selected = settings.profile == profile;
@@ -381,12 +404,12 @@ impl MainView {
             ));
         }
         let channels = [
-            ("patterns", "Движение паттернов"),
-            ("lighting", "Интенсивность освещения"),
-            ("reflections", "Оптические отражения"),
-            ("dispersion", "Хроматическая дисперсия"),
-            ("pulses", "Световые импульсы"),
-            ("glitch", "Цифровые искажения"),
+            ("patterns", crate::tr!("settings.pattern-motion")),
+            ("lighting", crate::tr!("settings.lighting")),
+            ("reflections", crate::tr!("settings.reflections")),
+            ("dispersion", crate::tr!("settings.dispersion")),
+            ("pulses", crate::tr!("settings.light-pulses")),
+            ("glitch", crate::tr!("settings.digital-glitches")),
         ];
         let mut controls = div().flex().flex_wrap().gap(px(6.));
         for (index, (channel, (id, label))) in
@@ -413,7 +436,7 @@ impl MainView {
             .id("appearance-audio")
             .accessibility_id("appearance-audio")
             .role(Role::Group)
-            .aria_label("Музыкальная реактивность")
+            .aria_label(crate::tr!("settings.audio-reactivity"))
             .flex()
             .flex_col()
             .items_start()
@@ -423,7 +446,7 @@ impl MainView {
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(14.))
-                    .child("Музыкальная реактивность"),
+                    .child(crate::tr!("settings.audio-reactivity")),
             )
             .child(master)
             .child(SignalStatus {

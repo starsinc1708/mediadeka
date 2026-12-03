@@ -28,13 +28,13 @@ pub(super) fn parse(
         return None;
     }
     let mut home = Home {
-        title: "Яндекс Музыка".into(),
+        title: crate::localization::base_text("provider.yandex-music").into(),
         items: Vec::new(),
         sections: Vec::new(),
     };
     add_shelf(
         &mut home,
-        "Твои плейлисты",
+        crate::localization::base_text("home.yandex-your-playlists"),
         playlists
             .into_iter()
             .flatten()
@@ -42,13 +42,13 @@ pub(super) fn parse(
     );
     add_shelf(
         &mut home,
-        "Новое для тебя",
+        crate::localization::base_text("home.yandex-new-for-you"),
         wheel.into_iter().flatten().filter_map(pick_item),
     );
     if include_legacy_waves {
         add_shelf(
             &mut home,
-            "Волны по настроению",
+            crate::localization::base_text("home.yandex-mood-waves"),
             wheel.into_iter().flatten().filter_map(wave_item),
         );
     }

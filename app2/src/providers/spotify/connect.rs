@@ -184,7 +184,7 @@ impl<'a> Client<'a> {
         if volume > 100 {
             return Err(ProviderError::new(
                 ErrorKind::InvalidInput,
-                "Громкость Spotify должна быть от 0 до 100%.",
+                crate::tr!("provider.spotify.volume-range"),
             ));
         }
         let id = self.target(device, device.can_set_volume())?;
@@ -220,7 +220,7 @@ impl<'a> Client<'a> {
             .ok_or_else(|| {
                 ProviderError::new(
                     ErrorKind::InvalidInput,
-                    "Устройство недоступно для этого действия в Spotify Connect. Обновите список устройств.",
+                    crate::tr!("provider.spotify.connect-device-unavailable"),
                 )
             })
     }
@@ -235,7 +235,7 @@ fn check_status(response: &Response<Body>, expected: u16) -> Result<(), Provider
     } else if status.as_u16() == 403 {
         Err(ProviderError::new(
             ErrorKind::Rejected,
-            "Spotify отклонил действие (HTTP 403). Проверьте доступ к Spotify Connect и при необходимости подключите Spotify заново.",
+            crate::tr!("provider.spotify.connect-action-rejected"),
         ))
     } else {
         Err(http_error(PROVIDER, response))

@@ -37,17 +37,17 @@ pub(in crate::providers) fn browser_sign_in(
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     {
         prompt(LoginPrompt::Waiting {
-            message: "Войдите в SoundCloud в отдельном окне Mediadeka.".into(),
+            message: crate::tr!("provider.soundcloud.start-instructions").into(),
         });
         let profile = crate::profile::directory().ok_or_else(|| {
             ProviderError::new(
                 ErrorKind::Unavailable,
-                "Не удалось определить каталог профиля для входа в SoundCloud.",
+                crate::tr!("provider.soundcloud.profile-directory"),
             )
         })?;
         browser::sign_in(&profile, owner, cancelled, |token| {
             prompt(LoginPrompt::Waiting {
-                message: "Проверяем аккаунт SoundCloud…".into(),
+                message: crate::tr!("provider.soundcloud.checking-account").into(),
             });
             sign_in(token, cancelled)
         })
@@ -58,7 +58,7 @@ pub(in crate::providers) fn browser_sign_in(
         check_cancelled(cancelled)?;
         Err(ProviderError::new(
             ErrorKind::Unavailable,
-            "Встроенный вход в SoundCloud недоступен на этой платформе.",
+            crate::tr!("provider.soundcloud.platform-unavailable"),
         ))
     }
 }
@@ -72,7 +72,7 @@ pub(in crate::providers) fn sign_in(
     if !valid_token(&token, TOKEN_LIMIT) {
         return Err(ProviderError::new(
             ErrorKind::InvalidResponse,
-            "SoundCloud вернул некорректный сеанс входа.",
+            crate::tr!("provider.soundcloud.invalid-session"),
         ));
     }
     let client_id = discover_client_id(cancelled)?;
@@ -114,7 +114,7 @@ fn confirm_restored_profile(
     if session.profile.id != previous.id {
         return Err(ProviderError::new(
             ErrorKind::Expired,
-            "SoundCloud вернул другой профиль. Войдите снова в сохранённый аккаунт.",
+            crate::tr!("provider.soundcloud.different-profile"),
         ));
     }
     Ok(session)
@@ -162,7 +162,7 @@ fn restore_with(
     if !valid_token(token, TOKEN_LIMIT) {
         return Err(ProviderError::new(
             ErrorKind::Expired,
-            "Данные сеанса SoundCloud недействительны. Войдите снова.",
+            crate::tr!("provider.soundcloud.invalid-credentials"),
         ));
     }
 
@@ -205,11 +205,11 @@ fn profile_error(error: ProviderError) -> ProviderError {
     match error.kind {
         ErrorKind::Rejected => ProviderError::new(
             ErrorKind::Unavailable,
-            "SoundCloud не подтвердил профиль (HTTP 403). Повторите проверку.",
+            crate::tr!("provider.soundcloud.profile-forbidden"),
         ),
         ErrorKind::InvalidResponse => ProviderError::new(
             ErrorKind::Unavailable,
-            "SoundCloud временно не вернул данные профиля. Повторите проверку.",
+            crate::tr!("provider.soundcloud.profile-unavailable"),
         ),
         _ => error,
     }
@@ -329,6 +329,6 @@ fn fetch_text(agent: &ureq::Agent, url: &str) -> Result<String, ProviderError> {
 fn configuration_unavailable() -> ProviderError {
     ProviderError::new(
         ErrorKind::Unavailable,
-        "Не удалось получить публичную конфигурацию SoundCloud.",
+        crate::tr!("provider.soundcloud.public-config-unavailable"),
     )
 }

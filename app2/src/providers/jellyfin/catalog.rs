@@ -37,7 +37,7 @@ pub(in crate::providers) fn resolve_link(
     linked_reference(&row, id).ok_or_else(|| {
         ProviderError::new(
             ErrorKind::Unavailable,
-            "Jellyfin не вернул музыкальный объект по этой ссылке.",
+            crate::tr!("provider.jellyfin.object-not-found"),
         )
     })
 }
@@ -218,7 +218,7 @@ fn scoped_server(stored: &str, expected_web_root: Option<&Url>) -> Result<Url, P
     if expected_web_root.is_some_and(|root| at(&address, "web/") != *root) {
         return Err(ProviderError::new(
             ErrorKind::InvalidInput,
-            "Ссылка ведёт на другой сервер Jellyfin.",
+            crate::tr!("provider.jellyfin.link-other-server"),
         ));
     }
     Ok(address)

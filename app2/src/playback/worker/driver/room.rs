@@ -100,7 +100,7 @@ impl Driver {
                 .seeking_since
                 .is_some_and(|start| now.saturating_duration_since(start) >= SEEK_TIMEOUT)
             {
-                self.fail("Источник комнаты не подтвердил перемотку вовремя.".into());
+                self.fail(crate::tr!("shared-room.seek-source-timeout").into());
             }
             return;
         }
@@ -123,7 +123,7 @@ impl Driver {
             let position = position.min(self.frame.duration.unwrap_or(f64::MAX));
             if (self.frame.position - position).abs() >= 0.001 {
                 if !self.frame.seekable {
-                    return Err("Источник комнаты не поддерживает перемотку.".into());
+                    return Err(crate::tr!("shared-room.seek-source-unsupported").into());
                 }
                 self.pause(true)?;
                 self.seek(position)?;

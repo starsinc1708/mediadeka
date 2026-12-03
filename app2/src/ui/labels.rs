@@ -1,68 +1,85 @@
-//! Shared Russian declension and date formatting for interface labels.
+use chrono::{Datelike, NaiveDate};
 
-pub(in crate::ui) fn counted(count: usize, one: &str, few: &str, many: &str) -> String {
-    let form = count_form((count % 100) as u64, [one, few, many]);
-    format!("{count} {form}")
+use crate::localization::{Locale, active, format_count, format_for, text_for};
+
+pub(in crate::ui) fn counted(count: usize, stem: &str) -> String {
+    count_label(active(), count as u64, stem)
 }
 
-pub(in crate::ui) fn count_form(count: u64, [one, few, many]: [&str; 3]) -> &str {
-    match (count % 100, count % 10) {
-        (11..=14, _) => many,
-        (_, 1) => one,
-        (_, 2..=4) => few,
-        _ => many,
-    }
+fn count_label(locale: Locale, count: u64, stem: &str) -> String {
+    format_count(locale, count, stem)
 }
 
 pub(in crate::ui) fn track_count(count: usize) -> String {
-    counted(count, "трек", "трека", "треков")
+    counted(count, "count.track")
 }
 
 pub(in crate::ui) fn connection_count(count: usize) -> String {
-    counted(count, "подключение", "подключения", "подключений")
+    counted(count, "count.connection")
+}
+
+pub(in crate::ui) fn play_count(count: u64) -> String {
+    count_label(active(), count, "count.play")
 }
 
 const MONTHS: [&str; 12] = [
-    "янв.",
-    "февр.",
-    "мар.",
-    "апр.",
-    "мая",
-    "июня",
-    "июля",
-    "авг.",
-    "сент.",
-    "окт.",
-    "нояб.",
-    "дек.",
+    "date.january",
+    "date.february",
+    "date.march",
+    "date.april",
+    "date.may",
+    "date.june",
+    "date.july",
+    "date.august",
+    "date.september",
+    "date.october",
+    "date.november",
+    "date.december",
 ];
 
-pub(in crate::ui) fn month_name(month: u32) -> Option<&'static str> {
+fn month_name(locale: Locale, month: u32) -> Option<&'static str> {
     MONTHS
         .get(usize::try_from(month).ok()?.checked_sub(1)?)
-        .copied()
+        .map(|key| text_for(locale, key))
 }
 
-/// Format an ISO date (`YYYY-MM-DD…`) as «24 нояб. 2026». Other values pass through.
+pub(in crate::ui) fn day_month(day: u32, month: u32) -> String {
+    let locale = active();
+    let month = month_name(locale, month).unwrap_or_default();
+    format_for(
+        locale,
+        "date.day-month",
+        &[("day", &day), ("month", &month)],
+    )
+}
+
+pub(in crate::ui) fn calendar_date(year: i32, month: u32, day: u32) -> String {
+    calendar_date_for(active(), year, month, day)
+}
+
+fn calendar_date_for(locale: Locale, year: i32, month: u32, day: u32) -> String {
+    let month = month_name(locale, month).unwrap_or_default();
+    format_for(
+        locale,
+        "date.long",
+        &[("year", &year), ("month", &month), ("day", &day)],
+    )
+}
+
 pub(in crate::ui) fn readable_date(value: &str) -> String {
-    use chrono::{Datelike, NaiveDate};
+    readable_date_for(active(), value)
+}
+
+fn readable_date_for(locale: Locale, value: &str) -> String {
     value
         .get(..10)
         .and_then(|date| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok())
         .map_or_else(
             || value.to_owned(),
-            |date| {
-                format!(
-                    "{} {} {}",
-                    date.day(),
-                    MONTHS[date.month0() as usize],
-                    date.year()
-                )
-            },
+            |date| calendar_date_for(locale, date.year(), date.month(), date.day()),
         )
 }
 
-/// Format local calendar fields from SQLite as «24 нояб. 2026, 14:05».
 pub(in crate::ui) fn readable_date_time(
     year: u32,
     month: u32,
@@ -70,8 +87,21 @@ pub(in crate::ui) fn readable_date_time(
     hour: u32,
     minute: u32,
 ) -> String {
-    let month = month_name(month).unwrap_or("");
-    format!("{day} {month} {year}, {hour:02}:{minute:02}")
+    let locale = active();
+    let date = calendar_date_for(locale, year as i32, month, day);
+    let time = match locale {
+        Locale::Russian => format!("{hour:02}:{minute:02}"),
+        Locale::English => {
+            let meridiem = if hour < 12 { "AM" } else { "PM" };
+            let clock_hour = (hour + 11) % 12 + 1;
+            format!("{clock_hour}:{minute:02} {meridiem}")
+        }
+    };
+    format_for(
+        locale,
+        "date.with-time",
+        &[("date", &date), ("time", &time)],
+    )
 }
 
 #[cfg(test)]
@@ -79,14 +109,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dates_use_the_shared_russian_months() {
-        assert_eq!(readable_date("2026-11-24"), "24 нояб. 2026");
-        assert_eq!(readable_date("2026-01-05T12:00"), "5 янв. 2026");
-        assert_eq!(readable_date("not a date"), "not a date");
+    fn dates_keep_the_same_calendar_fields_in_each_language() {
         assert_eq!(
-            readable_date_time(2026, 11, 24, 14, 5),
-            "24 нояб. 2026, 14:05"
+            readable_date_for(Locale::Russian, "2026-11-24"),
+            "24 нояб. 2026"
         );
-        assert_eq!(readable_date_time(2026, 9, 1, 9, 0), "1 сент. 2026, 09:00");
+        assert_eq!(
+            readable_date_for(Locale::English, "2026-11-24"),
+            "Nov 24, 2026"
+        );
+        assert_eq!(
+            readable_date_for(Locale::Russian, "2026-01-05T12:00"),
+            "5 янв. 2026"
+        );
+        assert_eq!(
+            readable_date_for(Locale::English, "not a date"),
+            "not a date"
+        );
+    }
+
+    #[test]
+    fn count_labels_group_and_conjugate_in_each_language() {
+        let cases = [
+            (Locale::Russian, 1, "1 трек"),
+            (Locale::Russian, 4, "4 трека"),
+            (Locale::Russian, 12, "12 треков"),
+            (Locale::Russian, 21, "21 трек"),
+            (Locale::English, 1, "1 track"),
+            (Locale::English, 21, "21 tracks"),
+            (Locale::English, 1_000, "1,000 tracks"),
+        ];
+        for (locale, count, expected) in cases {
+            assert_eq!(count_label(locale, count, "count.track"), expected);
+        }
     }
 }

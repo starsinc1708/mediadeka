@@ -82,11 +82,14 @@ impl MainView {
                         .gap(px(5.))
                         .when(!detail.links.is_empty(), |row| {
                             row.child(
-                                heading("music-confirmed-links", "Доступно на площадках")
-                                    .text_size(px(text::CAPTION))
-                                    .text_color(ink.secondary)
-                                    .aria_label("Подтверждённые ссылки на площадки")
-                                    .pr(px(4.)),
+                                heading(
+                                    "music-confirmed-links",
+                                    crate::tr!("catalog.available-on-services"),
+                                )
+                                .text_size(px(text::CAPTION))
+                                .text_color(ink.secondary)
+                                .aria_label(crate::tr!("catalog.confirmed-links"))
+                                .pr(px(4.)),
                             )
                         })
                         .children(detail.links.iter().enumerate().map(|(index, link)| {
@@ -104,11 +107,11 @@ impl MainView {
                         .children(recovery)
                         .when(!detail.links.is_empty(), |row| {
                             let label = copied.map_or_else(
-                                || "Действия со ссылками на площадки".to_owned(),
+                                || crate::tr!("catalog.link-actions").to_owned(),
                                 |platform| {
-                                    format!(
-                                        "Действия со ссылками · ссылка на {} скопирована",
-                                        platform_name(platform)
+                                    crate::trf!(
+                                        "catalog.link-copied",
+                                        service = platform_name(platform)
                                     )
                                 },
                             );
@@ -140,9 +143,9 @@ impl MainView {
                                         .paint(
                                             button(
                                                 ("music-platform-search", index),
-                                                format!(
-                                                    "Найти на площадке {}",
-                                                    provider.display_name()
+                                                crate::trf!(
+                                                    "catalog.find-on-named-service",
+                                                    name = provider.display_name()
                                                 ),
                                                 75 + index as isize,
                                             )
@@ -173,13 +176,17 @@ impl MainView {
         let controls = self.glass_controls(cx);
         controls
             .paint(
-                button("music-search-platforms", "Найти на площадке", 74)
-                    .h(px(35.))
-                    .px(px(8.))
-                    .gap(px(7.))
-                    .rounded(px(8.))
-                    .text_color(secondary())
-                    .text_size(px(13.)),
+                button(
+                    "music-search-platforms",
+                    crate::tr!("catalog.find-on-service"),
+                    74,
+                )
+                .h(px(35.))
+                .px(px(8.))
+                .gap(px(7.))
+                .rounded(px(8.))
+                .text_color(secondary())
+                .text_size(px(13.)),
                 Tone::Quiet,
             )
             .child(
@@ -187,7 +194,7 @@ impl MainView {
                     .pixel_size(px(15.))
                     .color(secondary()),
             )
-            .child("Найти на площадке")
+            .child(crate::tr!("catalog.find-on-service"))
             .child(
                 Icon::new(if expanded {
                     IconName::ChevronDown
@@ -227,9 +234,9 @@ impl MainView {
                 button(
                     ("music-confirmed-link", index),
                     if native.is_some() {
-                        format!("Открыть в Mediadeka · {name}")
+                        crate::trf!("catalog.open-in-app", name)
                     } else {
-                        format!("Открыть на площадке · {name}")
+                        crate::trf!("catalog.open-external", name)
                     },
                     44 + index as isize * 2,
                 )
@@ -260,7 +267,7 @@ impl MainView {
         self.music.object.iter().flat_map(|detail| {
             detail.links.iter().map(|link| {
                 let name = platform_name(&link.platform);
-                (format!("Копировать ссылку · {name}"), link)
+                (crate::trf!("catalog.copy-link", name), link)
             })
         })
     }
@@ -272,9 +279,9 @@ impl MainView {
             .as_ref()
             .is_some_and(|detail| detail.search_open)
         {
-            "Скрыть поиск по площадкам"
+            crate::tr!("catalog.hide-service-search")
         } else {
-            "Найти на другой площадке"
+            crate::tr!("catalog.find-on-another-service")
         }
     }
 

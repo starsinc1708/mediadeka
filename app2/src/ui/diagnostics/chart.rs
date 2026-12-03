@@ -45,7 +45,11 @@ pub(super) fn chart<const N: usize>(
             .map(|series| legend_key(series.name, series.color, false))
             .chain(target.map(|value| {
                 legend_key(
-                    format!("Монитор · {value:.1} {unit}"),
+                    crate::trf!(
+                        "diagnostics.monitor-value",
+                        value = crate::localization::active().decimal(value, 1),
+                        unit
+                    ),
                     DIAGNOSTICS_TARGET,
                     true,
                 )

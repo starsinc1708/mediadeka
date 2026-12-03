@@ -67,7 +67,7 @@ impl PlayerBar {
             self.spotify_device_rows(layout, material, 620 + local_rows as isize, cx);
         let (_, rule, _) = overlay::menu_colors(material);
         let panel = layout
-            .frame("player-panel", "Устройство вывода", material)
+            .frame("player-panel", crate::tr!("player.output-device"), material)
             .role(Role::Group)
             .track_focus(&self.devices_focus)
             .tab_index(611)
@@ -82,7 +82,7 @@ impl PlayerBar {
                     .px(px(8.))
                     .text_size(px(14.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Устройство вывода"),
+                    .child(crate::tr!("player.output-device")),
             )
             .when(local_rows == 0, |panel| {
                 panel.child(
@@ -97,9 +97,9 @@ impl PlayerBar {
                             if local_available {
                                 self.playback
                                     .error()
-                                    .unwrap_or("Читаем доступные устройства…")
+                                    .unwrap_or(crate::tr!("player.reading-output"))
                             } else {
-                                "Системный вывод сейчас недоступен."
+                                crate::tr!("player.system-output-unavailable")
                             }
                             .to_owned(),
                         ),
@@ -132,7 +132,7 @@ impl PlayerBar {
         div()
             .id("player-device-items")
             .role(Role::ListBox)
-            .aria_label("Устройства вывода")
+            .aria_label(crate::tr!("player.output-devices"))
             .flex_none()
             .flex()
             .flex_col()
@@ -153,7 +153,7 @@ impl PlayerBar {
                         .role(Role::ListBoxOption)
                         .aria_selected(selected)
                         .when(selected, |row| {
-                            row.aria_description("Текущее устройство вывода")
+                            row.aria_description(crate::tr!("player.current-output"))
                         });
                         let row = overlay::menu_item(row, layout, material, false);
                         overlay::menu_value(row, title.into(), selected).on_activate(cx.listener(

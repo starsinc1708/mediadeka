@@ -1,3 +1,5 @@
+use crate::{tr, trf};
+
 use gpui::{Context, Window};
 use guise::IconName;
 
@@ -29,12 +31,33 @@ pub(in crate::ui) struct RelationTarget {
 impl Destination {
     pub(in crate::ui) fn accessible_name(&self, name: &str) -> String {
         match self {
-            Self::Object(target) => format!("Открыть · {} · {name}", target.object.kind.label()),
-            Self::LocalTrack(_) => format!("Открыть · Трек · {name}"),
-            Self::Playlist(_) => format!("Открыть плейлист · {name}"),
-            Self::Resolve(target) => format!("Открыть · {} · {name}", target.kind.label()),
-            Self::Search(kind, _) => format!("Искать · {} · {name}", kind.label()),
+            Self::Object(target) => trf!(
+                "playlist.open-object",
+                kind = kind_label(target.object.kind),
+                name
+            ),
+            Self::LocalTrack(_) => trf!(
+                "playlist.open-object",
+                kind = kind_label(ObjectKind::Track),
+                name
+            ),
+            Self::Playlist(_) => trf!("playlist.open-playlist", name),
+            Self::Resolve(target) => {
+                trf!("playlist.open-object", kind = kind_label(target.kind), name)
+            }
+            Self::Search(kind, _) => trf!("playlist.search-object", kind = kind_label(*kind), name),
         }
+    }
+}
+
+fn kind_label(kind: ObjectKind) -> &'static str {
+    match kind {
+        ObjectKind::Artist => tr!("playlist.kind.artist"),
+        ObjectKind::Album => tr!("playlist.kind.album"),
+        ObjectKind::Track => tr!("playlist.kind.track"),
+        ObjectKind::Playlist => tr!("playlist.type"),
+        ObjectKind::Collection => tr!("playlist.kind.collection"),
+        ObjectKind::Station => tr!("playlist.kind.station"),
     }
 }
 
@@ -60,7 +83,7 @@ pub(in crate::ui) fn track_links<'a>(
     track: &'a PlaylistTrack,
 ) -> impl Iterator<Item = TrackLink> + 'a {
     let recording = track_destination(key, track).map(|destination| TrackLink {
-        label: "Открыть страницу трека".into(),
+        label: tr!("playlist.open-track-page").into(),
         glyph: IconName::AudioLines,
         destination,
     });
@@ -79,9 +102,9 @@ pub(in crate::ui) fn track_links<'a>(
 
 fn context_label(destination: &Destination, kind: ObjectKind, name: &str) -> String {
     if matches!(destination, Destination::Search(..)) {
-        format!("Искать · {name}")
+        trf!("playlist.search-name", name)
     } else {
-        format!("{} · {name}", kind.label())
+        trf!("playlist.object-name", kind = kind_label(kind), name)
     }
 }
 
@@ -163,9 +186,10 @@ pub(in crate::ui) fn track_destination(
 
 pub(in crate::ui) fn collection(key: &PlaylistKey) -> Option<Destination> {
     match key {
-        PlaylistKey::Local(id) if *id > 0 => {
-            Some(Destination::Playlist(Target::local(*id, "Плейлист".into())))
-        }
+        PlaylistKey::Local(id) if *id > 0 => Some(Destination::Playlist(Target::local(
+            *id,
+            tr!("playlist.type").into(),
+        ))),
         PlaylistKey::Local(_) => None,
         PlaylistKey::Station {
             provider,
@@ -204,7 +228,7 @@ pub(in crate::ui) fn collection(key: &PlaylistKey) -> Option<Destination> {
             }
             Some(Destination::Playlist(Target {
                 key: key.clone(),
-                name: "Плейлист".into(),
+                name: tr!("playlist.type").into(),
                 artwork: None,
                 link: None,
             }))

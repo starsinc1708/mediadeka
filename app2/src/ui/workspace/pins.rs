@@ -336,7 +336,7 @@ impl MainView {
                 list.id("home-pinned")
                     .accessibility_id("home-pinned")
                     .role(Role::List)
-                    .aria_label("Закреплённое")
+                    .aria_label(crate::tr!("navigation.pinned"))
                     .aria_size_of_set(self.pins.items.len())
                     .track_focus(&self.pins.focus)
                     .tab_index(PIN_GROUP_TAB)
@@ -441,7 +441,9 @@ impl MainView {
         } else {
             Toggled::False
         })
-        .when(selected, |item| item.aria_description("Текущий раздел"))
+        .when(selected, |item| {
+            item.aria_description(crate::tr!("navigation.current-section"))
+        })
         .w_full()
         .h(px(pin_row_height(compact)))
         .gap(px(9.))
@@ -653,10 +655,10 @@ pub(in crate::ui) fn pin_of_object(target: &MusicTarget) -> Option<PinRequest> {
 
 fn kind_label(kind: PinnedKind) -> &'static str {
     match kind {
-        PinnedKind::Playlist => "Плейлист",
-        PinnedKind::Album => "Альбом",
-        PinnedKind::Artist => "Артист",
-        PinnedKind::Station => "Станция",
+        PinnedKind::Playlist => crate::tr!("playlist.type"),
+        PinnedKind::Album => crate::tr!("track.album"),
+        PinnedKind::Artist => crate::tr!("catalog.artist"),
+        PinnedKind::Station => crate::tr!("catalog.station"),
     }
 }
 
@@ -665,8 +667,8 @@ fn pin_label(compact: bool) -> Stateful<Div> {
         .id("home-pinned-label")
         .accessibility_id("home-pinned-label")
         .role(Role::Label)
-        .aria_label("Закреплённое")
-        .aria_value("Закреплённое")
+        .aria_label(crate::tr!("navigation.pinned"))
+        .aria_value(crate::tr!("navigation.pinned"))
         .h(px(if compact { 22. } else { 28. }))
         .flex_none()
         .flex()
@@ -681,7 +683,7 @@ fn pin_label(compact: bool) -> Stateful<Div> {
                 .px(px(12.))
                 .text_size(px(11.))
                 .text_color(secondary())
-                .child("Закреплённое")
+                .child(crate::tr!("navigation.pinned"))
         })
 }
 

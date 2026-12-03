@@ -1,3 +1,5 @@
+use crate::{tr, trf};
+
 use gpui::{
     App, Context, Div, FontWeight, IntoElement, Role, Stateful, Task, Window, div, prelude::*, px,
     rgb,
@@ -168,14 +170,14 @@ impl LyricsView {
                         cx.notify();
                     });
                     let element_id = format!("lyrics-note-{row}-{id}");
-                    const LABEL: &str = "Пояснение Genius";
+                    let label = tr!("lyrics.genius.annotation");
                     Some(
                         ControlVariant::GhostIcon
                             .paint(
-                                button(element_id, LABEL, 570)
+                                button(element_id, label, 570)
                                     .size(px(size::XS))
                                     .justify_center()
-                                    .tooltip(guise::tooltip(LABEL)),
+                                    .tooltip(guise::tooltip(label)),
                                 controls::material(cx),
                                 ControlState {
                                     active: !opens,
@@ -208,7 +210,7 @@ impl LyricsView {
                     .id(format!("lyrics-note-body-{row}"))
                     .accessibility_id(format!("lyrics-note-body-{row}"))
                     .role(Role::Group)
-                    .aria_label("Пояснение Genius")
+                    .aria_label(tr!("lyrics.genius.annotation"))
                     .text_size(px(13.))
                     .line_height(px(19.))
                     .m(px(3.))
@@ -226,7 +228,7 @@ impl LyricsView {
             return (self.genius.failed && self.selection == Some(Source::Genius)).then(|| {
                 div()
                     .text_color(secondary())
-                    .child("Genius сейчас недоступен")
+                    .child(tr!("lyrics.genius.unavailable"))
             });
         };
         let href = song.url.as_ref().filter(|url| {
@@ -253,24 +255,34 @@ impl LyricsView {
                     div()
                         .text_color(primary())
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("Сведения Genius"),
+                        .child(tr!("lyrics.genius.details")),
                 )
                 .when(!song.writers.is_empty(), |section| {
-                    section.child(format!("Авторы · {}", song.writers.join(", ")))
+                    section.child(trf!(
+                        "lyrics.genius.writers",
+                        names = song.writers.join(", ")
+                    ))
                 })
                 .when(!song.producers.is_empty(), |section| {
-                    section.child(format!("Продюсеры · {}", song.producers.join(", ")))
+                    section.child(trf!(
+                        "lyrics.genius.producers",
+                        names = song.producers.join(", ")
+                    ))
                 })
                 .children(href.map(|url| {
                     let url = url.clone();
-                    let label = format!("Открыть «{}» · {} на Genius", song.title, song.artist);
+                    let label = trf!(
+                        "lyrics.genius.open-song",
+                        title = song.title,
+                        artist = song.artist
+                    );
                     self.paint_genius_action(button("lyrics-genius-url", label, 575), cx)
-                        .child("Открыть на Genius")
+                        .child(tr!("lyrics.genius.open"))
                         .on_activate(move |_, _, cx| cx.open_url(&url))
                 }))
-                .when(busy, |section| section.child("Обновляем сведения Genius…"))
+                .when(busy, |section| section.child(tr!("lyrics.genius.refresh")))
                 .when(self.genius.failed || song.issue.is_some(), |section| {
-                    section.child("Не удалось обновить сведения Genius")
+                    section.child(tr!("lyrics.genius.refresh-error"))
                 })
                 .when(!busy && href.is_some(), |section| {
                     section.child(self.access_controls(song, cx))
@@ -281,8 +293,8 @@ impl LyricsView {
     fn access_controls(&self, song: &Song, cx: &Context<Self>) -> Div {
         if let Some(access) = self.genius.pending_access {
             let description = match access {
-                Access::Read => "У меня есть право читать полный текст в Mediadeka.",
-                Access::Save => "У меня есть право читать и сохранять полный текст локально.",
+                Access::Read => tr!("lyrics.genius.confirm-read"),
+                Access::Save => tr!("lyrics.genius.confirm-save"),
                 Access::Link => unreachable!("revocation requires no confirmation"),
             };
             return div()
@@ -296,13 +308,13 @@ impl LyricsView {
                         .gap(px(8.))
                         .child(self.access_button(
                             "lyrics-genius-confirm",
-                            "Подтвердить",
+                            tr!("lyrics.genius.confirm"),
                             cx.listener(move |view, _, _, cx| view.change_access(access, cx)),
                             cx,
                         ))
                         .child(self.access_button(
                             "lyrics-genius-cancel",
-                            "Отмена",
+                            tr!("lyrics.genius.cancel"),
                             cx.listener(|view, _, _, cx| {
                                 view.genius.pending_access = None;
                                 cx.notify();
@@ -319,7 +331,7 @@ impl LyricsView {
             .when(song.access != Access::Read, |row| {
                 row.child(self.access_button(
                     "lyrics-genius-read",
-                    "Разрешить чтение",
+                    tr!("lyrics.genius.allow-reading"),
                     cx.listener(|view, _, _, cx| {
                         view.genius.pending_access = Some(Access::Read);
                         cx.notify();
@@ -330,7 +342,7 @@ impl LyricsView {
             .when(song.access != Access::Save, |row| {
                 row.child(self.access_button(
                     "lyrics-genius-save",
-                    "Разрешить хранение",
+                    tr!("lyrics.genius.allow-saving"),
                     cx.listener(|view, _, _, cx| {
                         view.genius.pending_access = Some(Access::Save);
                         cx.notify();
@@ -343,7 +355,7 @@ impl LyricsView {
                 |row| {
                     row.child(self.access_button(
                         "lyrics-genius-revoke",
-                        "Отозвать для песни",
+                        tr!("lyrics.genius.revoke"),
                         cx.listener(|view, _, _, cx| view.change_access(Access::Link, cx)),
                         cx,
                     ))

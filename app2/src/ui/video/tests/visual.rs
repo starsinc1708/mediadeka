@@ -289,16 +289,15 @@ async fn check(
     let broken = open_from_toolbar(main, invalid, cx, deadline).await?;
     size_video(broken, width, height, cx, deadline).await?;
     wait(cx, deadline, "invalid source shows an error", |cx| {
-        broken.update(
-            cx,
-            |view, _, _| matches!(&view.status.status, Status::Error(error) if !error.is_empty()),
-        )
+        broken.update(cx, |view, _, _| {
+            matches!(view.status.status, Status::Error(_))
+        })
     })
     .await?;
     let error = broken.update(cx, |view, _, cx| {
         assert!(view.picture.read(cx).frame_size().is_none());
         match &view.status.status {
-            Status::Error(error) => error.clone(),
+            Status::Error(error) => video_error_label(error),
             _ => unreachable!(),
         }
     })?;

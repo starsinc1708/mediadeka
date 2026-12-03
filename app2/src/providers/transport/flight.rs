@@ -32,7 +32,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 fn cancelled() -> ProviderError {
     ProviderError {
         kind: ErrorKind::Cancelled,
-        message: "Запрос отменён.".into(),
+        message: crate::tr!("provider.request-cancelled").into(),
     }
 }
 

@@ -1,3 +1,5 @@
+use crate::tr;
+
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -61,15 +63,15 @@ pub(super) enum VisibilityMenu {
 
 pub(super) fn visibility_label(visibility: PlaylistVisibility) -> &'static str {
     match visibility {
-        PlaylistVisibility::Private => "Видимость · только для меня",
-        PlaylistVisibility::Public => "Видимость · общедоступный",
+        PlaylistVisibility::Private => tr!("playlist.visibility.private"),
+        PlaylistVisibility::Public => tr!("playlist.visibility.public"),
     }
 }
 
 pub(super) fn visibility_action(visibility: PlaylistVisibility) -> &'static str {
     match visibility {
-        PlaylistVisibility::Private => "Сделать приватным",
-        PlaylistVisibility::Public => "Сделать общедоступным",
+        PlaylistVisibility::Private => tr!("playlist.visibility.make-private"),
+        PlaylistVisibility::Public => tr!("playlist.visibility.make-public"),
     }
 }
 

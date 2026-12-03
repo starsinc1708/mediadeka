@@ -33,7 +33,10 @@ impl MainView {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let open = self.home.sources_open;
-        let scope = self.home.filter.map_or("Все", ProviderId::display_name);
+        let scope = self
+            .home
+            .filter
+            .map_or(crate::tr!("home.source-all"), ProviderId::display_name);
         let material = self.glass_controls(cx);
         let show_refresh = sources.iter().any(|source| {
             self.home
@@ -45,7 +48,12 @@ impl MainView {
                 }
         });
         const TOGGLE: &str = "home-source-toggle";
-        let toggle = button(TOGGLE, format!("Площадки · {scope}"), 20).self_start();
+        let toggle = button(
+            TOGGLE,
+            crate::trf!("home.platform-scope", scope = scope),
+            20,
+        )
+        .self_start();
         let detail = rgb(if material.contrast() {
             contrast::SECONDARY
         } else {
@@ -64,7 +72,11 @@ impl MainView {
             .px(px(space::SM))
             .gap(px(space::SM))
             .text_size(px(text::METADATA))
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Площадки"))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(crate::tr!("home.platforms")),
+            )
             .child(div().text_color(detail).child(scope))
             .child(animated_glyph(
                 TOGGLE,
@@ -85,7 +97,7 @@ impl MainView {
             .id("home-sources")
             .accessibility_id("home-sources")
             .role(Role::Group)
-            .aria_label("Площадки")
+            .aria_label(crate::tr!("home.platforms"))
             .w_full()
             .flex()
             .flex_col()
@@ -107,7 +119,7 @@ impl MainView {
                             .when(show_refresh, |row| {
                                 row.child(crate::ui::components::content_state::refresh_indicator(
                                     "home-refreshing",
-                                    "Обновляем подборку…",
+                                    crate::tr!("home.refreshing"),
                                     cx,
                                 ))
                             })
@@ -143,10 +155,16 @@ impl MainView {
         });
         let glass = self.glass_controls(cx);
         let all_selected = self.home.filter.is_none();
-        let all = section_tab("home-source-all", "Все", all_selected, 21, glass)
-            .text_size(px(text::METADATA))
-            .on_activate(cx.listener(|view, _, _, cx| view.filter_home(None, cx)))
-            .into_any_element();
+        let all = section_tab(
+            "home-source-all",
+            crate::tr!("home.source-all"),
+            all_selected,
+            21,
+            glass,
+        )
+        .text_size(px(text::METADATA))
+        .on_activate(cx.listener(|view, _, _, cx| view.filter_home(None, cx)))
+        .into_any_element();
         div()
             .flex()
             .flex_col()
@@ -156,7 +174,7 @@ impl MainView {
                     .id("home-source-filters")
                     .accessibility_id("home-source-filters")
                     .role(Role::TabList)
-                    .aria_label("Фильтр площадок")
+                    .aria_label(crate::tr!("home.source-filter"))
                     .flex()
                     .flex_wrap()
                     .items_center()
@@ -184,7 +202,10 @@ impl MainView {
                                     "home-connect-{}",
                                     provider.as_str()
                                 ));
-                                let label = format!("{} · Нужен вход", provider.display_name());
+                                let label = crate::trf!(
+                                    "home.provider-sign-in",
+                                    provider = provider.display_name()
+                                );
                                 ControlVariant::TextAction
                                     .text_button(
                                         Button::new(id, label)
@@ -204,7 +225,7 @@ impl MainView {
                     .child(
                         ControlVariant::TextAction
                             .text_button(
-                                Button::new("refresh", "Обновить подборки")
+                                Button::new("refresh", crate::tr!("home.refresh"))
                                     .variant(Variant::Subtle)
                                     .size(Size::Xs)
                                     .tab_order(27)
@@ -216,10 +237,13 @@ impl MainView {
                     .child(
                         ControlVariant::TextAction
                             .text_button(
-                                Button::new("home-add-account", "Подключения")
-                                    .variant(Variant::Subtle)
-                                    .size(Size::Xs)
-                                    .tab_order(28),
+                                Button::new(
+                                    "home-add-account",
+                                    crate::tr!("navigation.connections"),
+                                )
+                                .variant(Variant::Subtle)
+                                .size(Size::Xs)
+                                .tab_order(28),
                                 glass,
                             )
                             .on_click(cx.listener(|view, _, window, cx| {
@@ -240,11 +264,11 @@ impl MainView {
     ) -> AnyElement {
         let provider = source.provider;
         let status = if source.profile.is_none() {
-            "Гостевая витрина"
+            crate::tr!("home.guest-feed")
         } else if source == active
             && matches!(&home.session, ActiveSession::Account { capabilities, .. } if !capabilities.home)
         {
-            "Подборка недоступна"
+            crate::tr!("home.feed-unavailable")
         } else {
             self.home
                 .feeds

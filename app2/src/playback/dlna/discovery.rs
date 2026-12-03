@@ -25,16 +25,17 @@ pub(super) fn discover_on(
     allow_loopback: bool,
     wait: Duration,
 ) -> Result<Vec<Renderer>, String> {
-    let socket = UdpSocket::bind("0.0.0.0:0").map_err(|_| "Не удалось открыть поиск DLNA.")?;
+    let socket =
+        UdpSocket::bind("0.0.0.0:0").map_err(|_| crate::tr!("dlna.discovery-open-failed"))?;
     socket
         .set_multicast_ttl_v4(1)
-        .map_err(|_| "Не удалось ограничить поиск DLNA локальной сетью.")?;
+        .map_err(|_| crate::tr!("dlna.discovery-scope-failed"))?;
     let request = format!(
         "M-SEARCH * HTTP/1.1\r\nHOST: {destination}\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: {DEVICE_TYPE}1\r\n\r\n"
     );
     socket
         .send_to(request.as_bytes(), destination)
-        .map_err(|_| "Не удалось отправить поиск DLNA в локальную сеть.")?;
+        .map_err(|_| crate::tr!("dlna.discovery-send-failed"))?;
     let deadline = Instant::now() + wait;
     let mut buffer = [0; 4096];
     let mut locations = HashMap::new();
@@ -45,7 +46,7 @@ pub(super) fn discover_on(
         }
         socket
             .set_read_timeout(Some(remaining))
-            .map_err(|_| "Не удалось ограничить время поиска DLNA.")?;
+            .map_err(|_| crate::tr!("dlna.discovery-timeout-failed"))?;
         match socket.recv_from(&mut buffer) {
             Ok((length, SocketAddr::V4(peer))) if allowed_peer(*peer.ip(), allow_loopback) => {
                 if let Some(location) = reply_location(&buffer[..length], *peer.ip()) {
@@ -61,7 +62,7 @@ pub(super) fn discover_on(
             {
                 break;
             }
-            Err(_) => return Err("Не удалось прочитать ответы устройств DLNA.".into()),
+            Err(_) => return Err(crate::tr!("dlna.discovery-read-failed").into()),
         }
     }
     let agent = lan_agent(Duration::from_millis(650));

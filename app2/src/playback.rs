@@ -37,10 +37,9 @@ pub(crate) use sleep::SleepTimer;
 pub(crate) use sound_preferences::{EqBand, EqBands, EqualizerSettings, SoundPreferences};
 pub(crate) use transitions::{ReplayGain, TransitionPreferences};
 use transitions::{TransitionHandoff, TransitionPlan, same_local_album};
-use worker::{Command, Frame, WORKER_STOPPED, Worker};
+use worker::{Command, Frame, Worker};
 
 const DEFAULT_AUDIO_DEVICE: &str = "auto";
-const UNAVAILABLE_TRACK: &str = "Звук этой записи недоступен.";
 const PREFETCH_TAIL: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
@@ -122,19 +121,19 @@ pub(crate) enum SoundSource {
 impl SoundSource {
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::LocalFile => "Локальный файл",
-            Self::Cached => "Кэш профиля",
-            Self::Download(ProviderId::Jellyfin) => "Оригинал Jellyfin",
-            Self::Download(ProviderId::SoundCloud) => "Оригинал SoundCloud",
+            Self::LocalFile => crate::tr!("sound.local-file"),
+            Self::Cached => crate::tr!("sound.profile-cache"),
+            Self::Download(ProviderId::Jellyfin) => crate::tr!("sound.jellyfin-original"),
+            Self::Download(ProviderId::SoundCloud) => crate::tr!("sound.soundcloud-original"),
             Self::Download(provider) => provider.display_name(),
             Self::Soloist => "Spotify Soloist",
-            Self::Stream(ProviderId::Spotify) => "Поток Spotify",
-            Self::Stream(ProviderId::YandexMusic) => "Поток Яндекс Музыки",
-            Self::Stream(ProviderId::SoundCloud) => "Поток SoundCloud",
-            Self::Stream(ProviderId::YouTubeMusic) => "Поток YouTube Music",
-            Self::Stream(ProviderId::Jellyfin) => "Поток Jellyfin",
-            Self::Stream(ProviderId::OpenSubsonic) => "Поток OpenSubsonic",
-            Self::Link => "Поток по ссылке",
+            Self::Stream(ProviderId::Spotify) => crate::tr!("sound.spotify-stream"),
+            Self::Stream(ProviderId::YandexMusic) => crate::tr!("sound.yandex-stream"),
+            Self::Stream(ProviderId::SoundCloud) => crate::tr!("sound.soundcloud-stream"),
+            Self::Stream(ProviderId::YouTubeMusic) => crate::tr!("sound.youtube-stream"),
+            Self::Stream(ProviderId::Jellyfin) => crate::tr!("sound.jellyfin-stream"),
+            Self::Stream(ProviderId::OpenSubsonic) => crate::tr!("sound.opensubsonic-stream"),
+            Self::Link => crate::tr!("sound.link-stream"),
         }
     }
 
@@ -500,7 +499,7 @@ impl Playback {
         }
         let id = &self.frame.device;
         let label = if id == DEFAULT_AUDIO_DEVICE {
-            "Системный по умолчанию".into()
+            crate::tr!("sound.system-default").into()
         } else {
             self.frame
                 .devices
@@ -551,7 +550,7 @@ impl Playback {
         progress: CollectionProgress,
     ) {
         let Some(index) = progress.resume_index(&plan) else {
-            self.frame.error = Some(UNAVAILABLE_TRACK.into());
+            self.frame.error = Some(crate::tr!("playback.audio-unavailable").into());
             return;
         };
         let position = if progress.at_end {
@@ -576,7 +575,7 @@ impl Playback {
         position: f64,
     ) {
         if entries.get(index).is_none_or(|entry| !entry.is_playable()) {
-            self.frame.error = Some(UNAVAILABLE_TRACK.into());
+            self.frame.error = Some(crate::tr!("playback.audio-unavailable").into());
             return;
         }
         self.report_collection_progress(false, true);
@@ -602,7 +601,7 @@ impl Playback {
 
     fn shuffle_inner(&mut self, entries: Vec<QueueEntry>, collection: Option<CollectionListening>) {
         if entries.iter().all(|entry| !entry.is_playable()) {
-            self.frame.error = Some(UNAVAILABLE_TRACK.into());
+            self.frame.error = Some(crate::tr!("playback.audio-unavailable").into());
             return;
         }
         self.report_collection_progress(false, true);
@@ -843,7 +842,7 @@ impl Playback {
         let mut frame = match worker.frames.try_recv() {
             Ok(frame) if frame.generation == self.generation => frame,
             Err(async_channel::TryRecvError::Closed) => {
-                self.engine_failed(WORKER_STOPPED);
+                self.engine_failed(crate::tr!("playback.worker-stopped"));
                 return PollChange::Transport;
             }
             _ => return PollChange::None,
@@ -1203,7 +1202,7 @@ impl Playback {
         } else {
             self.worker
                 .as_mut()
-                .ok_or("Движок воспроизведения недоступен.")
+                .ok_or(crate::tr!("playback.engine-unavailable"))
         };
         let result = result.and_then(|worker| {
             let sequence = self.sequence.wrapping_add(1);

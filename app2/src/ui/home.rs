@@ -28,8 +28,6 @@ use super::{
 };
 use feeds::{Feed, FeedSource, Feeds};
 
-pub(super) const SOUNDCLOUD_ACTIVITY: &str = "Лента подписок";
-
 #[derive(Clone, Copy)]
 struct Layout {
     glass: super::components::glass_control::Material,

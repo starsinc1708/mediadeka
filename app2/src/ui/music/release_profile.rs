@@ -363,8 +363,11 @@ impl MainView {
             .iter()
             .filter_map(|page| {
                 let details = page.page.release_details.as_ref()?;
-                let facts = details
+                let date = details
                     .date
+                    .as_deref()
+                    .map(crate::ui::labels::readable_date);
+                let facts = date
                     .as_deref()
                     .into_iter()
                     .chain(details.label.as_deref())
@@ -395,7 +398,7 @@ impl MainView {
                 .flex_col()
                 .gap(px(6.))
                 .child(
-                    heading("release-information", "Об издании")
+                    heading("release-information", crate::tr!("catalog.about-release"))
                         .text_color(primary())
                         .text_size(px(22.)),
                 )

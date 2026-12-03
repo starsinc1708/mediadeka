@@ -13,6 +13,7 @@ sources:
   - app2/src/ui/player/mini.rs
   - app2/src/ui/desktop_tray.rs
   - app2/src/ui/settings/sound.rs
+  - app2/src/ui/settings/language.rs
   - app2/src/ui/likes.rs
   - app2/src/ui/workspace/pins/commands.rs
   - app2/src/ui/music/collections/views.rs
@@ -28,6 +29,7 @@ depends_on:
 used_by:
   - architecture.overview
   - gui.desktop-controls
+  - gui.localization
 related:
   - decision.shutdown-gate
 ---
@@ -92,6 +94,8 @@ const SHUTDOWN_LOCAL_GRACE: Duration = Duration::from_secs(7);
   в журнале. Загрузка настроек и уже полученная квитанция ожидающей записи
   сами по себе не задерживают закрытие. Квитанция сохраняет возможность
   повторить применение записи.
+- Для языка интерфейса закрытие ждёт задачу записи выбора в профиль.
+  Запись, уже принятая журналом, восстанавливается открытием хранилища.
 - При закрытии главного окна и выходе из системного трея приложение
   запрашивает актуальную геометрию мини-плеера и ждёт выполняемое сохранение.
   После завершения записей и системной медиасессии мини-плеер закрывается.

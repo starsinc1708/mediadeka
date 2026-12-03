@@ -154,11 +154,11 @@ impl MainView {
         let paused = matches!(status, Some(Status::Paused));
         let loading = matches!(status, Some(Status::Loading));
         let (label, state) = if loading {
-            ("Загрузка…", icons::GlyphState::Loading)
+            (crate::tr!("status.loading"), icons::GlyphState::Loading)
         } else if playing {
-            ("Пауза", icons::GlyphState::Rest)
+            (crate::tr!("action.pause"), icons::GlyphState::Rest)
         } else {
-            ("Слушать", icons::GlyphState::Rest)
+            (crate::tr!("action.listen"), icons::GlyphState::Rest)
         };
         let radius = hero.artwork_radius();
         let edge = hero.artwork_size();
@@ -220,7 +220,7 @@ impl MainView {
                 .id("music-object-artwork")
                 .accessibility_id("music-object-artwork")
                 .role(Role::Image)
-                .aria_label("Обложка")
+                .aria_label(crate::tr!("catalog.cover-art"))
                 .into_any_element()
         };
         let artwork = shared_artwork(artwork, HERO_ARTWORK_SPAN, self.music_hero_motion());
@@ -232,7 +232,7 @@ impl MainView {
                 detail_style::secondary_icon(
                     control(
                         "music-object-shuffle",
-                        "Перемешать и слушать",
+                        crate::tr!("playlist.shuffle-play"),
                         IconName::Shuffle,
                         38,
                         true,
@@ -253,7 +253,7 @@ impl MainView {
         secondary.push(
             self.playlist_menu_trigger(
                 "music-object-hero-menu",
-                "Действия страницы",
+                crate::tr!("catalog.page-actions"),
                 IconName::Ellipsis,
                 39,
                 MenuKind::ObjectHero { playable },
@@ -354,7 +354,7 @@ impl MainView {
                 )
             })
             .children(station.map(|target| {
-                Button::new("music-object-station", "Станция Яндекс Музыки")
+                Button::new("music-object-station", crate::tr!("catalog.yandex-station"))
                     .size(Size::Xs)
                     .variant(Variant::Subtle)
                     .on_click(cx.listener(move |view, _, window, cx| {

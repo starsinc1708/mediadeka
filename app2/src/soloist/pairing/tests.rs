@@ -114,7 +114,7 @@ fn windows_real_pairing_listener_starts_and_cancels() {
     );
     let _ = done.send(());
     watchdog.join().unwrap();
-    assert_eq!(result.err().as_deref(), Some(CANCELLED));
+    assert_eq!(result.err().as_deref(), Some(pairing_cancelled()));
     let address = listener
         .get()
         .expect("the real Soloist must advertise a listener");

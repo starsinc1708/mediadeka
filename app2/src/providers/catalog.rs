@@ -157,7 +157,7 @@ pub(crate) fn search(
     if query.is_empty() || query.len() > 512 {
         return Err(ProviderError::new(
             ErrorKind::InvalidInput,
-            "Некорректный поисковый запрос.",
+            crate::tr!("provider.catalog.invalid-search"),
         ));
     }
     let result = match provider {
@@ -175,16 +175,19 @@ pub(crate) fn search(
 pub(super) fn missing_access(provider: ProviderId) -> ProviderError {
     ProviderError::new(
         ErrorKind::Expired,
-        format!("Откройте подключение {}.", provider.display_name()),
+        crate::trf!(
+            "provider.catalog.connect",
+            service = provider.display_name()
+        ),
     )
 }
 
 pub(super) fn invalid_id(provider: ProviderId) -> ProviderError {
     ProviderError::new(
         ErrorKind::InvalidInput,
-        format!(
-            "Некорректный идентификатор объекта {}.",
-            provider.display_name()
+        crate::trf!(
+            "provider.catalog.invalid-item-id",
+            service = provider.display_name()
         ),
     )
 }

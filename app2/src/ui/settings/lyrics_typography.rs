@@ -57,7 +57,7 @@ impl MainView {
             .filter_map(|(index, font)| {
                 let family = appearance::lyrics_font_family(cx, font);
                 let label = if font == LyricsFont::Default {
-                    family.unwrap_or("По умолчанию")
+                    family.unwrap_or(crate::tr!("settings.lyrics.default-font"))
                 } else {
                     family?
                 };
@@ -119,10 +119,24 @@ impl MainView {
                     .role(Role::Heading)
                     .text_size(px(18.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Текст песен"),
+                    .child(crate::tr!("settings.lyrics.title")),
             )
-            .child(choice_group("settings-lyrics-font", "Шрифт", cx).children(font_choices))
-            .child(choice_group("settings-lyrics-size", "Размер", cx).children(size_choices))
+            .child(
+                choice_group(
+                    "settings-lyrics-font",
+                    crate::tr!("settings.lyrics.font"),
+                    cx,
+                )
+                .children(font_choices),
+            )
+            .child(
+                choice_group(
+                    "settings-lyrics-size",
+                    crate::tr!("settings.lyrics.size"),
+                    cx,
+                )
+                .children(size_choices),
+            )
             .when_some(
                 self.appearance_writes.lyrics_error.as_ref(),
                 |section, error| {

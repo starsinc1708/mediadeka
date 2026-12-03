@@ -10,7 +10,7 @@ use tungstenite::{
     protocol::WebSocketConfig,
 };
 
-use super::{COMMAND_ERROR, CONNECT_TIMEOUT, DISCONNECTED, POLL_INTERVAL, WIRE_ERROR};
+use super::{CONNECT_TIMEOUT, POLL_INTERVAL, command_error, disconnected, wire_error};
 
 const REFRESH_INTERVAL: Duration = Duration::from_millis(180);
 const STATE_TIMEOUT: Duration = Duration::from_secs(4);
@@ -96,7 +96,7 @@ impl WireState {
             Some("playback_changed") => self.status = Status::parse(&value["status"]),
             Some("position_sync") => self.update_position(&value["position"]),
             Some("volume_changed") => self.volume = volume(&value["volume"]),
-            Some("error") => return Err(COMMAND_ERROR.into()),
+            Some("error") => return Err(command_error().into()),
             _ => {}
         }
         Ok(())
@@ -136,20 +136,20 @@ pub(super) struct Client {
 impl Client {
     pub(super) fn connect(endpoint: SocketAddr) -> Result<Self, String> {
         let tcp =
-            TcpStream::connect_timeout(&endpoint, CONNECT_TIMEOUT).map_err(|_| DISCONNECTED)?;
+            TcpStream::connect_timeout(&endpoint, CONNECT_TIMEOUT).map_err(|_| disconnected())?;
         tcp.set_read_timeout(Some(CONNECT_TIMEOUT))
-            .map_err(|_| WIRE_ERROR)?;
+            .map_err(|_| wire_error())?;
         tcp.set_write_timeout(Some(CONNECT_TIMEOUT))
-            .map_err(|_| WIRE_ERROR)?;
+            .map_err(|_| wire_error())?;
         let config = WebSocketConfig::default()
             .max_message_size(Some(2 * 1024 * 1024))
             .max_frame_size(Some(2 * 1024 * 1024));
         let (stream, _) = client_with_config(format!("ws://{endpoint}/"), tcp, Some(config))
-            .map_err(|_| DISCONNECTED)?;
+            .map_err(|_| disconnected())?;
         stream
             .get_ref()
             .set_read_timeout(Some(POLL_INTERVAL))
-            .map_err(|_| WIRE_ERROR)?;
+            .map_err(|_| wire_error())?;
         let now = Instant::now();
         Ok(Self {
             stream,
@@ -168,7 +168,7 @@ impl Client {
         }
         self.stream
             .send(Message::Text(value.to_string().into()))
-            .map_err(|_| WIRE_ERROR.into())
+            .map_err(|_| wire_error().into())
     }
 
     pub(super) fn tick(&mut self) -> Result<(), String> {
@@ -178,18 +178,18 @@ impl Client {
         }
         match self.stream.read() {
             Ok(Message::Text(message)) => {
-                let value = serde_json::from_str(&message).map_err(|_| WIRE_ERROR)?;
+                let value = serde_json::from_str(&message).map_err(|_| wire_error())?;
                 self.state.event(&value)?;
                 self.last_response = Instant::now();
             }
-            Ok(Message::Close(_)) => return Err(WIRE_ERROR.into()),
+            Ok(Message::Close(_)) => return Err(wire_error().into()),
             Ok(_) => {}
             Err(WebSocketError::Io(error))
                 if matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {}
-            Err(_) => return Err(WIRE_ERROR.into()),
+            Err(_) => return Err(wire_error().into()),
         }
         if self.last_response.elapsed() >= STATE_TIMEOUT {
-            return Err(WIRE_ERROR.into());
+            return Err(wire_error().into());
         }
         Ok(())
     }
@@ -214,6 +214,6 @@ impl Client {
             }
             self.tick()?;
         }
-        Err(COMMAND_ERROR.into())
+        Err(command_error().into())
     }
 }

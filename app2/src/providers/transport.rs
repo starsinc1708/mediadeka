@@ -83,7 +83,11 @@ pub fn response_error(provider: ProviderId, status: u16) -> ProviderError {
     };
     ProviderError::new(
         kind,
-        format!("{} вернул HTTP {status}.", provider.display_name()),
+        crate::trf!(
+            "provider.http-error",
+            status,
+            service = provider.display_name()
+        ),
     )
 }
 
@@ -96,12 +100,12 @@ pub(super) fn http_error(provider: ProviderId, response: &Response<Body>) -> Pro
 
 pub(crate) fn response_limit(name: &str, response: &Response<Body>) -> Option<String> {
     let limit = response.extensions().get::<Limit>()?;
-    Some(format!("{name} вернул {limit}"))
+    Some(crate::trf!("provider.http-limit", name, limit))
 }
 
 pub(crate) fn request_limit(name: &str, error: &ureq::Error) -> Option<String> {
     let limit = cooldown::limit_from_error(error)?;
-    Some(format!("{name} вернул {limit}"))
+    Some(crate::trf!("provider.http-limit", name, limit))
 }
 
 pub(super) fn request_rate_limit(error: &ureq::Error) -> Option<Instant> {
@@ -116,10 +120,7 @@ pub(crate) fn network_named(name: &str, error: ureq::Error) -> ProviderError {
     if let Some(message) = request_limit(name, &error) {
         return ProviderError::new(ErrorKind::Network, message);
     }
-    ProviderError::new(
-        ErrorKind::Network,
-        format!("Нет ответа от {name}. Проверьте соединение."),
-    )
+    ProviderError::new(ErrorKind::Network, crate::trf!("provider.network", name))
 }
 
 pub(crate) fn fetch<T: DeserializeOwned>(
@@ -276,13 +277,19 @@ pub fn decode_body<T: DeserializeOwned>(
 pub fn invalid_response(provider: ProviderId) -> ProviderError {
     ProviderError::new(
         ErrorKind::InvalidResponse,
-        format!("{} вернул неожиданный ответ.", provider.display_name()),
+        crate::trf!(
+            "provider.invalid-response",
+            service = provider.display_name()
+        ),
     )
 }
 
 pub fn check_cancelled(cancelled: &AtomicBool) -> Result<(), ProviderError> {
     if cancelled.load(Ordering::Relaxed) {
-        return Err(ProviderError::new(ErrorKind::Cancelled, "Вход отменён."));
+        return Err(ProviderError::new(
+            ErrorKind::Cancelled,
+            crate::tr!("provider.cancelled"),
+        ));
     }
     Ok(())
 }
@@ -299,7 +306,7 @@ pub fn wait(
         if now >= deadline {
             return Err(ProviderError::new(
                 ErrorKind::Expired,
-                "Время ожидания входа истекло. Начните подключение снова.",
+                crate::tr!("provider.sign-in-timeout"),
             ));
         }
         if now >= end {
@@ -314,7 +321,7 @@ pub fn random() -> Result<String, ProviderError> {
     getrandom::fill(&mut bytes).map_err(|_| {
         ProviderError::new(
             ErrorKind::Unavailable,
-            "Не удалось подготовить безопасный вход.",
+            crate::tr!("provider.sign-in-prepare-error"),
         )
     })?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))

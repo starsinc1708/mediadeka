@@ -22,8 +22,8 @@ enum ContentKind {
 impl ContentSample {
     pub(in crate::ui) fn label(self) -> &'static str {
         match self.kind {
-            ContentKind::Catalog => "объекта каталога",
-            ContentKind::Playlist => "плейлиста",
+            ContentKind::Catalog => crate::tr!("diagnostics.content-catalog"),
+            ContentKind::Playlist => crate::tr!("diagnostics.content-playlist"),
         }
     }
 }

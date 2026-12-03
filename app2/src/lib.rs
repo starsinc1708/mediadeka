@@ -1,5 +1,6 @@
 mod appearance;
 mod integrations;
+mod localization;
 mod media_session;
 mod model;
 mod music;

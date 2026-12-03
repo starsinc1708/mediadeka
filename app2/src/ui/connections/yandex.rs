@@ -17,7 +17,7 @@ pub(in crate::ui) fn access(
     let credentials = store
         .credentials(&account)
         .map_err(|error| error.to_string())?
-        .ok_or("Подключите Яндекс Музыку заново.")?;
+        .ok_or(crate::tr!("connection.yandex-reconnect"))?;
     Ok((account, credentials))
 }
 
@@ -30,12 +30,12 @@ pub(in crate::ui) fn current(
         .account(ProviderId::YandexMusic, profile)
         .map_err(|error| error.to_string())?
         .filter(|account| expected.is_none_or(|expected| account.same_binding(expected)))
-        .ok_or("Подключение Яндекс Музыки изменилось.")?;
+        .ok_or(crate::tr!("connection.yandex-changed"))?;
     if store
         .account_revoked(&account)
         .map_err(|error| error.to_string())?
     {
-        return Err("Доступ к Яндекс Музыке отозван. Подключите аккаунт заново.".into());
+        return Err(crate::tr!("connection.yandex-revoked").into());
     }
     Ok(account)
 }
@@ -49,7 +49,7 @@ pub(in crate::ui) fn write<T>(
     let _lock = store
         .lock_connection(ProviderId::YandexMusic, &cancelled)
         .map_err(|error| error.to_string())?
-        .ok_or("Подключение занято. Повторите действие.")?;
+        .ok_or(crate::tr!("connection.busy"))?;
     let (account, credentials) = access(&store, &expected.profile.id, Some(expected))?;
     operation(&account, &credentials, &cancelled)
 }

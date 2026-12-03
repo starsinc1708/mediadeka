@@ -18,11 +18,11 @@ pub(in crate::ui) const HOVER_GROUP: &str = "editorial-track-row";
 
 pub(in crate::ui) fn current_description(status: &Status) -> &'static str {
     match status {
-        Status::Playing => "Текущий трек · воспроизводится",
-        Status::Paused => "Текущий трек · пауза",
-        Status::Loading => "Текущий трек · загружается",
-        Status::Failed(_) => "Текущий трек · ошибка воспроизведения",
-        _ => "Текущий трек",
+        Status::Playing => crate::tr!("player.current-playing"),
+        Status::Paused => crate::tr!("player.current-paused"),
+        Status::Loading => crate::tr!("player.current-loading"),
+        Status::Failed(_) => crate::tr!("player.current-failed"),
+        _ => crate::tr!("player.current-track"),
     }
 }
 

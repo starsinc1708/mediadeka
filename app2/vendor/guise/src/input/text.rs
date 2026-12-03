@@ -213,6 +213,26 @@ impl TextInput {
     cx.notify();
   }
 
+  pub fn set_label(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) {
+    let label = label.into();
+    self.accessible_name = Some(label.clone());
+    self.label = Some(label);
+    cx.notify();
+  }
+
+  pub fn set_labels(
+    &mut self,
+    placeholder: impl Into<SharedString>,
+    accessible_name: impl Into<SharedString>,
+    short_placeholder: impl Into<SharedString>,
+    cx: &mut Context<Self>,
+  ) {
+    self.placeholder = placeholder.into();
+    self.accessible_name = Some(accessible_name.into());
+    self.short_placeholder = Some(short_placeholder.into());
+    cx.notify();
+  }
+
   /// Cap the value's length in characters, like `<input maxlength>`.
   pub fn max_length(mut self, max: usize) -> Self {
     self.max_length = Some(max);

@@ -16,12 +16,14 @@ use std::{
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+use crate::localization::{self, Locale};
 use crate::providers::{
     ErrorKind, ProviderError,
     transport::{LOGIN_TIMEOUT, check_cancelled, valid_token},
 };
 
 const HELPER: &str = "--soundcloud-browser-helper";
+const HELPER_LANGUAGE: &str = "MEDIADEKA_SOUNDCLOUD_HELPER_LANGUAGE";
 const BROWSER_DIRECTORY: &str = "SoundCloudSignIn/linux-webkit";
 const ACTIVE_PROFILE: &str = "active-profile";
 const SESSION_PREFIX: &str = "session-";
@@ -81,7 +83,7 @@ pub(super) fn sign_in<T>(
         .filter(|name| valid_session_name(name))
         .ok_or_else(bad_profile)?;
     let token = dispatch(profile, name, Action::SignIn, cancelled)?
-        .ok_or_else(|| unavailable("SoundCloud не подтвердил вход."))?;
+        .ok_or_else(|| unavailable(crate::tr!("provider.soundcloud.sign-in-unverified")))?;
     check_cancelled(cancelled)?;
     let account = confirm(token)?;
     check_cancelled(cancelled)?;
@@ -153,6 +155,7 @@ fn dispatch(profile: &Path, session: &str, action: Action, cancelled: &AtomicBoo
     let mut child = Command::new(executable)
         .arg(HELPER)
         .env("MEDIADEKA_PROFILE_DIR", profile)
+        .env(HELPER_LANGUAGE, localization::active().code())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -178,7 +181,7 @@ fn dispatch(profile: &Path, session: &str, action: Action, cancelled: &AtomicBoo
             }
             Reply::Cancelled => Err(ProviderError::new(
                 ErrorKind::Cancelled,
-                "Окно входа SoundCloud закрыто.",
+                crate::tr!("provider.soundcloud.window-closed"),
             )),
             Reply::Network => Err(network_timeout()),
             Reply::BrowserUnavailable => Err(browser_unavailable()),
@@ -198,9 +201,15 @@ fn dispatch(profile: &Path, session: &str, action: Action, cancelled: &AtomicBoo
 }
 
 pub(crate) fn run_helper() -> Result<(), String> {
+    let locale = std::env::var(HELPER_LANGUAGE)
+        .ok()
+        .as_deref()
+        .and_then(Locale::from_code)
+        .unwrap_or_default();
+    localization::activate(locale);
     let mut input = BufReader::new(io::stdin());
     let mut output = io::stdout();
-    let ipc_error = || "Недоступен отдельный процесс браузера SoundCloud.".to_owned();
+    let ipc_error = || crate::tr!("provider.soundcloud.window-start-failed").to_owned();
     if io::stdin().is_terminal() || output.is_terminal() {
         return Err(ipc_error());
     }
@@ -280,9 +289,9 @@ fn profile_lock(directory: &Path, cancelled: &AtomicBool) -> Result<File, Provid
             Ok(()) => return Ok(file),
             Err(TryLockError::WouldBlock) if Instant::now() < deadline => thread::sleep(POLL),
             Err(TryLockError::WouldBlock) => {
-                return Err(unavailable(
-                    "Окно входа SoundCloud уже использует этот профиль.",
-                ));
+                return Err(unavailable(crate::tr!(
+                    "provider.soundcloud.profile-already-in-use"
+                )));
             }
             Err(TryLockError::Error(error)) => return Err(storage(error)),
         }
@@ -345,15 +354,18 @@ fn storage(_: io::Error) -> ProviderError {
 }
 
 fn bad_profile() -> ProviderError {
-    unavailable("Не удалось открыть хранилище входа SoundCloud для профиля Mediadeka.")
+    unavailable(crate::tr!("provider.soundcloud.profile-store-unavailable"))
 }
 
 fn browser_unavailable() -> ProviderError {
-    unavailable("Не удалось запустить или проверить окно входа SoundCloud (GTK 3, WebKitGTK 4.1).")
+    unavailable(crate::tr!("provider.soundcloud.webkitgtk-unavailable"))
 }
 
 fn network_timeout() -> ProviderError {
-    ProviderError::new(ErrorKind::Network, "SoundCloud не ответил вовремя.")
+    ProviderError::new(
+        ErrorKind::Network,
+        crate::tr!("provider.soundcloud.timeout"),
+    )
 }
 
 fn unavailable(message: &'static str) -> ProviderError {

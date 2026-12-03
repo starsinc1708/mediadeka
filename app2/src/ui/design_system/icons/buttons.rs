@@ -296,9 +296,9 @@ fn command_button(
                 .cursor_default()
                 .opacity(if state.disabled { 0.5 } else { 0.72 })
                 .aria_description(if state.disabled {
-                    "Недоступно"
+                    crate::tr!("status.unavailable")
                 } else {
-                    "Загрузка…"
+                    crate::tr!("status.loading")
                 })
         })
         .when(enabled && glyph.is_some_and(Glyph::is_impulse), |control| {

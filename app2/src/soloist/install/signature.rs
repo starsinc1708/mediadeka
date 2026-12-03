@@ -44,13 +44,13 @@ pub(super) fn verify_spotify(path: &Path, offline: bool) -> Result<(), String> {
     state.dwStateAction = WTD_STATEACTION_CLOSE;
     unsafe { WinVerifyTrust(hwnd, &mut action, ptr::from_mut(&mut state).cast()) };
     if status != 0 {
-        return Err(format!(
-            "Windows не подтвердила подпись Spotify Soloist (0x{:08X}).",
-            status as u32
+        return Err(crate::trf!(
+            "soloist.signature-unverified",
+            status = format!("0x{:08X}", status as u32)
         ));
     }
     if publisher.as_deref() != Some("Spotify AB") {
-        return Err("Издатель исполняемого файла Spotify Soloist не подтверждён.".into());
+        return Err(crate::tr!("soloist.publisher-unconfirmed").into());
     }
     Ok(())
 }

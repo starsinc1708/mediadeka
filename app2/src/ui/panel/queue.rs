@@ -128,7 +128,7 @@ impl MainView {
         let entries = player.queue_len();
         let clear = player.has_queued_next().then(|| {
             let revision = player.queue_revision();
-            let label = "Очистить предстоящие";
+            let label = crate::tr!("queue.clear-upcoming");
             let id = "queue-clear-upcoming";
             let action = panel_icon_action(
                 id,
@@ -139,7 +139,7 @@ impl MainView {
                 true,
             );
             action
-                .aria_description("Текущий трек и прослушанное сохранятся")
+                .aria_description(crate::tr!("queue.clear-description"))
                 .tooltip(guise::tooltip(label))
                 .on_activate(cx.listener(move |view, _, window, cx| {
                     if !cx.has_active_drag()
@@ -178,8 +178,8 @@ impl MainView {
         if entries == 0 && !leaving {
             body = body.child(empty_state(
                 "right-panel-queue-empty",
-                "Очередь пуста.",
-                Some("Добавьте трек из медиатеки или поиска."),
+                crate::tr!("queue.empty"),
+                Some(crate::tr!("queue.add-instruction")),
                 IconName::ListMusic,
                 cx,
             ));
@@ -233,7 +233,7 @@ impl MainView {
             .id("player-queue-list")
             .accessibility_id("player-queue-list")
             .role(Role::ListBox)
-            .aria_label("Треки в очереди")
+            .aria_label(crate::tr!("queue.tracks"))
             .aria_size_of_set(count)
             .flex_1()
             .min_h_0()
@@ -390,9 +390,9 @@ impl MainView {
                             row.into_any_element()
                         };
                         let heading = if current {
-                            Some(("queue-now-playing", "Сейчас играет"))
+                            Some(("queue-now-playing", crate::tr!("player.now-playing")))
                         } else if current_index.is_some_and(|current| index == current + 1) {
-                            Some(("queue-up-next", "Далее"))
+                            Some(("queue-up-next", crate::tr!("queue.up-next")))
                         } else {
                             None
                         };
@@ -595,7 +595,9 @@ fn render_queue_row(
         .collect();
     let mut label = format!("{}. {title}", index + 1);
     if !origins.is_empty() {
-        label.push_str(" · Из подборок · ");
+        label.push_str(" · ");
+        label.push_str(crate::tr!("queue.from-collections"));
+        label.push_str(" · ");
         label.push_str(&origins.join(" / "));
     }
     let (selected, hover, meta) = if on_playlist {
@@ -608,8 +610,8 @@ fn render_queue_row(
         (PLAYER_PANEL_CURRENT, PLAYER_PANEL_HOVER, secondary())
     };
     let description = match (current, artist) {
-        (true, Some(artist)) => Some(format!("Текущий трек · {artist}")),
-        (true, None) => Some("Текущий трек".into()),
+        (true, Some(artist)) => Some(crate::trf!("queue.current-artist", artist)),
+        (true, None) => Some(crate::tr!("player.current-track").into()),
         (false, artist) => artist.map(str::to_owned),
     };
     let tint = if on_playlist {
@@ -651,7 +653,7 @@ fn render_queue_row(
                 style
                     .cover_play_button(
                         format!("queue-cover-play-{id}"),
-                        format!("Слушать · {title}"),
+                        crate::trf!("queue.play-title", title),
                         620 + index as isize,
                         FLUID_QUEUE_COVER,
                     )

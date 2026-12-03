@@ -307,7 +307,7 @@ impl MainView {
         self.workspace.startup.network_grace_elapsed = false;
         self.tray_quit_pending = false;
         self.release_listening_checkpoint(cx);
-        let notice = "Закрытие отложено. Mediadeka ещё сохраняет изменения.";
+        let notice = crate::tr!("app.close-delayed");
         eprintln!("{notice}");
         self.player
             .update(cx, |bar, cx| bar.show_notice(notice.to_owned(), cx));
@@ -338,6 +338,7 @@ impl MainView {
             || self.pins.is_writing()
             || self.panel.is_saving()
             || self.appearance_writes.is_saving()
+            || self.language_settings.is_saving()
             || self.likes.is_writing_local()
             || self.sound_download_settings.saving
             || self.sound_settings.is_saving()

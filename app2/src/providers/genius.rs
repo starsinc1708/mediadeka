@@ -24,7 +24,6 @@ const API: &str = "https://api.genius.com";
 const MAX_BODY_BYTES: u64 = 3 * 1024 * 1024;
 const REFERENTS_PER_PAGE: usize = 20;
 const MAX_REFERENT_PAGES: u32 = 8;
-const CANCELLED: &str = "Запрос Genius отменён.";
 
 #[cfg(all(test, windows, feature = "capture"))]
 pub(crate) mod test_server {
@@ -144,7 +143,7 @@ struct AnnotationBody {
 
 pub(crate) fn validate_token(token: &str, cancelled: &AtomicBool) -> Result<(), String> {
     if token.is_empty() || token.len() > 2_000 || !token.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err("Введите Client Access Token Genius без пробелов.".into());
+        return Err(crate::tr!("provider.genius.invalid-token").into());
     }
     api::<Hits>(token, "/search", &[("q", "Genius")], cancelled)?;
     Ok(())
@@ -190,7 +189,7 @@ pub(crate) fn details(
         return Ok(None);
     }
     let Some(url) = song.url.as_deref().and_then(song_url) else {
-        return Err("Genius не вернул корректную ссылку на песню.".into());
+        return Err(crate::tr!("provider.genius.link-not-returned").into());
     };
     Ok(Some(ResponseData {
         max_age: shorter(search_age, result.max_age),
@@ -279,7 +278,7 @@ pub(crate) fn lyric_page(
     url: &str,
     cancelled: &AtomicBool,
 ) -> Result<ResponseData<Option<String>>, String> {
-    let url = song_url(url).ok_or("Некорректная ссылка на Genius.")?;
+    let url = song_url(url).ok_or(crate::tr!("provider.genius.invalid-link"))?;
     let mut response = get(&url, None, cancelled)?;
     let max_age = response_max_age(response.headers());
     let text = response
@@ -342,9 +341,11 @@ fn api<T: DeserializeOwned>(
     check_cancelled(cancelled)?;
     let status = payload.meta.status;
     if status != 200 {
-        return Err(format!("Genius вернул код {status}."));
+        return Err(crate::trf!("provider.genius.status", status));
     }
-    let value = payload.response.ok_or("Genius вернул пустой ответ.")?;
+    let value = payload
+        .response
+        .ok_or(crate::tr!("provider.genius.empty-response"))?;
     Ok(ResponseData { value, max_age })
 }
 
@@ -368,15 +369,16 @@ fn get(url: &Url, token: Option<&str>, cancelled: &AtomicBool) -> Result<Respons
     check_cancelled(cancelled)?;
     let status = response.status();
     if !status.is_success() {
-        return Err(response_limit("Genius", &response)
-            .unwrap_or_else(|| format!("Genius вернул HTTP {}.", status.as_u16())));
+        return Err(response_limit("Genius", &response).unwrap_or_else(|| {
+            crate::trf!("provider.genius.http-status", status = status.as_u16())
+        }));
     }
     Ok(response)
 }
 
 fn check_cancelled(cancelled: &AtomicBool) -> Result<(), String> {
     if cancelled.load(Ordering::Acquire) {
-        Err(CANCELLED.into())
+        Err(crate::tr!("provider.genius.cancelled").into())
     } else {
         Ok(())
     }

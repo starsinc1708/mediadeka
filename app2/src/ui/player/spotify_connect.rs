@@ -78,16 +78,16 @@ impl PlayerBar {
             match &request {
                 Request::List => {
                     panel.snapshot = None;
-                    "Читаем список устройств Spotify…"
+                    crate::tr!("spotify-connect.reading-devices")
                 }
                 Request::Write {
                     command: Command::Transfer,
                     ..
-                } => "Переносим воспроизведение Spotify…",
+                } => crate::tr!("spotify-connect.transferring"),
                 Request::Write {
                     command: Command::Volume(_),
                     ..
-                } => "Устанавливаем громкость Spotify…",
+                } => crate::tr!("spotify-connect.setting-volume"),
             }
             .into(),
         );
@@ -116,7 +116,7 @@ impl PlayerBar {
                             panel.snapshot = None;
                             panel.status = Some(match error {
                                 AccessError::Provider(error) if error.needs_sign_in() => {
-                                    "Подключите Spotify заново в настройках площадок.".into()
+                                    crate::tr!("spotify-connect.reconnect").into()
                                 }
                                 error => error.to_string(),
                             });
@@ -179,7 +179,7 @@ impl PlayerBar {
         let status = panel
             .status
             .as_deref()
-            .or(busy.then_some("Завершаем запрос Spotify…"));
+            .or(busy.then_some(crate::tr!("spotify-connect.finishing")));
         let volume_device = panel.volume_device();
         let volume_unavailable =
             volume_device.is_none() && panel.devices().iter().any(|device| device.is_active);
@@ -204,13 +204,13 @@ impl PlayerBar {
             .child(
                 menu_button(
                     "spotify-connect-list",
-                    "Обновить список устройств Spotify Connect",
+                    crate::tr!("spotify-connect.refresh-label"),
                     order,
                     !busy,
                     layout,
                     material,
                 )
-                .child("Обновить список")
+                .child(crate::tr!("action.refresh-list"))
                 .when(!busy, |row| {
                     row.on_activate(cx.listener(|bar, _, _, cx| {
                         bar.start_spotify_request(Request::List, cx);
@@ -235,11 +235,11 @@ impl PlayerBar {
                     .map(str::to_owned);
                 let enabled = !busy && target.is_some();
                 let state = if device.is_active {
-                    "Активно"
+                    crate::tr!("spotify-connect.active")
                 } else if target.is_some() {
-                    "Перенести"
+                    crate::tr!("spotify-connect.transfer")
                 } else {
-                    "Недоступно"
+                    crate::tr!("status.unavailable")
                 };
                 let label = format!("{} · {} · {state}", device.name, device.device_type);
                 menu_button(
@@ -266,7 +266,8 @@ impl PlayerBar {
                 })
             }))
             .when(volume_unavailable, |section| {
-                section.child(row_text(layout).child("Регулировка громкости недоступна"))
+                section
+                    .child(row_text(layout).child(crate::tr!("spotify-connect.volume-unsupported")))
             })
             .when_some(volume_device, |section, device| {
                 let id = device.id().unwrap_or_default().to_owned();
@@ -277,15 +278,15 @@ impl PlayerBar {
                 let enabled = !busy && apply.is_some();
                 let order = order + 1 + panel.devices().len() as isize;
                 let caption = match (panel.draft_volume, device.volume_percent) {
-                    (Some(value), _) => format!("Установить громкость Spotify на {value}%"),
-                    (None, Some(value)) => format!("Громкость Spotify · {value}%"),
-                    (None, None) => "Текущая громкость Spotify неизвестна".into(),
+                    (Some(value), _) => crate::trf!("spotify-connect.set-volume-to", value),
+                    (None, Some(value)) => crate::trf!("spotify-connect.volume-value", value),
+                    (None, None) => crate::tr!("spotify-connect.volume-unknown").into(),
                 };
                 section
                     .child(row_text(layout).child(caption))
                     .child(row_text(layout).child(slider(
                         "spotify-connect-volume",
-                        "Громкость Spotify",
+                        crate::tr!("spotify-connect.volume"),
                         order,
                         Slider {
                             value: f64::from(volume),
@@ -300,13 +301,13 @@ impl PlayerBar {
                     .child(
                         menu_button(
                             "spotify-connect-apply-volume",
-                            "Применить громкость Spotify",
+                            crate::tr!("spotify-connect.apply-volume-label"),
                             order + 1,
                             enabled,
                             layout,
                             material,
                         )
-                        .child("Применить громкость")
+                        .child(crate::tr!("spotify-connect.apply-volume"))
                         .when_some(
                             apply.filter(|_| enabled),
                             |row, volume| {

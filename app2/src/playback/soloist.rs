@@ -19,7 +19,7 @@ use librespot_core::SpotifyUri;
 use serde_json::json;
 
 use crate::soloist::pairing::check_paired_account;
-use profile::{SIGN_IN_REQUIRED, auth_status};
+use profile::{auth_status, sign_in_required};
 use wire::{Client, Status, WireState};
 
 use super::worker::Failure;
@@ -32,10 +32,18 @@ const DURATION_TOLERANCE_MS: u64 = 2_000;
 const START_POSITION_TOLERANCE: f64 = 2.0;
 const SEEK_CONFIRMATION_TOLERANCE_MS: u64 = 50;
 
-const DISCONNECTED: &str = "Подключите локальный Spotify Soloist.";
-const WIRE_ERROR: &str = "Связь с локальным Spotify Soloist прервана.";
-const COMMAND_ERROR: &str = "Spotify Soloist отклонил команду управления.";
-const UNAVAILABLE: &str = "Spotify Soloist не подтвердил воспроизведение полной записи.";
+fn disconnected() -> &'static str {
+    crate::tr!("soloist.playback-disconnected")
+}
+fn wire_error() -> &'static str {
+    crate::tr!("soloist.playback-connection-lost")
+}
+fn command_error() -> &'static str {
+    crate::tr!("soloist.playback-command-rejected")
+}
+fn unavailable() -> &'static str {
+    crate::tr!("soloist.full-playback-unconfirmed")
+}
 
 static PLAYING: Mutex<()> = Mutex::new(());
 
@@ -90,7 +98,7 @@ impl SoloistAudio {
         preparation: Preparation,
     ) -> Result<Self, Failure> {
         if !matches!(uri, SpotifyUri::Track { .. }) {
-            return Err("Spotify Soloist требуется идентификатор трека Spotify.".into());
+            return Err(crate::tr!("soloist.playback-track-id-required").into());
         }
         let (endpoint, profile) = profile::prepare(&account, cancelled, preparation)?;
         Ok(Self {
@@ -136,7 +144,7 @@ impl SoloistAudio {
                 }
                 result
             })
-            .map_err(|_| "Не удалось запустить управление Spotify Soloist.".to_owned())?;
+            .map_err(|_| crate::tr!("soloist.playback-control-start-failed").to_owned())?;
         Ok(SoloistPlayback {
             commands,
             stopped,
@@ -165,22 +173,22 @@ impl SoloistAudio {
                 // A panic in one session must not disable Soloist for the rest
                 // of the process.
                 Err(TryLockError::Poisoned(poisoned)) => break poisoned.into_inner(),
-                Err(_) => return Err(COMMAND_ERROR.into()),
+                Err(_) => return Err(command_error().into()),
             }
         };
         let mut client = Client::connect(self.endpoint).map_err(Failure::SoloistSetup)?;
         if !auth_status(&mut client, cancelled).map_err(Failure::SoloistSetup)? {
-            return Err(Failure::SoloistSetup(SIGN_IN_REQUIRED.into()));
+            return Err(Failure::SoloistSetup(sign_in_required().into()));
         }
         client.wait(CONNECT_TIMEOUT, cancelled, |state| {
             state.logged_in == Some(false) || state.complete
         })?;
         if client.state.logged_in != Some(true) {
-            return Err(Failure::SoloistSetup(SIGN_IN_REQUIRED.into()));
+            return Err(Failure::SoloistSetup(sign_in_required().into()));
         }
         check_paired_account(&self.profile, &self.account)
             .map_err(|error| Failure::SoloistSetup(error.message().into()))?;
-        let previous_volume = client.state.volume.ok_or(WIRE_ERROR)?;
+        let previous_volume = client.state.volume.ok_or(wire_error())?;
         let mut requested = false;
         let mut muted = false;
         let result = self
@@ -249,13 +257,13 @@ impl SoloistAudio {
         muted: &mut bool,
     ) -> Result<(), Failure> {
         if cancelled() {
-            return Err(COMMAND_ERROR.into());
+            return Err(command_error().into());
         }
         client.send("set_volume", json!({"volume": 0}))?;
         *muted = true;
         client.wait(COMMAND_TIMEOUT, cancelled, |state| state.volume == Some(0))?;
         if cancelled() {
-            return Err(COMMAND_ERROR.into());
+            return Err(command_error().into());
         }
         client.send("play", json!({"uri": self.uri}))?;
         *requested = true;
@@ -267,9 +275,9 @@ impl SoloistAudio {
                         && state.position.speed > 0.0
                         && state.position.seconds() < START_POSITION_TOLERANCE
             })
-            .map_err(|_| UNAVAILABLE.to_owned())?;
+            .map_err(|_| unavailable().to_owned())?;
         if client.state.logged_in != Some(true) {
-            return Err(Failure::SoloistSetup(SIGN_IN_REQUIRED.into()));
+            return Err(Failure::SoloistSetup(sign_in_required().into()));
         }
 
         if start.position > 0.0 {
@@ -307,7 +315,7 @@ impl SoloistAudio {
         while !cancelled() {
             client.tick()?;
             if client.state.logged_in != Some(true) {
-                return Err(Failure::SoloistSetup(SIGN_IN_REQUIRED.into()));
+                return Err(Failure::SoloistSetup(sign_in_required().into()));
             }
             if let Ok(mut state) = self.state(&client.state) {
                 if let Some((sequence, revision, target)) = pending_seek
@@ -334,7 +342,7 @@ impl SoloistAudio {
                         );
                         return Ok(());
                     }
-                    return Err("Spotify Soloist остановил воспроизведение записи.".into());
+                    return Err(crate::tr!("soloist.playback-stopped").into());
                 }
                 previous = state;
                 publish(update, state);
@@ -352,7 +360,7 @@ impl SoloistAudio {
                 );
                 return Ok(());
             } else {
-                return Err("Запись Spotify Soloist изменилась во время воспроизведения.".into());
+                return Err(crate::tr!("soloist.playback-track-changed").into());
             }
             for control in receiver.try_iter().take(32) {
                 match control {
@@ -383,7 +391,7 @@ impl SoloistAudio {
 
     fn state(&self, state: &WireState) -> Result<SoloistState, String> {
         if !self.matches(state) {
-            return Err(UNAVAILABLE.into());
+            return Err(unavailable().into());
         }
         let duration = state.duration as f64 / 1_000.0;
         let position = if state.status == Status::Playing {
@@ -399,7 +407,7 @@ impl SoloistAudio {
             buffering: state.status == Status::Buffering,
             at_end: state.status == Status::Idle && duration - position < START_POSITION_TOLERANCE,
             seek_sequence: None,
-            volume: state.volume.ok_or(WIRE_ERROR)?,
+            volume: state.volume.ok_or(wire_error())?,
         })
     }
 }
@@ -414,7 +422,7 @@ impl SoloistPlayback {
     pub(super) fn poll(&mut self) -> Result<Option<SoloistState>, Failure> {
         self.update
             .lock()
-            .map_err(|_| WIRE_ERROR.to_owned())?
+            .map_err(|_| wire_error().to_owned())?
             .take()
             .transpose()
     }
@@ -441,7 +449,7 @@ impl SoloistPlayback {
         self.worker.take().map_or(Ok(()), |worker| {
             worker
                 .join()
-                .map_err(|_| WIRE_ERROR.to_owned())?
+                .map_err(|_| wire_error().to_owned())?
                 .map_err(Failure::into_message)
         })
     }
@@ -449,7 +457,7 @@ impl SoloistPlayback {
     fn send(&self, command: Control) -> Result<(), String> {
         self.commands
             .try_send(command)
-            .map_err(|_| COMMAND_ERROR.into())
+            .map_err(|_| command_error().into())
     }
 }
 

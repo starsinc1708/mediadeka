@@ -202,13 +202,12 @@ impl MainView {
             return true;
         };
         if entries.len() > MAX_QUEUE_ENTRIES - snapshot.queue.len() {
-            self.shared_room.error =
-                Some("В комнате помещается до 100 треков. Добавьте меньше записей.".into());
+            self.shared_room.error_key = Some("shared-room.queue-limit");
             cx.notify();
             return true;
         }
         if room.playback.adding.is_some() {
-            self.shared_room.error = Some("Предыдущие треки ещё проверяются.".into());
+            self.shared_room.error_key = Some("shared-room.queue-checking");
             cx.notify();
             return true;
         }
@@ -261,7 +260,7 @@ impl MainView {
                 };
                 match host.edit_queue(snapshot.revision, edit) {
                     Ok(true) => {
-                        self.shared_room.error = None;
+                        self.shared_room.error_key = None;
                         if let Some(start) = start
                             && let Some(updated) = host.snapshot()
                             && let Some(item) = updated.queue.get(previous_len + start)
@@ -271,14 +270,12 @@ impl MainView {
                     }
                     Ok(false) => {}
                     Err(_) => {
-                        self.shared_room.error =
-                            Some("В комнате не удалось добавить эти треки.".into())
+                        self.shared_room.error_key = Some("shared-room.queue-add-error");
                     }
                 }
             }
             None => {
-                self.shared_room.error =
-                    Some("Добавьте треки из выбранного профиля OpenSubsonic.".into())
+                self.shared_room.error_key = Some("shared-room.queue-wrong-profile");
             }
         }
         cx.notify();

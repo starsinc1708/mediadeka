@@ -1,3 +1,5 @@
+use crate::{tr, trf};
+
 use chrono::{Datelike, Days, Local, NaiveDate};
 use gpui::{
     AccessibleAction, Context, Div, FontWeight, Hsla, IntoElement, KeyDownEvent, Role, Task,
@@ -5,6 +7,7 @@ use gpui::{
 };
 
 use crate::{
+    localization,
     providers::ProviderId,
     storage::{ListeningStatsPeriod as Period, ListeningStatsReport, Store},
     ui::{
@@ -19,16 +22,28 @@ use crate::{
             materials,
         },
         fluid_glass::{ShellGeometry, tokens},
-        labels::{count_form, month_name, readable_date},
+        labels::{day_month, play_count, readable_date},
     },
 };
 
 use super::{Activate, MainView, Page, button, fluid::ink_secondary};
 
 const PERIODS: [(Period, &str, &str); 3] = [
-    (Period::Four, "history-stats-4-weeks", "4 недели"),
-    (Period::Twelve, "history-stats-12-weeks", "12 недель"),
-    (Period::FiftyTwo, "history-stats-52-weeks", "52 недели"),
+    (
+        Period::Four,
+        "history-stats-4-weeks",
+        "history.stats.four-weeks",
+    ),
+    (
+        Period::Twelve,
+        "history-stats-12-weeks",
+        "history.stats.twelve-weeks",
+    ),
+    (
+        Period::FiftyTwo,
+        "history-stats-52-weeks",
+        "history.stats.fifty-two-weeks",
+    ),
 ];
 
 #[derive(Default)]
@@ -141,7 +156,7 @@ impl MainView {
             .id("history-sections")
             .accessibility_id("history-sections")
             .role(Role::TabList)
-            .aria_label("Разделы истории")
+            .aria_label(tr!("history.tabs"))
             .flex()
             .flex_none()
             .gap(px(5.))
@@ -149,8 +164,8 @@ impl MainView {
             .px(px(margin))
             .children(
                 [
-                    ("history-journal-tab", "Журнал", false),
-                    ("history-stats-tab", "Статистика", true),
+                    ("history-journal-tab", tr!("history.journal"), false),
+                    ("history-stats-tab", tr!("history.statistics"), true),
                 ]
                 .map(|(id, label, open)| {
                     section_tab(id, label, stats_open == open, 44, glass).on_activate(cx.listener(
@@ -191,23 +206,23 @@ impl MainView {
             &Report::Loading
         } {
             Report::Loading => {
-                loading_state("history-stats-loading", "Загружается статистика…", cx)
+                loading_state("history-stats-loading", tr!("history.stats.loading"), cx)
                     .into_any_element()
             }
             Report::Failed => error_state(
                 "history-stats-error",
-                "Не удалось загрузить статистику",
+                tr!("history.stats.loading-error"),
                 None,
                 cx,
             )
             .child(
                 ControlVariant::SecondaryButton
                     .paint(
-                        button("history-stats-retry", "Повторить", 46)
+                        button("history-stats-retry", tr!("history.stats.retry"), 46)
                             .h(px(32.))
                             .px(px(10.))
                             .rounded(px(tokens::radius::CONTROL))
-                            .child("Повторить"),
+                            .child(tr!("history.stats.retry")),
                         glass,
                         ControlState::default(),
                     )
@@ -227,7 +242,7 @@ impl MainView {
             .id("history-stats")
             .accessibility_id("history-stats")
             .role(Role::Group)
-            .aria_label("Статистика прослушивания")
+            .aria_label(tr!("history.stats.group"))
             .flex_1()
             .min_h_0()
             .min_w_0()
@@ -238,7 +253,7 @@ impl MainView {
                     .id("history-stats-period")
                     .accessibility_id("history-stats-period")
                     .role(Role::TabList)
-                    .aria_label("Период статистики")
+                    .aria_label(tr!("history.stats.period"))
                     .flex()
                     .flex_wrap()
                     .flex_none()
@@ -246,17 +261,22 @@ impl MainView {
                     .px(px(margin))
                     .py(px(6.))
                     .children(PERIODS.map(|(period, id, label)| {
-                        section_tab(id, label, stats.period == period, 45, glass).on_activate(
-                            cx.listener(move |view, _, _, cx| {
-                                let stats = &mut view.history.statistics;
-                                if stats.period != period {
-                                    stats.period = period;
-                                    stats.report = Report::Loading;
-                                    reset_scroll(view);
-                                    view.refresh_listening_stats(cx);
-                                }
-                            }),
+                        section_tab(
+                            id,
+                            localization::text(label),
+                            stats.period == period,
+                            45,
+                            glass,
                         )
+                        .on_activate(cx.listener(move |view, _, _, cx| {
+                            let stats = &mut view.history.statistics;
+                            if stats.period != period {
+                                stats.period = period;
+                                stats.report = Report::Loading;
+                                reset_scroll(view);
+                                view.refresh_listening_stats(cx);
+                            }
+                        }))
                     })),
             )
             .child(
@@ -286,7 +306,7 @@ impl MainView {
                     .child(
                         scrollbar_element(
                             "history-stats-scrollbar",
-                            "Прокрутка статистики",
+                            tr!("history.stats.scroll"),
                             &surface,
                             chrome,
                         )
@@ -354,7 +374,7 @@ impl StatisticsInk {
                 .gap(px(18.))
                 .child(self.ranking(
                     "history-stats-tracks",
-                    "Популярные треки",
+                    tr!("history.stats.top-tracks"),
                     report.tracks.iter().map(|track| {
                         (
                             track.title.as_str(),
@@ -366,19 +386,19 @@ impl StatisticsInk {
                 ))
                 .child(self.ranking(
                     "history-stats-artists",
-                    "Популярные исполнители",
+                    tr!("history.stats.top-artists"),
                     report.artists.iter().map(|artist| {
                         (artist.name.as_str(), None, artist.plays, artist.listened_ms)
                     }),
                 ))
         });
         let coverage = match (report.coverage_start, report.weeks.first()) {
-            (None, _) => Some("Пока нет замеров времени прослушивания.".to_owned()),
-            (Some(start), Some(week)) if start > week.start => Some(format!(
-                "Время измеряется с {}",
-                readable_date(&start.to_string())
+            (None, _) => Some(tr!("history.stats.no-measurements").to_owned()),
+            (Some(start), Some(week)) if start > week.start => Some(trf!(
+                "history.stats.coverage-from",
+                date = readable_date(&start.to_string())
             )),
-            _ if rankings.is_none() => Some("За этот период нет прослушиваний.".to_owned()),
+            _ if rankings.is_none() => Some(tr!("history.stats.no-plays").to_owned()),
             _ => None,
         };
         div()
@@ -423,16 +443,23 @@ impl StatisticsInk {
             .flex()
             .flex_col()
             .min_w_0()
-            .child(heading("history-stats-weeks", "Время по неделям"))
+            .child(heading(
+                "history-stats-weeks",
+                tr!("history.stats.time-by-week"),
+            ))
             .children(report.weeks.iter().rev().map(|week| {
                 let end = week
                     .start
                     .checked_add_days(Days::new(6))
                     .map_or(report.today, |end| end.min(report.today));
                 let dates = if week.start == end {
-                    day_month(end)
+                    day_month(end.day(), end.month())
                 } else {
-                    format!("{} – {}", day_month(week.start), day_month(end))
+                    trf!(
+                        "history.stats.week-range",
+                        first = day_month(week.start.day(), week.start.month()),
+                        last = day_month(end.day(), end.month())
+                    )
                 };
                 let time = week_time(week.listened_ms, end, report.coverage_start);
                 let id = format!("history-stats-week-{}", week.start);
@@ -445,7 +472,12 @@ impl StatisticsInk {
                     .id(id.clone())
                     .accessibility_id(id)
                     .role(Role::Group)
-                    .aria_label(format!("{dates} {}, {time}", end.year()))
+                    .aria_label(trf!(
+                        "history.stats.week-description",
+                        dates,
+                        year = end.year(),
+                        time
+                    ))
                     .flex()
                     .flex_col()
                     .gap(px(5.))
@@ -495,19 +527,25 @@ impl StatisticsInk {
                         .text_size(px(tokens::text::BODY))
                         .text_color(self.secondary)
                         .py(px(6.))
-                        .child("Нет данных за этот период"),
+                        .child(tr!("history.stats.no-period-data")),
                 )
             })
             .children(rows.enumerate().map(|(index, (name, artist, plays, ms))| {
                 let position = index + 1;
                 let item = format!("{id}-{position}");
-                let count = count_form(plays, ["прослушивание", "прослушивания", "прослушиваний"]);
+                let count = play_count(plays);
+                let number = localization::active().integer(plays);
                 let time = format_duration(ms);
                 let accessible = match artist {
-                    Some(artist) => {
-                        format!("{position}. {name}, {artist}, {plays} {count}, {time}")
-                    }
-                    None => format!("{position}. {name}, {plays} {count}, {time}"),
+                    Some(artist) => trf!(
+                        "history.stats.ranked-track",
+                        position,
+                        name,
+                        artist,
+                        count,
+                        time
+                    ),
+                    None => trf!("history.stats.ranked-artist", position, name, count, time),
                 };
                 let tooltip = accessible.clone();
                 div()
@@ -547,7 +585,7 @@ impl StatisticsInk {
                         div()
                             .flex_none()
                             .text_right()
-                            .child(format!("{plays} просл."))
+                            .child(trf!("history.stats.plays-short", count = number))
                             .child(
                                 div()
                                     .text_size(px(tokens::text::CAPTION))
@@ -571,28 +609,27 @@ fn heading(id: &'static str, text: &'static str) -> impl IntoElement {
         .child(text)
 }
 
-fn day_month(date: NaiveDate) -> String {
-    format!(
-        "{} {}",
-        date.day(),
-        month_name(date.month()).unwrap_or_default()
-    )
-}
-
 fn week_time(ms: u64, end: NaiveDate, coverage_start: Option<NaiveDate>) -> String {
     if coverage_start.is_none_or(|start| end < start) {
-        "Нет замеров".to_owned()
+        tr!("history.stats.unmeasured").to_owned()
     } else {
         format_duration(ms)
     }
 }
 
 fn format_duration(ms: u64) -> String {
+    let locale = localization::active();
     match (ms / 3_600_000, (ms / 60_000) % 60, (ms / 1_000) % 60) {
-        (hours, minutes, _) if hours > 0 => format!("{hours} ч {minutes} мин"),
-        (_, minutes, _) if minutes > 0 => format!("{minutes} мин"),
-        (_, _, 0) if ms > 0 => "< 1 с".to_owned(),
-        (_, _, seconds) => format!("{seconds} с"),
+        (hours, minutes, _) if hours > 0 => trf!(
+            "history.stats.hours-minutes",
+            hours = locale.integer(hours),
+            minutes = locale.integer(minutes)
+        ),
+        (_, minutes, _) if minutes > 0 => {
+            trf!("history.stats.minutes", minutes = locale.integer(minutes))
+        }
+        (_, _, 0) if ms > 0 => tr!("history.stats.under-one-second").to_owned(),
+        (_, _, seconds) => trf!("history.stats.seconds", seconds = locale.integer(seconds)),
     }
 }
 

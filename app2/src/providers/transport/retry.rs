@@ -166,7 +166,10 @@ fn wait(cancelled: Option<&AtomicBool>, duration: Duration) -> Result<(), Provid
     let deadline = Instant::now() + duration;
     loop {
         if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-            return Err(ProviderError::new(ErrorKind::Cancelled, "Запрос отменён."));
+            return Err(ProviderError::new(
+                ErrorKind::Cancelled,
+                crate::tr!("provider.request-cancelled"),
+            ));
         }
         let now = Instant::now();
         if now >= deadline {

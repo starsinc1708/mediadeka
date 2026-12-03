@@ -47,7 +47,7 @@ impl Account {
                 store.set_listening_account(service, Some(account))
             }
             (_, None) => store.set_listening_account::<()>(service, None),
-            _ => return Err("Подключение относится к другому сервису.".into()),
+            _ => return Err(crate::tr!("account.mismatched-integration").into()),
         }
         .map_err(|error| error.to_string())
     }
@@ -170,7 +170,7 @@ impl Row {
             let _ = deliveries.try_send(Delivery {
                 service: self.service,
                 permit: Arc::clone(permit),
-                result: Err("Не удалось поставить прослушивание в очередь отправки.".into()),
+                result: Err(crate::tr!("scrobble.queue-failed").into()),
             });
             return false;
         }
@@ -229,6 +229,6 @@ fn start_worker(
                 }
             }
         })
-        .map_err(|_| "Не удалось запустить очередь отправки прослушиваний.".to_owned())?;
+        .map_err(|_| crate::tr!("scrobble.worker-failed").to_owned())?;
     Ok(worker)
 }

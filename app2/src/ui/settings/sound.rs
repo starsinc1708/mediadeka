@@ -40,6 +40,10 @@ impl SoundSettings {
         }
     }
 
+    pub(in crate::ui) fn refresh_language(&self, cx: &mut Context<MainView>) {
+        self.editor.refresh_language(cx);
+    }
+
     pub(in crate::ui) fn is_saving(&self) -> bool {
         self.saving
     }
@@ -149,7 +153,7 @@ impl MainView {
                 |section| {
                     section.child(status(
                         "sound-settings-loading",
-                        "Загружаем настройки звука…",
+                        crate::tr!("settings.sound-loading"),
                     ))
                 },
             )
@@ -160,7 +164,7 @@ impl MainView {
                         option(
                             glass,
                             "sound-settings-load",
-                            "Повторить загрузку",
+                            crate::tr!("action.retry-load"),
                             1_101,
                             None,
                             enabled,
@@ -177,13 +181,13 @@ impl MainView {
                 section
                     .child(status(
                         "sound-settings-pending",
-                        "Настройки внесены в журнал и ожидают сохранения.",
+                        crate::tr!("settings.sound-save-pending"),
                     ))
                     .child(
                         option(
                             glass,
                             "sound-settings-retry-save",
-                            "Повторить сохранение",
+                            crate::tr!("action.retry-save"),
                             1_143,
                             None,
                             interactive,
@@ -213,9 +217,9 @@ impl MainView {
     ) -> Div {
         let options = preferences.transitions;
         let replay_gain = [
-            (ReplayGain::Off, "Выкл."),
-            (ReplayGain::Track, "Трек"),
-            (ReplayGain::Album, "Альбом"),
+            (ReplayGain::Off, crate::tr!("settings.off-short")),
+            (ReplayGain::Track, crate::tr!("panel.track")),
+            (ReplayGain::Album, crate::tr!("track.album")),
         ];
         div()
             .flex()
@@ -256,12 +260,12 @@ impl MainView {
                             }),
                     ),
             )
-            .child(heading("Плавное сведение", 18.))
+            .child(heading(crate::tr!("settings.crossfade"), 18.))
             .child(
                 div()
                     .id("sound-crossfade")
                     .role(Role::Group)
-                    .aria_label("Длительность сведения")
+                    .aria_label(crate::tr!("settings.crossfade-duration"))
                     .flex()
                     .flex_wrap()
                     .gap(px(space::XS))
@@ -271,9 +275,9 @@ impl MainView {
                             .enumerate()
                             .map(|(index, seconds)| {
                                 let label = if seconds == 0 {
-                                    "Выкл.".into()
+                                    crate::tr!("settings.off-short").into()
                                 } else {
-                                    format!("{seconds} с")
+                                    crate::trf!("units.seconds", seconds)
                                 };
                                 option(
                                     glass,

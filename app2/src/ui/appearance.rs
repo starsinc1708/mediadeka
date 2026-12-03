@@ -68,11 +68,11 @@ impl super::MainView {
                 if let Err(error) = result {
                     let _ = view.update(cx, |view, cx| {
                         let error = if lyrics {
-                            let error = format!("Не удалось сохранить настройки текста: {error}");
+                            let error = crate::trf!("settings.lyrics.save-error", error);
                             view.appearance_writes.lyrics_error = Some(error.clone());
                             error
                         } else {
-                            let error = format!("Не удалось сохранить оформление: {error}");
+                            let error = crate::trf!("settings.palette.save-error", error);
                             view.appearance_error = Some(error.clone());
                             error
                         };

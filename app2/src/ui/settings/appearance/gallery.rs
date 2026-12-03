@@ -50,8 +50,8 @@ const GALLERY_LABELS: [&str; Glyph::ALL.len()] = [
     "Sort",
     "Pin",
     "Copy",
-    "Текст",
-    "Селектор",
+    "settings.gallery.lyrics",
+    "settings.gallery.select",
 ];
 const GALLERY_DISABLED_IDS: [&str; 4] = [
     "appearance-icon-disabled-shuffle",
@@ -78,7 +78,7 @@ impl MainView {
             .id("appearance-icon-gallery")
             .accessibility_id("appearance-icon-gallery")
             .role(Role::Group)
-            .aria_label("Галерея анимированных иконок")
+            .aria_label(crate::tr!("settings.gallery.title"))
             .flex()
             .flex_wrap()
             .gap(px(if compact { 8. } else { 14. }));
@@ -87,7 +87,7 @@ impl MainView {
             let one_shot = matches!(glyph, Glyph::Next | Glyph::Previous | Glyph::Copy);
             let button = icons::ghost_icon_button_with_state(
                 GALLERY_IDS[index],
-                GALLERY_LABELS[index],
+                crate::localization::text(GALLERY_LABELS[index]),
                 glyph,
                 active,
                 size,
@@ -114,7 +114,7 @@ impl MainView {
                         div()
                             .text_size(px(10.))
                             .text_color(palette.dimmed())
-                            .child(GALLERY_LABELS[index]),
+                            .child(crate::localization::text(GALLERY_LABELS[index])),
                     ),
             );
         }
@@ -125,7 +125,7 @@ impl MainView {
         {
             samples = samples.child(icons::ghost_icon_button_with_state(
                 GALLERY_DISABLED_IDS[index],
-                "Недоступная иконка",
+                crate::tr!("settings.gallery.disabled"),
                 glyph,
                 false,
                 30.,
@@ -140,7 +140,7 @@ impl MainView {
         {
             samples = samples.child(icons::ghost_icon_button_with_state(
                 GALLERY_LOADING_IDS[index],
-                "Иконка загружается",
+                crate::tr!("settings.gallery.loading"),
                 glyph,
                 false,
                 30.,
@@ -162,9 +162,9 @@ impl MainView {
         let text_action = icons::text_action(
             "appearance-icon-text-action",
             if self.icon_gallery[0] {
-                "Пауза"
+                crate::tr!("settings.gallery.pause")
             } else {
-                "Слушать"
+                crate::tr!("settings.gallery.play")
             },
             Some(Glyph::PlayPause),
             self.icon_gallery[0],
@@ -186,7 +186,7 @@ impl MainView {
                     .text_size(px(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(palette.dimmed())
-                    .child("Анимированные иконки · нажмите, чтобы переключить состояние"),
+                    .child(crate::tr!("settings.gallery.instructions")),
             )
             .child(grid)
             .child(transport::gallery(self, compact, cx))
@@ -196,7 +196,7 @@ impl MainView {
                 div()
                     .text_size(px(11.))
                     .text_color(palette.dimmed())
-                    .child("Фазы морфа: Like 0/50/100%, Copy 0/100%."),
+                    .child(crate::tr!("settings.gallery.phases")),
             )
             .child(phases)
             .child(
@@ -209,9 +209,9 @@ impl MainView {
                         icons::hero_play(
                             "appearance-icon-primary",
                             if self.icon_gallery[0] {
-                                "Пауза"
+                                crate::tr!("settings.gallery.pause")
                             } else {
-                                "Слушать"
+                                crate::tr!("settings.gallery.play")
                             },
                             self.icon_gallery[0],
                             if compact { 44. } else { 56. },
@@ -237,7 +237,7 @@ impl MainView {
                     ))
                     .child(icons::ghost_icon_button_with_state(
                         "appearance-icon-active-like",
-                        "Активное сердце",
+                        crate::tr!("settings.gallery.like"),
                         Glyph::Like,
                         true,
                         30.,
@@ -247,12 +247,15 @@ impl MainView {
                     ))
                     .child(
                         ControlVariant::DialogAction.dialog_button(
-                            guise::Button::new("appearance-dialog-confirm", "Готово")
-                                .tab_order(PALETTE_ORDER + 93)
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    view.icon_gallery[0] = false;
-                                    cx.notify();
-                                })),
+                            guise::Button::new(
+                                "appearance-dialog-confirm",
+                                crate::tr!("settings.gallery.done"),
+                            )
+                            .tab_order(PALETTE_ORDER + 93)
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.icon_gallery[0] = false;
+                                cx.notify();
+                            })),
                             controls::material(cx),
                         ),
                     ),
@@ -261,7 +264,7 @@ impl MainView {
                 div()
                     .text_size(px(11.))
                     .text_color(palette.dimmed())
-                    .child("TextAction и Ghost; нижний ряд — Disabled и Loading."),
+                    .child(crate::tr!("settings.gallery.examples")),
             )
             .child(samples)
     }

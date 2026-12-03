@@ -30,7 +30,7 @@ impl EqEditor {
             name: cx.new(|cx| {
                 TextInput::new(cx)
                     .id("eq-preset-name")
-                    .label("Название пресета")
+                    .label(crate::tr!("settings.eq-preset-name"))
                     .size(Size::Sm)
                     .max_length(48)
                     .tab_order(1_129)
@@ -38,12 +38,16 @@ impl EqEditor {
             bands: std::array::from_fn(|band| {
                 let values = values(EqBand::FLAT[band]);
                 std::array::from_fn(|index| {
-                    let label = ["Частота, Гц", "Усиление, дБ", "Q"][index];
+                    let label = band_parameter_label(index);
                     cx.new(|cx| {
                         TextInput::new(cx)
                             .id(FIELDS[band][index])
                             .label(label)
-                            .accessible_name(format!("Полоса {}. {label}", band + 1))
+                            .accessible_name(crate::trf!(
+                                "settings.eq-band-field",
+                                band = band + 1,
+                                label
+                            ))
                             .value(&values[index].to_string())
                             .size(Size::Sm)
                             .max_length(10)
@@ -52,6 +56,26 @@ impl EqEditor {
                 })
             }),
             selected: None,
+        }
+    }
+
+    pub(super) fn refresh_language(&self, cx: &mut Context<MainView>) {
+        self.name.update(cx, |field, cx| {
+            field.set_label(crate::tr!("settings.eq-preset-name"), cx);
+        });
+        for (band, fields) in self.bands.iter().enumerate() {
+            for (index, field) in fields.iter().enumerate() {
+                let label = band_parameter_label(index);
+                field.update(cx, |field, cx| {
+                    field.set_label(label, cx);
+                    field.set_labels(
+                        "",
+                        crate::trf!("settings.eq-band-field", band = band + 1, label),
+                        "",
+                        cx,
+                    );
+                });
+            }
         }
     }
 
@@ -89,6 +113,14 @@ impl EqEditor {
     }
 }
 
+fn band_parameter_label(index: usize) -> &'static str {
+    [
+        crate::tr!("settings.eq-frequency"),
+        crate::tr!("settings.eq-gain"),
+        "Q",
+    ][index]
+}
+
 fn values(band: EqBand) -> [f64; 3] {
     [band.frequency_hz, band.gain_db, band.q]
 }
@@ -115,16 +147,16 @@ impl MainView {
             Some(output) => format!(
                 "{} · {}",
                 output.label,
-                assigned.unwrap_or("Без эквалайзера")
+                assigned.unwrap_or(crate::tr!("settings.eq-off"))
             ),
-            None => "Эквалайзер доступен для локального аудиовыхода".into(),
+            None => crate::tr!("settings.eq-local-output").into(),
         };
 
         div()
             .flex()
             .flex_col()
             .gap(px(space::SM))
-            .child(heading("Параметрический эквалайзер", 18.))
+            .child(heading(crate::tr!("settings.eq-title"), 18.))
             .child(
                 div()
                     .id("eq-output")
@@ -139,7 +171,7 @@ impl MainView {
                 div()
                     .id("eq-presets")
                     .role(Role::Group)
-                    .aria_label("Пресеты эквалайзера")
+                    .aria_label(crate::tr!("settings.eq-presets"))
                     .flex()
                     .flex_wrap()
                     .gap(px(space::XS))
@@ -167,14 +199,19 @@ impl MainView {
                             }),
                     )
                     .child(
-                        option(glass, "eq-new-preset", "Новый пресет", 1_126, None, enabled).when(
+                        option(
+                            glass,
+                            "eq-new-preset",
+                            crate::tr!("settings.eq-new"),
+                            1_126,
+                            None,
                             enabled,
-                            |row| {
-                                row.on_activate(cx.listener(|view, _, _, cx| {
-                                    view.edit_equalizer(None, EqBand::FLAT, cx);
-                                }))
-                            },
-                        ),
+                        )
+                        .when(enabled, |row| {
+                            row.on_activate(cx.listener(|view, _, _, cx| {
+                                view.edit_equalizer(None, EqBand::FLAT, cx);
+                            }))
+                        }),
                     ),
             )
             .when(interactive, |section| {
@@ -184,7 +221,7 @@ impl MainView {
                         div()
                             .id(("eq-band", index))
                             .role(Role::Group)
-                            .aria_label(format!("Полоса {}", index + 1))
+                            .aria_label(crate::trf!("settings.eq-band", band = index + 1))
                             .flex()
                             .flex_wrap()
                             .gap(px(space::SM))
@@ -205,7 +242,7 @@ impl MainView {
                         option(
                             glass,
                             "eq-save-preset",
-                            "Сохранить пресет",
+                            crate::tr!("settings.eq-save"),
                             1_139,
                             None,
                             enabled,
@@ -222,7 +259,7 @@ impl MainView {
                             option(
                                 glass,
                                 "eq-delete-preset",
-                                "Удалить пресет",
+                                crate::tr!("settings.eq-delete"),
                                 1_140,
                                 None,
                                 enabled,
@@ -245,7 +282,7 @@ impl MainView {
                                 option(
                                     glass,
                                     "eq-assign-output",
-                                    "Назначить этому выходу",
+                                    crate::tr!("settings.eq-assign"),
                                     1_141,
                                     None,
                                     enabled,
@@ -264,7 +301,7 @@ impl MainView {
                             option(
                                 glass,
                                 "eq-clear-output",
-                                "Отключить на этом выходе",
+                                crate::tr!("settings.eq-disable"),
                                 1_142,
                                 None,
                                 enabled,
@@ -292,7 +329,7 @@ impl MainView {
         let editor = &self.sound_settings.editor;
         let name = editor.name.read(cx).text().trim().to_owned();
         let Some(bands) = editor.read_bands(cx) else {
-            self.sound_settings.error = Some("Введите числовые параметры всех полос.".into());
+            self.sound_settings.error = Some(crate::tr!("settings.eq-enter-numbers").into());
             cx.notify();
             return;
         };

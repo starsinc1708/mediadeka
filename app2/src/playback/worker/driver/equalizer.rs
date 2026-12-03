@@ -47,7 +47,7 @@ impl Mpv {
             let filter = format!("{LABEL}:lavfi=[{}]", filter_graph(bands));
             if let Err(error) = self.command(&["af", "add", &filter]) {
                 let _ = self.clear_equalizer();
-                return Err(format!("Не удалось применить эквалайзер: {error}"));
+                return Err(crate::trf!("playback.equalizer-apply-failed", error));
             }
             self.equalizer.set(Some(bands));
             return Ok(());

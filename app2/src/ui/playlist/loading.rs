@@ -1,3 +1,5 @@
+use crate::tr;
+
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -450,7 +452,7 @@ fn retain_playlist(error: &ReadError) -> bool {
 fn playlist_failure(key: &PlaylistKey, error: &ReadError) -> SourceFailure {
     let needs_sign_in = error.needs_sign_in();
     let message = if needs_sign_in && matches!(key, PlaylistKey::Source { profile: None, .. }) {
-        "Для этого плейлиста нужно подключить аккаунт площадки.".into()
+        tr!("playlist.account-required").into()
     } else {
         error.to_string()
     };

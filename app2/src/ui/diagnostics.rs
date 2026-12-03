@@ -102,7 +102,7 @@ impl Diagnostics {
         cx.open_window(
             WindowOptions {
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Mediadeka — Диагностика".into()),
+                    title: Some(crate::tr!("window.diagnostics-title").into()),
                     ..Default::default()
                 }),
                 display_id,
@@ -262,13 +262,19 @@ impl Render for Diagnostics {
         let budget_ms = self
             .refresh_interval
             .map(|interval| interval.as_secs_f64() * 1000.);
+        let locale = crate::localization::active();
         let display = refresh_hz.map_or_else(
-            || "Основное окно".into(),
-            |hz| format!("Основное окно · {hz:.0} Гц"),
+            || crate::tr!("diagnostics.main-window").into(),
+            |hz| crate::trf!("diagnostics.main-window-rate", hz = locale.decimal(hz, 0)),
         );
         let budget = budget_ms.map_or_else(
-            || "Интервал монитора неизвестен".into(),
-            |budget| format!("Бюджет монитора {budget:.2} мс"),
+            || crate::tr!("diagnostics.monitor-unknown").into(),
+            |budget| {
+                crate::trf!(
+                    "diagnostics.monitor-budget",
+                    budget = locale.decimal(budget, 2)
+                )
+            },
         );
         let incoming_api = self
             .last_received
@@ -279,25 +285,29 @@ impl Render for Diagnostics {
             .artwork_bytes
             .saturating_sub(self.received_at_open.artwork_bytes);
         let provider_network = telemetry::provider_network();
-        let network = format!(
-            "С открытия получено {} · запросы HTTP {} · объединённые чтения {} · лимиты {} · паузы {} · повторы {} ({} мс) · ожидание бюджета {} раз, {} мс",
-            byte_count(incoming_api.saturating_add(incoming_artwork)),
-            self.last_received
+        let network = crate::trf!(
+            "diagnostics.network",
+            received = byte_count(incoming_api.saturating_add(incoming_artwork)),
+            requests = self
+                .last_received
                 .api_requests
                 .saturating_sub(self.received_at_open.api_requests),
-            self.last_received
+            joined = self
+                .last_received
                 .joined_reads
                 .saturating_sub(self.received_at_open.joined_reads),
-            self.last_received
+            limits = self
+                .last_received
                 .rate_limits
                 .saturating_sub(self.received_at_open.rate_limits),
-            self.last_received
+            pauses = self
+                .last_received
                 .cooldown_blocks
                 .saturating_sub(self.received_at_open.cooldown_blocks),
-            provider_network.retries,
-            provider_network.retry_delay.as_millis(),
-            provider_network.budget_waits,
-            provider_network.budget_wait.as_millis(),
+            retries = provider_network.retries,
+            retry_delay = provider_network.retry_delay.as_millis(),
+            waits = provider_network.budget_waits,
+            wait_time = provider_network.budget_wait.as_millis(),
         );
         let history_seconds = SAMPLE_PERIOD.as_millis() * HISTORY_POINTS as u128 / 1_000;
 
@@ -320,7 +330,7 @@ impl Render for Diagnostics {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(heading("Диагностика", 24.))
+                            .child(heading(crate::tr!("window.diagnostics"), 24.))
                             .child(muted(display)),
                     )
                     .children(self.sound.as_ref().map(|report| {
@@ -328,37 +338,52 @@ impl Render for Diagnostics {
                             .id("diagnostics-sound")
                             .accessibility_id("diagnostics-sound")
                             .role(Role::Group)
-                            .aria_label(format!("Аудио · {report}"))
+                            .aria_label(crate::trf!("diagnostics.audio-report", report))
                             .gap(px(4.))
-                            .child(heading("Аудио", 15.))
+                            .child(heading(crate::tr!("diagnostics.audio"), 15.))
                             .child(muted(report.clone()))
                     }))
-                    .children(self.startup_action.map(|time| muted(format!(
-                        "Запуск → первое действие в рабочем окне · {} мс", time.as_millis()
-                    ))))
+                    .children(self.startup_action.map(|time| {
+                        muted(crate::trf!(
+                            "diagnostics.startup-action",
+                            ms = time.as_millis()
+                        ))
+                    }))
                     .children(self.content_opening.map(|opening| {
-                        let label = format!(
-                            "Открытие {} → готовый кадр · {:.1} мс",
-                            opening.label(), opening.elapsed.as_secs_f64() * 1000.
+                        let label = crate::trf!(
+                            "diagnostics.content-opening",
+                            kind = opening.label(),
+                            ms = locale.decimal(opening.elapsed.as_secs_f64() * 1000., 1),
                         );
-                        muted(label.clone()).id("diagnostics-content-opening")
+                        muted(label.clone())
+                            .id("diagnostics-content-opening")
                             .accessibility_id("diagnostics-content-opening")
-                            .role(Role::Label).aria_label(label)
+                            .role(Role::Label)
+                            .aria_label(label)
                     }))
                     .child(
                         div()
                             .flex()
                             .gap(px(10.))
                             .child(stat(
-                                "diagnostics-fps", "Отрисовка", current.frame.fps, "FPS",
-                                "Кадры GPUI за секунду",
+                                "diagnostics-fps",
+                                crate::tr!("diagnostics.rendering"),
+                                current.frame.fps,
+                                "FPS",
+                                crate::tr!("diagnostics.gpui-fps"),
                             ))
                             .child(stat(
-                                "diagnostics-cpu", "CPU кадра · P95", current.frame.cpu_p95_ms, "мс",
-                                "95% кадров уложились в это время",
+                                "diagnostics-cpu",
+                                crate::tr!("diagnostics.frame-cpu"),
+                                current.frame.cpu_p95_ms,
+                                crate::tr!("units.ms-short"),
+                                crate::tr!("diagnostics.p95-note"),
                             ))
                             .child(stat(
-                                "diagnostics-stability", "Дольше бюджета", current.frame.over_budget_percent, "%",
+                                "diagnostics-stability",
+                                crate::tr!("diagnostics.over-budget"),
+                                current.frame.over_budget_percent,
+                                "%",
                                 budget,
                             )),
                     )
@@ -367,22 +392,51 @@ impl Render for Diagnostics {
                             .flex()
                             .gap(px(10.))
                             .child(chart(
-                                "Частота отрисовки", "FPS", refresh_hz, HISTORY_POINTS,
-                                [Series::new("Кадры GPUI", DIAGNOSTICS_FRAME, self.samples.iter().map(|s| s.frame.fps))],
+                                crate::tr!("diagnostics.render-rate"),
+                                "FPS",
+                                refresh_hz,
+                                HISTORY_POINTS,
+                                [Series::new(
+                                    crate::tr!("diagnostics.gpui-frames"),
+                                    DIAGNOSTICS_FRAME,
+                                    self.samples.iter().map(|s| s.frame.fps),
+                                )],
                             ))
                             .child(chart(
-                                "Стабильность кадров", "мс", budget_ms, HISTORY_POINTS,
+                                crate::tr!("diagnostics.frame-stability"),
+                                crate::tr!("units.ms-short"),
+                                budget_ms,
+                                HISTORY_POINTS,
                                 [
-                                    Series::new("Интервал P95", DIAGNOSTICS_INTERVAL, self.samples.iter().map(|s| s.frame.interval_p95_ms)),
-                                    Series::new("CPU P95", DIAGNOSTICS_FRAME, self.samples.iter().map(|s| s.frame.cpu_p95_ms)),
+                                    Series::new(
+                                        crate::tr!("diagnostics.frame-interval"),
+                                        DIAGNOSTICS_INTERVAL,
+                                        self.samples.iter().map(|s| s.frame.interval_p95_ms),
+                                    ),
+                                    Series::new(
+                                        "CPU P95",
+                                        DIAGNOSTICS_FRAME,
+                                        self.samples.iter().map(|s| s.frame.cpu_p95_ms),
+                                    ),
                                 ],
                             )),
                     )
                     .child(chart(
-                        "Входящий поток", "КиБ/с", None, HISTORY_POINTS,
+                        crate::tr!("diagnostics.incoming"),
+                        crate::tr!("units.kib-per-second"),
+                        None,
+                        HISTORY_POINTS,
                         [
-                            Series::new("API", DIAGNOSTICS_API, self.samples.iter().map(|s| Some(s.api_kib_per_second))),
-                            Series::new("Обложки", DIAGNOSTICS_ARTWORK, self.samples.iter().map(|s| Some(s.artwork_kib_per_second))),
+                            Series::new(
+                                "API",
+                                DIAGNOSTICS_API,
+                                self.samples.iter().map(|s| Some(s.api_kib_per_second)),
+                            ),
+                            Series::new(
+                                crate::tr!("diagnostics.artwork"),
+                                DIAGNOSTICS_ARTWORK,
+                                self.samples.iter().map(|s| Some(s.artwork_kib_per_second)),
+                            ),
                         ],
                     ))
                     .child(
@@ -394,7 +448,7 @@ impl Render for Diagnostics {
                             .child(muted(network)),
                     )
                     .child(catalog_cache(&self.prefetch, &self.resources, self.memory))
-                    .child(muted(format!("История {history_seconds} с · Показанные монитором кадры измеряются отдельно"))),
+                    .child(muted(crate::trf!("diagnostics.history", history_seconds))),
             )
     }
 }
@@ -412,19 +466,23 @@ fn catalog_cache(
     } else {
         format!("{:.0}%", hits as f64 / total as f64 * 100.)
     };
-    let counts = format!(
-        "Открытия из кэша {hit_rate} · свежие {} · устаревшие {} · без снимка {}",
-        catalog.fresh, catalog.stale, catalog.miss,
+    let counts = crate::trf!(
+        "diagnostics.cache-counts",
+        hit_rate,
+        fresh = catalog.fresh,
+        stale = catalog.stale,
+        miss = catalog.miss,
     );
-    let resident = format!(
-        "В памяти {} стр. · {} · активные загрузки {}",
-        catalog.resident_pages,
-        byte_count(catalog.resident_bytes as u64),
-        catalog.active,
+    let resident = crate::trf!(
+        "diagnostics.cache-resident",
+        pages = catalog.resident_pages,
+        bytes = byte_count(catalog.resident_bytes as u64),
+        active = catalog.active,
     );
-    let outcome = format!(
-        "Ответы каталога с ошибкой {} · отменённые загрузки {}",
-        catalog.failures, catalog.cancelled,
+    let outcome = crate::trf!(
+        "diagnostics.cache-outcome",
+        failures = catalog.failures,
+        cancelled = catalog.cancelled,
     );
     let sources = catalog
         .source_reads
@@ -436,54 +494,55 @@ fn catalog_cache(
         .id("diagnostics-catalog-cache")
         .accessibility_id("diagnostics-catalog-cache")
         .role(Role::Group)
-        .aria_label("Кэш каталога")
+        .aria_label(crate::tr!("diagnostics.catalog-cache"))
         .gap(px(4.))
-        .child(heading("Кэш каталога", 15.))
+        .child(heading(crate::tr!("diagnostics.catalog-cache"), 15.))
         .child(muted(counts))
         .child(muted(resident))
         .child(muted(outcome))
         .when(!sources.is_empty(), |card| {
-            card.child(muted(format!(
-                "Загрузки каталога · {}",
-                sources.join(" · ")
+            card.child(muted(crate::trf!(
+                "diagnostics.cache-loads",
+                sources = sources.join(" · ")
             )))
         })
         .children(memory.map(|memory| {
-            muted(format!(
-                "RAM процесса · {} · частная память {}",
-                byte_count(memory.working_set),
-                byte_count(memory.private)
+            muted(crate::trf!(
+                "diagnostics.ram",
+                working = byte_count(memory.working_set),
+                private = byte_count(memory.private)
             ))
         }))
-        .children(
-            resources
-                .artwork_disk_bytes
-                .map(|bytes| muted(format!("Обложки на диске · {}", byte_count(bytes)))),
-        )
+        .children(resources.artwork_disk_bytes.map(|bytes| {
+            muted(crate::trf!(
+                "diagnostics.artwork-on-disk",
+                bytes = byte_count(bytes)
+            ))
+        }))
         .child({
             let dedicated = resources
                 .dedicated_gpu_bytes
                 .map_or_else(|| "—".into(), byte_count);
-            let label = format!("Выделенная GPU-память процесса · {dedicated}");
+            let label = crate::trf!("diagnostics.gpu-memory", dedicated);
             muted(label.clone())
                 .id("diagnostics-gpu-memory")
                 .accessibility_id("diagnostics-gpu-memory")
                 .role(Role::Label)
                 .aria_label(label)
         })
-        .child(muted(format!(
-            "Предзагрузка · в очереди {} · приоритет {} · готовы {} · отменены {}",
-            prefetch.waiting,
-            prefetch.active.unwrap_or("—"),
-            prefetch.completed,
-            prefetch.cancelled,
+        .child(muted(crate::trf!(
+            "diagnostics.prefetch-summary",
+            waiting = prefetch.waiting,
+            active = prefetch.active.unwrap_or("—"),
+            completed = prefetch.completed,
+            cancelled = prefetch.cancelled,
         )))
         .child({
-            let efficiency = format!(
-                "Предзагрузка из сети · использовано {} из {} · ответы без использованного снимка {}",
-                prefetch.useful,
-                prefetch.network_completed,
-                byte_count(prefetch.unused_response_bytes),
+            let efficiency = crate::trf!(
+                "diagnostics.prefetch-efficiency",
+                useful = prefetch.useful,
+                total = prefetch.network_completed,
+                bytes = byte_count(prefetch.unused_response_bytes),
             );
             muted(efficiency.clone())
                 .id("diagnostics-prefetch-efficiency")
@@ -495,14 +554,17 @@ fn catalog_cache(
             use telemetry::CatalogInvalidation::{AccountChanged, CacheCleared, CredentialRevoked};
             let events = catalog.invalidations;
             let latest = match events.latest {
-                Some(CacheCleared) => "очистка",
-                Some(AccountChanged) => "изменение аккаунта",
-                Some(CredentialRevoked) => "отзыв доступа",
+                Some(CacheCleared) => crate::tr!("diagnostics.event-clear"),
+                Some(AccountChanged) => crate::tr!("diagnostics.event-account"),
+                Some(CredentialRevoked) => crate::tr!("diagnostics.event-revoke"),
                 None => "—",
             };
-            let label = format!(
-                "Сбросы каталога · очистка {} · аккаунт {} · отзыв {} · последний {latest}",
-                events.cleared, events.account_changed, events.credential_revoked,
+            let label = crate::trf!(
+                "diagnostics.cache-invalidations",
+                cleared = events.cleared,
+                account = events.account_changed,
+                revoked = events.credential_revoked,
+                latest,
             );
             muted(label.clone())
                 .id("diagnostics-catalog-invalidations")
@@ -511,10 +573,10 @@ fn catalog_cache(
                 .aria_label(label)
         })
         .children(catalog.source_latency.map(|latency| {
-            muted(format!(
-                "Ответ источника · в среднем {} мс · P95 {} мс",
-                latency.mean.as_millis(),
-                latency.p95.as_millis(),
+            muted(crate::trf!(
+                "diagnostics.source-latency",
+                mean = latency.mean.as_millis(),
+                p95 = latency.p95.as_millis(),
             ))
         }))
 }
@@ -526,7 +588,7 @@ fn playback_report(view: &MainView, cx: &App) -> Option<String> {
         details.quality.as_ref().map(|quality| quality.label()),
         details
             .time_to_sound_ms
-            .map(|ms| format!("До звука {ms} мс")),
+            .map(|ms| crate::trf!("diagnostics.time-to-sound", ms)),
         details.reason.clone(),
     ];
     let report = fields.into_iter().flatten().collect::<Vec<_>>();
@@ -543,11 +605,14 @@ fn stat(
     let value = value.map_or_else(
         || "—".into(),
         |value| {
-            if unit == "мс" {
-                format!("{value:.2}")
-            } else {
-                format!("{value:.0}")
-            }
+            crate::localization::active().decimal(
+                value,
+                if unit == crate::tr!("units.ms-short") {
+                    2
+                } else {
+                    0
+                },
+            )
         },
     );
     card()
@@ -597,11 +662,12 @@ pub(super) fn muted(text: impl Into<gpui::SharedString>) -> Div {
 
 fn byte_count(bytes: u64) -> String {
     let kib = bytes as f64 / BYTES_PER_KIB;
+    let locale = crate::localization::active();
     if kib >= BYTES_PER_KIB {
-        format!("{:.2} МиБ", kib / BYTES_PER_KIB)
+        crate::trf!("units.mib", value = locale.decimal(kib / BYTES_PER_KIB, 2))
     } else if kib >= 1. {
-        format!("{kib:.1} КиБ")
+        crate::trf!("units.kib", value = locale.decimal(kib, 1))
     } else {
-        format!("{bytes} Б")
+        crate::trf!("units.bytes", value = locale.integer(bytes))
     }
 }

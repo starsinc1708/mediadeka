@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::super::{DISCONNECTED, POLL_INTERVAL};
+use super::super::{POLL_INTERVAL, disconnected};
 use super::live_endpoint;
 
 const START_GRACE: Duration = Duration::from_secs(10);
@@ -26,7 +26,7 @@ pub(super) fn connect(
         || !root.join("soloist.exe").is_file()
         || !root.join("key.dpapi").is_file()
     {
-        return Err(DISCONNECTED.into());
+        return Err(disconnected().into());
     }
     // Only one Mediadeka process starts the paired launcher.
     let lock = OpenOptions::new()
@@ -53,11 +53,11 @@ pub(super) fn connect(
         }
         thread::sleep(POLL_INTERVAL);
     }
-    Err(DISCONNECTED.into())
+    Err(disconnected().into())
 }
 
 fn start_error(error: io::Error) -> String {
-    format!("Не удалось запустить Spotify Soloist. {error}")
+    crate::trf!("soloist.daemon-start-failed", error)
 }
 
 fn launch(
@@ -66,8 +66,12 @@ fn launch(
     deadline: Instant,
     cancelled: &dyn Fn() -> bool,
 ) -> io::Result<()> {
-    let windows = env::var_os("SystemRoot")
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Не найден каталог Windows."))?;
+    let windows = env::var_os("SystemRoot").ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            crate::tr!("soloist.windows-directory-missing"),
+        )
+    })?;
     let shell = Path::new(&windows).join("System32/WindowsPowerShell/v1.0");
     let mut child = Command::new(shell.join("powershell.exe"))
         .creation_flags(CREATE_NO_WINDOW)
@@ -85,8 +89,9 @@ fn launch(
             return if status.success() {
                 Ok(())
             } else {
-                Err(io::Error::other(format!(
-                    "Скрипт запуска завершился: {status}."
+                Err(io::Error::other(crate::trf!(
+                    "soloist.startup-script-failed",
+                    status
                 )))
             };
         }
@@ -95,7 +100,7 @@ fn launch(
             let _ = child.wait();
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
-                "Истекло время запуска Soloist.",
+                crate::tr!("soloist.startup-timeout"),
             ));
         }
         thread::sleep(POLL_INTERVAL);

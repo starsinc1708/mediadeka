@@ -27,10 +27,7 @@ use crate::{
     },
 };
 
-use super::{
-    Activate, Feed, FeedContext, Layout, MainView, SOUNDCLOUD_ACTIVITY, button, open_track,
-    openable,
-};
+use super::{Activate, Feed, FeedContext, Layout, MainView, button, open_track, openable};
 use shelf::ShelfSurface;
 
 const CARD_LABEL_HEIGHT: f32 = 50.;
@@ -86,7 +83,7 @@ impl MainView {
             |body| {
                 body.child(crate::ui::components::content_state::empty_state(
                     "home-empty-tracks",
-                    "В подборке пока ничего нет",
+                    crate::tr!("home.feed-empty"),
                     None,
                     IconName::Music2,
                     cx,
@@ -131,8 +128,8 @@ impl MainView {
             .when(!has_content && !busy, |body| {
                 body.child(crate::ui::components::content_state::empty_state(
                     "home-empty-tracks",
-                    "В подборках пока ничего нет.",
-                    Some("Подборки появятся, когда площадки вернут рекомендации."),
+                    crate::tr!("home.feeds-empty"),
+                    Some(crate::tr!("home.feeds-empty-help")),
                     guise::IconName::Music2,
                     cx,
                 ))
@@ -184,7 +181,7 @@ impl MainView {
             }
             return Some(notice(
                 "home-refreshing".into(),
-                "Обновляем подборку…".into(),
+                crate::tr!("home.refreshing").into(),
                 rule,
             ));
         }
@@ -192,11 +189,11 @@ impl MainView {
         let (id, detail) = match feed.content? {
             HomeContent::Partial { .. } => (
                 "home-partial-notice",
-                format!("Часть разделов не обновилась. {issue}"),
+                crate::trf!("home.partial-refresh", issue = issue),
             ),
             HomeContent::Cached { .. } => (
                 "home-cache-notice",
-                format!("Показываем сохранённую подборку. {issue}"),
+                crate::trf!("home.cached-refresh", issue = issue),
             ),
             _ => ("home-empty-notice", issue.to_string()),
         };
@@ -212,9 +209,9 @@ impl MainView {
         let reconnect = retry.profile.is_some()
             && matches!(issue, Issue::Provider(error) if error.needs_sign_in());
         let label = if reconnect {
-            "Войти снова"
+            crate::tr!("home.reconnect")
         } else {
-            "Повторить"
+            crate::tr!("action.retry")
         };
         let retry_id = if source.combined {
             format!("home-retry-{}", source.provider.as_str())
@@ -312,13 +309,13 @@ fn soundcloud_activity(
         .id("home-activity-feed")
         .accessibility_id("home-activity-feed")
         .role(Role::Group)
-        .aria_label(SOUNDCLOUD_ACTIVITY)
+        .aria_label(crate::tr!("home.soundcloud-activity"))
         .child(
-            section_title(SOUNDCLOUD_ACTIVITY)
+            section_title(crate::tr!("home.soundcloud-activity"))
                 .id("home-activity-title")
                 .accessibility_id("home-activity-title")
                 .role(Role::Heading)
-                .aria_label(SOUNDCLOUD_ACTIVITY),
+                .aria_label(crate::tr!("home.soundcloud-activity")),
         )
         .children(tracks.enumerate().map(|(index, track)| {
             track_item(
@@ -396,9 +393,11 @@ fn track_item(
     } else if opens_page {
         let item = item.clone();
         let origin = source.key();
-        let control = button(identity.clone(), item.title.clone(), order).aria_description(
-            format!("Открыть в Mediadeka · {}", source.provider.display_name()),
-        );
+        let control =
+            button(identity.clone(), item.title.clone(), order).aria_description(crate::trf!(
+                "home.open-in-app",
+                provider = source.provider.display_name()
+            ));
         glass
             .paint(control, Tone::Quiet)
             .on_activate(cx.listener(move |view, _, window, cx| {
@@ -537,7 +536,7 @@ fn cover(
         .id(source.id("track-artwork", index))
         .accessibility_id(source.id("home-artwork", index))
         .role(Role::Image)
-        .aria_label("Обложка")
+        .aria_label(crate::tr!("home.cover"))
         .relative()
         .flex_none()
         .flex()

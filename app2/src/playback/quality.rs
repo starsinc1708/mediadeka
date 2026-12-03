@@ -76,13 +76,26 @@ impl AudioQuality {
     pub(crate) fn bitrate_label(&self) -> Option<String> {
         self.bitrate_bps.map(|bitrate| {
             let kilobits = (f64::from(bitrate) / 1000.).round() as u32;
-            format!("{kilobits} кбит/с")
+            crate::trf!(
+                "units.kilobits-per-second",
+                value = crate::localization::active().integer(u64::from(kilobits))
+            )
         })
     }
 
     pub(crate) fn sample_rate_label(&self) -> String {
-        let kilohertz = f64::from(self.sample_rate_hz) / 1000.;
-        format!("{kilohertz} кГц").replace('.', ",")
+        let rate = self.sample_rate_hz;
+        let precision = if rate.is_multiple_of(1000) {
+            0
+        } else if rate.is_multiple_of(100) {
+            1
+        } else if rate.is_multiple_of(10) {
+            2
+        } else {
+            3
+        };
+        let value = crate::localization::active().decimal(f64::from(rate) / 1000., precision);
+        crate::trf!("units.kilohertz", value)
     }
 }
 

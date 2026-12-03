@@ -45,9 +45,9 @@ pub(crate) fn start(
     cancelled: &AtomicBool,
 ) -> Result<StationBatch, ProviderError> {
     if !valid_seed(seed) {
-        return Err(invalid_input(
-            "Неизвестный идентификатор станции Яндекс Музыки.",
-        ));
+        return Err(invalid_input(crate::tr!(
+            "provider.yandex.station-id-unknown"
+        )));
     }
     let agent = agent();
     let response = post(
@@ -92,7 +92,9 @@ fn refill_with(
 ) -> Result<StationBatch, ProviderError> {
     let recent = &recent[recent.len().saturating_sub(MAX_RECENT_TRACKS)..];
     if !valid_session_id(session) || recent.iter().any(|id| !valid_track_id(id)) {
-        return Err(invalid_input("Некорректная очередь станции Яндекс Музыки."));
+        return Err(invalid_input(crate::tr!(
+            "provider.yandex.station-queue-invalid"
+        )));
     }
     let response = post(
         agent,
@@ -105,7 +107,7 @@ fn refill_with(
     if batch.tracks.is_empty() {
         return Err(ProviderError::new(
             ErrorKind::Unavailable,
-            "Станция Яндекс Музыки не вернула доступных треков.",
+            crate::tr!("provider.yandex.station-empty"),
         ));
     }
     Ok(batch)
@@ -140,7 +142,9 @@ fn post_feedback(
     cancelled: &AtomicBool,
 ) -> Result<(), ProviderError> {
     if !valid_session_id(session) || !valid_batch_id(batch) {
-        return Err(invalid_input("Некорректная сессия станции Яндекс Музыки."));
+        return Err(invalid_input(crate::tr!(
+            "provider.yandex.station-session-invalid"
+        )));
     }
     let mut body = json!({"event": event});
     if !batch.is_empty() {
@@ -163,7 +167,9 @@ fn event(kind: &str, track_id: Option<&str>, seconds: Option<f64>) -> Result<Val
     if track_id.is_some_and(|id| !valid_track_id(id))
         || seconds.is_some_and(|value| !value.is_finite() || value < 0.)
     {
-        return Err(invalid_input("Некорректное событие станции Яндекс Музыки."));
+        return Err(invalid_input(crate::tr!(
+            "provider.yandex.station-event-invalid"
+        )));
     }
     let timestamp =
         DateTime::<Utc>::from(SystemTime::now()).to_rfc3339_opts(SecondsFormat::Millis, true);
@@ -212,7 +218,7 @@ fn batch(
     if data["terminated"] == true || data["unknownSession"] == true {
         return Err(ProviderError::new(
             ErrorKind::Unavailable,
-            "Сессия станции Яндекс Музыки завершилась. Запустите её снова.",
+            crate::tr!("provider.yandex.station-session-ended"),
         ));
     }
     let session_id = match data.get("radioSessionId") {

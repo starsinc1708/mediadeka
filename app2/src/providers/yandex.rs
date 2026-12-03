@@ -64,7 +64,7 @@ fn check_access(token: &str) -> Result<(), ProviderError> {
     if !valid_token(token, TOKEN_LIMIT) {
         return Err(ProviderError::new(
             ErrorKind::Expired,
-            "Подключение Яндекс Музыки недействительно.",
+            crate::tr!("provider.yandex.connection-invalid"),
         ));
     }
     Ok(())
@@ -86,7 +86,7 @@ fn confirmed_account<'a>(
     if auth::confirm_profile(agent, access_token, Some(cancelled))?.id != profile.id {
         return Err(ProviderError::new(
             ErrorKind::Expired,
-            "Подключите нужный профиль Яндекс Музыки.",
+            crate::tr!("provider.yandex.other-profile"),
         ));
     }
     check_cancelled(cancelled)?;

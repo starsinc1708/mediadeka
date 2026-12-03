@@ -37,8 +37,26 @@ pub(crate) enum Status {
     #[default]
     Loading,
     Ready,
-    Error(String),
+    Error(PlaybackError),
     Stopped(Option<Checkpoint>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PlaybackError {
+    Start(String),
+    OpenFile(String),
+    FileRequired,
+    InvalidPath,
+    OpenRelay,
+    FrameTimeout,
+    EngineStopped,
+    Backend(String),
+}
+
+impl From<String> for PlaybackError {
+    fn from(error: String) -> Self {
+        Self::Backend(error)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -217,23 +235,19 @@ impl Playback {
         receiver: &Receiver<Command>,
         mut publish: impl FnMut(&Snapshot),
         mut frame: impl FnMut(Frame),
-    ) -> Result<Option<Checkpoint>, String> {
+    ) -> Result<Option<Checkpoint>, PlaybackError> {
         let (input, key, network, _relay) = match source {
             VideoSource::File(path) => {
-                let (path, key) = local_file(&path)
-                    .map_err(|error| format!("Не удалось открыть видео: {error}"))?;
+                let (path, key) = local_file(&path)?;
                 (
-                    path.to_str()
-                        .ok_or("Недопустимый путь к видео.")?
-                        .to_owned(),
+                    path.to_str().ok_or(PlaybackError::InvalidPath)?.to_owned(),
                     key,
                     false,
                     None,
                 )
             }
             VideoSource::TorrServer(stream) => {
-                let relay = Relay::torrserver(&stream)
-                    .map_err(|_| "Не удалось открыть локальный канал видео.")?;
+                let relay = Relay::torrserver(&stream).map_err(|_| PlaybackError::OpenRelay)?;
                 (
                     format!("ffmpeg://{}", relay.input()),
                     stream.key(),
@@ -294,7 +308,7 @@ impl Playback {
                 self.update_checkpoint(key);
             }
             if self.snapshot.status == Status::Loading && Instant::now() >= deadline {
-                return Err("Не удалось получить видеокадр.".into());
+                return Err(PlaybackError::FrameTimeout);
             }
             if self.snapshot != previous {
                 publish(&self.snapshot);
@@ -350,16 +364,16 @@ impl Playback {
         SeekAction::Seek(position)
     }
 
-    fn event(&mut self, event: Event) -> Result<Option<SeekAction>, String> {
+    fn event(&mut self, event: Event) -> Result<Option<SeekAction>, PlaybackError> {
         match event {
             Event::Loaded => self.loaded = true,
             Event::End {
                 result: Err(error), ..
             }
-            | Event::CommandError(error) => return Err(error),
+            | Event::CommandError(error) => return Err(error.into()),
             Event::End { result: Ok(()), .. } => self.snapshot.ended = true,
             Event::UnexpectedStop | Event::Overflow => {
-                return Err("Видеодвижок остановился.".into());
+                return Err(PlaybackError::EngineStopped);
             }
             Event::Paused(paused) => self.snapshot.paused = paused,
             Event::Seek if self.seek_phase == SeekPhase::AwaitingSeek => {
@@ -392,14 +406,12 @@ impl Playback {
     }
 }
 
-fn local_file(path: &Path) -> std::io::Result<(PathBuf, [u8; 32])> {
-    let path = path.canonicalize()?;
-    let metadata = path.metadata()?;
+fn local_file(path: &Path) -> Result<(PathBuf, [u8; 32]), PlaybackError> {
+    let open_error = |error: std::io::Error| PlaybackError::OpenFile(error.to_string());
+    let path = path.canonicalize().map_err(open_error)?;
+    let metadata = path.metadata().map_err(open_error)?;
     if !metadata.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "Выберите локальный файл.",
-        ));
+        return Err(PlaybackError::FileRequired);
     }
     let mut digest = Sha256::new();
     digest.update(metadata.len().to_le_bytes());

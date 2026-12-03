@@ -96,11 +96,11 @@ pub(in crate::ui) enum Availability {
 impl Availability {
     pub(in crate::ui) fn label(self) -> &'static str {
         match self {
-            Self::Inactive => "Ожидание воспроизведения",
-            Self::Starting => "Подключение к аудиопотоку",
-            Self::Silent => "В аудиопотоке тишина",
-            Self::Live => "Получаем аудиосигнал",
-            Self::Unavailable => "Аудиосигнал недоступен",
+            Self::Inactive => crate::tr!("visual.waiting-for-playback"),
+            Self::Starting => crate::tr!("visual.connecting-to-audio"),
+            Self::Silent => crate::tr!("visual.silent-audio"),
+            Self::Live => crate::tr!("visual.receiving-audio"),
+            Self::Unavailable => crate::tr!("visual.audio-unavailable"),
         }
     }
 }

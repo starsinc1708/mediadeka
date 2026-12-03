@@ -1,3 +1,5 @@
+use crate::tr;
+
 use std::{
     fs,
     io::Write as _,
@@ -18,7 +20,7 @@ impl Store {
             .and_then(|extension| extension.to_str())
             .is_some_and(|extension| extension.eq_ignore_ascii_case("m3u8"))
         {
-            return Err(export_error("Выберите имя файла с расширением M3U8."));
+            return Err(export_error(tr!("playlist-backend.export.m3u8-required")));
         }
         let parent = destination
             .parent()
@@ -34,7 +36,7 @@ impl Store {
             let entry = export_entry(&base, track)?;
             bytes += entry.len();
             if bytes > M3U_BYTES_LIMIT {
-                return Err(export_error("Размер плейлиста M3U8 превышает 8 МБ."));
+                return Err(export_error(tr!("playlist-backend.export.m3u8-size")));
             }
             output.write_all(entry.as_bytes())?;
         }
@@ -48,14 +50,10 @@ impl Store {
 
 fn export_entry(base: &Path, track: &PlaylistTrack) -> Result<String> {
     let Some(Media::File(path)) = &track.media else {
-        return Err(export_error(
-            "Плейлист содержит запись без локального файла.",
-        ));
+        return Err(export_error(tr!("playlist-backend.export.no-file")));
     };
     if !is_audio_path(path) {
-        return Err(export_error(
-            "Расширение аудиофайла не поддерживается при импорте M3U8.",
-        ));
+        return Err(export_error(tr!("playlist-backend.export.invalid-format")));
     }
     let path = relative_m3u_path(base, &display_path(path))?;
     let metadata = serde_json::to_string(&M3uTrackMetadata {
@@ -85,18 +83,14 @@ fn relative_m3u_path(base: &Path, path: &Path) -> Result<String> {
                 base_components.next();
             }
             _ => {
-                return Err(export_error(
-                    "Для файлов на другом диске или сетевом ресурсе нельзя записать относительный путь.",
-                ));
+                return Err(export_error(tr!("playlist-backend.export.different-drive")));
             }
         }
     }
     if base_components.next() != Some(Component::RootDir)
         || path_components.next() != Some(Component::RootDir)
     {
-        return Err(export_error(
-            "Не удалось построить относительный путь к файлу.",
-        ));
+        return Err(export_error(tr!("playlist-backend.export.relative-path")));
     }
     while let (Some(base), Some(path)) = (base_components.peek(), path_components.peek()) {
         if base != path {
@@ -116,13 +110,13 @@ fn relative_m3u_path(base: &Path, path: &Path) -> Result<String> {
         let element = component
             .as_os_str()
             .to_str()
-            .ok_or_else(|| export_error("Путь к файлу не представим в UTF-8."))?;
+            .ok_or_else(|| export_error(tr!("playlist-backend.export.path-encoding")))?;
         relative.push_str(separator);
         relative.push_str(element);
         separator = "/";
     }
     if separator.is_empty() || relative.contains(['\r', '\n']) || relative.trim_end() != relative {
-        return Err(export_error("Путь к файлу не представим строкой M3U8."));
+        return Err(export_error(tr!("playlist-backend.export.invalid-path")));
     }
     Ok(relative)
 }

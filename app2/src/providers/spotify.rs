@@ -45,7 +45,7 @@ pub(super) fn service_error(
 ) -> ProviderError {
     let (kind, message) = match error.kind {
         librespot_core::error::ErrorKind::Unauthenticated => {
-            (ErrorKind::Expired, "Подключите Spotify заново.")
+            (ErrorKind::Expired, crate::tr!("provider.spotify.reconnect"))
         }
         librespot_core::error::ErrorKind::PermissionDenied
         | librespot_core::error::ErrorKind::NotFound => (ErrorKind::Rejected, failure.unavailable),
@@ -125,7 +125,7 @@ pub fn sign_in(
         .map_err(|_| {
             ProviderError::new(
                 ErrorKind::Unavailable,
-                "Порт возврата Spotify занят или недоступен.",
+                crate::tr!("provider.spotify.redirect-port-unavailable"),
             )
         })?;
     let state = random()?;
@@ -148,7 +148,7 @@ pub fn sign_in(
             Err(_) => {
                 return Err(ProviderError::new(
                     ErrorKind::Unavailable,
-                    "Не удалось получить ответ браузера Spotify.",
+                    crate::tr!("provider.spotify.browser-response-failed"),
                 ));
             }
         }
@@ -173,7 +173,7 @@ pub fn sign_in(
         .refresh_token
         .ok_or_else(|| invalid_response(PROVIDER))?;
     prompt(LoginPrompt::Waiting {
-        message: "Подтверждаем подключение к Spotify…".into(),
+        message: crate::tr!("provider.spotify.verifying").into(),
     });
     let mut credentials = Credentials::Spotify {
         client_id,
@@ -201,7 +201,7 @@ fn callback_url(value: &str) -> Result<Url, ProviderError> {
         .ok_or_else(|| {
             ProviderError::new(
                 ErrorKind::InvalidInput,
-                "Адрес возврата Spotify должен указывать на 127.0.0.1 и порт.",
+                crate::tr!("provider.spotify.redirect-address-invalid"),
             )
         })
 }
@@ -277,9 +277,15 @@ fn parse_callback(
     }
     if let Some((_, error)) = url.query_pairs().find(|(name, _)| name == "error") {
         return Some(Err(if error == "access_denied" {
-            ProviderError::new(ErrorKind::Cancelled, "Вход в Spotify отменён в браузере.")
+            ProviderError::new(
+                ErrorKind::Cancelled,
+                crate::tr!("provider.spotify.cancelled"),
+            )
         } else {
-            ProviderError::new(ErrorKind::Rejected, "Spotify отклонил вход.")
+            ProviderError::new(
+                ErrorKind::Rejected,
+                crate::tr!("provider.spotify.login-rejected"),
+            )
         }));
     }
     Some(
@@ -304,14 +310,14 @@ fn exchange<const N: usize>(
         if error["error"] == "invalid_grant" {
             return Err(ProviderError::new(
                 ErrorKind::Expired,
-                "Подтверждение Spotify истекло. Подключите аккаунт заново.",
+                crate::tr!("provider.spotify.verification-expired"),
             ));
         }
         // The body has been consumed above; do not read it a second time.
         let reason = error["error"].as_str().unwrap_or("invalid_request");
         return Err(ProviderError::new(
             ErrorKind::Rejected,
-            format!("Spotify отклонил авторизацию: {reason}"),
+            crate::trf!("provider.spotify.oauth-rejected", reason),
         ));
     }
     decode(PROVIDER, Ok(response))
@@ -454,7 +460,7 @@ fn library_grant<'a>(
 fn missing_library_profile() -> ProviderError {
     ProviderError::new(
         ErrorKind::Expired,
-        "Подключите нужный профиль Spotify заново.",
+        crate::tr!("provider.spotify.wrong-profile"),
     )
 }
 
@@ -491,7 +497,7 @@ pub(super) fn refresh_access_token(credentials: &mut Credentials) -> Result<(), 
     if !valid_token(refresh_token, 4096) {
         return Err(ProviderError::new(
             ErrorKind::Expired,
-            "Подключение Spotify истекло. Войдите снова.",
+            crate::tr!("provider.spotify.connection-expired"),
         ));
     }
     let token = exchange(
@@ -531,7 +537,7 @@ pub fn home(session: &Session, cancelled: &AtomicBool) -> Result<Home, ProviderE
     let saved = librespot.as_ref().ok_or_else(|| {
         ProviderError::new(
             ErrorKind::Expired,
-            "Подключите Spotify заново, чтобы получить персональные рекомендации.",
+            crate::tr!("provider.spotify.recommendations-reconnect"),
         )
     })?;
     if saved.username != session.profile.id {
@@ -551,7 +557,7 @@ pub(super) fn playlist(
     let saved = saved.ok_or_else(|| {
         ProviderError::new(
             ErrorKind::Expired,
-            "Подключите Spotify заново, чтобы открывать плейлисты.",
+            crate::tr!("provider.spotify.playlists-reconnect"),
         )
     })?;
     self::librespot::playlist(client_id, saved, id, cancelled, progress)

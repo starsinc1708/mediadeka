@@ -1,3 +1,5 @@
+use crate::{localization, tr};
+
 use gpui::{Context, Div, Entity, FocusHandle, Role, Window, div, prelude::*, px};
 use guise::{Button, Size, TextInput};
 
@@ -43,15 +45,15 @@ impl Editor {
             name: cx.new(|cx| {
                 TextInput::new(cx)
                     .id("smart-playlist-name")
-                    .accessible_name("Название умного плейлиста")
-                    .placeholder("Название плейлиста")
+                    .accessible_name(tr!("smart-playlist.name"))
+                    .placeholder(tr!("playlist.name"))
                     .tab_order(33)
             }),
             artist: cx.new(|cx| {
                 TextInput::new(cx)
                     .id("smart-playlist-artist")
-                    .accessible_name("Полное имя исполнителя")
-                    .placeholder("Полное имя или пусто")
+                    .accessible_name(tr!("smart-playlist.artist-name"))
+                    .placeholder(tr!("smart-playlist.artist-placeholder"))
                     .tab_order(35)
             }),
             rules: SmartPlaylistRules::default(),
@@ -74,6 +76,22 @@ impl Editor {
         self.liked.reset();
     }
 
+    pub(super) fn refresh_language(&self, cx: &mut Context<MainView>) {
+        self.name.update(cx, |field, cx| {
+            let placeholder = tr!("playlist.name");
+            field.set_labels(placeholder, tr!("smart-playlist.name"), placeholder, cx);
+        });
+        self.artist.update(cx, |field, cx| {
+            let placeholder = tr!("smart-playlist.artist-placeholder");
+            field.set_labels(
+                placeholder,
+                tr!("smart-playlist.artist-name"),
+                placeholder,
+                cx,
+            );
+        });
+    }
+
     fn return_focus(&self, edit: Edit) -> &FocusHandle {
         match edit {
             Edit::Create => &self.create_focus,
@@ -91,11 +109,11 @@ enum Rule {
 }
 
 impl Rule {
-    const fn title(self) -> &'static str {
+    fn title(self) -> &'static str {
         match self {
-            Self::Source => "Источник",
-            Self::History => "История",
-            Self::Like => "Отметка «Нравится»",
+            Self::Source => tr!("smart-playlist.rule.source"),
+            Self::History => tr!("smart-playlist.rule.history"),
+            Self::Like => tr!("smart-playlist.rule.like"),
         }
     }
 
@@ -117,7 +135,8 @@ impl Rule {
         let choices = options
             .iter()
             .enumerate()
-            .map(|(index, &(value, label))| {
+            .map(|(index, &(value, key))| {
+                let label = localization::text(key);
                 if current == value {
                     selected = label;
                 }
@@ -129,53 +148,62 @@ impl Rule {
 }
 
 const SOURCE: [(SmartSource, &str); 7] = [
-    (SmartSource::Any, "Любой источник"),
-    (SmartSource::Local, "Локальная медиатека"),
-    (SmartSource::Provider(ProviderId::Spotify), "Spotify"),
+    (SmartSource::Any, "smart-playlist.source.any"),
+    (SmartSource::Local, "smart-playlist.source.local"),
+    (
+        SmartSource::Provider(ProviderId::Spotify),
+        "smart-playlist.source.spotify",
+    ),
     (
         SmartSource::Provider(ProviderId::YouTubeMusic),
-        "YouTube Music",
+        "smart-playlist.source.youtube",
     ),
     (
         SmartSource::Provider(ProviderId::YandexMusic),
-        "Яндекс Музыка",
+        "smart-playlist.source.yandex",
     ),
-    (SmartSource::Provider(ProviderId::SoundCloud), "SoundCloud"),
-    (SmartSource::Provider(ProviderId::Jellyfin), "Jellyfin"),
+    (
+        SmartSource::Provider(ProviderId::SoundCloud),
+        "smart-playlist.source.soundcloud",
+    ),
+    (
+        SmartSource::Provider(ProviderId::Jellyfin),
+        "smart-playlist.source.jellyfin",
+    ),
 ];
 
 const HISTORY: [(SmartHistory, &str); 7] = [
-    (SmartHistory::Any, "Любая история"),
+    (SmartHistory::Any, "smart-playlist.history.any"),
     (
         SmartHistory::PlayedWithin(SmartHistoryPeriod::Days7),
-        "Есть запись за 7 дней",
+        "smart-playlist.history.played-7",
     ),
     (
         SmartHistory::PlayedWithin(SmartHistoryPeriod::Days30),
-        "Есть запись за 30 дней",
+        "smart-playlist.history.played-30",
     ),
     (
         SmartHistory::PlayedWithin(SmartHistoryPeriod::Days90),
-        "Есть запись за 90 дней",
+        "smart-playlist.history.played-90",
     ),
     (
         SmartHistory::NoRecordWithin(SmartHistoryPeriod::Days7),
-        "Нет записи за 7 дней",
+        "smart-playlist.history.unplayed-7",
     ),
     (
         SmartHistory::NoRecordWithin(SmartHistoryPeriod::Days30),
-        "Нет записи за 30 дней",
+        "smart-playlist.history.unplayed-30",
     ),
     (
         SmartHistory::NoRecordWithin(SmartHistoryPeriod::Days90),
-        "Нет записи за 90 дней",
+        "smart-playlist.history.unplayed-90",
     ),
 ];
 
 const LIKED: [(SmartLike, &str); 3] = [
-    (SmartLike::Any, "Любая отметка"),
-    (SmartLike::Liked, "С отметкой"),
-    (SmartLike::NotLiked, "Без отметки"),
+    (SmartLike::Any, "smart-playlist.like.any"),
+    (SmartLike::Liked, "smart-playlist.like.liked"),
+    (SmartLike::NotLiked, "smart-playlist.like.unliked"),
 ];
 
 fn choice_label<T: PartialEq>(
@@ -186,7 +214,7 @@ fn choice_label<T: PartialEq>(
     choices
         .iter()
         .find(|(candidate, _)| *candidate == value && value != default)
-        .map(|(_, label)| *label)
+        .map(|(_, key)| localization::text(key))
 }
 
 impl MainView {
@@ -285,7 +313,7 @@ impl MainView {
             .child(
                 ControlVariant::TextAction
                     .text_button(
-                        Button::new("smart-playlist-edit", "Изменить правила")
+                        Button::new("smart-playlist-edit", tr!("smart-playlist.edit"))
                             .size(Size::Xs)
                             .tab_order(30)
                             .track_focus(&editor.edit_focus)
@@ -299,8 +327,8 @@ impl MainView {
             .child(
                 ControlVariant::TextAction
                     .text_button(
-                        Button::new("smart-playlist-delete", "Удалить")
-                            .accessible_name("Удалить умный плейлист")
+                        Button::new("smart-playlist-delete", tr!("smart-playlist.delete"))
+                            .accessible_name(tr!("smart-playlist.delete-label"))
                             .size(Size::Xs)
                             .tab_order(31)
                             .track_focus(&editor.delete_focus)
@@ -322,9 +350,12 @@ impl MainView {
         let edit = editor.edit?;
         let busy = self.smart_playlist_saving();
         let (title, action) = match edit {
-            Edit::Create => ("Новый умный плейлист", "Создать"),
-            Edit::Update(_) => ("Правила умного плейлиста", "Сохранить"),
-            Edit::Delete(_) => ("Удалить умный плейлист?", "Удалить"),
+            Edit::Create => (tr!("smart-playlist.new"), tr!("playlist.create-button")),
+            Edit::Update(_) => (tr!("smart-playlist.rules"), tr!("smart-playlist.save")),
+            Edit::Delete(_) => (
+                tr!("smart-playlist.delete-question"),
+                tr!("smart-playlist.delete"),
+            ),
         };
         Some(
             div()
@@ -350,9 +381,17 @@ impl MainView {
                             .flex()
                             .flex_wrap()
                             .gap(px(10.))
-                            .child(field("Название", editor.name.clone()))
+                            .child(field(
+                                "smart-playlist-name-field",
+                                tr!("playlist.column.title"),
+                                editor.name.clone(),
+                            ))
                             .child(self.smart_rule_selector(Rule::Source, busy, window, cx))
-                            .child(field("Исполнитель", editor.artist.clone()))
+                            .child(field(
+                                "smart-playlist-artist-field",
+                                tr!("playlist.column.artist"),
+                                editor.artist.clone(),
+                            ))
                             .child(self.smart_rule_selector(Rule::History, busy, window, cx))
                             .child(self.smart_rule_selector(Rule::Like, busy, window, cx)),
                     )
@@ -369,7 +408,7 @@ impl MainView {
                                     Button::new(
                                         "smart-playlist-submit",
                                         if busy {
-                                            "Сохраняем…"
+                                            tr!("playlist.saving-short")
                                         } else {
                                             action
                                         },
@@ -386,7 +425,7 @@ impl MainView {
                         .child(
                             ControlVariant::TextAction
                                 .text_button(
-                                    Button::new("smart-playlist-cancel", "Отмена")
+                                    Button::new("smart-playlist-cancel", tr!("playlist.cancel"))
                                         .size(Size::Sm)
                                         .tab_order(39)
                                         .track_focus(&editor.cancel_focus)
@@ -431,6 +470,7 @@ impl MainView {
         };
         let (trigger, menu) = rule.ids();
         field(
+            format!("{trigger}-field"),
             rule.title(),
             select.view(
                 SelectLabel {
@@ -460,9 +500,13 @@ impl MainView {
     }
 }
 
-fn field(label: &'static str, control: impl gpui::IntoElement) -> gpui::Stateful<Div> {
+fn field(
+    id: impl Into<gpui::ElementId>,
+    label: &'static str,
+    control: impl gpui::IntoElement,
+) -> gpui::Stateful<Div> {
     div()
-        .id(label)
+        .id(id)
         .flex()
         .flex_col()
         .gap(px(4.))

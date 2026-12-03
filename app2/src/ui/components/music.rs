@@ -47,7 +47,7 @@ pub(in crate::ui) fn control(
         .tab_order(order)
         .disabled(!enabled)
         .when(!enabled, |control| {
-            control.accessible_description("Недоступно")
+            control.accessible_description(crate::tr!("status.unavailable"))
         })
 }
 
@@ -73,7 +73,7 @@ pub(in crate::ui) fn compact_control(
         .tab_order(order)
         .disabled(!enabled)
         .when(!enabled, |control| {
-            control.accessible_description("Недоступно")
+            control.accessible_description(crate::tr!("status.unavailable"))
         })
 }
 

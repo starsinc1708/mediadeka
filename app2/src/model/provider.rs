@@ -37,17 +37,6 @@ impl ProviderId {
     pub(crate) const fn is_profile_scoped(self) -> bool {
         matches!(self, Self::Jellyfin | Self::OpenSubsonic)
     }
-
-    pub const fn display_name(self) -> &'static str {
-        match self {
-            Self::Spotify => "Spotify",
-            Self::YouTubeMusic => "YouTube Music",
-            Self::YandexMusic => "Яндекс Музыка",
-            Self::SoundCloud => "SoundCloud",
-            Self::Jellyfin => "Jellyfin",
-            Self::OpenSubsonic => "OpenSubsonic",
-        }
-    }
 }
 
 pub(crate) fn provider_index(provider: ProviderId) -> usize {

@@ -55,7 +55,6 @@ const SESSION_DOMAIN: &str = "soundcloud.com";
 const SESSION_PATH: &str = "/";
 const SIGN_IN_DIRECTORY: &str = "SoundCloudSignIn";
 const WEBVIEW_DIRECTORY: &str = "WebView2";
-const WINDOW_TITLE: &str = "Вход в SoundCloud — Mediadeka";
 const PUMP_INTERVAL: Duration = Duration::from_millis(35);
 const COOKIE_INTERVAL: Duration = Duration::from_millis(500);
 const PROCESS_EXIT_TIMEOUT: Duration = Duration::from_secs(8);
@@ -88,17 +87,20 @@ fn on_webview_thread<T: Send>(
         thread::Builder::new()
             .name("soundcloud-webview".into())
             .spawn_scoped(scope, operation)
-            .map_err(|_| unavailable("Не удалось запустить окно входа SoundCloud."))?
+            .map_err(|_| unavailable(crate::tr!("provider.soundcloud.window-start-failed")))?
             .join()
-            .map_err(|_| unavailable("Окно входа SoundCloud завершилось с ошибкой."))?
+            .map_err(|_| unavailable(crate::tr!("provider.soundcloud.window-failed")))?
     })
 }
 
 fn login_directory(profile: &Path) -> Result<PathBuf, ProviderError> {
     let directory = std::path::absolute(profile.join(SIGN_IN_DIRECTORY))
-        .map_err(|_| unavailable("Не удалось определить каталог браузера SoundCloud."))?;
-    fs::create_dir_all(&directory)
-        .map_err(|_| unavailable("Не удалось создать отдельный профиль входа SoundCloud."))?;
+        .map_err(|_| unavailable(crate::tr!("provider.soundcloud.browser-storage-unknown")))?;
+    fs::create_dir_all(&directory).map_err(|_| {
+        unavailable(crate::tr!(
+            "provider.soundcloud.session-storage-create-failed"
+        ))
+    })?;
     Ok(directory)
 }
 
@@ -113,7 +115,11 @@ fn lock_profile(
         .create(true)
         .truncate(false)
         .open(directory.join("login.lock"))
-        .map_err(|_| unavailable("Не удалось открыть профиль входа SoundCloud."))?;
+        .map_err(|_| {
+            unavailable(crate::tr!(
+                "provider.soundcloud.session-storage-open-failed"
+            ))
+        })?;
     // The lock belongs to this attempt through controller teardown and the browser's flush.
     loop {
         check_cancelled(cancelled)?;
@@ -123,14 +129,14 @@ fn lock_profile(
                 thread::sleep(PUMP_INTERVAL);
             }
             Err(TryLockError::WouldBlock) => {
-                return Err(unavailable(
-                    "Окно входа SoundCloud уже использует этот профиль. Закройте его и повторите.",
-                ));
+                return Err(unavailable(crate::tr!(
+                    "provider.soundcloud.storage-already-in-use"
+                )));
             }
             Err(TryLockError::Error(_)) => {
-                return Err(unavailable(
-                    "Не удалось заблокировать профиль входа SoundCloud.",
-                ));
+                return Err(unavailable(crate::tr!(
+                    "provider.soundcloud.storage-lock-failed"
+                )));
             }
         }
     }
@@ -147,7 +153,7 @@ fn run_window(
     let popups = Rc::new(RefCell::new(Vec::<LoginWindow>::new()));
     let pending = Rc::downgrade(&popups);
     let window = LoginWindow::new(
-        WINDOW_TITLE,
+        crate::tr!("provider.soundcloud.window-title"),
         owner as HWND,
         builder(WebViewBuilder::new_with_web_context(&mut context)).with_new_window_req_handler(
             move |uri, features| {
@@ -158,7 +164,7 @@ fn run_window(
                     return NewWindowResponse::Deny;
                 };
                 let Ok(popup) = LoginWindow::new(
-                    "Подтверждение входа в SoundCloud",
+                    crate::tr!("provider.soundcloud.confirm-window-title"),
                     owner as HWND,
                     builder(WebViewBuilder::new()).with_environment(features.opener.environment),
                 ) else {
@@ -220,12 +226,12 @@ fn wait_for_token(
             &mut 0,
         )
     }
-    .map_err(|_| unavailable("Не удалось проверить загрузку страницы SoundCloud."))?;
+    .map_err(|_| unavailable(crate::tr!("provider.soundcloud.page-load-check-failed")))?;
     check_cancelled(cancelled)?;
     window
         .view
         .load_url(SIGN_IN)
-        .map_err(|_| unavailable("Не удалось открыть страницу входа SoundCloud."))?;
+        .map_err(|_| unavailable(crate::tr!("provider.soundcloud.login-page-open-failed")))?;
     window.show();
 
     let mut next_cookie = Instant::now();
@@ -235,7 +241,7 @@ fn wait_for_token(
         if window.host.closed() {
             return Err(ProviderError::new(
                 ErrorKind::Cancelled,
-                "Окно входа SoundCloud закрыто.",
+                crate::tr!("provider.soundcloud.window-closed"),
             ));
         }
         let closed: Vec<_> = popups
@@ -246,9 +252,7 @@ fn wait_for_token(
         if let Some(Err(code)) = navigation.get() {
             return Err(ProviderError::new(
                 ErrorKind::Network,
-                format!(
-                    "Страница входа SoundCloud не загрузилась (WebView2 {code}). Повторите попытку."
-                ),
+                crate::trf!("provider.soundcloud.page-load-code", code),
             ));
         }
         if Instant::now() >= next_cookie {
@@ -329,13 +333,17 @@ fn verify_data_folder(view: &WebView, expected: &Path) -> Result<(), ProviderErr
         .cast::<ICoreWebView2Environment7>()
         .and_then(|environment| unsafe { environment.UserDataFolder(&mut folder) });
     let actual = take_pwstr(folder);
-    result.map_err(|_| unavailable("Не удалось проверить каталог браузера SoundCloud."))?;
+    result.map_err(|_| {
+        unavailable(crate::tr!(
+            "provider.soundcloud.browser-directory-check-failed"
+        ))
+    })?;
     let actual = fs::canonicalize(actual);
     let expected = fs::canonicalize(expected);
     if !matches!((actual, expected), (Ok(actual), Ok(expected)) if actual == expected) {
-        return Err(unavailable(
-            "WebView2 использует другой каталог входа SoundCloud.",
-        ));
+        return Err(unavailable(crate::tr!(
+            "provider.soundcloud.browser-directory-mismatch"
+        )));
     }
     Ok(())
 }
@@ -352,9 +360,9 @@ struct LoginWindow {
 impl LoginWindow {
     fn new(title: &str, owner: HWND, builder: WebViewBuilder<'_>) -> Result<Self, ProviderError> {
         let host = HostWindow::new(title, owner)?;
-        let view = builder.build(&host).map_err(|_| {
-            unavailable("Не удалось открыть окно входа SoundCloud. Проверьте Microsoft Edge WebView2 Runtime.")
-        })?;
+        let view = builder
+            .build(&host)
+            .map_err(|_| unavailable(crate::tr!("provider.soundcloud.webview-unavailable")))?;
         let hwnd = host.0;
         // WebView2 reports script-driven closure separately from the native close button.
         unsafe {
@@ -366,7 +374,7 @@ impl LoginWindow {
                 &mut 0,
             )
         }
-        .map_err(|_| unavailable("Не удалось настроить окно входа SoundCloud."))?;
+        .map_err(|_| unavailable(crate::tr!("provider.soundcloud.window-configure-failed")))?;
         Ok(Self { view, host })
     }
 
@@ -396,9 +404,9 @@ impl HostWindow {
             }) != 0
         });
         if !registered {
-            return Err(unavailable(
-                "Не удалось зарегистрировать окно входа SoundCloud.",
-            ));
+            return Err(unavailable(crate::tr!(
+                "provider.soundcloud.window-register-failed"
+            )));
         }
         let title: Vec<_> = title.encode_utf16().chain([0]).collect();
         // The native owner is the Mediadeka window. Wry owns the WebView2 child.
@@ -420,7 +428,7 @@ impl HostWindow {
         };
         (!hwnd.is_null())
             .then_some(Self(hwnd))
-            .ok_or_else(|| unavailable("Не удалось создать окно входа SoundCloud."))
+            .ok_or_else(|| unavailable(crate::tr!("provider.soundcloud.window-create-failed")))
     }
 
     fn exists(&self) -> bool {
@@ -547,7 +555,7 @@ mod tests {
         let folder = login_directory(profile).unwrap().join("WebView2");
         let mut context = WebContext::new(Some(folder.clone()));
         let window = LoginWindow::new(
-            WINDOW_TITLE,
+            crate::tr!("provider.soundcloud.window-title"),
             null_mut(),
             builder(WebViewBuilder::new_with_web_context(&mut context)),
         )

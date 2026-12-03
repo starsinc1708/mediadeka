@@ -103,12 +103,11 @@ pub(in crate::providers) fn set(
     })?;
     // Once the server has replied to a write, report that result even if the
     // originating UI closed. The next read must see what happened remotely.
-    status(PROVIDER, Ok(response))
-    .map_err(|error| {
+    status(PROVIDER, Ok(response)).map_err(|error| {
         if error.kind == ErrorKind::Rejected {
             ProviderError::new(
                 error.kind,
-                "Spotify отклонил запись (HTTP 403). Проверьте доступ к медиатеке Spotify в подключении.",
+                crate::tr!("provider.spotify.like-write-rejected"),
             )
         } else {
             error

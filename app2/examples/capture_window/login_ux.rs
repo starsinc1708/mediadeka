@@ -316,7 +316,7 @@ async fn wait_failure(view: WindowHandle<MainView>, cx: &mut AsyncApp) -> gpui::
     Ok(())
 }
 
-fn key(raw: AnyWindowHandle, stroke: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
+pub(super) fn key(raw: AnyWindowHandle, stroke: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
     let key = Keystroke::parse(stroke)?;
     raw.update(cx, |_, window, cx| {
         window.dispatch_keystroke(key.clone(), cx);

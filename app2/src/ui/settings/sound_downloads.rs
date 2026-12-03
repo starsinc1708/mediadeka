@@ -74,12 +74,12 @@ impl MainView {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(heading("Загрузка оригиналов", 18.))
+            .child(heading(crate::tr!("settings.downloads.title"), 18.))
             .child(
                 div()
                     .text_size(px(13.))
                     .text_color(theme(cx).dimmed())
-                    .child("Из подключённых аккаунтов, когда нет полного прямого потока."),
+                    .child(crate::tr!("settings.downloads.description")),
             )
             .when_some(settings.enabled, |group, enabled| {
                 group.child(
@@ -96,9 +96,9 @@ impl MainView {
                                     format!("settings-audio-download-{}", provider.as_str()),
                                     provider.display_name(),
                                 )
-                                .accessible_name(format!(
-                                    "Загрузка оригиналов · {}",
-                                    provider.display_name()
+                                .accessible_name(crate::trf!(
+                                    "settings.downloads.provider",
+                                    provider = provider.display_name()
                                 ))
                                 .left_section(provider_mark(provider, 14.))
                                 .size(Size::Sm)
@@ -129,7 +129,7 @@ impl MainView {
                 |group| {
                     group.child(status(
                         "settings-sound-download-loading",
-                        "Читаем настройки…",
+                        crate::tr!("settings.downloads.loading"),
                     ))
                 },
             )
@@ -138,13 +138,16 @@ impl MainView {
                     .child(status("settings-sound-download-error", error.clone()))
                     .when(settings.enabled.is_none(), |group| {
                         group.child(
-                            Button::new("settings-sound-download-retry", "Повторить")
-                                .variant(Variant::Default)
-                                .tab_order(700)
-                                .disabled(!interactive)
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    view.load_sound_download_settings(cx);
-                                })),
+                            Button::new(
+                                "settings-sound-download-retry",
+                                crate::tr!("settings.downloads.retry"),
+                            )
+                            .variant(Variant::Default)
+                            .tab_order(700)
+                            .disabled(!interactive)
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.load_sound_download_settings(cx);
+                            })),
                         )
                     })
             })

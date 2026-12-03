@@ -10,6 +10,7 @@ use syn::{Attribute, Expr, Lit, Meta, Token, UseTree, punctuated::Punctuated, vi
 const DOMAIN: &[&str] = &[
     "appearance",
     "integrations",
+    "localization",
     "media_session",
     "model",
     "music",
@@ -25,7 +26,7 @@ const DOMAIN: &[&str] = &[
     "visual",
 ];
 
-const PROVIDER_DEPENDENCIES: &[&str] = &["model", "profile", "telemetry"];
+const PROVIDER_DEPENDENCIES: &[&str] = &["localization", "model", "profile", "telemetry"];
 type Edges = BTreeMap<String, BTreeSet<String>>;
 
 #[derive(Default)]
@@ -162,6 +163,11 @@ impl Graph {
                 for to in dependencies {
                     errors.push(format!("forbidden dependency {from} -> {to}"));
                 }
+            }
+        }
+        if let Some(dependencies) = self.edges.get("localization") {
+            for to in dependencies.iter().filter(|to| to.as_str() != "model") {
+                errors.push(format!("forbidden dependency localization -> {to}"));
             }
         }
         for layer in &self.root_imports {
@@ -331,6 +337,18 @@ impl<'ast> Visit<'ast> for Scan {
         syn::visit::visit_path(self, path);
     }
 
+    fn visit_macro(&mut self, item: &'ast syn::Macro) {
+        if item
+            .path
+            .segments
+            .last()
+            .is_some_and(|segment| segment.ident == "tr" || segment.ident == "trf")
+        {
+            self.imports.insert("localization".into());
+        }
+        syn::visit::visit_macro(self, item);
+    }
+
     fn visit_visibility(&mut self, _: &'ast syn::Visibility) {}
 }
 
@@ -458,7 +476,7 @@ mod tests {
                 .edges
                 .get("providers")
                 .map(|dependencies| dependencies.iter().map(String::as_str).collect::<Vec<_>>()),
-            Some(vec!["model", "profile", "telemetry"])
+            Some(vec!["localization", "model", "profile", "telemetry"])
         );
     }
 }

@@ -310,7 +310,7 @@ impl MainView {
                 .id("workspace-content")
                 .accessibility_id("workspace-content")
                 .role(Role::Group)
-                .aria_label("Рабочая область")
+                .aria_label(crate::tr!("navigation.workspace"))
                 .track_focus(&self.workspace.page_focus)
                 .tab_stop(false)
                 .relative()

@@ -66,8 +66,8 @@ impl RenderOnce for Section {
         let handle = operation.downgrade();
         let body = match &state.phase {
             Phase::Idle => None,
-            Phase::Checking { .. } => Some(message("Проверяем обновления…")),
-            Phase::Finished(Ok(None)) => Some(message("Опубликованных версий не найдено.")),
+            Phase::Checking { .. } => Some(message(crate::tr!("settings.updates.checking"))),
+            Phase::Finished(Ok(None)) => Some(message(crate::tr!("settings.updates.no-releases"))),
             Phase::Finished(Err(error)) => Some(message(error_message(*error))),
             Phase::Finished(Ok(Some(release))) => {
                 Some(self.release(release, state.copied, handle.clone()))
@@ -82,7 +82,11 @@ impl RenderOnce for Section {
             .flex_col()
             .gap(px(space::SM))
             .child(
-                heading("settings-updates-heading", "Обновления").text_size(px(self.heading_size)),
+                heading(
+                    "settings-updates-heading",
+                    crate::tr!("settings.updates.title"),
+                )
+                .text_size(px(self.heading_size)),
             )
             .child(
                 div()
@@ -90,12 +94,12 @@ impl RenderOnce for Section {
                     .flex_wrap()
                     .items_center()
                     .gap(px(space::SM))
-                    .child(format!("Установленная версия {INSTALLED_VERSION}"))
+                    .child(crate::trf!("settings.updates.installed", INSTALLED_VERSION))
                     .child(
                         action(
                             self.glass,
                             "settings-updates-check",
-                            "Проверить обновления",
+                            crate::tr!("settings.updates.check"),
                             1_200,
                         )
                         .disabled(!self.interactive || checking)
@@ -111,9 +115,9 @@ impl RenderOnce for Section {
 impl Section {
     fn release(&self, release: &Release, copied: bool, operation: WeakEntity<Operation>) -> Div {
         let version_status = match release.comparison() {
-            Ordering::Greater => "Доступно обновление.",
-            Ordering::Equal => "Установлена актуальная версия.",
-            Ordering::Less => "Установленная версия новее опубликованной.",
+            Ordering::Greater => crate::tr!("settings.updates.available"),
+            Ordering::Equal => crate::tr!("settings.updates.up-to-date"),
+            Ordering::Less => crate::tr!("settings.updates.newer"),
         };
         let url = release.url();
         let command = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
@@ -122,62 +126,74 @@ impl Section {
             None
         };
         let notes = if release.notes().is_empty() {
-            "Заметки к выпуску не опубликованы."
+            crate::tr!("settings.updates.no-notes")
         } else {
             release.notes()
         };
-        message(format!("{version_status} Последний выпуск {}.", release.tag()))
-            .child(
-                action(self.glass, "settings-updates-release", "Открыть выпуск на GitHub", 1_201)
-                    .disabled(!self.interactive)
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
+        message(crate::trf!(
+            "settings.updates.release-status",
+            version_status,
+            release = release.tag()
+        ))
+        .child(
+            action(
+                self.glass,
+                "settings-updates-release",
+                crate::tr!("settings.updates.open-release"),
+                1_201,
             )
-            .child("Подтверждённый установщик недоступен.")
-            .when_some(command, |body, command| {
-                let copy_label = if copied {
-                    "Команда скопирована"
-                } else {
-                    "Копировать команду"
-                };
-                body.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(space::XS))
-                        .child("Ручная установка на Ubuntu 24.04 x64. Скачайте DEB со страницы выпуска и запустите команду из папки с файлом.")
-                        .child(div().overflow_hidden().child(command.clone()))
-                        .child(
-                            action(self.glass, "settings-updates-copy-deb", copy_label, 1_202)
-                                .disabled(!self.interactive)
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
-                                    let _ = operation.update(cx, |state, cx| {
-                                        state.copied = true;
-                                        cx.notify();
-                                    });
-                                }),
-                        ),
-                )
-            })
-            .child(
+            .disabled(!self.interactive)
+            .on_click(move |_, _, cx| cx.open_url(&url)),
+        )
+        .child(crate::tr!("settings.updates.no-installer"))
+        .when_some(command, |body, command| {
+            let copy_label = if copied {
+                crate::tr!("settings.updates.copied")
+            } else {
+                crate::tr!("settings.updates.copy")
+            };
+            body.child(
                 div()
-                    .w_full()
                     .flex()
                     .flex_col()
                     .gap(px(space::XS))
+                    .child(crate::tr!("settings.updates.manual-install"))
+                    .child(div().overflow_hidden().child(command.clone()))
                     .child(
-                        heading("settings-updates-notes-heading", "Заметки к выпуску")
-                            .text_size(px(18.)),
-                    )
-                    .child(
-                        div()
-                            .id("settings-updates-notes")
-                            .min_w_0()
-                            .whitespace_normal()
-                            .overflow_hidden()
-                            .child(notes.to_owned()),
+                        action(self.glass, "settings-updates-copy-deb", copy_label, 1_202)
+                            .disabled(!self.interactive)
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
+                                let _ = operation.update(cx, |state, cx| {
+                                    state.copied = true;
+                                    cx.notify();
+                                });
+                            }),
                     ),
             )
+        })
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(space::XS))
+                .child(
+                    heading(
+                        "settings-updates-notes-heading",
+                        crate::tr!("settings.updates.notes"),
+                    )
+                    .text_size(px(18.)),
+                )
+                .child(
+                    div()
+                        .id("settings-updates-notes")
+                        .min_w_0()
+                        .whitespace_normal()
+                        .overflow_hidden()
+                        .child(notes.to_owned()),
+                ),
+        )
     }
 }
 
@@ -201,16 +217,18 @@ fn message(label: impl Into<gpui::SharedString>) -> Div {
 fn error_message(error: CheckError) -> &'static str {
     match error {
         CheckError::Network => {
-            "Не удалось получить список выпусков GitHub. Проверьте соединение и повторите попытку."
+            crate::tr!("settings.updates.network-error")
         }
         CheckError::HttpStatus(403 | 429) => {
-            "GitHub временно ограничил запросы. Повторите попытку позже."
+            crate::tr!("settings.updates.rate-limited")
         }
         CheckError::HttpStatus(_) => {
-            "GitHub не предоставил список выпусков. Повторите попытку позже."
+            crate::tr!("settings.updates.no-response")
         }
-        CheckError::IncompleteResponse => "Список выпусков GitHub превышает допустимый объём.",
-        CheckError::InvalidResponse => "GitHub вернул список выпусков в неизвестном формате.",
-        CheckError::UnsupportedInstalledVersion => "Формат установленной версии не поддерживается.",
+        CheckError::IncompleteResponse => crate::tr!("settings.updates.large-response"),
+        CheckError::InvalidResponse => crate::tr!("settings.updates.invalid-response"),
+        CheckError::UnsupportedInstalledVersion => {
+            crate::tr!("settings.updates.unsupported-version")
+        }
     }
 }

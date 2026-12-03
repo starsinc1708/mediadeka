@@ -1,3 +1,5 @@
+use crate::{tr, trf};
+
 use std::{path::PathBuf, time::Duration};
 
 use gpui::{
@@ -8,7 +10,7 @@ use gpui::{
 use guise::{VideoFrame, VideoView};
 
 use crate::playback::video::{
-    Checkpoint, Command, Session, Snapshot, Status,
+    Checkpoint, Command, PlaybackError, Session, Snapshot, Status,
     source::{TorrServerStream, VideoSource},
 };
 
@@ -64,7 +66,7 @@ impl MainView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Выберите локальный видеофайл".into()),
+            prompt: Some(tr!("video.choose-file").into()),
         });
         self.local_video.picker = Some(cx.spawn_in(window, async move |view, cx| {
             let result = paths.await;
@@ -108,11 +110,7 @@ impl MainView {
         if !self.shared_room_transition_active() {
             return false;
         }
-        open_error(
-            window,
-            cx,
-            "Чтобы открыть видео, отмените подключение или выйдите из комнаты.",
-        );
+        open_error(window, cx, tr!("video.leave-room-first"));
         true
     }
 
@@ -129,9 +127,10 @@ impl MainView {
         self.autoplay_player_changed(cx);
         self.local_video.picker = Some(cx.spawn_in(window, async move |view, cx| {
             let stopped = match stopped {
-                Some(stopped) => stopped.recv().await.unwrap_or_else(|_| {
-                    Err("Музыкальный плеер не подтвердил остановку звука.".into())
-                }),
+                Some(stopped) => stopped
+                    .recv()
+                    .await
+                    .unwrap_or_else(|_| Err(tr!("video.stop-audio-error").into())),
                 None => Ok(None),
             };
             let _ = view.update_in(cx, |view, window, cx| {
@@ -163,11 +162,24 @@ impl MainView {
 pub(in crate::ui) fn open_error(window: &mut Window, cx: &mut App, error: &str) {
     drop(window.prompt(
         PromptLevel::Critical,
-        "Не удалось открыть видео",
+        tr!("video.open-error"),
         Some(error),
-        &["Закрыть"],
+        &[tr!("video.close")],
         cx,
     ));
+}
+
+fn video_error_label(error: &PlaybackError) -> String {
+    match error {
+        PlaybackError::Start(error) => trf!("video.start-error", error),
+        PlaybackError::OpenFile(error) => trf!("video.open-file-error", error),
+        PlaybackError::FileRequired => tr!("video.file-required").to_owned(),
+        PlaybackError::InvalidPath => tr!("video.invalid-path").to_owned(),
+        PlaybackError::OpenRelay => tr!("video.open-relay-error").to_owned(),
+        PlaybackError::FrameTimeout => tr!("video.frame-timeout").to_owned(),
+        PlaybackError::EngineStopped => tr!("video.engine-stopped").to_owned(),
+        PlaybackError::Backend(error) => trf!("video.engine-error", error),
+    }
 }
 
 struct VideoWindow {
@@ -176,7 +188,7 @@ struct VideoWindow {
     status: Snapshot,
     focus: FocusHandle,
     closing: bool,
-    notice: Option<String>,
+    busy: bool,
     save_error: Option<String>,
     quit_save: Option<Subscription>,
 }
@@ -192,7 +204,7 @@ impl VideoWindow {
             VideoSource::File(path) => path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .unwrap_or("Локальное видео"),
+                .unwrap_or(tr!("video.local-title")),
             VideoSource::TorrServer(_) => "TorrServer",
         };
         let bounds = Bounds::centered(None, size(px(880.), px(560.)), cx);
@@ -246,7 +258,7 @@ impl VideoWindow {
         let playback = match backend {
             Ok(playback) => Some(playback),
             Err(error) => {
-                status.status = Status::Error(format!("Не удалось запустить видео: {error}"));
+                status.status = Status::Error(PlaybackError::Start(error.to_string()));
                 None
             }
         };
@@ -307,7 +319,7 @@ impl VideoWindow {
             status,
             focus,
             closing: false,
-            notice: None,
+            busy: false,
             save_error: None,
             quit_save: Some(quit_save),
         }
@@ -367,7 +379,7 @@ impl VideoWindow {
                 Ok(()) => window.remove_window(),
                 Err(error) => {
                     view.closing = false;
-                    view.save_error = Some(format!("Не удалось сохранить позицию: {error}"));
+                    view.save_error = Some(error.to_string());
                     cx.notify();
                 }
             });
@@ -387,7 +399,7 @@ impl VideoWindow {
             .playback
             .as_ref()
             .is_some_and(|playback| playback.send(command));
-        self.notice = (!sent).then(|| "Видеоплеер занят. Повторите действие.".into());
+        self.busy = !sent;
         cx.notify();
         sent
     }
@@ -401,24 +413,28 @@ impl Render for VideoWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ready = self.status.status == Status::Ready && !self.closing;
         let play = if self.status.paused || self.status.ended {
-            "Воспроизвести"
+            tr!("video.play")
         } else {
-            "Пауза"
+            tr!("video.pause")
         };
         let fullscreen = if window.is_fullscreen() {
-            "Выйти из полноэкранного режима"
+            tr!("video.exit-fullscreen")
         } else {
-            "На весь экран"
+            tr!("video.fullscreen")
         };
         let position = self.status.position_ms as f64 / 1000.;
         let duration = self.status.duration_ms as f64 / 1000.;
         let message = if self.closing {
-            Some("Сохраняется позиция…")
+            Some(tr!("video.saving-position").to_owned())
         } else {
             match &self.status.status {
-                Status::Loading => Some("Загрузка видео…"),
-                Status::Error(error) => Some(error.as_str()),
-                _ => self.save_error.as_deref().or(self.notice.as_deref()),
+                Status::Loading => Some(tr!("video.loading").to_owned()),
+                Status::Error(error) => Some(video_error_label(error)),
+                _ => self
+                    .save_error
+                    .as_ref()
+                    .map(|error| trf!("video.save-error", error))
+                    .or_else(|| self.busy.then(|| tr!("video.busy").to_owned())),
             }
         };
         div()
@@ -451,15 +467,19 @@ impl Render for VideoWindow {
                     .id("video-status")
                     .role(Role::Status)
                     .px(px(space::MD))
-                    .child(message.to_owned())
+                    .child(message)
             }))
             .when(self.save_error.is_some(), |view| {
                 view.child(
                     div().px(px(space::SM)).child(
-                        video_button("video-close-without-saving", "Закрыть без сохранения", 4)
-                            .on_activate(
-                                cx.listener(|view, _, window, _| view.close_without_saving(window)),
-                            ),
+                        video_button(
+                            "video-close-without-saving",
+                            tr!("video.close-without-saving"),
+                            4,
+                        )
+                        .on_activate(
+                            cx.listener(|view, _, window, _| view.close_without_saving(window)),
+                        ),
                     ),
                 )
             })
@@ -487,7 +507,7 @@ impl Render for VideoWindow {
                     )
                     .child(slider(
                         "video-seek",
-                        "Позиция видео",
+                        tr!("video.position"),
                         1,
                         Slider {
                             min: 0.,
@@ -513,9 +533,9 @@ impl Render for VideoWindow {
                         video_button(
                             "video-close",
                             if self.save_error.is_some() {
-                                "Повторить сохранение"
+                                tr!("video.retry-save")
                             } else {
-                                "Закрыть"
+                                tr!("video.close")
                             },
                             3,
                         )

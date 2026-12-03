@@ -59,7 +59,7 @@ pub(crate) fn set_playlist_visibility(
     let (kind, current) = read_owned(&agent, token, user, id, cancelled)?.ok_or_else(|| {
         ProviderError::new(
             ErrorKind::Rejected,
-            "Яндекс Музыка не подтвердила возможность изменить видимость этого плейлиста.",
+            crate::tr!("provider.yandex.playlist-visibility-unverified"),
         )
     })?;
     if current == visibility {

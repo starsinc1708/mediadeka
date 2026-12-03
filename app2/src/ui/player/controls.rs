@@ -21,7 +21,6 @@ use crate::ui::{
 // Match the large play button in the transport row.
 pub(super) const LISTENING_COVER_ORDER: isize = 599;
 const LISTENING_TOOL_ORDER: isize = 612;
-const LISTENING_TOOLTIP: &str = "Полноэкранное прослушивание · Ctrl+L";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::ui) enum ControlKind {
@@ -162,9 +161,9 @@ impl PlayerBar {
             button(
                 "player-listening",
                 if self.listening_presentation {
-                    "Выйти из полноэкранного прослушивания"
+                    crate::tr!("player.exit-full-screen")
                 } else {
-                    "Сейчас играет · открыть на весь экран"
+                    crate::tr!("player.open-full-screen")
                 },
                 LISTENING_COVER_ORDER,
             )
@@ -176,7 +175,7 @@ impl PlayerBar {
             .flex_none()
             .rounded(px(7.))
             .justify_center()
-            .tooltip(guise::tooltip(LISTENING_TOOLTIP))
+            .tooltip(guise::tooltip(crate::tr!("player.full-screen-shortcut")))
             .when(
                 !self.listening_presentation && self.current().is_some(),
                 |cover| {
@@ -198,7 +197,7 @@ impl PlayerBar {
     pub(super) fn listening_tool(&self, cx: &Context<Self>) -> ActionIcon {
         compact_control(
             "player-listening",
-            "Полноэкранное прослушивание",
+            crate::tr!("player.full-screen"),
             IconName::Maximize2,
             LISTENING_TOOL_ORDER,
             true,

@@ -85,7 +85,7 @@ impl MainView {
         providers.extend(filters.sources.iter().copied());
         let source_controls = std::iter::once((
             "artist-source-all".to_owned(),
-            "Все площадки",
+            crate::tr!("catalog.all-services"),
             Filter::Source(None),
         ))
         .chain(providers.into_iter().map(|provider| {
@@ -96,15 +96,19 @@ impl MainView {
             )
         }));
         let type_controls = [
-            ("artist-type-all", "Все типы", Filter::Kind(None)),
+            (
+                "artist-type-all",
+                crate::tr!("catalog.all-types"),
+                Filter::Kind(None),
+            ),
             (
                 "artist-type-album",
-                "Альбомы",
+                crate::tr!("library.albums"),
                 Filter::Kind(Some(ReleaseKind::Album)),
             ),
             (
                 "artist-type-single",
-                "Синглы",
+                crate::tr!("catalog.singles"),
                 Filter::Kind(Some(ReleaseKind::Single)),
             ),
             ("artist-type-ep", "EP", Filter::Kind(Some(ReleaseKind::Ep))),
@@ -116,7 +120,7 @@ impl MainView {
             .flex_col()
             .gap(px(5.))
             .child(filter_row(
-                "Площадки",
+                crate::tr!("library.services-column"),
                 source_controls
                     .enumerate()
                     .map(|(index, (id, name, filter))| {
@@ -124,7 +128,7 @@ impl MainView {
                     }),
             ))
             .child(filter_row(
-                "Тип релиза",
+                crate::tr!("catalog.release-type"),
                 type_controls
                     .into_iter()
                     .enumerate()
@@ -133,11 +137,11 @@ impl MainView {
                     }),
             ))
             .child(filter_row(
-                "Сортировка",
+                crate::tr!("library.sort"),
                 [
                     self.artist_filter(
                         "artist-sort-newest",
-                        "Сначала новые",
+                        crate::tr!("catalog.newest-first"),
                         Filter::Order(false),
                         386,
                         filters,
@@ -145,7 +149,7 @@ impl MainView {
                     ),
                     self.artist_filter(
                         "artist-sort-oldest",
-                        "Сначала ранние",
+                        crate::tr!("catalog.oldest-first"),
                         Filter::Order(true),
                         387,
                         filters,
@@ -153,7 +157,7 @@ impl MainView {
                     ),
                     self.artist_filter(
                         "artist-filter-reset",
-                        "Сбросить",
+                        crate::tr!("action.reset"),
                         Filter::Reset,
                         388,
                         filters,
@@ -247,25 +251,50 @@ impl MainView {
                     ))
                     .into_any_element()
             };
-        Some(div().child(div().id("artist-discography").accessibility_id("artist-discography")
-            .role(Role::Group).aria_label("Дискография")
-            .flex().flex_col().gap(px(10.))
-            .child(heading("music-object-releases", "Дискография").text_size(px(22.)))
-            .child(controls)
-            .when(release_count == 0, |section| {
-                let message = if profile.releases.is_empty() && self.music_request_pending() {
-                    "Загружаем релизы…"
-                } else if filters != &ReleaseFilters::default() {
-                    "Нет релизов по этим фильтрам. Сбросьте фильтры, чтобы показать все релизы."
-                } else {
-                    "Доступных релизов пока нет."
-                };
-                section.child(div().id("artist-discography-empty").accessibility_id("artist-discography-empty")
-                    .role(Role::Label).aria_label(message).text_color(secondary()).child(message))
-            })
-            .child(div().id("artist-release-cards")
-                .when(release_count > LARGE_SECTION, |grid| grid.tab_index(400).tab_group().tab_stop(false))
-                .child(cards))))
+        Some(
+            div().child(
+                div()
+                    .id("artist-discography")
+                    .accessibility_id("artist-discography")
+                    .role(Role::Group)
+                    .aria_label(crate::tr!("catalog.discography"))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(
+                        heading("music-object-releases", crate::tr!("catalog.discography"))
+                            .text_size(px(22.)),
+                    )
+                    .child(controls)
+                    .when(release_count == 0, |section| {
+                        let message = if profile.releases.is_empty() && self.music_request_pending()
+                        {
+                            crate::tr!("catalog.loading-releases")
+                        } else if filters != &ReleaseFilters::default() {
+                            crate::tr!("catalog.no-filtered-releases")
+                        } else {
+                            crate::tr!("catalog.no-releases")
+                        };
+                        section.child(
+                            div()
+                                .id("artist-discography-empty")
+                                .accessibility_id("artist-discography-empty")
+                                .role(Role::Label)
+                                .aria_label(message)
+                                .text_color(secondary())
+                                .child(message),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("artist-release-cards")
+                            .when(release_count > LARGE_SECTION, |grid| {
+                                grid.tab_index(400).tab_group().tab_stop(false)
+                            })
+                            .child(cards),
+                    ),
+            ),
+        )
     }
 
     fn artist_filter(
@@ -327,7 +356,7 @@ impl MainView {
         let edge = if compact { 112. } else { 144. };
         let title = first.display_title();
         let provider = first.object.provider;
-        let play_name = format!("Слушать {title} · {}", provider.display_name());
+        let play_name = crate::trf!("catalog.play-on", title, service = provider.display_name());
         let cover = fluid_cover(
             first.item.artwork.as_deref(),
             Some(Seed::object(&first.object)),
@@ -359,8 +388,8 @@ impl MainView {
                     .child(title),
             );
         let kind = match release.kind {
-            Some(ReleaseKind::Album) => Some("Альбом"),
-            Some(ReleaseKind::Single) => Some("Сингл"),
+            Some(ReleaseKind::Album) => Some(crate::tr!("track.album")),
+            Some(ReleaseKind::Single) => Some(crate::tr!("catalog.single")),
             Some(ReleaseKind::Ep) => Some("EP"),
             None => None,
         };
@@ -390,10 +419,10 @@ impl MainView {
         };
         let sources = others.enumerate().map(|(index, variant)| {
             let provider = variant.object.provider;
-            let name = format!(
-                "Открыть {} · {}",
-                variant.display_title(),
-                provider.display_name()
+            let name = crate::trf!(
+                "catalog.open-release-by-name",
+                title = variant.display_title(),
+                subtitle = provider.display_name()
             );
             let id = source_id(variant);
             let action = self

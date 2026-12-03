@@ -138,8 +138,16 @@ impl MainView {
             return None;
         }
         let rows = [
-            ("music-track-writers", "Авторы", &credits.writers),
-            ("music-track-producers", "Продюсеры", &credits.producers),
+            (
+                "music-track-writers",
+                crate::tr!("track.writers"),
+                &credits.writers,
+            ),
+            (
+                "music-track-producers",
+                crate::tr!("track.producers"),
+                &credits.producers,
+            ),
         ]
         .into_iter()
         .filter(|(_, _, names)| !names.is_empty());
@@ -150,7 +158,7 @@ impl MainView {
                     .id("music-track-credits")
                     .accessibility_id("music-track-credits")
                     .role(Role::Group)
-                    .aria_label("Кредиты Genius")
+                    .aria_label(crate::tr!("track.genius-credits"))
                     .flex()
                     .flex_col()
                     .gap(px(4.))

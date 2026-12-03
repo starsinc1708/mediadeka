@@ -216,7 +216,7 @@ pub struct ProviderError {
 pub(crate) fn worker_stopped() -> ProviderError {
     ProviderError::new(
         ErrorKind::Unavailable,
-        "Обработчик источника остановился. Повторите запрос.",
+        crate::tr!("provider.worker-stopped"),
     )
 }
 
@@ -316,7 +316,7 @@ pub fn sign_in(
         ) => opensubsonic::sign_in(&server, &username, auth, cancelled),
         _ => Err(ProviderError::new(
             ErrorKind::InvalidInput,
-            "Способ входа недоступен для этой площадки.",
+            crate::tr!("provider.unsupported-sign-in"),
         )),
     };
     transport::check_cancelled(cancelled)?;
@@ -324,6 +324,15 @@ pub fn sign_in(
 }
 
 pub fn guest_home(cancelled: &AtomicBool) -> Result<Home, ProviderError> {
+    #[cfg(all(windows, feature = "capture"))]
+    if std::env::var("MEDIADEKA_LOCALIZATION_CAPTURE").as_deref() == Ok("1") {
+        transport::check_cancelled(cancelled)?;
+        return Ok(Home {
+            title: "Mediadeka".into(),
+            items: Vec::new(),
+            sections: Vec::new(),
+        });
+    }
     youtube::home(None, cancelled)
 }
 
@@ -336,7 +345,7 @@ pub fn restore(
     if provider != credentials.provider() {
         return Err(ProviderError::new(
             ErrorKind::InvalidInput,
-            "Данные подключения принадлежат другой площадке.",
+            crate::tr!("provider.wrong-service"),
         ));
     }
     match provider {

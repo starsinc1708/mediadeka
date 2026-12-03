@@ -29,7 +29,7 @@ impl GeniusSettings {
         let token = cx.new(|cx| {
             TextInput::new(cx)
                 .id("settings-genius-token")
-                .placeholder("Client Access Token")
+                .placeholder(crate::tr!("settings.genius.token-placeholder"))
                 .password(true)
                 .max_length(2_000)
                 .tab_order(720)
@@ -72,7 +72,7 @@ impl MainView {
     fn submit_genius_settings(&mut self, cx: &mut Context<Self>) {
         let token = self.genius_settings.token.read(cx).text();
         if token.trim().is_empty() {
-            self.genius_settings.error = Some("Введите Client Access Token Genius.".into());
+            self.genius_settings.error = Some(crate::tr!("settings.genius.token-required").into());
             cx.notify();
             return;
         }
@@ -124,9 +124,9 @@ impl MainView {
                     .text_size(px(13.))
                     .text_color(theme(cx).dimmed())
                     .child(if settings.connected == Some(true) {
-                        "Подключён · пояснения к тексту и сведения об авторах"
+                        crate::tr!("settings.genius.connected")
                     } else {
-                        "Пояснения к тексту и сведения об авторах"
+                        crate::tr!("settings.genius.description")
                     }),
             )
             .when_some(settings.connected, |group, connected| {
@@ -143,9 +143,9 @@ impl MainView {
                                         Button::new(
                                             "settings-genius-connect",
                                             if connected {
-                                                "Заменить токен"
+                                                crate::tr!("settings.genius.replace-token")
                                             } else {
-                                                "Подключить"
+                                                crate::tr!("settings.genius.connect")
                                             },
                                         )
                                         .size(Size::Xs)
@@ -162,9 +162,12 @@ impl MainView {
                                 actions.child(
                                     ControlVariant::TextAction
                                         .text_button(
-                                            Button::new("settings-genius-disconnect", "Отключить")
-                                                .size(Size::Xs)
-                                                .variant(Variant::Default),
+                                            Button::new(
+                                                "settings-genius-disconnect",
+                                                crate::tr!("settings.genius.disconnect"),
+                                            )
+                                            .size(Size::Xs)
+                                            .variant(Variant::Default),
                                             glass,
                                         )
                                         .tab_order(722)
@@ -182,7 +185,7 @@ impl MainView {
             .when(busy, |group| {
                 group.child(status(
                     "settings-genius-loading",
-                    "Проверяем подключение Genius…",
+                    crate::tr!("settings.genius.connecting"),
                 ))
             })
             .when_some(settings.error.as_ref(), |group, error| {
@@ -192,9 +195,12 @@ impl MainView {
                         group.child(
                             ControlVariant::TextAction
                                 .text_button(
-                                    Button::new("settings-genius-retry", "Повторить")
-                                        .size(Size::Xs)
-                                        .variant(Variant::Default),
+                                    Button::new(
+                                        "settings-genius-retry",
+                                        crate::tr!("settings.genius.retry"),
+                                    )
+                                    .size(Size::Xs)
+                                    .variant(Variant::Default),
                                     glass,
                                 )
                                 .tab_order(720)

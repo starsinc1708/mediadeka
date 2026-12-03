@@ -184,7 +184,7 @@ impl Hero {
             .id("music-object-artwork")
             .accessibility_id("music-object-artwork")
             .role(Role::Image)
-            .aria_label("Обложка")
+            .aria_label(crate::tr!("catalog.cover-art"))
             .layer_scale(scale);
         let artwork = shared_artwork(
             artwork,
@@ -208,7 +208,7 @@ impl Hero {
             .id("music-object-artwork")
             .accessibility_id("music-object-artwork")
             .role(Role::Image)
-            .aria_label("Обложка");
+            .aria_label(crate::tr!("catalog.cover-art"));
         let artwork = shared_artwork(
             artwork,
             HERO_ARTWORK_SPAN,

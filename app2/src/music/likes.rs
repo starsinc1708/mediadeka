@@ -1,3 +1,5 @@
+use crate::tr;
+
 use std::{
     sync::{
         Arc,
@@ -179,7 +181,7 @@ pub(crate) fn destinations_for_recordings(
         let profile = summary.profile.id;
         let state = (|| {
             let Some(account) = store.account(provider, &profile).map_err(message)? else {
-                return Err("Подключение изменилось.".into());
+                return Err(tr!("playlist-backend.account-changed").into());
             };
             let mut references = links.iter().filter_map(|(a, b)| {
                 let other = if a == &subject.identity {
@@ -312,8 +314,13 @@ pub(crate) fn check_remote(
     recording: &Match,
     cancelled: &AtomicBool,
 ) -> Result<bool, String> {
-    let provider = destination.provider.ok_or("Не выбрана площадка.")?;
-    let profile = destination.profile.as_deref().ok_or("Не выбран профиль.")?;
+    let provider = destination
+        .provider
+        .ok_or(tr!("likes.backend.no-provider"))?;
+    let profile = destination
+        .profile
+        .as_deref()
+        .ok_or(tr!("likes.backend.no-profile"))?;
     let (account, credentials) = remote_account_access(store, provider, profile, cancelled)?;
     let recording = native_match(store, &account, recording, cancelled)?;
     let contains = |account: &Account, credentials: &Credentials| {
@@ -372,22 +379,27 @@ pub(crate) fn stage_remote_intent(
     liked: bool,
     cancelled: &AtomicBool,
 ) -> Result<RemoteIntent, String> {
-    let provider = destination.provider.ok_or("Не выбрана площадка.")?;
-    let profile = destination.profile.as_deref().ok_or("Не выбран профиль.")?;
+    let provider = destination
+        .provider
+        .ok_or(tr!("likes.backend.no-provider"))?;
+    let profile = destination
+        .profile
+        .as_deref()
+        .ok_or(tr!("likes.backend.no-profile"))?;
     if recording.reference.provider != provider {
-        return Err("Запись принадлежит другой площадке.".into());
+        return Err(tr!("likes.backend.wrong-provider").into());
     }
     let account = store
         .account(provider, profile)
         .map_err(message)?
-        .ok_or("Подключение изменилось.")?;
+        .ok_or(tr!("playlist-backend.account-changed"))?;
     let resolve = needs_native_match(recording);
     let mut recording = native_match(store, &account, recording, cancelled)?;
     if needs_native_match(&recording) {
-        return Err("SoundCloud не вернул идентификатор записи.".into());
+        return Err(tr!("likes.backend.missing-soundcloud-id").into());
     }
     if cancelled.load(Ordering::Relaxed) {
-        return Err("Сохранение отменено.".into());
+        return Err(tr!("likes.backend.cancelled").into());
     }
     recording.track.id.clone_from(&recording.reference.id);
     let target = LikeIdentity {
@@ -434,10 +446,9 @@ pub(crate) fn set_remote(
         .lock_remote_like_send(&target, cancelled)
         .map_err(message)?;
     if cancelled.load(Ordering::Relaxed) {
-        return Err("Сохранение отменено.".to_owned().into());
+        return Err(tr!("likes.backend.cancelled").to_owned().into());
     }
-    let _guard = guard
-        .ok_or_else(|| "Отметка ожидает отправки. Другая отправка ещё выполняется.".to_owned())?;
+    let _guard = guard.ok_or_else(|| tr!("likes.backend.send-pending").to_owned())?;
     let (mut account, mut credentials) =
         remote_account_access(store, provider, profile, cancelled)?;
     if explicit_match {
@@ -501,7 +512,7 @@ fn native_match(
         )
         .refresh(cancelled)
         .map_err(message)?;
-        return candidate((*page).clone()).ok_or("SoundCloud не вернул запись.".into());
+        return candidate((*page).clone()).ok_or(tr!("likes.backend.soundcloud-no-track").into());
     }
     Ok(recording.clone())
 }
@@ -514,11 +525,11 @@ fn account_access(
     let account = store
         .account(provider, id)
         .map_err(message)?
-        .ok_or("Подключение изменилось.")?;
+        .ok_or(tr!("playlist-backend.account-changed"))?;
     let credentials = store
         .credentials(&account)
         .map_err(message)?
-        .ok_or("Подтвердите вход заново.")?;
+        .ok_or(tr!("likes.backend.sign-in-again"))?;
     Ok((account, credentials))
 }
 

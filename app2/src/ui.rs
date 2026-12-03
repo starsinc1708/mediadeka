@@ -48,7 +48,7 @@ use gpui::{
 use guise::{Icon, IconName};
 
 use crate::{
-    appearance::{Appearance, TrackColumnVisibility, TrackDensity},
+    appearance::{Appearance, StartupPreferences, TrackColumnVisibility, TrackDensity},
     state::{Intent, Screen, State},
 };
 use assets::provider_index;
@@ -119,8 +119,8 @@ pub fn application() -> Application {
 }
 
 pub fn run_desktop() {
-    Appearance::preload();
-    let appearance = Appearance::startup();
+    StartupPreferences::preload();
+    let preferences = StartupPreferences::startup();
     let _soloist = crate::soloist::Lifetime;
     application().run(move |cx| {
         #[cfg(target_os = "macos")]
@@ -129,7 +129,7 @@ pub fn run_desktop() {
             cx.on_app_quit(|_| crate::runtime::disk().spawn(crate::soloist::shutdown))
                 .detach();
         }
-        match open_window(cx, INITIAL_SIZE, WindowOpening::Visible, None, appearance) {
+        match open_window(cx, INITIAL_SIZE, WindowOpening::Visible, None, preferences) {
             Ok(handle) => {
                 let _ = handle.update(cx, |_, window, cx| {
                     cx.on_next_frame(window, |_, window, cx| {
@@ -152,13 +152,13 @@ pub fn run_desktop() {
 }
 
 pub fn open_main_window(cx: &mut App) -> gpui::Result<WindowHandle<MainView>> {
-    Appearance::preload();
+    StartupPreferences::preload();
     open_window(
         cx,
         INITIAL_SIZE,
         WindowOpening::Visible,
         None,
-        Appearance::startup(),
+        StartupPreferences::startup(),
     )
 }
 
@@ -167,13 +167,13 @@ pub fn open_capture_window(
     cx: &mut App,
     layout: CaptureLayout,
 ) -> gpui::Result<WindowHandle<MainView>> {
-    Appearance::preload();
+    StartupPreferences::preload();
     open_window(
         cx,
         (layout.width, layout.height),
         WindowOpening::Offscreen,
         Some(layout.reduced_motion),
-        Appearance::startup(),
+        StartupPreferences::startup(),
     )
 }
 
@@ -259,13 +259,13 @@ pub fn open_capture_window_for_native_resize(
     cx: &mut App,
     layout: CaptureLayout,
 ) -> gpui::Result<WindowHandle<MainView>> {
-    Appearance::preload();
+    StartupPreferences::preload();
     open_window(
         cx,
         (layout.width, layout.height),
         WindowOpening::OffscreenWithNativeSizing,
         Some(layout.reduced_motion),
-        Appearance::startup(),
+        StartupPreferences::startup(),
     )
 }
 
@@ -276,13 +276,13 @@ pub fn open_capture_window_visible(
     cx: &mut App,
     layout: CaptureLayout,
 ) -> gpui::Result<WindowHandle<MainView>> {
-    Appearance::preload();
+    StartupPreferences::preload();
     open_window(
         cx,
         (layout.width, layout.height),
         WindowOpening::Visible,
         Some(layout.reduced_motion),
-        Appearance::startup(),
+        StartupPreferences::startup(),
     )
 }
 
@@ -299,8 +299,12 @@ fn open_window(
     (width, height): (f32, f32),
     opening: WindowOpening,
     fixed_motion: Option<bool>,
-    appearance: Appearance,
+    StartupPreferences {
+        appearance,
+        language,
+    }: StartupPreferences,
 ) -> gpui::Result<WindowHandle<MainView>> {
+    settings::install_language(cx, language);
     let visible = matches!(opening, WindowOpening::Visible);
     crate::runtime::mark_foreground_thread();
     let opened = Instant::now();
@@ -402,6 +406,7 @@ pub struct MainView {
     track_column_visibility: TrackColumnVisibility,
     appearance_error: Option<String>,
     appearance_writes: appearance::Writes,
+    language_settings: settings::LanguageSettings,
     appearance_notice: Option<String>,
     gallery_open: bool,
     appearance_quality_select: components::overlay::Select,
@@ -670,6 +675,7 @@ impl MainView {
             track_column_visibility: Default::default(),
             appearance_error: None,
             appearance_writes: appearance::Writes::default(),
+            language_settings: settings::LanguageSettings::default(),
             appearance_notice: None,
             gallery_open: false,
             appearance_quality_select: components::overlay::Select::new(830, cx),
@@ -993,7 +999,7 @@ impl MainView {
             .id("boot-splash")
             .accessibility_id("boot-splash")
             .role(Role::Status)
-            .aria_label("Mediadeka загружается")
+            .aria_label(crate::tr!("app.loading"))
             .size_full()
             .flex()
             .flex_col()
@@ -1013,7 +1019,7 @@ impl MainView {
                 div()
                     .text_size(px(12.))
                     .text_color(rgb(muted))
-                    .child("Загрузка…"),
+                    .child(crate::tr!("status.loading")),
             )
     }
 }
@@ -1257,14 +1263,14 @@ fn chrome(window: &Window, cx: &Context<MainView>) -> impl IntoElement {
 fn window_controls(window: &Window, cx: &Context<MainView>) -> Div {
     let (maximize_name, maximize_icon) = if window.is_maximized() {
         (
-            "Восстановить",
+            crate::tr!("window.restore"),
             Icon::new(IconName::Copy)
                 .pixel_size(px(17.))
                 .color(primary()),
         )
     } else {
         (
-            "Развернуть",
+            crate::tr!("window.maximize"),
             Icon::new(IconName::Square)
                 .pixel_size(px(17.))
                 .color(primary()),
@@ -1277,7 +1283,7 @@ fn window_controls(window: &Window, cx: &Context<MainView>) -> Div {
         .child(
             components::music::compact_control(
                 "open-mini-player",
-                "Открыть мини-плеер",
+                crate::tr!("window.open-mini"),
                 IconName::PictureInPicture2,
                 98,
                 true,
@@ -1290,7 +1296,7 @@ fn window_controls(window: &Window, cx: &Context<MainView>) -> Div {
         .child(
             chrome_button(
                 "diagnostics",
-                "Диагностика",
+                crate::tr!("window.diagnostics"),
                 svg()
                     .path("diagnostics.svg")
                     .size(px(17.))
@@ -1303,7 +1309,7 @@ fn window_controls(window: &Window, cx: &Context<MainView>) -> Div {
         .child(
             chrome_button(
                 "minimize",
-                "Свернуть",
+                crate::tr!("window.minimize"),
                 Icon::new(IconName::Minus)
                     .pixel_size(px(17.))
                     .color(primary()),
@@ -1318,7 +1324,7 @@ fn window_controls(window: &Window, cx: &Context<MainView>) -> Div {
         .child(
             chrome_button(
                 "close",
-                "Закрыть",
+                crate::tr!("window.close"),
                 Icon::new(IconName::X).pixel_size(px(17.)).color(primary()),
                 102,
             )

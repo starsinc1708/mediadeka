@@ -45,13 +45,16 @@ pub(in crate::providers) fn home(
     };
     shelf(
         &mut home,
-        "Недавние альбомы",
+        crate::localization::text_for(
+            crate::localization::Locale::Russian,
+            "home.opensubsonic-recent",
+        ),
         HomeSectionStyle::Releases,
         album_items,
     );
     shelf(
         &mut home,
-        "Плейлисты",
+        crate::localization::text_for(crate::localization::Locale::Russian, "library.playlists"),
         HomeSectionStyle::Collections,
         playlists,
     );

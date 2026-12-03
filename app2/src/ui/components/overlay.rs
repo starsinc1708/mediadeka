@@ -947,7 +947,7 @@ impl Select {
                     .tab_stop(false)
                     .cursor_default()
                     .opacity(0.55)
-                    .aria_description("Недоступно")
+                    .aria_description(crate::tr!("status.unavailable"))
             });
         self.bounds
             .capture(trigger)
@@ -1070,7 +1070,8 @@ impl Select {
                         } else {
                             // Keep the row and its explanation in the tree
                             // with a disabled state and no activation action.
-                            let reason = description.unwrap_or_else(|| "Недоступно".into());
+                            let reason = description
+                                .unwrap_or_else(|| crate::tr!("status.unavailable").into());
                             let row = button(id, label.clone(), self.order + 1 + index as isize)
                                 .tab_stop(false)
                                 .role(Role::MenuItem)

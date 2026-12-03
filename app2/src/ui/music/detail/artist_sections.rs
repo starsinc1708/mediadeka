@@ -30,10 +30,10 @@ enum Section {
 impl Section {
     fn label(self) -> &'static str {
         match self {
-            Self::Tracks => "Треки",
-            Self::Releases => "Релизы",
-            Self::Related => "Похожие исполнители",
-            Self::Biography => "Об исполнителе",
+            Self::Tracks => crate::tr!("library.tracks"),
+            Self::Releases => crate::tr!("catalog.releases"),
+            Self::Related => crate::tr!("catalog.related-artists"),
+            Self::Biography => crate::tr!("catalog.biography"),
         }
     }
 
@@ -183,7 +183,7 @@ impl RenderOnce for ArtistSections {
                         .id("artist-section-navigation")
                         .accessibility_id("artist-section-navigation")
                         .role(Role::Navigation)
-                        .aria_label("Разделы исполнителя")
+                        .aria_label(crate::tr!("catalog.artist-sections"))
                         .flex()
                         .flex_wrap()
                         .gap(px(space::XS))
@@ -194,13 +194,18 @@ impl RenderOnce for ArtistSections {
                             tokens::RULE
                         }))
                         .child(
-                            section_link("artist-section-overview", "Обзор", 0, self.material)
-                                .on_activate(move |_, window, cx| {
-                                    (self.on_scroll)(cx);
-                                    if set_handle_offset(&self.scroll, Pixels::ZERO) {
-                                        window.refresh();
-                                    }
-                                }),
+                            section_link(
+                                "artist-section-overview",
+                                crate::tr!("catalog.overview"),
+                                0,
+                                self.material,
+                            )
+                            .on_activate(move |_, window, cx| {
+                                (self.on_scroll)(cx);
+                                if set_handle_offset(&self.scroll, Pixels::ZERO) {
+                                    window.refresh();
+                                }
+                            }),
                         )
                         .children(links),
                 )

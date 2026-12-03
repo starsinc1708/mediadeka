@@ -120,7 +120,7 @@ pub fn home(
     if home.items.is_empty() {
         return Err(ProviderError::new(
             ErrorKind::Unavailable,
-            "YouTube Music сейчас не показывает музыкальные подборки. Попробуйте ещё раз.",
+            crate::tr!("provider.youtube.feed-unavailable"),
         ));
     }
     Ok(home)
@@ -129,7 +129,7 @@ pub fn home(
 fn personal_feed_unavailable() -> ProviderError {
     ProviderError::new(
         ErrorKind::Unavailable,
-        "YouTube Music не подтвердил персональную подборку. Попробуйте ещё раз.",
+        crate::tr!("provider.youtube.personal-feed-unavailable"),
     )
 }
 
@@ -270,7 +270,7 @@ impl Feed {
 
     fn into_home(mut self) -> Home {
         let mut home = Home {
-            title: "Подборки YouTube Music".into(),
+            title: crate::localization::base_text("home.youtube-collections").into(),
             items: Vec::new(),
             sections: Vec::new(),
         };
@@ -284,7 +284,12 @@ impl Feed {
             .filter(|item| seen.insert(item.id.clone()))
             .take(HOME_LIMIT)
             .collect();
-        append(&mut home, "Быстрый выбор".into(), quick, true);
+        append(
+            &mut home,
+            crate::localization::base_text("home.quick-select").into(),
+            quick,
+            true,
+        );
 
         self.shelves.sort_by_key(|shelf| shelf.kind.order());
         for shelf in self.shelves.into_iter().take(SHELF_LIMIT) {

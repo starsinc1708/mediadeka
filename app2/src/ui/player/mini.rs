@@ -28,7 +28,6 @@ use crate::{
     },
 };
 
-const TITLE: &str = "Mediadeka — Мини-плеер";
 const INITIAL_SIZE: (f32, f32) = (420., 184.);
 const MIN_SIZE: (f32, f32) = (320., 160.);
 const SAVE_INTERVAL: Duration = Duration::from_millis(250);
@@ -44,6 +43,14 @@ pub(in crate::ui) struct MiniPlayerWindow {
 impl MiniPlayerWindow {
     pub(in crate::ui) fn restore(&mut self, geometry: Option<MiniPlayerGeometry>) {
         self.geometry = geometry;
+    }
+
+    pub(in crate::ui) fn refresh_language(&self, cx: &mut App) {
+        if let Some(window) = self.window {
+            let _ = window.update(cx, |_, window, _| {
+                window.set_window_title(crate::tr!("window.mini-title"));
+            });
+        }
     }
 
     pub(in crate::ui) fn is_saving(&self) -> bool {
@@ -73,7 +80,7 @@ impl MainView {
         self.mini_player.window = match result {
             Ok(window) => Some(window),
             Err(error) => {
-                let notice = format!("Не удалось открыть мини-плеер: {error}");
+                let notice = crate::trf!("player.mini-open-failed", error);
                 self.player
                     .update(cx, |player, cx| player.show_notice(notice, cx));
                 None
@@ -239,7 +246,7 @@ impl MiniPlayer {
             )
             .child(div().flex_1().min_w_0().child(slider_in_window(
                 "mini-player-progress",
-                "Позиция воспроизведения",
+                crate::tr!("player.position"),
                 4,
                 Slider {
                     value: position,
@@ -276,14 +283,14 @@ impl MiniPlayer {
                     .pl(px(tokens::space::MD))
                     .text_size(px(tokens::text::CAPTION))
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
-                    .child(TITLE),
+                    .child(crate::tr!("window.mini-title")),
             )
             .child(
                 ControlKind::Tool
                     .editorial_style(
                         compact_control(
                             "mini-player-close",
-                            "Закрыть мини-плеер",
+                            crate::tr!("player.close-mini-player"),
                             IconName::X,
                             5,
                             true,
@@ -306,12 +313,14 @@ impl Render for MiniPlayer {
         let player = self.player.read(cx);
         let track = player.current().map(|entry| &entry.track);
         let title = track
-            .map_or("Сейчас ничего не играет", |track| {
+            .map_or(crate::tr!("player.nothing-playing"), |track| {
                 track.title.as_str()
             })
             .to_owned();
         let artist = track
-            .map_or("Выберите трек", |track| track.artist.as_str())
+            .map_or(crate::tr!("player.pick-track"), |track| {
+                track.artist.as_str()
+            })
             .to_owned();
         let material = controls::material(cx);
         let panel = material.kind(Kind::SmokedGlass).style(Interaction::Rest);
@@ -394,7 +403,7 @@ impl Render for MiniPlayer {
                                 div()
                                     .id("mini-player-transport")
                                     .role(Role::Toolbar)
-                                    .aria_label("Управление воспроизведением")
+                                    .aria_label(crate::tr!("player.playback-controls"))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -446,22 +455,22 @@ impl Transport {
         match self {
             Self::Previous => (
                 "mini-player-previous",
-                "Предыдущий трек",
+                crate::tr!("player.label-previous"),
                 IconName::SkipBack,
                 1,
                 ControlKind::Transport,
             ),
             Self::PlayPause => {
                 let (label, icon) = match player.playback.status() {
-                    Status::Playing => ("Пауза", IconName::Pause),
-                    Status::Loading => ("Загрузка аудио", IconName::LoaderCircle),
-                    _ => ("Воспроизвести", IconName::Play),
+                    Status::Playing => (crate::tr!("action.pause"), IconName::Pause),
+                    Status::Loading => (crate::tr!("player.loading-audio"), IconName::LoaderCircle),
+                    _ => (crate::tr!("action.play"), IconName::Play),
                 };
                 ("mini-player-play", label, icon, 2, ControlKind::Primary)
             }
             Self::Next => (
                 "mini-player-next",
-                "Следующий трек",
+                crate::tr!("player.label-next"),
                 IconName::SkipForward,
                 3,
                 ControlKind::Transport,
@@ -547,7 +556,7 @@ fn mini_player_options(
         restore_position: origin.is_some(),
         window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
         titlebar: Some(TitlebarOptions {
-            title: Some(TITLE.into()),
+            title: Some(crate::tr!("window.mini-title").into()),
             ..Default::default()
         }),
         window_decorations: Some(WindowDecorations::Server),

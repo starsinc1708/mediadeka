@@ -41,7 +41,9 @@ pub(crate) enum PairProgress {
     Verifying,
 }
 
-const CANCELLED: &str = "РќР°СЃС‚СЂРѕР№РєР° Spotify Soloist РѕС‚РјРµРЅРµРЅР°.";
+fn setup_cancelled() -> &'static str {
+    crate::tr!("soloist.setup-cancelled")
+}
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 static RUNNING: Mutex<ManagedProcess> = Mutex::new(ManagedProcess {
@@ -94,17 +96,11 @@ pub(crate) fn seed_soloist_startup_capture(profile: &Path) -> std::io::Result<()
     let installed = profile.join("soloist");
     install::inspect(&installed)
         .map_err(std::io::Error::other)?
-        .ok_or_else(|| {
-            std::io::Error::other(
-                "Р’ С‚РµСЃС‚РѕРІРѕРј РїСЂРѕС„РёР»Рµ РѕС‚СЃСѓС‚СЃС‚РІСѓРµС‚ РїРѕРґС‚РІРµСЂР¶РґС‘РЅРЅР°СЏ СѓСЃС‚Р°РЅРѕРІРєР° Soloist.",
-            )
-        })?;
+        .ok_or_else(|| std::io::Error::other(crate::tr!("soloist.fixture-installation-missing")))?;
     let account = Store::open(profile)
         .and_then(|store| store.preferred_account(crate::providers::ProviderId::Spotify))
         .map_err(std::io::Error::other)?
-        .ok_or_else(|| {
-            std::io::Error::other("Р’ С‚РµСЃС‚РѕРІРѕРј РїСЂРѕС„РёР»Рµ РѕС‚СЃСѓС‚СЃС‚РІСѓРµС‚ РїРѕРґРєР»СЋС‡РµРЅРёРµ Spotify.")
-        })?;
+        .ok_or_else(|| std::io::Error::other(crate::tr!("soloist.fixture-account-missing")))?;
     pairing::seed_stale_pairing(&installed, &account.profile.id).map_err(std::io::Error::other)?;
     Ok(())
 }
@@ -147,7 +143,7 @@ pub(crate) fn install_for_profile(
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = account;
-        Err("Р”Р»СЏ СЌС‚РѕР№ СЃРёСЃС‚РµРјС‹ РЅРµС‚ СЃР±РѕСЂРєРё Spotify Soloist.".into())
+        Err(crate::tr!("soloist.system-unavailable").into())
     }
 }
 
@@ -161,8 +157,8 @@ pub(crate) fn pair_for_profile(
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     {
         let root = root()?;
-        let installed = install::inspect(&root)?
-            .ok_or("РЎРЅР°С‡Р°Р»Р° СѓСЃС‚Р°РЅРѕРІРёС‚Рµ Spotify Soloist.")?;
+        let installed =
+            install::inspect(&root)?.ok_or(crate::tr!("soloist.installation-required"))?;
         let (pairing, runtime) =
             pairing::pair(&root, &installed, account, key, cancelled, progress)?;
         keep(pairing.data, runtime)?;
@@ -173,7 +169,7 @@ pub(crate) fn pair_for_profile(
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = (account, key, progress);
-        Err("Р”Р»СЏ СЌС‚РѕР№ СЃРёСЃС‚РµРјС‹ РЅРµС‚ СЃР±РѕСЂРєРё Spotify Soloist.".into())
+        Err(crate::tr!("soloist.system-unavailable").into())
     }
 }
 
@@ -225,7 +221,7 @@ pub(crate) fn playback_session(
         let Some(installed) = install::inspect(&root)? else {
             return Ok(None);
         };
-        let pair = pairing?.ok_or("РЎРѕРїСЂСЏРіРёС‚Рµ Spotify Soloist РІ Mediadeka.")?;
+        let pair = pairing?.ok_or(crate::tr!("soloist.pairing-required"))?;
         connect(&installed, pair, account, cancelled).map(Some)
     }
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
@@ -266,9 +262,7 @@ fn connect(
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn validate_account(pair: &pairing::Pairing, account: &str) -> Result<(), String> {
     if pair.account.to_lowercase() != account.to_lowercase() {
-        return Err(
-            "Spotify Soloist СЃРІСЏР·Р°РЅ СЃ РґСЂСѓРіРёРј Р°РєРєР°СѓРЅС‚РѕРј. Р’С‹РїРѕР»РЅРёС‚Рµ СЃРѕРїСЂСЏР¶РµРЅРёРµ СЃРЅРѕРІР°.".into(),
-        );
+        return Err(crate::tr!("soloist.wrong-account").into());
     }
     pairing::check_paired_account(&pair.data, account).map_err(|error| error.message().to_owned())
 }
@@ -282,7 +276,7 @@ fn reuse(
 ) -> Result<Option<SocketAddr>, String> {
     let existing = RUNNING
         .lock()
-        .map_err(|_| PROCESS_STATE)?
+        .map_err(|_| connection_save_failed())?
         .running
         .as_ref()
         .filter(|running| running.data == pair.data)
@@ -300,7 +294,7 @@ fn reuse(
         return Ok(None);
     }
     let stale = {
-        let mut process = RUNNING.lock().map_err(|_| PROCESS_STATE)?;
+        let mut process = RUNNING.lock().map_err(|_| connection_save_failed())?;
         if process.running.as_ref().is_some_and(|running| {
             running.data == pair.data && running.daemon.endpoint() == endpoint
         }) {
@@ -314,15 +308,16 @@ fn reuse(
 }
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-const PROCESS_STATE: &str =
-    "РќРµ СѓРґР°Р»РѕСЃСЊ СЃРѕС…СЂР°РЅРёС‚СЊ РїРѕРґРєР»СЋС‡РµРЅРёРµ Spotify Soloist.";
+fn connection_save_failed() -> &'static str {
+    crate::tr!("soloist.connection-save-failed")
+}
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn keep(data: PathBuf, daemon: daemon::Daemon) -> Result<(), String> {
     let previous = {
-        let mut process = RUNNING.lock().map_err(|_| PROCESS_STATE)?;
+        let mut process = RUNNING.lock().map_err(|_| connection_save_failed())?;
         if process.stopping {
-            return Err(CANCELLED.into());
+            return Err(setup_cancelled().into());
         }
         process.running.replace(Running { data, daemon })
     };
@@ -332,7 +327,7 @@ fn keep(data: PathBuf, daemon: daemon::Daemon) -> Result<(), String> {
 
 fn check_cancelled(cancelled: &AtomicBool) -> Result<(), String> {
     if cancelled.load(Ordering::Relaxed) {
-        Err(CANCELLED.into())
+        Err(setup_cancelled().into())
     } else {
         Ok(())
     }

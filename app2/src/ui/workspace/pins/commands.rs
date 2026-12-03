@@ -6,8 +6,8 @@ use crate::storage::{LocalChange, LocalChangeReceipt, LocalChangeState, NewPin, 
 
 use super::{MainView, PinId, PinnedKind, PinnedObject, Pins, Store, pin_span};
 
-const PIN_FAILURE: &str = "Не удалось изменить закреплённое.";
-const PIN_PENDING: &str = "Изменение закреплённого сохранено и ожидает применения.";
+const PIN_FAILURE: &str = "navigation.pin-failed";
+const PIN_PENDING: &str = "navigation.pin-pending";
 
 #[derive(Clone)]
 pub(in crate::ui) struct PinRequest {
@@ -142,7 +142,7 @@ impl MainView {
 
     pub(in crate::ui) fn pin_status(&self, id: &PinId) -> Option<&'static str> {
         self.pin_pending(id)
-            .then_some("Сохраняем изменение закрепления…")
+            .then_some(crate::tr!("navigation.pin-saving"))
     }
 
     pub(super) fn queue_pin(&mut self, command: PinCommand, cx: &mut Context<Self>) {
@@ -155,8 +155,9 @@ impl MainView {
         {
             return;
         }
-        self.player
-            .update(cx, |player, cx| player.clear_notice(PIN_FAILURE, cx));
+        self.player.update(cx, |player, cx| {
+            player.clear_localized_notice(PIN_FAILURE, cx)
+        });
         let departing = match &command {
             PinCommand::Unpin(id) if id.kind == PinnedKind::Playlist => Some(id.clone()),
             _ => None,
@@ -203,7 +204,10 @@ impl MainView {
                                 if !view.pins.waiting_for_replay {
                                     view.pins.waiting_for_replay = true;
                                     view.player.update(cx, |bar, cx| {
-                                        bar.show_notice(PIN_PENDING.into(), cx);
+                                        bar.show_notice(
+                                            crate::localization::text(PIN_PENDING).into(),
+                                            cx,
+                                        );
                                     });
                                     view.finish_shutdown(cx);
                                 }
@@ -247,7 +251,7 @@ impl MainView {
         };
         if std::mem::take(&mut self.pins.waiting_for_replay) {
             self.player
-                .update(cx, |bar, cx| bar.clear_notice(PIN_PENDING, cx));
+                .update(cx, |bar, cx| bar.clear_localized_notice(PIN_PENDING, cx));
         }
         if let Some(items) = items {
             self.pins.committed = items;
@@ -264,7 +268,7 @@ impl MainView {
                 self.pins.exits.forget(pin_span(id));
             }
             self.player.update(cx, |player, cx| {
-                player.show_notice(PIN_FAILURE.into(), cx);
+                player.show_notice(crate::localization::text(PIN_FAILURE).into(), cx);
             });
         }
         self.pins.replace(self.pins.projected(), cx);

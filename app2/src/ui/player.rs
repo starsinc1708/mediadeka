@@ -516,7 +516,7 @@ impl PlayerBar {
             return;
         }
         if self.playback.video_holds_audio() {
-            self.show_notice("Закройте видео, чтобы включить музыку.".into(), cx);
+            self.show_notice(crate::tr!("player.close-video-first").into(), cx);
             return;
         }
         self.cancel_queue_restore();
@@ -771,9 +771,19 @@ impl PlayerBar {
 
     fn skip_button(&self, forward: bool, compact: bool, cx: &Context<Self>) -> ActionIcon {
         let (id, label, icon, order) = if forward {
-            ("player-next", "Следующий трек", IconName::SkipForward, 604)
+            (
+                "player-next",
+                crate::tr!("player.label-next"),
+                IconName::SkipForward,
+                604,
+            )
         } else {
-            ("player-prev", "Предыдущий трек", IconName::SkipBack, 602)
+            (
+                "player-prev",
+                crate::tr!("player.label-previous"),
+                IconName::SkipBack,
+                602,
+            )
         };
         let action = if forward {
             SharedRoomUserAction::Next
@@ -822,6 +832,12 @@ impl PlayerBar {
     pub(super) fn show_notice(&mut self, notice: String, cx: &mut Context<Self>) {
         self.notice = Some(notice);
         cx.notify();
+    }
+
+    pub(super) fn clear_localized_notice(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        for locale in crate::localization::Locale::ALL {
+            self.clear_notice(crate::localization::text_for(locale, key), cx);
+        }
     }
 
     pub(super) fn clear_notice(&mut self, expected: &str, cx: &mut Context<Self>) {
@@ -939,10 +955,10 @@ impl PlayerBar {
     ) -> Div {
         let edge = geometry.player_cover();
         let current = self.playback.current();
-        let title = current.map_or("Сейчас ничего не играет", |entry| {
+        let title = current.map_or(crate::tr!("player.nothing-playing"), |entry| {
             entry.track.title.as_str()
         });
-        let detail = current.map_or("Выберите трек", |entry| {
+        let detail = current.map_or(crate::tr!("player.pick-track"), |entry| {
             entry.track.artist.as_str()
         });
         let frame = self.fluid_cover.render(
@@ -986,7 +1002,7 @@ impl PlayerBar {
             like_button(
                 "player-favorite",
                 600,
-                "текущий трек ",
+                crate::tr!("player.current-prefix"),
                 self.liked,
                 self.compact_chrome(),
                 cx as &App,
@@ -1171,16 +1187,16 @@ impl PlayerBar {
         let shuffle = !self.in_shared_room() && self.playback.shuffle();
         let repeat = !self.in_shared_room() && self.playback.repeat() != Repeat::Off;
         let (repeat_label, repeat_icon) = match self.playback.repeat() {
-            Repeat::Off => ("Повтор выключен", IconName::Repeat),
-            Repeat::All => ("Повтор очереди", IconName::Repeat),
-            Repeat::One => ("Повтор текущего трека", IconName::Repeat1),
+            Repeat::Off => (crate::tr!("player.repeat-off"), IconName::Repeat),
+            Repeat::All => (crate::tr!("player.repeat-queue"), IconName::Repeat),
+            Repeat::One => (crate::tr!("player.repeat-track"), IconName::Repeat1),
         };
         let play_label = if playing {
-            "Пауза"
+            crate::tr!("action.pause")
         } else if loading {
-            "Загрузка аудио"
+            crate::tr!("player.loading-audio")
         } else {
-            "Воспроизвести"
+            crate::tr!("action.play")
         };
         let play_icon = if playing {
             IconName::Pause
@@ -1220,7 +1236,7 @@ impl PlayerBar {
         let tool_glyph_size = ControlKind::Tool.dimensions(compact).1;
         let shuffle_button = player_button(
             "player-shuffle",
-            "Перемешать очередь",
+            crate::tr!("player.shuffle-queue"),
             IconName::Shuffle,
             601,
             (
@@ -1303,18 +1319,25 @@ impl PlayerBar {
     }
 
     fn transport_status(&self, compact: bool, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        use std::borrow::Cow;
+
         let message = match self.playback.status() {
-            Status::Failed(error) => Some(error.as_str()),
-            Status::Loading => Some("Загружаем аудио…"),
-            _ => self.notice.as_deref().or_else(|| self.playback.error()),
-        }?;
+            Status::Failed(error) => Some(Cow::Owned(crate::trf!("playback.failed", error))),
+            Status::Loading => Some(Cow::Borrowed(crate::tr!("player.audio-loading"))),
+            _ => self
+                .notice
+                .as_deref()
+                .or_else(|| self.playback.error())
+                .map(Cow::Borrowed),
+        }?
+        .into_owned();
         Some(
             div()
                 .id("player-message")
                 .accessibility_id("player-message")
                 .role(Role::Status)
-                .aria_label(message.to_owned())
-                .tooltip(guise::tooltip(message.to_owned()))
+                .aria_label(message.clone())
+                .tooltip(guise::tooltip(message.clone()))
                 .min_w_0()
                 .truncate()
                 .text_size(px(fluid::text::CAPTION))
@@ -1328,7 +1351,7 @@ impl PlayerBar {
                         super::theme::secondary()
                     },
                 )
-                .child(message.to_owned()),
+                .child(message),
         )
     }
 
@@ -1406,9 +1429,9 @@ impl PlayerBar {
         let mute = compact_control(
             "player-mute",
             if volume > 0. {
-                "Выключить звук"
+                crate::tr!("player.mute")
             } else {
-                "Включить звук"
+                crate::tr!("player.unmute")
             },
             if volume > 0. {
                 IconName::Volume2
@@ -1433,7 +1456,7 @@ impl PlayerBar {
         });
         let queue = compact_control(
             "player-queue",
-            "Очередь воспроизведения",
+            crate::tr!("player.playback-queue"),
             IconName::ListMusic,
             610,
             true,
@@ -1443,7 +1466,7 @@ impl PlayerBar {
         .on_click(cx.listener(|_, _, _, cx| cx.emit(QueueRequested)));
         let lyrics = compact_control(
             "player-lyrics",
-            "Текст песни",
+            crate::tr!("player.lyrics"),
             IconName::Captions,
             611,
             true,
@@ -1453,7 +1476,7 @@ impl PlayerBar {
         let inspector = (!self.listening_presentation).then(|| {
             compact_control(
                 "player-track-inspector",
-                "Информация о треке",
+                crate::tr!("player.track-info"),
                 IconName::Info,
                 610,
                 self.current().is_some(),
@@ -1487,7 +1510,7 @@ impl PlayerBar {
                     .max_w(px(volume_width))
                     .child(slider_with_live_drag(
                         "player-volume",
-                        "Громкость",
+                        crate::tr!("player.volume"),
                         608,
                         Slider {
                             value: volume,
@@ -1507,7 +1530,7 @@ impl PlayerBar {
                         style(
                             compact_control(
                                 "player-devices",
-                                "Устройство вывода",
+                                crate::tr!("player.output-device"),
                                 IconName::MonitorSpeaker,
                                 609,
                                 !self.in_shared_room(),
@@ -1590,7 +1613,7 @@ impl Render for PlayerBar {
             .id("home-transport")
             .accessibility_id("home-transport")
             .role(Role::Group)
-            .aria_label("Состояние воспроизведения")
+            .aria_label(crate::tr!("player.playback-status"))
             .when(
                 !self.listening_presentation && self.current().is_some(),
                 |bar| {

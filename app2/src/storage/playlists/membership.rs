@@ -1,3 +1,5 @@
+use crate::tr;
+
 use rusqlite::{TransactionBehavior, params};
 
 use super::{
@@ -65,7 +67,9 @@ impl Store {
             |row| row.get(0),
         )?;
         if !exists {
-            return Err(StoreError::PlaylistInput("Плейлист уже удалён.".into()));
+            return Err(StoreError::PlaylistInput(
+                tr!("playlist-backend.deleted").into(),
+            ));
         }
         let current: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM local_playlist_track WHERE playlist_id = ?1 AND path = ?2)",
@@ -77,7 +81,7 @@ impl Store {
             if present {
                 if !library_has_local_file(&transaction, path)? {
                     return Err(StoreError::PlaylistInput(
-                        "Трек больше не входит в локальную медиатеку.".into(),
+                        tr!("playlist-backend.track-unavailable").into(),
                     ));
                 }
                 transaction.execute(

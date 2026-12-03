@@ -11,6 +11,7 @@ sources:
   - app2/src/storage/credential_cleanup.rs
   - app2/src/storage/home_cache.rs
   - app2/src/storage/history.rs
+  - app2/src/storage/interface_language.rs
   - app2/src/storage/library_projection.rs
   - app2/src/storage/listening_stats.rs
   - app2/src/music/library/index/recordings.rs
@@ -36,6 +37,7 @@ used_by:
   - media.local-video
   - gui.navigation
   - gui.interaction
+  - gui.localization
   - cache.architecture
   - security.credentials
   - integrations.opensubsonic
@@ -46,7 +48,7 @@ used_by:
 ## Responsibility
 
 Хранить аккаунты, маршрут, историю, плейлисты, избранное, панель, кэш аудио
-и настройки оформления и звука в одном профиле SQLite.
+и настройки оформления, языка и звука в одном профиле SQLite.
 
 ## Contracts
 
@@ -63,6 +65,10 @@ journal_mode = WAL;
 ## Invariants
 
 - Схема append-only; более новая версия БД даёт `StoreError::NewerVersion`.
+- Таблица `interface_language` хранит один языковой тег локального профиля.
+  `LocalChange::InterfaceLanguage` проводит запись через журнал. Пустая
+  таблица и неизвестный тег дают русский язык при чтении. Неизвестный тег
+  остаётся в базе до явного выбора пользователя.
 - Миграция оформления добавляет к `appearance` колонки `lyrics_font`
   (`default`, `system-sans`, `serif`) и `lyrics_size` (`small`,
   `standard`, `large`) с CHECK-ограничениями и значениями `default` и

@@ -204,7 +204,7 @@ impl MainView {
             self.station.failure = Some((
                 key,
                 SourceFailure {
-                    message: "Станция не вернула треки с доступным звуком.".into(),
+                    message: crate::tr!("station.no-playable-tracks").into(),
                     needs_sign_in: false,
                 },
             ));
@@ -390,7 +390,7 @@ pub(in crate::ui) fn yandex_radio_target(
             id,
         },
         profile: Some(profile),
-        title: format!("Радио · {title}"),
+        title: crate::trf!("station.radio-title", title = title),
         artwork: artwork.map(str::to_owned),
     })
 }
@@ -425,7 +425,7 @@ fn my_wave_target(profile: Option<String>) -> MusicTarget {
             id: MY_WAVE.into(),
         },
         profile,
-        title: "Моя волна".into(),
+        title: crate::tr!("home.my-wave").into(),
         artwork: None,
     }
 }

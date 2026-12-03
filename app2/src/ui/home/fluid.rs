@@ -20,7 +20,7 @@ pub(super) fn heading(layout: Layout) -> Stateful<Div> {
         .id("home-title")
         .accessibility_id("home-title")
         .role(Role::Heading)
-        .aria_label("Главная")
+        .aria_label(crate::tr!("navigation.home"))
         .min_w_0()
         .truncate()
         .font_weight(FontWeight::SEMIBOLD)
@@ -29,12 +29,12 @@ pub(super) fn heading(layout: Layout) -> Stateful<Div> {
         } else {
             tokens::text::PAGE_TITLE
         }))
-        .child("Главная")
+        .child(crate::tr!("navigation.home"))
 }
 
-pub(super) fn section_heading(title: &'static str) -> AnyElement {
+pub(super) fn section_heading(id: &'static str, title: &'static str) -> AnyElement {
     div()
-        .id(format!("fluid-home-section-{title}"))
+        .id(id)
         .role(Role::Heading)
         .aria_label(title)
         .min_w_0()
@@ -172,7 +172,7 @@ fn spotlight_action(
 
 impl MainView {
     pub(super) fn home_library_intro(&self, layout: Layout, cx: &Context<Self>) -> Div {
-        let open = button("home-open-library", "Открыть медиатеку", 37)
+        let open = button("home-open-library", crate::tr!("home.open-library"), 37)
             .self_start()
             .gap(px(7.))
             .h(px(36.))
@@ -180,7 +180,7 @@ impl MainView {
             .rounded(px(6.))
             .text_size(px(tokens::text::BODY))
             .child(Icon::new(IconName::Music).pixel_size(px(16.)))
-            .child("Открыть медиатеку");
+            .child(crate::tr!("home.open-library"));
         let open =
             ControlVariant::SecondaryButton.paint(open, layout.glass, ControlState::default());
         div().flex().child(

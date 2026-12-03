@@ -48,9 +48,9 @@ impl Pass {
     ];
 
     #[cfg(feature = "capture")]
-    pub(in crate::ui) const fn label(self) -> &'static str {
+    pub(in crate::ui) fn label(self) -> &'static str {
         match self {
-            Self::Composite => "Композит",
+            Self::Composite => crate::tr!("visual.pass-composite"),
             Self::Distance => "SDF Distance",
             Self::Normals => "Surface Normals",
             Self::Mask => "Material Mask",
@@ -67,13 +67,13 @@ impl Pass {
 }
 
 pub(in crate::ui) const EFFECTS: [(u8, &str); 7] = [
-    (VisualFlags::FLUTED, "Флютинг"),
-    (VisualFlags::REFRACTION, "Преломление"),
-    (VisualFlags::DISPERSION, "Дисперсия"),
-    (VisualFlags::GRAIN, "Зерно"),
-    (VisualFlags::BLOOM, "Свечение"),
-    (VisualFlags::GLITCH, "Глитч"),
-    (VisualFlags::VIGNETTE, "Виньетка"),
+    (VisualFlags::FLUTED, "visual.effect-fluted"),
+    (VisualFlags::REFRACTION, "visual.effect-refraction"),
+    (VisualFlags::DISPERSION, "visual.effect-dispersion"),
+    (VisualFlags::GRAIN, "visual.effect-grain"),
+    (VisualFlags::BLOOM, "visual.effect-bloom"),
+    (VisualFlags::GLITCH, "visual.effect-glitch"),
+    (VisualFlags::VIGNETTE, "visual.effect-vignette"),
 ];
 
 #[cfg(feature = "capture")]
@@ -126,19 +126,20 @@ pub(in crate::ui::fluid_glass) fn tile(
         );
     let word = |lane: usize| (instance.colors[lane].a * FIELD_WORD_SCALE).round() as u32;
     let field = |lane, shift| ((word(lane) >> shift) & 63_u32) as f32 / 63.;
-    let uniforms = format!(
-        "{} · seed {} · scale {:.2} · rotation {:.2} · intensity {:.2} · speed {:.2} · distortion {:.2} · softness {:.2} · complexity {:.2} · flags {:#04x} · {} октав",
-        pattern.a.as_str(),
-        word(3) & 255,
-        field(1, 0) * 2.6,
-        field(1, 12) * std::f32::consts::TAU,
-        field(1, 18),
-        field(1, 6),
-        field(2, 0),
-        field(2, 6),
-        field(2, 12),
-        flags.bits(),
-        quality.warp_octaves(),
+    let decimal = |value| crate::localization::active().decimal(f64::from(value), 2);
+    let uniforms = crate::trf!(
+        "visual.shader-uniforms",
+        pattern = pattern.a.as_str(),
+        seed = word(3) & 255,
+        scale = decimal(field(1, 0) * 2.6),
+        rotation = decimal(field(1, 12) * std::f32::consts::TAU),
+        intensity = decimal(field(1, 18)),
+        speed = decimal(field(1, 6)),
+        distortion = decimal(field(2, 0)),
+        softness = decimal(field(2, 6)),
+        complexity = decimal(field(2, 12)),
+        flags = format!("{:#04x}", flags.bits()),
+        octaves = quality.warp_octaves(),
     );
     (view, uniforms)
 }

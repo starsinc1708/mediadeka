@@ -36,7 +36,7 @@ pub(super) fn auth_cookies(view: &WebView) -> Result<AuthCookies, ProviderError>
     let completed = Rc::new(Cell::new(None));
     let signal = Rc::clone(&completed);
     let origin = HSTRING::from(SESSION_ORIGIN);
-    let read_error = || unavailable("Не удалось прочитать сеанс из окна входа SoundCloud.");
+    let read_error = || unavailable(crate::tr!("provider.soundcloud.session-read-error"));
     // GetCookies delivers the cookie interfaces to this STA. Only the access cookie's value
     // is copied into app memory; WebView2 retains and submits the HttpOnly refresh credential.
     unsafe {
@@ -124,7 +124,7 @@ pub(super) fn clear_auth_cookies(view: &WebView) -> Result<(), ProviderError> {
         HSTRING::from(SESSION_DOMAIN),
         HSTRING::from(format!(".{SESSION_DOMAIN}")),
     ];
-    let error = || unavailable("Не удалось очистить предыдущий сеанс SoundCloud.");
+    let error = || unavailable(crate::tr!("provider.soundcloud.session-clear-error"));
     // Match both the host-only and domain forms without touching the sign-in provider.
     view.webview()
         .cast::<ICoreWebView2_2>()

@@ -80,7 +80,7 @@ impl RenderOnce for ArtistPortrait {
                     .id("music-object-artwork")
                     .accessibility_id("music-object-artwork")
                     .role(Role::Image)
-                    .aria_label("Обложка исполнителя")
+                    .aria_label(crate::tr!("catalog.artist-artwork"))
                     .into_any_element()
             });
         };
@@ -106,9 +106,9 @@ impl RenderOnce for ArtistPortrait {
                 .accessibility_id("music-object-artwork")
                 .role(Role::Image)
                 .aria_label(if framing == Framing::Cinematic {
-                    "Панорамная фотография исполнителя"
+                    crate::tr!("catalog.artist-panorama")
                 } else {
-                    "Портрет исполнителя"
+                    crate::tr!("catalog.artist-portrait")
                 })
                 .into_any_element()
         };

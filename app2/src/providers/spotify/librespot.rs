@@ -68,7 +68,7 @@ async fn home_with_library(session: &Session) -> Result<Home, ProviderError> {
     let recommendations = recommendations.unwrap_or_else(|_| {
         Err(ProviderError::new(
             ErrorKind::Network,
-            "Spotify не ответил при загрузке рекомендаций.",
+            crate::tr!("provider.spotify.recommendations-timeout"),
         ))
     });
     let Ok(Ok(cards)) = library else {
@@ -128,7 +128,7 @@ fn runtime() -> Result<tokio::runtime::Runtime, ProviderError> {
         .map_err(|_| {
             ProviderError::new(
                 ErrorKind::Unavailable,
-                "Не удалось запустить подключение Spotify.",
+                crate::tr!("provider.spotify.start-failed"),
             )
         })
 }
@@ -176,7 +176,7 @@ async fn connect_ap(
     .map_err(|_| {
         ProviderError::new(
             ErrorKind::Network,
-            "Spotify не ответил при подтверждении профиля.",
+            crate::tr!("provider.spotify.profile-timeout"),
         )
     })?
     .map_err(classify)?;
@@ -185,13 +185,13 @@ async fn connect_ap(
     if !valid_username(&id) || session.0.auth_data().is_empty() {
         return Err(ProviderError::new(
             ErrorKind::InvalidResponse,
-            "Spotify не подтвердил идентификатор профиля или данные для восстановления входа.",
+            crate::tr!("provider.spotify.account-unverified"),
         ));
     }
     if saved.is_some_and(|saved| saved.username != id) {
         return Err(ProviderError::new(
             ErrorKind::InvalidResponse,
-            "Spotify вернул другой профиль. Подключите нужный аккаунт заново.",
+            crate::tr!("provider.spotify.different-profile"),
         ));
     }
     Ok(session)
@@ -261,7 +261,7 @@ fn valid_username(username: &str) -> bool {
 fn expired() -> ProviderError {
     ProviderError::new(
         ErrorKind::Expired,
-        "Подтверждение Spotify истекло. Подключите аккаунт заново.",
+        crate::tr!("provider.spotify.verification-expired"),
     )
 }
 
@@ -282,16 +282,19 @@ fn classify(error: Error) -> ProviderError {
             ),
         ) => (
             ErrorKind::Network,
-            "Spotify временно не смог подтвердить подключение.",
+            crate::tr!("provider.spotify.temporarily-unverified"),
         ),
-        (ApErrorKind::Cancelled, _) => (ErrorKind::Cancelled, "Вход отменён."),
+        (ApErrorKind::Cancelled, _) => (
+            ErrorKind::Cancelled,
+            crate::tr!("provider.spotify.ap-cancelled"),
+        ),
         (ApErrorKind::PermissionDenied, _) => (
             ErrorKind::Rejected,
-            "Spotify отклонил подтверждение профиля.",
+            crate::tr!("provider.spotify.profile-rejected"),
         ),
         _ => (
             ErrorKind::Network,
-            "Не удалось связаться со Spotify для подтверждения профиля.",
+            crate::tr!("provider.spotify.verification-network"),
         ),
     };
     ProviderError::new(kind, message)

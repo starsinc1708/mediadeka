@@ -63,21 +63,35 @@ impl Connection {
         let form = match provider {
             ProviderId::YouTubeMusic => Some(Form::YouTube {
                 session: cx.new(|cx| {
-                    login_field("youtube-session", "Данные входа (Cookie)", 21, cx)
-                        .placeholder("Вставьте значение Cookie")
-                        .password(true)
+                    login_field(
+                        "youtube-session",
+                        crate::tr!("account.cookie-label"),
+                        21,
+                        cx,
+                    )
+                    .placeholder(crate::tr!("account.cookie-placeholder"))
+                    .password(true)
                 }),
                 help_open: false,
                 missing: false,
             }),
             ProviderId::Jellyfin => Some(Form::Jellyfin {
                 server: cx.new(|cx| {
-                    login_field("jellyfin-server", "Адрес сервера Jellyfin", 20, cx)
-                        .placeholder("Например, https://music.example.org")
+                    login_field(
+                        "jellyfin-server",
+                        crate::tr!("account.jellyfin-server"),
+                        20,
+                        cx,
+                    )
+                    .placeholder(crate::tr!("account.server-placeholder"))
                 }),
-                username: cx.new(|cx| login_field("jellyfin-username", "Имя пользователя", 21, cx)),
-                password: cx
-                    .new(|cx| login_field("jellyfin-password", "Пароль", 22, cx).password(true)),
+                username: cx.new(|cx| {
+                    login_field("jellyfin-username", crate::tr!("account.username"), 21, cx)
+                }),
+                password: cx.new(|cx| {
+                    login_field("jellyfin-password", crate::tr!("account.password"), 22, cx)
+                        .password(true)
+                }),
             }),
             ProviderId::OpenSubsonic => Some(Form::OpenSubsonic(OpenSubsonicForm::new(cx))),
             ProviderId::Spotify | ProviderId::YandexMusic | ProviderId::SoundCloud => None,
@@ -725,10 +739,12 @@ impl MainView {
             Screen::Pending(intent) => self
                 .route_surface(cx)
                 .child(heading(pending_title(*intent), 25.))
-                .child(message("Получаем данные…", cx)),
-            Screen::Cancelled(intent) => self.outcome_panel("Действие отменено", None, *intent, cx),
+                .child(message(crate::tr!("account.loading-data"), cx)),
+            Screen::Cancelled(intent) => {
+                self.outcome_panel(crate::tr!("account.cancelled-action"), None, *intent, cx)
+            }
             Screen::Failed(fail) => self.outcome_panel(
-                "Не удалось продолжить",
+                crate::tr!("account.could-not-continue"),
                 Some(fail.issue.to_string()),
                 fail.intent,
                 cx,
@@ -745,7 +761,7 @@ impl MainView {
             .id("login-panel")
             .accessibility_id("login-panel")
             .role(Role::Group)
-            .aria_label("Гостевой вход")
+            .aria_label(crate::tr!("account.guest"))
             .relative()
             .size_full()
             .when(compact, |panel| {
@@ -772,7 +788,7 @@ impl MainView {
                 actions_row().child(
                     ControlVariant::DialogAction
                         .dialog_button(
-                            Button::new("retry", "Повторить")
+                            Button::new("retry", crate::tr!("action.retry"))
                                 .variant(Variant::Light)
                                 .tab_order(1),
                             self.glass_controls(cx),
@@ -788,11 +804,15 @@ impl MainView {
         let glass = self.glass_controls(cx);
         glass
             .paint(
-                button("connection-return", "Вернуться к списку", 18)
-                    .size(px(32.))
-                    .flex_none()
-                    .justify_center()
-                    .rounded(px(9.)),
+                button(
+                    "connection-return",
+                    crate::tr!("account.back-to-services"),
+                    18,
+                )
+                .size(px(32.))
+                .flex_none()
+                .justify_center()
+                .rounded(px(9.)),
                 Tone::Quiet,
             )
             .child(
@@ -821,12 +841,12 @@ impl MainView {
 
 fn pending_title(intent: Intent) -> &'static str {
     match intent {
-        Intent::Startup => "Открываем Mediadeka",
-        Intent::Guest => "Открываем гостевую подборку",
+        Intent::Startup => crate::tr!("account.startup"),
+        Intent::Guest => crate::tr!("account.loading-guest"),
         Intent::SignIn(provider) | Intent::Connect(provider) => provider.display_name(),
-        Intent::Disconnect(_) => "Отключаем площадку",
-        Intent::SwitchAccount => "Открываем площадку",
-        Intent::Refresh => "Обновляем музыку",
+        Intent::Disconnect(_) => crate::tr!("account.disconnecting"),
+        Intent::SwitchAccount => crate::tr!("account.switching"),
+        Intent::Refresh => crate::tr!("account.refreshing"),
     }
 }
 

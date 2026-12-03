@@ -72,6 +72,26 @@ fn transport_availability(player: &PlayerBar) -> TransportAvailability {
 }
 
 impl MainView {
+    #[cfg(target_os = "macos")]
+    pub(in crate::ui) fn refresh_tray_language(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shutdown_window.is_none() && self.desktop_tray.take().is_some() {
+            self.desktop_tray = Binding::attach(window, &self.player, cx);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(in crate::ui) fn refresh_tray_language(&mut self, _: &mut Window, _: &mut Context<Self>) {
+        if let Some(binding) = &self.desktop_tray {
+            binding
+                .tray
+                .set_transport_availability(binding.availability);
+        }
+    }
+
     pub(in crate::ui) fn handle_tray_command(
         &mut self,
         command: TrayCommand,

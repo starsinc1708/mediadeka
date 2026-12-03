@@ -57,23 +57,17 @@ impl MainView {
         let refreshing = count > 0 && loading;
         let count_label = match tab {
             LibraryTab::Tracks => track_count(count),
-            LibraryTab::Albums => counted(count, "альбом", "альбома", "альбомов"),
-            LibraryTab::Artists => counted(count, "исполнитель", "исполнителя", "исполнителей"),
-            LibraryTab::Playlists => {
-                counted(count + smart_count, "плейлист", "плейлиста", "плейлистов")
-            }
+            LibraryTab::Albums => counted(count, "count.album"),
+            LibraryTab::Artists => counted(count, "count.artist"),
+            LibraryTab::Playlists => counted(count + smart_count, "count.playlist"),
         };
         let summary = || {
-            format!(
-                "{} · {} скачано · Первое добавление {}",
-                counted(
-                    library.results.visible_sources,
-                    "площадка",
-                    "площадки",
-                    "площадок"
-                ),
-                library.results.downloaded,
-                date_label(library.results.first_added),
+            crate::trf!(
+                "library.summary",
+                sources = counted(library.results.visible_sources, "count.source"),
+                downloaded =
+                    crate::localization::active().integer(library.results.downloaded as u64),
+                added = date_label(library.results.first_added),
             )
         };
         let heading_id = if tracks {
@@ -84,7 +78,7 @@ impl MainView {
         let title = if !show_tabs && !tracks {
             tab.label()
         } else {
-            "Медиатека"
+            crate::tr!("navigation.library")
         };
         let title_size = if wide {
             text::PAGE_TITLE
@@ -163,7 +157,7 @@ impl MainView {
                         .id("library-tabs")
                         .accessibility_id("library-tabs")
                         .role(Role::TabList)
-                        .aria_label("Разделы медиатеки")
+                        .aria_label(crate::tr!("library.sections"))
                         .flex()
                         .flex_wrap()
                         .gap(px(4.))
@@ -223,15 +217,20 @@ impl MainView {
                             }))
                             .when_some(library.location.group.as_ref(), |row, _group| {
                                 row.child(
-                                    Button::new("library-group", "Все локальные треки".to_owned())
-                                        .size(Size::Xs)
-                                        .tab_order(46)
-                                        .on_click(cx.listener(|view, _, _, cx| {
+                                    Button::new(
+                                        "library-group",
+                                        crate::tr!("library.all-local-tracks").to_owned(),
+                                    )
+                                    .size(Size::Xs)
+                                    .tab_order(46)
+                                    .on_click(cx.listener(
+                                        |view, _, _, cx| {
                                             view.change_library_filters(
                                                 |location| location.group = None,
                                                 cx,
                                             );
-                                        })),
+                                        },
+                                    )),
                                 )
                             })
                             .when(local_group.is_some(), |row| {
@@ -293,7 +292,7 @@ impl MainView {
                 |header| {
                     header.child(empty_state(
                         "smart-playlist-empty",
-                        "Нет треков, подходящих под правила",
+                        crate::tr!("library.smart-empty"),
                         None,
                         IconName::Music,
                         cx,
@@ -322,31 +321,31 @@ impl MainView {
                 })
                 .child(empty_state(
                     id,
-                    "Ничего не найдено",
-                    Some("Измените запрос или сбросьте фильтры."),
+                    crate::tr!("library.empty-search"),
+                    Some(crate::tr!("library.empty-search-help")),
                     IconName::Search,
                     cx,
                 ));
         }
         let (title, explanation, icon) = match tab {
             LibraryTab::Tracks => (
-                "Нет сохранённых треков",
-                "Подключите площадку или откройте файлы с компьютера.",
+                crate::tr!("library.empty-tracks"),
+                crate::tr!("library.empty-tracks-help"),
                 IconName::Music,
             ),
             LibraryTab::Albums => (
-                "Нет сохранённых альбомов",
-                "Здесь появятся альбомы подключённых площадок.",
+                crate::tr!("library.empty-albums"),
+                crate::tr!("library.empty-albums-help"),
                 IconName::Disc3,
             ),
             LibraryTab::Artists => (
-                "Нет сохранённых исполнителей",
-                "Здесь появятся исполнители подключённых площадок.",
+                crate::tr!("library.empty-artists"),
+                crate::tr!("library.empty-artists-help"),
                 IconName::Users,
             ),
             LibraryTab::Playlists => (
-                "Нет плейлистов",
-                "Создайте плейлист или импортируйте музыку.",
+                crate::tr!("library.empty-playlists"),
+                crate::tr!("library.empty-playlists-help"),
                 IconName::ListMusic,
             ),
         };
@@ -361,10 +360,13 @@ impl MainView {
                         actions.child(
                             ControlVariant::TextAction
                                 .text_button(
-                                    Button::new("library-empty-import", "Перейти к импорту")
-                                        .variant(Variant::Light)
-                                        .size(Size::Sm)
-                                        .tab_order(47),
+                                    Button::new(
+                                        "library-empty-import",
+                                        crate::tr!("library.open-import"),
+                                    )
+                                    .variant(Variant::Light)
+                                    .size(Size::Sm)
+                                    .tab_order(47),
                                     self.glass_controls(cx),
                                 )
                                 .on_click(cx.listener(|view, _, window, cx| {
@@ -375,7 +377,7 @@ impl MainView {
                     .child(
                         ControlVariant::SecondaryButton
                             .text_button(
-                                Button::new("library-empty-connect", "Подключить площадку")
+                                Button::new("library-empty-connect", crate::tr!("library.connect"))
                                     .variant(Variant::Default)
                                     .size(Size::Sm)
                                     .tab_order(49),
@@ -419,7 +421,7 @@ impl MainView {
                 .when(cold_loading, |group| {
                     group.child(loading_state(
                         "collection-loading",
-                        "Загружаем коллекции…",
+                        crate::tr!("library.loading-collections"),
                         cx,
                     ))
                 })
@@ -440,17 +442,23 @@ impl MainView {
                             .child(
                                 status(
                                     "collection-reconnect",
-                                    format!("Нужен повторный вход · {}", reconnect.join(", ")),
+                                    crate::trf!(
+                                        "library.sign-in-again",
+                                        providers = reconnect.join(", ")
+                                    ),
                                 )
                                 .text_size(px(12.)),
                             )
                             .child(
                                 ControlVariant::TextAction
                                     .text_button(
-                                        Button::new("collection-settings", "Подключения")
-                                            .variant(Variant::Subtle)
-                                            .tab_order(48)
-                                            .size(Size::Xs),
+                                        Button::new(
+                                            "collection-settings",
+                                            crate::tr!("navigation.connections"),
+                                        )
+                                        .variant(Variant::Subtle)
+                                        .tab_order(48)
+                                        .size(Size::Xs),
                                         controls,
                                     )
                                     .on_click(cx.listener(|view, _, window, cx| {
@@ -485,10 +493,13 @@ impl MainView {
                             div().flex().child(
                                 ControlVariant::TextAction
                                     .text_button(
-                                        Button::new("collection-retry", "Повторить обновление")
-                                            .variant(Variant::Default)
-                                            .tab_order(47)
-                                            .size(Size::Xs),
+                                        Button::new(
+                                            "collection-retry",
+                                            crate::tr!("library.retry-refresh"),
+                                        )
+                                        .variant(Variant::Default)
+                                        .tab_order(47)
+                                        .size(Size::Xs),
                                         controls,
                                     )
                                     .on_click(cx.listener(move |view, _, _, cx| {
@@ -505,10 +516,14 @@ impl MainView {
 fn refresh_slot(refreshing: bool, cx: &App) -> Div {
     div().size(px(24.)).flex_none().when(refreshing, |slot| {
         slot.child(
-            refresh_indicator("collection-loading", "Обновляем коллекции…", cx)
-                .a11y_synthetic_children(|builder| {
-                    builder.parent_node().set_live(Live::Polite);
-                }),
+            refresh_indicator(
+                "collection-loading",
+                crate::tr!("library.refreshing-collections"),
+                cx,
+            )
+            .a11y_synthetic_children(|builder| {
+                builder.parent_node().set_live(Live::Polite);
+            }),
         )
     })
 }

@@ -40,7 +40,7 @@ pub(super) fn server(input: &str) -> Result<Url, ProviderError> {
         .ok_or_else(|| {
             ProviderError::new(
                 ErrorKind::InvalidInput,
-                "Укажите адрес Jellyfin с http:// или https://.",
+                crate::tr!("account.jellyfin-server-invalid"),
             )
         })?;
     if !url.path().ends_with('/') {
@@ -59,7 +59,7 @@ pub(super) fn auth(device: &str, token: Option<&str>) -> Result<String, Provider
     if !valid_token(device, 128) || token.is_some_and(|value| !valid_token(value, 2048)) {
         return Err(ProviderError::new(
             ErrorKind::Expired,
-            "Сохранённое подключение Jellyfin недействительно.",
+            crate::tr!("provider.jellyfin.invalid-saved"),
         ));
     }
     let mut value = format!(
@@ -78,7 +78,7 @@ pub fn sign_in(address: &str, username: &str, password: &str) -> Result<Session,
     if username.is_empty() || username.len() > 256 || password.len() > 1024 {
         return Err(ProviderError::new(
             ErrorKind::InvalidInput,
-            "Укажите имя пользователя Jellyfin.",
+            crate::tr!("provider.jellyfin.username-required"),
         ));
     }
     let device = random()?;
@@ -93,7 +93,7 @@ pub fn sign_in(address: &str, username: &str, password: &str) -> Result<Session,
         if error.kind == ErrorKind::Expired {
             ProviderError::new(
                 ErrorKind::Rejected,
-                "Jellyfin отклонил имя пользователя или пароль.",
+                crate::tr!("provider.jellyfin.login-rejected"),
             )
         } else {
             error
@@ -124,10 +124,7 @@ pub fn quick_connect(
         ) {
             ProviderError::new(
                 ErrorKind::Unavailable,
-                format!(
-                    "Quick Connect недоступен. {} Можно войти с паролем.",
-                    error.message
-                ),
+                crate::trf!("provider.jellyfin.quick-connect", details = error.message),
             )
         } else {
             error
@@ -197,14 +194,14 @@ fn me(
             // Jellyfin uses the same empty response after logout and for an unknown token.
             return Err(ProviderError::new(
                 ErrorKind::Expired,
-                "Jellyfin не подтвердил сохранённый вход. Войдите снова.",
+                crate::tr!("provider.jellyfin.saved-login-rejected"),
             ));
         }
         403 => {
             // A reverse proxy can forbid the request without validating the Jellyfin token.
             return Err(ProviderError::new(
                 ErrorKind::Unavailable,
-                "Не удалось проверить профиль Jellyfin (HTTP 403). Проверьте сервер и повторите.",
+                crate::tr!("provider.jellyfin.profile-forbidden"),
             ));
         }
         _ => {}
@@ -221,7 +218,10 @@ fn me(
         .ok_or_else(profile_unavailable)?;
     let name = field(&result, "Name").ok_or_else(profile_unavailable)?;
     if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
-        return Err(ProviderError::new(ErrorKind::Cancelled, "Запрос отменён."));
+        return Err(ProviderError::new(
+            ErrorKind::Cancelled,
+            crate::tr!("provider.jellyfin.cancelled"),
+        ));
     }
     Ok((id, name))
 }
@@ -229,7 +229,7 @@ fn me(
 fn profile_unavailable() -> ProviderError {
     ProviderError::new(
         ErrorKind::Unavailable,
-        "Jellyfin временно не вернул данные профиля. Повторите проверку.",
+        crate::tr!("provider.jellyfin.profile-unavailable"),
     )
 }
 
@@ -277,7 +277,8 @@ pub(super) fn home(
                 .unwrap_or_else(|_| Err(super::worker_stopped())),
         )
     });
-    let title = "Недавно добавленная музыка";
+    let title =
+        crate::localization::text_for(crate::localization::Locale::Russian, "home.jellyfin-recent");
     let mut items = audio?;
     let mut sections = Vec::new();
     let playlists = playlists.unwrap_or_default();
@@ -290,7 +291,11 @@ pub(super) fn home(
             });
         }
         sections.push(HomeSection {
-            title: "Плейлисты Jellyfin".into(),
+            title: crate::localization::text_for(
+                crate::localization::Locale::Russian,
+                "home.jellyfin-playlists",
+            )
+            .into(),
             start: items.len(),
             len: playlists.len(),
             style: HomeSectionStyle::Collections,

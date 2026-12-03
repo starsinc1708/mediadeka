@@ -175,12 +175,12 @@ enum Priority {
 impl Priority {
     fn label(self) -> &'static str {
         match self {
-            Self::Maintenance => "Фоновая",
-            Self::Speculative => "Прогноз",
-            Self::Nearby => "Ближайшая",
-            Self::Imminent => "Следующее действие",
-            Self::Visible => "Видимое",
-            Self::Critical => "Текущее",
+            Self::Maintenance => crate::tr!("diagnostics.priority-maintenance"),
+            Self::Speculative => crate::tr!("diagnostics.priority-speculative"),
+            Self::Nearby => crate::tr!("diagnostics.priority-nearby"),
+            Self::Imminent => crate::tr!("diagnostics.priority-imminent"),
+            Self::Visible => crate::tr!("diagnostics.priority-visible"),
+            Self::Critical => crate::tr!("diagnostics.priority-critical"),
         }
     }
 }

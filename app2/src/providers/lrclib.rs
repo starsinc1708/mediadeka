@@ -328,8 +328,14 @@ fn get<T: DeserializeOwned>(
         return Ok(None);
     }
     if !response.status().is_success() {
-        return Err(transport::response_limit("LRCLIB", &response)
-            .unwrap_or_else(|| format!("LRCLIB вернул HTTP {}.", response.status().as_u16())));
+        return Err(
+            transport::response_limit("LRCLIB", &response).unwrap_or_else(|| {
+                crate::trf!(
+                    "provider.lrclib.http-status",
+                    status = response.status().as_u16()
+                )
+            }),
+        );
     }
     let max_age = response_max_age(response.headers());
     let reader = crate::telemetry::api_body(

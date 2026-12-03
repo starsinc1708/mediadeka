@@ -54,9 +54,9 @@ pub(crate) fn direct_stream(
         }
         (ProviderId::Spotify | ProviderId::YouTubeMusic, _) => Err(ProviderError::new(
             ErrorKind::Unavailable,
-            format!(
-                "Аудиопоток {} недоступен в Mediadeka.",
-                provider.display_name()
+            crate::trf!(
+                "provider.stream-unavailable",
+                service = provider.display_name()
             ),
         )),
         _ => Err(missing_access(provider)),

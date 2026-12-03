@@ -26,9 +26,7 @@ pub(super) fn extract(
     cancelled: &AtomicBool,
 ) -> Result<(), String> {
     if digest(archive)? != ARCHIVE_SHA256 {
-        return Err(
-            "Spotify обновил Soloist. Для этой сборки нужна проверенная контрольная сумма.".into(),
-        );
+        return Err(crate::tr!("soloist.release-checksum-required").into());
     }
     let output = File::create(destination).map_err(failed)?;
     // Extract the one known member to a stream. Tar cannot create paths from
@@ -51,7 +49,7 @@ pub(super) fn extract(
     }
     let status = tar.wait().map_err(failed)?;
     if !status.success() || result? == 0 {
-        return Err("Архив Soloist не содержит исполняемого файла.".into());
+        return Err(crate::tr!("soloist.archive-binary-missing").into());
     }
     Ok(())
 }
@@ -74,9 +72,7 @@ pub(super) fn validate_native(path: &Path, _: bool) -> Result<(), String> {
         && u32::from_le_bytes(header[4..8].try_into().unwrap()) == 0x0100000c
         && u32::from_le_bytes(header[12..16].try_into().unwrap()) == 2;
     if !native || digest(path)? != EXECUTABLE_SHA256 {
-        return Err(
-            "Исполняемый файл Soloist не соответствует проверенной сборке для системы.".into(),
-        );
+        return Err(crate::tr!("soloist.release-binary-mismatch").into());
     }
     Ok(())
 }

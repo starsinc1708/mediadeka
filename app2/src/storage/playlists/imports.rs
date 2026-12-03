@@ -4,6 +4,8 @@ pub(in crate::storage) use cache::{
     BUDGET_MIGRATION as TAG_CACHE_BUDGET_MIGRATION, install_budget as install_tag_cache_budget,
 };
 
+use crate::{tr, trf};
+
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet, hash_map::Entry},
@@ -203,7 +205,10 @@ impl Scan<'_> {
             let entries = match fs::read_dir(&directory) {
                 Ok(entries) => entries,
                 Err(_) if depth == 0 => {
-                    return Err(input_error(root, "не удалось прочитать папку"));
+                    return Err(input_error(
+                        root,
+                        tr!("playlist-backend.import.folder-unreadable"),
+                    ));
                 }
                 Err(_) => continue,
             };
@@ -234,7 +239,10 @@ impl Scan<'_> {
             }
         }
         if files.is_empty() && !allow_empty {
-            return Err(input_error(root, "в папке нет аудиофайлов"));
+            return Err(input_error(
+                root,
+                tr!("playlist-backend.import.folder-empty"),
+            ));
         }
         files.sort_unstable();
         for path in files {
@@ -250,13 +258,16 @@ impl Scan<'_> {
 
     fn read_track(&mut self, path: &Path, allow_missing: bool) -> Result<Track> {
         if !is_audio_path(path) {
-            return Err(input_error(path, "неподдерживаемый формат аудио"));
+            return Err(input_error(path, tr!("playlist-backend.import.format")));
         }
         let (absolute, file) = match fs::canonicalize(path) {
             Ok(absolute) => {
                 let file = fs::metadata(&absolute)?;
                 if !file.is_file() {
-                    return Err(input_error(path, "ожидается аудиофайл"));
+                    return Err(input_error(
+                        path,
+                        tr!("playlist-backend.import.audio-required"),
+                    ));
                 }
                 (absolute, Some(file))
             }
@@ -269,7 +280,7 @@ impl Scan<'_> {
         let display = display_path(&absolute);
         let normalized = display
             .to_str()
-            .ok_or_else(|| input_error(path, "путь не представим в UTF-8"))?;
+            .ok_or_else(|| input_error(path, tr!("playlist-backend.import.path-encoding")))?;
         let metadata = match &file {
             Some(file) => self.tags(&absolute, normalized, file)?,
             None => Metadata::default(),
@@ -396,19 +407,19 @@ fn import_m3u(
         .take(M3U_BYTES_LIMIT as u64 + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() > M3U_BYTES_LIMIT {
-        return Err(input_error(&playlist, "файл M3U превышает 8 МБ"));
+        return Err(input_error(
+            &playlist,
+            tr!("playlist-backend.import.m3u-size"),
+        ));
     }
     let text = std::str::from_utf8(&bytes)
-        .map_err(|_| input_error(&playlist, "требуется список M3U в кодировке UTF-8"))?;
+        .map_err(|_| input_error(&playlist, tr!("playlist-backend.import.m3u-encoding")))?;
     let text = text.trim_start_matches('\u{feff}');
     if text
         .lines()
         .any(|line| line.trim_start().starts_with("#EXT-X-"))
     {
-        return Err(input_error(
-            &playlist,
-            "потоковый манифест HLS не является локальным плейлистом",
-        ));
+        return Err(input_error(&playlist, tr!("playlist-backend.import.hls")));
     }
     let mut metadata = Metadata::default();
     let mut exported_metadata: Option<M3uTrackMetadata> = None;
@@ -436,11 +447,13 @@ fn import_m3u(
             url::Url::parse(line)
                 .ok()
                 .and_then(|url| url.to_file_path().ok())
-                .ok_or_else(|| input_error(&playlist, "некорректная ссылка на локальный файл"))?
+                .ok_or_else(|| {
+                    input_error(&playlist, tr!("playlist-backend.import.invalid-file-url"))
+                })?
         } else if line.contains("://") {
             return Err(input_error(
                 &playlist,
-                "поддерживаются ссылки только на локальные аудиофайлы",
+                tr!("playlist-backend.import.local-files"),
             ));
         } else if exported_metadata.is_some() {
             exported_m3u_path(parent, line)
@@ -491,14 +504,22 @@ fn resolve_exported_audio(
     inspect: impl FnOnce(&Path) -> io::Result<(PathBuf, bool)>,
 ) -> Result<String> {
     if path.as_os_str().as_encoded_bytes().contains(&0) {
-        return Err(input_error(path, "некорректный путь к локальному файлу"));
+        return Err(input_error(
+            path,
+            tr!("playlist-backend.import.invalid-file-path"),
+        ));
     }
     if !is_audio_path(path) {
-        return Err(input_error(path, "неподдерживаемый формат аудио"));
+        return Err(input_error(path, tr!("playlist-backend.import.format")));
     }
     let absolute = match inspect(path) {
         Ok((absolute, true)) => absolute,
-        Ok((_, false)) => return Err(input_error(path, "ожидается аудиофайл")),
+        Ok((_, false)) => {
+            return Err(input_error(
+                path,
+                tr!("playlist-backend.import.audio-required"),
+            ));
+        }
         Err(error)
             if matches!(
                 error.kind(),
@@ -516,7 +537,7 @@ fn resolve_exported_audio(
     display_path(&absolute)
         .to_str()
         .map(str::to_owned)
-        .ok_or_else(|| input_error(path, "путь не представим в UTF-8"))
+        .ok_or_else(|| input_error(path, tr!("playlist-backend.import.path-encoding")))
 }
 
 fn probe(path: &Path) -> Option<Metadata> {
@@ -577,7 +598,11 @@ pub(super) fn display_path(path: &Path) -> Cow<'_, Path> {
 
 fn input_error(path: &Path, issue: &str) -> StoreError {
     let name = path.file_name().unwrap_or(path.as_os_str());
-    StoreError::PlaylistInput(format!("{} — {issue}.", name.to_string_lossy()))
+    StoreError::PlaylistInput(trf!(
+        "playlist-backend.import.path-error",
+        name = name.to_string_lossy(),
+        issue
+    ))
 }
 
 #[cfg(test)]

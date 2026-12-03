@@ -33,21 +33,23 @@ impl MainView {
             self.soloist.active(),
             self.spotify_account(),
         ) {
-            (_, Some(Kind::Check), _) => "Проверяем подключение…".to_owned(),
-            (_, Some(Kind::Install), _) => "Устанавливаем…".to_owned(),
-            (_, Some(Kind::Pair), _) => "Сопряжение…".to_owned(),
-            (Some(Readiness::Ready { version }), _, Some(_)) => format!("Подключён · {version}"),
-            (Some(Readiness::Installed { version, .. } | Readiness::Ready { version }), _, _) => {
-                format!("Установлен · {version}")
+            (_, Some(Kind::Check), _) => crate::tr!("soloist.checking-connection").to_owned(),
+            (_, Some(Kind::Install), _) => crate::tr!("soloist.installing").to_owned(),
+            (_, Some(Kind::Pair), _) => crate::tr!("soloist.pairing").to_owned(),
+            (Some(Readiness::Ready { version }), _, Some(_)) => {
+                crate::trf!("soloist.connected-version", version = version)
             }
-            _ if self.soloist.issue.is_some() => "Проверка не удалась".to_owned(),
-            _ => "Установка и сопряжение".to_owned(),
+            (Some(Readiness::Installed { version, .. } | Readiness::Ready { version }), _, _) => {
+                crate::trf!("soloist.installed-version", version = version)
+            }
+            _ if self.soloist.issue.is_some() => crate::tr!("soloist.check-failed").to_owned(),
+            _ => crate::tr!("soloist.install-and-pair").to_owned(),
         };
-        let control = Button::new("settings-soloist", "Настроить")
+        let control = Button::new("settings-soloist", crate::tr!("soloist.configure"))
             .variant(Variant::Default)
             .tab_order(40)
             .track_focus(&self.soloist.settings_focus)
-            .accessible_name("Настроить Spotify Soloist")
+            .accessible_name(crate::tr!("soloist.configure-a11y"))
             .size(guise::Size::Xs);
         let control = if interactive {
             control.on_click(cx.listener(|view, _, window, cx| view.open_soloist(None, window, cx)))
@@ -126,9 +128,9 @@ impl MainView {
         };
         let body_height = (window.viewport_size().height - px(158.)).max(px(145.));
         let close_label = if active.is_some_and(|kind| kind != Kind::Check) {
-            "Отменить"
+            crate::tr!("action.cancel")
         } else {
-            "Закрыть"
+            crate::tr!("soloist.close")
         };
         let issue = self.soloist.issue.as_deref().or({
             if let Some(Readiness::Installed { detail, .. }) = &self.soloist.readiness {
@@ -140,7 +142,7 @@ impl MainView {
         let dialog_title = "Spotify Soloist";
         let close = ControlVariant::GhostIcon
             .paint(
-                button("soloist-close", "Закрыть настройку Spotify Soloist", 708)
+                button("soloist-close", crate::tr!("soloist.close-setup"), 708)
                     .track_focus(&self.soloist.close_focus)
                     .size(px(32.))
                     .justify_center()
@@ -164,7 +166,7 @@ impl MainView {
             .py(px(3.))
             .child(progress(step, material))
             .when(playback && !ready, |body| {
-                body.child(text("Чтобы воспроизвести Spotify, подключите Soloist."))
+                body.child(text(crate::tr!("soloist.for-playback")))
             })
             .children(issue.map(alert))
             .child(self.soloist_step(material));
@@ -201,7 +203,7 @@ impl MainView {
                             .id("soloist-dialog")
                             .accessibility_id("soloist-dialog")
                             .role(Role::Dialog)
-                            .aria_label("Настройка Spotify Soloist")
+                            .aria_label(crate::tr!("soloist.setup"))
                             .track_focus(&self.soloist.focus)
                             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                                 if event.keystroke.key == "escape" {
@@ -245,9 +247,11 @@ impl MainView {
     fn soloist_step(&self, material: Material) -> Div {
         let mut content = div().flex().flex_col().gap(px(8.));
         match self.soloist.active() {
-            Some(Kind::Check) => return content.child(status("Проверяем установку и сопряжение…")),
+            Some(Kind::Check) => {
+                return content.child(status(crate::tr!("soloist.check-installation")));
+            }
             Some(Kind::Install) => {
-                return content.child(status("Загружаем и проверяем сборку Spotify…"));
+                return content.child(status(crate::tr!("soloist.downloading")));
             }
             Some(Kind::Pair) => {
                 let state = self
@@ -256,36 +260,42 @@ impl MainView {
                     .as_ref()
                     .and_then(|operation| operation.progress.as_ref());
                 let description = match state {
-                    Some(PairProgress::Waiting { .. }) => "Ожидаем выбор устройства в Spotify…",
-                    Some(PairProgress::Verifying) => "Проверяем аккаунт и запуск Soloist…",
-                    Some(PairProgress::Starting) | None => "Запускаем сопряжение…",
+                    Some(PairProgress::Waiting { .. }) => crate::tr!("soloist.waiting-device"),
+                    Some(PairProgress::Verifying) => crate::tr!("soloist.verify-account"),
+                    Some(PairProgress::Starting) | None => crate::tr!("soloist.starting-pair"),
                 };
                 content = content.child(status(description)).child(pair_steps());
                 if let Some(PairProgress::Waiting { port }) = state {
-                    content = content.child(text(format!("Если устройство не появилось, проверьте доступ Spotify и Mediadeka к локальной сети (TCP {port}).")));
+                    content = content.child(text(crate::trf!("soloist.port-help", port = port)));
                 }
                 return content;
             }
             None => {}
         }
         match &self.soloist.readiness {
-            Some(Readiness::Ready { version }) => {
-                content.child(status("Soloist подключён"))
-                    .child(text(format!("Версия {version}. При следующем запуске Mediadeka запустит Soloist в фоне.")))
-            }
-            Some(Readiness::Installed { .. }) if self.spotify_account().is_some() => {
-                content.child(text("Откройте панель Spotify Soloist и вставьте свой ключ. Затем выберите «Mediadeka Soloist» среди устройств Spotify."))
-                    .child(div().flex().child(
-                        dialog_action("soloist-dashboard", "Открыть панель Spotify", 709, false, material, |_, _, cx| {
-                            cx.open_url(DASHBOARD);
-                        }),
-                    ))
-                    .child(self.soloist.key.clone())
-            }
+            Some(Readiness::Ready { version }) => content
+                .child(status(crate::tr!("soloist.connected")))
+                .child(text(crate::trf!(
+                    "soloist.version-startup",
+                    version = version
+                ))),
+            Some(Readiness::Installed { .. }) if self.spotify_account().is_some() => content
+                .child(text(crate::tr!("soloist.key-help")))
+                .child(div().flex().child(dialog_action(
+                    "soloist-dashboard",
+                    crate::tr!("soloist.spotify-dashboard"),
+                    709,
+                    false,
+                    material,
+                    |_, _, cx| {
+                        cx.open_url(DASHBOARD);
+                    },
+                )))
+                .child(self.soloist.key.clone()),
             Some(Readiness::Installed { .. }) => {
-                content.child(text("Soloist установлен. Войдите в Spotify в настройках Mediadeka, затем вернитесь сюда для сопряжения с тем же аккаунтом."))
+                content.child(text(crate::tr!("soloist.sign-in-help")))
             }
-            _ => content.child(text("Mediadeka загрузит Soloist с сервера Spotify и установит его в текущий профиль Windows. После установки мастер поможет подключить аккаунт."))
+            _ => content.child(text(crate::tr!("soloist.install-help"))),
         }
     }
 
@@ -295,12 +305,17 @@ impl MainView {
         }
         let (id, label) = match self.soloist.readiness {
             Some(Readiness::Installed { .. }) if self.spotify_account().is_some() => {
-                ("soloist-pair", "Начать сопряжение")
+                ("soloist-pair", crate::tr!("soloist.begin-pairing"))
             }
-            Some(Readiness::Installed { .. }) => ("soloist-spotify-signin", "Войти в Spotify"),
-            Some(Readiness::Ready { .. }) if playback => ("soloist-retry-play", "Повторить запуск"),
-            Some(Readiness::Ready { .. }) => ("soloist-done", "Готово"),
-            _ => ("soloist-install", "Установить Soloist"),
+            Some(Readiness::Installed { .. }) => (
+                "soloist-spotify-signin",
+                crate::tr!("soloist.spotify-sign-in"),
+            ),
+            Some(Readiness::Ready { .. }) if playback => {
+                ("soloist-retry-play", crate::tr!("soloist.retry-playback"))
+            }
+            Some(Readiness::Ready { .. }) => ("soloist-done", crate::tr!("soloist.done")),
+            _ => ("soloist-install", crate::tr!("soloist.install")),
         };
         let retry = matches!(
             self.soloist.readiness,
@@ -317,7 +332,7 @@ impl MainView {
                 .when(retry, |row| {
                     row.child(dialog_action(
                         "soloist-recheck",
-                        "Проверить",
+                        crate::tr!("soloist.check"),
                         714,
                         false,
                         material,
@@ -373,32 +388,36 @@ fn dialog_action(
 
 fn progress(step: usize, material: Material) -> Div {
     div().flex().gap(px(6.)).children(
-        ["Установка", "Ключ", "Сопряжение"]
-            .into_iter()
-            .enumerate()
-            .map(|(index, title)| {
-                let current = index == step;
-                let ink = ControlVariant::Tab
-                    .resolve(
-                        material,
-                        ControlState {
-                            active: current,
-                            ..ControlState::default()
-                        },
-                    )
-                    .fg;
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .rounded(px(6.))
-                    .px(px(8.))
-                    .py(px(5.))
-                    .text_size(px(12.))
-                    .text_center()
-                    .when(current, |step| step.font_weight(FontWeight::SEMIBOLD))
-                    .text_color(ink)
-                    .child(title)
-            }),
+        [
+            crate::tr!("soloist.step-install"),
+            crate::tr!("soloist.step-key"),
+            crate::tr!("soloist.step-pairing"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, title)| {
+            let current = index == step;
+            let ink = ControlVariant::Tab
+                .resolve(
+                    material,
+                    ControlState {
+                        active: current,
+                        ..ControlState::default()
+                    },
+                )
+                .fg;
+            div()
+                .flex_1()
+                .min_w_0()
+                .rounded(px(6.))
+                .px(px(8.))
+                .py(px(5.))
+                .text_size(px(12.))
+                .text_center()
+                .when(current, |step| step.font_weight(FontWeight::SEMIBOLD))
+                .text_color(ink)
+                .child(title)
+        }),
     )
 }
 
@@ -407,9 +426,9 @@ fn pair_steps() -> Div {
         .flex()
         .flex_col()
         .gap(px(3.))
-        .child(text("1. Откройте Spotify с тем же аккаунтом."))
-        .child(text("2. Запустите трек и откройте список устройств."))
-        .child(text("3. Выберите «Mediadeka Soloist»."))
+        .child(text(crate::tr!("soloist.step-open-spotify")))
+        .child(text(crate::tr!("soloist.step-open-devices")))
+        .child(text(crate::tr!("soloist.step-select-device")))
 }
 
 fn text(message: impl Into<SharedString>) -> Div {

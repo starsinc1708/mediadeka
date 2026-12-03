@@ -1,3 +1,5 @@
+use crate::tr;
+
 use std::{
     collections::{HashMap, HashSet},
     time::{SystemTime, UNIX_EPOCH},
@@ -119,7 +121,9 @@ fn validate(rules: &SmartPlaylistRules) -> Result<SmartPlaylistRules> {
         .as_deref()
         .is_some_and(|artist| normalized(artist).is_empty() || artist.contains('\0'))
     {
-        return Err(StoreError::PlaylistInput("Введите имя исполнителя.".into()));
+        return Err(StoreError::PlaylistInput(
+            tr!("smart-playlist.artist-required").into(),
+        ));
     }
     Ok(rules)
 }

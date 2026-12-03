@@ -132,7 +132,7 @@ fn request_with_agent<'a>(
             proof(auth.cookies).ok_or_else(|| {
                 ProviderError::new(
                     ErrorKind::Expired,
-                    "Подключение YouTube Music недействительно.",
+                    crate::tr!("provider.youtube.invalid-connection"),
                 )
             })
         })

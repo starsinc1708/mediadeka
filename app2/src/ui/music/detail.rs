@@ -163,8 +163,10 @@ impl Detail {
     }
 
     fn release_kind_label(&self) -> &'static str {
-        self.confirmed_release_presentation()
-            .map_or("Релиз", detail_style::ReleasePresentation::label)
+        self.confirmed_release_presentation().map_or(
+            crate::tr!("catalog.release"),
+            detail_style::ReleasePresentation::label,
+        )
     }
 
     fn release_artwork(&self) -> Option<&str> {
@@ -306,9 +308,9 @@ impl MainView {
                     && target.object.provider.is_profile_scoped()
                 {
                     emit(PageUpdate::Error {
-                        message: format!(
-                            "Для этой страницы нужен исходный профиль {}.",
-                            target.object.provider.display_name()
+                        message: crate::trf!(
+                            "catalog.profile-required",
+                            service = target.object.provider.display_name()
                         ),
                         hide: true,
                         needs_sign_in: true,
@@ -442,7 +444,7 @@ impl MainView {
             .id("music-object-page")
             .accessibility_id("music-object-page")
             .role(Role::Group)
-            .aria_label("Музыкальная страница")
+            .aria_label(crate::tr!("catalog.music-page"))
             .flex()
             .flex_col()
             .gap(px(15.));
@@ -510,7 +512,7 @@ impl MainView {
         let feature = hero.is_feature();
         content = content.when(feature, |content| content.gap(px(22.)));
         let kind_label = match kind {
-            ObjectKind::Artist => "Исполнитель",
+            ObjectKind::Artist => crate::tr!("library.artist-column"),
             ObjectKind::Album if !in_release => detail.release_kind_label(),
             _ => self.displayed_kind_label(kind, page),
         };
@@ -539,7 +541,7 @@ impl MainView {
                 .map(|target| {
                     detail_style::radio_action(
                         "music-object-station",
-                        "Станция Яндекс Музыки",
+                        crate::tr!("catalog.yandex-station"),
                         44,
                         compact,
                         controls,
@@ -559,7 +561,7 @@ impl MainView {
                     {
                         detail_style::radio_action(
                             "music-object-artist-radio",
-                            "Радио по исполнителю",
+                            crate::tr!("catalog.artist-radio"),
                             43,
                             compact,
                             controls,
@@ -623,9 +625,9 @@ impl MainView {
                 let pin_button = button(
                     "pin-toggle",
                     if pinned {
-                        "Открепить"
+                        crate::tr!("action.unpin")
                     } else {
-                        "Закрепить"
+                        crate::tr!("action.pin")
                     },
                     42,
                 )
@@ -656,9 +658,9 @@ impl MainView {
                             .px_0()
                             .justify_center()
                             .tooltip(guise::tooltip(if pinned {
-                                "Открепить"
+                                crate::tr!("action.unpin")
                             } else {
-                                "Закрепить"
+                                crate::tr!("action.pin")
                             }))
                     })
                     .child(
@@ -674,9 +676,9 @@ impl MainView {
                     )
                     .when(!glass_compact, |pin| {
                         pin.child(div().text_size(px(12.)).child(if pinned {
-                            "Открепить"
+                            crate::tr!("action.unpin")
                         } else {
-                            "Закрепить"
+                            crate::tr!("action.pin")
                         }))
                     })
                     .on_activate(cx.listener(move |view, _, _, cx| {
@@ -760,13 +762,19 @@ impl MainView {
                 let mut rows = Vec::new();
                 if kind == ObjectKind::Album {
                     rows.push((
-                        "ГОД",
+                        crate::tr!("catalog.label-year"),
                         value(page.and_then(|page| page.year).map(|year| year.to_string())),
                     ));
                 }
-                rows.push(("ТРЕКИ", value(track_total.map(|count| count.to_string()))));
                 rows.push((
-                    "ДЛИТЕЛЬНОСТЬ",
+                    crate::tr!("playlist.caption-tracks"),
+                    value(
+                        track_total
+                            .map(|count| crate::localization::active().integer(count as u64)),
+                    ),
+                ));
+                rows.push((
+                    crate::tr!("playlist.caption-duration"),
                     value(total_seconds.map(detail_style::duration_label)),
                 ));
                 detail_style::catalogue(rows, ink)
@@ -834,7 +842,7 @@ impl MainView {
                                 |slot| {
                                     slot.child(refresh_indicator(
                                         "music-object-loading",
-                                        "Обновляем данные…",
+                                        crate::tr!("catalog.refreshing"),
                                         cx,
                                     ))
                                 },
@@ -878,7 +886,11 @@ impl MainView {
                                     div()
                                         .text_size(px(if compact { 10. } else { 12. }))
                                         .text_color(ink.secondary)
-                                        .child("слушателей за месяц"),
+                                        .child(crate::localization::format_count(
+                                            crate::localization::active(),
+                                            listeners,
+                                            "count.monthly-unit",
+                                        )),
                                 ),
                         )
                     },
@@ -938,11 +950,11 @@ impl MainView {
                                 let loading =
                                     matches!(status, Some(crate::playback::Status::Loading));
                                 let (label, state) = if loading {
-                                    ("Загрузка…", icons::GlyphState::Loading)
+                                    (crate::tr!("status.loading"), icons::GlyphState::Loading)
                                 } else if playing {
-                                    ("Пауза", icons::GlyphState::Rest)
+                                    (crate::tr!("action.pause"), icons::GlyphState::Rest)
                                 } else {
-                                    ("Слушать", icons::GlyphState::Rest)
+                                    (crate::tr!("action.listen"), icons::GlyphState::Rest)
                                 };
                                 icons::hero_play(
                                     "music-object-play",
@@ -973,7 +985,7 @@ impl MainView {
                                 let shuffle = if !compact && kind != ObjectKind::Artist {
                                     icons::secondary_action(
                                         "music-object-shuffle",
-                                        "Перемешать",
+                                        crate::tr!("catalog.shuffle"),
                                         Some(icons::Glyph::Shuffle),
                                         false,
                                         38,
@@ -987,7 +999,7 @@ impl MainView {
                                 } else {
                                     let control = feature_action(control(
                                         "music-object-shuffle",
-                                        "Перемешать и слушать",
+                                        crate::tr!("playlist.shuffle-play"),
                                         IconName::Shuffle,
                                         38,
                                         true,
@@ -1006,7 +1018,7 @@ impl MainView {
                                 detail_style::secondary_icon(
                                     feature_action(control(
                                         "music-object-enqueue",
-                                        "Добавить в очередь",
+                                        crate::tr!("player.add-to-queue"),
                                         IconName::ListEnd,
                                         39,
                                         true,
@@ -1038,7 +1050,7 @@ impl MainView {
                             .when(track_radio || recording.is_some(), |bar| {
                                 bar.child(self.playlist_menu_trigger(
                                     "music-object-track-menu",
-                                    "Действия трека",
+                                    crate::tr!("track.actions"),
                                     IconName::Ellipsis,
                                     40,
                                     MenuKind::ObjectTrack(0),
@@ -1092,8 +1104,13 @@ impl MainView {
             );
             content = content.child(hero_frame);
         }
-        let loading = (self.music.request.is_some() && page.is_none())
-            .then(|| loading_state("music-object-loading", "Загружаем страницу…", cx));
+        let loading = (self.music.request.is_some() && page.is_none()).then(|| {
+            loading_state(
+                "music-object-loading",
+                crate::tr!("catalog.loading-page"),
+                cx,
+            )
+        });
         let error = detail
             .error
             .as_ref()
@@ -1111,7 +1128,8 @@ impl MainView {
                 } else {
                     let target = target.clone();
                     quiet_action(
-                        Button::new("music-object-retry", "Повторить").variant(Variant::Default),
+                        Button::new("music-object-retry", crate::tr!("action.retry"))
+                            .variant(Variant::Default),
                     )
                     .tab_order(39)
                     .on_click(cx.listener(move |view, _, _, cx| {

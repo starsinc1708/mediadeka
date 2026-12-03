@@ -215,7 +215,7 @@ pub(crate) fn append(
     if !supports_append(provider) {
         return Err(ProviderError::new(
             ErrorKind::Rejected,
-            "Площадка недоступна для добавления треков в плейлисты.",
+            crate::tr!("provider.playlist.creation-unsupported"),
         ));
     }
     if !valid_playlist_id(provider, id) || !valid_id(provider, ObjectKind::Track, track) {
@@ -225,7 +225,7 @@ pub(crate) fn append(
     let denied = || {
         ProviderError::new(
             ErrorKind::Rejected,
-            "У этого профиля нет доступа на запись в плейлист.",
+            crate::tr!("provider.playlist.write-forbidden"),
         )
     };
     match (provider, credentials) {

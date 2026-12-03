@@ -27,10 +27,18 @@ pub(super) const SORT_OPTIONS: [(LibrarySort, &str, &str); 3] = [
     (
         LibrarySort::Recent,
         "library-sort-recent",
-        "Недавно добавленные",
+        "library.sort-recent",
     ),
-    (LibrarySort::Title, "library-sort-title", "Название"),
-    (LibrarySort::Artist, "library-sort-artist", "Исполнитель"),
+    (
+        LibrarySort::Title,
+        "library-sort-title",
+        "library.title-column",
+    ),
+    (
+        LibrarySort::Artist,
+        "library-sort-artist",
+        "library.artist-column",
+    ),
 ];
 
 impl MainView {
@@ -89,9 +97,9 @@ impl MainView {
         let applied = applied_filters(&self.music.collections.location);
         let count = applied.iter().flatten().count();
         let label = if count > 0 {
-            format!("Фильтры · {count}")
+            crate::trf!("library.filters-count", count)
         } else {
-            "Фильтры".into()
+            crate::tr!("library.filters").into()
         };
         let trigger = button("library-filters", label.clone(), LIBRARY_FILTER_ORDER)
             .track_focus(&self.music.library_filters_focus)
@@ -159,7 +167,7 @@ impl MainView {
             .id("library-filter-options")
             .accessibility_id("library-filter-options")
             .role(Role::Group)
-            .aria_label("Фильтры медиатеки")
+            .aria_label(crate::tr!("library.filter-panel"))
             .w_full()
             .max_w(px(880.))
             .p(px(10.))
@@ -170,15 +178,17 @@ impl MainView {
             .border_1();
         let panel = controls.group(panel);
         panel
-            .child(filter_row("Площадка").child(self.library_sources(window, cx)))
+            .child(filter_row(crate::tr!("track.service")).child(self.library_sources(window, cx)))
             .when(collection.is_none(), |panel| {
-                panel.child(filter_row("Сортировка").child(self.library_sort(window, cx)))
+                panel.child(
+                    filter_row(crate::tr!("library.sort")).child(self.library_sort(window, cx)),
+                )
             })
             .child(
-                filter_row("Список")
+                filter_row(crate::tr!("library.layout-list"))
                     .child(filter_choice(
                         "library-downloaded",
-                        "Только скачанные",
+                        crate::tr!("library.downloads-only"),
                         43,
                         library.location.downloaded,
                         controls,
@@ -192,7 +202,7 @@ impl MainView {
                     .when(self.library_applied_filters().is_some(), |row| {
                         row.child(filter_action(
                             "library-reset-filters",
-                            "Сбросить фильтры",
+                            crate::tr!("library.reset-filters"),
                             45,
                             Variant::Subtle,
                             controls,
@@ -260,7 +270,7 @@ impl MainView {
                             .unwrap_or_default(),
                     )
                 };
-                let label = scope.as_ref().map_or("Все", scope_label);
+                let label = scope.as_ref().map_or(crate::tr!("action.all"), scope_label);
                 SelectChoice::new(
                     format!("liked-source-{suffix}"),
                     format!("{label} · {count}"),
@@ -272,8 +282,10 @@ impl MainView {
             SelectLabel {
                 trigger: "library-source-select",
                 menu: "liked-sources",
-                label: "Площадки медиатеки",
-                value: selected.map_or("Все", scope_label).into(),
+                label: crate::tr!("library.services"),
+                value: selected
+                    .map_or(crate::tr!("action.all"), scope_label)
+                    .into(),
                 enabled: true,
             },
             choices,
@@ -305,13 +317,15 @@ impl MainView {
             SelectLabel {
                 trigger: "library-sort-select",
                 menu: "library-sort-options",
-                label: "Сортировка",
+                label: crate::tr!("library.sort"),
                 value: selected.label().into(),
                 enabled: true,
             },
             SORT_OPTIONS
                 .into_iter()
-                .map(|(sort, id, label)| SelectChoice::new(id, label, selected == sort))
+                .map(|(sort, id, key)| {
+                    SelectChoice::new(id, crate::localization::text(key), selected == sort)
+                })
                 .collect(),
             |view| &mut view.music.library_sort_select,
             |view, index, _, cx| {
@@ -399,14 +413,16 @@ fn filter_row(label: &'static str) -> Div {
 fn applied_filters(location: &LibraryLocation) -> [Option<&str>; 3] {
     [
         location.sources.first().map(scope_label),
-        location.downloaded.then_some("Скачанные"),
+        location
+            .downloaded
+            .then_some(crate::tr!("library.downloads")),
         (location.sort != LibrarySort::default()).then_some(location.sort.label()),
     ]
 }
 
 fn scope_label(scope: &Scope) -> &'static str {
     match scope {
-        Scope::Local => "На компьютере",
+        Scope::Local => crate::tr!("library.on-computer"),
         Scope::Provider { provider, .. } => provider.display_name(),
     }
 }

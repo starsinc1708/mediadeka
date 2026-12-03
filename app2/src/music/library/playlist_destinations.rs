@@ -1,3 +1,5 @@
+use crate::tr;
+
 use std::{collections::BTreeMap, sync::atomic::AtomicBool};
 
 use crate::{
@@ -130,16 +132,16 @@ pub(crate) fn append(target: &Target) -> Result<PlaylistKey, String> {
     let _guard = store
         .lock_connection(account.provider, &cancelled)
         .map_err(message)?
-        .ok_or("Подключение занято. Повторите действие.")?;
+        .ok_or(tr!("playlist-backend.account-busy"))?;
     let current = store
         .account(account.provider, &account.profile.id)
         .map_err(message)?
-        .ok_or("Подключение изменилось.")?;
+        .ok_or(tr!("playlist-backend.account-changed"))?;
     if !active.same_binding(account)
         || !current.same_binding(account)
         || store.credentials(&current).map_err(message)?.as_ref() != Some(&credentials)
     {
-        return Err("Подключение изменилось.".into());
+        return Err(tr!("playlist-backend.account-changed").into());
     }
     let cached = super::PlaylistScope::for_source(
         &store,
@@ -181,11 +183,11 @@ fn access(
     let account = store
         .account(provider, profile)
         .map_err(message)?
-        .ok_or("Подключение изменилось.")?;
+        .ok_or(tr!("playlist-backend.account-changed"))?;
     let credentials = store
         .credentials(&account)
         .map_err(message)?
-        .ok_or("Подключите площадку заново.")?;
+        .ok_or(tr!("playlist-backend.reconnect"))?;
     Ok((account, credentials))
 }
 

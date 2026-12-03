@@ -51,6 +51,7 @@ pub(crate) struct Item {
     pub id: String,
     pub title: String,
     pub subtitle: String,
+    pub unavailable: bool,
 }
 
 pub(crate) fn read(
@@ -148,16 +149,17 @@ fn tracks(
         };
         items.extend(batch.iter().map(|(id, row)| {
             let Some(details) = full.get(id).or_else(|| row.get("track")) else {
-                return unavailable(Kind::Track, id.clone());
+                return unavailable(id.clone());
             };
             if field(details, "title").is_none() {
-                return unavailable(Kind::Track, id.clone());
+                return unavailable(id.clone());
             }
             let details = track(details, 0);
             Item {
                 id: id.clone(),
                 title: details.title,
                 subtitle: details.artist,
+                unavailable: false,
             }
         }));
     }
@@ -197,20 +199,18 @@ fn artists(value: &Value) -> Result<Vec<Item>, ProviderError> {
                 id,
                 title,
                 subtitle: String::new(),
+                unavailable: false,
             },
-            None => unavailable(Kind::Artist, id),
+            None => unavailable(id),
         })
         .collect())
 }
 
-fn unavailable(kind: Kind, id: String) -> Item {
-    let title = match kind {
-        Kind::Track => "Недоступный трек",
-        Kind::Artist => "Недоступный исполнитель",
-    };
+fn unavailable(id: String) -> Item {
     Item {
-        title: title.into(),
-        subtitle: format!("Яндекс Музыка · {id}"),
+        title: String::new(),
+        subtitle: String::new(),
+        unavailable: true,
         id,
     }
 }
@@ -231,7 +231,7 @@ mod tests {
         .unwrap();
         assert_eq!(artists.len(), 2);
         assert_eq!(artists[0].title, "Artist");
-        assert_eq!(artists[1], unavailable(Kind::Artist, "8".into()));
+        assert_eq!(artists[1], unavailable("8".into()));
         assert!(super::artists(&json!({})).is_err());
     }
 

@@ -1,12 +1,14 @@
 //! Calendar headings and the compact layout for the existing virtual history.
 
+use crate::{tr, trf};
+
 use gpui::{AnyElement, Context, Div, FontWeight, Hsla, Role, div, prelude::*, px, rgb};
 use guise::{Icon, IconName};
 
 use crate::ui::{
     design_system::controls::{ControlState, ControlVariant},
     fluid_glass::tokens,
-    labels::{counted, month_name},
+    labels::{calendar_date, play_count},
     music::status,
 };
 
@@ -44,7 +46,7 @@ impl MainView {
             let starts_day = row_index == 0 || date_key(&self.history.rows[row_index - 1]) != date;
             let date_heading = starts_day.then(|| {
                 let (year, month, day) = date;
-                let label = format!("{day} {} {year}", month_name(month).unwrap_or_default());
+                let label = calendar_date(year as i32, month, day);
                 div()
                     .id(("history-day", row.id as usize))
                     .accessibility_id(format!("history-day-{year}-{month:02}-{day:02}"))
@@ -95,47 +97,44 @@ impl MainView {
                     .id("history-title")
                     .accessibility_id("history-title")
                     .role(Role::Heading)
-                    .aria_label("История")
+                    .aria_label(tr!("history.title"))
                     .text_size(px(if compact {
                         tokens::text::PAGE_TITLE_COMPACT
                     } else {
                         tokens::text::PAGE_TITLE
                     }))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("История"),
+                    .child(tr!("history.title")),
             )
             .children(
                 history
                     .error
                     .as_ref()
-                    .map(|error| status("history-error", error.clone())),
+                    .map(|error| status("history-error", trf!("history.read-error", error))),
             )
             .when(!history.rows.is_empty(), |page| {
                 page.child(
                     div()
                         .text_color(secondary)
                         .text_size(px(tokens::text::BODY))
-                        .child(counted(
-                            history.rows.len(),
-                            "прослушивание",
-                            "прослушивания",
-                            "прослушиваний",
-                        )),
+                        .child(play_count(history.rows.len() as u64)),
                 )
             })
             .when(history.rows.is_empty() && history.error.is_none(), |page| {
                 if history.loading {
                     page.child(crate::ui::components::content_state::loading_state(
-                        "history-loading", "Загружается история…", cx,
+                        "history-loading",
+                        tr!("history.loading"),
+                        cx,
                     ))
                 } else {
-                    let open = button("history-open-library", "Открыть медиатеку", 49)
+                    let open = button("history-open-library", tr!("history.open-library"), 49)
                         .h(px(36.))
                         .px(px(10.))
                         .gap(px(7.))
                         .rounded(px(6.))
                         .child(Icon::new(IconName::Music).pixel_size(px(16.)))
-                        .child("Открыть медиатеку");
+                        .child(tr!("history.open-library"));
                     let open = ControlVariant::SecondaryButton.paint(
                         open,
                         self.glass_controls(cx),
@@ -143,12 +142,17 @@ impl MainView {
                     );
                     page.child(
                         crate::ui::components::content_state::empty_state(
-                            "history-empty", "Здесь появятся прослушанные записи.",
-                            Some("Начните воспроизведение в медиатеке, чтобы добавить запись в историю."),
-                            IconName::History, cx,
-                        ).child(open.on_activate(cx.listener(|view, _, window, cx| {
-                            view.show_music_page(Page::Tracks, window, cx);
-                        }))),
+                            "history-empty",
+                            tr!("history.empty"),
+                            Some(tr!("history.start-playing")),
+                            IconName::History,
+                            cx,
+                        )
+                        .child(open.on_activate(cx.listener(
+                            |view, _, window, cx| {
+                                view.show_music_page(Page::Tracks, window, cx);
+                            },
+                        ))),
                     )
                 }
             })

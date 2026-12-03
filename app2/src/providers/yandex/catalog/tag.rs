@@ -40,7 +40,10 @@ pub(super) fn read(
     let title = field(tag, "name")
         .filter(|_| tag["value"].as_str() == Some(slug))
         .ok_or_else(|| {
-            ProviderError::new(ErrorKind::Unavailable, "Подборка Яндекс Музыки не найдена.")
+            ProviderError::new(
+                ErrorKind::Unavailable,
+                crate::tr!("provider.yandex.selection-not-found"),
+            )
         })?;
     let ids = tag_playlist_ids(&result["ids"]).ok_or_else(|| invalid_response(PROVIDER))?;
     let mut page = page(reference.id.clone(), ObjectKind::Collection, title);

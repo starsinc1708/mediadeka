@@ -77,10 +77,14 @@ impl MainView {
             [
                 (
                     "queue-recommendation-more",
-                    "Больше такого",
+                    crate::tr!("home.more-like-this"),
                     Reaction::MoreLikeThis,
                 ),
-                ("queue-recommendation-hide", "Скрыть", Reaction::Hide),
+                (
+                    "queue-recommendation-hide",
+                    crate::tr!("home.hide-recommendation"),
+                    Reaction::Hide,
+                ),
             ]
             .into_iter()
             .enumerate()
@@ -113,7 +117,7 @@ impl MainView {
                         .when(running, |row| {
                             row.child(queue_action(
                                 "queue-wave-stop",
-                                "Остановить волну",
+                                crate::tr!("home.wave-stop"),
                                 612,
                                 true,
                                 cx,
@@ -126,7 +130,7 @@ impl MainView {
                         .when(radio, |row| {
                             row.child(queue_action(
                                 "queue-radio-stop",
-                                "Остановить радио",
+                                crate::tr!("home.radio-stop"),
                                 613,
                                 true,
                                 cx,
@@ -183,12 +187,12 @@ impl MainView {
                     identity,
                     match stored {
                         Ok(()) => match reaction {
-                            Reaction::MoreLikeThis => "Сохранено · Больше такого",
-                            Reaction::Hide => "Сохранено · Скрыть",
+                            Reaction::MoreLikeThis => crate::tr!("home.saved-more-like-this"),
+                            Reaction::Hide => crate::tr!("home.saved-hide"),
                         },
                         Err(error) => {
                             eprintln!("Не удалось сохранить реакцию Mediadeka: {error}");
-                            "Не удалось сохранить реакцию."
+                            crate::tr!("home.reaction-failed")
                         }
                     }
                     .into(),

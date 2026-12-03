@@ -166,7 +166,7 @@ impl MainView {
             .id("home-navigation")
             .accessibility_id("home-navigation")
             .role(Role::Navigation)
-            .aria_label("Навигация")
+            .aria_label(crate::tr!("navigation.region"))
             .w(px(layout.sidebar_width))
             .h_full()
             .flex_none()
@@ -189,29 +189,31 @@ impl MainView {
                         self.music_nav_link(link, 12 + index as isize, compact, sidebar, cx)
                     }))
                     .when(full, |links| {
-                        links.child(section_label("Медиатека")).child(
-                            div()
-                                .id("studio-library-links")
-                                .role(Role::Group)
-                                .aria_label("Медиатека")
-                                .tab_index(15)
-                                .tab_group()
-                                .tab_stop(false)
-                                .flex()
-                                .flex_col()
-                                .gap(px(sidebar.gap()))
-                                .children(sidebar.library().iter().copied().enumerate().map(
-                                    |(index, link)| {
-                                        self.music_nav_link(
-                                            link,
-                                            index as isize,
-                                            compact,
-                                            sidebar,
-                                            cx,
-                                        )
-                                    },
-                                )),
-                        )
+                        links
+                            .child(section_label(crate::tr!("navigation.library")))
+                            .child(
+                                div()
+                                    .id("studio-library-links")
+                                    .role(Role::Group)
+                                    .aria_label(crate::tr!("navigation.library"))
+                                    .tab_index(15)
+                                    .tab_group()
+                                    .tab_stop(false)
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(sidebar.gap()))
+                                    .children(sidebar.library().iter().copied().enumerate().map(
+                                        |(index, link)| {
+                                            self.music_nav_link(
+                                                link,
+                                                index as isize,
+                                                compact,
+                                                sidebar,
+                                                cx,
+                                            )
+                                        },
+                                    )),
+                            )
                     })
                     .when(!full, |links| {
                         links.child(library_separator(compact, sidebar)).children(
@@ -235,7 +237,7 @@ impl MainView {
             .when_some(pinned, |nav, pinned| nav.child(pinned))
             .when(!self.has_pins(), |nav| nav.child(div().flex_1().min_h_0()))
             .when(full && home.is_some(), |nav| {
-                nav.child(section_label("Подключения"))
+                nav.child(section_label(crate::tr!("navigation.connections")))
             })
             .child(self.accounts_card(home, compact, cx))
             .child(div().h(px(GAP)).flex_none())
@@ -309,9 +311,10 @@ impl MainView {
         let Destination {
             page,
             id,
-            label,
+            label_key,
             glyph,
         } = destination;
+        let label = crate::localization::text(label_key);
         let current = layout.current(self.music_page());
         let high_contrast = self.fluid_high_contrast(cx);
         let pinned_current = self.pinned_current().is_some();
@@ -322,7 +325,9 @@ impl MainView {
             } else {
                 Toggled::False
             })
-            .when(selected, |link| link.aria_description("Текущий раздел"))
+            .when(selected, |link| {
+                link.aria_description(crate::tr!("navigation.current-section"))
+            })
             .when(layout == SidebarLayout::Full, |link| {
                 link.when_some(page.library_tab(), |link, tab| {
                     link.track_focus(self.library_tab_focus(tab))

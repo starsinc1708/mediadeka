@@ -101,7 +101,10 @@ impl MainView {
                 } else {
                     view.player.update(cx, |bar, cx| {
                         bar.show_notice(
-                            format!("Трек для радио не найден · {}", provider.display_name()),
+                            crate::trf!(
+                                "home.radio-track-missing",
+                                provider = provider.display_name()
+                            ),
                             cx,
                         );
                     });
@@ -186,7 +189,7 @@ impl MainView {
                             };
                             if entries.is_empty() {
                                 view.home.mix.radio_notice =
-                                    Some("Для радио пока нет рекомендаций.".into());
+                                    Some(crate::tr!("home.radio-empty").into());
                             } else {
                                 view.home.mix.radio_notice = unavailable_notice(&batch.unavailable);
                                 view.player.update(cx, |bar, cx| {
@@ -207,7 +210,8 @@ impl MainView {
                         }
                         Err(error) => {
                             eprintln!("Не удалось открыть радио Mediadeka: {error}");
-                            view.home.mix.radio_notice = Some("Не удалось загрузить радио.".into());
+                            view.home.mix.radio_notice =
+                                Some(crate::tr!("home.radio-failed").into());
                         }
                     }
                 }
@@ -216,7 +220,7 @@ impl MainView {
                 cx.notify();
             });
         });
-        self.home.mix.radio_notice = Some("Загружаем радио…".into());
+        self.home.mix.radio_notice = Some(crate::tr!("home.radio-loading").into());
         self.home.mix.pending_radio_queue = Some(queue);
         self.home.mix.starting = Some((
             Start::Radio,

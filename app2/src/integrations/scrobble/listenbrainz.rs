@@ -5,8 +5,6 @@ use super::{Play, read_json};
 
 const API: &str = "https://api.listenbrainz.org";
 const CLIENT: &str = "Mediadeka";
-const NO_RESPONSE: &str = "Нет ответа от ListenBrainz. Проверьте соединение.";
-const TOKEN_REFUSED: &str = "ListenBrainz отклонил токен.";
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ListenBrainzAccount {
@@ -24,7 +22,7 @@ pub(crate) fn listenbrainz_connect(token: String) -> Result<ListenBrainzAccount,
 pub(super) fn connect_at(api: &str, token: String) -> Result<ListenBrainzAccount, String> {
     let token = token.trim().to_owned();
     if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_graphic()) {
-        return Err("Введите токен ListenBrainz.".into());
+        return Err(crate::tr!("account.listenbrainz-token-required").into());
     }
 
     let mut response = crate::providers::request_external(
@@ -39,13 +37,13 @@ pub(super) fn connect_at(api: &str, token: String) -> Result<ListenBrainzAccount
                 .call()
         },
     )
-    .map_err(|_| NO_RESPONSE)?;
+    .map_err(|_| crate::tr!("account.listenbrainz-offline"))?;
     check_status(response.status())?;
 
     let answer: Validation =
-        read_json(&mut response).ok_or("ListenBrainz вернул неожиданный ответ.")?;
+        read_json(&mut response).ok_or(crate::tr!("account.listenbrainz-unexpected"))?;
     if !answer.valid {
-        return Err(TOKEN_REFUSED.into());
+        return Err(crate::tr!("account.listenbrainz-token-refused").into());
     }
     Ok(ListenBrainzAccount {
         token,
@@ -93,16 +91,21 @@ impl ListenBrainzAccount {
                     })
             },
         )
-        .map_err(|_| NO_RESPONSE)?;
+        .map_err(|_| crate::tr!("account.listenbrainz-offline"))?;
         check_status(answer.status())
     }
 }
 
 fn check_status(status: StatusCode) -> Result<(), String> {
     match status {
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(TOKEN_REFUSED.into()),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            Err(crate::tr!("account.listenbrainz-token-refused").into())
+        }
         status if status.is_success() => Ok(()),
-        _ => Err(format!("ListenBrainz вернул HTTP {}.", status.as_u16())),
+        _ => Err(crate::trf!(
+            "account.listenbrainz-status",
+            status = status.as_u16()
+        )),
     }
 }
 

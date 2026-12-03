@@ -197,7 +197,7 @@ fn slider_view<T: 'static>(
         .aria_numeric_value_step(settings.step)
         .aria_orientation(Orientation::Horizontal)
         .when(!settings.enabled, |track| {
-            track.aria_description("Недоступно")
+            track.aria_description(crate::tr!("status.unavailable"))
         })
         .relative()
         .h(px(if preview.is_some() {

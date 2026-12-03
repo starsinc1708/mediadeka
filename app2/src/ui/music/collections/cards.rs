@@ -233,9 +233,9 @@ impl MainView {
         let actions = self.music.collections.library_action_token();
         let pinned = self.is_pinned(&pin.id);
         let label = if pinned {
-            "Открепить"
+            crate::tr!("action.unpin")
         } else {
-            "Закрепить"
+            crate::tr!("action.pin")
         };
         let id = format!("collection-card-pin-{index}");
         let status = self.pin_status(&pin.id);

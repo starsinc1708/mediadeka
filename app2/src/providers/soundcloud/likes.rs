@@ -24,7 +24,7 @@ pub(in crate::providers) fn set(
     {
         return Err(ProviderError::new(
             ErrorKind::Expired,
-            "Подключите нужный профиль SoundCloud.",
+            crate::tr!("provider.soundcloud.other-profile"),
         ));
     }
     check_cancelled(cancelled)?;
