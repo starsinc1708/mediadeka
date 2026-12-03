@@ -16,6 +16,8 @@
     <string name="library_empty">На устройстве пока нет аудиофайлов.</string>
     <string name="connecting">Подключаем плеер…</string>
     <string name="playback_connection_error">Не удалось подключиться к плееру.</string>
+    <string name="cast_playback_failed">Не удалось передать воспроизведение на телевизор.</string>
+    <string name="cast_connection_failed">Не удалось подключиться к телевизору через Google Cast.</string>
     <string name="playback_error">Не удалось воспроизвести трек. Нажмите «Играть», чтобы повторить.</string>
     <string name="buffering">Загружаем трек…</string>
     <string name="now_empty">Нет выбранного трека</string>

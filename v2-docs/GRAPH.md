@@ -22,6 +22,8 @@ flowchart TD
     statisticsScope[decision.listening-statistics-scope]
     sound[media.desktop-sound]
     android[media.android-playback]
+    androidCast[media.android-cast]
+    androidCastRelay[decision.android-cast-relay]
     androidTv[media.android-tv]
     androidSession[decision.android-media-session]
     dlna[media.dlna-output]
@@ -66,6 +68,8 @@ flowchart TD
     sound --> database
     sound --> dlna
     androidSession --> android
+    androidCast --> android
+    androidCastRelay --> androidCast
     androidTv --> credentials
     dlna --> executors
     video --> executors
@@ -91,6 +95,7 @@ flowchart TD
     testing --> dlna
     testing --> sound
     testing --> androidTv
+    testing --> androidCast
     testing --> smartPlaylists
     testing --> listeningHistory
     gates --> testing
@@ -100,6 +105,7 @@ flowchart TD
     orchestration --> gates
     userActions --> orchestration
     userActions --> dlna
+    userActions --> androidCast
     userActions --> updates
     userActions --> provider
 ```

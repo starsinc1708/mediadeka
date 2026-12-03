@@ -35,7 +35,9 @@ kotlin {
 
 dependencies {
     val media3Version = "1.9.4"
+    implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     implementation("androidx.media3:media3-session:$media3Version")
+    implementation("com.google.android.gms:play-services-cast-framework:22.1.0")
     testImplementation("junit:junit:4.13.2")
 }

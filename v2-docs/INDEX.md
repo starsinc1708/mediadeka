@@ -32,6 +32,7 @@
 - [Журнал и статистика прослушивания](media/listening-history.md) — измерения плеера, недели и рейтинги.
 - [Звук в настольном плеере](media/desktop-sound.md) — переходы, ReplayGain, эквалайзер и таймер сна.
 - [Воспроизведение на Android](media/android-playback.md) — локальная медиатека, очередь и системная медиасессия.
+- [Google Cast на Android](media/android-cast.md) — выбор приёмника, перенос очереди и временная выдача локальных файлов.
 - [Android TV](media/android-tv.md) — самостоятельный клиент Jellyfin с навигацией пультом.
 - [Вывод на UPnP/DLNA](media/dlna-output.md) — локальные файлы, управление рендерером, возврат к системному выводу.
 - [Видео](media/local-video.md) — локальные файлы, TorrServer и восстановление позиции.
@@ -52,3 +53,4 @@
 - [ADR-007](decisions/ADR-007-credential-cleanup.md) — согласование SQLite и vault при сбое записи.
 - [ADR-008](decisions/ADR-008-android-media-session.md) — системная медиасессия Android.
 - [ADR-009](decisions/ADR-009-listening-statistics-scope.md) — привязки аудио и метаданных в статистике.
+- [ADR-010](decisions/ADR-010-android-cast-relay.md) — временный HTTP relay для Google Cast.
