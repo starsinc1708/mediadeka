@@ -7,6 +7,7 @@ use guise::{Icon, IconName};
 
 use crate::providers::{
     Home, HomeItem, HomeSection, HomeSectionPage, HomeSectionStyle, HomeTab, ProviderId,
+    SoundCloudShelf,
 };
 use crate::ui::theme::{SHELF_TAB_ARTWORK, navigation_accent as accent, secondary};
 use crate::ui::{
@@ -38,6 +39,27 @@ const TAB_MAX_WIDTH: f32 = 174.;
 pub type HomeShelfGeometryForCapture = (usize, String, f32, Vec<(usize, f32, f32)>);
 #[cfg(feature = "capture")]
 pub type SoundcloudHomeTopsForCapture = (Vec<(String, f32)>, Option<f32>, Vec<(String, f32)>);
+
+fn display_shelf_title(provider: ProviderId, title: &str) -> &str {
+    use crate::localization::{base_text, text};
+
+    let keys: &[&str] = match provider {
+        ProviderId::Jellyfin => &["home.jellyfin-recent", "home.jellyfin-playlists"],
+        ProviderId::OpenSubsonic => &["home.opensubsonic-recent", "library.playlists"],
+        ProviderId::YouTubeMusic => &["home.quick-select", "home.youtube-collections"],
+        ProviderId::Spotify => &["home.quick-select", "home.spotify-recommendations"],
+        ProviderId::YandexMusic => &[
+            "provider.yandex-music",
+            "home.yandex-your-playlists",
+            "home.yandex-new-for-you",
+            "home.yandex-mood-waves",
+        ],
+        ProviderId::SoundCloud => &[],
+    };
+    keys.iter()
+        .find(|key| base_text(key) == title)
+        .map_or(title, |key| text(key))
+}
 
 struct PositionedShelf<'a> {
     shelf: Shelf<'a>,
@@ -92,10 +114,13 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let (id, title) = match surface {
-            ShelfSurface::Home => ("home-feed", "Главная площадки"),
-            ShelfSurface::SoundCloudHome => ("home-feed", "Главная SoundCloud"),
-            ShelfSurface::SoundCloudLibrary => ("home-library-content", "Медиатека SoundCloud"),
-            ShelfSurface::Combined => ("home-feed", "Подборки площадок"),
+            ShelfSurface::Home => ("home-feed", crate::tr!("home.service-home")),
+            ShelfSurface::SoundCloudHome => ("home-feed", crate::tr!("home.soundcloud-home")),
+            ShelfSurface::SoundCloudLibrary => (
+                "home-library-content",
+                crate::tr!("home.soundcloud-library"),
+            ),
+            ShelfSurface::Combined => ("home-feed", crate::tr!("home.combined-feed")),
         };
         let body = section()
             .relative()
@@ -150,7 +175,7 @@ impl MainView {
             && !home.items.is_empty())
         .then_some(Shelf {
             index: 0,
-            title: &home.title,
+            title: display_shelf_title(provider, &home.title),
             first: 0,
             items: &home.items,
             active_tab: None,
@@ -164,12 +189,21 @@ impl MainView {
             .enumerate()
             .filter(move |(_, group)| surface.shows(group.page))
             .filter_map(move |(index, group)| {
-                Shelf::new(
+                let mut shelf = Shelf::new(
                     home,
                     index,
                     group,
                     self.home.shelf_tabs.get(&(provider, index)).copied(),
-                )
+                )?;
+                if provider == ProviderId::SoundCloud
+                    && let Some(kind) = SoundCloudShelf::from_section(group)
+                    && group.title == kind.title()
+                {
+                    shelf.title = kind.localized_title();
+                } else {
+                    shelf.title = display_shelf_title(provider, shelf.title);
+                }
+                Some(shelf)
             });
         flat.into_iter().chain(grouped).scan(0., move |top, shelf| {
             let page = self.shelf_page(provider, &shelf, layout);
@@ -459,7 +493,7 @@ impl MainView {
                 .when(interactive, |rows| {
                     rows.accessibility_id(id)
                         .role(Role::Group)
-                        .aria_label("Быстрый выбор")
+                        .aria_label(crate::tr!("home.quick-select"))
                 })
                 .children(cards.chunks(page.columns).map(|row| {
                     div()
@@ -536,9 +570,9 @@ impl MainView {
         };
         let id = if next { "shelf-next" } else { "shelf-previous" };
         let description = if next {
-            "Следующие записи"
+            crate::tr!("home.next-entries")
         } else {
-            "Предыдущие записи"
+            crate::tr!("home.previous-entries")
         };
         let key = (source.provider, shelf);
         let control = button(source.id(id, shelf), description, 28 + (next as isize))
@@ -550,7 +584,7 @@ impl MainView {
             control
                 .tab_stop(false)
                 .cursor_default()
-                .aria_description("Недоступно")
+                .aria_description(crate::tr!("home.unavailable"))
                 .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
                 .on_any_mouse_down(|_, window, _| window.prevent_default())
                 .child(glyph(secondary().alpha(0.42)))
@@ -647,7 +681,7 @@ fn shelf_tabs(
     section()
         .id(source.id("shelf-tabs", shelf.index))
         .role(Role::TabList)
-        .aria_label(format!("Фильтры · {}", shelf.title))
+        .aria_label(crate::trf!("home.shelf-filter", title = shelf.title))
         .gap(px(TAB_GAP))
         .flex_none()
         .children(tabs.chunks(layout.columns).map(|row| {

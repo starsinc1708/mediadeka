@@ -97,7 +97,7 @@ pub(super) fn get_with_cancelled(
     if !valid_token(token, TOKEN_LIMIT) || !valid_client_id(client_id) {
         return Err(ProviderError::new(
             ErrorKind::Expired,
-            "Подключение SoundCloud недействительно.",
+            crate::tr!("provider.soundcloud.connection-invalid"),
         ));
     }
     let url = format!("{API}{path}");
@@ -117,7 +117,7 @@ pub(super) fn get_with_cancelled(
         if error.kind == ErrorKind::Expired {
             ProviderError::new(
                 ErrorKind::Expired,
-                "Сеанс SoundCloud истёк (HTTP 401). Войдите снова.",
+                crate::tr!("provider.soundcloud.session-expired"),
             )
         } else {
             error

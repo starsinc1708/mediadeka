@@ -29,6 +29,7 @@ sources:
   - app2/src/ui/settings/sound/equalizer.rs
   - app2/src/ui/workspace/startup.rs
 depends_on:
+  - gui.localization
   - runtime.executors
   - persistence.database
   - media.dlna-output
@@ -41,6 +42,10 @@ related:
 ---
 
 # Звук в настольном плеере
+
+Подписи источника и сообщения Mediadeka о сбоях выбора источника,
+эквалайзера и перемотки в комнате используют язык интерфейса. Название
+кодека передаётся из ответа площадки. [Язык интерфейса](../gui/localization.md).
 
 ## Переходы и громкость
 

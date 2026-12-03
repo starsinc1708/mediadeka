@@ -10,7 +10,6 @@ mod tests;
 const MAX_TEXT_UTF16_UNITS: usize = 128;
 const MAX_IMAGE_UTF16_UNITS: usize = 300;
 const LISTENING: u8 = 2;
-const ANONYMOUS_DETAILS: &str = "Слушает музыку";
 
 #[derive(Clone, PartialEq, Serialize)]
 pub(super) struct Activity {
@@ -62,7 +61,8 @@ impl Activity {
         Self {
             application_id: application_id.to_owned(),
             activity_type: LISTENING,
-            details: fit_text(&track.title).unwrap_or_else(|| ANONYMOUS_DETAILS.to_owned()),
+            details: fit_text(&track.title)
+                .unwrap_or_else(|| crate::tr!("discord.listening-music").to_owned()),
             state: fit_text(&track.artist),
             assets,
             timestamps: timing.map(|(start, end)| Timestamps { start, end }),
@@ -73,7 +73,7 @@ impl Activity {
         Self {
             application_id: application_id.to_owned(),
             activity_type: LISTENING,
-            details: ANONYMOUS_DETAILS.to_owned(),
+            details: crate::tr!("discord.listening-music").to_owned(),
             state: None,
             assets: None,
             timestamps: started_at.map(|start| Timestamps { start, end: None }),

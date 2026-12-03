@@ -233,9 +233,13 @@ impl MainView {
             let audience = details
                 .and_then(detail_style::monthly_audience)
                 .or_else(|| {
-                    details?
-                        .followers
-                        .map(|count| format!("{} подписчиков", detail_style::group_number(count)))
+                    details?.followers.map(|count| {
+                        crate::localization::format_count(
+                            crate::localization::active(),
+                            count,
+                            "count.follower",
+                        )
+                    })
                 });
             let caption =
                 audience.map_or_else(|| name.to_owned(), |value| format!("{name} · {value}"));
@@ -257,7 +261,7 @@ impl MainView {
             .id("artist-profile-sources")
             .accessibility_id("artist-profile-sources")
             .role(Role::Group)
-            .aria_label("Подтверждённые площадки и аудитория")
+            .aria_label(crate::tr!("catalog.confirmed-audience"))
             .flex()
             .flex_wrap()
             .items_center()
@@ -266,7 +270,7 @@ impl MainView {
             .when(!detail.links.is_empty(), |row| {
                 row.child(self.playlist_menu_trigger(
                     "music-platform-menu",
-                    "Действия со ссылками на площадки",
+                    crate::tr!("catalog.link-actions"),
                     IconName::Ellipsis,
                     73,
                     crate::ui::playlist::popup::MenuKind::ObjectLinks { can_search: false },
@@ -317,7 +321,10 @@ impl MainView {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(heading("music-artist-biography", "Об артисте").text_size(px(22.)))
+                .child(
+                    heading("music-artist-biography", crate::tr!("catalog.about-artist"))
+                        .text_size(px(22.)),
+                )
                 .children(
                     biographies
                         .into_iter()
@@ -351,7 +358,8 @@ impl MainView {
                 )
                 .children(genres.into_iter().map(|(provider, genres)| {
                     let id = format!("artist-profile-genres-{}", provider.as_str());
-                    let caption = format!("Жанры · {} · {genres}", provider.display_name());
+                    let caption =
+                        crate::trf!("catalog.genres", provider = provider.display_name(), genres);
                     div()
                         .id(id.clone())
                         .accessibility_id(id)

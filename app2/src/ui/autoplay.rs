@@ -56,7 +56,7 @@ impl MainView {
                 },
             )
             .fg;
-        let toggle = button("queue-autoplay", "Автопродолжение", 609)
+        let toggle = button("queue-autoplay", crate::tr!("autoplay.title"), 609)
             .role(Role::Switch)
             .aria_toggled(if enabled {
                 Toggled::True
@@ -69,12 +69,12 @@ impl MainView {
             .px(px(5.))
             .rounded(px(5.))
             .text_size(px(12.))
-            .child("Автопродолжение")
-            .child(
-                div()
-                    .text_color(ink)
-                    .child(if enabled { "Вкл." } else { "Выкл." }),
-            );
+            .child(crate::tr!("autoplay.title"))
+            .child(div().text_color(ink).child(if enabled {
+                crate::tr!("autoplay.on")
+            } else {
+                crate::tr!("autoplay.off")
+            }));
         let toggle = variant.paint(toggle, controls, ControlState::default());
         div()
             .flex()
@@ -151,7 +151,7 @@ impl MainView {
         let revision = player.snapshot().queue_revision;
         let queued = player.entries().cloned().collect::<Vec<_>>();
         self.autoplay.attempted = Some(point);
-        self.autoplay.notice = Some("Ищем продолжение…".into());
+        self.autoplay.notice = Some(crate::tr!("autoplay.loading").into());
         self.autoplay.pending = Some(run(
             cx,
             move |cancelled| {
@@ -186,7 +186,7 @@ impl MainView {
                             draft
                         };
                         view.autoplay.notice = if entries.is_empty() {
-                            Some("Очередь закончилась. Рекомендаций пока нет.".into())
+                            Some(crate::tr!("autoplay.finished").into())
                         } else {
                             None
                         };
@@ -194,8 +194,7 @@ impl MainView {
                     }
                     Err(error) => {
                         eprintln!("Не удалось загрузить автопродолжение Mediadeka: {error}");
-                        view.autoplay.notice =
-                            Some("Не удалось загрузить продолжение очереди.".into());
+                        view.autoplay.notice = Some(crate::tr!("autoplay.error").into());
                         Vec::new()
                     }
                 };
@@ -237,7 +236,7 @@ mod tests {
                 );
                 let cancelled = pending.cancellation();
                 view.autoplay.pending = Some(pending);
-                view.autoplay.notice = Some("Ищем продолжение…".into());
+                view.autoplay.notice = Some(crate::tr!("autoplay.loading").into());
                 view.autoplay.toggle();
                 assert!(!view.autoplay.enabled());
                 assert!(view.autoplay.pending.is_none());

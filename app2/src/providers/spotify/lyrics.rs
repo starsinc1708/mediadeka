@@ -28,7 +28,10 @@ pub(in crate::providers) fn fetch(
         let response = timeout(REQUEST_TIMEOUT, session.spclient().get_lyrics(&id))
             .await
             .map_err(|_| {
-                ProviderError::new(ErrorKind::Network, "Spotify не ответил на запрос текста.")
+                ProviderError::new(
+                    ErrorKind::Network,
+                    crate::tr!("provider.spotify.lyrics-timeout"),
+                )
             })?;
         let body = match response {
             Ok(body) => body,
@@ -41,7 +44,7 @@ pub(in crate::providers) fn fetch(
                 };
                 return Err(ProviderError::new(
                     kind,
-                    "Spotify не предоставил текст песни.",
+                    crate::tr!("provider.spotify.lyrics-unavailable"),
                 ));
             }
         };

@@ -124,9 +124,9 @@ impl StatusItem {
         }
     }
 
-    fn action(&self, label: &str, command: TrayCommand) -> MenuItem<Self> {
+    fn action(&self, command: TrayCommand) -> MenuItem<Self> {
         StandardItem {
-            label: label.into(),
+            label: command.label().into(),
             enabled: self.availability.allows(&command),
             activate: Box::new(move |item: &mut Self| item.dispatch(command.clone())),
             ..Default::default()
@@ -154,12 +154,12 @@ impl ksni::Tray for StatusItem {
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
         vec![
-            self.action("Воспроизвести / пауза", TrayCommand::TogglePlayback),
-            self.action("Предыдущий трек", TrayCommand::Previous),
-            self.action("Следующий трек", TrayCommand::Next),
+            self.action(TrayCommand::TogglePlayback),
+            self.action(TrayCommand::Previous),
+            self.action(TrayCommand::Next),
             MenuItem::Separator,
-            self.action("Открыть Mediadeka", TrayCommand::Open),
-            self.action("Выйти из Mediadeka", TrayCommand::Quit),
+            self.action(TrayCommand::Open),
+            self.action(TrayCommand::Quit),
         ]
     }
 }

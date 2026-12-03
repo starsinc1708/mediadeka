@@ -515,7 +515,9 @@ impl Driver {
             }
             self.mpv = Some(mpv);
         }
-        self.mpv.as_ref().ok_or_else(|| "libmpv недоступен.".into())
+        self.mpv
+            .as_ref()
+            .ok_or_else(|| crate::tr!("playback.mpv-unavailable").into())
     }
 
     fn stop(&mut self) -> Result<(), String> {
@@ -559,7 +561,7 @@ impl Driver {
         self.frame.soloist_setup_required = matches!(error, Failure::SoloistSetup(_));
         let error = error.into_message();
         self.frame.sound.reason = Some(error.clone());
-        self.frame.status = Status::Failed(format!("Не удалось воспроизвести запись. {error}"));
+        self.frame.status = Status::Failed(error.clone());
         if let Some(shutdown) = shutdown.filter(|shutdown| shutdown != &error) {
             self.frame.error = Some(shutdown);
         }
@@ -602,7 +604,7 @@ impl Driver {
             .and_then(|file| file.relay.as_ref())
             .is_some_and(Relay::stopped)
         {
-            self.start_failed("Подключение OpenSubsonic изменилось.".into());
+            self.start_failed(crate::tr!("playback.changed-opensubsonic").into());
             return;
         }
         while let Some(event) = self.mpv.as_ref().and_then(Mpv::next_event) {
@@ -634,7 +636,7 @@ impl Driver {
             }
         }
         if self.opening_expired() {
-            self.start_failed("Источник не подтвердил запуск аудио вовремя.".into());
+            self.start_failed(crate::tr!("playback.start-timeout").into());
         }
     }
 
@@ -668,11 +670,11 @@ impl Driver {
                 self.frame.device = DEFAULT_AUDIO_DEVICE.into();
                 self.update_devices(Vec::new());
                 if self.file.take().is_some() {
-                    return Err("Движок libmpv завершился во время воспроизведения.".into());
+                    return Err(crate::tr!("playback.mpv-stopped").into());
                 }
             }
             Event::Overflow => {
-                return Err("libmpv потерял состояние воспроизведения.".into());
+                return Err(crate::tr!("playback.mpv-lost-state").into());
             }
             _ => self.file_event(event)?,
         }
@@ -693,7 +695,7 @@ impl Driver {
             Event::End { id, result } if id == file.id => {
                 result?;
                 if self.opening.is_some() {
-                    return Err("Источник завершился до начала аудио.".into());
+                    return Err(crate::tr!("playback.source-ended").into());
                 }
                 if !self.transition_end()? {
                     self.finish();
@@ -707,11 +709,13 @@ impl Driver {
                         || self.mpv.as_ref().and_then(Mpv::current_playlist_id)
                             == Some(file.id)) =>
             {
-                let mpv = self.mpv.as_ref().ok_or("libmpv недоступен.")?;
+                let mpv = self
+                    .mpv
+                    .as_ref()
+                    .ok_or(crate::tr!("playback.mpv-unavailable"))?;
                 let output = mpv
-                    .string(c"current-ao")
-                    .filter(|driver| driver != "null")
-                    .ok_or("Нет активного устройства вывода аудио.")?;
+                    .playback_output()
+                    .ok_or(crate::tr!("playback.no-active-output"))?;
                 self.frame.output = Some(output);
                 self.frame.sound.quality = mpv.audio_quality();
                 // A replacement can leave the observed properties unchanged.
@@ -753,9 +757,8 @@ impl Driver {
                 self.frame.room_seeking = false;
             }
             Event::AudioChanged if file.loaded && self.opening.is_none() => {
-                let output = self.mpv.as_ref().and_then(|mpv| mpv.string(c"current-ao"));
-                if output.as_deref().is_some_and(|driver| driver != "null") {
-                    self.frame.output = output;
+                if let Some(output) = self.mpv.as_ref().and_then(Mpv::playback_output) {
+                    self.frame.output = Some(output);
                 }
                 if let Some(quality) = self.mpv.as_ref().and_then(Mpv::audio_quality) {
                     self.frame.sound.quality = Some(quality);
@@ -869,11 +872,11 @@ impl Driver {
 
     fn select_device(&mut self, id: &str) -> Result<(), String> {
         if self.soloist.is_some() {
-            return Err("Выход Spotify Soloist выбирается в системных настройках.".into());
+            return Err(crate::tr!("playback.soloist-system-output").into());
         }
         let mpv = self.mpv()?;
         if !mpv.devices()?.iter().any(|device| device.id == id) {
-            return Err("Выбранное устройство вывода недоступно.".into());
+            return Err(crate::tr!("playback.output-unavailable").into());
         }
         mpv.set(c"audio-device", id)?;
         let device = mpv

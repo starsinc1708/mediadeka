@@ -1,3 +1,5 @@
+use crate::{tr, trf};
+
 use gpui::{AnyElement, Context, Div, Role, Stateful, Window, div, prelude::*, px, rgb};
 
 use crate::ui::{
@@ -23,7 +25,7 @@ impl MainView {
         let high_contrast = self.fluid_high_contrast(cx);
         let player = self.player.read(cx);
         let entry = player.current();
-        let title = entry.map_or("Сейчас ничего не играет", |entry| {
+        let title = entry.map_or(tr!("listening.nothing-playing"), |entry| {
             entry.track.title.as_str()
         });
         let artist = entry
@@ -56,7 +58,7 @@ impl MainView {
                     .id("fluid-listening-artwork")
                     .accessibility_id("fluid-listening-artwork")
                     .role(Role::Image)
-                    .aria_label(format!("Обложка · {title}"))
+                    .aria_label(trf!("listening.artwork-name", title))
                     .size(px(layout.artwork))
                     .flex_none()
                     .child(artwork)

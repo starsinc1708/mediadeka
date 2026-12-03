@@ -14,10 +14,6 @@ use crate::providers::{Profile, Session};
 
 const PROFILE_LIMIT: usize = 8;
 const PROBE_BUDGET: Duration = Duration::from_secs(10);
-const PROFILE_UNAVAILABLE: &str =
-    "YouTube Music пока не подтвердил сохранённый профиль. Попробуйте ещё раз.";
-const COOKIE_EXPIRED: &str =
-    "YouTube Music подтвердил выход из аккаунта. Обновите подключение из браузера.";
 
 pub struct YouTubeChoices {
     cookies: String,
@@ -42,7 +38,7 @@ impl YouTubeChoices {
             .ok_or_else(|| {
                 ProviderError::new(
                     ErrorKind::InvalidInput,
-                    "Этот профиль YouTube Music недоступен.",
+                    crate::tr!("provider.youtube.profile-missing"),
                 )
             })?;
         let location = &self.locations[at];
@@ -373,11 +369,17 @@ impl<'a> Probe<'a> {
 }
 
 fn profile_unavailable() -> ProviderError {
-    ProviderError::new(ErrorKind::Unavailable, PROFILE_UNAVAILABLE)
+    ProviderError::new(
+        ErrorKind::Unavailable,
+        crate::tr!("provider.youtube.profile-unavailable"),
+    )
 }
 
 fn cookie_expired() -> ProviderError {
-    ProviderError::new(ErrorKind::Expired, COOKIE_EXPIRED)
+    ProviderError::new(
+        ErrorKind::Expired,
+        crate::tr!("provider.youtube.cookie-expired"),
+    )
 }
 
 fn prefer_confirmed_rejection(menu: ProviderError, list: Option<&ProviderError>) -> ProviderError {
@@ -405,14 +407,14 @@ fn normalize_cookies(input: &str) -> Result<String, ProviderError> {
     {
         return Err(ProviderError::new(
             ErrorKind::InvalidInput,
-            "Введите значение заголовка Cookie из YouTube Music.",
+            crate::tr!("provider.youtube.cookie-required"),
         ));
     }
     let cookies = pairs.join("; ");
     if proof(&cookies).is_none() {
         return Err(ProviderError::new(
             ErrorKind::InvalidInput,
-            "В заголовке Cookie отсутствует подтверждение входа в YouTube Music.",
+            crate::tr!("provider.youtube.cookie-unverified"),
         ));
     }
     Ok(cookies)

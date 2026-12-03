@@ -34,23 +34,25 @@ impl MainView {
         let accounts = home.accounts.as_slice();
         let guest = matches!(home.session, ActiveSession::Guest);
         let full_text = if guest {
-            "Гостевой вход".to_owned()
+            crate::tr!("account.guest").to_owned()
         } else {
             connection_count(accounts.len())
         };
         let state = active_connection(home);
         let name = if let Some((provider, status, _)) = state {
-            format!(
-                "Подключения · {full_text} · {}: {status}",
-                provider.display_name()
+            crate::trf!(
+                "account.summary-with-service",
+                full_text,
+                provider = provider.display_name(),
+                status
             )
         } else {
-            format!("Подключения · {full_text}")
+            crate::trf!("account.summary", full_text)
         };
         let text = if guest {
             full_text
         } else {
-            counted(accounts.len(), "сервис", "сервиса", "сервисов")
+            counted(accounts.len(), "count.service")
         };
         let card = ControlVariant::TextAction
             .paint(
@@ -110,18 +112,20 @@ fn active_connection(home: &HomeView) -> Option<(ProviderId, &'static str, u32)>
         return None;
     };
     let (status, color) = match &home.content {
-        HomeContent::Loading => ("Синхронизация", fluid::WARNING),
-        HomeContent::Fresh(_) => ("Подключено", fluid::SUCCESS),
+        HomeContent::Loading => (crate::tr!("account.syncing"), fluid::WARNING),
+        HomeContent::Fresh(_) => (crate::tr!("account.connected"), fluid::SUCCESS),
         HomeContent::Partial { issue, .. }
         | HomeContent::Cached { issue, .. }
         | HomeContent::Empty(issue) => match issue {
-            Issue::Provider(error) if error.needs_sign_in() => ("Требуется вход", fluid::ERROR),
+            Issue::Provider(error) if error.needs_sign_in() => {
+                (crate::tr!("account.sign-in-required"), fluid::ERROR)
+            }
             Issue::Provider(error)
                 if matches!(error.kind, ErrorKind::Network | ErrorKind::Unavailable) =>
             {
-                ("Недоступно", fluid::WARNING)
+                (crate::tr!("status.unavailable"), fluid::WARNING)
             }
-            _ => ("Ошибка", fluid::ERROR),
+            _ => (crate::tr!("status.error"), fluid::ERROR),
         },
     };
     Some((provider, status, color))

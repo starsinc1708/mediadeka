@@ -109,7 +109,7 @@ fn seed_cover(profile: &Path, name: &str, url: &str, pixels: image::RgbImage) ->
     Ok(())
 }
 
-pub(super) fn write_wave(path: &Path, hz: f64, seconds: u32) -> io::Result<()> {
+pub(crate) fn write_wave(path: &Path, hz: f64, seconds: u32) -> io::Result<()> {
     const RATE: u32 = 44_100;
     const FRAME_BYTES: u32 = 2;
     const MODULATION_HZ: f64 = 2.;

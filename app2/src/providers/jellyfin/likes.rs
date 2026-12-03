@@ -56,7 +56,7 @@ pub(in crate::providers) fn set(
     {
         return Err(ProviderError::new(
             ErrorKind::Expired,
-            "Подключите нужный профиль Jellyfin.",
+            crate::tr!("provider.jellyfin.other-profile"),
         ));
     }
     check_cancelled(cancelled)?;

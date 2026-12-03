@@ -49,7 +49,7 @@ fn radio(
     else {
         return Err(ProviderError::new(
             ErrorKind::Expired,
-            "Подключите Spotify для загрузки радио.",
+            crate::tr!("provider.spotify.radio-connect"),
         ));
     };
     rate_limit::FEED.check()?;
@@ -57,7 +57,10 @@ fn radio(
         timeout(RADIO_TIMEOUT, load(session, seed))
             .await
             .map_err(|_| {
-                ProviderError::new(ErrorKind::Network, "Spotify не ответил при загрузке радио.")
+                ProviderError::new(
+                    ErrorKind::Network,
+                    crate::tr!("provider.spotify.radio-timeout"),
+                )
             })?
     })
 }
@@ -101,9 +104,9 @@ fn radio_error(error: Error) -> ProviderError {
     super::service_error(
         error,
         super::ServiceFailure {
-            unavailable: "Spotify не предоставил радио для этого объекта.",
-            limited: "Spotify временно ограничил загрузку радио.",
-            other: "Не удалось загрузить радио Spotify.",
+            unavailable: crate::tr!("provider.spotify.radio-unavailable"),
+            limited: crate::tr!("provider.spotify.radio-rate-limited"),
+            other: crate::tr!("provider.spotify.radio-load-error"),
         },
     )
 }

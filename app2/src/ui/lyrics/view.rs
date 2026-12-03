@@ -1,3 +1,5 @@
+use crate::{tr, trf};
+
 use std::time::Instant;
 
 use gpui::{
@@ -49,7 +51,7 @@ impl Render for LyricsView {
             .id("playback-lyrics")
             .accessibility_id("playback-lyrics")
             .role(Role::Group)
-            .aria_label("Текст песни")
+            .aria_label(tr!("lyrics.panel"))
             .track_focus(&self.focus)
             .tab_group()
             .tab_index(595)
@@ -123,15 +125,20 @@ impl LyricsView {
             )
             .when(
                 self.current_text().is_some() && self.load.is_some(),
-                |header| header.child(refresh_indicator("lyrics-refresh", "Обновляем текст", cx)),
+                |header| {
+                    header.child(refresh_indicator(
+                        "lyrics-refresh",
+                        tr!("lyrics.refresh"),
+                        cx,
+                    ))
+                },
             )
             .when(!self.fullscreen, |header| {
                 const ID: &str = "lyrics-fullscreen-toggle";
-                const LABEL: &str = "Текст во весь экран";
                 let expand = cx.listener(|_, _: &(), _, cx| cx.emit(FullscreenRequested));
                 let action = icons::ghost_icon_button(
                     ID,
-                    LABEL,
+                    tr!("lyrics.fullscreen"),
                     Glyph::Fullscreen,
                     false,
                     fluid::size::SM,
@@ -162,7 +169,7 @@ impl LyricsView {
         Some(
             icons::text_action(
                 "lyrics-lrc-red-credit",
-                "Текст на lrc.red",
+                tr!("lyrics.lrc-red.credit"),
                 None,
                 false,
                 fluid::text::CAPTION,
@@ -210,7 +217,7 @@ impl LyricsView {
                         div()
                             .text_size(px(12.))
                             .text_color(secondary())
-                            .child("Источник"),
+                            .child(tr!("lyrics.source")),
                     )
                     .child(self.source_picker(window, cx)),
             )
@@ -222,9 +229,10 @@ impl LyricsView {
             Material::new(Kind::SmokedGlass, materials::accent(cx)).high_contrast(contrast);
         let plain_source = self.plain_source();
         let plain_selected = self.display_plain && plain_source.is_some();
-        let plain_label = plain_source.map(|source| format!("{} · Обычный текст", source.label()));
-        let synchronized_label =
-            plain_source.map(|source| format!("{} · Синхронный текст", source.label()));
+        let plain_label = plain_source
+            .map(|source| trf!("lyrics.plain-version", source = source_label(Some(source))));
+        let synchronized_label = plain_source
+            .map(|source| trf!("lyrics.synced-version", source = source_label(Some(source))));
         let plain_index = MODES
             .iter()
             .position(|source| source.is_some() && *source == plain_source)
@@ -255,9 +263,9 @@ impl LyricsView {
                 trigger: "lyrics-source",
                 menu: "lyrics-sources",
                 label: if plain_source.is_some() {
-                    "Источник и версия текста"
+                    tr!("lyrics.source-and-version")
                 } else {
-                    "Источник текста"
+                    tr!("lyrics.source-picker")
                 },
                 value: plain_label
                     .filter(|_| plain_selected)
@@ -314,10 +322,9 @@ impl LyricsView {
             .px(px(if self.fullscreen { 22. } else { 9. }))
             .pb(px(if compact { 4. } else { 12. }))
             .when(!self.follow, |list| {
-                const LABEL: &str = "К текущей строке";
                 let action = icons::text_action(
                     "lyrics-follow",
-                    LABEL,
+                    tr!("lyrics.follow"),
                     None,
                     false,
                     fluid::text::CAPTION,
@@ -387,7 +394,7 @@ impl LyricsView {
         if self.entry.is_none() {
             return Some(empty_state(
                 ID,
-                "Включите трек, чтобы увидеть текст",
+                tr!("lyrics.start-track"),
                 None,
                 IconName::Captions,
                 cx,
@@ -396,7 +403,7 @@ impl LyricsView {
         if text.is_some_and(|text| text.instrumental) {
             return Some(empty_state(
                 ID,
-                "Инструментальная запись",
+                tr!("lyrics.instrumental"),
                 None,
                 IconName::Music2,
                 cx,
@@ -406,32 +413,32 @@ impl LyricsView {
             return None;
         }
         if self.load.is_some() || self.genius.is_pending() {
-            return Some(loading_state(ID, "Ищем текст…", cx));
+            return Some(loading_state(ID, tr!("lyrics.loading"), cx));
         }
         let unconfigured_lrc_red =
             self.selection == Some(Source::LrcRed) && !crate::music::lyrics::lrc_red_available();
         let state = if unconfigured_lrc_red {
             error_state(
                 ID,
-                "lrc.red пока недоступен",
-                Some("В этой сборке не указан контакт Mediadeka для API."),
+                tr!("lyrics.lrc-red.unavailable"),
+                Some(tr!("lyrics.lrc-red.no-contact")),
                 cx,
             )
         } else if self.failed {
             error_state(
                 ID,
-                "Не удалось загрузить текст",
-                Some("Попробуйте повторить поиск или сменить источник."),
+                tr!("lyrics.loading-error"),
+                Some(tr!("lyrics.loading-suggestion")),
                 cx,
             )
         } else {
             empty_state(
                 ID,
-                "Текст пока недоступен",
+                tr!("lyrics.unavailable"),
                 Some(if compact {
-                    "Для этой композиции текст не найден."
+                    tr!("lyrics.not-found")
                 } else {
-                    "Для этой композиции не найдено синхронизированных или обычных текстов."
+                    tr!("lyrics.no-versions")
                 }),
                 IconName::Captions,
                 cx,
@@ -459,17 +466,22 @@ impl LyricsView {
                 .when(compact, |state| state.py(px(4.)).gap(px(4.)))
                 .when(!unconfigured_lrc_red, |state| {
                     state.child(
-                        action("lyrics-retry", "Повторить поиск", 569, IconName::RefreshCw)
-                            .on_activate(cx.listener(|view, _, window, cx| {
-                                view.picker.focus_trigger(window, cx);
-                                view.retry_lyrics(cx);
-                            })),
+                        action(
+                            "lyrics-retry",
+                            tr!("lyrics.retry"),
+                            569,
+                            IconName::RefreshCw,
+                        )
+                        .on_activate(cx.listener(|view, _, window, cx| {
+                            view.picker.focus_trigger(window, cx);
+                            view.retry_lyrics(cx);
+                        })),
                     )
                 })
                 .child(
                     action(
                         "lyrics-change-source",
-                        "Выбрать другой источник",
+                        tr!("lyrics.choose-source"),
                         570,
                         IconName::Search,
                     )
@@ -592,7 +604,9 @@ impl LyricsView {
                         .w_full()
                         .flex_col()
                         .items_start()
-                        .when(active, |row| row.aria_description("Текущая строка"))
+                        .when(active, |row| {
+                            row.aria_description(tr!("lyrics.current-line"))
+                        })
                         .child(content)
                         .on_activate(
                             cx.listener(move |view, _, _, cx| view.seek_line(time_ms, cx)),
@@ -605,7 +619,9 @@ impl LyricsView {
                 .accessibility_id(format!("lyrics-line-{index}"))
                 .role(Role::Label)
                 .aria_value(label))
-            .when(active, |row| row.aria_description("Текущая строка"))
+            .when(active, |row| {
+                row.aria_description(tr!("lyrics.current-line"))
+            })
             .child(content)
             .into_any_element()
         };
@@ -646,5 +662,9 @@ impl LyricsView {
 }
 
 fn source_label(source: Option<Source>) -> &'static str {
-    source.map_or("Автоматически", Source::label)
+    match source {
+        None => tr!("lyrics.automatic-source"),
+        Some(Source::Local) => tr!("lyrics.source.local"),
+        Some(source) => source.label(),
+    }
 }

@@ -67,7 +67,8 @@ pub(super) fn sign_in<T>(
     let result = (|| {
         let token = dispatch(next, Action::SignIn, &lock, cancelled)?;
         browser_finished = true;
-        let token = token.ok_or_else(|| unavailable("SoundCloud не подтвердил вход."))?;
+        let token = token
+            .ok_or_else(|| unavailable(crate::tr!("provider.soundcloud.sign-in-unverified")))?;
         check_cancelled(cancelled)?;
         let account = confirm(token)?;
         check_cancelled(cancelled)?;
@@ -126,7 +127,7 @@ pub(super) fn clear_browser_session(
 fn dispatch(id: StoreId, action: Action, lock: &Arc<File>, cancelled: &AtomicBool) -> Response {
     let browser = DISPATCH
         .get()
-        .ok_or_else(|| unavailable("Браузер SoundCloud запускается из окна Mediadeka."))?;
+        .ok_or_else(|| unavailable(crate::tr!("provider.soundcloud.main-window-required")))?;
     let timeout = if matches!(action, Action::SignIn) {
         LOGIN_TIMEOUT + STORAGE_TIMEOUT
     } else {
@@ -142,13 +143,13 @@ fn dispatch(id: StoreId, action: Action, lock: &Arc<File>, cancelled: &AtomicBoo
             reply,
             _lock: Arc::clone(lock),
         })
-        .map_err(|_| unavailable("Окно входа SoundCloud занято. Повторите попытку."))?;
+        .map_err(|_| unavailable(crate::tr!("provider.soundcloud.window-busy")))?;
     let deadline = Instant::now() + timeout;
     loop {
         match result.recv_timeout(POLL) {
             Ok(result) => return result,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(unavailable("Окно входа SoundCloud закрыто."));
+                return Err(unavailable(crate::tr!("provider.soundcloud.window-closed")));
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
@@ -160,7 +161,7 @@ fn dispatch(id: StoreId, action: Action, lock: &Arc<File>, cancelled: &AtomicBoo
             stop.store(true, Ordering::Release);
             return Err(ProviderError::new(
                 ErrorKind::Network,
-                "SoundCloud не ответил вовремя.",
+                crate::tr!("provider.soundcloud.timeout"),
             ));
         }
     }
@@ -209,9 +210,9 @@ fn profile_lock(directory: &Path, cancelled: &AtomicBool) -> Result<Arc<File>, P
             Ok(()) => return Ok(Arc::new(file)),
             Err(TryLockError::WouldBlock) if Instant::now() < deadline => thread::sleep(POLL),
             Err(TryLockError::WouldBlock) => {
-                return Err(unavailable(
-                    "Окно входа SoundCloud уже использует этот профиль.",
-                ));
+                return Err(unavailable(crate::tr!(
+                    "provider.soundcloud.profile-already-in-use"
+                )));
             }
             Err(TryLockError::Error(error)) => return Err(storage(error)),
         }
@@ -221,7 +222,7 @@ fn profile_lock(directory: &Path, cancelled: &AtomicBool) -> Result<Arc<File>, P
 fn new_id() -> Result<StoreId, ProviderError> {
     let mut id = [0; 16];
     getrandom::fill(&mut id)
-        .map_err(|_| unavailable("Не удалось создать профиль входа SoundCloud."))?;
+        .map_err(|_| unavailable(crate::tr!("provider.soundcloud.profile-create-failed")))?;
     id[6] = (id[6] & 0x0f) | 0x40;
     id[8] = (id[8] & 0x3f) | 0x80;
     Ok(id)
@@ -238,13 +239,13 @@ fn read_id(path: &Path) -> Result<Option<StoreId>, ProviderError> {
     bytes
         .try_into()
         .map(Some)
-        .map_err(|_| unavailable("Повреждён идентификатор профиля браузера SoundCloud."))
+        .map_err(|_| unavailable(crate::tr!("provider.soundcloud.profile-identifier-invalid")))
 }
 
 fn write_id(path: &Path, id: StoreId) -> Result<(), ProviderError> {
     let directory = path
         .parent()
-        .ok_or_else(|| unavailable("Недоступна папка профиля SoundCloud."))?;
+        .ok_or_else(|| unavailable(crate::tr!("provider.soundcloud.profile-folder-unavailable")))?;
     let mut temp = tempfile::NamedTempFile::new_in(directory).map_err(storage)?;
     temp.write_all(&id).map_err(storage)?;
     temp.as_file().sync_all().map_err(storage)?;
@@ -253,7 +254,7 @@ fn write_id(path: &Path, id: StoreId) -> Result<(), ProviderError> {
 }
 
 fn storage(_: io::Error) -> ProviderError {
-    unavailable("Не удалось открыть хранилище входа SoundCloud для профиля Mediadeka.")
+    unavailable(crate::tr!("provider.soundcloud.profile-store-unavailable"))
 }
 
 fn unavailable(message: &'static str) -> ProviderError {

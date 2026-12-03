@@ -93,7 +93,8 @@ impl MainView {
             return section;
         }
         let reduced = self.reduced_motion || self.fluid_high_contrast(cx);
-        let (flag, effect_label) = DEBUG_EFFECTS[studio.effect];
+        let (flag, effect_key) = DEBUG_EFFECTS[studio.effect];
+        let effect_label = crate::localization::text(effect_key);
         let selectors = div()
             .flex()
             .flex_wrap()
@@ -103,17 +104,17 @@ impl MainView {
                     SelectLabel {
                         trigger: "shader-debug-effect",
                         menu: "shader-debug-effects",
-                        label: "Эффект для сравнения",
+                        label: crate::tr!("settings.shader-debug.effect"),
                         value: effect_label.into(),
                         enabled: interactive,
                     },
                     DEBUG_EFFECTS
                         .iter()
                         .enumerate()
-                        .map(|(index, (flag, label))| {
+                        .map(|(index, (flag, key))| {
                             SelectChoice::new(
                                 format!("shader-debug-effect-{flag}"),
-                                *label,
+                                crate::localization::text(key),
                                 index == studio.effect,
                             )
                         })
@@ -131,7 +132,7 @@ impl MainView {
                     SelectLabel {
                         trigger: "shader-debug-pass",
                         menu: "shader-debug-passes",
-                        label: "Диагностическое представление",
+                        label: crate::tr!("settings.shader-debug.view"),
                         value: studio.pass.label().into(),
                         enabled: interactive,
                     },
@@ -154,11 +155,15 @@ impl MainView {
                     cx,
                 ),
             );
-        let phase_label = ["Фаза 0 с", "Фаза 2,5 с", "Фаза 7,5 с"][studio.phase];
+        let phase_label = [
+            crate::tr!("settings.shader-debug.phase-0"),
+            crate::tr!("settings.shader-debug.phase-2"),
+            crate::tr!("settings.shader-debug.phase-7"),
+        ][studio.phase];
         let palette_label = if studio.fixed_palette {
-            "Solar (тест)"
+            crate::tr!("settings.shader-debug.solar")
         } else {
-            "Текущая палитра"
+            crate::tr!("settings.shader-debug.palette")
         };
         let selectors = selectors
             .child(
@@ -200,14 +205,12 @@ impl MainView {
                 uniforms,
             )
         };
-        let (before, _) = tile("До", before);
-        let (after, uniforms) = tile("После", after);
+        let (before, _) = tile(crate::tr!("settings.shader-debug.before"), before);
+        let (after, uniforms) = tile(crate::tr!("settings.shader-debug.after"), after);
         let palette = theme(cx);
         let note = match flag {
-            VisualFlags::DISPERSION => Some("В обоих кадрах включено преломление."),
-            VisualFlags::GLITCH => {
-                Some("Сцена использует фиксированный импульс. В Eco и Static глитч отключён.")
-            }
+            VisualFlags::DISPERSION => Some(crate::tr!("settings.shader-debug.refraction")),
+            VisualFlags::GLITCH => Some(crate::tr!("settings.shader-debug.glitch")),
             _ => None,
         };
         section
@@ -217,7 +220,7 @@ impl MainView {
                     .id("shader-debug-comparison")
                     .accessibility_id("shader-debug-comparison")
                     .role(Role::Group)
-                    .aria_label("Сравнение эффекта до и после")
+                    .aria_label(crate::tr!("settings.shader-debug.comparison"))
                     .w_full()
                     .max_w(px(720.))
                     .relative()

@@ -1,3 +1,5 @@
+use crate::{localization, tr, trf};
+
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -231,13 +233,13 @@ impl MainView {
         let ui = &self.playlist;
         let create = ControlVariant::TextAction
             .paint(
-                button("playlist-create", "Создать плейлист", 25)
+                button("playlist-create", tr!("playlist.create"), 25)
                     .h(px(32.))
                     .px(px(8.))
                     .gap(px(6.))
                     .text_size(px(13.))
                     .child(Icon::new(IconName::Plus).pixel_size(px(16.)))
-                    .child("Создать"),
+                    .child(tr!("playlist.create-button")),
                 self.glass_controls(cx),
                 ControlState {
                     disabled: ui.local_busy,
@@ -258,7 +260,7 @@ impl MainView {
             .child(create)
             .child(self.playlist_menu_trigger(
                 "playlist-import",
-                "Импорт",
+                tr!("playlist.import"),
                 IconName::Import,
                 26,
                 MenuKind::Import,
@@ -293,7 +295,7 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Div {
         let ui = &self.playlist;
-        let button = Button::new("settings-connect-folder", "Подключить папку")
+        let button = Button::new("settings-connect-folder", tr!("playlist.folder.connect"))
             .variant(Variant::Default)
             .disabled(!interactive || ui.local_busy)
             .tab_order(699)
@@ -304,7 +306,7 @@ impl MainView {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(heading("Локальные папки", 18.))
+            .child(heading(tr!("playlist.folder.heading"), 18.))
             .child(
                 div().child(
                     ControlVariant::DialogAction.dialog_button(button, self.glass_controls(cx)),
@@ -339,18 +341,18 @@ impl MainView {
                 }
                 let label = match self.playlist.pending_local_edit.as_ref()? {
                     PendingEdit::Create { name } if target.is_none() => {
-                        format!("Создаём «{name}»…")
+                        trf!("playlist.creating", name)
                     }
                     PendingEdit::Rename { id, name, .. }
                         if target.is_none_or(|target| target == *id) =>
                     {
-                        format!("Сохраняем «{name}»…")
+                        trf!("playlist.saving", name)
                     }
                     PendingEdit::Delete { id, .. } if target.is_none_or(|target| target == *id) => {
-                        "Удаляем плейлист…".into()
+                        tr!("playlist.deleting").into()
                     }
                     PendingEdit::RemoveTrack { id, .. } if target == Some(*id) => {
-                        "Удаляем трек…".into()
+                        tr!("playlist.removing-track").into()
                     }
                     _ => return None,
                 };
@@ -359,23 +361,36 @@ impl MainView {
     }
 
     fn import_status(&self, import: &Import, cx: &Context<Self>) -> Div {
+        let number = |count: usize| localization::active().integer(count as u64);
         let (label, titles) = match &import.progress {
-            ImportProgress::Discovering { found: 0 } => ("Ищем аудиофайлы…".to_owned(), None),
-            ImportProgress::Discovering { found } => (format!("Найдено файлов: {found}"), None),
+            ImportProgress::Discovering { found: 0 } => {
+                (tr!("playlist.import.discovering").to_owned(), None)
+            }
+            ImportProgress::Discovering { found } => {
+                (trf!("playlist.import.found", found = number(*found)), None)
+            }
             ImportProgress::Reading {
                 processed,
                 reused,
                 unreadable,
                 titles,
             } => {
-                let mut label = format!("Обработано файлов: {processed}, из кэша: {reused}");
-                if *unreadable != 0 {
-                    label.push_str(&format!(", не удалось прочитать теги: {unreadable}"));
-                }
+                let processed = number(*processed);
+                let reused = number(*reused);
+                let label = if *unreadable == 0 {
+                    trf!("playlist.import.processed", processed, reused)
+                } else {
+                    trf!(
+                        "playlist.import.processed-errors",
+                        processed,
+                        reused,
+                        unreadable = number(*unreadable)
+                    )
+                };
                 (label, Some(titles.join(" · ")))
             }
             ImportProgress::Appending { count, titles } => (
-                format!("Добавляем треки · {count}…"),
+                trf!("playlist.import.adding", count = number(*count)),
                 Some(titles.join(" · ")),
             ),
         };
@@ -412,11 +427,11 @@ impl MainView {
                         Button::new(
                             "playlist-cancel-import",
                             if cancelled {
-                                "Отменяем…"
+                                tr!("playlist.import.canceling")
                             } else if import.connected_folder {
-                                "Отменить подключение"
+                                tr!("playlist.folder.cancel-connect")
                             } else {
-                                "Отменить импорт"
+                                tr!("playlist.import.cancel")
                             },
                         )
                         .tab_order(if import.connected_folder { 700 } else { 29 })
@@ -432,10 +447,10 @@ impl MainView {
         let edit = ui.edit?;
         let folder = ui.open.as_ref().is_some_and(OpenPlaylist::follows_folder);
         let label = match edit {
-            Edit::Create => "Создать",
-            Edit::Rename(_) => "Сохранить название",
-            Edit::Delete(_) if folder => "Отключить папку",
-            Edit::Delete(_) => "Удалить плейлист",
+            Edit::Create => tr!("playlist.create-button"),
+            Edit::Rename(_) => tr!("playlist.rename-save"),
+            Edit::Delete(_) if folder => tr!("playlist.folder.disconnect"),
+            Edit::Delete(_) => tr!("playlist.delete"),
         };
         Some(
             div()
@@ -447,9 +462,9 @@ impl MainView {
                 .gap(px(8.))
                 .when(matches!(edit, Edit::Delete(_)), |editor| {
                     editor.child(if folder {
-                        "Отключить папку от медиатеки?"
+                        tr!("playlist.folder.disconnect-question")
                     } else {
-                        "Удалить из локальной медиатеки?"
+                        tr!("playlist.delete-question")
                     })
                 })
                 .when(!matches!(edit, Edit::Delete(_)), |editor| {
@@ -467,10 +482,12 @@ impl MainView {
                                 "playlist-confirm-edit",
                                 if ui.local_busy {
                                     match edit {
-                                        Edit::Create => "Создаём…",
-                                        Edit::Rename(_) => "Сохраняем…",
-                                        Edit::Delete(_) if folder => "Отключаем…",
-                                        Edit::Delete(_) => "Удаляем…",
+                                        Edit::Create => tr!("playlist.creating-short"),
+                                        Edit::Rename(_) => tr!("playlist.saving-short"),
+                                        Edit::Delete(_) if folder => {
+                                            tr!("playlist.folder.disconnecting")
+                                        }
+                                        Edit::Delete(_) => tr!("playlist.deleting-short"),
                                     }
                                 } else {
                                     label
@@ -486,7 +503,7 @@ impl MainView {
                                 )
                         })
                         .child(
-                            Button::new("playlist-cancel-edit", "Отмена")
+                            Button::new("playlist-cancel-edit", tr!("playlist.cancel"))
                                 .variant(Variant::Default)
                                 .disabled(ui.local_busy)
                                 .track_focus(&ui.edit_cancel_focus)

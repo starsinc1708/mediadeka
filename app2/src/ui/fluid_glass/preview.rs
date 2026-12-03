@@ -77,21 +77,21 @@ pub(in crate::ui) fn card(
     let animate = active && !flat && !reduced_motion && visual.quality != QualityChoice::Static;
     let label = if flat {
         if high_contrast {
-            "Высокий контраст"
+            crate::tr!("visual.preview-high-contrast")
         } else {
-            "Нейтральный фон"
+            crate::tr!("settings.neutral-background")
         }
         .to_owned()
     } else {
         match visual.pattern {
-            PatternSelection::Auto => format!("Авто · {}", auto.label()),
+            PatternSelection::Auto => crate::trf!("visual.auto-pattern", pattern = auto.label()),
             fixed => fixed.label().to_owned(),
         }
     };
     let mode = if animate {
-        "Динамический"
+        crate::tr!("visual.animated")
     } else {
-        "Статичный"
+        crate::tr!("visual.static")
     };
     let palette_label = crate::ui::appearance::palette(cx).label();
     let paint = move |bounds: gpui::Bounds<Pixels>, window: &mut Window, seconds: f32| {
@@ -113,7 +113,7 @@ pub(in crate::ui) fn card(
         .id("fluid-glass-live-preview-card")
         .accessibility_id("fluid-glass-live-preview-card")
         .role(Role::Group)
-        .aria_label("Живой предпросмотр Fluid Glass")
+        .aria_label(crate::tr!("visual.live-preview"))
         .relative()
         .w_full()
         .h(px(196.))
@@ -201,12 +201,8 @@ pub(in crate::ui) fn card(
 
 pub(in crate::ui) fn quality_preview_label(choice: QualityChoice) -> &'static str {
     match choice {
-        QualityChoice::Auto => "Авто → High",
-        QualityChoice::Ultra => "Ultra",
-        QualityChoice::High => "High",
-        QualityChoice::Balanced => "Balanced",
-        QualityChoice::Eco => "Eco",
-        QualityChoice::Static => "Static",
+        QualityChoice::Auto => crate::tr!("visual.quality-auto-preview"),
+        quality => quality.label(),
     }
 }
 

@@ -24,7 +24,6 @@ use crate::{
 use super::PlayerBar;
 
 const QUALITY_ORDER: isize = 599;
-const QUALITY_LABEL: &str = "Качество звука";
 const QUALITY_COMPACT_WIDTH: f32 = 128.;
 
 pub(super) struct SoundPopover {
@@ -84,13 +83,14 @@ impl PlayerBar {
 
     pub(super) fn sound_control(&self, labeled: bool, cx: &Context<Self>) -> Option<Div> {
         let source = self.playback.sound_source().copied();
+        let quality_label = crate::tr!("player.sound-quality");
         let timer_active = self.playback.sleep_timer().is_some();
         if source.is_none() && self.current().is_none() && !timer_active {
             return None;
         }
         let quality = self.playback.audio_quality();
         let label = source.map_or_else(
-            || "Звук и таймер сна".into(),
+            || crate::tr!("player.sound-and-timer").into(),
             |source| stream_summary(source, quality),
         );
         let expanded = self.sound_popover.open;
@@ -116,12 +116,12 @@ impl PlayerBar {
             .track_focus(&self.sound_popover.trigger)
             .aria_expanded(expanded)
             .aria_description(if timer_active {
-                "Таймер сна включён"
+                crate::tr!("player.sleep-on")
             } else {
-                QUALITY_LABEL
+                quality_label
             })
             .when(!expanded, |control| {
-                control.tooltip(guise::tooltip(format!("{QUALITY_LABEL} · {label}")))
+                control.tooltip(guise::tooltip(format!("{quality_label} · {label}")))
             })
             .h(px(space::XL))
             .max_w(px(QUALITY_COMPACT_WIDTH))
@@ -130,7 +130,11 @@ impl PlayerBar {
             .child(icon)
             .when(labeled, |trigger| {
                 trigger.child(div().min_w_0().truncate().child(quality.map_or_else(
-                    || source.map_or("Таймер сна", SoundSource::label).to_owned(),
+                    || {
+                        source
+                            .map_or(crate::tr!("player.sleep-timer"), SoundSource::label)
+                            .to_owned()
+                    },
                     |quality| quality.compact_label(),
                 )))
             })
@@ -150,19 +154,25 @@ impl PlayerBar {
         let layout = MenuLayout::new(window, 290.);
         let (source, details) = self.sound_report();
         let mut fields = vec![(
-            "Источник",
-            source.map_or("Определяется", SoundSource::label).to_owned(),
+            crate::tr!("track.source"),
+            source
+                .map_or(crate::tr!("player.identifying"), SoundSource::label)
+                .to_owned(),
         )];
         if let Some(quality) = &details.quality {
-            fields.push(("Кодек", quality.codec_label()));
-            fields.push(("Частота дискретизации", quality.sample_rate_label()));
+            fields.push((crate::tr!("track.codec"), quality.codec_label()));
+            fields.push((crate::tr!("track.sample-rate"), quality.sample_rate_label()));
             if let Some(bitrate) = quality.bitrate_label() {
-                fields.push(("Битрейт", bitrate));
+                fields.push((crate::tr!("track.bitrate"), bitrate));
             }
         }
         let items = fields.len() + 4;
         let panel = layout
-            .frame("player-sound-popover", QUALITY_LABEL, material)
+            .frame(
+                "player-sound-popover",
+                crate::tr!("player.sound-quality"),
+                material,
+            )
             .role(Role::Dialog)
             .track_focus(&self.sound_popover.focus)
             .tab_stop(false)
@@ -180,13 +190,13 @@ impl PlayerBar {
                     .justify_between()
                     .text_size(px(text::BODY))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(QUALITY_LABEL)
+                    .child(crate::tr!("player.sound-quality"))
                     .child(
                         ControlVariant::GhostIcon
                             .paint(
                                 button(
                                     "player-sound-close",
-                                    "Закрыть сведения о звуке",
+                                    crate::tr!("player.close-sound-info"),
                                     QUALITY_ORDER + 1,
                                 ),
                                 material,
@@ -194,7 +204,7 @@ impl PlayerBar {
                             )
                             .size(px(space::XL))
                             .justify_center()
-                            .tooltip(guise::tooltip("Закрыть · Esc"))
+                            .tooltip(guise::tooltip(crate::tr!("action.close-esc")))
                             .child(Icon::new(IconName::X).pixel_size(px(space::LG)))
                             .on_activate(cx.listener(|bar, _, window, cx| {
                                 bar.dismiss_sound_popover(window, cx);

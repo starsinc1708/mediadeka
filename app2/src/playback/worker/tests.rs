@@ -1,5 +1,5 @@
 use super::super::Playback;
-use super::{Frame, Status, WORKER_STOPPED, Worker, mpsc};
+use super::{Frame, Status, Worker, mpsc};
 
 fn playback_with_disconnected_worker() -> Playback {
     let (commands, _requests) = mpsc::channel();
@@ -22,7 +22,10 @@ fn playback_with_disconnected_worker() -> Playback {
 }
 
 fn assert_recoverable_failure(playback: &Playback) {
-    assert_eq!(playback.status(), &Status::Failed(WORKER_STOPPED.into()));
+    assert_eq!(
+        playback.status(),
+        &Status::Failed("Движок воспроизведения завершился.".into())
+    );
     assert!(playback.worker.is_none());
     assert!(!playback.needs_poll());
     assert!(!playback.soloist_setup_required());

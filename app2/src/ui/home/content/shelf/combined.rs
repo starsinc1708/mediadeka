@@ -28,7 +28,7 @@ impl MainView {
             .id("home-feed")
             .accessibility_id("home-feed")
             .role(Role::Group)
-            .aria_label("Подборки площадок")
+            .aria_label(crate::tr!("home.combined-feed"))
             .gap(px(shelf_gap(layout)))
             .child(self.track_shelf_origin(ShelfSurface::Combined))
             .children(interleaved(stacks).map(|(source, placed)| {

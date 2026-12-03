@@ -348,7 +348,7 @@ impl MainView {
             };
             let item = HomeItem {
                 id: object.id.clone(),
-                title: "Плейлист".into(),
+                title: crate::tr!("playlist.type").into(),
                 subtitle: String::new(),
                 url,
                 artwork: None,
@@ -400,46 +400,70 @@ impl MainView {
             .id("music-catalog-search")
             .accessibility_id("music-catalog-search")
             .role(gpui::Role::Group)
-            .aria_label("Поиск")
+            .aria_label(crate::tr!("navigation.search"))
             .flex()
             .flex_col()
             .max_w(px(1040.))
             .gap(px(8.))
-            .child(div().flex().items_center().gap(px(tokens::space::SM))
-                .child(heading("music-search-title", "Поиск").pb(px(5.)).text_size(px(title_size)))
-                .child(div().w(px(tokens::size::XS)).flex_none().children(
-                    (pending && has_results).then(|| refresh_indicator("music-search-refreshing", "Обновляем результаты…", cx)),
-                )))
-            .when(!catalogs && search.unresolved.is_none() && (query.trim().is_empty() || search.saved.is_empty()), |page| {
-                page.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(status(
-                            "music-search-guest-scope",
-                            "По названиям ищем в медиатеке. Публичные ссылки тоже можно открыть.",
-                        ))
-                        .child(
-                            ControlVariant::TextAction.text_button(
-                                Button::new("music-search-connect", "Подключить площадку")
-                                    .variant(Variant::Default)
-                                    .tab_order(23),
-                                controls,
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(tokens::space::SM))
+                    .child(
+                        heading("music-search-title", crate::tr!("navigation.search"))
+                            .pb(px(5.))
+                            .text_size(px(title_size)),
+                    )
+                    .child(div().w(px(tokens::size::XS)).flex_none().children(
+                        (pending && has_results).then(|| {
+                            refresh_indicator(
+                                "music-search-refreshing",
+                                crate::tr!("search.refreshing"),
+                                cx,
                             )
-                                .on_click(cx.listener(|view, _, window, cx| {
-                                    view.show_music_page(Page::Settings, window, cx);
-                                })),
-                        ),
-                )
-            })
+                        }),
+                    )),
+            )
+            .when(
+                !catalogs
+                    && search.unresolved.is_none()
+                    && (query.trim().is_empty() || search.saved.is_empty()),
+                |page| {
+                    page.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(status(
+                                "music-search-guest-scope",
+                                crate::tr!("search.scope-hint"),
+                            ))
+                            .child(
+                                ControlVariant::TextAction
+                                    .text_button(
+                                        Button::new(
+                                            "music-search-connect",
+                                            crate::tr!("search.connect-service"),
+                                        )
+                                        .variant(Variant::Default)
+                                        .tab_order(23),
+                                        controls,
+                                    )
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        view.show_music_page(Page::Settings, window, cx);
+                                    })),
+                            ),
+                    )
+                },
+            )
             .child(
                 div()
                     .id("catalog-search-categories")
                     .accessibility_id("catalog-search-categories")
                     .role(Role::TabList)
-                    .aria_label("Категории поиска")
+                    .aria_label(crate::tr!("search.categories"))
                     .flex()
                     .flex_wrap()
                     .gap(px(4.))
@@ -447,10 +471,10 @@ impl MainView {
                     .border_color(surface_border())
                     .children(
                         [
-                            (ObjectKind::Track, "Треки"),
-                            (ObjectKind::Album, "Альбомы и синглы"),
-                            (ObjectKind::Artist, "Артисты"),
-                            (ObjectKind::Playlist, "Плейлисты"),
+                            (ObjectKind::Track, crate::tr!("library.tracks")),
+                            (ObjectKind::Album, crate::tr!("search.albums-and-singles")),
+                            (ObjectKind::Artist, crate::tr!("search.artists")),
+                            (ObjectKind::Playlist, crate::tr!("library.playlists")),
                         ]
                         .into_iter()
                         .enumerate()
@@ -476,7 +500,7 @@ impl MainView {
             .when(query.trim().is_empty(), |page| {
                 page.child(status(
                     "music-search-prompt",
-                    "Введите название или вставьте музыкальную ссылку.",
+                    crate::tr!("search.input-hint"),
                 ))
             })
             .when(
@@ -491,11 +515,11 @@ impl MainView {
                     page.child(crate::ui::components::content_state::empty_state(
                         "music-search-empty",
                         if !catalogs && !link {
-                            "В медиатеке ничего не найдено. Подключите площадку для поиска в её каталоге."
+                            crate::tr!("search.empty-disconnected")
                         } else {
-                            "Подходящих записей не найдено."
+                            crate::tr!("search.empty")
                         },
-                        Some("Проверьте название или попробуйте другой запрос."),
+                        Some(crate::tr!("search.try-another")),
                         IconName::Search,
                         cx,
                     ))
@@ -504,17 +528,20 @@ impl MainView {
             .when_some(search.direct.clone(), |page, (object, url)| {
                 page.child(
                     div().flex().child(
-                        ControlVariant::SecondaryButton.text_button(
-                            Button::new(
-                                "music-search-open-url",
-                                format!("Открыть в Mediadeka · {}", object.provider.display_name()),
+                        ControlVariant::SecondaryButton
+                            .text_button(
+                                Button::new(
+                                    "music-search-open-url",
+                                    crate::trf!(
+                                        "catalog.open-in-app",
+                                        name = object.provider.display_name()
+                                    ),
+                                )
+                                .variant(Variant::Light)
+                                .tab_order(42),
+                                controls,
                             )
-                            .variant(Variant::Light)
-                            .tab_order(42),
-                            controls,
-                        )
-                        .on_click(cx.listener(
-                            move |view, _, window, cx| {
+                            .on_click(cx.listener(move |view, _, window, cx| {
                                 if view.music_page() == Page::Search
                                     && view.music.search.direct.as_ref().is_some_and(
                                         |(current, address)| current == &object && address == &url,
@@ -527,8 +554,7 @@ impl MainView {
                                         cx,
                                     );
                                 }
-                            },
-                        )),
+                            })),
                     ),
                 )
             })
@@ -547,25 +573,31 @@ impl MainView {
                     EntryAction::Track(key, track) if can_resolve(key, track));
                 let play = playable.then(|| {
                     let entry = entry.clone();
-                    row_style.cover_play_button(
-                        format!("music-search-saved-play-{index}"),
-                        format!("Слушать · {}", entry.title),
-                        FIRST_RESULT_TAB_INDEX + index as isize,
-                        SEARCH_COVER,
-                    ).on_activate_at(cx.listener(move |view, origin, window, cx| {
-                        cx.stop_propagation();
-                        if view.music_page() != Page::Search
-                            || !view.music.search.saved.get(index)
-                                .is_some_and(|current| Arc::ptr_eq(&current.entry, &entry))
-                        {
-                            return;
-                        }
-                        if let EntryAction::Track(key, track) = &entry.action {
-                            view.play_from_fluid_row(*origin, window, cx, |view, _, cx| {
-                                view.play_library_track(key, track, cx);
-                            });
-                        }
-                    }))
+                    row_style
+                        .cover_play_button(
+                            format!("music-search-saved-play-{index}"),
+                            crate::trf!("queue.play-title", title = entry.title),
+                            FIRST_RESULT_TAB_INDEX + index as isize,
+                            SEARCH_COVER,
+                        )
+                        .on_activate_at(cx.listener(move |view, origin, window, cx| {
+                            cx.stop_propagation();
+                            if view.music_page() != Page::Search
+                                || !view
+                                    .music
+                                    .search
+                                    .saved
+                                    .get(index)
+                                    .is_some_and(|current| Arc::ptr_eq(&current.entry, &entry))
+                            {
+                                return;
+                            }
+                            if let EntryAction::Track(key, track) = &entry.action {
+                                view.play_from_fluid_row(*origin, window, cx, |view, _, cx| {
+                                    view.play_library_track(key, track, cx);
+                                });
+                            }
+                        }))
                 });
                 let result = row(
                     ("music-search-saved", index),
@@ -578,7 +610,10 @@ impl MainView {
                         play,
                     },
                     entry.key.0.provider(),
-                    SearchRowStyle::Fluid { current: current.then_some(&self.player_snapshot.status), row_style },
+                    SearchRowStyle::Fluid {
+                        current: current.then_some(&self.player_snapshot.status),
+                        row_style,
+                    },
                 )
                 .relative()
                 .children(self.prefetch_visibility_probe(entry_target(entry)))
@@ -607,11 +642,15 @@ impl MainView {
                     }
                 }));
                 let action = self.music_queue_button(
-                    format!("studio-search-queue-{index}"), 500 + index as isize,
-                    &entry.action, cx,
+                    format!("studio-search-queue-{index}"),
+                    500 + index as isize,
+                    &entry.action,
+                    cx,
                 );
                 if current || action.is_some() {
-                    let result = div().flex().items_center()
+                    let result = div()
+                        .flex()
+                        .items_center()
                         .child(result.flex_1().min_w_0())
                         .children(action);
                     row_style.surface(result, current).into_any_element()
@@ -623,69 +662,105 @@ impl MainView {
                 let candidate = &entry.candidate;
                 let page = &candidate.page;
                 let provider = page.reference.provider;
-                let current = self.player.read(cx).catalogue_track_status(
-                    &page.reference,
-                    candidate.profile.as_deref(),
-                );
+                let current = self
+                    .player
+                    .read(cx)
+                    .catalogue_track_status(&page.reference, candidate.profile.as_deref());
                 let order = search.saved.len() + index;
                 let play = if page.reference.kind == ObjectKind::Track {
                     let key = playlist_key(candidate);
-                    page.tracks.first().filter(|track| can_resolve(&key, track)).map(|track| {
-                        let candidate = candidate.clone();
-                        let track = track.clone();
-                        row_style.cover_play_button(
-                            format!("{}-play", candidate_id(&page.reference)),
-                            format!("Слушать · {}", page.title),
-                            FIRST_RESULT_TAB_INDEX + order as isize,
-                            SEARCH_COVER,
-                        ).on_activate_at(cx.listener(move |view, origin, window, cx| {
-                            cx.stop_propagation();
-                            if view.music_page() == Page::Search && view.music.search.contains(&candidate) {
-                                view.play_from_fluid_row(*origin, window, cx, |view, _, cx| {
-                                    view.play_music_tracks([(key.clone(), &track)], PlaybackAction::Play, cx);
-                                });
-                            }
-                        }))
-                    })
+                    page.tracks
+                        .first()
+                        .filter(|track| can_resolve(&key, track))
+                        .map(|track| {
+                            let candidate = candidate.clone();
+                            let track = track.clone();
+                            row_style
+                                .cover_play_button(
+                                    format!("{}-play", candidate_id(&page.reference)),
+                                    crate::trf!("queue.play-title", title = page.title),
+                                    FIRST_RESULT_TAB_INDEX + order as isize,
+                                    SEARCH_COVER,
+                                )
+                                .on_activate_at(cx.listener(move |view, origin, window, cx| {
+                                    cx.stop_propagation();
+                                    if view.music_page() == Page::Search
+                                        && view.music.search.contains(&candidate)
+                                    {
+                                        view.play_from_fluid_row(
+                                            *origin,
+                                            window,
+                                            cx,
+                                            |view, _, cx| {
+                                                view.play_music_tracks(
+                                                    [(key.clone(), &track)],
+                                                    PlaybackAction::Play,
+                                                    cx,
+                                                );
+                                            },
+                                        );
+                                    }
+                                }))
+                        })
                 } else {
                     None
                 };
-                let result = row(
-                    candidate_id(&page.reference),
-                    order,
-                    page.title.clone(),
-                    candidate_label(page, provider),
-                    SearchArtwork { url: page.artwork.as_deref(), seed: None, play },
-                    Some(provider),
-                    SearchRowStyle::Fluid { current, row_style },
-                )
-                .relative()
-                .children(self.prefetch_visibility_probe([Destination::Object(candidate_target(candidate))]))
-                .track_focus(&entry.focus)
-                .on_activate(cx.listener({
-                    let candidate = candidate.clone();
-                    move |view, _, window, cx| {
-                        if view.music_page() == Page::Search
-                            && view.music.search.contains(&candidate)
-                        {
-                            view.open_candidate(&candidate, window, cx);
+                let result =
+                    row(
+                        candidate_id(&page.reference),
+                        order,
+                        page.title.clone(),
+                        candidate_label(page, provider),
+                        SearchArtwork {
+                            url: page.artwork.as_deref(),
+                            seed: None,
+                            play,
+                        },
+                        Some(provider),
+                        SearchRowStyle::Fluid { current, row_style },
+                    )
+                    .relative()
+                    .children(self.prefetch_visibility_probe([Destination::Object(
+                        candidate_target(candidate),
+                    )]))
+                    .track_focus(&entry.focus)
+                    .on_activate(cx.listener({
+                        let candidate = candidate.clone();
+                        move |view, _, window, cx| {
+                            if view.music_page() == Page::Search
+                                && view.music.search.contains(&candidate)
+                            {
+                                view.open_candidate(&candidate, window, cx);
+                            }
                         }
-                    }
-                }));
+                    }));
                 row_style.surface(result, current.is_some())
             }))
-            .when(pending && search.saved.is_empty() && search.candidates.is_empty() && search.direct.is_none() && search.unresolved.is_none(), |page| {
-                let label = if link {
-                        "Открываем ссылку…"
+            .when(
+                pending
+                    && search.saved.is_empty()
+                    && search.candidates.is_empty()
+                    && search.direct.is_none()
+                    && search.unresolved.is_none(),
+                |page| {
+                    let label = if link {
+                        crate::tr!("search.opening-link")
                     } else if catalogs {
-                        "Ищем в медиатеке и подключённых каталогах…"
+                        crate::tr!("search.connected")
                     } else {
-                        "Ищем в медиатеке…"
+                        crate::tr!("search.local")
                     };
-                page.child(loading_state("music-search-loading", label, cx))
-            })
+                    page.child(loading_state("music-search-loading", label, cx))
+                },
+            )
             .children(search.errors.iter().enumerate().map(|(index, error)| {
-                error_state(format!("music-search-error-{index}"), error.clone(), None, cx).into_any_element()
+                error_state(
+                    format!("music-search-error-{index}"),
+                    error.clone(),
+                    None,
+                    cx,
+                )
+                .into_any_element()
             }))
     }
 
@@ -698,7 +773,7 @@ impl MainView {
             self.provider_recovery_action("music-search-source-connect", link.provider, 42, cx)
         } else {
             let url = link.url.clone();
-            Button::new("music-search-source-retry", "Повторить")
+            Button::new("music-search-source-retry", crate::tr!("action.retry"))
                 .tab_order(42)
                 .on_click(cx.listener(move |view, _, _, cx| {
                     if view.music_page() == Page::Search

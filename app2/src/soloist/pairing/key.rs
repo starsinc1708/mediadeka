@@ -11,39 +11,43 @@ use super::KEY_BYTES;
 #[cfg(windows)]
 const ENCRYPTED_BYTES: u64 = 64 * 1024;
 #[cfg(windows)]
-const SAVE_ERROR: &str = "Windows не смогла защитить ключ Spotify Soloist.";
+fn save_error() -> &'static str {
+    crate::tr!("soloist.key-windows-save-failed")
+}
 #[cfg(windows)]
-const READ_ERROR: &str = "Windows не смогла прочитать ключ Spotify Soloist.";
+fn read_error() -> &'static str {
+    crate::tr!("soloist.key-windows-read-failed")
+}
 
 #[cfg(windows)]
 pub(super) fn save(path: &Path, key: &str) -> Result<(), String> {
-    let encrypted = platform::protect(key.as_bytes()).map_err(|_| SAVE_ERROR)?;
+    let encrypted = platform::protect(key.as_bytes()).map_err(|_| save_error())?;
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
-        .map_err(|_| SAVE_ERROR)?;
+        .map_err(|_| save_error())?;
     file.write_all(&encrypted)
         .and_then(|()| file.sync_all())
-        .map_err(|_| SAVE_ERROR.into())
+        .map_err(|_| save_error().into())
 }
 
 #[cfg(windows)]
 pub(super) fn load(path: &Path) -> Result<String, String> {
     let mut encrypted = Vec::new();
     File::open(path)
-        .map_err(|_| READ_ERROR)?
+        .map_err(|_| read_error())?
         .take(ENCRYPTED_BYTES + 1)
         .read_to_end(&mut encrypted)
-        .map_err(|_| READ_ERROR)?;
+        .map_err(|_| read_error())?;
     if encrypted.is_empty() || encrypted.len() as u64 > ENCRYPTED_BYTES {
-        return Err(READ_ERROR.into());
+        return Err(read_error().into());
     }
-    let decrypted = platform::unprotect(&encrypted).map_err(|_| READ_ERROR)?;
+    let decrypted = platform::unprotect(&encrypted).map_err(|_| read_error())?;
     if decrypted.is_empty() || decrypted.len() > KEY_BYTES {
-        return Err(READ_ERROR.into());
+        return Err(read_error().into());
     }
-    String::from_utf8(decrypted).map_err(|_| READ_ERROR.into())
+    String::from_utf8(decrypted).map_err(|_| read_error().into())
 }
 
 #[cfg(windows)]

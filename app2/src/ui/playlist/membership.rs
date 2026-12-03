@@ -1,3 +1,5 @@
+use crate::tr;
+
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -66,7 +68,7 @@ impl PlaylistMembershipMenu {
         let search = cx.new(|cx| {
             crate::ui::components::search_input::editor(
                 "track-playlist-query",
-                "Поиск плейлиста",
+                tr!("playlist.find-playlist"),
                 0,
                 cx,
             )

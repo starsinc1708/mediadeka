@@ -362,7 +362,7 @@ pub(in crate::ui) fn track(
     text(
         node,
         id,
-        &track.title,
+        track.localized_title(),
         track_destination(key, track),
         order,
         cx,

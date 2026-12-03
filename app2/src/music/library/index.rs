@@ -287,10 +287,10 @@ pub(crate) enum LibrarySort {
 impl LibrarySort {
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Recent => "По дате добавления",
-            Self::Title => "По названию",
-            Self::Artist => "По исполнителю",
-            Self::Album => "По альбому",
+            Self::Recent => crate::tr!("library.sort-date"),
+            Self::Title => crate::tr!("library.sort-title"),
+            Self::Artist => crate::tr!("library.sort-artist"),
+            Self::Album => crate::tr!("library.sort-album"),
         }
     }
 }

@@ -1,3 +1,5 @@
+use crate::{localization, tr, trf};
+
 use std::net::Ipv4Addr;
 
 use gpui::{
@@ -27,7 +29,6 @@ use crate::{
     },
 };
 
-const TITLE: &str = "Совместное прослушивание";
 const CODE_CAPACITY: usize = 2048;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -56,9 +57,9 @@ impl RoomPanel {
         let invite = cx.new(|cx| {
             TextInput::new(cx)
                 .id("shared-listening-invite")
-                .label("Приглашение")
-                .placeholder("Вставьте код приглашения")
-                .accessible_name("Код приглашения")
+                .label(tr!("shared-room.invite"))
+                .placeholder(tr!("shared-room.invite-placeholder"))
+                .accessible_name(tr!("shared-room.invite-code"))
                 .tab_order(606)
                 .max_length(CODE_CAPACITY)
                 .password(true)
@@ -96,29 +97,38 @@ impl RoomPanel {
 }
 
 impl MainView {
+    pub(in crate::ui) fn refresh_shared_room_language(&self, cx: &mut Context<Self>) {
+        self.panel.room.invite.update(cx, |input, cx| {
+            let placeholder = tr!("shared-room.invite-placeholder");
+            input.set_label(tr!("shared-room.invite"), cx);
+            input.set_labels(placeholder, tr!("shared-room.invite-code"), placeholder, cx);
+        });
+    }
+
     pub(super) fn shared_room_entry(
         &self,
         status: RoomStatus,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let controls = self.glass_controls(cx);
+        let title = tr!("shared-room.panel");
         let description = match status {
             RoomStatus::Idle => None,
-            RoomStatus::Starting => Some("Создание комнаты"),
-            RoomStatus::Joining => Some("Вход в комнату"),
-            RoomStatus::Host => Some("Вы владелец комнаты"),
-            RoomStatus::Guest => Some("Вы гость комнаты"),
+            RoomStatus::Starting => Some(tr!("shared-room.creating-label")),
+            RoomStatus::Joining => Some(tr!("shared-room.joining-label")),
+            RoomStatus::Host => Some(tr!("shared-room.you-own")),
+            RoomStatus::Guest => Some(tr!("shared-room.you-joined")),
         };
         ControlVariant::SecondaryButton
             .paint(
-                button("shared-listening-open", TITLE, 607)
+                button("shared-listening-open", title, 607)
                     .track_focus(&self.panel.room.entry)
                     .h(px(size::SM))
                     .w_full()
                     .gap(px(space::SM))
                     .px(px(space::SM))
                     .child(Icon::new(IconName::Users).pixel_size(px(16.)))
-                    .child(div().truncate().child(TITLE)),
+                    .child(div().truncate().child(title)),
                 controls,
                 ControlState {
                     active: description.is_some(),
@@ -153,16 +163,21 @@ impl MainView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let controls = self.glass_controls(cx);
+        let title = tr!("shared-room.panel");
         let back = ControlVariant::TextAction
             .paint(
-                button("shared-listening-back", "К очереди", 601)
-                    .track_focus(&self.panel.room.back)
-                    .h(px(size::SM))
-                    .flex_none()
-                    .gap(px(space::XS))
-                    .px(px(space::XS))
-                    .child(Icon::new(IconName::ArrowLeft).pixel_size(px(16.)))
-                    .child("К очереди"),
+                button(
+                    "shared-listening-back",
+                    tr!("shared-room.back-to-queue"),
+                    601,
+                )
+                .track_focus(&self.panel.room.back)
+                .h(px(size::SM))
+                .flex_none()
+                .gap(px(space::XS))
+                .px(px(space::XS))
+                .child(Icon::new(IconName::ArrowLeft).pixel_size(px(16.)))
+                .child(tr!("shared-room.back-to-queue")),
                 controls,
                 ControlState::default(),
             )
@@ -172,26 +187,26 @@ impl MainView {
         let contents = match state.status {
             RoomStatus::Idle => self.shared_room_form(&state, controls, window, cx),
             RoomStatus::Starting => room_status_and_action(
-                "Создаём комнату…",
+                tr!("shared-room.creating"),
                 "shared-listening-cancel",
-                "Отменить",
+                tr!("action.cancel"),
                 || RoomAction::Cancel,
                 controls,
                 cx,
             ),
             RoomStatus::Joining => room_status_and_action(
-                "Входим в комнату…",
+                tr!("shared-room.joining"),
                 "shared-listening-cancel",
-                "Отменить",
+                tr!("action.cancel"),
                 || RoomAction::Cancel,
                 controls,
                 cx,
             ),
             RoomStatus::Host => room_host(&state, controls, cx),
             RoomStatus::Guest => room_status_and_action(
-                "Вы гость комнаты",
+                tr!("shared-room.you-joined"),
                 "shared-listening-leave",
-                "Выйти из комнаты",
+                tr!("shared-room.leave"),
                 || RoomAction::Leave,
                 controls,
                 cx,
@@ -201,7 +216,7 @@ impl MainView {
             .id("shared-listening-panel")
             .accessibility_id("shared-listening-panel")
             .role(Role::Group)
-            .aria_label(TITLE)
+            .aria_label(title)
             .on_action(cx.listener(|view, _: &Escape, window, cx| {
                 view.close_shared_room_panel(window, cx);
                 cx.stop_propagation();
@@ -222,10 +237,10 @@ impl MainView {
                     .id("shared-listening-heading")
                     .accessibility_id("shared-listening-heading")
                     .role(Role::Heading)
-                    .aria_label(TITLE)
+                    .aria_label(title)
                     .text_size(px(18.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(TITLE),
+                    .child(title),
             )
             .children(state.error.map(room_error))
             .child(contents.flex_none());
@@ -263,13 +278,13 @@ impl MainView {
                 pane.child(
                     action(
                         "shared-listening-queue-clear",
-                        "Очистить предстоящие",
+                        tr!("shared-room.clear-upcoming"),
                         619,
                         controls,
                         ControlVariant::SecondaryButton,
                         ControlState::default(),
                     )
-                    .child("Очистить предстоящие")
+                    .child(tr!("shared-room.clear-upcoming"))
                     .on_activate(cx.listener(|view, _, window, cx| {
                         view.shared_room_queue_clear(cx);
                         window.focus(&view.panel.room.entry, cx);
@@ -280,10 +295,8 @@ impl MainView {
             return pane
                 .child(empty_state(
                     "shared-listening-queue-empty",
-                    "Очередь пуста.",
-                    queue
-                        .owner
-                        .then_some("Добавьте трек выбранного профиля OpenSubsonic."),
+                    tr!("shared-room.queue-empty"),
+                    queue.owner.then_some(tr!("shared-room.queue-hint")),
                     IconName::ListMusic,
                     cx,
                 ))
@@ -293,7 +306,7 @@ impl MainView {
             .id("shared-listening-queue")
             .accessibility_id("shared-listening-queue")
             .role(Role::List)
-            .aria_label("Общая очередь")
+            .aria_label(tr!("shared-room.queue"))
             .flex()
             .flex_col()
             .flex_1()
@@ -306,15 +319,15 @@ impl MainView {
                 let id = row.id;
                 let title = row.title.unwrap_or_else(|| {
                     if row.unavailable {
-                        "Трек недоступен".into()
+                        tr!("shared-room.track-unavailable").into()
                     } else {
-                        "Загружаем сведения о треке…".into()
+                        tr!("shared-room.loading-track").into()
                     }
                 });
                 let detail = match (row.current, row.unavailable) {
-                    (true, true) => Some("Текущий трек · недоступен"),
-                    (true, false) => Some("Текущий трек"),
-                    (false, true) => Some("Недоступен"),
+                    (true, true) => Some(tr!("shared-room.current-unavailable")),
+                    (true, false) => Some(tr!("shared-room.current")),
+                    (false, true) => Some(tr!("shared-room.row-unavailable")),
                     (false, false) => None,
                 };
                 let name = format!("{}. {title}", index + 1);
@@ -345,9 +358,9 @@ impl MainView {
                     .gap(px(space::XS));
                 if queue.owner {
                     let verb = if row.unavailable {
-                        "Повторить"
+                        tr!("action.retry")
                     } else {
-                        "Слушать"
+                        tr!("action.listen")
                     };
                     item = item.child(
                         ControlVariant::SecondaryButton
@@ -376,7 +389,7 @@ impl MainView {
                     item = item.child(label.px(px(space::SM)));
                 }
                 if row.movable {
-                    let move_next = format!("Играть следующим · {title}");
+                    let move_next = trf!("shared-room.track-play-next", title);
                     item = item.child(
                         ControlVariant::GhostIcon
                             .paint(
@@ -400,7 +413,7 @@ impl MainView {
                     );
                 }
                 if queue.owner && row.removable {
-                    let remove = format!("Убрать из очереди · {title}");
+                    let remove = trf!("shared-room.track-remove", title);
                     item = item.child(
                         ControlVariant::GhostIcon
                             .paint(
@@ -464,9 +477,9 @@ impl MainView {
             SelectLabel {
                 trigger: "shared-listening-profile",
                 menu: "shared-listening-profile-options",
-                label: "Профиль OpenSubsonic",
+                label: tr!("shared-room.profile"),
                 value: profile.map_or_else(
-                    || "Выберите профиль".into(),
+                    || tr!("shared-room.choose-profile").into(),
                     |(_, name)| name.clone().into(),
                 ),
                 enabled: can_select,
@@ -489,21 +502,21 @@ impl MainView {
             .flex_col()
             .gap(px(space::SM))
             .child(self.shared_room_modes(controls, cx))
-            .child(field_label("Профиль OpenSubsonic"))
+            .child(field_label(tr!("shared-room.profile")))
             .child(profile_picker)
             .when(!can_select, |form| {
                 form.child(room_status(
                     "shared-listening-no-profiles",
-                    "Подключите профиль OpenSubsonic в настройках площадок.",
+                    tr!("shared-room.profile-required"),
                 ))
             });
         match room.mode {
             Mode::Host => form
-                .child(field_label("Локальный IPv4"))
+                .child(field_label(tr!("shared-room.ipv4")))
                 .child(self.shared_room_addresses(state, controls, motion, window, cx))
                 .child(room_action(
                     "shared-listening-refresh-addresses",
-                    "Обновить адреса",
+                    tr!("shared-room.refresh-addresses"),
                     608,
                     controls,
                     || RoomAction::RefreshAddresses,
@@ -511,7 +524,7 @@ impl MainView {
                 ))
                 .child(Self::shared_room_submit(
                     "shared-listening-host",
-                    "Создать комнату",
+                    tr!("shared-room.create"),
                     Mode::Host,
                     profile_selected
                         && room
@@ -524,7 +537,7 @@ impl MainView {
                 .child(room.invite.clone())
                 .child(Self::shared_room_submit(
                     "shared-listening-join",
-                    "Войти в комнату",
+                    tr!("shared-room.join"),
                     Mode::Join,
                     profile_selected && !room.invite.read(cx).text().trim().is_empty(),
                     controls,
@@ -554,7 +567,11 @@ impl MainView {
                     let label = if matching.len() == 1 {
                         profile.name.clone()
                     } else {
-                        format!("{} · профиль {}", profile.name, index + 1)
+                        trf!(
+                            "shared-room.duplicate-profile",
+                            name = profile.name,
+                            number = localization::active().integer(index as u64 + 1)
+                        )
                     };
                     (profile.id.clone(), label)
                 })
@@ -576,13 +593,23 @@ impl MainView {
             .id("shared-listening-mode")
             .accessibility_id("shared-listening-mode")
             .role(Role::RadioGroup)
-            .aria_label("Действие с комнатой")
+            .aria_label(tr!("shared-room.mode"))
             .flex()
             .gap(px(space::XS))
             .children(
                 [
-                    (Mode::Host, "shared-listening-mode-host", "Создать", 602),
-                    (Mode::Join, "shared-listening-mode-join", "Войти", 603),
+                    (
+                        Mode::Host,
+                        "shared-listening-mode-host",
+                        tr!("shared-room.create-short"),
+                        602,
+                    ),
+                    (
+                        Mode::Join,
+                        "shared-listening-mode-join",
+                        tr!("shared-room.join-short"),
+                        603,
+                    ),
                 ]
                 .map(|(mode, id, label, order)| {
                     let active = self.panel.room.mode == mode;
@@ -638,13 +665,13 @@ impl MainView {
             SelectLabel {
                 trigger: "shared-listening-address",
                 menu: "shared-listening-address-options",
-                label: "Локальный IPv4",
+                label: tr!("shared-room.ipv4"),
                 value: address.map_or_else(
                     || {
                         if addresses.is_empty() {
-                            "Нет доступных адресов".into()
+                            tr!("shared-room.addresses-empty").into()
                         } else {
-                            "Выберите адрес".into()
+                            tr!("shared-room.choose-address").into()
                         }
                     },
                     |address| address.to_string().into(),
@@ -769,13 +796,14 @@ fn room_host(state: &RoomPanelState, controls: Material, cx: &Context<MainView>)
         .id("shared-listening-members")
         .accessibility_id("shared-listening-members")
         .role(Role::List)
-        .aria_label("Участники комнаты")
+        .aria_label(tr!("shared-room.room-members"))
         .flex()
         .flex_col()
         .gap(px(space::XS))
         .children(state.members.iter().enumerate().map(|(index, member)| {
             let member = *member;
-            let label = format!("Гость {}", member.0);
+            let number = localization::active().integer(member.0);
+            let label = trf!("shared-room.guest", number);
             div()
                 .id(("shared-listening-member", member.0 as usize))
                 .accessibility_id(format!("shared-listening-member-{}", member.0))
@@ -788,7 +816,7 @@ fn room_host(state: &RoomPanelState, controls: Material, cx: &Context<MainView>)
                 .child(label)
                 .child(room_action(
                     format!("shared-listening-remove-{}", member.0),
-                    format!("Исключить · гость {}", member.0),
+                    trf!("shared-room.kick", number),
                     615 + index as isize,
                     controls,
                     move || RoomAction::RemoveMember(member),
@@ -801,11 +829,11 @@ fn room_host(state: &RoomPanelState, controls: Material, cx: &Context<MainView>)
         .gap(px(space::SM))
         .child(room_status(
             "shared-listening-status",
-            "Вы владелец комнаты",
+            tr!("shared-room.you-own"),
         ))
         .child(room_action(
             "shared-listening-copy-invite",
-            "Скопировать новое приглашение",
+            tr!("shared-room.copy-invite"),
             604,
             controls,
             || RoomAction::IssueInvite,
@@ -814,28 +842,28 @@ fn room_host(state: &RoomPanelState, controls: Material, cx: &Context<MainView>)
         .when(state.has_invite, |form| {
             form.child(room_status(
                 "shared-listening-invite-ready",
-                "Приглашение скопировано. Код действует до первого входа или 5 минут.",
+                tr!("shared-room.invite-copied"),
             ))
             .child(room_action(
                 "shared-listening-revoke-invite",
-                "Отозвать приглашение",
+                tr!("shared-room.revoke-invite"),
                 605,
                 controls,
                 || RoomAction::RevokeInvite,
                 cx,
             ))
         })
-        .child(field_label("Участники"))
+        .child(field_label(tr!("shared-room.members")))
         .when(state.members.is_empty(), |form| {
             form.child(room_status(
                 "shared-listening-no-members",
-                "Пока нет гостей.",
+                tr!("shared-room.no-guests"),
             ))
         })
         .child(members)
         .child(room_action(
             "shared-listening-end",
-            "Завершить комнату",
+            tr!("shared-room.end"),
             630,
             controls,
             || RoomAction::Leave,
@@ -900,7 +928,7 @@ fn action(
                 .tab_stop(false)
                 .cursor_default()
                 .opacity(0.55)
-                .aria_description("Недоступно")
+                .aria_description(tr!("shared-room.action-unavailable"))
         })
 }
 

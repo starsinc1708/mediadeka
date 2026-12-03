@@ -30,6 +30,28 @@ type PreferenceToggle = fn(&mut Preferences) -> &mut bool;
 const LINK_TAB_ORDERS: [isize; Service::ALL.len()] = [750, 760];
 
 impl IntegrationControls {
+    pub(in crate::ui) fn refresh_language(&self, cx: &mut Context<MainView>) {
+        self.discord_id.update(cx, |field, cx| {
+            field.set_placeholder(crate::tr!("settings.integration.discord-id"), cx);
+        });
+        for (field, label) in [
+            (
+                &self.lastfm_key,
+                crate::tr!("settings.integration.lastfm-key"),
+            ),
+            (
+                &self.lastfm_secret,
+                crate::tr!("settings.integration.lastfm-secret"),
+            ),
+            (
+                &self.listenbrainz_token,
+                crate::tr!("settings.integration.listenbrainz-token"),
+            ),
+        ] {
+            field.update(cx, |field, cx| field.set_label(label, cx));
+        }
+    }
+
     pub(in crate::ui) fn new(cx: &mut Context<MainView>) -> Self {
         let lastfm = LINK_TAB_ORDERS[Service::LastFm as usize];
         let listenbrainz = LINK_TAB_ORDERS[Service::ListenBrainz as usize];
@@ -37,21 +59,26 @@ impl IntegrationControls {
             discord_id: cx.new(|cx| {
                 TextInput::new(cx)
                     .id("settings-discord-application-id")
-                    .placeholder("ID приложения Discord")
+                    .placeholder(crate::tr!("settings.integration.discord-id"))
                     .size(Size::Sm)
                     .max_length(20)
                     .tab_order(731)
             }),
-            lastfm_key: secret_field("settings-lastfm-key", "Ключ API Last.fm", lastfm, cx),
+            lastfm_key: secret_field(
+                "settings-lastfm-key",
+                crate::tr!("settings.integration.lastfm-key"),
+                lastfm,
+                cx,
+            ),
             lastfm_secret: secret_field(
                 "settings-lastfm-secret",
-                "Секрет API Last.fm",
+                crate::tr!("settings.integration.lastfm-secret"),
                 lastfm + 1,
                 cx,
             ),
             listenbrainz_token: secret_field(
                 "settings-listenbrainz-token",
-                "Токен ListenBrainz",
+                crate::tr!("settings.integration.listenbrainz-token"),
                 listenbrainz,
                 cx,
             ),
@@ -120,13 +147,16 @@ impl MainView {
             .when(has_application_id, |row| {
                 row.child(status(
                     "settings-discord-saved-id",
-                    format!("ID приложения · {}", preferences.discord_application_id),
+                    crate::trf!(
+                        "settings.integration.app-id",
+                        app_id = preferences.discord_application_id
+                    ),
                 ))
             })
             .when(!has_application_id, |row| {
                 row.child(status(
                     "settings-discord-missing-id",
-                    "Сохраните ID приложения Discord, чтобы включить статус.",
+                    crate::tr!("settings.integration.save-id-instruction"),
                 ))
             })
             .child(
@@ -145,7 +175,7 @@ impl MainView {
                     .child(
                         action(
                             "settings-discord-save",
-                            "Сохранить ID",
+                            crate::tr!("settings.integration.save-id"),
                             732,
                             can_change_preferences,
                             glass,
@@ -155,14 +185,22 @@ impl MainView {
                     ),
             )
             .child(self.integration_switch(
-                ("settings-discord-paused", "Показывать статус на паузе", 733),
+                (
+                    "settings-discord-paused",
+                    crate::tr!("settings.integration.show-paused"),
+                    733,
+                ),
                 preferences.discord_paused,
                 can_change_preferences,
                 |preferences| &mut preferences.discord_paused,
                 cx,
             ))
             .child(self.integration_switch(
-                ("settings-discord-private", "Скрывать детали записи", 734),
+                (
+                    "settings-discord-private",
+                    crate::tr!("settings.integration.hide-track"),
+                    734,
+                ),
                 preferences.discord_private,
                 can_change_preferences,
                 |preferences| &mut preferences.discord_private,
@@ -199,20 +237,24 @@ impl MainView {
         let pending = matches!(account, AccountStatus::Loading | AccountStatus::Connecting);
         let prompt = self.integration_controls.prompt == Some(service) && !pending;
         let account_detail = match account {
-            AccountStatus::Loading => "Обрабатываем подключение…".into(),
-            AccountStatus::Disconnected => "Аккаунт не подключён".into(),
+            AccountStatus::Loading => crate::tr!("settings.integration.connecting").into(),
+            AccountStatus::Disconnected => crate::tr!("settings.integration.disconnected").into(),
             AccountStatus::Connecting => match service {
-                Service::LastFm => "Подтвердите подключение Last.fm в браузере…".into(),
-                Service::ListenBrainz => "Проверяем токен ListenBrainz…".into(),
+                Service::LastFm => crate::tr!("settings.integration.lastfm-confirm").into(),
+                Service::ListenBrainz => {
+                    crate::tr!("settings.integration.listenbrainz-check").into()
+                }
             },
-            AccountStatus::Connected(name) if !name.is_empty() => format!("Аккаунт · {name}"),
-            AccountStatus::Connected(_) => "Аккаунт подключён".into(),
+            AccountStatus::Connected(name) if !name.is_empty() => {
+                crate::trf!("settings.integration.account-name", name)
+            }
+            AccountStatus::Connected(_) => crate::tr!("settings.integration.connected").into(),
             AccountStatus::Failed(error) => error.clone(),
         };
         let sending = match (enabled, connected) {
-            (true, true) => "Отправка истории включена",
-            (true, false) => "Отправка истории включится после подключения",
-            (false, _) => "Отправка истории выключена",
+            (true, true) => crate::tr!("settings.integration.sending"),
+            (true, false) => crate::tr!("settings.integration.sending-after-connect"),
+            (false, _) => crate::tr!("settings.integration.not-sending"),
         };
         let detail = format!("{account_detail} · {sending}");
 
@@ -220,7 +262,7 @@ impl MainView {
             .child(self.integration_switch(
                 (
                     format!("{prefix}-enabled"),
-                    format!("Скробблинг · {name}"),
+                    crate::trf!("settings.integration.scrobble-service", name),
                     order - 2,
                 ),
                 enabled,
@@ -250,16 +292,16 @@ impl MainView {
                             action(
                                 format!("{prefix}-connect"),
                                 if prompt || !connected {
-                                    "Подключить"
+                                    crate::tr!("settings.integration.connect")
                                 } else {
-                                    "Переподключить"
+                                    crate::tr!("settings.integration.reconnect")
                                 },
                                 order + 2,
                                 interactive,
                                 glass,
                                 ControlVariant::SecondaryButton,
                             )
-                            .accessible_name(format!("Подключение · {name}"))
+                            .accessible_name(crate::trf!("settings.integration.connection", name))
                             .when(interactive, |button| {
                                 button.track_focus(
                                     &self.integration_controls.connect_focus[service as usize],
@@ -280,13 +322,16 @@ impl MainView {
                         actions.child(
                             action(
                                 format!("{prefix}-disconnect"),
-                                "Удалить подключение",
+                                crate::tr!("settings.integration.remove"),
                                 order + 3,
                                 interactive,
                                 glass,
                                 ControlVariant::TextAction,
                             )
-                            .accessible_name(format!("Удалить подключение · {name}"))
+                            .accessible_name(crate::trf!(
+                                "settings.integration.remove-service",
+                                name
+                            ))
                             .on_click(cx.listener(
                                 move |view, _, _, cx| {
                                     view.integrations
@@ -301,13 +346,16 @@ impl MainView {
                             actions.child(
                                 action(
                                     format!("{prefix}-cancel"),
-                                    "Отмена",
+                                    crate::tr!("settings.integration.cancel"),
                                     order + 3,
                                     interactive,
                                     glass,
                                     ControlVariant::TextAction,
                                 )
-                                .accessible_name(format!("Отменить подключение · {name}"))
+                                .accessible_name(crate::trf!(
+                                    "settings.integration.cancel-service",
+                                    name
+                                ))
                                 .on_click(cx.listener(
                                     move |view, _, window, cx| {
                                         if view.integration_controls.prompt == Some(service) {

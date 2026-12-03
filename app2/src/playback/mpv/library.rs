@@ -19,7 +19,7 @@ mod windows {
     impl Library {
         pub(crate) fn load() -> Result<Self, String> {
             let path = std::env::current_exe()
-                .map_err(|_| "Не удалось определить путь к экземпляру Mediadeka.")?
+                .map_err(|_| crate::tr!("playback.no-executable-path"))?
                 .with_file_name("libmpv-2.dll");
             let filename: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
             // The absolute path is NUL-terminated. Dependency search excludes the
@@ -32,7 +32,7 @@ mod windows {
                 )
             };
             if handle.is_null() {
-                return Err("Не удалось загрузить libmpv-2.dll из папки Mediadeka.".into());
+                return Err(crate::tr!("playback.mpv-missing-dll").into());
             }
             Ok(Self(handle))
         }
@@ -77,16 +77,16 @@ mod unix {
             if let Some(path) = env::var_os("MEDIADEKA_LIBMPV_PATH") {
                 let path = PathBuf::from(path);
                 if !path.is_absolute() {
-                    return Err("В MEDIADEKA_LIBMPV_PATH требуется абсолютный путь.".into());
+                    return Err(crate::tr!("playback.mpv-absolute-path").into());
                 }
                 return Self::open(path.as_os_str());
             }
 
-            let executable = env::current_exe()
-                .map_err(|_| "Не удалось определить путь к экземпляру Mediadeka.")?;
+            let executable =
+                env::current_exe().map_err(|_| crate::tr!("playback.no-executable-path"))?;
             let bundled = executable
                 .parent()
-                .ok_or("Недоступен каталог приложения Mediadeka.")?
+                .ok_or(crate::tr!("playback.directory-unavailable"))?
                 .join(BUNDLED);
             if bundled.exists() {
                 return Self::open(bundled.as_os_str());
@@ -104,7 +104,7 @@ mod unix {
             // the ABI-versioned filename for unpackaged developer builds.
             unsafe { Dylib::open(Some(path), RTLD_LOCAL | RTLD_NOW) }
                 .map(Self)
-                .map_err(|error| format!("Не удалось загрузить {SONAME}. {error}"))
+                .map_err(|error| crate::trf!("playback.mpv-load-failed", library = SONAME, error))
         }
 
         pub(crate) fn symbol(&self, name: &CStr) -> Option<*mut c_void> {

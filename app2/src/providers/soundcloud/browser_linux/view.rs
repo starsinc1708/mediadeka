@@ -21,7 +21,6 @@ use webkit2gtk::{
 use super::{Action, Response, browser_unavailable, check_cancelled, network_timeout, unavailable};
 use crate::providers::{ErrorKind, ProviderError, transport::LOGIN_TIMEOUT};
 
-const TITLE: &str = "Вход в SoundCloud — Mediadeka";
 const SIGN_IN: &str = "https://soundcloud.com/signin";
 const ORIGIN: &str = "https://soundcloud.com/";
 const DOMAIN: &str = "soundcloud.com";
@@ -78,7 +77,7 @@ fn sign_in(
     finished: &Cell<bool>,
     cancelled: &AtomicBool,
 ) -> Response {
-    let window = window_for(view, TITLE);
+    let window = window_for(view);
     let closed = Rc::new(Cell::new(false));
     window.connect_delete_event({
         let closed = Rc::clone(&closed);
@@ -100,7 +99,7 @@ fn sign_in(
         }
         let popup = WebView::builder().related_view(view).build();
         apply_policy(&popup, login_navigation);
-        let window = window_for(&popup, TITLE);
+        let window = window_for(&popup);
         window.set_transient_for(Some(&parent));
         let visible = window.downgrade();
         popup.connect_ready_to_show(move |_| {
@@ -223,9 +222,9 @@ fn renew(
             return Ok(Some(token));
         }
         if Instant::now() >= deadline {
-            return Err(unavailable(
-                "SoundCloud не выдал обновлённый сеанс. Повторите проверку.",
-            ));
+            return Err(unavailable(crate::tr!(
+                "provider.soundcloud.renew-session-missing"
+            )));
         }
         poll_events();
     }
@@ -293,9 +292,9 @@ fn async_result<T>(
     }
 }
 
-fn window_for(view: &WebView, title: &str) -> gtk::Window {
+fn window_for(view: &WebView) -> gtk::Window {
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
-    window.set_title(title);
+    window.set_title(crate::tr!("provider.soundcloud.window-title"));
     window.set_default_size(890, 670);
     window.add(view);
     window
@@ -361,7 +360,7 @@ fn check_browser(
     if closed.get() {
         return Err(ProviderError::new(
             ErrorKind::Cancelled,
-            "Окно входа SoundCloud закрыто.",
+            crate::tr!("provider.soundcloud.window-closed"),
         ));
     }
     Ok(())
@@ -402,6 +401,7 @@ mod tests {
     #[test]
     #[ignore = "requires a native Linux graphical session with WebKitGTK"]
     fn native_browser_opens_and_uses_a_scoped_cookie_database() {
+        crate::localization::activate(crate::localization::Locale::English);
         gtk::init().expect("native GTK display");
         let profile = tempfile::tempdir().unwrap();
         let other_profile = tempfile::tempdir().unwrap();
@@ -410,7 +410,11 @@ mod tests {
             let (context, jar) = browser_storage(profile.path()).unwrap();
             let view = WebView::builder().web_context(&context).build();
             apply_policy(&view, login_navigation);
-            let window = window_for(&view, "SoundCloud isolated browser check");
+            let window = window_for(&view);
+            assert_eq!(
+                window.title().as_deref(),
+                Some("SoundCloud sign-in — Mediadeka")
+            );
             let loaded = Rc::new(Cell::new(false));
             view.connect_load_changed({
                 let loaded = Rc::clone(&loaded);

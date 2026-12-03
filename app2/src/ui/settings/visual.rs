@@ -116,12 +116,12 @@ impl MainView {
             .id("appearance-pattern-group")
             .accessibility_id("appearance-pattern-group")
             .role(Role::RadioGroup)
-            .aria_label("Фоновый паттерн")
+            .aria_label(crate::tr!("settings.background-pattern"))
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .child(label_column("Фоновый паттерн"));
+            .child(label_column(crate::tr!("settings.background-pattern")));
         let current_pattern = self.appearance.visual.pattern;
         for (index, selection) in std::iter::once(PatternSelection::Auto)
             .chain(PatternId::ALL.into_iter().map(PatternSelection::Fixed))
@@ -130,7 +130,7 @@ impl MainView {
             let selected = current_pattern == selection;
             let id = format!("appearance-pattern-{}", selection.as_str());
             let label: SharedString = if selection == PatternSelection::Auto {
-                "Авто".into()
+                crate::tr!("settings.automatic-short").into()
             } else {
                 selection.label().into()
             };
@@ -148,18 +148,18 @@ impl MainView {
             .id("appearance-quality-group")
             .accessibility_id("appearance-quality-group")
             .role(Role::Group)
-            .aria_label("Профиль производительности")
+            .aria_label(crate::tr!("settings.performance-profile"))
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .child(label_column("Производительность"))
+            .child(label_column(crate::tr!("settings.performance")))
             .child(
                 self.appearance_quality_select.view(
                     SelectLabel {
                         trigger: "appearance-quality-select",
                         menu: "appearance-quality-options",
-                        label: "Профиль производительности",
+                        label: crate::tr!("settings.performance-profile"),
                         value: visual.quality.label().into(),
                         enabled: interactive,
                     },
@@ -190,13 +190,13 @@ impl MainView {
             .id("appearance-effects-group")
             .accessibility_id("appearance-effects-group")
             .role(Role::Group)
-            .aria_label("Эффекты")
+            .aria_label(crate::tr!("settings.effects"))
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .child(label_column("Эффекты"));
-        for (index, (flag, label)) in crate::ui::fluid_glass::DEBUG_EFFECTS
+            .child(label_column(crate::tr!("settings.effects")));
+        for (index, (flag, key)) in crate::ui::fluid_glass::DEBUG_EFFECTS
             .into_iter()
             .enumerate()
             .filter(|&(_, (flag, _))| {
@@ -206,6 +206,7 @@ impl MainView {
                 )
             })
         {
+            let label = crate::localization::text(key);
             let missing_refraction =
                 flag == VisualFlags::DISPERSION && !visual.effects.enabled(VisualFlags::REFRACTION);
             let editable = interactive && !missing_refraction;
@@ -245,7 +246,7 @@ impl MainView {
                 });
             let control = glass.paint_enabled(control, Tone::Quiet, editable);
             effects_row = effects_row.child(control.when(missing_refraction, |control| {
-                control.aria_description("Доступна при включённом преломлении")
+                control.aria_description(crate::tr!("settings.refraction-required"))
             }));
         }
 
@@ -254,7 +255,7 @@ impl MainView {
             .id("appearance-gallery")
             .accessibility_id("appearance-gallery")
             .role(Role::Group)
-            .aria_label("Галерея шейдеров")
+            .aria_label(crate::tr!("settings.shader-gallery"))
             .flex()
             .flex_col()
             .gap(px(10.));
@@ -263,7 +264,7 @@ impl MainView {
                 .id("appearance-gallery-grid")
                 .accessibility_id("appearance-gallery-grid")
                 .role(Role::Group)
-                .aria_label("Паттерны библиотеки")
+                .aria_label(crate::tr!("settings.library-patterns"))
                 .flex()
                 .flex_wrap()
                 .gap(px(10.));
@@ -320,9 +321,11 @@ impl MainView {
                 let interval = self.fluid_frame_interval(cx);
                 gallery =
                     gallery.child(div().text_size(px(12.)).text_color(palette.dimmed()).child(
-                        format!(
-                            "Превью {} · интервал перерисовки {interval:.1} мс",
-                            crate::ui::fluid_glass::quality_preview_label(visual.quality),
+                        crate::trf!(
+                            "settings.preview-interval",
+                            quality = crate::ui::fluid_glass::quality_preview_label(visual.quality),
+                            interval =
+                                crate::localization::active().decimal(f64::from(interval), 1),
                         ),
                     ));
             }
@@ -349,7 +352,7 @@ impl MainView {
                         div()
                             .text_size(px(12.))
                             .text_color(palette.dimmed())
-                            .child("Точный ввод — от 0 до 100. Применяется по Enter."),
+                            .child(crate::tr!("settings.exact-input-range")),
                     )
                 },
             )
@@ -371,21 +374,25 @@ impl MainView {
             )));
         let neutral_control = glass
             .paint_enabled(
-                button("appearance-neutral-background", "Нейтральный фон", 830)
-                    .role(Role::Switch)
-                    .aria_toggled(Toggled::from(neutral))
-                    .h(px(36.))
-                    .px(px(12.))
-                    .gap(px(8.))
-                    .tab_stop(interactive)
-                    .child("Нейтральный фон")
-                    .child(
-                        Switch::new("appearance-neutral-background-state")
-                            .size(Size::Sm)
-                            .color(crate::ui::design_system::controls::switch_color(glass))
-                            .checked(neutral)
-                            .disabled(!interactive),
-                    ),
+                button(
+                    "appearance-neutral-background",
+                    crate::tr!("settings.neutral-background"),
+                    830,
+                )
+                .role(Role::Switch)
+                .aria_toggled(Toggled::from(neutral))
+                .h(px(36.))
+                .px(px(12.))
+                .gap(px(8.))
+                .tab_stop(interactive)
+                .child(crate::tr!("settings.neutral-background"))
+                .child(
+                    Switch::new("appearance-neutral-background-state")
+                        .size(Size::Sm)
+                        .color(crate::ui::design_system::controls::switch_color(glass))
+                        .checked(neutral)
+                        .disabled(!interactive),
+                ),
                 Tone::Quiet,
                 interactive,
             )
@@ -401,7 +408,7 @@ impl MainView {
             .id("appearance-visual")
             .accessibility_id("appearance-visual")
             .role(Role::Group)
-            .aria_label("Паттерн, оптика и производительность")
+            .aria_label(crate::tr!("settings.pattern-optics-performance"))
             .flex()
             .flex_col()
             .gap(px(14.))
@@ -431,13 +438,17 @@ impl MainView {
                     .child(
                         glass
                             .paint_enabled(
-                                button("appearance-copy-preset", "Скопировать пресет", 870)
-                                    .h(px(32.))
-                                    .px(px(14.))
-                                    .rounded(px(9.))
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Скопировать пресет JSON"),
+                                button(
+                                    "appearance-copy-preset",
+                                    crate::tr!("settings.copy-preset"),
+                                    870,
+                                )
+                                .h(px(32.))
+                                .px(px(14.))
+                                .rounded(px(9.))
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(crate::tr!("settings.copy-preset-json")),
                                 Tone::Outlined,
                                 interactive,
                             )
@@ -463,18 +474,22 @@ impl MainView {
                     .child(
                         glass
                             .paint_enabled(
-                                button("appearance-gallery-toggle", "Галерея шейдеров", 871)
-                                    .role(Role::Button)
-                                    .h(px(32.))
-                                    .px(px(14.))
-                                    .rounded(px(9.))
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(if gallery_open {
-                                        "Скрыть галерею"
-                                    } else {
-                                        "Галерея шейдеров"
-                                    }),
+                                button(
+                                    "appearance-gallery-toggle",
+                                    crate::tr!("settings.shader-gallery"),
+                                    871,
+                                )
+                                .role(Role::Button)
+                                .h(px(32.))
+                                .px(px(14.))
+                                .rounded(px(9.))
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(if gallery_open {
+                                    crate::tr!("settings.hide-gallery")
+                                } else {
+                                    crate::tr!("settings.shader-gallery")
+                                }),
                                 Tone::Outlined,
                                 interactive,
                             )
@@ -531,7 +546,7 @@ impl MainView {
             "audio_response": visual.audio,
         });
         let text = serde_json::to_string_pretty(&preset).unwrap_or_default();
-        self.appearance_notice = Some("Пресет скопирован в буфер обмена.".to_owned());
+        self.appearance_notice = Some(crate::tr!("settings.preset-copied").to_owned());
         cx.notify();
         #[cfg(feature = "capture")]
         if self.capture_time.is_some() {

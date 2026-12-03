@@ -4,11 +4,13 @@ status: implemented
 type: architecture
 sources:
   - app2/src/soloist.rs
+  - app2/src/soloist/pairing.rs
   - app2/src/soloist/daemon.rs
   - app2/src/soloist/daemon/key.rs
   - app2/src/soloist/pairing/process.rs
   - app2/src/soloist/install.rs
 depends_on:
+  - gui.localization
   - security.credentials
 used_by: []
 ---
@@ -19,6 +21,9 @@ used_by: []
 
 Установить нативный Soloist, выполнить сопряжение и запустить локальный
 WebSocket-демон для воспроизведения Spotify.
+
+Сообщения Mediadeka об установке, сопряжении и запуске используют язык
+настольного интерфейса. [Язык интерфейса](../gui/localization.md).
 
 ## Contracts
 

@@ -68,12 +68,11 @@ pub(crate) fn limit_from_error(error: &ureq::Error) -> Option<Limit> {
 
 impl fmt::Display for Limit {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "HTTP {}. Повторите через {}.",
-            self.status.as_u16(),
-            display_delay(self.remaining())
-        )
+        formatter.write_str(&crate::trf!(
+            "provider.http-retry-after",
+            status = self.status.as_u16(),
+            delay = display_delay(self.remaining())
+        ))
     }
 }
 
@@ -158,9 +157,9 @@ pub(in crate::providers) fn display_delay(duration: Duration) -> String {
         .as_secs()
         .saturating_add(u64::from(duration.subsec_nanos() != 0));
     match seconds {
-        0..60 => format!("{seconds} с"),
-        60..3600 => format!("{} мин.", seconds.div_ceil(60)),
-        3600..86400 => format!("{} ч", seconds.div_ceil(3600)),
-        _ => format!("{} дн.", seconds.div_ceil(86400)),
+        0..60 => crate::trf!("provider.delay.seconds", seconds),
+        60..3600 => crate::trf!("provider.delay.minutes", minutes = seconds.div_ceil(60)),
+        3600..86400 => crate::trf!("provider.delay.hours", hours = seconds.div_ceil(3600)),
+        _ => crate::trf!("provider.delay.days", days = seconds.div_ceil(86400)),
     }
 }

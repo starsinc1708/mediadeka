@@ -37,7 +37,7 @@ pub(in crate::providers) fn set(
     if signed_out(&response) {
         return Err(ProviderError::new(
             ErrorKind::Expired,
-            "Войдите в YouTube Music снова.",
+            crate::tr!("provider.youtube.sign-in-again"),
         ));
     }
     if response["actions"].as_array().is_some_and(|actions| {
@@ -47,7 +47,7 @@ pub(in crate::providers) fn set(
     }) {
         return Err(ProviderError::new(
             ErrorKind::Rejected,
-            "YouTube Music требует подтверждения действия на площадке.",
+            crate::tr!("provider.youtube.like-confirmation-required"),
         ));
     }
     if response.get("error").is_some() || !response["responseContext"].is_object() {

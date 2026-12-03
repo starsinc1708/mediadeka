@@ -135,8 +135,8 @@ pub(crate) enum StreamOffer {
 ## Constraints
 
 - Провайдер не импортирует GPUI и экраны.
-- Прямые зависимости `providers` ограничены `model`, `profile`, `telemetry`;
-  гейт `cargo xtask quality --architecture` проверяет allowlist.
+- Прямые зависимости `providers` ограничены `localization`, `model`, `profile`, `telemetry`.
+  Гейт `cargo xtask quality --architecture` проверяет allowlist.
 - Внешние DTO остаются внутри адаптера. Общие типы берутся из `model`.
 - Вызывающий код читает credentials из хранилища и передаёт их адаптеру.
 - Вход SoundCloud на macOS использует очередь заданий провайдера. GPUI-окно

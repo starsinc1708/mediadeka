@@ -53,7 +53,7 @@ pub(crate) fn playlist_with_progress(
     else {
         return Err(ProviderError::new(
             ErrorKind::Unavailable,
-            "YouTube Music не открыл этот плейлист для текущего профиля.",
+            crate::tr!("provider.youtube.playlist-unavailable"),
         ));
     };
     let mut playlist = Playlist {
@@ -123,7 +123,7 @@ pub(super) fn check_access(auth: Option<Auth<'_>>, data: &Value) -> Result<(), P
     if auth.is_some() && signed_out(data) {
         return Err(ProviderError::new(
             ErrorKind::Expired,
-            "Войдите в YouTube Music снова.",
+            crate::tr!("provider.youtube.sign-in-again"),
         ));
     }
     Ok(())
@@ -151,7 +151,7 @@ fn load_track_pages(
         if pages > MAX_PAGES {
             return Err(ProviderError::new(
                 ErrorKind::InvalidResponse,
-                "Плейлист YouTube Music слишком длинный.",
+                crate::tr!("provider.youtube.playlist-too-long"),
             ));
         }
         check_cancelled(cancelled)?;
@@ -329,7 +329,7 @@ pub(in crate::providers) fn append(
     if data["status"] != "STATUS_SUCCEEDED" {
         return Err(ProviderError::new(
             ErrorKind::Rejected,
-            "YouTube Music не добавил трек в плейлист.",
+            crate::tr!("provider.youtube.playlist-add-error"),
         ));
     }
     Ok(())

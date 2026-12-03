@@ -28,7 +28,7 @@ pub(super) fn loading(
         .id("home-skeleton")
         .accessibility_id("home-skeleton")
         .role(Role::Status)
-        .aria_label("Загружаем подборку")
+        .aria_label(crate::tr!("home.feed-loading"))
         .w_full()
         .flex()
         .flex_col()

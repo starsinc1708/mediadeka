@@ -59,7 +59,7 @@ pub(crate) fn read_playlist(
         }
         PlaylistKey::Station { .. } => Err(ReadError::Provider(ProviderError {
             kind: ErrorKind::InvalidInput,
-            message: "Станция открывается отдельно от плейлиста.".into(),
+            message: crate::tr!("playlist.station-separate").into(),
         })),
     }
 }
@@ -109,12 +109,8 @@ impl fmt::Display for AccessError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Store(error) => error.fmt(formatter),
-            Self::Disconnected => {
-                formatter.write_str("Источник отключён. Подключите аккаунт в настройках.")
-            }
-            Self::MissingCredentials => {
-                formatter.write_str("Вход в источник нужно подтвердить заново.")
-            }
+            Self::Disconnected => formatter.write_str(crate::tr!("playlist.source-disconnected")),
+            Self::MissingCredentials => formatter.write_str(crate::tr!("playlist.source-sign-in")),
         }
     }
 }
@@ -162,7 +158,7 @@ impl fmt::Display for ReadError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Store(error) => error.fmt(formatter),
-            Self::Removed => formatter.write_str("Плейлист удалён из медиатеки."),
+            Self::Removed => formatter.write_str(crate::tr!("playlist.removed-from-library")),
             Self::Access(error) => error.fmt(formatter),
             Self::Provider(error) => error.fmt(formatter),
         }
@@ -245,10 +241,8 @@ impl fmt::Display for ChangeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Store(error) => error.fmt(formatter),
-            Self::Removed => formatter.write_str("Плейлист уже удалён."),
-            Self::TrackChanged => {
-                formatter.write_str("Список изменился. Обновите плейлист и повторите действие.")
-            }
+            Self::Removed => formatter.write_str(crate::tr!("playlist.already-removed")),
+            Self::TrackChanged => formatter.write_str(crate::tr!("playlist.refresh-before-retry")),
         }
     }
 }

@@ -3,6 +3,8 @@ mod folders;
 mod imports;
 pub(super) mod membership;
 
+use crate::tr;
+
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -374,7 +376,7 @@ impl Store {
                 };
                 if staged.count == 0 {
                     return Err(StoreError::PlaylistInput(
-                        "В выбранных файлах нет треков.".into(),
+                        tr!("playlist-backend.files-empty").into(),
                     ));
                 }
                 (id, offset)
@@ -504,7 +506,7 @@ impl Store {
     ) -> Result<bool> {
         if track_id.is_empty() {
             return Err(StoreError::PlaylistInput(
-                "Неизвестный идентификатор трека.".into(),
+                tr!("playlist-backend.unknown-track").into(),
             ));
         }
         let (kind, provider, profile_id) = scope.key();
@@ -522,7 +524,9 @@ impl Store {
                 |row| row.get(0),
             )?;
             if !account_exists {
-                return Err(StoreError::PlaylistInput("Аккаунт отключён.".into()));
+                return Err(StoreError::PlaylistInput(
+                    tr!("playlist-backend.account-disconnected").into(),
+                ));
             }
         }
         let sql = if favorite {
@@ -581,7 +585,7 @@ fn require_manual_playlist(connection: &Connection, id: i64) -> Result<()> {
     )?;
     if follows_folder {
         return Err(StoreError::PlaylistInput(
-            "Измените файлы в подключённой папке. Плейлист обновится автоматически.".into(),
+            tr!("playlist-backend.update-folder").into(),
         ));
     }
     Ok(())
@@ -636,7 +640,7 @@ pub(crate) fn playlist_name(name: &str) -> Result<&str> {
     let name = name.trim();
     if name.is_empty() || name.contains('\0') {
         return Err(StoreError::PlaylistInput(
-            "Введите название плейлиста.".into(),
+            tr!("playlist-backend.name-required").into(),
         ));
     }
     Ok(name)

@@ -37,9 +37,9 @@ impl MainView {
         });
         let id = "playlist-inspector-play";
         let label = if playing {
-            "Сначала"
+            crate::tr!("player.restart")
         } else {
-            "Слушать"
+            crate::tr!("action.listen")
         };
         let glyph = Icon::new(IconName::Play).pixel_size(px(16.));
         let button = button(id, label, 594)
@@ -49,7 +49,7 @@ impl MainView {
             .text_size(px(text::METADATA))
             .font_weight(FontWeight::SEMIBOLD)
             .when(playing && playable, |button| {
-                button.aria_description("Воспроизвести текущий трек сначала")
+                button.aria_description(crate::tr!("player.play-from-start"))
             })
             .child(glyph)
             .child(label);
@@ -65,7 +65,7 @@ impl MainView {
             .when(playable, |button| button.on_activate(play))
             .when(!playable, |button| {
                 button
-                    .aria_description("Недоступно")
+                    .aria_description(crate::tr!("status.unavailable"))
                     .tab_stop(false)
                     .cursor_default()
             })
@@ -84,7 +84,7 @@ impl MainView {
             None => view.playlist_queue(QueueAction::End, Some(index), cx),
         });
         let id = "playlist-inspector-enqueue";
-        let label = "Добавить в очередь";
+        let label = crate::tr!("player.add-to-queue");
         panel_icon_action(
             id,
             label,

@@ -1,3 +1,5 @@
+use crate::{tr, trf};
+
 use gpui::{
     AccessibleAction, AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, Role, Window,
     div, prelude::*, px,
@@ -75,7 +77,7 @@ impl MainView {
                                 .map(|_| {
                                     crate::ui::components::content_state::refresh_indicator(
                                         "playlist-refreshing",
-                                        "Обновляем плейлист…",
+                                        tr!("playlist.refreshing"),
                                         cx,
                                     )
                                 }),
@@ -84,7 +86,7 @@ impl MainView {
                     .child(self.playlist_sort_select(window, cx))
                     .child(self.playlist_menu_trigger(
                         "playlist-columns",
-                        "Настройки отображения",
+                        tr!("playlist.display-settings"),
                         IconName::SlidersHorizontal,
                         37,
                         MenuKind::Columns {
@@ -100,7 +102,7 @@ impl MainView {
                     .id("playlist-track-columns")
                     .accessibility_id("playlist-track-columns")
                     .role(Role::Group)
-                    .aria_label("Колонки треков")
+                    .aria_label(tr!("playlist.track-columns"))
                     .h(px(column_header_height(layout.compact)))
                     .border_b_1()
                     .border_color(ink.rule)
@@ -112,16 +114,28 @@ impl MainView {
                             .flex_1()
                             .min_w_0()
                             .pl(px(layout.row_cover + COVER_GAP))
-                            .child("Название"),
+                            .child(tr!("playlist.column.title")),
                     )
-                    .children(layout.artist.map(|width| fixed(width).child("Исполнитель")))
-                    .children(layout.album.map(|width| fixed(width).child("Альбом")))
+                    .children(
+                        layout
+                            .artist
+                            .map(|width| fixed(width).child(tr!("playlist.column.artist"))),
+                    )
+                    .children(
+                        layout
+                            .album
+                            .map(|width| fixed(width).child(tr!("playlist.column.album"))),
+                    )
                     .children(
                         layout
                             .added
-                            .map(|width| fixed(width).child("Дата добавления")),
+                            .map(|width| fixed(width).child(tr!("playlist.column.date-added"))),
                     )
-                    .child(fixed(layout.duration).text_right().child("Время"))
+                    .child(
+                        fixed(layout.duration)
+                            .text_right()
+                            .child(tr!("playlist.column.time")),
+                    )
                     .child(fixed(ACTION_WIDTH)),
             )
     }
@@ -141,7 +155,7 @@ impl MainView {
             SelectLabel {
                 trigger: "playlist-sort",
                 menu: "playlist-sort-options",
-                label: "Сортировка",
+                label: tr!("playlist.sort"),
                 value: self.playlist.sort.label().into(),
                 enabled: true,
             },
@@ -175,13 +189,13 @@ impl MainView {
             return div().into_any_element();
         };
         let available = open.can_play_track(track);
-        let mut title = track.title.clone();
+        let mut title = track.localized_title().to_owned();
         if !track.artist.trim().is_empty() {
             title.push_str(" · ");
             title.push_str(&track.artist);
         }
         if !available {
-            title.push_str(" · аудио недоступно");
+            title = trf!("playlist.track-unavailable", title);
         }
         let high_contrast = self.fluid_high_contrast(cx);
         let row_style = track_row::Style::new(cx, high_contrast);
@@ -203,7 +217,7 @@ impl MainView {
                 row_style
                     .cover_play_button(
                         format!("playlist-cover-play-{index}"),
-                        format!("Слушать · {}", track.title),
+                        trf!("playlist.play-track", title = track.title),
                         order,
                         layout.row_cover,
                     )
@@ -389,7 +403,7 @@ impl MainView {
                     )
                     .child(self.playlist_menu_trigger(
                         ("playlist-row-menu", index),
-                        "Действия трека",
+                        tr!("playlist.track-actions"),
                         IconName::Ellipsis,
                         102 + index as isize * 3,
                         MenuKind::Track(index),

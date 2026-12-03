@@ -1,3 +1,5 @@
+use crate::{tr, trf};
+
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -115,7 +117,10 @@ impl MainView {
                 }
             })
             .collect();
-        let name = format!("Плейлист — {}.m3u8", name.trim_end_matches([' ', '.']));
+        let name = trf!(
+            "playlist.export.filename",
+            name = name.trim_end_matches([' ', '.'])
+        );
         let directory = std::env::home_dir().unwrap_or_default();
         let path = cx.prompt_for_new_path(&directory, Some(&name));
         self.playlist.local_busy = true;
@@ -130,22 +135,22 @@ impl MainView {
                         Ok(Some(playlist)) => crate::runtime::disk()
                             .spawn(move || Store::write_m3u8(&playlist, &path))
                             .await
-                            .map(|()| Some("Плейлист сохранён в M3U8.".to_owned()))
+                            .map(|()| Some(tr!("playlist.export.done").to_owned()))
                             .map_err(|error| error.to_string()),
-                        Ok(None) => Err("Плейлист больше недоступен.".to_owned()),
+                        Ok(None) => Err(tr!("playlist.export.no-playlist").to_owned()),
                         Err(error) => Err(error.to_string()),
                     }
                 }
                 Ok(Ok(None)) => Ok(None),
-                Ok(Err(error)) => Err(format!("Не удалось открыть сохранение файла. {error}")),
-                Err(_) => Err("Диалог сохранения файла завершился без ответа.".to_owned()),
+                Ok(Err(error)) => Err(trf!("playlist.export.dialog-error", error)),
+                Err(_) => Err(tr!("playlist.export.no-response").to_owned()),
             };
             let _ = view.update(cx, |view, cx| {
                 view.playlist.local_busy = false;
                 if view.shows_import_destination(Some(id)) {
                     view.playlist.notice = match result {
                         Ok(notice) => notice,
-                        Err(error) => Some(format!("Не удалось экспортировать плейлист. {error}")),
+                        Err(error) => Some(trf!("playlist.export.error", error)),
                     };
                 }
                 view.refresh_folder_playlist_list(cx);
@@ -176,10 +181,10 @@ impl MainView {
             multiple: kind == ImportPaths::Files,
             prompt: Some(
                 match kind {
-                    ImportPaths::Files => "Выберите аудиофайлы",
-                    ImportPaths::Folder => "Выберите папку с музыкой",
-                    ImportPaths::ConnectedFolder => "Выберите папку для автообновления медиатеки",
-                    ImportPaths::M3u => "Выберите плейлист M3U или M3U8",
+                    ImportPaths::Files => tr!("playlist.import.choose-files"),
+                    ImportPaths::Folder => tr!("playlist.import.choose-folder"),
+                    ImportPaths::ConnectedFolder => tr!("playlist.import.choose-connected-folder"),
+                    ImportPaths::M3u => tr!("playlist.import.choose-m3u"),
                 }
                 .into(),
             ),
@@ -194,8 +199,7 @@ impl MainView {
                         if kind == ImportPaths::M3u
                             && files.iter().any(|file| !is_m3u_path(file)) =>
                     {
-                        view.playlist.notice =
-                            Some("Выберите файл с расширением M3U или M3U8.".into());
+                        view.playlist.notice = Some(tr!("playlist.import.m3u-required").into());
                     }
                     Ok(Ok(Some(mut files))) if !files.is_empty() => {
                         let change = if kind == ImportPaths::ConnectedFolder {
@@ -210,10 +214,10 @@ impl MainView {
                                     files[0].file_stem()
                                 })
                                 .and_then(|name| name.to_str())
-                                .unwrap_or("Новый плейлист")
+                                .unwrap_or(tr!("playlist.new"))
                                 .to_owned()
                             } else {
-                                "Новый плейлист".to_owned()
+                                tr!("playlist.new").to_owned()
                             };
                             LocalChange::Create { name, files }
                         };
@@ -221,11 +225,10 @@ impl MainView {
                     }
                     Ok(Err(error)) if kind == ImportPaths::ConnectedFolder => {
                         view.playlist.folder_notice =
-                            Some(format!("Не удалось открыть выбор пути. {error}"));
+                            Some(trf!("playlist.import.dialog-error", error));
                     }
                     Ok(Err(error)) if view.shows_import_destination(target) => {
-                        view.playlist.notice =
-                            Some(format!("Не удалось открыть выбор пути. {error}"));
+                        view.playlist.notice = Some(trf!("playlist.import.dialog-error", error));
                     }
                     _ => {}
                 }
@@ -461,7 +464,7 @@ impl MainView {
                         view.finish_local_tracks_change(id, playlist, preview, false, cx);
                     }
                     Ok(LocalChanged::ConnectedFolder(_, name)) => {
-                        view.playlist.folder_notice = Some(format!("Подключена папка «{name}»."));
+                        view.playlist.folder_notice = Some(trf!("playlist.folder.connected", name));
                         if view.music_page() == Page::Playlists {
                             view.refresh_local_playlists(cx);
                         } else {

@@ -1,3 +1,5 @@
+use crate::{tr, trf};
+
 use std::{rc::Rc, time::Duration};
 
 use gpui::{App, Context, Div, ElementId, KeyDownEvent, MouseButton, Window, div, prelude::*};
@@ -202,11 +204,11 @@ pub(in crate::ui) fn like_button(
     let pending = matches!(liked, Some(LikeAction::Pending { .. }));
     let id = id.into();
     let label = match liked {
-        Some(LikeAction::Remove) => format!("Убрать {subject_label}из избранного"),
-        Some(LikeAction::Save) => format!("Добавить {subject_label}в избранное"),
-        Some(LikeAction::Check) => "Изменить отметку в избранном".into(),
-        Some(LikeAction::Pending { .. }) => "Избранное · ожидает подтверждения".into(),
-        None => "Избранное недоступно".into(),
+        Some(LikeAction::Remove) => trf!("likes.remove-subject", subject = subject_label),
+        Some(LikeAction::Save) => trf!("likes.save-subject", subject = subject_label),
+        Some(LikeAction::Check) => tr!("likes.edit-mark").into(),
+        Some(LikeAction::Pending { .. }) => tr!("likes.pending").into(),
+        None => tr!("likes.unavailable").into(),
     };
     let action = Rc::new(action);
     let click = action.clone();
@@ -245,9 +247,7 @@ pub(in crate::ui) fn like_button(
                 ))
                 .when(enabled, |button| {
                     button
-                        .accessible_description(
-                            "Меню площадок открывается правой кнопкой или Shift+F10",
-                        )
+                        .accessible_description(tr!("likes.open-destinations"))
                         .on_click(move |_, window, cx| {
                             cx.stop_propagation();
                             if !pending {

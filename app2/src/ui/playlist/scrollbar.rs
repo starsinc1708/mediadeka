@@ -1,3 +1,5 @@
+use crate::tr;
+
 use gpui::{
     AccessibleAction, Context, Div, KeyDownEvent, Stateful, accesskit::ActionData, prelude::*, px,
 };
@@ -12,28 +14,33 @@ pub(super) fn scrollbar(
     chrome: ScrollChrome,
 ) -> Stateful<Div> {
     let set = cx.weak_entity();
-    scrollbar_element("playlist-scrollbar", "Прокрутка плейлиста", surface, chrome)
-        .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
-            let surface = ScrollSurface::VirtualList(view.playlist.list.clone());
-            let row_height = view.track_density.row_height();
-            let Some(target) = surface.offset_for_key(&event.keystroke.key, px(row_height)) else {
-                return;
-            };
-            if surface.set_offset(target) {
-                cx.notify();
-            }
-            cx.stop_propagation();
-        }))
-        .on_a11y_action(AccessibleAction::SetValue, move |data, _, cx| {
-            if let Some(ActionData::NumericValue(position)) = data
-                && position.is_finite()
-            {
-                let _ = set.update(cx, |view, cx| {
-                    let surface = ScrollSurface::VirtualList(view.playlist.list.clone());
-                    if surface.set_offset(px(*position as f32)) {
-                        cx.notify();
-                    }
-                });
-            }
-        })
+    scrollbar_element(
+        "playlist-scrollbar",
+        tr!("playlist.scroll"),
+        surface,
+        chrome,
+    )
+    .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
+        let surface = ScrollSurface::VirtualList(view.playlist.list.clone());
+        let row_height = view.track_density.row_height();
+        let Some(target) = surface.offset_for_key(&event.keystroke.key, px(row_height)) else {
+            return;
+        };
+        if surface.set_offset(target) {
+            cx.notify();
+        }
+        cx.stop_propagation();
+    }))
+    .on_a11y_action(AccessibleAction::SetValue, move |data, _, cx| {
+        if let Some(ActionData::NumericValue(position)) = data
+            && position.is_finite()
+        {
+            let _ = set.update(cx, |view, cx| {
+                let surface = ScrollSurface::VirtualList(view.playlist.list.clone());
+                if surface.set_offset(px(*position as f32)) {
+                    cx.notify();
+                }
+            });
+        }
+    })
 }

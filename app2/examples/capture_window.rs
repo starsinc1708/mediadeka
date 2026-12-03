@@ -32,6 +32,9 @@ mod liked;
 #[path = "capture_window/live_motion.rs"]
 mod live_motion;
 #[cfg(windows)]
+#[path = "capture_window/localization.rs"]
+mod localization;
+#[cfg(windows)]
 #[path = "capture_window/login_ux.rs"]
 mod login_ux;
 #[cfg(windows)]
@@ -148,6 +151,13 @@ fn main() -> gpui::Result<()> {
     #[cfg(windows)]
     if output.as_os_str() == "--login-ux" {
         return login_ux::run(arguments);
+    }
+    #[cfg(windows)]
+    if matches!(
+        output.to_str(),
+        Some("--localization" | "--localization-desktop" | "--localization-150")
+    ) {
+        return localization::run(output.as_os_str(), arguments);
     }
     #[cfg(windows)]
     if output.as_os_str() == "--playlist" {

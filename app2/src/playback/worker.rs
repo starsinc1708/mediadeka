@@ -19,8 +19,6 @@ mod driver;
 #[cfg(test)]
 mod tests;
 
-pub(super) const WORKER_STOPPED: &str = "Движок воспроизведения завершился.";
-
 #[derive(Clone, PartialEq)]
 pub(super) struct Frame {
     pub generation: u64,
@@ -336,7 +334,7 @@ impl Worker {
                 run(sender, receiver, output, worker_signals, volume);
                 let _ = done.send(());
             })
-            .map_err(|_| "Не удалось запустить аудиодвижок.")?;
+            .map_err(|_| crate::tr!("playback.worker-start-failed"))?;
         Ok(Self {
             commands,
             frames,
@@ -363,7 +361,7 @@ impl Worker {
                 generation,
                 command,
             })
-            .map_err(|_| WORKER_STOPPED)
+            .map_err(|_| crate::tr!("playback.worker-stopped"))
     }
 }
 

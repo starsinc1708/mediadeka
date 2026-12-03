@@ -12,14 +12,14 @@ pub(super) fn gallery(view: &MainView, compact: bool, cx: &Context<MainView>) ->
     let transport = [
         (
             "gallery-shuffle",
-            "Перемешать очередь",
+            crate::tr!("settings.preview.shuffle"),
             IconName::Shuffle,
             Glyph::Shuffle,
             ControlKind::Tool,
         ),
         (
             "gallery-previous",
-            "Предыдущий трек",
+            crate::tr!("settings.preview.previous"),
             IconName::SkipBack,
             Glyph::Previous,
             ControlKind::Transport,
@@ -27,9 +27,9 @@ pub(super) fn gallery(view: &MainView, compact: bool, cx: &Context<MainView>) ->
         (
             "gallery-play",
             if view.icon_gallery[0] {
-                "Пауза"
+                crate::tr!("settings.preview.pause")
             } else {
-                "Воспроизвести"
+                crate::tr!("settings.preview.play")
             },
             IconName::Play,
             Glyph::PlayPause,
@@ -37,14 +37,14 @@ pub(super) fn gallery(view: &MainView, compact: bool, cx: &Context<MainView>) ->
         ),
         (
             "gallery-next",
-            "Следующий трек",
+            crate::tr!("settings.preview.next"),
             IconName::SkipForward,
             Glyph::Next,
             ControlKind::Transport,
         ),
         (
             "gallery-repeat",
-            "Повтор очереди",
+            crate::tr!("settings.preview.repeat"),
             IconName::Repeat,
             Glyph::Repeat,
             ControlKind::Tool,
@@ -53,28 +53,28 @@ pub(super) fn gallery(view: &MainView, compact: bool, cx: &Context<MainView>) ->
     let tools = [
         (
             "gallery-volume",
-            "Громкость",
+            crate::tr!("settings.preview.volume"),
             IconName::Volume2,
             Glyph::Volume,
             ControlKind::Tool,
         ),
         (
             "gallery-queue",
-            "Очередь",
+            crate::tr!("settings.preview.queue"),
             IconName::ListMusic,
             Glyph::Queue,
             ControlKind::Tool,
         ),
         (
             "gallery-lyrics",
-            "Текст песни",
+            crate::tr!("settings.preview.song-lyrics"),
             IconName::Captions,
             Glyph::Lyrics,
             ControlKind::Tool,
         ),
         (
             "gallery-fullscreen",
-            "Полный экран",
+            crate::tr!("settings.preview.fullscreen"),
             IconName::Maximize2,
             Glyph::Fullscreen,
             ControlKind::Tool,
@@ -149,7 +149,17 @@ pub(super) fn gallery(view: &MainView, compact: bool, cx: &Context<MainView>) ->
                 .gap(px(2.))
                 .id("gallery-tabs")
                 .role(gpui::Role::TabList)
-                .child(tab("gallery-tab-queue", "Очередь", 0, 911))
-                .child(tab("gallery-tab-lyrics", "Текст", 1, 912)),
+                .child(tab(
+                    "gallery-tab-queue",
+                    crate::tr!("settings.preview.queue"),
+                    0,
+                    911,
+                ))
+                .child(tab(
+                    "gallery-tab-lyrics",
+                    crate::tr!("settings.preview.lyrics"),
+                    1,
+                    912,
+                )),
         )
 }

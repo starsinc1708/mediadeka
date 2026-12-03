@@ -1,3 +1,5 @@
+use crate::tr;
+
 use super::{Content, MainView, OpenPlaylist, SourceFailure, labels::status_label};
 use crate::ui::components::{
     content_state::{empty_state, error_state, loading_state},
@@ -273,7 +275,7 @@ impl MainView {
             .id("playlist-viewport")
             .accessibility_id("playlist-viewport")
             .role(Role::List)
-            .aria_label("Треки плейлиста")
+            .aria_label(tr!("playlist.tracks-label"))
             .flex_1()
             .min_w_0()
             .min_h_0()
@@ -457,15 +459,15 @@ impl MainView {
                 .table_inset(empty_state(
                     "playlist-empty",
                     if matches!(open.content, Content::Partial { .. }) {
-                        "Среди загруженных треков совпадений пока нет."
+                        tr!("playlist.no-loaded-matches")
                     } else if playlist.tracks.is_empty() && snapshot.folder_online == Some(false) {
-                        "Подключите диск, чтобы обновить папку."
+                        tr!("playlist.folder.connect-drive")
                     } else if playlist.tracks.is_empty() && open.follows_folder() {
-                        "Добавьте аудиофайлы в подключённую папку."
+                        tr!("playlist.folder.add-audio")
                     } else if playlist.tracks.is_empty() {
-                        "В плейлисте пока нет треков."
+                        tr!("playlist.no-tracks")
                     } else {
-                        "По запросу ничего не найдено."
+                        tr!("playlist.no-search-matches")
                     },
                     None,
                     IconName::ListMusic,
@@ -506,9 +508,11 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Div {
         match &open.content {
-            Content::Loading => {
-                div().child(loading_state("playlist-loading", "Загружаем плейлист…", cx))
-            }
+            Content::Loading => div().child(loading_state(
+                "playlist-loading",
+                tr!("playlist.loading"),
+                cx,
+            )),
             Content::Error(error) => self.playlist_error(
                 "playlist-unavailable",
                 "playlist-retry",
@@ -527,7 +531,12 @@ impl MainView {
                     open.request.is_some()
                         && open.complete_snapshot().is_some()
                         && !open.shows_track_toolbar(),
-                    |intro| intro.child(status_label("playlist-refreshing", "Обновляем плейлист…")),
+                    |intro| {
+                        intro.child(status_label(
+                            "playlist-refreshing",
+                            tr!("playlist.refreshing"),
+                        ))
+                    },
                 )
                 .when_some(open.refresh_error.as_ref(), |intro, error| {
                     intro.child(self.playlist_error(
@@ -553,7 +562,7 @@ impl MainView {
             self.provider_recovery_action("playlist-connect", provider, 34, cx)
                 .variant(Variant::Light)
         } else {
-            Button::new(button_id, "Повторить")
+            Button::new(button_id, tr!("action.retry"))
                 .variant(Variant::Subtle)
                 .color(gpui::Hsla::from(rgb(INK_SECONDARY)))
                 .tab_order(34)

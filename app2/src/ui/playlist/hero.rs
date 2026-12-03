@@ -64,10 +64,10 @@ impl MainView {
             _ => None,
         };
         let kind = match open.snapshot().and_then(|snapshot| snapshot.folder_online) {
-            Some(true) => "Подключённая папка",
-            Some(false) => "Папка недоступна",
-            None if local.is_some() => "Локальный плейлист",
-            None => "Плейлист",
+            Some(true) => crate::tr!("playlist.linked-folder"),
+            Some(false) => crate::tr!("playlist.folder-unavailable"),
+            None if local.is_some() => crate::tr!("playlist.local-list"),
+            None => crate::tr!("playlist.type"),
         };
         let fallback = Seed::collection(&open.target.key);
         let candidates = self.playlist_artwork_candidates(&open.target.key);
@@ -82,15 +82,15 @@ impl MainView {
         let needs_connection =
             matches!(&open.content, Content::Error(error) if error.needs_sign_in);
         let play_label = if playing {
-            "Пауза"
+            crate::tr!("action.pause")
         } else if loading {
-            "Загрузка…"
+            crate::tr!("status.loading")
         } else if paused {
-            "Продолжить"
+            crate::tr!("action.continue")
         } else if has_audio {
-            "Слушать"
+            crate::tr!("action.listen")
         } else {
-            "Воспроизведение недоступно"
+            crate::tr!("player.playback-unavailable")
         };
         let play_enabled = (has_audio || playing) && !loading;
         let state = if loading {
@@ -118,7 +118,7 @@ impl MainView {
             .into_any_element();
         let shuffle = compact_control(
             "playlist-shuffle",
-            "Перемешать и слушать",
+            crate::tr!("playlist.shuffle-play"),
             IconName::Shuffle,
             31,
             has_audio,
@@ -165,15 +165,23 @@ impl MainView {
                 }
                 meta.push(progress.as_ref().map_or_else(
                     || track_count(count),
-                    |loaded| format!("Загружено треков: {loaded}"),
+                    |loaded| crate::trf!("playlist.tracks-loaded", loaded),
                 ));
                 if let Some(seconds) = duration.filter(|_| count > 0) {
                     meta.push(if stage {
                         detail_style::duration_label(seconds)
                     } else if seconds >= 3600 {
-                        format!("{} ч {} мин", seconds / 3600, seconds / 60 % 60)
+                        crate::trf!(
+                            "units.hours-minutes",
+                            hours = seconds / 3600,
+                            minutes = seconds / 60 % 60
+                        )
                     } else {
-                        format!("{} мин {} с", seconds / 60, seconds % 60)
+                        crate::trf!(
+                            "units.minutes-seconds",
+                            minutes = seconds / 60,
+                            seconds = seconds % 60
+                        )
                     });
                 }
                 meta.join(if stage { " · " } else { "  ·  " })
@@ -183,21 +191,21 @@ impl MainView {
         let motion = self.music_hero_motion();
         let ledger = (layout.fluid_ledger && playlist.is_some()).then(|| {
             let source = if local.is_some() {
-                "Локальные файлы".to_owned()
+                crate::tr!("playlist.local-files").to_owned()
             } else {
                 provider
                     .map(|provider| provider.display_name().to_owned())
-                    .unwrap_or_else(|| "Плейлист".to_owned())
+                    .unwrap_or_else(|| crate::tr!("playlist.type").to_owned())
             };
             detail_style::catalogue(
                 vec![
-                    ("ИСТОЧНИК", source),
+                    (crate::tr!("playlist.caption-source"), source),
                     progress.as_ref().map_or_else(
-                        || ("ТРЕКИ", count.to_string()),
-                        |loaded| ("ЗАГРУЖЕНО", loaded.clone()),
+                        || (crate::tr!("playlist.caption-tracks"), count.to_string()),
+                        |loaded| (crate::tr!("playlist.caption-loaded"), loaded.clone()),
                     ),
                     (
-                        "ДЛИТЕЛЬНОСТЬ",
+                        crate::tr!("playlist.caption-duration"),
                         duration
                             .filter(|_| count > 0)
                             .map(detail_style::duration_label)
@@ -212,9 +220,9 @@ impl MainView {
         let pinned = self.is_pinned(&pin.id);
         let pin_status = self.pin_status(&pin.id);
         let pin_label = if pinned {
-            "Открепить"
+            crate::tr!("action.unpin")
         } else {
-            "Закрепить"
+            crate::tr!("action.pin")
         };
         let pin_control = button("pin-toggle", pin_label, 42)
             .when_some(pin_status, |pin, status| pin.aria_description(status))
@@ -258,7 +266,7 @@ impl MainView {
         );
         let more = self.playlist_menu_trigger(
             "playlist-more",
-            "Действия плейлиста",
+            crate::tr!("playlist.actions"),
             IconName::Ellipsis,
             32,
             MenuKind::Playlist,
@@ -306,7 +314,7 @@ impl MainView {
                     .id("playlist-hero-artwork")
                     .accessibility_id("playlist-hero-artwork")
                     .role(Role::Image)
-                    .aria_label("Обложка плейлиста")
+                    .aria_label(crate::tr!("playlist.artwork"))
                     .relative()
                     .size(px(edge))
                     .flex_none()
@@ -322,7 +330,7 @@ impl MainView {
                     .items_center()
                     .gap(px(4.))
                     .children(progress.as_ref().map(|loaded| {
-                        let label = format!("Загружено {loaded}");
+                        let label = crate::trf!("playlist.loaded", loaded);
                         div()
                             .id("playlist-load-progress")
                             .accessibility_id("playlist-load-progress")
@@ -344,7 +352,7 @@ impl MainView {
                     })
                     .into_any_element()
             } else if let Some(loaded) = &progress {
-                let status = format!("Загружено {loaded}");
+                let status = crate::trf!("playlist.loaded", loaded);
                 let label =
                     byline.map_or_else(|| status.clone(), |owner| format!("{status} · {owner}"));
                 div()
@@ -414,7 +422,7 @@ impl MainView {
                     .id("playlist-hero-artwork")
                     .accessibility_id("playlist-hero-artwork")
                     .role(Role::Image)
-                    .aria_label("Обложка плейлиста")
+                    .aria_label(crate::tr!("playlist.artwork"))
                     .relative()
                     .flex_none()
                     .child(if let Some(metrics) = layout.fluid_hero {
@@ -518,13 +526,16 @@ impl MainView {
                             .items_center()
                             .gap(px(8.))
                             .when_some(add_files, |actions, id| {
-                                let button = Button::new("playlist-add-files", "Добавить файлы")
-                                    .variant(Variant::Filled)
-                                    .color(gpui::Hsla::from(rgb(SIGNAL)))
-                                    .radius(Size::Sm)
-                                    .size(Size::Sm)
-                                    .tab_order(30)
-                                    .left_section(Icon::new(IconName::Plus).pixel_size(px(16.)));
+                                let button = Button::new(
+                                    "playlist-add-files",
+                                    crate::tr!("playlist.add-files"),
+                                )
+                                .variant(Variant::Filled)
+                                .color(gpui::Hsla::from(rgb(SIGNAL)))
+                                .radius(Size::Sm)
+                                .size(Size::Sm)
+                                .tab_order(30)
+                                .left_section(Icon::new(IconName::Plus).pixel_size(px(16.)));
                                 actions.child(
                                     ControlVariant::DialogAction
                                         .dialog_button(
@@ -581,7 +592,7 @@ impl MainView {
                 .snapshot()
                 .is_some_and(|snapshot| !snapshot.playlist.tracks.is_empty() && !snapshot.has_audio)
             {
-                Some("Источник не предоставил доступ к аудио для этих треков.")
+                Some(crate::tr!("playlist.audio-not-provided"))
             } else {
                 None
             }
@@ -612,20 +623,25 @@ impl MainView {
                             .gap(px(8.))
                             .child(status_label(
                                 "playlist-favorites-error",
-                                "Не удалось прочитать избранное.",
+                                crate::tr!("playlist.favorites-read-failed"),
                             ))
                             .child(
                                 div()
                                     .flex_none()
                                     .debug_selector(|| "playlist-favorites-retry".to_owned())
                                     .child(
-                                        Button::new("playlist-favorites-retry", "Повторить")
-                                            .variant(Variant::Default)
-                                            .tab_order(34)
-                                            .accessible_name("Повторить чтение избранного")
-                                            .on_click(cx.listener(move |view, _, _, cx| {
+                                        Button::new(
+                                            "playlist-favorites-retry",
+                                            crate::tr!("action.retry"),
+                                        )
+                                        .variant(Variant::Default)
+                                        .tab_order(34)
+                                        .accessible_name(crate::tr!("playlist.retry-favorites"))
+                                        .on_click(
+                                            cx.listener(move |view, _, _, cx| {
                                                 view.retry_playlist_favorites(&key, cx);
-                                            })),
+                                            }),
+                                        ),
                                     ),
                             ),
                     )

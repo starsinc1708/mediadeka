@@ -21,9 +21,15 @@ const KEY_FILE: &str = "key.dpapi";
 const KEY_FILE: &str = "key.ref";
 const CONFIG_BYTES: u64 = 8 * 1024;
 const KEY_BYTES: usize = 8 * 1024;
-const CANCELLED: &str = "Сопряжение Spotify Soloist отменено.";
-const PAIRING_IO: &str = "Не удалось сохранить сопряжение Spotify Soloist.";
-const INVALID_CONFIG: &str = "Повреждены настройки сопряжения Spotify Soloist.";
+fn pairing_cancelled() -> &'static str {
+    crate::tr!("soloist.pairing-cancelled")
+}
+fn pairing_io() -> &'static str {
+    crate::tr!("soloist.pairing-save-failed")
+}
+fn invalid_config() -> &'static str {
+    crate::tr!("soloist.pairing-config-invalid")
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PairProgress {
@@ -50,37 +56,37 @@ impl Pairing {
         let manifest = match File::open(root.join(CONFIG)) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err("Не удалось прочитать настройки Spotify Soloist.".into()),
+            Err(_) => return Err(crate::tr!("soloist.settings-read-failed").into()),
         };
         let mut bytes = Vec::new();
         manifest
             .take(CONFIG_BYTES + 1)
             .read_to_end(&mut bytes)
-            .map_err(|_| "Не удалось прочитать настройки Spotify Soloist.")?;
+            .map_err(|_| crate::tr!("soloist.settings-read-failed"))?;
         if bytes.len() as u64 > CONFIG_BYTES {
-            return Err(INVALID_CONFIG.into());
+            return Err(invalid_config().into());
         }
-        let config: Config = serde_json::from_slice(&bytes).map_err(|_| INVALID_CONFIG)?;
+        let config: Config = serde_json::from_slice(&bytes).map_err(|_| invalid_config())?;
         let name = config
             .generation
             .strip_prefix(PREFIX)
-            .ok_or(INVALID_CONFIG)?;
+            .ok_or(invalid_config())?;
         if name.is_empty()
             || !name.bytes().all(|byte| byte.is_ascii_alphanumeric())
             || config.account.trim().is_empty()
         {
-            return Err(INVALID_CONFIG.into());
+            return Err(invalid_config().into());
         }
         let folder = root.join(GENERATIONS).join(config.generation);
         let pairing = Self::new(&folder, &config.account);
         if !pairing.data.is_dir() || !folder.join(KEY_FILE).is_file() {
-            return Err(INVALID_CONFIG.into());
+            return Err(invalid_config().into());
         }
         Ok(Some(pairing))
     }
 
     pub(crate) fn key(&self) -> Result<String, String> {
-        let folder = self.data.parent().ok_or(INVALID_CONFIG)?;
+        let folder = self.data.parent().ok_or(invalid_config())?;
         key::load(&folder.join(KEY_FILE))
     }
 
@@ -103,24 +109,24 @@ pub(crate) fn pair(
 ) -> Result<(Pairing, Daemon), String> {
     let key = key.trim();
     if key.is_empty() || key.len() > KEY_BYTES || key.chars().any(char::is_control) {
-        return Err("Введите действующий ключ Spotify Soloist.".into());
+        return Err(crate::tr!("soloist.valid-key-required").into());
     }
     if account.trim().is_empty() {
-        return Err("Войдите в Spotify в Mediadeka перед сопряжением.".into());
+        return Err(crate::tr!("soloist.mediadeka-sign-in-required").into());
     }
     check_cancelled(cancelled)?;
     let generations = root.join(GENERATIONS);
-    fs::create_dir_all(&generations).map_err(|_| PAIRING_IO)?;
+    fs::create_dir_all(&generations).map_err(|_| pairing_io())?;
     let _lock = lock(root)?;
     #[cfg(unix)]
     let previous = Pairing::configured(root).ok().flatten();
     let stage = tempfile::Builder::new()
         .prefix(PREFIX)
         .tempdir_in(generations)
-        .map_err(|_| PAIRING_IO)?;
+        .map_err(|_| pairing_io())?;
     let pairing = Pairing::new(stage.path(), account);
     for directory in [&pairing.data, &pairing.cache] {
-        fs::create_dir(directory).map_err(|_| PAIRING_IO)?;
+        fs::create_dir(directory).map_err(|_| pairing_io())?;
     }
 
     progress(PairProgress::Starting);
@@ -137,7 +143,7 @@ pub(crate) fn pair(
             .path()
             .file_name()
             .and_then(|name| name.to_str())
-            .ok_or(PAIRING_IO)?;
+            .ok_or(pairing_io())?;
         publish(root, generation, account, cancelled)?;
         // Keep the generation at its original path. The new daemon already owns this data folder.
         let _ = stage.keep();
@@ -163,11 +169,11 @@ fn lock(root: &Path) -> Result<File, String> {
         .create(true)
         .truncate(false)
         .open(root.join("pairing.lock"))
-        .map_err(|_| PAIRING_IO)?;
+        .map_err(|_| pairing_io())?;
     match file.try_lock() {
         Ok(()) => Ok(file),
-        Err(TryLockError::WouldBlock) => Err("Сопряжение Spotify Soloist уже выполняется.".into()),
-        Err(TryLockError::Error(_)) => Err(PAIRING_IO.into()),
+        Err(TryLockError::WouldBlock) => Err(crate::tr!("soloist.pairing-active").into()),
+        Err(TryLockError::Error(_)) => Err(pairing_io().into()),
     }
 }
 
@@ -181,25 +187,25 @@ fn publish(
         generation: generation.to_owned(),
         account: account.to_owned(),
     };
-    let mut manifest = tempfile::NamedTempFile::new_in(root).map_err(|_| PAIRING_IO)?;
-    let bytes = serde_json::to_vec(&config).map_err(|_| PAIRING_IO)?;
+    let mut manifest = tempfile::NamedTempFile::new_in(root).map_err(|_| pairing_io())?;
+    let bytes = serde_json::to_vec(&config).map_err(|_| pairing_io())?;
     if bytes.len() as u64 > CONFIG_BYTES {
-        return Err(PAIRING_IO.into());
+        return Err(pairing_io().into());
     }
     manifest
         .write_all(&bytes)
         .and_then(|()| manifest.as_file().sync_all())
-        .map_err(|_| PAIRING_IO)?;
+        .map_err(|_| pairing_io())?;
     check_cancelled(cancelled)?;
     manifest
         .persist(root.join(CONFIG))
-        .map_err(|_| PAIRING_IO)?;
+        .map_err(|_| pairing_io())?;
     Ok(())
 }
 
 fn check_cancelled(cancelled: &AtomicBool) -> Result<(), String> {
     if cancelled.load(Ordering::Acquire) {
-        Err(CANCELLED.into())
+        Err(pairing_cancelled().into())
     } else {
         Ok(())
     }
@@ -213,14 +219,14 @@ pub(super) fn seed_stale_pairing(root: &Path, account: &str) -> Result<(), Strin
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
     {
-        return Err("Для проверки нужен изолированный профиль Spotify без сопряжения.".into());
+        return Err(crate::tr!("soloist.isolated-profile-required").into());
     }
     let generations = root.join(GENERATIONS);
-    fs::create_dir_all(&generations).map_err(|_| PAIRING_IO)?;
+    fs::create_dir_all(&generations).map_err(|_| pairing_io())?;
     let folder = tempfile::Builder::new()
         .prefix(PREFIX)
         .tempdir_in(generations)
-        .map_err(|_| PAIRING_IO)?;
+        .map_err(|_| pairing_io())?;
     let pairing = Pairing::new(folder.path(), account);
     fs::create_dir_all(
         pairing
@@ -228,7 +234,7 @@ pub(super) fn seed_stale_pairing(root: &Path, account: &str) -> Result<(), Strin
             .join("settings/Users")
             .join(format!("{account}-user")),
     )
-    .map_err(|_| PAIRING_IO)?;
+    .map_err(|_| pairing_io())?;
     key::save(
         &folder.path().join(KEY_FILE),
         "mediadeka-local-startup-test",
@@ -237,7 +243,7 @@ pub(super) fn seed_stale_pairing(root: &Path, account: &str) -> Result<(), Strin
         .path()
         .file_name()
         .and_then(|name| name.to_str())
-        .ok_or(PAIRING_IO)?;
+        .ok_or(pairing_io())?;
     publish(root, name, account, &AtomicBool::new(false))?;
     let _ = folder.keep();
     Ok(())
@@ -253,9 +259,9 @@ impl SoloistAccountError {
     pub(crate) fn message(self) -> &'static str {
         match self {
             Self::Unknown => {
-                "Spotify Soloist не подтвердил, с каким аккаунтом выполнено сопряжение."
+                crate::tr!("soloist.pairing-account-unconfirmed")
             }
-            Self::Mismatch => "Устройство Mediadeka Soloist выбрано в другом аккаунте Spotify.",
+            Self::Mismatch => crate::tr!("soloist.pairing-account-mismatch"),
         }
     }
 }

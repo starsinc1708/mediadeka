@@ -3,6 +3,7 @@ id: architecture.module-boundaries
 status: implemented
 type: architecture
 sources:
+  - app2/src/localization.rs
   - app2/src/model.rs
   - app2/src/profile.rs
   - app2/xtask/src/architecture.rs
@@ -15,6 +16,7 @@ depends_on:
   - architecture.model
 used_by:
   - architecture.overview
+  - gui.localization
   - gui.navigation
   - integrations.provider-contract
 ---
@@ -27,6 +29,7 @@ used_by:
 
 | Модуль | Владеет |
 | --- | --- |
+| `localization` | Встроенные каталоги, активный язык и форматирование чисел |
 | `model` | Доменный словарь, правила идентификаторов и публичных ссылок |
 | `profile` | Выбор папки профиля по платформе и переменным окружения |
 | `providers` | HTTP, OAuth, wire DTO и реализация контрактов площадок |
@@ -42,22 +45,25 @@ used_by:
 ветки, доступные только с `cfg(test)`.
 
 ```text
-appearance: storage, visual
-integrations: playback, playlist, providers, storage, telemetry
-media_session: playback, providers, gpui (external)
+appearance: localization, runtime, storage, visual
+integrations: localization, playback, playlist, providers, storage, telemetry
+localization: model
+media_session: playback, providers
 model:
-music: model, playback, playlist, providers, storage, telemetry
-playback: music, playlist, providers, soloist, storage
-playlist: model, music, providers, storage
+music: localization, model, playback, playlist, providers, runtime, storage, telemetry
+playback: localization, model, music, playlist, providers, runtime, soloist, storage
+playlist: localization, model, music, providers, storage
 profile:
-providers: model, profile, telemetry
+providers: localization, model, profile, telemetry
 runtime:
-soloist: playback, providers, storage
-state: music, providers, storage
-storage: appearance, integrations, model, music, playback, playlist, profile, providers, telemetry, visual
+shared_listening: model, music, playback, playlist, providers, storage
+soloist: localization, playback, providers, storage
+state: localization, music, providers, runtime, storage
+storage: appearance, integrations, localization, model, music, playback, playlist, profile, providers, runtime, telemetry, visual
 telemetry: model
-ui: appearance, integrations, media_session, model, music, playback, playlist, providers, runtime, soloist, state, storage, telemetry, visual, gpui (external)
-visual:
+ui: appearance, integrations, localization, media_session, model, music, playback, playlist, providers, runtime, shared_listening, soloist, state, storage, telemetry, updates, visual, gpui (external)
+updates: providers, runtime, telemetry
+visual: localization
 ```
 
 ## Invariants
@@ -65,13 +71,17 @@ visual:
 - SQLite и файловые операции не вызываются из `Render`/обработчиков на UI-потоке.
 - Гейт `cargo xtask quality --architecture` запрещает любые production-пути
   из `providers` в `music`, `ui` и `visual`. Прямые зависимости `providers`
-  ограничены allowlist `model`, `profile`, `telemetry`; это обнаруживает
+  ограничены allowlist `localization`, `model`, `profile`, `telemetry`; это обнаруживает
   повторное появление цикла, даже если транзитивный путь через `storage`
   изменится. Адаптеры берут DTO из `model`, а credentials получает вызывающий
   сценарий.
 - Ни один модуль, кроме `ui`, не импортирует GPUI. `media_session` получает
   `RawWindowHandle` от UI и не зависит от типа окна GPUI.
 - `model` и `profile` не зависят от других модулей crate.
+- `localization` зависит только от `model` для подписей доменных типов.
+  Гейт учитывает вызовы `tr!` и `trf!` как обращения к локализации.
+  Настольный интерфейс выбирает язык, а хранилище читает и записывает его тег.
+  [Контракт локализации](../gui/localization.md).
 - `storage` не знает о GPUI. Поиск локальной медиатеки использует
   детерминированную SQL-функцию `mediadeka_normalize`, которая вызывает
   `model::normalized`; доменный словарь остаётся листом графа.

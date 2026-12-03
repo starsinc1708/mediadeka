@@ -221,7 +221,7 @@ fn remaining(deadline: Instant) -> Result<Duration, ProviderError> {
     if remaining.is_zero() {
         return Err(ProviderError::new(
             ErrorKind::Network,
-            "Истекло время ожидания текста Яндекс Музыки.",
+            crate::tr!("provider.yandex.lyrics-timeout"),
         ));
     }
     Ok(remaining)

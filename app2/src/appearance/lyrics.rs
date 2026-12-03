@@ -55,11 +55,11 @@ impl LyricsTextSize {
         Self::ALL.into_iter().find(|size| size.as_str() == value)
     }
 
-    pub(crate) const fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Small => "Мелкий",
-            Self::Standard => "Обычный",
-            Self::Large => "Крупный",
+            Self::Small => crate::tr!("settings.lyrics.small"),
+            Self::Standard => crate::tr!("settings.lyrics.standard"),
+            Self::Large => crate::tr!("settings.lyrics.large"),
         }
     }
 

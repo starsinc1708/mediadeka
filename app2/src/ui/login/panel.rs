@@ -58,7 +58,10 @@ impl MainView {
                         .id("settings-login-modal")
                         .accessibility_id("settings-login-modal")
                         .role(Role::Dialog)
-                        .aria_label(format!("Вход · {}", entry.provider.display_name()))
+                        .aria_label(crate::trf!(
+                            "account.sign-in-provider",
+                            provider = entry.provider.display_name()
+                        ))
                         .track_focus(&self.connection_focus)
                         .w(width)
                         .h(height)
@@ -101,13 +104,14 @@ impl MainView {
         }
         let pending = matches!(entry.phase, Phase::Working(_) | Phase::ChooseYouTube { .. });
         let submit = match (&entry.form, pending) {
-            (Some(Form::YouTube { .. }), false) => {
-                Some(actions_row().child(
-                    primary_action("choose-youtube", "Продолжить", 23, glass).on_click(
-                        cx.listener(|view, _, window, cx| view.submit_youtube(window, cx)),
-                    ),
-                ))
-            }
+            (Some(Form::YouTube { .. }), false) => Some(
+                actions_row().child(
+                    primary_action("choose-youtube", crate::tr!("action.continue"), 23, glass)
+                        .on_click(
+                            cx.listener(|view, _, window, cx| view.submit_youtube(window, cx)),
+                        ),
+                ),
+            ),
             (
                 Some(Form::Jellyfin {
                     server,
@@ -116,16 +120,25 @@ impl MainView {
                 }),
                 false,
             ) => Some(jellyfin_actions(server, username, password, glass, cx)),
-            (Some(Form::OpenSubsonic(_)), false) => Some(actions_row().child(
-                primary_action("opensubsonic-submit", "Войти", 25, glass).on_click(
-                    cx.listener(|view, _, window, cx| view.submit_opensubsonic(window, cx)),
+            (Some(Form::OpenSubsonic(_)), false) => Some(
+                actions_row().child(
+                    primary_action(
+                        "opensubsonic-submit",
+                        crate::tr!("account.sign-in"),
+                        25,
+                        glass,
+                    )
+                    .on_click(
+                        cx.listener(|view, _, window, cx| view.submit_opensubsonic(window, cx)),
+                    ),
                 ),
-            )),
+            ),
             (Some(Form::OpenSubsonic(_)), true) => Some(
                 actions_row().child(
                     ControlVariant::TextAction
                         .text_button(
-                            Button::new("opensubsonic-cancel", "Отменить").variant(Variant::Light),
+                            Button::new("opensubsonic-cancel", crate::tr!("action.cancel"))
+                                .variant(Variant::Light),
                             glass,
                         )
                         .tab_order(25)
@@ -219,11 +232,15 @@ impl MainView {
                         header.justify_between().child(
                             glass
                                 .paint(
-                                    button("settings-close-login", "Закрыть окно входа", 18)
-                                        .size(px(32.))
-                                        .flex_none()
-                                        .justify_center()
-                                        .rounded(px(6.)),
+                                    button(
+                                        "settings-close-login",
+                                        crate::tr!("account.close-dialog"),
+                                        18,
+                                    )
+                                    .size(px(32.))
+                                    .flex_none()
+                                    .justify_center()
+                                    .rounded(px(6.)),
                                     Tone::Quiet,
                                 )
                                 .child(
@@ -261,7 +278,7 @@ impl MainView {
             return None;
         };
         if *missing && session.read(cx).text().trim().is_empty() {
-            return Some("Вставьте значение Cookie из YouTube Music.".into());
+            return Some(crate::tr!("account.paste-youtube-cookie").into());
         }
         if matches!(entry.phase, Phase::Finished) {
             return youtube_validation_error(self.state.screen()).map(ToString::to_string);
@@ -278,7 +295,7 @@ impl MainView {
                 banner(false, glass, cx)
                     .child(status_message(
                         "login-choose-profile",
-                        "Выберите профиль YouTube Music.".into(),
+                        crate::tr!("account.select-youtube-profile").into(),
                         cx,
                     ))
                     .children(
@@ -306,7 +323,11 @@ impl MainView {
             ),
             Phase::Finished => {
                 let (id, detail, warning) = match self.state.screen() {
-                    Screen::Cancelled(_) => ("login-cancelled", "Вход отменён".into(), false),
+                    Screen::Cancelled(_) => (
+                        "login-cancelled",
+                        crate::tr!("account.sign-in-canceled").into(),
+                        false,
+                    ),
                     Screen::Failed(failure) => ("login-error", failure.issue.to_string(), true),
                     _ => return None,
                 };
@@ -315,9 +336,9 @@ impl MainView {
                         .child(status_message(id, detail, cx))
                         .when(!warning || entry.form.is_none(), |banner| {
                             let label = if entry.form.is_none() {
-                                "Повторить"
+                                crate::tr!("action.retry")
                             } else {
-                                "Изменить данные"
+                                crate::tr!("account.edit-details")
                             };
                             banner.child(
                                 actions_row().child(
@@ -431,10 +452,10 @@ fn connection_form(
                     .items_center()
                     .flex_wrap()
                     .gap(px(8.))
-                    .child(message("1. Войдите на сайте.", cx))
+                    .child(message(crate::tr!("account.youtube-step-sign-in"), cx))
                     .child(open_link(
                         "open-youtube",
-                        "Открыть YouTube Music",
+                        crate::tr!("account.open-youtube"),
                         "https://music.youtube.com/".into(),
                         19,
                         glass,
@@ -446,7 +467,7 @@ fn connection_form(
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .child(message("2. Вставьте данные своего сеанса.", cx))
+                    .child(message(crate::tr!("account.youtube-step-paste"), cx))
                     .child(session.clone())
                     .when_some(youtube_error, |field, issue| {
                         field.child(
@@ -505,7 +526,7 @@ fn jellyfin_actions(
 ) -> Div {
     actions_row()
         .child(
-            primary_action("jellyfin-submit", "Войти", 23, glass).on_click({
+            primary_action("jellyfin-submit", crate::tr!("account.sign-in"), 23, glass).on_click({
                 let (server, username, password) =
                     (server.clone(), username.clone(), password.clone());
                 cx.listener(move |this, _, window, cx| {
@@ -551,18 +572,18 @@ fn browser_form(
 ) -> Stateful<Div> {
     let (text, label, input): (&str, &str, fn(&Window) -> LoginInput) = match entry.provider {
         ProviderId::Spotify => (
-            "Подтвердите вход в Spotify в браузере.",
-            "Войти в Spotify",
+            crate::tr!("account.confirm-spotify"),
+            crate::tr!("account.sign-in-spotify"),
             |_| LoginInput::Spotify,
         ),
         ProviderId::YandexMusic => (
-            "Получите код устройства и подтвердите вход на странице Яндекса.",
-            "Получить код",
+            crate::tr!("account.confirm-yandex"),
+            crate::tr!("account.get-device-code"),
             |_| LoginInput::YandexDevice,
         ),
         ProviderId::SoundCloud => (
-            "Войдите на странице SoundCloud в отдельном окне Mediadeka.",
-            "Войти в SoundCloud",
+            crate::tr!("account.confirm-soundcloud"),
+            crate::tr!("account.sign-in-soundcloud"),
             soundcloud_input,
         ),
         ProviderId::YouTubeMusic | ProviderId::Jellyfin | ProviderId::OpenSubsonic => return form,
@@ -585,12 +606,12 @@ fn waiting_banner(prompt: Option<&LoginPrompt>, glass: Material, cx: &Context<Ma
         Some(LoginPrompt::Browser { url }) => status
             .child(status_message(
                 "login-waiting",
-                "Откройте страницу входа, подтвердите его и вернитесь в Mediadeka.".into(),
+                crate::tr!("account.browser-instruction").into(),
                 cx,
             ))
             .child(actions_row().child(open_link(
                 "authorize",
-                "Открыть в браузере",
+                crate::tr!("action.open-in-browser"),
                 url.clone(),
                 24,
                 glass,
@@ -599,7 +620,7 @@ fn waiting_banner(prompt: Option<&LoginPrompt>, glass: Material, cx: &Context<Ma
         Some(LoginPrompt::Code { code, url }) => status
             .child(status_message(
                 "login-waiting",
-                "Введите этот код на странице подтверждения.".into(),
+                crate::tr!("account.enter-device-code").into(),
                 cx,
             ))
             .child(
@@ -617,7 +638,7 @@ fn waiting_banner(prompt: Option<&LoginPrompt>, glass: Material, cx: &Context<Ma
                 actions_row()
                     .child(open_link(
                         "authorize",
-                        "Открыть в браузере",
+                        crate::tr!("action.open-in-browser"),
                         url.clone(),
                         24,
                         glass,
@@ -626,7 +647,7 @@ fn waiting_banner(prompt: Option<&LoginPrompt>, glass: Material, cx: &Context<Ma
                     .child(
                         ControlVariant::TextAction
                             .text_button(
-                                Button::new("copy-code", "Скопировать код")
+                                Button::new("copy-code", crate::tr!("account.copy-code"))
                                     .variant(Variant::Default),
                                 glass,
                             )
@@ -644,7 +665,7 @@ fn waiting_banner(prompt: Option<&LoginPrompt>, glass: Material, cx: &Context<Ma
         }
         None => status.child(status_message(
             "login-waiting",
-            "Подключаемся к сервису…".into(),
+            crate::tr!("account.connecting").into(),
             cx,
         )),
     }
@@ -658,46 +679,50 @@ fn youtube_help(expanded: bool, row: usize, cx: &Context<MainView>) -> Div {
         .flex_col()
         .gap(px(5.))
         .child(
-            button("youtube-help-toggle", "Как скопировать Cookie", 22)
-                .self_start()
-                .h(px(28.))
-                .px(px(5.))
-                .gap(px(6.))
-                .text_color(palette.dimmed())
-                .text_size(px(13.))
-                .rounded(px(5.))
-                .hover(move |style| style.bg(hover))
-                .child("Как скопировать Cookie")
-                .child(
-                    Icon::new(if expanded {
-                        IconName::ChevronUp
-                    } else {
-                        IconName::ChevronDown
-                    })
-                    .pixel_size(px(13.))
-                    .color(palette.dimmed().hsla()),
-                )
-                .on_toggle(
-                    expanded,
-                    cx.listener(move |view, _, _, cx| {
-                        if let Some(entry) = view.login.as_mut()
-                            && let Some(Form::YouTube { help_open, .. }) = entry.form.as_mut()
-                        {
-                            *help_open = !*help_open;
-                            if *help_open {
-                                entry.scroll.scroll_to_item(row);
-                            }
-                            cx.notify();
+            button(
+                "youtube-help-toggle",
+                crate::tr!("account.cookie-how-to"),
+                22,
+            )
+            .self_start()
+            .h(px(28.))
+            .px(px(5.))
+            .gap(px(6.))
+            .text_color(palette.dimmed())
+            .text_size(px(13.))
+            .rounded(px(5.))
+            .hover(move |style| style.bg(hover))
+            .child(crate::tr!("account.cookie-how-to"))
+            .child(
+                Icon::new(if expanded {
+                    IconName::ChevronUp
+                } else {
+                    IconName::ChevronDown
+                })
+                .pixel_size(px(13.))
+                .color(palette.dimmed().hsla()),
+            )
+            .on_toggle(
+                expanded,
+                cx.listener(move |view, _, _, cx| {
+                    if let Some(entry) = view.login.as_mut()
+                        && let Some(Form::YouTube { help_open, .. }) = entry.form.as_mut()
+                    {
+                        *help_open = !*help_open;
+                        if *help_open {
+                            entry.scroll.scroll_to_item(row);
                         }
-                    }),
-                ),
+                        cx.notify();
+                    }
+                }),
+            ),
         )
         .when(expanded, |help| {
             help.child(
                 div()
                     .text_size(px(13.))
                     .text_color(palette.dimmed())
-                    .child("Cookie — заголовок браузера с данными о вашем входе."),
+                    .child(crate::tr!("account.cookie-definition")),
             )
             .child(youtube_steps(cx))
         })
@@ -707,16 +732,10 @@ fn youtube_steps(cx: &Context<MainView>) -> Div {
     let steps = [
         (
             "youtube-help-1",
-            "Откройте инструменты разработчика клавишей F12 на сайте YouTube Music.",
+            crate::tr!("account.cookie-step-open-tools"),
         ),
-        (
-            "youtube-help-2",
-            "Выберите «Сеть» (Network), обновите страницу и откройте запрос browse или next.",
-        ),
-        (
-            "youtube-help-3",
-            "В разделе «Заголовки запроса» скопируйте значение Cookie целиком, включая SAPISID или __Secure-3PAPISID.",
-        ),
+        ("youtube-help-2", crate::tr!("account.cookie-step-network")),
+        ("youtube-help-3", crate::tr!("account.cookie-step-copy")),
     ];
     div()
         .flex()

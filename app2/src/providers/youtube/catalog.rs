@@ -326,7 +326,7 @@ fn read_track(
         .ok_or_else(|| {
             ProviderError::new(
                 ErrorKind::Unavailable,
-                "YouTube Music не открыл эту запись.",
+                crate::tr!("provider.youtube.catalog-item-unavailable"),
             )
         })?;
     let subtitle = &row["longBylineText"];

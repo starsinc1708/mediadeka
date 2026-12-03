@@ -28,7 +28,7 @@ impl MainView {
         entry: QueueEntry,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        Button::new("music-object-lyrics", "Текст песни")
+        Button::new("music-object-lyrics", crate::tr!("player.lyrics"))
             .variant(Variant::Subtle)
             .size(Size::Xs)
             .tab_order(TRACK_LYRICS_ORDER)
@@ -50,9 +50,9 @@ impl MainView {
         let key = &target.key;
         let track = &target.track;
         let kind = match &track.media {
-            Some(Media::File(_)) => "Локальный трек",
-            Some(Media::Url(_)) => "Импортированный трек",
-            _ => "Трек",
+            Some(Media::File(_)) => crate::tr!("catalog.local-track"),
+            Some(Media::Url(_)) => crate::tr!("catalog.imported-track"),
+            _ => crate::tr!("panel.track"),
         };
         let high_contrast = self.fluid_high_contrast(cx);
         let ink = Ink::new(true, high_contrast);
@@ -67,11 +67,11 @@ impl MainView {
         let playing = current && self.player_snapshot.status == Status::Playing;
         let paused = current && self.player_snapshot.status == Status::Paused;
         let label = if playing {
-            "Пауза"
+            crate::tr!("action.pause")
         } else if paused {
-            "Продолжить"
+            crate::tr!("action.continue")
         } else {
-            "Слушать"
+            crate::tr!("action.listen")
         };
         let transport = hero_play(
             "music-object-play",

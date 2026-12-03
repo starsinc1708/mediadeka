@@ -30,9 +30,9 @@ pub(in crate::ui) struct SearchBar {
 impl SearchBar {
     pub(super) fn new(window: &Window, cx: &mut Context<MainView>) -> Self {
         let field = cx.new(|cx| {
-            search_input::editor("home-search", "Поиск по всей музыке", 10, cx)
-                .accessible_name("Поиск музыки")
-                .short_placeholder("Поиск")
+            search_input::editor("home-search", crate::tr!("search.all-music"), 10, cx)
+                .accessible_name(crate::tr!("search.music"))
+                .short_placeholder(crate::tr!("navigation.search"))
         });
         let submit_subscription =
             cx.subscribe_in(&field, window, |view, _, event, window, cx| match event {
@@ -58,6 +58,22 @@ impl SearchBar {
         }
     }
 
+    pub(in crate::ui) fn refresh_language(&self, cx: &mut Context<MainView>) {
+        self.field.update(cx, |field, cx| {
+            let placeholder = if self.torrserver_input {
+                crate::tr!("search.torrserver-stream")
+            } else {
+                crate::tr!("search.all-music")
+            };
+            field.set_labels(
+                placeholder,
+                crate::tr!("search.music"),
+                crate::tr!("navigation.search"),
+                cx,
+            );
+        });
+    }
+
     pub(super) fn field(&self) -> Entity<TextInput> {
         self.field.clone()
     }
@@ -77,7 +93,7 @@ impl SearchBar {
         self.highlighted = None;
         self.hide_suggestions = !query.is_empty();
         self.field.update(cx, |field, cx| {
-            field.set_placeholder("Поиск по всей музыке", cx);
+            field.set_placeholder(crate::tr!("search.all-music"), cx);
             if field.text() != query {
                 field.set_text(query, cx);
             }
@@ -103,7 +119,7 @@ impl SearchBar {
             self.torrserver_input = false;
             self.field.update(cx, |field, cx| {
                 field.set_text("", cx);
-                field.set_placeholder("Поиск по всей музыке", cx);
+                field.set_placeholder(crate::tr!("search.all-music"), cx);
             });
         }
         self.focus(window, cx);
@@ -123,7 +139,7 @@ impl SearchBar {
         self.hide_suggestions = true;
         self.field.update(cx, |field, cx| {
             field.set_text(route_query, cx);
-            field.set_placeholder("Поиск по всей музыке", cx);
+            field.set_placeholder(crate::tr!("search.all-music"), cx);
         });
         match self.previous_focus.take() {
             Some(previous) => window.focus(&previous, cx),
@@ -177,7 +193,7 @@ impl MainView {
         self.workspace.search.torrserver_input = true;
         self.workspace.search.hide_suggestions = true;
         self.workspace.search.field.update(cx, |field, cx| {
-            field.set_placeholder("Ссылка потока TorrServer", cx);
+            field.set_placeholder(crate::tr!("search.torrserver-stream"), cx);
             field.set_text("http://127.0.0.1:8090/stream?link=&index=1&play", cx);
         });
         cx.notify();
@@ -193,7 +209,7 @@ impl MainView {
                 crate::ui::video::open_error(
                     window,
                     cx,
-                    "Введите ссылку TorrServer /stream с hash, index и play.",
+                    crate::tr!("search.torrserver-instruction"),
                 );
             }
             return;

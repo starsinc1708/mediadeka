@@ -28,7 +28,7 @@ pub(in crate::providers) fn read_collection(
     if account["id"].as_u64() != user.parse().ok() {
         return Err(ProviderError::new(
             ErrorKind::Expired,
-            "Подключите нужный профиль SoundCloud.",
+            crate::tr!("provider.soundcloud.other-profile"),
         ));
     }
     let pages = |path: &str, visit: &mut dyn FnMut(&Value)| {

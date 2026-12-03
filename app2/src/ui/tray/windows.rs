@@ -45,12 +45,12 @@ const ICON_ID: u32 = 1;
 const ICON_RESOURCE: PCWSTR = std::ptr::without_provenance(1);
 const ICON_MESSAGE: u32 = WM_APP + 1;
 const KEY_SELECT: u32 = NIN_SELECT | NINF_KEY;
-const MENU_ITEMS: [(TrayCommand, PCWSTR); 5] = [
-    (TrayCommand::Open, w!("Открыть Mediadeka")),
-    (TrayCommand::TogglePlayback, w!("Воспроизвести / пауза")),
-    (TrayCommand::Previous, w!("Предыдущий трек")),
-    (TrayCommand::Next, w!("Следующий трек")),
-    (TrayCommand::Quit, w!("Выход")),
+const MENU_ITEMS: [TrayCommand; 5] = [
+    TrayCommand::Open,
+    TrayCommand::TogglePlayback,
+    TrayCommand::Previous,
+    TrayCommand::Next,
+    TrayCommand::Quit,
 ];
 
 pub(super) struct Tray {
@@ -317,13 +317,14 @@ fn popup_command(window: HWND, availability: TransportAvailability) -> Option<Tr
     if menu.0.is_null() {
         return None;
     }
-    for (index, (command, label)) in MENU_ITEMS.iter().enumerate() {
+    for (index, command) in MENU_ITEMS.iter().enumerate() {
+        let label: Vec<u16> = command.label().encode_utf16().chain([0]).collect();
         let flags = if availability.allows(command) {
             MF_STRING
         } else {
             MF_STRING | MF_GRAYED
         };
-        if unsafe { AppendMenuW(menu.0, flags, index + 1, *label) } == 0 {
+        if unsafe { AppendMenuW(menu.0, flags, index + 1, label.as_ptr()) } == 0 {
             return None;
         }
     }
@@ -372,9 +373,7 @@ fn popup_command(window: HWND, availability: TransportAvailability) -> Option<Tr
             exclusion,
         )
     };
-    MENU_ITEMS
-        .get((selected as usize).checked_sub(1)?)
-        .map(|(command, _)| *command)
+    MENU_ITEMS.get((selected as usize).checked_sub(1)?).copied()
 }
 
 fn restore(window: HWND) {

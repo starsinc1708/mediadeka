@@ -741,7 +741,7 @@ fn assert_metadata(tree: &Value) {
             caption.contains(provider.display_name())
                 && caption.contains(label)
                 && caption.contains(genre)
-                && caption.contains("2024-07-12"),
+                && caption.contains("12 июля 2024"),
             "{caption}"
         );
     }

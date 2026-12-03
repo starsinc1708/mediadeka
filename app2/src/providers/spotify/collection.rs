@@ -53,13 +53,13 @@ pub(in crate::providers) fn read_collection(
     else {
         return Err(ProviderError::new(
             ErrorKind::Expired,
-            "Подключите Spotify заново.",
+            crate::tr!("provider.spotify.reconnect"),
         ));
     };
     if saved.username != profile.id {
         return Err(ProviderError::new(
             ErrorKind::Expired,
-            "Подключите нужный профиль Spotify.",
+            crate::tr!("provider.spotify.other-profile"),
         ));
     }
     with_session(client_id, saved, cancelled, async |session| match kind {
@@ -116,7 +116,7 @@ async fn entries(
             {
                 return Err(ProviderError::new(
                     ErrorKind::InvalidResponse,
-                    "Коллекция Spotify изменилась во время загрузки. Повторите запрос.",
+                    crate::tr!("provider.spotify.collection-changed"),
                 ));
             }
             revision = Some(result.sync_token);
@@ -154,16 +154,16 @@ async fn page(session: &Session, set: &str, cursor: &str) -> Result<Page, Provid
     .map_err(|_| {
         ProviderError::new(
             ErrorKind::Network,
-            "Spotify не ответил на запрос коллекции.",
+            crate::tr!("provider.spotify.collection-timeout"),
         )
     })?
     .map_err(|error| {
         super::service_error(
             error,
             super::ServiceFailure {
-                unavailable: "Коллекция Spotify недоступна.",
-                limited: "Spotify ограничил чтение коллекции.",
-                other: "Не удалось прочитать коллекцию Spotify.",
+                unavailable: crate::tr!("provider.spotify.collection-unavailable"),
+                limited: crate::tr!("provider.spotify.collection-rate-limited"),
+                other: crate::tr!("provider.spotify.collection-read-error"),
             },
         )
     })?;

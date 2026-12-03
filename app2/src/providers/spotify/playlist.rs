@@ -114,7 +114,7 @@ pub(super) async fn load_with_progress(
         if pages > MAX_PAGES {
             return Err(ProviderError::new(
                 ErrorKind::InvalidResponse,
-                "Плейлист Spotify слишком длинный.",
+                crate::tr!("provider.spotify.playlist-too-long"),
             ));
         }
         let offset = list.tracks.len();
@@ -152,7 +152,7 @@ pub(super) async fn load_with_progress(
         {
             return Err(ProviderError::new(
                 ErrorKind::InvalidResponse,
-                "Плейлист Spotify изменился во время загрузки. Обновите страницу.",
+                crate::tr!("provider.spotify.playlist-changed"),
             ));
         }
     }
@@ -300,7 +300,7 @@ pub(super) fn cdn_image(bytes: &[u8]) -> Option<String> {
 pub(super) fn timed_out() -> ProviderError {
     ProviderError::new(
         ErrorKind::Network,
-        "Spotify не ответил при чтении плейлиста.",
+        crate::tr!("provider.spotify.playlist-timeout"),
     )
 }
 
@@ -308,9 +308,9 @@ pub(super) fn service_error(error: Error) -> ProviderError {
     super::service_error(
         error,
         super::ServiceFailure {
-            unavailable: "Spotify не дал доступ к этому плейлисту.",
-            limited: "Spotify временно ограничил чтение плейлистов.",
-            other: "Не удалось прочитать плейлист Spotify.",
+            unavailable: crate::tr!("provider.spotify.playlist-unavailable"),
+            limited: crate::tr!("provider.spotify.playlist-rate-limited"),
+            other: crate::tr!("provider.spotify.playlist-read-error"),
         },
     )
 }

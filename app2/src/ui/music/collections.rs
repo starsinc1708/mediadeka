@@ -213,7 +213,7 @@ impl MainView {
         }
         self.music.filter.update(cx, |field, cx| {
             field.set_text(&location.query, cx);
-            field.set_placeholder("Поиск в медиатеке", cx);
+            field.set_placeholder(crate::tr!("library.search"), cx);
         });
         self.music.collections.init(location, cx);
         self.music.collections.library_pages = Some(Default::default());

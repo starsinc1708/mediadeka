@@ -87,21 +87,21 @@ impl MainView {
                 }
             );
         let button_label = if playing {
-            "Пауза"
+            crate::tr!("action.pause")
         } else if paused {
-            "Продолжить"
+            crate::tr!("action.continue")
         } else if failure.is_some() {
-            "Повторить"
+            crate::tr!("action.retry")
         } else {
-            "Слушать"
+            crate::tr!("action.listen")
         };
         let play_target = target.clone();
         let mut pin_target = target.clone();
         pin_target.title = title.clone();
         let pin = pin_of_object(&pin_target);
-        let message = failure.map(|error| error.message.as_str()).or_else(|| {
-            needs_sign_in.then_some("Для запуска станции подключите аккаунт площадки.")
-        });
+        let message = failure
+            .map(|error| error.message.as_str())
+            .or_else(|| needs_sign_in.then_some(crate::tr!("station.sign-in-required")));
         div()
             .id("station-page")
             .accessibility_id("station-page")
@@ -186,9 +186,9 @@ impl MainView {
                     .children(pin.map(|pin| {
                         let pinned = self.is_pinned(&pin.id);
                         let label = if pinned {
-                            "Открепить"
+                            crate::tr!("action.unpin")
                         } else {
-                            "Закрепить"
+                            crate::tr!("action.pin")
                         };
                         let notice = self.pin_status(&pin.id);
                         icons::secondary_action(
@@ -210,14 +210,15 @@ impl MainView {
                         active.is_some_and(|active| active.radio.is_some()),
                         |toolbar| {
                             toolbar.child(
-                                Button::new("station-dislike", "Меньше такого")
-                                    .variant(Variant::Subtle)
-                                    .tab_order(34)
-                                    .on_click(
-                                        cx.listener(|view, _, _, cx| {
-                                            view.dislike_station_track(cx)
-                                        }),
-                                    ),
+                                Button::new(
+                                    "station-dislike",
+                                    crate::tr!("station.less-like-this"),
+                                )
+                                .variant(Variant::Subtle)
+                                .tab_order(34)
+                                .on_click(
+                                    cx.listener(|view, _, _, cx| view.dislike_station_track(cx)),
+                                ),
                             )
                         },
                     ),
@@ -237,8 +238,11 @@ fn station_title(target: &MusicTarget) -> String {
     if !target.title.trim().is_empty() {
         target.title.clone()
     } else if target.object.provider == ProviderId::YandexMusic && target.object.id == MY_WAVE {
-        "Моя волна".into()
+        crate::tr!("home.my-wave").into()
     } else {
-        format!("Станция · {}", target.object.provider.display_name())
+        crate::trf!(
+            "station.provider-title",
+            provider = target.object.provider.display_name()
+        )
     }
 }

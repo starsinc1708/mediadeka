@@ -17,6 +17,8 @@ mod snapshot;
 mod table;
 pub(super) mod visibility;
 
+use crate::{localization, tr, trf};
+
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -59,10 +61,10 @@ impl Sort {
 
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::Playlist => "Порядок плейлиста",
-            Self::Title => "По названию",
-            Self::Artist => "По исполнителю",
-            Self::Added => "Сначала новые",
+            Self::Playlist => tr!("playlist.order.playlist"),
+            Self::Title => tr!("playlist.order.title"),
+            Self::Artist => tr!("playlist.order.artist"),
+            Self::Added => tr!("playlist.order.recent"),
         }
     }
 
@@ -158,10 +160,17 @@ impl OpenPlaylist {
         let Content::Partial { snapshot, total } = &self.content else {
             return None;
         };
-        let loaded = snapshot.playlist.tracks.len();
+        let locale = localization::active();
+        let loaded = locale.integer(snapshot.playlist.tracks.len() as u64);
         Some(total.map_or_else(
-            || loaded.to_string(),
-            |total| format!("{loaded} из {total}"),
+            || loaded.clone(),
+            |total| {
+                trf!(
+                    "playlist.loading-progress",
+                    loaded,
+                    total = locale.integer(total as u64)
+                )
+            },
         ))
     }
 
@@ -260,6 +269,17 @@ impl MainView {
 }
 
 impl PlaylistUi {
+    pub(in crate::ui) fn refresh_language(&self, cx: &mut Context<MainView>) {
+        self.search.update(cx, |field, cx| {
+            let label = tr!("playlist.search");
+            field.set_labels(label, label, tr!("navigation.search"), cx);
+        });
+        self.editor.update(cx, |field, cx| {
+            let label = tr!("playlist.name");
+            field.set_labels(label, label, label, cx);
+        });
+    }
+
     pub(in crate::ui) fn is_saving(&self) -> bool {
         self.local_busy || self.track_playlist_writing
     }
@@ -297,8 +317,8 @@ impl PlaylistUi {
 
     pub(super) fn new(cx: &mut Context<MainView>) -> Self {
         let search = cx.new(|cx| {
-            search_input::editor("playlist-search", "Поиск в плейлисте", 35, cx)
-                .short_placeholder("Поиск")
+            search_input::editor("playlist-search", tr!("playlist.search"), 35, cx)
+                .short_placeholder(tr!("navigation.search"))
         });
         let subscription = cx.observe(&search, |view, field, cx| {
             let query = field.read(cx).text().trim().to_lowercase();
@@ -316,8 +336,8 @@ impl PlaylistUi {
             editor: cx.new(|cx| {
                 TextInput::new(cx)
                     .id("playlist-name")
-                    .placeholder("Название плейлиста")
-                    .accessible_name("Название плейлиста")
+                    .placeholder(tr!("playlist.name"))
+                    .accessible_name(tr!("playlist.name"))
                     .tab_order(26)
             }),
             list,

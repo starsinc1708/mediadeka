@@ -85,16 +85,20 @@ pub(super) struct Feed<'a> {
 impl<'a> Feed<'a> {
     pub(super) fn status(self) -> &'static str {
         if self.refreshing || matches!(self.content, Some(HomeContent::Loading)) {
-            return "Обновляется";
+            return crate::tr!("home.source-refreshing");
         }
         if self.content.is_none() {
-            return "Отключено";
+            return crate::tr!("home.source-disconnected");
         }
         match self.issue() {
-            Some(Issue::Provider(error)) if error.needs_sign_in() => "Нужен вход",
-            Some(Issue::Provider(error)) if error.kind == ErrorKind::Network => "Нет сети",
-            Some(_) => "Ошибка обновления",
-            None => "Подключено",
+            Some(Issue::Provider(error)) if error.needs_sign_in() => {
+                crate::tr!("home.source-sign-in")
+            }
+            Some(Issue::Provider(error)) if error.kind == ErrorKind::Network => {
+                crate::tr!("home.source-offline")
+            }
+            Some(_) => crate::tr!("home.source-refresh-failed"),
+            None => crate::tr!("home.source-connected"),
         }
     }
 

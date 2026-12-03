@@ -41,7 +41,7 @@ pub(super) fn run(
             .ok_or_else(|| {
                 access_error(
                     ErrorKind::InvalidInput,
-                    "Подключите Spotify в настройках площадок.",
+                    crate::tr!("spotify-connect.connect"),
                 )
             })?,
         Request::Write { binding, .. } => binding.clone(),
@@ -58,9 +58,9 @@ pub(super) fn run(
     access.check_binding()?;
     let mut devices = result?;
     let status = match request {
-        Request::List => devices.is_empty().then(|| {
-            "Spotify не нашёл доступных устройств. Откройте Spotify на нужном устройстве и обновите список.".into()
-        }),
+        Request::List => devices
+            .is_empty()
+            .then(|| crate::tr!("spotify-connect.no-devices").into()),
         Request::Write {
             device_id, command, ..
         } => {
@@ -79,16 +79,18 @@ pub(super) fn run(
                         devices = refreshed;
                         Some(action_error(&error))
                     }
-                    (Ok(()), Err(error)) => Some(format!(
-                        "Spotify принял команду. Список не обновился. {error}"
+                    (Ok(()), Err(error)) => Some(crate::trf!(
+                        "spotify-connect.accepted-refresh-failed",
+                        error
                     )),
-                    (Err(error), Err(refresh)) => Some(format!(
-                        "{} Список не обновился. {refresh}",
-                        action_error(&error)
+                    (Err(error), Err(refresh)) => Some(crate::trf!(
+                        "spotify-connect.refresh-failed",
+                        action = action_error(&error),
+                        refresh
                     )),
                 }
             } else {
-                Some("Устройство недоступно для выбранного действия. Список обновлён.".into())
+                Some(crate::tr!("spotify-connect.action-unavailable").into())
             }
         }
     };
@@ -111,7 +113,7 @@ impl Access<'_> {
         if self.cancelled.load(Ordering::Relaxed) {
             return Err(access_error(
                 ErrorKind::Cancelled,
-                "Запрос Spotify отменён.",
+                crate::tr!("spotify-connect.canceled"),
             ));
         }
         if self.store.account_binding_is_current(&self.binding)? {
@@ -119,7 +121,7 @@ impl Access<'_> {
         } else {
             Err(access_error(
                 ErrorKind::InvalidInput,
-                "Подключение Spotify изменилось. Обновите список устройств.",
+                crate::tr!("spotify-connect.changed"),
             ))
         }
     }
@@ -195,14 +197,14 @@ impl Command {
         let active = devices.iter().find(|device| device.is_active);
         let target = active.filter(|device| device.id() == Some(device_id));
         match self {
-            Self::Transfer if target.is_some() => "Воспроизведение Spotify перенесено.",
-            Self::Transfer => "Spotify принял перенос. Устройство пока не отмечено активным.",
+            Self::Transfer if target.is_some() => crate::tr!("spotify-connect.transferred"),
+            Self::Transfer => crate::tr!("spotify-connect.transfer-pending"),
             Self::Volume(volume)
                 if target.and_then(|device| device.volume_percent) == Some(volume) =>
             {
-                "Громкость Spotify изменена."
+                crate::tr!("spotify-connect.volume-changed")
             }
-            Self::Volume(_) => "Spotify принял команду. Текущая громкость пока не обновилась.",
+            Self::Volume(_) => crate::tr!("spotify-connect.volume-pending"),
         }
     }
 }
@@ -216,8 +218,8 @@ fn access_error(kind: ErrorKind, message: &'static str) -> AccessError {
 
 fn action_error(error: &ProviderError) -> String {
     if error.needs_sign_in() {
-        "Команда не подтверждена. Подключите Spotify заново в настройках площадок.".into()
+        crate::tr!("spotify-connect.command-reconnect").into()
     } else {
-        format!("Команда не подтверждена. {error}")
+        crate::trf!("spotify-connect.command-failed", error)
     }
 }

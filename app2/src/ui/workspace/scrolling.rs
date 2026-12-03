@@ -73,7 +73,7 @@ impl MainView {
             .child(
                 scrollbar_element(
                     "home-scrollbar",
-                    "Вертикальная прокрутка главной",
+                    crate::tr!("navigation.home-scroll"),
                     &surface,
                     chrome,
                 )

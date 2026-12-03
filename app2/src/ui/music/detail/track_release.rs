@@ -245,9 +245,9 @@ impl MainView {
     ) -> &'static str {
         if kind == ObjectKind::Album && page.is_some_and(|page| page.single) {
             if self.has_selected_release() && page.is_some_and(|page| page.tracks.len() > 1) {
-                "Релиз"
+                crate::tr!("catalog.release")
             } else {
-                "Сингл"
+                crate::tr!("catalog.single")
             }
         } else {
             kind.label()
@@ -306,13 +306,17 @@ impl MainView {
                     .child(
                         self.glass_controls(cx)
                             .paint(
-                                button("release-track-info", "Сведения о треке", 42)
-                                    .h(px(28.))
-                                    .px(px(7.))
-                                    .text_size(px(13.)),
+                                button(
+                                    "release-track-info",
+                                    crate::tr!("catalog.track-details"),
+                                    42,
+                                )
+                                .h(px(28.))
+                                .px(px(7.))
+                                .text_size(px(13.)),
                                 Tone::Quiet,
                             )
-                            .child("Сведения о треке")
+                            .child(crate::tr!("catalog.track-details"))
                             .on_toggle(
                                 album.info_open,
                                 cx.listener(|view, _, _, cx| {
@@ -371,7 +375,7 @@ impl MainView {
             .id("release-selected-track")
             .accessibility_id("release-selected-track")
             .role(Role::Group)
-            .aria_label(format!("Выбранный трек · {}", track.title))
+            .aria_label(crate::trf!("catalog.selected-track", title = track.title))
             .aria_selected(true)
     }
 
@@ -401,7 +405,7 @@ impl MainView {
             .id("release-track-metadata")
             .accessibility_id("release-track-metadata")
             .role(Role::Group)
-            .aria_label("Сведения о треке")
+            .aria_label(crate::tr!("catalog.track-details"))
             .flex()
             .flex_col()
             .gap(px(6.))
@@ -510,7 +514,7 @@ mod tests {
             }))
             .unwrap()
         };
-        let mut page = MusicPage::new(album, "Релиз".into());
+        let mut page = MusicPage::new(album, crate::tr!("catalog.release").into());
         page.tracks = vec![track("31:901"), track("32")];
         assert_eq!(selected_row(&source, &page), None);
         page.tracks.push(track("31"));

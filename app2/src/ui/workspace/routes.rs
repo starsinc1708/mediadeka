@@ -60,13 +60,17 @@ impl LibraryTab {
         }
     }
 
-    pub(in crate::ui) const fn label(self) -> &'static str {
+    pub(in crate::ui) const fn label_key(self) -> &'static str {
         match self {
-            Self::Tracks => "Треки",
-            Self::Albums => "Альбомы",
-            Self::Artists => "Исполнители",
-            Self::Playlists => "Плейлисты",
+            Self::Tracks => "library.tracks",
+            Self::Albums => "library.albums",
+            Self::Artists => "library.artists",
+            Self::Playlists => "library.playlists",
         }
+    }
+
+    pub(in crate::ui) fn label(self) -> &'static str {
+        crate::localization::text(self.label_key())
     }
 }
 

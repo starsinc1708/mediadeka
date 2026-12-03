@@ -12,7 +12,6 @@ const API: &str = "https://ws.audioscrobbler.com/2.0/";
 const AUTHORIZE: &str = "https://www.last.fm/api/auth/";
 const CALLBACK_PORT: u16 = 8990;
 const KEY_REFUSED: [u32; 2] = [10, 26];
-const INVALID_RESPONSE: &str = "Last.fm вернул неожиданный ответ.";
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct LastFmAccount {
@@ -46,7 +45,7 @@ pub(super) fn connect_at(
     let key = key.trim().to_owned();
     let secret = secret.trim().to_owned();
     if key.is_empty() || secret.is_empty() {
-        return Err("Введите ключ API и секрет Last.fm.".into());
+        return Err(crate::tr!("account.lastfm-enter-credentials").into());
     }
     callback::check_cancelled(cancelled)?;
 
@@ -59,7 +58,8 @@ pub(super) fn connect_at(
     callback::check_cancelled(cancelled)?;
 
     let browser = callback::Approval::bind(port)?;
-    let mut authorize = Url::parse(authorize).map_err(|_| INVALID_RESPONSE)?;
+    let mut authorize =
+        Url::parse(authorize).map_err(|_| crate::tr!("account.lastfm-response-invalid"))?;
     authorize
         .query_pairs_mut()
         .extend_pairs([("api_key", key.as_str()), ("cb", browser.url().as_str())]);
@@ -80,7 +80,7 @@ pub(super) fn connect_at(
     let granted = answer
         .session
         .filter(|session| !session.key.is_empty())
-        .ok_or(INVALID_RESPONSE)?;
+        .ok_or(crate::tr!("account.lastfm-response-invalid"))?;
     Ok(LastFmAccount {
         key,
         secret,
@@ -113,9 +113,12 @@ impl LastFmAccount {
         if let Some(album) = play.release() {
             form.push(("album", album.into()));
         }
-        let result = self.call(form)?.nowplaying.ok_or(INVALID_RESPONSE)?;
+        let result = self
+            .call(form)?
+            .nowplaying
+            .ok_or(crate::tr!("account.lastfm-response-invalid"))?;
         if result.ignored_message.code.number()? != 0 {
-            return Err("Last.fm не принял данные о текущей записи.".into());
+            return Err(crate::tr!("scrobble.lastfm-now-playing-rejected").into());
         }
         Ok(())
     }
@@ -131,9 +134,12 @@ impl LastFmAccount {
         if let Some(album) = play.release() {
             form.push(("album[0]", album.into()));
         }
-        let result = self.call(form)?.scrobbles.ok_or(INVALID_RESPONSE)?;
+        let result = self
+            .call(form)?
+            .scrobbles
+            .ok_or(crate::tr!("account.lastfm-response-invalid"))?;
         if result.counts.accepted.number()? == 0 {
-            return Err("Last.fm не засчитал прослушивание.".into());
+            return Err(crate::tr!("scrobble.lastfm-listen-rejected").into());
         }
         Ok(())
     }
@@ -196,7 +202,9 @@ impl Count {
     fn number(self) -> Result<u32, String> {
         match self {
             Self::Number(number) => Ok(number),
-            Self::Text(text) => text.parse().map_err(|_| INVALID_RESPONSE.into()),
+            Self::Text(text) => text
+                .parse()
+                .map_err(|_| crate::tr!("account.lastfm-response-invalid").into()),
         }
     }
 }
@@ -218,22 +226,22 @@ fn post(endpoint: &str, secret: &str, mut form: Vec<(&str, String)>) -> Result<A
                 .send_form(form.clone())
         },
     )
-    .map_err(|_| "Нет ответа от Last.fm. Проверьте соединение.")?;
+    .map_err(|_| crate::tr!("account.lastfm-offline"))?;
     let answer: Option<Answer> = read_json(&mut response);
     if let Some(code) = answer.as_ref().and_then(|answer| answer.error) {
         return Err(match code {
-            code if KEY_REFUSED.contains(&code) => "Last.fm отклонил ключ API.".into(),
-            9 => "Сессия Last.fm недействительна. Подключите учётную запись заново.".into(),
-            _ => format!("Last.fm отклонил запрос (код {code})."),
+            code if KEY_REFUSED.contains(&code) => crate::tr!("account.lastfm-key-refused").into(),
+            9 => crate::tr!("account.lastfm-session-invalid").into(),
+            _ => crate::trf!("account.lastfm-request-refused", code),
         });
     }
     if !response.status().is_success() {
-        return Err(format!(
-            "Last.fm вернул HTTP {}.",
-            response.status().as_u16()
+        return Err(crate::trf!(
+            "account.lastfm-http-status",
+            status = response.status().as_u16()
         ));
     }
-    answer.ok_or_else(|| INVALID_RESPONSE.into())
+    answer.ok_or_else(|| crate::tr!("account.lastfm-response-invalid").into())
 }
 
 fn signature(form: &[(&str, String)], secret: &str) -> String {

@@ -109,7 +109,7 @@ fn cards(
         if signed_out(&data) {
             return Err(ProviderError::new(
                 ErrorKind::Expired,
-                "Войдите в YouTube Music снова.",
+                crate::tr!("provider.youtube.sign-in-again"),
             ));
         }
         if visitor.is_none() {

@@ -34,6 +34,7 @@ flowchart TD
     dlna[media.dlna-output]
     video["media.local-video · файлы и TorrServer"]
     navigation[gui.navigation]
+    localization[gui.localization]
     interaction[gui.interaction]
     desktopControls[gui.desktop-controls]
     gates[quality.quality-gates]
@@ -70,6 +71,7 @@ flowchart TD
     updates --> http
     updates --> executors
     soloist --> credentials
+    soloist --> localization
     credentials --> database
     library --> database
     library --> executors
@@ -85,6 +87,7 @@ flowchart TD
     sound --> executors
     sound --> database
     sound --> dlna
+    sound --> localization
     listeningRoom --> sound
     listeningRoom --> openSubsonic
     listeningRoom --> database
@@ -95,6 +98,7 @@ flowchart TD
     androidCast --> android
     androidCastRelay --> androidCast
     androidTv --> credentials
+    dlna --> localization
     dlna --> executors
     video --> executors
     video --> database
@@ -103,6 +107,10 @@ flowchart TD
     navigation --> database
     navigation --> boundaries
     navigation --> smartPlaylists
+    localization --> boundaries
+    localization --> database
+    localization --> shutdown
+    video --> localization
     interaction --> executors
     interaction --> provider
     interaction --> spotifyConnect
@@ -110,6 +118,7 @@ flowchart TD
     interaction --> database
     interaction --> dlna
     interaction --> listeningRoom
+    interaction --> localization
     desktopControls --> database
     desktopControls --> executors
     desktopControls --> shutdown
@@ -118,6 +127,7 @@ flowchart TD
     testing --> executors
     testing --> video
     testing --> interaction
+    testing --> localization
     testing --> desktopControls
     testing --> updates
     testing --> dlna

@@ -1,6 +1,8 @@
 mod fluid;
 pub(super) mod reveal;
 
+use crate::tr;
+
 use gpui::{
     AccessibleAction, ClickEvent, Context, Div, FocusHandle, FontWeight, Role, Stateful, Task,
     Window, WindowControlArea, div, point, prelude::*, px, rgb,
@@ -347,9 +349,9 @@ impl MainView {
             })
             .role(Role::Group)
             .aria_label(if lyrics {
-                "Полноэкранный текст песни"
+                tr!("listening.fullscreen-lyrics")
             } else {
-                "Полноэкранное прослушивание"
+                tr!("listening.fullscreen")
             })
             .track_focus(&self.listening.focus)
             .size_full()
@@ -381,7 +383,7 @@ impl MainView {
                     .child(
                         glass
                             .paint(
-                                button("listening-back", "Вернуться к прежнему экрану", 8)
+                                button("listening-back", tr!("listening.back-label"), 8)
                                     .h(px(36.))
                                     .px(px(8.))
                                     .gap(px(8.))
@@ -389,7 +391,7 @@ impl MainView {
                                 Tone::Quiet,
                             )
                             .child(Icon::new(IconName::ChevronLeft).pixel_size(px(18.)))
-                            .child("Назад")
+                            .child(tr!("listening.back"))
                             .on_activate(cx.listener(|view, _, window, cx| {
                                 view.set_listening_mode(None, window, cx);
                             })),
@@ -401,7 +403,7 @@ impl MainView {
                     .id("listening-tabs")
                     .accessibility_id("listening-tabs")
                     .role(Role::TabList)
-                    .aria_label("Вид полноэкранного прослушивания")
+                    .aria_label(tr!("listening.view"))
                     .flex()
                     .flex_none()
                     .gap(px(space::XS))
@@ -409,7 +411,7 @@ impl MainView {
                         mode,
                         ListeningMode::Cover,
                         "listening-cover",
-                        "Обложка",
+                        tr!("listening.artwork-tab"),
                         COVER_TAB_ORDER,
                         cx,
                     ))
@@ -417,7 +419,7 @@ impl MainView {
                         mode,
                         ListeningMode::Lyrics,
                         "listening-text",
-                        "Текст",
+                        tr!("listening.lyrics-tab"),
                         LYRICS_TAB_ORDER,
                         cx,
                     ))

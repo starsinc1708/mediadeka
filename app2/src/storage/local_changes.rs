@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     appearance::{GlassPalette, LyricsTypography, TrackColumnVisibility, TrackDensity},
     integrations::Preferences,
+    localization::Locale,
     model::ProviderId,
     playback::SoundPreferences,
     visual::{AudioResponse, VisualFlags, VisualSettings},
@@ -47,6 +48,7 @@ pub(crate) enum LocalChange {
     Palette(GlassPalette),
     Visual(VisualSettings, GlassPalette),
     LyricsTypography(LyricsTypography),
+    InterfaceLanguage(Locale),
     TrackDensity(TrackDensity),
     TrackColumns(u8),
     LikeDefaults(Vec<Option<ProviderId>>),
@@ -143,6 +145,9 @@ impl LocalChange {
             }
             Self::LyricsTypography(typography) => {
                 Store::save_lyrics_typography_in(connection, typography)?
+            }
+            Self::InterfaceLanguage(locale) => {
+                Store::set_interface_language_in(connection, locale)?
             }
             Self::TrackDensity(density) => Store::save_track_density_in(connection, density)?,
             Self::TrackColumns(bits) => Store::save_track_columns_in(

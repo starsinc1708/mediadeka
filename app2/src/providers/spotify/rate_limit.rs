@@ -32,11 +32,11 @@ pub(super) enum Step {
 impl Step {
     fn label(self) -> &'static str {
         match self {
-            Self::ExchangeCode => "обмена кода входа",
-            Self::RefreshToken => "обновления сеанса",
-            Self::Feed => "загрузки рекомендаций",
-            Self::Library => "запроса медиатеки",
-            Self::LikeWrite => "изменения лайка",
+            Self::ExchangeCode => crate::tr!("provider.spotify.code-exchange"),
+            Self::RefreshToken => crate::tr!("provider.spotify.session-refresh"),
+            Self::Feed => crate::tr!("provider.spotify.loading-feed"),
+            Self::Library => crate::tr!("provider.spotify.library-request"),
+            Self::LikeWrite => crate::tr!("provider.spotify.changing-like"),
         }
     }
 
@@ -48,30 +48,30 @@ impl Step {
     }
 
     fn limit_message(self, status: StatusCode) -> String {
-        format!(
-            "Spotify ограничил запросы во время {} (HTTP {}).",
-            self.label(),
-            status.as_u16()
+        crate::trf!(
+            "provider.spotify.rate-limited",
+            operation = self.label(),
+            status = status.as_u16()
         )
     }
 
     fn error(self, status: StatusCode, remaining: Duration) -> ProviderError {
         ProviderError::new(
             ErrorKind::Network,
-            format!(
-                "{} Повторите через {}.",
-                self.limit_message(status),
-                display_delay(remaining)
+            crate::trf!(
+                "provider.spotify.retry-after",
+                reason = self.limit_message(status),
+                delay = display_delay(remaining)
             ),
         )
     }
 
     fn waiting(self, remaining: Duration) -> LoginPrompt {
         LoginPrompt::Waiting {
-            message: format!(
-                "{} Текущий вход продолжится после паузы в {}.",
-                self.limit_message(StatusCode::TOO_MANY_REQUESTS),
-                display_delay(remaining),
+            message: crate::trf!(
+                "provider.spotify.waiting-retry",
+                reason = self.limit_message(StatusCode::TOO_MANY_REQUESTS),
+                delay = display_delay(remaining)
             ),
         }
     }
@@ -375,7 +375,7 @@ mod tests {
                         let LoginPrompt::Waiting { message } = status else {
                             panic!("expected wait")
                         };
-                        assert!(message.contains("обмена кода входа"));
+                        assert!(message.contains(crate::tr!("provider.spotify.code-exchange")));
                         waits.set(waits.get() + 1);
                     },
                 }),
@@ -409,7 +409,11 @@ mod tests {
                 || Ok(reply(StatusCode::TOO_MANY_REQUESTS, "3600")),
             )
             .unwrap_err();
-        assert!(error.message.contains("обмена кода входа"));
+        assert!(
+            error
+                .message
+                .contains(crate::tr!("provider.spotify.code-exchange"))
+        );
         assert!(error.message.contains("1 ч"));
         assert_eq!(cooldown.check().unwrap_err().kind, ErrorKind::Network);
         let blocked = cooldown
@@ -417,7 +421,11 @@ mod tests {
                 panic!("request sent during active cooldown");
             })
             .unwrap_err();
-        assert!(blocked.message.contains("обмена кода входа"));
+        assert!(
+            blocked
+                .message
+                .contains(crate::tr!("provider.spotify.code-exchange"))
+        );
     }
 
     #[test]

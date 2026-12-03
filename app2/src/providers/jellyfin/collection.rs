@@ -31,7 +31,7 @@ pub(in crate::providers) fn read_collection(
     {
         return Err(ProviderError::new(
             ErrorKind::Expired,
-            "Подключите нужный профиль Jellyfin.",
+            crate::tr!("provider.jellyfin.other-profile"),
         ));
     }
     let authorization = auth(device, Some(token))?;

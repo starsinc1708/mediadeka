@@ -223,7 +223,7 @@ impl CollapsingMediaHero {
                     .id(props.id)
                     .accessibility_id(props.id)
                     .role(Role::Group)
-                    .aria_label("Заголовок страницы")
+                    .aria_label(crate::tr!("catalog.page-header"))
                     .size_full()
                     .relative()
                     .when(props.high_contrast, |header| {
@@ -273,23 +273,27 @@ impl CollapsingMediaHero {
                             .flex_col()
                             .gap(px(3.))
                             .child(
-                                button(format!("{}-top", props.title_id), "К началу страницы", 28)
-                                    .rounded(px(4.))
-                                    .tooltip(guise::tooltip(props.title.to_owned()))
-                                    .child(
-                                        detail_style::title(
-                                            super::super::heading(
-                                                props.title_id,
-                                                props.title.to_owned(),
-                                            ),
-                                            title_size,
-                                            title_lines,
-                                        )
-                                        .min_w_0()
-                                        .w_full()
-                                        .text_color(ink.primary),
+                                button(
+                                    format!("{}-top", props.title_id),
+                                    crate::tr!("catalog.go-to-top"),
+                                    28,
+                                )
+                                .rounded(px(4.))
+                                .tooltip(guise::tooltip(props.title.to_owned()))
+                                .child(
+                                    detail_style::title(
+                                        super::super::heading(
+                                            props.title_id,
+                                            props.title.to_owned(),
+                                        ),
+                                        title_size,
+                                        title_lines,
                                     )
-                                    .on_activate(on_title),
+                                    .min_w_0()
+                                    .w_full()
+                                    .text_color(ink.primary),
+                                )
+                                .on_activate(on_title),
                             )
                             .when_some(props.subtitle, |text, subtitle| {
                                 text.child(

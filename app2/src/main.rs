@@ -7,8 +7,8 @@ fn main() {
         if arguments.next().as_deref() == Some(std::ffi::OsStr::new("--soundcloud-browser-helper"))
             && arguments.next().is_none()
         {
-            if mediadeka::run_linux_soundcloud_browser_helper().is_err() {
-                eprintln!("Не удалось запустить окно входа SoundCloud.");
+            if let Err(error) = mediadeka::run_linux_soundcloud_browser_helper() {
+                eprintln!("{error}");
                 std::process::exit(1);
             }
             return;

@@ -117,11 +117,11 @@ impl TrackColumns {
 }
 
 impl TrackDensity {
-    pub(in crate::ui) const fn label(self) -> &'static str {
+    pub(in crate::ui) fn label(self) -> &'static str {
         match self {
-            Self::Compact => "Компактная",
-            Self::Standard => "Стандартная",
-            Self::Comfortable => "Комфортная",
+            Self::Compact => crate::tr!("visual.density-compact"),
+            Self::Standard => crate::tr!("visual.density-standard"),
+            Self::Comfortable => crate::tr!("visual.density-comfortable"),
         }
     }
 

@@ -211,7 +211,7 @@ fn cdn_url(value: &str) -> Option<Url> {
 fn no_stream() -> ProviderError {
     ProviderError::new(
         ErrorKind::Unavailable,
-        "SoundCloud не предоставил полный аудиопоток для этого трека.",
+        crate::tr!("provider.soundcloud.stream-unavailable"),
     )
 }
 

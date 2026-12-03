@@ -28,7 +28,7 @@ pub(in crate::providers) fn original(
     let track_id = downloadable_id(&track).ok_or_else(|| {
         ProviderError::new(
             ErrorKind::Unavailable,
-            "SoundCloud не разрешил скачивание оригинала.",
+            crate::tr!("provider.soundcloud.download-forbidden"),
         )
     })?;
     let response = get_with_cancelled(

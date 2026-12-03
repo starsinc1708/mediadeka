@@ -142,14 +142,14 @@ impl Resolver {
                     }
                 }
             })
-            .map_err(|_| "Не удалось запустить выбор источника звука.")?;
+            .map_err(|_| crate::tr!("playback.resolver-start-failed"))?;
         Ok(Self(requests))
     }
 
     pub(super) fn request(&self, request: Resolve) -> Result<(), String> {
         self.0
             .try_send(request)
-            .map_err(|_| "Выбор источника звука завершил работу.".into())
+            .map_err(|_| crate::tr!("playback.resolver-stopped").into())
     }
 }
 
@@ -165,7 +165,7 @@ pub(super) fn local_file(entry: &QueueEntry) -> Result<Option<Resolved>, String>
         },
         source: SoundSource::LocalFile,
         candidate: Candidate::File,
-        reason: "Файл пользователя".into(),
+        reason: crate::tr!("playback.source-user-file").into(),
         lease: None,
         account: None,
         metadata_account: metadata_account(entry, None),
@@ -178,7 +178,7 @@ fn file_input(path: &std::path::Path) -> Result<String, String> {
     path.to_str()
         .filter(|_| path.is_absolute() && path.is_file())
         .map(str::to_owned)
-        .ok_or_else(|| "Аудиофайл по сохранённому пути недоступен.".into())
+        .ok_or_else(|| crate::tr!("playback.source-file-unavailable").into())
 }
 
 enum Route {
@@ -203,14 +203,15 @@ fn resolve(
         if account.provider != ProviderId::OpenSubsonic
             || !is_opensubsonic_track(&request.entry.playlist, &request.entry.track)
         {
-            return Err("Для комнаты требуется точная запись OpenSubsonic.".into());
+            return Err(crate::tr!("shared-room.exact-opensubsonic-track-required").into());
         }
-        let store = open_store().map_err(|error| format!("Профиль: {error}"))?;
+        let store =
+            open_store().map_err(|error| crate::trf!("playback.source-profile-error", error))?;
         decision.room_account = Some(account);
         if let Some(stream) = decision.streams(&store, &request.entry, None)? {
             return Ok(Route::Ready(Box::new(decision.accept(stream))));
         }
-        return Err("Точный источник комнаты недоступен.".into());
+        return Err(crate::tr!("shared-room.exact-source-unavailable").into());
     }
     if let Ok(Some(file)) = local_file(&request.entry) {
         return Ok(Route::Ready(Box::new(file)));
@@ -218,11 +219,11 @@ fn resolve(
     decision.check_cancelled()?;
     let store = open_store();
     if is_opensubsonic_track(&request.entry.playlist, &request.entry.track) {
-        let store = store.map_err(|error| format!("Профиль: {error}"))?;
+        let store = store.map_err(|error| crate::trf!("playback.source-profile-error", error))?;
         if let Some(stream) = decision.streams(&store, &request.entry, None)? {
             return Ok(Route::Ready(Box::new(decision.accept(stream))));
         }
-        decision.note("Не удалось получить оригинал OpenSubsonic.".into());
+        decision.note(crate::tr!("playback.opensubsonic-original-unavailable").into());
         return Err(Failure::Track(decision.notes.join(" · ")));
     }
     if let Ok(store) = &store
@@ -267,7 +268,7 @@ fn provider_route(
             })));
         }
         Ok(_) => {}
-        Err(error) => decision.note(format!("Профиль: {error}")),
+        Err(error) => decision.note(crate::trf!("playback.source-profile-error", error)),
     }
     decision.no_source()
 }
@@ -281,7 +282,7 @@ fn cached_selection(
         Ok(Some(cached)) => cached,
         Ok(None) => return None,
         Err(error) => {
-            decision.note(format!("Кэш: {error}"));
+            decision.note(crate::trf!("playback.source-cache-error", error));
             return None;
         }
     };
@@ -300,7 +301,10 @@ fn cached_selection(
         },
         source: SoundSource::Cached,
         candidate,
-        reason: format!("Проверенный файл профиля · {}", cached.quality.label()),
+        reason: crate::trf!(
+            "playback.source-cached-file",
+            quality = cached.quality.label()
+        ),
         lease: None,
         statistics_eligible: account.is_some(),
         account,
@@ -367,7 +371,7 @@ impl<'a> Decision<'a> {
 
     fn check_cancelled(&self) -> Result<(), Failure> {
         if self.cancelled.load(Ordering::Acquire) {
-            return Err("Выбор источника отменён.".into());
+            return Err(crate::tr!("playback.source-selection-cancelled").into());
         }
         Ok(())
     }
@@ -391,7 +395,7 @@ impl<'a> Decision<'a> {
 
     fn no_source(mut self) -> Result<Route, Failure> {
         self.check_cancelled()?;
-        self.note("В кэше нет готовой копии. Источники загрузки не подтвердили запись.".into());
+        self.note(crate::tr!("playback.source-no-cached-fallback").into());
         let reason = self.notes.join(" · ");
         if self.setup_failure {
             Err(Failure::SoloistSetup(reason))
@@ -415,7 +419,7 @@ impl<'a> Decision<'a> {
                 },
                 source: SoundSource::Link,
                 candidate: Candidate::Link,
-                reason: "Аудиопоток по ссылке".into(),
+                reason: crate::tr!("playback.source-audio-link").into(),
                 lease: None,
                 account: None,
                 metadata_account: metadata_account(entry, store),
@@ -448,7 +452,7 @@ impl<'a> Decision<'a> {
             .and_then(|(_, profile)| profile);
         if origin == ProviderId::OpenSubsonic {
             let Some(profile) = explicit_profile.filter(|profile| !profile.is_empty()) else {
-                self.note("Для записи OpenSubsonic не указан профиль.".into());
+                self.note(crate::tr!("playback.opensubsonic-profile-required").into());
                 return Ok(None);
             };
             let candidate = Candidate::Provider {
@@ -460,7 +464,7 @@ impl<'a> Decision<'a> {
                 store,
                 entry,
                 candidate,
-                "Полный поток исходной площадки",
+                crate::tr!("playback.source-original-stream"),
                 &mut None,
             );
         }
@@ -475,14 +479,17 @@ impl<'a> Decision<'a> {
                     profile: account.profile.id,
                     id: recording.id.clone(),
                 };
-                let reason = "Полный поток исходной площадки";
+                let reason = crate::tr!("playback.source-original-stream");
                 if let Some(stream) =
                     self.direct(store, entry, candidate, reason, &mut prefetched)?
                 {
                     return Ok(Some(stream));
                 }
             }
-            Ok(None) => self.note(format!("{}: профиль не подключён", origin.display_name())),
+            Ok(None) => self.note(crate::trf!(
+                "playback.source-profile-not-connected",
+                provider = origin.display_name()
+            )),
             Err(error) => self.note(format!("{}: {error}", origin.display_name())),
         }
         self.check_cancelled()?;
@@ -601,14 +608,14 @@ impl<'a> Decision<'a> {
         let result = (|| {
             let account = if let Some(account) = self.room_account {
                 if account.provider != *provider || account.profile.id != *profile {
-                    return Err("Привязка записи не совпадает с профилем комнаты.".into());
+                    return Err(crate::tr!("shared-room.track-binding-mismatch").into());
                 }
                 account.clone()
             } else {
                 store
                     .account(*provider, profile)
                     .map_err(|error| error.to_string())?
-                    .ok_or("Профиль отключён.")?
+                    .ok_or(crate::tr!("playback.source-profile-disconnected"))?
             };
             let credentials = bound_credentials(store, &account)?;
             if let Some(stream) = prefetched.take_if(|stream| {
@@ -622,7 +629,7 @@ impl<'a> Decision<'a> {
             }
             if *provider == ProviderId::Spotify {
                 let uri = SpotifyUri::from_uri(&format!("spotify:track:{id}"))
-                    .map_err(|_| "Некорректный идентификатор трека Spotify.")?;
+                    .map_err(|_| crate::tr!("playback.spotify-track-id-invalid"))?;
                 return SoloistAudio::prepare(
                     uri,
                     entry
@@ -644,7 +651,8 @@ impl<'a> Decision<'a> {
                         declared_stream_quality(stream.codec.as_deref(), stream.bitrate_kbps);
                     let mut format = stream.codec;
                     if let Some(kbps) = stream.bitrate_kbps {
-                        let bitrate = format!("{kbps} кбит/с");
+                        let value = crate::localization::active().integer(u64::from(kbps));
+                        let bitrate = crate::trf!("units.kilobits-per-second", value);
                         format = Some(
                             format.map_or(bitrate.clone(), |codec| format!("{codec}, {bitrate}")),
                         );
@@ -662,7 +670,7 @@ impl<'a> Decision<'a> {
                 StreamOffer::OpenSubsonic(stream) => {
                     Ok((Input::OpenSubsonic(stream), None, None, account))
                 }
-                StreamOffer::Preview => Err("Площадка предложила только отрывок.".into()),
+                StreamOffer::Preview => Err(crate::tr!("playback.source-preview-only").into()),
             }
         })();
         self.check_cancelled()?;
@@ -677,7 +685,7 @@ impl<'a> Decision<'a> {
                 candidate,
                 reason: declared_format.map_or_else(
                     || reason.to_owned(),
-                    |format| format!("{reason} · Площадка сообщает {format}"),
+                    |format| crate::trf!("playback.source-declared-format", reason, format),
                 ),
                 lease: None,
                 account: Some(account),
@@ -703,7 +711,7 @@ fn bound_credentials(store: &Store, account: &Account) -> Result<providers::Cred
     let credentials = store
         .credentials(account)
         .map_err(|error| error.to_string())?
-        .ok_or("Вход в профиль нужно подтвердить заново.")?;
+        .ok_or(crate::tr!("playback.source-profile-sign-in-required"))?;
     let current = if account.provider == ProviderId::OpenSubsonic {
         store.account_binding_is_current(account)
     } else {
@@ -712,7 +720,7 @@ fn bound_credentials(store: &Store, account: &Account) -> Result<providers::Cred
             .map(|active| active.is_some_and(|active| active.same_binding(account)))
     };
     if !current.map_err(|error| error.to_string())? {
-        return Err("Привязка профиля изменилась во время выбора источника.".into());
+        return Err(crate::tr!("playback.source-binding-changed").into());
     }
     Ok(credentials)
 }
@@ -739,7 +747,7 @@ fn valid_url(value: &str) -> Result<(), String> {
     if !url::Url::parse(value)
         .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
     {
-        return Err("Источник вернул неподдерживаемый адрес аудио.".into());
+        return Err(crate::tr!("playback.source-unsupported-url").into());
     }
     Ok(())
 }

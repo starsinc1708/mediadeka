@@ -158,7 +158,12 @@ async fn catalog_query(
         query(session, operation, argument, &authorization, &client_token).await
     })
     .await
-    .map_err(|_| ProviderError::new(ErrorKind::Network, "Spotify не ответил на запрос каталога."))?
+    .map_err(|_| {
+        ProviderError::new(
+            ErrorKind::Network,
+            crate::tr!("provider.spotify.catalog-timeout"),
+        )
+    })?
 }
 
 async fn query(
@@ -267,7 +272,7 @@ fn service_error(error: Error) -> ProviderError {
     if error.kind == SpotifyError::ResourceExhausted {
         ProviderError::new(
             ErrorKind::Network,
-            "Spotify временно ограничил загрузку рекомендаций. Повторите позже.",
+            crate::tr!("provider.spotify.feed-rate-limited"),
         )
     } else {
         unavailable()
@@ -277,6 +282,6 @@ fn service_error(error: Error) -> ProviderError {
 fn unavailable() -> ProviderError {
     ProviderError::new(
         ErrorKind::Unavailable,
-        "Не удалось загрузить рекомендации Spotify.",
+        crate::tr!("provider.spotify.feed-load-error"),
     )
 }

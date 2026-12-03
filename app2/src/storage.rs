@@ -8,6 +8,7 @@ mod credential_cleanup;
 mod genius;
 mod history;
 mod home_cache;
+mod interface_language;
 pub(crate) mod library_projection;
 mod likes;
 mod listening_integrations;
@@ -208,6 +209,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[sound_cache::PROVENANCE_MIGRATION],
     &[catalog_identity::SCOPED_PROVIDER_MIGRATION],
     &[appearance::LYRICS_TYPOGRAPHY_MIGRATION],
+    &[interface_language::MIGRATION],
 ];
 
 #[derive(Clone, Debug)]
@@ -269,25 +271,20 @@ impl fmt::Display for StoreError {
         match self {
             Self::Io(error) => {
                 let storage = if cfg!(windows) {
-                    "Хранилище Windows"
+                    crate::tr!("storage.windows")
                 } else {
-                    "Хранилище профиля Mediadeka"
+                    crate::tr!("storage.profile")
                 };
                 write!(formatter, "{storage}: {error}")
             }
-            Self::Sqlite(error) => write!(formatter, "Хранилище SQLite: {error}"),
-            Self::InvalidData => formatter.write_str("Повреждены данные профиля Mediadeka."),
-            Self::LocalChangeRejected => {
-                formatter.write_str("Не удалось применить локальное изменение Mediadeka.")
-            }
+            Self::Sqlite(error) => formatter.write_str(&crate::trf!("storage.sqlite-error", error)),
+            Self::InvalidData => formatter.write_str(crate::tr!("storage.damaged-profile")),
+            Self::LocalChangeRejected => formatter.write_str(crate::tr!("storage.change-rejected")),
             Self::PlaylistInput(message) => formatter.write_str(message),
-            Self::ImportCancelled => formatter.write_str("Импорт отменён."),
-            Self::NoProfileFolder => formatter.write_str("Недоступна папка профиля Mediadeka."),
+            Self::ImportCancelled => formatter.write_str(crate::tr!("storage.import-canceled")),
+            Self::NoProfileFolder => formatter.write_str(crate::tr!("storage.profile-unavailable")),
             Self::NewerVersion(version) => {
-                write!(
-                    formatter,
-                    "Схема профиля Mediadeka версии {version} новее этой сборки."
-                )
+                formatter.write_str(&crate::trf!("storage.newer-version", version))
             }
         }
     }

@@ -20,7 +20,7 @@ use crate::{
         },
         design_system::adaptive_layout::TrackColumns,
         fluid_glass::{artwork::Seed, tokens::text},
-        labels::count_form,
+        labels::play_count,
         playlist::{navigation::Destination, popup::MenuKind},
         theme::{ACTIVE, SURFACE, secondary, surface_border},
         workspace::MusicTarget,
@@ -121,7 +121,7 @@ impl MainView {
                     .id("music-object-columns")
                     .accessibility_id("music-object-columns")
                     .role(Role::Group)
-                    .aria_label("Колонки треков")
+                    .aria_label(crate::tr!("catalog.track-table-columns"))
                     .child(object_columns(
                         table,
                         radio,
@@ -173,11 +173,11 @@ impl MainView {
             !high_contrast && crate::ui::fluid_glass::transition_motion_configured();
         let toggle = truncated.then(|| {
             let label = if detail.show_all_tracks {
-                "Свернуть треки"
+                crate::tr!("catalog.collapse-tracks")
             } else if artist_presentation {
-                "Все треки"
+                crate::tr!("catalog.all-tracks")
             } else {
-                "Показать все треки"
+                crate::tr!("catalog.show-all-tracks")
             };
             let toggle_button = button("music-artist-show-tracks", label, 90)
                 .gap(px(7.))
@@ -251,7 +251,10 @@ impl MainView {
                                 radio.then(|| {
                                     view.playlist_menu_trigger(
                                         format!("music-track-menu-{index}"),
-                                        format!("Действия трека «{}»", track.title),
+                                        crate::trf!(
+                                            "catalog.track-action-quoted",
+                                            title = track.title
+                                        ),
                                         IconName::Ellipsis,
                                         101 + (index as isize) * 2,
                                         MenuKind::ObjectTrack(index),
@@ -340,11 +343,11 @@ impl MainView {
                                 heading(
                                     "music-object-tracks",
                                     if artist_presentation || page.artist_details.is_some() {
-                                        "Популярное"
+                                        crate::tr!("catalog.popular")
                                     } else if artist {
-                                        "Треки артиста"
+                                        crate::tr!("catalog.artist-tracks")
                                     } else {
-                                        "Треки"
+                                        crate::tr!("library.tracks")
                                     },
                                 )
                                 .text_size(px(
@@ -436,7 +439,7 @@ impl MainView {
                         row_style
                             .cover_play_button(
                                 format!("music-track-cover-play-{index}"),
-                                format!("Слушать · {}", track.title),
+                                crate::trf!("queue.play-title", title = track.title),
                                 order,
                                 edge,
                             )
@@ -554,7 +557,7 @@ impl MainView {
                 .aria_description(if active {
                     track_row::current_description(status)
                 } else {
-                    "Аудио недоступно"
+                    crate::tr!("catalog.audio-unavailable")
                 })
                 .child(body)
                 .into_any_element()
@@ -616,11 +619,11 @@ impl MainView {
         }
         let edge = if compact { 112. } else { 144. };
         let title = if linked_releases {
-            "Другие релизы артиста"
+            crate::tr!("catalog.other-releases")
         } else if page.reference.kind == ObjectKind::Collection {
-            "В подборке"
+            crate::tr!("catalog.in-collection")
         } else {
-            "Релизы"
+            crate::tr!("catalog.releases")
         };
         let types = page
             .artist_details
@@ -640,9 +643,9 @@ impl MainView {
                     releases.child(
                         div().flex().gap(px(6.)).children(
                             [
-                                (None, "Все"),
-                                (Some(true), "Синглы"),
-                                (Some(false), "Альбомы"),
+                                (None, crate::tr!("action.all")),
+                                (Some(true), crate::tr!("catalog.singles")),
+                                (Some(false), crate::tr!("library.albums")),
                             ]
                             .into_iter()
                             .enumerate()
@@ -660,7 +663,7 @@ impl MainView {
                                         }))
                                         .text_size(px(12.))
                                         .aria_description(if detail.singles_filter == filter {
-                                            "Выбран"
+                                            crate::tr!("action.selected")
                                         } else {
                                             ""
                                         });
@@ -806,7 +809,7 @@ impl MainView {
                 .id("music-related-artists")
                 .accessibility_id("music-related-artists")
                 .role(Role::Group)
-                .aria_label("Похожие исполнители")
+                .aria_label(crate::tr!("catalog.related-artists"))
                 .flex()
                 .flex_col()
                 .flex_none()
@@ -837,7 +840,10 @@ impl MainView {
                         .border_0()
                         .border_l_1()
                 })
-                .child(heading("music-related-title", "Похожие исполнители").text_size(px(16.)))
+                .child(
+                    heading("music-related-title", crate::tr!("catalog.related-artists"))
+                        .text_size(px(16.)),
+                )
                 .children(related.into_iter().enumerate().filter_map(|(index, item)| {
                     let target = MusicTarget {
                         object: ObjectRef::from_item(source, &item)?,
@@ -929,13 +935,16 @@ impl MainView {
                 .id("music-artist-biography")
                 .accessibility_id("music-artist-biography")
                 .role(Role::Group)
-                .aria_label("Об исполнителе")
+                .aria_label(crate::tr!("catalog.biography"))
                 .flex()
                 .flex_none()
                 .flex_col()
                 .gap(px(8.))
                 .max_w(px(760.))
-                .child(heading("music-artist-about-title", "Об исполнителе").text_size(px(16.)))
+                .child(
+                    heading("music-artist-about-title", crate::tr!("catalog.biography"))
+                        .text_size(px(16.)),
+                )
                 .child(
                     div()
                         .id("music-artist-biography-text")
@@ -955,11 +964,9 @@ fn track_caption(row: &TrackRow<'_>, credits: Option<Div>, ink: Ink) -> Option<D
     let Some((count, provider)) = row.play_count else {
         return credits;
     };
-    let number = detail_style::group_number(count);
-    let unit = count_form(count, ["прослушивание", "прослушивания", "прослушиваний"]);
-    let mut label = format!("{number} {unit}");
+    let mut label = play_count(count);
     let mut visible = if row.compact {
-        format!("{number} просл.")
+        crate::localization::format_count(crate::localization::active(), count, "count.play-short")
     } else {
         label.clone()
     };
@@ -1019,14 +1026,18 @@ fn object_columns(table: TrackTable, radio: bool, ink: Ink) -> Div {
                 .flex_1()
                 .min_w_0()
                 .pl(px(TABLE_COVER + TABLE_GAP))
-                .child("Название"),
+                .child(crate::tr!("library.title-column")),
         )
         .children(
             table
                 .artist_column()
-                .map(|column| column.child("Исполнитель")),
+                .map(|column| column.child(crate::tr!("library.artist-column"))),
         )
-        .child(table.time_column().child("Время"))
+        .child(
+            table
+                .time_column()
+                .child(crate::tr!("library.duration-column")),
+        )
 }
 
 fn track_columns() -> Div {

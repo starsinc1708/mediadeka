@@ -14,15 +14,15 @@ use crate::ui::{
 pub(super) fn section(interactive: bool, glass: Material, cx: &App) -> Div {
     let label = match artwork_clear_status(cx) {
         ArtworkClearStatus::Idle => None,
-        ArtworkClearStatus::Clearing => Some("Очищаем кэш обложек…"),
-        ArtworkClearStatus::Cleared => Some("Кэш обложек очищен."),
-        ArtworkClearStatus::Failed => Some("Не удалось полностью очистить кэш обложек."),
+        ArtworkClearStatus::Clearing => Some(crate::tr!("settings.artwork.clearing")),
+        ArtworkClearStatus::Cleared => Some(crate::tr!("settings.artwork.cleared")),
+        ArtworkClearStatus::Failed => Some(crate::tr!("settings.artwork.failed")),
     };
     div()
         .flex()
         .flex_col()
         .gap(px(8.))
-        .child(heading("Обложки", 18.))
+        .child(heading(crate::tr!("settings.artwork.heading"), 18.))
         .child(
             div()
                 .flex()
@@ -32,8 +32,11 @@ pub(super) fn section(interactive: bool, glass: Material, cx: &App) -> Div {
                 .child(
                     ControlVariant::SecondaryButton
                         .text_button(
-                            Button::new("settings-clear-artwork", "Очистить кэш обложек")
-                                .variant(Variant::Default),
+                            Button::new(
+                                "settings-clear-artwork",
+                                crate::tr!("settings.artwork.clear"),
+                            )
+                            .variant(Variant::Default),
                             glass,
                         )
                         .tab_order(708)

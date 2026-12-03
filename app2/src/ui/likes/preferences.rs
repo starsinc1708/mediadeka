@@ -1,3 +1,5 @@
+use crate::tr;
+
 use gpui::{Context, Div, div, prelude::*, px};
 use guise::{Button, Variant};
 
@@ -44,7 +46,7 @@ impl MainView {
             .flex_col()
             .gap(px(8.))
             .w_full()
-            .child(heading("Куда сохранять лайки по умолчанию", 18.))
+            .child(heading(tr!("likes.defaults"), 18.))
             .child(
                 div().flex().flex_wrap().gap(px(6.)).children(
                     std::iter::once(None)
@@ -73,9 +75,9 @@ impl MainView {
                                 && self.likes.settings_task.is_none()
                                 && (!checked || has_other_active);
                             let selection = if checked {
-                                "Выбрано"
+                                tr!("likes.default.selected")
                             } else {
-                                "Не выбрано"
+                                tr!("likes.default.unselected")
                             };
                             Button::new(format!("like-preference-{}", slug(provider)), name)
                                 .variant(if checked {

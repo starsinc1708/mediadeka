@@ -146,8 +146,8 @@ impl MainView {
         let Some((key, revision, index, track, playing)) = subject else {
             return empty_state(
                 "right-panel-track-empty",
-                "Трек не выбран",
-                Some("Включите трек или откройте сведения из списка."),
+                crate::tr!("track.not-selected"),
+                Some(crate::tr!("track.open-instruction")),
                 IconName::Music2,
                 cx,
             )
@@ -183,7 +183,7 @@ impl MainView {
             .filter(|(_, target)| matches!(target, Destination::Object(_)))
             .or_else(|| {
                 navigation::track_destination(key, track)
-                    .map(|target| (track.title.as_str(), target))
+                    .map(|target| (track.localized_title(), target))
             });
         let artwork = if let Some((name, target)) = artwork_target {
             entity_link::artwork(
@@ -224,7 +224,7 @@ impl MainView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(ink.primary),
                 "playlist-inspector-title",
-                &track.title,
+                track.localized_title(),
                 navigation::track_destination(key, track),
                 594,
                 cx,
@@ -277,7 +277,7 @@ impl MainView {
             .gap(px(space::SM))
             .children(navigation::album(key, track).map(|(name, target)| {
                 property(
-                    "Альбом",
+                    crate::tr!("track.album"),
                     entity_link::text(
                         div().truncate(),
                         "playlist-inspector-album-link",
@@ -289,20 +289,22 @@ impl MainView {
                     ink,
                 )
             }))
-            .children(
-                track
-                    .duration
-                    .map(|duration| property("Длительность", time_label(f64::from(duration)), ink)),
-            )
+            .children(track.duration.map(|duration| {
+                property(
+                    crate::tr!("track.duration"),
+                    time_label(f64::from(duration)),
+                    ink,
+                )
+            }))
             .children(
                 track
                     .added
                     .as_deref()
-                    .map(|value| property("Добавлено", readable_date(value), ink)),
+                    .map(|value| property(crate::tr!("track.added"), readable_date(value), ink)),
             )
             .children(key.provider().map(|provider| {
                 property(
-                    "Площадка",
+                    crate::tr!("track.service"),
                     div()
                         .flex()
                         .items_center()
@@ -331,9 +333,9 @@ impl MainView {
             .accessibility_id("playlist-inspector")
             .role(Role::Group)
             .aria_label(if playing {
-                "Сейчас играет"
+                crate::tr!("player.now-playing")
             } else {
-                "Выбранный трек"
+                crate::tr!("track.selected")
             })
             .relative()
             .flex()
@@ -349,9 +351,9 @@ impl MainView {
                     .text_size(px(text::CAPTION))
                     .text_color(ink.secondary)
                     .child(if playing {
-                        "Сейчас играет"
+                        crate::tr!("player.now-playing")
                     } else {
-                        "Выбранный трек"
+                        crate::tr!("track.selected")
                     }),
             )
             .child(overview)
@@ -369,7 +371,7 @@ impl MainView {
                     .child(
                         jump(
                             "playlist-inspector-open-source",
-                            "Открыть на площадке",
+                            crate::tr!("track.open-on-service"),
                             IconName::ExternalLink,
                             600,
                             controls,
@@ -435,12 +437,11 @@ fn current_sound(source: SoundSource, details: &SoundDetails, ink: Ink) -> State
         || source.label().to_owned(),
         |quality| format!("{} · {}", source.label(), quality.label()),
     );
-    let rows =
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(space::SM))
-            .child(property("Источник", source.label(), ink));
+    let rows = div().flex().flex_col().gap(px(space::SM)).child(property(
+        crate::tr!("track.source"),
+        source.label(),
+        ink,
+    ));
     div()
         .id("track-panel-sound-details")
         .accessibility_id("track-panel-sound-details")
@@ -451,13 +452,21 @@ fn current_sound(source: SoundSource, details: &SoundDetails, ink: Ink) -> State
         .border_color(ink.rule)
         .pt(px(space::MD))
         .child(rows.when_some(details.quality.as_ref(), |rows, quality| {
-            rows.child(property("Формат", quality.codec_label(), ink))
-                .children(
-                    quality
-                        .bitrate_label()
-                        .map(|bitrate| property("Битрейт", bitrate, ink)),
-                )
-                .child(property("Частота", quality.sample_rate_label(), ink))
+            rows.child(property(
+                crate::tr!("track.format"),
+                quality.codec_label(),
+                ink,
+            ))
+            .children(
+                quality
+                    .bitrate_label()
+                    .map(|bitrate| property(crate::tr!("track.bitrate"), bitrate, ink)),
+            )
+            .child(property(
+                crate::tr!("track.frequency"),
+                quality.sample_rate_label(),
+                ink,
+            ))
         }))
 }
 

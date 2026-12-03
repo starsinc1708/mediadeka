@@ -15,7 +15,7 @@ const SHELF_LIMIT: usize = 32;
 
 pub(super) fn compose(home: Option<&Value>, made: Option<&Value>) -> Option<Home> {
     let mut result = Home {
-        title: "Рекомендации Spotify".into(),
+        title: crate::localization::base_text("home.spotify-recommendations").into(),
         items: Vec::new(),
         sections: Vec::new(),
     };
@@ -103,9 +103,11 @@ fn entries(value: &Value) -> impl Iterator<Item = &Value> + Clone {
 
 fn section(shelf: &Value, quick: bool) -> Option<(String, Vec<HomeItem>)> {
     let title = if quick {
-        "Быстрый выбор".into()
+        crate::localization::base_text("home.quick-select").into()
     } else {
-        label(&shelf["data"]["title"]).unwrap_or_else(|| "Рекомендации Spotify".into())
+        label(&shelf["data"]["title"]).unwrap_or_else(|| {
+            crate::localization::base_text("home.spotify-recommendations").into()
+        })
     };
     let mut seen = HashSet::new();
     let items = entries(&shelf["sectionItems"])

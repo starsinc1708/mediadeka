@@ -25,10 +25,10 @@ enum Field {
 impl Field {
     fn missing_message(self) -> &'static str {
         match self {
-            Self::Server => "Укажите адрес сервера.",
-            Self::Username => "Введите имя пользователя.",
-            Self::Password => "Введите пароль.",
-            Self::ApiKey => "Введите API-ключ.",
+            Self::Server => crate::tr!("account.enter-server"),
+            Self::Username => crate::tr!("account.enter-username"),
+            Self::Password => crate::tr!("account.enter-password"),
+            Self::ApiKey => crate::tr!("account.enter-api-key"),
         }
     }
 
@@ -55,14 +55,35 @@ impl OpenSubsonicForm {
     pub(super) fn new(cx: &mut Context<MainView>) -> Self {
         Self {
             server: cx.new(|cx| {
-                login_field("opensubsonic-server", "Адрес сервера", 20, cx)
-                    .placeholder("Например, https://music.example.org")
+                login_field("opensubsonic-server", crate::tr!("account.server"), 20, cx)
+                    .placeholder(crate::tr!("account.server-placeholder"))
             }),
-            username: cx.new(|cx| login_field("opensubsonic-username", "Имя пользователя", 23, cx)),
-            password: cx
-                .new(|cx| login_field("opensubsonic-password", "Пароль", 24, cx).password(true)),
-            api_key: cx
-                .new(|cx| login_field("opensubsonic-api-key", "API-ключ", 24, cx).password(true)),
+            username: cx.new(|cx| {
+                login_field(
+                    "opensubsonic-username",
+                    crate::tr!("account.username"),
+                    23,
+                    cx,
+                )
+            }),
+            password: cx.new(|cx| {
+                login_field(
+                    "opensubsonic-password",
+                    crate::tr!("account.password"),
+                    24,
+                    cx,
+                )
+                .password(true)
+            }),
+            api_key: cx.new(|cx| {
+                login_field(
+                    "opensubsonic-api-key",
+                    crate::tr!("account.api-key"),
+                    24,
+                    cx,
+                )
+                .password(true)
+            }),
             method: AuthMethod::Password,
             missing: None,
             _subscriptions: Vec::new(),
@@ -229,19 +250,19 @@ impl OpenSubsonicForm {
             (
                 AuthMethod::Password,
                 "opensubsonic-use-password",
-                "По паролю",
+                crate::tr!("account.use-password"),
             ),
             (
                 AuthMethod::ApiKey,
                 "opensubsonic-use-api-key",
-                "По API-ключу",
+                crate::tr!("account.use-api-key"),
             ),
         ];
         div()
             .id("opensubsonic-auth-method")
             .accessibility_id("opensubsonic-auth-method")
             .role(Role::RadioGroup)
-            .aria_label("Способ входа")
+            .aria_label(crate::tr!("account.sign-in-method"))
             .flex()
             .items_center()
             .gap(px(8.))

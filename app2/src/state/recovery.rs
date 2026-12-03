@@ -134,7 +134,7 @@ pub(super) fn restore_connection_with_receipt(
     if cancelled.load(Ordering::Relaxed) {
         return Err(ProviderError {
             kind: ErrorKind::Cancelled,
-            message: "Проверка подключения отменена.".into(),
+            message: crate::tr!("session.verification-cancelled").into(),
         }
         .into());
     }
@@ -151,7 +151,7 @@ pub(super) fn restore_connection_with_receipt(
                     } else {
                         ErrorKind::Unavailable
                     },
-                    message: "Подключение уже обновляется.".into(),
+                    message: crate::tr!("session.already-refreshing").into(),
                 })?,
         )
     } else {
@@ -168,9 +168,9 @@ pub(super) fn restore_connection_with_receipt(
     let credentials = read_current_credentials(store, account)?;
     let mut credentials = credentials.ok_or_else(|| ProviderError {
         kind: ErrorKind::Expired,
-        message: format!(
-            "Подключение к {} истекло. Войдите снова.",
-            provider.display_name()
+        message: crate::trf!(
+            "session.connection-expired",
+            service = provider.display_name()
         ),
     })?;
     let saved_credentials = credentials.clone();
@@ -268,16 +268,16 @@ fn check_identity(account: &Account, session: &Session) -> Result<(), ProviderEr
     }
     Err(ProviderError {
         kind: ErrorKind::Expired,
-        message: "Сервис вернул другой профиль. Войдите снова в сохранённый аккаунт.".into(),
+        message: crate::tr!("session.unexpected-account").into(),
     })
 }
 
 fn revoked_connection(provider: ProviderId) -> ProviderError {
     ProviderError {
         kind: ErrorKind::Revoked,
-        message: format!(
-            "Доступ к {} отозван. Войдите снова.",
-            provider.display_name()
+        message: crate::trf!(
+            "session.connection-revoked",
+            service = provider.display_name()
         ),
     }
 }

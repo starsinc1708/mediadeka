@@ -262,11 +262,11 @@ impl MainView {
                             .id("welcome-services")
                             .accessibility_id("welcome-services")
                             .role(Role::Heading)
-                            .aria_label("Подключите сервис")
+                            .aria_label(crate::tr!("account.connect"))
                             .text_size(m.span(tokens::text::TRACK_TITLE, 24.))
                             .line_height(m.span(21., 32.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Подключите сервис"),
+                            .child(crate::tr!("account.connect")),
                     ),
             )
             .child(
@@ -282,7 +282,7 @@ impl MainView {
             .id("entry-options")
             .accessibility_id("entry-options")
             .role(Role::Group)
-            .aria_label("Варианты входа")
+            .aria_label(crate::tr!("account.login-options"))
             .w_full()
             .h(m.entries_height(show_guest))
             .flex()
@@ -341,7 +341,9 @@ impl MainView {
             )
             .text_color(palette.text())
             .when(selected, |row| row.child(fluid_selection_marker(contrast)))
-            .when(selected, |row| row.aria_description("Текущий сервис"))
+            .when(selected, |row| {
+                row.aria_description(crate::tr!("account.current-service"))
+            })
             .child(
                 div()
                     .relative()
@@ -387,13 +389,17 @@ impl MainView {
         let palette = theme(cx);
         glass
             .paint(
-                button("guest", "Гостевой вход", ProviderId::ALL.len() as isize + 1)
-                    .aria_description("Публичные подборки без аккаунта")
-                    .rounded(px(8.))
-                    .w_full()
-                    .h(m.guest_height())
-                    .px(m.span(10., 16.))
-                    .gap(px(10.)),
+                button(
+                    "guest",
+                    crate::tr!("account.guest"),
+                    ProviderId::ALL.len() as isize + 1,
+                )
+                .aria_description(crate::tr!("account.guest-description"))
+                .rounded(px(8.))
+                .w_full()
+                .h(m.guest_height())
+                .px(m.span(10., 16.))
+                .gap(px(10.)),
                 Tone::Outlined,
             )
             .child(
@@ -408,14 +414,14 @@ impl MainView {
                             .text_size(m.span(13., 16.))
                             .line_height(m.span(16., 20.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Гостевой вход"),
+                            .child(crate::tr!("account.guest")),
                     )
                     .child(
                         div()
                             .text_size(m.span(11., 12.))
                             .line_height(m.span(14., 16.))
                             .text_color(palette.dimmed())
-                            .child("Публичные подборки без аккаунта"),
+                            .child(crate::tr!("account.guest-description")),
                     ),
             )
             .child(
@@ -478,7 +484,7 @@ fn brand(m: Metrics, intro: Option<f32>, cx: &Context<MainView>) -> Div {
                         .text_size(px(16.))
                         .line_height(px(23.))
                         .text_color(palette.dimmed())
-                        .child("Войдите в музыкальный сервис, чтобы открыть свою медиатеку."),
+                        .child(crate::tr!("account.welcome-description")),
                 )
             },
         )

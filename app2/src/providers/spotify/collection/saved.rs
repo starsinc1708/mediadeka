@@ -71,7 +71,7 @@ async fn cards(
             if data.header.status_code >= 400 {
                 return Err(ProviderError::new(
                     ErrorKind::Network,
-                    "Spotify не вернул метаданные коллекции.",
+                    crate::tr!("provider.spotify.collection-metadata-missing"),
                 ));
             }
             let Some((item, year)) = card(&entry.uri, &data.extension_data.value) else {

@@ -14,7 +14,7 @@ use std::{
 use gpui::{ClipboardItem, Context, Task, Window};
 
 use crate::{
-    runtime,
+    localization, runtime,
     shared_listening::{
         IssuedInvite, MemberId, Snapshot,
         catalog::Catalog,
@@ -72,7 +72,7 @@ pub(super) struct SharedRoom {
     monitor: Option<Task<()>>,
     addresses: Vec<Ipv4Addr>,
     address_task: Option<Task<()>>,
-    error: Option<String>,
+    error_key: Option<&'static str>,
 }
 
 struct ActiveRoom {
@@ -178,7 +178,7 @@ impl MainView {
             addresses: room.addresses.clone(),
             has_invite: active.is_some_and(|room| room.invite.is_some()),
             members: active.map_or_else(Vec::new, |room| room.members.clone()),
-            error: room.error.clone(),
+            error: room.error_key.map(|key| localization::text(key).to_owned()),
         }
     }
 
@@ -196,7 +196,7 @@ impl MainView {
             } => self.start_shared_room(profile_id, Start::Host(address), cx),
             RoomAction::Join { profile_id, code } => match Invitation::parse(code.trim()) {
                 Ok(invitation) => self.start_shared_room(profile_id, Start::Join(invitation), cx),
-                Err(error) => self.shared_room.error = Some(transport_message(error).into()),
+                Err(error) => self.shared_room.error_key = Some(transport_error_key(error)),
             },
             RoomAction::IssueInvite => self.copy_room_invitation(cx),
             RoomAction::RevokeInvite => {
@@ -205,7 +205,7 @@ impl MainView {
                     && let Some(invite) = room.invite.take()
                 {
                     host.revoke_invite(invite.id);
-                    self.shared_room.error = None;
+                    self.shared_room.error_key = None;
                 }
             }
             RoomAction::RemoveMember(member) => {
@@ -233,7 +233,7 @@ impl MainView {
                 view.shared_room.address_task = None;
                 match result {
                     Ok(addresses) => view.shared_room.addresses = addresses,
-                    Err(error) => view.shared_room.error = Some(transport_message(error).into()),
+                    Err(error) => view.shared_room.error_key = Some(transport_error_key(error)),
                 }
                 cx.notify();
             });
@@ -245,11 +245,10 @@ impl MainView {
             return;
         }
         if !self.player.read(cx).can_start_shared_room() {
-            self.shared_room.error =
-                Some("Закройте видео и дождитесь восстановления очереди перед входом.".into());
+            self.shared_room.error_key = Some("shared-room.video-blocking");
             return;
         }
-        self.shared_room.error = None;
+        self.shared_room.error_key = None;
         self.shared_room.generation += 1;
         let generation = self.shared_room.generation;
         let status = start.status();
@@ -265,8 +264,8 @@ impl MainView {
                     .connect(&catalog)
                     .await
                     .map(|connection| (connection, catalog))
-                    .map_err(transport_message),
-                None => Err("Подключите этот профиль OpenSubsonic заново."),
+                    .map_err(transport_error_key),
+                None => Err("shared-room.reconnect"),
             };
             let _ = view.update(cx, |view, cx| {
                 if view.shared_room.generation == generation {
@@ -275,7 +274,7 @@ impl MainView {
                         Ok((connection, catalog)) => {
                             view.enter_shared_room(connection, catalog, cx)
                         }
-                        Err(error) => view.shared_room.error = Some(error.into()),
+                        Err(error_key) => view.shared_room.error_key = Some(error_key),
                     }
                     cx.notify();
                 }
@@ -295,8 +294,7 @@ impl MainView {
             .player
             .update(cx, |player, cx| player.begin_shared_room(host, cx))
         {
-            self.shared_room.error =
-                Some("Закройте видео и дождитесь восстановления очереди перед входом.".into());
+            self.shared_room.error_key = Some("shared-room.video-blocking");
             return;
         }
         self.shared_room.active = Some(ActiveRoom {
@@ -326,7 +324,11 @@ impl MainView {
         }));
     }
 
-    pub(super) fn leave_shared_room(&mut self, error: Option<&str>, cx: &mut Context<Self>) {
+    pub(super) fn leave_shared_room(
+        &mut self,
+        error_key: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
         self.shared_room.generation += 1;
         self.shared_room.pending = None;
         self.shared_room.monitor = None;
@@ -339,7 +341,7 @@ impl MainView {
             self.player
                 .update(cx, |player, cx| player.end_shared_room(cx));
         }
-        self.shared_room.error = error.map(str::to_owned);
+        self.shared_room.error_key = error_key;
         cx.notify();
     }
 
@@ -358,14 +360,14 @@ impl MainView {
                 Ok(code) => {
                     cx.write_to_clipboard(ClipboardItem::new_string(code));
                     room.invite = Some(issued);
-                    self.shared_room.error = None;
+                    self.shared_room.error_key = None;
                 }
                 Err(error) => {
                     host.revoke_invite(issued.id);
-                    self.shared_room.error = Some(transport_message(error).into());
+                    self.shared_room.error_key = Some(transport_error_key(error));
                 }
             },
-            Err(error) => self.shared_room.error = Some(transport_message(error).into()),
+            Err(error) => self.shared_room.error_key = Some(transport_error_key(error)),
         }
     }
 
@@ -374,7 +376,7 @@ impl MainView {
             return false;
         };
         let Some((snapshot, members, host_tick)) = room.connection.read() else {
-            self.leave_shared_room(Some("Связь с комнатой потеряна."), cx);
+            self.leave_shared_room(Some("shared-room.connection-lost"), cx);
             return false;
         };
         let changed = room
@@ -427,24 +429,22 @@ impl MainView {
                         room.checked_at = Instant::now();
                     }
                 } else {
-                    view.leave_shared_room(Some("Подключение OpenSubsonic изменилось."), cx);
+                    view.leave_shared_room(Some("shared-room.profile-changed"), cx);
                 }
             });
         }));
     }
 }
 
-fn transport_message(error: TransportError) -> &'static str {
+fn transport_error_key(error: TransportError) -> &'static str {
     match error {
-        TransportError::AddressUnavailable => "Комната доступна в общей локальной сети.",
-        TransportError::InvalidInvitation => "Проверьте код приглашения.",
-        TransportError::LibraryMismatch => "Выберите профиль той же библиотеки OpenSubsonic.",
-        TransportError::JoinDenied => "Приглашение недействительно или комната заполнена.",
-        TransportError::TimedOut => "Комната не ответила вовремя.",
-        TransportError::Security | TransportError::Protocol => {
-            "Не удалось подтвердить защищённое подключение."
-        }
-        TransportError::Connection => "Не удалось связаться с комнатой.",
-        TransportError::Room(_) => "Не удалось выполнить действие в комнате.",
+        TransportError::AddressUnavailable => "shared-room.network",
+        TransportError::InvalidInvitation => "shared-room.invalid-invitation",
+        TransportError::LibraryMismatch => "shared-room.library-mismatch",
+        TransportError::JoinDenied => "shared-room.join-denied",
+        TransportError::TimedOut => "shared-room.timeout",
+        TransportError::Security | TransportError::Protocol => "shared-room.unverified",
+        TransportError::Connection => "shared-room.connection-error",
+        TransportError::Room(_) => "shared-room.command-error",
     }
 }

@@ -62,7 +62,10 @@ pub(in crate::providers) fn read(
         })
         .await
         .map_err(|_| {
-            ProviderError::new(ErrorKind::Network, "Spotify не ответил на запрос карточки.")
+            ProviderError::new(
+                ErrorKind::Network,
+                crate::tr!("provider.spotify.catalog-item-timeout"),
+            )
         })?
     })
 }

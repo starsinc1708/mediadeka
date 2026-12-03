@@ -18,18 +18,6 @@ pub(crate) enum Source {
 }
 
 impl Source {
-    pub(crate) const fn label(self) -> &'static str {
-        match self {
-            Self::Local => "Локальный файл",
-            Self::YandexMusic => ProviderId::YandexMusic.display_name(),
-            Self::Lrclib => "LRCLIB",
-            Self::Spotify => ProviderId::Spotify.display_name(),
-            Self::YouTubeMusic => ProviderId::YouTubeMusic.display_name(),
-            Self::LrcRed => "lrc.red",
-            Self::Genius => "Genius",
-        }
-    }
-
     pub(crate) const fn provider(self) -> Option<ProviderId> {
         match self {
             Self::YandexMusic => Some(ProviderId::YandexMusic),

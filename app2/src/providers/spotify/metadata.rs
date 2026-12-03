@@ -42,16 +42,16 @@ pub(super) async fn read_batch<'a>(
     .map_err(|_| {
         ProviderError::new(
             ErrorKind::Network,
-            "Spotify не ответил на запрос метаданных.",
+            crate::tr!("provider.spotify.metadata-timeout"),
         )
     })?
     .map_err(|error| {
         super::service_error(
             error,
             super::ServiceFailure {
-                unavailable: "Метаданные Spotify недоступны.",
-                limited: "Spotify ограничил чтение метаданных.",
-                other: "Не удалось прочитать метаданные Spotify.",
+                unavailable: crate::tr!("provider.spotify.metadata-unavailable"),
+                limited: crate::tr!("provider.spotify.metadata-rate-limited"),
+                other: crate::tr!("provider.spotify.metadata-read-error"),
             },
         )
     })?;

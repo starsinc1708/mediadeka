@@ -181,7 +181,7 @@ Windows release-сборка `capture-window` с `capture` поддержива�
 
 - `--legacy` запрещает маркеры удалённой Classic-оболочки.
 - `--architecture` запрещает импорт GPUI во всех модулях, кроме `ui`, ограничивает
-  прямые зависимости `providers` списком `model`, `profile`, `telemetry` и
+  прямые зависимости `providers` списком `localization`, `model`, `profile`, `telemetry` и
   запрещает `music → ui/visual`. Проверка работает и на реальном дереве
   (`repository_layers_match_the_declared_boundaries`).
 - `--security` ищет `.env`, ключи и запускает `cargo audit`, если он установлен.

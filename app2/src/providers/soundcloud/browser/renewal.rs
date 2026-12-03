@@ -22,8 +22,8 @@ use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder, WebViewExtWind
 
 use super::{
     BrowserExit, LoginWindow, PROFILE_LOCK_TIMEOUT, PUMP_INTERVAL, SIGN_IN_DIRECTORY,
-    WEBVIEW_DIRECTORY, WINDOW_TITLE, auth_cookies, builder, clear_auth_cookies, lock_profile,
-    on_webview_thread, pump_messages, session_cookie, unavailable, verify_data_folder,
+    WEBVIEW_DIRECTORY, auth_cookies, builder, clear_auth_cookies, lock_profile, on_webview_thread,
+    pump_messages, session_cookie, unavailable, verify_data_folder,
 };
 use crate::providers::{ErrorKind, ProviderError, transport::check_cancelled};
 
@@ -71,9 +71,9 @@ pub(in crate::providers::soundcloud) fn renew(
                         return Ok(Some(token));
                     }
                     if Instant::now() >= deadline {
-                        return Err(unavailable(
-                            "SoundCloud не выдал обновлённый сеанс. Повторите проверку.",
-                        ));
+                        return Err(unavailable(crate::tr!(
+                            "provider.soundcloud.renew-session-missing"
+                        )));
                     }
                     thread::sleep(PUMP_INTERVAL);
                 }
@@ -100,12 +100,16 @@ pub(super) fn clear_in_browser(profile: &Path) -> Result<(), ProviderError> {
 
 fn existing_directory(profile: &Path) -> Result<Option<PathBuf>, ProviderError> {
     let directory = std::path::absolute(profile.join(SIGN_IN_DIRECTORY))
-        .map_err(|_| unavailable("Не удалось определить каталог браузера SoundCloud."))?;
+        .map_err(|_| unavailable(crate::tr!("provider.soundcloud.browser-storage-unknown")))?;
     directory
         .join(WEBVIEW_DIRECTORY)
         .try_exists()
         .map(|exists| exists.then_some(directory))
-        .map_err(|_| unavailable("Не удалось открыть сохранённый каталог браузера SoundCloud."))
+        .map_err(|_| {
+            unavailable(crate::tr!(
+                "provider.soundcloud.browser-storage-open-failed"
+            ))
+        })
 }
 
 fn with_browser<T>(
@@ -116,7 +120,7 @@ fn with_browser<T>(
     let mut context = WebContext::new(Some(profile.to_path_buf()));
     let target = target.map(str::to_owned);
     let window = LoginWindow::new(
-        WINDOW_TITLE,
+        crate::tr!("provider.soundcloud.window-title"),
         null_mut(),
         builder(WebViewBuilder::new_with_web_context(&mut context))
             .with_visible(false)
@@ -151,7 +155,7 @@ fn post_refresh(view: &WebView, url: &str, cancelled: &AtomicBool) -> Result<i32
         if Instant::now() >= deadline {
             return Err(ProviderError::new(
                 ErrorKind::Network,
-                "SoundCloud не ответил на обновление сеанса. Повторите проверку.",
+                crate::tr!("provider.soundcloud.renew-session-timeout"),
             ));
         }
         thread::sleep(PUMP_INTERVAL);
@@ -202,9 +206,9 @@ fn navigate_post(
         }
     };
     register().map_err(|error| {
-        unavailable(format!(
-            "Не удалось запросить обновление сеанса SoundCloud (WebView2 {}).",
-            error.code()
+        unavailable(crate::trf!(
+            "provider.soundcloud.renew-webview-failed",
+            code = error.code()
         ))
     })
 }
@@ -215,10 +219,11 @@ fn refresh_status(status: i32) -> Result<bool, ProviderError> {
         401 => Ok(false),
         408 | 425 | 429 | 500..=599 => Err(ProviderError::new(
             ErrorKind::Network,
-            format!("SoundCloud временно не обновил сеанс (HTTP {status}). Повторите проверку."),
+            crate::trf!("provider.soundcloud.renew-http-temporary", status),
         )),
-        _ => Err(unavailable(format!(
-            "SoundCloud не подтвердил обновление сеанса (HTTP {status}). Повторите проверку."
+        _ => Err(unavailable(crate::trf!(
+            "provider.soundcloud.renew-http-unverified",
+            status
         ))),
     }
 }

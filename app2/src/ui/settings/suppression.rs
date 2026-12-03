@@ -125,28 +125,32 @@ impl MainView {
     pub(super) fn suppression_settings(&self, interactive: bool, cx: &Context<Self>) -> Div {
         let open = self.suppression_open();
         let expanded = open.is_some();
-        let toggle = button("settings-suppression-toggle", "Меньше такого", 0)
-            .track_focus(&self.suppression.focus)
-            .aria_expanded(expanded)
-            .tab_stop(interactive)
-            .h(px(size::SM))
-            .px(px(space::SM))
-            .gap(px(space::SM))
-            .rounded(px(radius::CONTROL))
-            .text_size(px(text::CARD_TITLE))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child("Меньше такого")
-            .child(
-                Icon::new(if expanded {
-                    IconName::ChevronUp
-                } else {
-                    IconName::ChevronDown
-                })
-                .pixel_size(px(text::CAPTION)),
-            )
-            .when(interactive, |toggle| {
-                toggle.on_activate(cx.listener(|view, _, _, cx| view.toggle_suppression(cx)))
-            });
+        let toggle = button(
+            "settings-suppression-toggle",
+            crate::tr!("settings.suppression.title"),
+            0,
+        )
+        .track_focus(&self.suppression.focus)
+        .aria_expanded(expanded)
+        .tab_stop(interactive)
+        .h(px(size::SM))
+        .px(px(space::SM))
+        .gap(px(space::SM))
+        .rounded(px(radius::CONTROL))
+        .text_size(px(text::CARD_TITLE))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(crate::tr!("settings.suppression.title"))
+        .child(
+            Icon::new(if expanded {
+                IconName::ChevronUp
+            } else {
+                IconName::ChevronDown
+            })
+            .pixel_size(px(text::CAPTION)),
+        )
+        .when(interactive, |toggle| {
+            toggle.on_activate(cx.listener(|view, _, _, cx| view.toggle_suppression(cx)))
+        });
         div().child(
             div()
                 .id("settings-suppression")
@@ -166,15 +170,19 @@ impl MainView {
                     let enabled = interactive && !self.suppression.writing;
                     section
                         .when(self.suppression.writing, |section| {
-                            section
-                                .child(status("settings-suppression-saving", "Отменяем отметку…"))
+                            section.child(status(
+                                "settings-suppression-saving",
+                                crate::tr!("settings.suppression.undoing"),
+                            ))
                         })
                         .when_some(open.notice.as_ref(), |section, notice| match notice {
-                            Ok(()) => section
-                                .child(status("settings-suppression-saved", "Отметка отменена")),
+                            Ok(()) => section.child(status(
+                                "settings-suppression-saved",
+                                crate::tr!("settings.suppression.undone"),
+                            )),
                             Err(error) => section.child(suppression_error(
                                 "settings-suppression-write-error",
-                                format!("Не удалось отменить отметку. {error}"),
+                                crate::trf!("settings.suppression.undo-failed", error),
                             )),
                         })
                         .child(self.local_suppression_list(&open.local, enabled, cx))
@@ -191,61 +199,71 @@ impl MainView {
     ) -> Stateful<Div> {
         let next = local.next;
         let action_order = local.rows.len() as isize;
-        group("settings-suppression-local", "Mediadeka · треки", 1, cx)
-            .w_full()
-            .children(local.rows.iter().enumerate().map(|(index, item)| {
-                self.suppression_row(
-                    format!("settings-suppression-local-undo-{}", item.ordinal),
-                    &item.title,
-                    item.artist.as_deref(),
-                    index as isize,
-                    Action::UndoLocal(item.ordinal),
-                    enabled && !local.loading,
-                    cx,
-                )
-            }))
-            .when(
-                local.loading || (!local.loaded && local.error.is_none()),
-                |body| body.child(status("settings-suppression-local-loading", "Загрузка…")),
+        group(
+            "settings-suppression-local",
+            crate::tr!("settings.suppression.mediadeka"),
+            1,
+            cx,
+        )
+        .w_full()
+        .children(local.rows.iter().enumerate().map(|(index, item)| {
+            self.suppression_row(
+                format!("settings-suppression-local-undo-{}", item.ordinal),
+                &item.title,
+                item.artist.as_deref(),
+                index as isize,
+                Action::UndoLocal(item.ordinal),
+                enabled && !local.loading,
+                cx,
             )
-            .when(
-                local.loaded && !local.loading && local.rows.is_empty() && local.error.is_none(),
-                |body| {
-                    body.child(status(
-                        "settings-suppression-local-empty",
-                        "Нет скрытых треков",
-                    ))
-                },
-            )
-            .when_some(local.error.as_ref(), |body, error| {
-                body.child(suppression_error(
-                    "settings-suppression-local-error",
-                    format!("Не удалось загрузить список. {error}"),
+        }))
+        .when(
+            local.loading || (!local.loaded && local.error.is_none()),
+            |body| {
+                body.child(status(
+                    "settings-suppression-local-loading",
+                    crate::tr!("settings.suppression.loading"),
                 ))
-                .child(self.suppression_action(
-                    "settings-suppression-local-retry".into(),
-                    "Повторить",
-                    "Повторить загрузку скрытых треков Mediadeka".into(),
+            },
+        )
+        .when(
+            local.loaded && !local.loading && local.rows.is_empty() && local.error.is_none(),
+            |body| {
+                body.child(status(
+                    "settings-suppression-local-empty",
+                    crate::tr!("settings.suppression.no-tracks"),
+                ))
+            },
+        )
+        .when_some(local.error.as_ref(), |body, error| {
+            body.child(suppression_error(
+                "settings-suppression-local-error",
+                crate::trf!("settings.suppression.load-error", error),
+            ))
+            .child(self.suppression_action(
+                "settings-suppression-local-retry".into(),
+                crate::tr!("settings.suppression.retry"),
+                crate::tr!("settings.suppression.retry-local").into(),
+                action_order,
+                Action::MoreLocal(next),
+                enabled,
+                cx,
+            ))
+        })
+        .when(
+            local.error.is_none() && next.is_some() && !local.loading,
+            |body| {
+                body.child(self.suppression_action(
+                    "settings-suppression-local-more".into(),
+                    crate::tr!("settings.suppression.more"),
+                    crate::tr!("settings.suppression.more-local").into(),
                     action_order,
                     Action::MoreLocal(next),
                     enabled,
                     cx,
                 ))
-            })
-            .when(
-                local.error.is_none() && next.is_some() && !local.loading,
-                |body| {
-                    body.child(self.suppression_action(
-                        "settings-suppression-local-more".into(),
-                        "Показать ещё",
-                        "Показать ещё скрытые треки Mediadeka".into(),
-                        action_order,
-                        Action::MoreLocal(next),
-                        enabled,
-                        cx,
-                    ))
-                },
-            )
+            },
+        )
     }
 
     fn remote_suppression_lists(
@@ -254,19 +272,24 @@ impl MainView {
         enabled: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        group("settings-suppression-yandex", "Яндекс Музыка", 2, cx)
-            .w_full()
-            .when(open.profile.is_none(), |body| {
-                body.child(status(
-                    "settings-suppression-yandex-disconnected",
-                    "Подключите Яндекс Музыку, чтобы увидеть отметки сервиса",
-                ))
-            })
-            .when(open.profile.is_some(), |body| {
-                body.children([Kind::Track, Kind::Artist].into_iter().map(|kind| {
-                    self.remote_suppression_list(kind, &open.remote[kind_index(kind)], enabled, cx)
-                }))
-            })
+        group(
+            "settings-suppression-yandex",
+            crate::tr!("settings.suppression.yandex"),
+            2,
+            cx,
+        )
+        .w_full()
+        .when(open.profile.is_none(), |body| {
+            body.child(status(
+                "settings-suppression-yandex-disconnected",
+                crate::tr!("settings.suppression.connect-yandex"),
+            ))
+        })
+        .when(open.profile.is_some(), |body| {
+            body.children([Kind::Track, Kind::Artist].into_iter().map(|kind| {
+                self.remote_suppression_list(kind, &open.remote[kind_index(kind)], enabled, cx)
+            }))
+        })
     }
 
     fn remote_suppression_list(
@@ -279,37 +302,37 @@ impl MainView {
         let (id, heading, prefix, loading, empty, empty_label, error, action_label) = match kind {
             Kind::Track => (
                 "settings-suppression-yandex-tracks",
-                "Треки",
+                crate::tr!("settings.suppression.tracks"),
                 "settings-suppression-yandex-track",
                 "settings-suppression-yandex-tracks-loading",
                 "settings-suppression-yandex-tracks-empty",
-                "Нет скрытых треков",
+                crate::tr!("settings.suppression.no-tracks"),
                 "settings-suppression-yandex-tracks-error",
-                "скрытые треки Яндекс Музыки",
+                crate::tr!("settings.suppression.yandex-tracks"),
             ),
             Kind::Artist => (
                 "settings-suppression-yandex-artists",
-                "Исполнители",
+                crate::tr!("settings.suppression.artists"),
                 "settings-suppression-yandex-artist",
                 "settings-suppression-yandex-artists-loading",
                 "settings-suppression-yandex-artists-empty",
-                "Нет скрытых исполнителей",
+                crate::tr!("settings.suppression.no-artists"),
                 "settings-suppression-yandex-artists-error",
-                "скрытых исполнителей Яндекс Музыки",
+                crate::tr!("settings.suppression.yandex-artists"),
             ),
         };
         let body = group(id, heading, kind_index(kind) as isize, cx).pt(px(space::XS));
         match list {
-            None => body.child(status(loading, "Загрузка…")),
+            None => body.child(status(loading, crate::tr!("settings.suppression.loading"))),
             Some(Err(message)) => body
                 .child(suppression_error(
                     error,
-                    format!("Не удалось загрузить список. {message}"),
+                    crate::trf!("settings.suppression.load-error-message", message),
                 ))
                 .child(self.suppression_action(
                     format!("{prefix}-retry"),
-                    "Повторить",
-                    format!("Загрузить {action_label}"),
+                    crate::tr!("settings.suppression.retry"),
+                    crate::trf!("settings.suppression.load-category", action_label),
                     0,
                     Action::RetryRemote(kind),
                     enabled,
@@ -319,10 +342,27 @@ impl MainView {
             Some(Ok(list)) => {
                 body.children(list.rows.iter().take(list.visible).enumerate().map(
                     |(index, item)| {
+                        let subtitle;
+                        let (title, details) = if item.unavailable {
+                            let title = match kind {
+                                Kind::Track => crate::tr!("settings.suppression.unavailable-track"),
+                                Kind::Artist => {
+                                    crate::tr!("settings.suppression.unavailable-artist")
+                                }
+                            };
+                            subtitle =
+                                format!("{} · {}", ProviderId::YandexMusic.display_name(), item.id);
+                            (title, Some(subtitle.as_str()))
+                        } else {
+                            (
+                                item.title.as_str(),
+                                (!item.subtitle.is_empty()).then_some(item.subtitle.as_str()),
+                            )
+                        };
                         self.suppression_row(
                             format!("{prefix}-undo-{}", item.id),
-                            &item.title,
-                            (!item.subtitle.is_empty()).then_some(item.subtitle.as_str()),
+                            title,
+                            details,
                             index as isize,
                             Action::UndoRemote(kind, item.id.clone()),
                             enabled,
@@ -333,8 +373,8 @@ impl MainView {
                 .when(list.visible < list.rows.len(), |body| {
                     body.child(self.suppression_action(
                         format!("{prefix}-more"),
-                        "Показать ещё",
-                        format!("Показать ещё · {action_label}"),
+                        crate::tr!("settings.suppression.more"),
+                        crate::trf!("settings.suppression.more-category", action_label),
                         list.visible as isize,
                         Action::MoreRemote(kind),
                         enabled,
@@ -383,8 +423,8 @@ impl MainView {
             )
             .child(self.suppression_action(
                 id,
-                "Отменить",
-                format!("Отменить отметку «Меньше такого» · {title}"),
+                crate::tr!("settings.suppression.undo"),
+                crate::trf!("settings.suppression.undo-track", title),
                 order,
                 action,
                 enabled,
@@ -653,7 +693,7 @@ async fn undo_suppression(action: &Action, binding: Option<Account>) -> Result<b
                 .map_err(|error| error.to_string())
         }
         Action::UndoRemote(kind, id) => {
-            let binding = binding.ok_or("Подключение Яндекс Музыки изменилось.")?;
+            let binding = binding.ok_or(crate::tr!("settings.suppression.yandex-changed"))?;
             let kind = *kind;
             let id = id.clone();
             crate::runtime::network()

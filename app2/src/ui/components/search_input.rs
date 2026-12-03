@@ -136,12 +136,15 @@ impl RenderOnce for SearchInput {
         };
         let search = Icon::new(IconName::Search).pixel_size(px(glyph)).color(ink);
         let leading = match self.submit {
-            Some(submit) => {
-                icon_control("home-catalog-search", "Начать поиск музыки", 11, self.style)
-                    .child(search)
-                    .on_activate(submit)
-                    .into_any_element()
-            }
+            Some(submit) => icon_control(
+                "home-catalog-search",
+                crate::tr!("search.start"),
+                11,
+                self.style,
+            )
+            .child(search)
+            .on_activate(submit)
+            .into_any_element(),
             None => search.into_any_element(),
         };
         let clear_slot = div()
@@ -152,7 +155,7 @@ impl RenderOnce for SearchInput {
                 slot.child(
                     icon_control(
                         format!("{}-clear", self.id),
-                        "Очистить поиск",
+                        crate::tr!("search.clear"),
                         self.clear_order,
                         self.style,
                     )
@@ -228,11 +231,12 @@ impl GalleryInputs {
     pub(in crate::ui) fn new(cx: &mut Context<MainView>) -> Self {
         Self {
             global: cx.new(|cx| {
-                editor(GALLERY_GLOBAL, "Поиск по всей музыке", 140, cx)
-                    .short_placeholder("Поиск музыки")
+                editor(GALLERY_GLOBAL, crate::tr!("search.all-music"), 140, cx)
+                    .short_placeholder(crate::tr!("search.music"))
             }),
             local: cx.new(|cx| {
-                editor(GALLERY_LOCAL, "Поиск в плейлисте", 142, cx).short_placeholder("Поиск")
+                editor(GALLERY_LOCAL, crate::tr!("search.in-playlist"), 142, cx)
+                    .short_placeholder(crate::tr!("navigation.search"))
             }),
         }
     }

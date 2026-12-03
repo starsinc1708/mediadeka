@@ -11,12 +11,12 @@ use objc2_foundation::{NSObject, NSString, ns_string};
 
 use super::{TransportAvailability, TrayCommand};
 
-const ACTIONS: [(&str, TrayCommand); 5] = [
-    ("Воспроизвести / пауза", TrayCommand::TogglePlayback),
-    ("Предыдущий трек", TrayCommand::Previous),
-    ("Следующий трек", TrayCommand::Next),
-    ("Открыть Mediadeka", TrayCommand::Open),
-    ("Выйти из Mediadeka", TrayCommand::Quit),
+const ACTIONS: [TrayCommand; 5] = [
+    TrayCommand::TogglePlayback,
+    TrayCommand::Previous,
+    TrayCommand::Next,
+    TrayCommand::Open,
+    TrayCommand::Quit,
 ];
 
 define_class!(
@@ -30,7 +30,7 @@ define_class!(
         #[unsafe(method(dispatchMediadekaTrayCommand:))]
         fn dispatch(&self, item: &NSMenuItem) {
             let action = usize::try_from(item.tag()).ok().and_then(|tag| ACTIONS.get(tag));
-            if item.isEnabled() && let Some((_, command)) = action {
+            if item.isEnabled() && let Some(command) = action {
                 let _ = self.ivars().try_send(*command);
             }
         }
@@ -58,11 +58,11 @@ impl Tray {
         let menu = NSMenu::initWithTitle(NSMenu::alloc(thread), title);
         menu.setAutoenablesItems(false);
 
-        for (index, (label, command)) in ACTIONS.iter().enumerate() {
+        for (index, command) in ACTIONS.iter().enumerate() {
             let item = unsafe {
                 NSMenuItem::initWithTitle_action_keyEquivalent(
                     NSMenuItem::alloc(thread),
-                    &NSString::from_str(label),
+                    &NSString::from_str(command.label()),
                     Some(sel!(dispatchMediadekaTrayCommand:)),
                     ns_string!(""),
                 )
@@ -107,7 +107,7 @@ impl Tray {
     pub(super) fn set_transport_availability(&self, availability: TransportAvailability) {
         for item in self.menu.itemArray().iter() {
             if !item.isSeparatorItem()
-                && let Some((_, command)) = usize::try_from(item.tag())
+                && let Some(command) = usize::try_from(item.tag())
                     .ok()
                     .and_then(|tag| ACTIONS.get(tag))
             {

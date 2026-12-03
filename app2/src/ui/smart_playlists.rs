@@ -1,5 +1,7 @@
 mod editor;
 
+use crate::tr;
+
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{Context, Div, Task, Window, div, prelude::*, px};
@@ -27,6 +29,10 @@ pub(super) struct SmartPlaylistsUi {
 }
 
 impl SmartPlaylistsUi {
+    pub(in crate::ui) fn refresh_language(&self, cx: &mut Context<MainView>) {
+        self.editor.refresh_language(cx);
+    }
+
     pub(super) fn new(cx: &mut Context<MainView>) -> Self {
         Self {
             definitions: Vec::new(),
@@ -253,8 +259,8 @@ impl MainView {
         div().child(
             ControlVariant::TextAction
                 .text_button(
-                    Button::new("smart-playlist-create", "Умный плейлист")
-                        .accessible_name("Создать умный плейлист")
+                    Button::new("smart-playlist-create", tr!("smart-playlist.title"))
+                        .accessible_name(tr!("smart-playlist.create"))
                         .variant(Variant::Subtle)
                         .size(Size::Xs)
                         .tab_order(27)
@@ -297,7 +303,10 @@ impl MainView {
             .children(self.smart_definition_issue(cx))
             .when(entries.peek().is_some(), |section| {
                 section
-                    .child(heading("smart-playlists-heading", "Умные плейлисты").text_size(px(16.)))
+                    .child(
+                        heading("smart-playlists-heading", tr!("smart-playlist.heading"))
+                            .text_size(px(16.)),
+                    )
                     .child(
                         div()
                             .flex()
@@ -330,7 +339,7 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Div {
         let playlist = self.smart_playlist();
-        let name = playlist.map_or("Умный плейлист", |playlist| {
+        let name = playlist.map_or(tr!("smart-playlist.title"), |playlist| {
             playlist.name.as_str()
         });
         div()
@@ -352,7 +361,7 @@ impl MainView {
                 header.child(self.smart_detail_actions(playlist, cx))
             })
             .when(self.smart_playlists.read.is_some(), |header| {
-                header.child(status("smart-playlist-loading", "Загружаем плейлист…"))
+                header.child(status("smart-playlist-loading", tr!("playlist.loading")))
             })
             .children(self.smart_editor(window, cx))
             .children(self.smart_definition_issue(cx))
@@ -371,7 +380,7 @@ impl MainView {
                     row.child(
                         ControlVariant::TextAction
                             .text_button(
-                                Button::new("smart-playlist-retry", "Повторить")
+                                Button::new("smart-playlist-retry", tr!("action.retry"))
                                     .size(Size::Xs)
                                     .tab_order(28),
                                 self.glass_controls(cx),

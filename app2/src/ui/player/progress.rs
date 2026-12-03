@@ -106,7 +106,7 @@ impl Render for Progress {
             enabled: seekable && duration.is_some_and(|duration| duration > 0.),
         };
         let seek_id = "player-progress";
-        let seek_title = "Позиция воспроизведения";
+        let seek_title = crate::tr!("player.position");
         let position_preview = self
             .preview
             .zip(duration)

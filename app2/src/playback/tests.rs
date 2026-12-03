@@ -338,7 +338,7 @@ fn playlist_shuffle_starts_with_an_available_occurrence() {
 
     playback.play_shuffled(vec![entry(0, None)]);
     assert_eq!(playback.current().unwrap().index, current);
-    assert_eq!(playback.error(), Some(super::UNAVAILABLE_TRACK));
+    assert_eq!(playback.error(), Some("Звук этой записи недоступен."));
 
     playback.play(vec![make(1), make(2), make(3)], 1);
     assert!(playback.shuffle());

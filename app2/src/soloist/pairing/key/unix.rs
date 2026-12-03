@@ -7,12 +7,16 @@ use std::{
 
 use crate::storage::Store;
 
-const SAVE_ERROR: &str = "Не удалось защитить ключ Spotify Soloist в системном хранилище.";
-const READ_ERROR: &str = "Не удалось прочитать ключ Spotify Soloist из системного хранилища.";
+fn save_error() -> &'static str {
+    crate::tr!("soloist.key-system-save-failed")
+}
+fn read_error() -> &'static str {
+    crate::tr!("soloist.key-system-read-failed")
+}
 
 pub(in crate::soloist::pairing) fn save(path: &Path, key: &str) -> Result<(), String> {
     let mut random = [0; 16];
-    getrandom::fill(&mut random).map_err(|_| SAVE_ERROR)?;
+    getrandom::fill(&mut random).map_err(|_| save_error())?;
     let reference = random
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -29,7 +33,7 @@ pub(in crate::soloist::pairing) fn save(path: &Path, key: &str) -> Result<(), St
         });
     if written.is_err() {
         let _ = Store::delete_soloist_key(&reference);
-        return Err(SAVE_ERROR.into());
+        return Err(save_error().into());
     }
     Ok(())
 }
@@ -37,7 +41,7 @@ pub(in crate::soloist::pairing) fn save(path: &Path, key: &str) -> Result<(), St
 pub(in crate::soloist::pairing) fn load(path: &Path) -> Result<String, String> {
     Store::read_soloist_key(&read_reference(path)?)
         .map_err(|error| error.to_string())?
-        .ok_or_else(|| READ_ERROR.into())
+        .ok_or_else(|| read_error().into())
 }
 
 pub(in crate::soloist::pairing) fn discard(path: &Path) {
@@ -70,9 +74,9 @@ fn read_reference(path: &Path) -> Result<String, String> {
     let mut reference = String::new();
     File::open(path)
         .and_then(|file| file.take(33).read_to_string(&mut reference))
-        .map_err(|_| READ_ERROR)?;
+        .map_err(|_| read_error())?;
     if reference.len() != 32 || !reference.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(READ_ERROR.into());
+        return Err(read_error().into());
     }
     Ok(reference)
 }

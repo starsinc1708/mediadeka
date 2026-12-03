@@ -151,7 +151,7 @@ impl Daemon {
                 Err(TryLockError::Error(error)) => return Err(failed(error)),
             }
             if Instant::now() >= deadline {
-                return Err("Локальный процесс Spotify Soloist не подтвердил вход.".into());
+                return Err(crate::tr!("soloist.daemon-sign-in-unconfirmed").into());
             }
             thread::sleep(POLL);
         }
@@ -172,11 +172,11 @@ fn await_ready(
         check(cancelled)?;
         if let Some(status) = child.try_wait().map_err(failed)? {
             return Err(if status.code() == Some(10) {
-                "Срок действия установленной сборки Soloist истёк.".into()
+                crate::tr!("soloist.build-expired").into()
             } else {
-                format!(
-                    "Spotify Soloist завершился перед подтверждением входа. Код {}.",
-                    status.code().unwrap_or_default()
+                crate::trf!(
+                    "soloist.daemon-exited-early",
+                    code = status.code().unwrap_or_default()
                 )
             });
         }
@@ -184,7 +184,7 @@ fn await_ready(
             return Ok(endpoint);
         }
         if Instant::now() >= deadline {
-            return Err("Локальный процесс Spotify Soloist не подтвердил вход.".into());
+            return Err(crate::tr!("soloist.daemon-sign-in-unconfirmed").into());
         }
         thread::sleep(POLL);
     }
@@ -226,7 +226,7 @@ fn endpoint(data: &Path) -> Result<SocketAddr, String> {
     let port = fs::read_to_string(data.join("ws.port")).map_err(failed)?;
     let port = port.trim().parse::<u16>().map_err(failed)?;
     if !address.is_loopback() || port == 0 {
-        return Err("Soloist не вернул локальный адрес.".into());
+        return Err(crate::tr!("soloist.daemon-address-missing").into());
     }
     Ok(SocketAddr::new(address, port))
 }
@@ -290,14 +290,14 @@ impl Job {
 
 fn check(cancelled: &AtomicBool) -> Result<(), String> {
     if cancelled.load(Ordering::Acquire) {
-        Err("Запуск Spotify Soloist отменён.".into())
+        Err(crate::tr!("soloist.daemon-start-cancelled").into())
     } else {
         Ok(())
     }
 }
 
 fn failed(error: impl std::fmt::Display) -> String {
-    format!("Не удалось запустить Spotify Soloist. {error}")
+    crate::trf!("soloist.daemon-start-failed", error)
 }
 
 #[cfg(test)]

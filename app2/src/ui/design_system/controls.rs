@@ -88,7 +88,7 @@ pub(in crate::ui) fn action_cluster(
         .id(id)
         .accessibility_id(id)
         .role(gpui::Role::Group)
-        .aria_label("Дополнительные действия")
+        .aria_label(crate::tr!("action.more"))
         .flex()
         .items_center()
         .flex_none()

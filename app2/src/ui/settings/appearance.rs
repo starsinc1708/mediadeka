@@ -69,7 +69,7 @@ impl MainView {
             .id("appearance-palette-group")
             .accessibility_id("appearance-palette-group")
             .role(Role::RadioGroup)
-            .aria_label("Палитра Fluid Glass")
+            .aria_label(crate::tr!("settings.palette.heading"))
             .flex()
             .flex_wrap()
             .items_center()
@@ -80,7 +80,7 @@ impl MainView {
                     .w(px(if compact { 118. } else { 150. }))
                     .text_size(px(12.))
                     .text_color(palette.dimmed())
-                    .child("Палитра Fluid Glass"),
+                    .child(crate::tr!("settings.palette.heading")),
             );
         for (index, choice) in GlassPalette::ALL.into_iter().enumerate() {
             let selected = self.appearance.palette == choice;
@@ -110,7 +110,7 @@ impl MainView {
                 div()
                     .text_size(px(13.))
                     .text_color(palette.dimmed())
-                    .child("Fluid Glass меняет палитру сразу."),
+                    .child(crate::tr!("settings.palette.instant")),
             )
             .child(palette_row)
             .child(self.track_density_control(cx))
@@ -149,9 +149,9 @@ impl MainView {
         });
         if !self.fluid_high_contrast(cx) {
             section = section.child(div().text_size(px(12.)).text_color(palette.dimmed()).child(
-                format!(
-                    "Действует: {}. Авто берёт цвета текущей обложки.",
-                    self.appearance.palette.label()
+                crate::trf!(
+                    "settings.palette.active",
+                    palette = self.appearance.palette.label()
                 ),
             ));
         }
@@ -169,7 +169,7 @@ impl MainView {
                 div()
                     .text_size(px(13.))
                     .text_color(secondary())
-                    .child("Плотность треков"),
+                    .child(crate::tr!("settings.palette.density")),
             )
             .children(
                 TrackDensity::ALL
@@ -200,7 +200,7 @@ impl MainView {
                 div()
                     .text_size(px(13.))
                     .text_color(secondary())
-                    .child("Колонки треков"),
+                    .child(crate::tr!("settings.palette.columns")),
             )
             .children(
                 TrackColumn::ALL
@@ -208,10 +208,10 @@ impl MainView {
                     .enumerate()
                     .map(|(index, column)| {
                         let label = match column {
-                            TrackColumn::Artist => "Исполнитель",
-                            TrackColumn::Album => "Альбом",
-                            TrackColumn::Date => "Дата",
-                            TrackColumn::Source => "Площадка",
+                            TrackColumn::Artist => crate::tr!("settings.palette.artist"),
+                            TrackColumn::Album => crate::tr!("settings.palette.album"),
+                            TrackColumn::Date => crate::tr!("settings.palette.date"),
+                            TrackColumn::Source => crate::tr!("settings.palette.service"),
                         };
                         Chip::new(format!("appearance-column-{}", column.as_str()), label)
                             .size(Size::Sm)

@@ -53,7 +53,7 @@ pub(super) fn restore(
     if session.profile.name != expected_user {
         return Err(ProviderError::new(
             ErrorKind::Expired,
-            "Учётные данные OpenSubsonic относятся к другому пользователю.",
+            crate::tr!("provider.opensubsonic.other-user"),
         ));
     }
     Ok(session)
@@ -69,7 +69,7 @@ fn confirm(client: Client, cancelled: &AtomicBool) -> Result<Session, ProviderEr
                     if error.kind == ErrorKind::Unavailable {
                         ProviderError::new(
                             ErrorKind::Unavailable,
-                            "Сервер не подтвердил владельца API-ключа. Подключитесь по паролю.",
+                            crate::tr!("provider.opensubsonic.api-key-unverified"),
                         )
                     } else {
                         error
@@ -119,7 +119,7 @@ fn server(address: &str) -> Result<Url, ProviderError> {
     let invalid = || {
         ProviderError::new(
             ErrorKind::InvalidInput,
-            "Укажите адрес HTTPS или локальный HTTP-адрес сервера OpenSubsonic.",
+            crate::tr!("provider.opensubsonic.origin-required"),
         )
     };
     if input.len() > 2048 || input.chars().any(char::is_control) || input.contains('\\') {
@@ -200,7 +200,7 @@ impl Client {
         if !valid {
             return Err(ProviderError::new(
                 ErrorKind::InvalidInput,
-                "Заполните данные для входа в OpenSubsonic.",
+                crate::tr!("provider.opensubsonic.credentials-required"),
             ));
         }
         Ok(Self {
@@ -367,7 +367,7 @@ fn api_error(error: &Value) -> ProviderError {
         41..=43 | 50 => ErrorKind::Rejected,
         _ => ErrorKind::Unavailable,
     };
-    ProviderError::new(kind, format!("OpenSubsonic вернул ошибку API {code}."))
+    ProviderError::new(kind, crate::trf!("provider.opensubsonic.api-error", code))
 }
 
 #[derive(Clone)]

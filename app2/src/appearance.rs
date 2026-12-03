@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{storage::Store, visual::VisualSettings};
+use crate::{localization::Locale, storage::Store, visual::VisualSettings};
 
 mod lyrics;
 pub(crate) use lyrics::{LyricsFont, LyricsTextSize, LyricsTypography};
@@ -138,9 +138,9 @@ impl GlassPalette {
         }
     }
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Auto => "Авто по обложке",
+            Self::Auto => crate::tr!("settings.palette.auto"),
             Self::Solar => "Solar",
             Self::Abyss => "Abyss",
             Self::Ultraviolet => "Ultraviolet",
@@ -170,39 +170,55 @@ pub struct Appearance {
     pub(crate) lyrics: LyricsTypography,
 }
 
-static PRELOADED: std::sync::OnceLock<Appearance> = std::sync::OnceLock::new();
+#[derive(Clone, Copy, Default)]
+pub(crate) struct StartupPreferences {
+    pub(crate) appearance: Appearance,
+    pub(crate) language: Locale,
+}
 
-impl Appearance {
-    pub fn load() -> Self {
-        match Store::open_default().and_then(|store| store.appearance()) {
-            Ok(Some(appearance)) => appearance,
-            Ok(None) => Self::default(),
+static PRELOADED: std::sync::OnceLock<StartupPreferences> = std::sync::OnceLock::new();
+
+impl StartupPreferences {
+    fn load() -> Self {
+        let store = match Store::open_default() {
+            Ok(store) => store,
             Err(error) => {
-                eprintln!("Не удалось прочитать сохранённое оформление: {error}");
-                Self::default()
+                eprintln!("Не удалось открыть профиль Mediadeka: {error}");
+                return Self::default();
             }
+        };
+        let appearance = store.appearance().unwrap_or_else(|error| {
+            eprintln!("Не удалось прочитать сохранённое оформление: {error}");
+            None
+        });
+        let language = store.interface_language().unwrap_or_else(|error| {
+            eprintln!("Не удалось прочитать язык интерфейса: {error}");
+            Locale::default()
+        });
+        Self {
+            appearance: appearance.unwrap_or_default(),
+            language,
         }
     }
 
-    pub fn preload() {
+    pub(crate) fn preload() {
         #[cfg(test)]
         if std::env::var_os("MEDIADEKA_NATIVE_E2E").is_none() {
             return;
         }
-        if PRELOADED.get().is_some() {
-            return;
+        if PRELOADED.get().is_none() {
+            let loaded = crate::runtime::wait(crate::runtime::database().spawn(Self::load));
+            let _ = PRELOADED.set(loaded);
         }
-        let loaded = crate::runtime::wait(crate::runtime::database().spawn(Self::load));
-        let _ = PRELOADED.set(loaded);
     }
 
-    pub fn startup() -> Self {
-        let mut appearance = PRELOADED.get().copied().unwrap_or_else(Self::load);
+    pub(crate) fn startup() -> Self {
+        let mut preferences = PRELOADED.get().copied().unwrap_or_else(Self::load);
         if let Some(palette) = GlassPalette::env_override() {
-            appearance.palette = palette;
+            preferences.appearance.palette = palette;
         }
-        appearance.visual = appearance.visual.with_env();
-        appearance
+        preferences.appearance.visual = preferences.appearance.visual.with_env();
+        preferences
     }
 }
 

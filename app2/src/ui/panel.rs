@@ -102,7 +102,7 @@ fn panel_icon_action(
         .when(!enabled, |button| {
             button
                 .opacity(0.5)
-                .aria_description("Недоступно")
+                .aria_description(crate::tr!("status.unavailable"))
                 .tab_stop(false)
                 .cursor_default()
         })
@@ -638,7 +638,7 @@ impl MainView {
             .id("right-panel")
             .accessibility_id("right-panel")
             .role(Role::Group)
-            .aria_label("Правая панель")
+            .aria_label(crate::tr!("panel.right"))
             .track_focus(&self.panel.focus)
             .tab_index(TAB_GROUP)
             .tab_group()
@@ -719,7 +719,7 @@ impl MainView {
                     .id("right-panel-tabs")
                     .accessibility_id("right-panel-tabs")
                     .role(Role::TabList)
-                    .aria_label("Разделы панели")
+                    .aria_label(crate::tr!("panel.tabs"))
                     .relative()
                     .flex()
                     .flex_1()
@@ -736,21 +736,21 @@ impl MainView {
                             .child(self.panel_tab(
                                 PanelTab::Queue,
                                 "right-panel-queue",
-                                "Очередь",
+                                crate::tr!("panel.queue"),
                                 591,
                                 cx,
                             ))
                             .child(self.panel_tab(
                                 PanelTab::Track,
                                 "right-panel-track",
-                                "Трек",
+                                crate::tr!("panel.track"),
                                 592,
                                 cx,
                             ))
                             .child(self.panel_tab(
                                 PanelTab::Lyrics,
                                 "right-panel-lyrics",
-                                "Текст",
+                                crate::tr!("panel.lyrics"),
                                 593,
                                 cx,
                             )),
@@ -779,13 +779,13 @@ impl MainView {
         });
         panel_icon_action(
             "right-panel-close",
-            "Закрыть панель",
+            crate::tr!("panel.close"),
             IconName::X,
             594,
             self.glass_controls(cx),
             true,
         )
-        .tooltip(guise::tooltip("Закрыть панель · Esc"))
+        .tooltip(guise::tooltip(crate::tr!("panel.close-shortcut")))
         .on_activate(close)
         .into_any_element()
     }

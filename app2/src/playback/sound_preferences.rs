@@ -17,7 +17,7 @@ pub(crate) struct SoundPreferences {
 impl SoundPreferences {
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
         if self.transitions.crossfade_secs > TransitionPreferences::MAX_CROSSFADE {
-            return Err("Длительность сведения должна быть от 0 до 12 секунд.");
+            return Err(crate::tr!("settings.crossfade-range"));
         }
         self.equalizer.validate()
     }
@@ -41,7 +41,7 @@ impl EqualizerSettings {
 
     fn validate(&self) -> Result<(), &'static str> {
         if self.presets.len() > MAX_PRESETS || self.outputs.len() > MAX_OUTPUTS {
-            return Err("Доступно до 12 пресетов и 32 привязок к аудиовыходам.");
+            return Err(crate::tr!("settings.eq-limit"));
         }
         for (name, bands) in &self.presets {
             if name.trim() != name
@@ -49,10 +49,10 @@ impl EqualizerSettings {
                 || name.chars().count() > 48
                 || name.chars().any(char::is_control)
             {
-                return Err("Введите название пресета длиной от 1 до 48 знаков.");
+                return Err(crate::tr!("settings.eq-name-length"));
             }
             if !bands.iter().all(|band| band.is_valid()) {
-                return Err("Допустимы 20–20 000 Гц, −12…12 дБ и Q от 0,1 до 12.");
+                return Err(crate::tr!("settings.eq-range"));
             }
         }
         if self.outputs.iter().any(|(output, preset)| {
@@ -62,7 +62,7 @@ impl EqualizerSettings {
                 || output.starts_with("dlna:")
                 || !self.presets.contains_key(preset)
         }) {
-            return Err("Некорректная привязка пресета к аудиовыходу.");
+            return Err(crate::tr!("settings.eq-invalid-output"));
         }
         Ok(())
     }

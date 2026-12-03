@@ -13,42 +13,52 @@ use super::super::{LibraryTab, Page};
 pub(super) struct Destination {
     pub(super) page: Page,
     pub(super) id: &'static str,
-    pub(super) label: &'static str,
+    pub(super) label_key: &'static str,
     pub(super) glyph: IconName,
 }
 
 impl Destination {
-    const fn new(page: Page, id: &'static str, label: &'static str, glyph: IconName) -> Self {
+    const fn new(page: Page, id: &'static str, label_key: &'static str, glyph: IconName) -> Self {
         Self {
             page,
             id,
-            label,
+            label_key,
             glyph,
         }
     }
 
     const fn library(tab: LibraryTab, id: &'static str, glyph: IconName) -> Self {
-        Self::new(tab.page(), id, tab.label(), glyph)
+        Self::new(tab.page(), id, tab.label_key(), glyph)
     }
 }
 
 pub(super) const PRIMARY: [Destination; 3] = [
-    Destination::new(Page::Home, "home-page", "Главная", IconName::House),
-    Destination::new(Page::Search, "home-search-page", "Поиск", IconName::Search),
-    Destination::new(Page::History, "home-history", "История", IconName::History),
+    Destination::new(Page::Home, "home-page", "navigation.home", IconName::House),
+    Destination::new(
+        Page::Search,
+        "home-search-page",
+        "navigation.search",
+        IconName::Search,
+    ),
+    Destination::new(
+        Page::History,
+        "home-history",
+        "navigation.history",
+        IconName::History,
+    ),
 ];
 const PLAYLISTS: Destination =
     Destination::library(LibraryTab::Playlists, "home-playlists", IconName::ListMusic);
 pub(super) const SETTINGS: Destination = Destination::new(
     Page::Settings,
     "home-settings",
-    "Настройки",
+    "navigation.settings",
     IconName::Settings,
 );
 const TRACKS_COMPACT: Destination = Destination::new(
     Page::Tracks,
     "studio-library",
-    "Медиатека",
+    "navigation.library",
     IconName::Library,
 );
 const COMPACT_LIBRARY: [Destination; 2] = [TRACKS_COMPACT, PLAYLISTS];

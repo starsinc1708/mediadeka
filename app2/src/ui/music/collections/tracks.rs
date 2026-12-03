@@ -37,18 +37,31 @@ use super::list::{BUTTON_BORDER, COLUMN_HEADER_HEIGHT, ROW_INSET, Table};
 pub(super) const TRACK_ACTION_WIDTH: f32 = 40.;
 
 const SORTS: [(LibrarySort, &str, &str); 4] = [
-    (LibrarySort::Title, "track-sort-title", "Название"),
+    (
+        LibrarySort::Title,
+        "track-sort-title",
+        "library.title-column",
+    ),
     (
         LibrarySort::Recent,
         "track-sort-recent",
-        "По дате добавления",
+        "library.sort-date",
     ),
-    (LibrarySort::Artist, "track-sort-artist", "Исполнитель"),
-    (LibrarySort::Album, "track-sort-album", "Альбом"),
+    (
+        LibrarySort::Artist,
+        "track-sort-artist",
+        "library.artist-column",
+    ),
+    (LibrarySort::Album, "track-sort-album", "track.album"),
 ];
 const FORMATS: [(bool, &str, &str, IconName); 2] = [
-    (true, "tracks-compact", "Компактный", IconName::AlignJustify),
-    (false, "tracks-list", "Список", IconName::List),
+    (
+        true,
+        "tracks-compact",
+        "library.layout-compact",
+        IconName::AlignJustify,
+    ),
+    (false, "tracks-list", "library.layout-list", IconName::List),
 ];
 
 #[derive(Clone, Copy)]
@@ -62,10 +75,10 @@ enum Column {
 impl Column {
     fn label(self) -> &'static str {
         match self {
-            Self::Album => "Альбом",
-            Self::Artist => "Исполнители",
-            Self::Source => "Площадки",
-            Self::Duration => "Время",
+            Self::Album => crate::tr!("track.album"),
+            Self::Artist => crate::tr!("library.artists"),
+            Self::Source => crate::tr!("library.services-column"),
+            Self::Duration => crate::tr!("library.duration-column"),
         }
     }
 
@@ -153,7 +166,10 @@ impl MainView {
     pub(super) fn track_table_header(&self, width: f32, cx: &Context<Self>) -> Div {
         let table = self.tracks_table_geometry(width);
         let columns = table.columns;
-        let title = div().flex_1().min_w_0().child("Название");
+        let title = div()
+            .flex_1()
+            .min_w_0()
+            .child(crate::tr!("library.title-column"));
         div()
             .h(px(COLUMN_HEADER_HEIGHT))
             .w_full()
@@ -185,7 +201,7 @@ impl MainView {
 
     fn track_column_header(&self, column: Column, width: f32, cx: &Context<Self>) -> Div {
         let label = column.label();
-        let name = format!("Изменить ширину колонки «{label}»");
+        let name = crate::trf!("library.resize-column", label);
         let control = button(
             format!("track-column-{label}"),
             name.clone(),
@@ -292,15 +308,19 @@ impl MainView {
         } else {
             ControlVariant::GhostIcon
                 .paint(
-                    button("tracks-search-trigger", "Искать в треках", 30)
-                        .track_focus(&self.music.tracks_search_focus)
-                        .size(px(32.))
-                        .justify_center()
-                        .when(query_active, |button| {
-                            button.aria_description("Поиск активен")
-                        })
-                        .tooltip(guise::tooltip("Искать в треках · Ctrl+F"))
-                        .child(Icon::new(IconName::Search).pixel_size(px(17.))),
+                    button(
+                        "tracks-search-trigger",
+                        crate::tr!("library.track-search"),
+                        30,
+                    )
+                    .track_focus(&self.music.tracks_search_focus)
+                    .size(px(32.))
+                    .justify_center()
+                    .when(query_active, |button| {
+                        button.aria_description(crate::tr!("library.search-active"))
+                    })
+                    .tooltip(guise::tooltip(crate::tr!("library.track-search-hotkey")))
+                    .child(Icon::new(IconName::Search).pixel_size(px(17.))),
                     material,
                     ControlState {
                         active: query_active,
@@ -322,7 +342,7 @@ impl MainView {
             .id("tracks-toolbar")
             .accessibility_id("tracks-toolbar")
             .role(Role::Toolbar)
-            .aria_label("Поиск и фильтры треков")
+            .aria_label(crate::tr!("library.track-search-and-filters"))
             .flex()
             .items_center()
             .gap(px(6.))
@@ -368,7 +388,7 @@ impl MainView {
             .id("track-source-filters")
             .accessibility_id("track-source-filters")
             .role(Role::Group)
-            .aria_label("Площадки и скачанные треки")
+            .aria_label(crate::tr!("library.track-source-and-downloads"))
             .flex()
             .flex_none()
             .items_center()
@@ -426,7 +446,7 @@ impl MainView {
 
     fn track_download_filter(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
         let active = self.music.collections.location.downloaded;
-        let label = "Только скачанные";
+        let label = crate::tr!("library.downloads-only");
         ControlVariant::GhostIcon
             .paint(
                 button("library-downloaded", label, 40)
@@ -552,7 +572,7 @@ impl MainView {
         let opened = menu.cursor.is_some();
         let material = self.glass_controls(cx);
         let full = width >= 850.;
-        let label = format!("Сортировка и формат · {}", current.label());
+        let label = crate::trf!("library.sort-and-format-current", label = current.label());
         let trigger = overlay::dropdown_trigger(
             button("tracks-sort-trigger", label.clone(), 41)
                 .track_focus(&self.music.library_filters_focus.clone().tab_index(41))
@@ -599,7 +619,11 @@ impl MainView {
                             (id, label, Some(icon), compact == value)
                         }));
                 let panel = layout
-                    .frame("tracks-sort-menu", "Сортировка и формат", material)
+                    .frame(
+                        "tracks-sort-menu",
+                        crate::tr!("library.sort-and-format"),
+                        material,
+                    )
                     .track_focus(&menu.focus)
                     .on_action(cx.listener(|view, _: &Escape, window, cx| {
                         view.dismiss_collection_menu(window, cx);
@@ -629,8 +653,9 @@ impl MainView {
                         cx.notify();
                         cx.stop_propagation();
                     }))
-                    .child(heading("Сортировка"))
+                    .child(heading(crate::tr!("library.sort")))
                     .children(rows.enumerate().map(|(index, (id, title, icon, checked))| {
+                        let title = crate::localization::text(title);
                         let item = button(id, title, 0)
                             .tab_stop(false)
                             .role(Role::MenuItem)
@@ -640,7 +665,7 @@ impl MainView {
                             .when(index == SORTS.len(), |section| {
                                 section
                                     .child(layout.rule(overlay::menu_colors(material).1))
-                                    .child(heading("Формат библиотеки"))
+                                    .child(heading(crate::tr!("library.layout")))
                             })
                             .child(
                                 overlay::menu_value(

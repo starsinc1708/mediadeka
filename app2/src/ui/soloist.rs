@@ -105,7 +105,7 @@ impl SoloistUi {
         let key = cx.new(|cx| {
             TextInput::new(cx)
                 .id("soloist-key")
-                .placeholder("Ключ Spotify Soloist")
+                .placeholder(crate::tr!("soloist.key"))
                 .password(true)
                 .tab_order(710)
         });
@@ -331,7 +331,7 @@ impl MainView {
             (Some(Readiness::Installed { .. }), Some(account)) => {
                 let key = self.soloist.key.read(cx).text().trim().to_owned();
                 if key.is_empty() {
-                    self.soloist.issue = Some("Введите ключ Spotify Soloist.".into());
+                    self.soloist.issue = Some(crate::tr!("soloist.key-required").into());
                     self.soloist
                         .key
                         .update(cx, |field, cx| field.focus(window, cx));

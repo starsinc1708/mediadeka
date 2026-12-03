@@ -81,9 +81,7 @@ async fn run(id: StoreId, action: Action, cancelled: &AtomicBool, cx: &mut Async
         .majorVersion
         < 14
     {
-        return Err(unavailable(
-            "Для отдельного профиля SoundCloud нужна macOS 14 или новее.",
-        ));
+        return Err(unavailable(crate::tr!("soundcloud.browser-os")));
     }
     check_cancelled(cancelled)?;
     match action {
@@ -149,9 +147,7 @@ async fn run_window(
     let result = if let Some(view) = window_view(window, cx).filter(|view| uses_store(view, &id)) {
         wait_for_cookie(&view, window, expired, &terminated, cancelled, cx).await
     } else {
-        Err(unavailable(
-            "WKWebView не открыл отдельное хранилище SoundCloud.",
-        ))
+        Err(unavailable(crate::tr!("soundcloud.browser-storage")))
     };
     for popup in popups.take() {
         close_window(popup, cx);
@@ -176,7 +172,7 @@ fn open_window(
     cx.open_window(
         WindowOptions {
             titlebar: Some(TitlebarOptions {
-                title: Some("Вход в SoundCloud — Mediadeka".into()),
+                title: Some(crate::tr!("soundcloud.browser-title").into()),
                 ..Default::default()
             }),
             show: visible,
@@ -188,7 +184,7 @@ fn open_window(
             cx.new(|_| BrowserWindow { view })
         },
     )
-    .map_err(|_| unavailable("Не удалось открыть окно входа SoundCloud."))
+    .map_err(|_| unavailable(crate::tr!("soundcloud.browser-window")))
 }
 
 fn window_view(window: WindowHandle<BrowserWindow>, cx: &mut AsyncApp) -> Option<Rc<WebView>> {
@@ -236,21 +232,19 @@ async fn wait_for_cookie(
         REFRESH_TIMEOUT
     } else {
         view.load_url(SIGN_IN)
-            .map_err(|_| unavailable("Не удалось загрузить страницу входа SoundCloud."))?;
+            .map_err(|_| unavailable(crate::tr!("soundcloud.browser-load")))?;
         LOGIN_TIMEOUT
     };
     let deadline = Instant::now() + timeout;
     loop {
         check_cancelled(cancelled)?;
         if terminated.get() {
-            return Err(unavailable(
-                "Веб-процесс SoundCloud завершился. Повторите вход.",
-            ));
+            return Err(unavailable(crate::tr!("soundcloud.browser-process")));
         }
         if window.update(cx, |_, _, _| ()).is_err() {
             return Err(ProviderError {
                 kind: ErrorKind::Cancelled,
-                message: "Окно входа SoundCloud закрыто.".into(),
+                message: crate::tr!("soundcloud.browser-closed").into(),
             });
         }
         let (current, _) = session(view, cx).await?;
@@ -266,7 +260,7 @@ async fn wait_for_cookie(
             } else {
                 Err(ProviderError {
                     kind: ErrorKind::Network,
-                    message: "Истекло время входа в SoundCloud.".into(),
+                    message: crate::tr!("soundcloud.browser-timeout").into(),
                 })
             };
         }
@@ -283,7 +277,7 @@ fn post_refresh(view: &WebView) -> Result<(), ProviderError> {
     // jar in WebKit. It contains no externally supplied headers or credentials.
     unsafe { view.webview().loadRequest(&request) }
         .map(|_| ())
-        .ok_or_else(|| unavailable("Не удалось обновить сеанс SoundCloud."))
+        .ok_or_else(|| unavailable(crate::tr!("soundcloud.browser-refresh")))
 }
 
 async fn session(view: &WebView, cx: &AsyncApp) -> Result<(Option<String>, bool), ProviderError> {
@@ -323,7 +317,7 @@ async fn session(view: &WebView, cx: &AsyncApp) -> Result<(Option<String>, bool)
     }
     await_webkit(&receive, cx)
         .await
-        .ok_or_else(|| unavailable("Не удалось проверить сеанс SoundCloud."))
+        .ok_or_else(|| unavailable(crate::tr!("soundcloud.browser-check-session")))
 }
 
 async fn remove_store(id: StoreId, cx: &AsyncApp) -> Result<(), ProviderError> {
@@ -331,14 +325,12 @@ async fn remove_store(id: StoreId, cx: &AsyncApp) -> Result<(), ProviderError> {
     WebView::fetch_data_store_identifiers(move |ids| {
         let _ = found.try_send(ids.contains(&id));
     })
-    .map_err(|_| unavailable("Не удалось проверить профили браузера SoundCloud."))?;
+    .map_err(|_| unavailable(crate::tr!("soundcloud.browser-check-profiles")))?;
     match await_webkit(&stores, cx).await {
         Some(false) => return Ok(()),
         Some(true) => {}
         None => {
-            return Err(unavailable(
-                "Не удалось проверить профили браузера SoundCloud.",
-            ));
+            return Err(unavailable(crate::tr!("soundcloud.browser-check-profiles")));
         }
     }
     let (send, receive) = async_channel::bounded(1);
@@ -348,9 +340,7 @@ async fn remove_store(id: StoreId, cx: &AsyncApp) -> Result<(), ProviderError> {
     if await_webkit(&receive, cx).await == Some(true) {
         Ok(())
     } else {
-        Err(unavailable(
-            "Не удалось очистить профиль браузера SoundCloud.",
-        ))
+        Err(unavailable(crate::tr!("soundcloud.browser-clear-profile")))
     }
 }
 

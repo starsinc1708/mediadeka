@@ -96,10 +96,21 @@ impl MusicUi {
         self.collection_views.is_saving()
     }
 
+    pub(in crate::ui) fn refresh_language(&self, cx: &mut Context<MainView>) {
+        self.filter.update(cx, |field, cx| {
+            field.set_labels(
+                crate::tr!("library.search-prompt"),
+                crate::tr!("library.search"),
+                crate::tr!("library.search"),
+                cx,
+            );
+        });
+    }
+
     pub(super) fn new(cx: &mut Context<MainView>) -> Self {
         let filter = cx.new(|cx| {
-            search_input::editor("music-filter", "Название, исполнитель или ссылка", 30, cx)
-                .short_placeholder("Поиск в медиатеке")
+            search_input::editor("music-filter", crate::tr!("library.search-prompt"), 30, cx)
+                .short_placeholder(crate::tr!("library.search"))
         });
         let subscription = cx.observe(&filter, |view, filter, cx| {
             if view.music_page().library_tab().is_some() {
@@ -291,7 +302,7 @@ impl MainView {
             return None;
         }
         use super::{components::Activate, fluid_glass::tokens};
-        let label = format!("Добавить в очередь · {}", track.title);
+        let label = crate::trf!("queue.add-title", title = track.title);
         let (key, track) = (key.clone(), track.clone());
         let snapshot = self.library_action_token();
         Some(
@@ -306,7 +317,7 @@ impl MainView {
                         .bg(rgb(tokens::ELEVATED))
                         .text_color(rgb(tokens::PRIMARY))
                 })
-                .tooltip(guise::tooltip("Добавить в очередь"))
+                .tooltip(guise::tooltip(crate::tr!("player.add-to-queue")))
                 .child(Icon::new(IconName::ListPlus).pixel_size(px(16.)))
                 .on_activate(cx.listener(move |view, _, _, cx| {
                     if !view.accepts_library_action(snapshot.as_ref()) {
@@ -314,7 +325,7 @@ impl MainView {
                     }
                     view.play_music_tracks([(key.clone(), &track)], PlaybackAction::Append, cx);
                     view.player.update(cx, |bar, cx| {
-                        bar.show_notice("Добавлено в очередь".into(), cx)
+                        bar.show_notice(crate::tr!("queue.added").into(), cx)
                     });
                 })),
         )

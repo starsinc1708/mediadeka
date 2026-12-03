@@ -76,7 +76,7 @@ impl Renderer {
         position: f64,
         paused: bool,
     ) -> Result<Session, String> {
-        let mime = audio_mime(path).ok_or("Формат файла недоступен для трансляции DLNA.")?;
+        let mime = audio_mime(path).ok_or(crate::tr!("dlna.file-format"))?;
         let session = Session {
             agent: lan_agent(Duration::from_secs(2)),
             renderer: self.clone(),
@@ -91,7 +91,7 @@ impl Renderer {
                 RemoteState::Playing | RemoteState::Buffering
             )
         {
-            return Err("Устройство DLNA уже воспроизводит другую запись.".into());
+            return Err(crate::tr!("dlna.already-playing").into());
         }
         let metadata = didl(title, &session.relay.url, mime);
         session.transport(
@@ -138,7 +138,7 @@ impl Session {
 
     pub(super) fn seek(&self, seconds: f64) -> Result<(), String> {
         if !seconds.is_finite() || !(0.0..=9_999_999.0).contains(&seconds) {
-            return Err("Позиция трансляции недоступна.".into());
+            return Err(crate::tr!("dlna.position-unavailable").into());
         }
         let whole = seconds as u64;
         let target = format!(
@@ -156,7 +156,7 @@ impl Session {
             .renderer
             .rendering
             .as_ref()
-            .ok_or("Устройство не поддерживает управление громкостью.")?;
+            .ok_or(crate::tr!("dlna.volume-unsupported"))?;
         service.action(
             &self.agent,
             "SetVolume",
@@ -177,9 +177,7 @@ impl Session {
                     self.transport("Stop", &[])?;
                 }
                 Ok(_) => {
-                    return Err(
-                        "Устройство DLNA не подтвердило, какая запись воспроизводится.".into(),
-                    );
+                    return Err(crate::tr!("dlna.track-unconfirmed").into());
                 }
                 Err(error) if self.owns_track.load(Ordering::Acquire) => return Err(error),
                 _ => {}
@@ -194,7 +192,7 @@ impl Session {
         while self.transport_state(false)? == RemoteState::Buffering {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err("Устройство не подтвердило перемотку.".into());
+                return Err(crate::tr!("dlna.seek-unconfirmed").into());
             }
             thread::sleep(remaining.min(SEEK_READY_INTERVAL));
         }
@@ -204,9 +202,9 @@ impl Session {
     fn transport_state(&self, present_parked_as_paused: bool) -> Result<RemoteState, String> {
         let transport = self.transport("GetTransportInfo", &[])?;
         let transport =
-            Document::parse(&transport).map_err(|_| "Некорректный ответ устройства.")?;
+            Document::parse(&transport).map_err(|_| crate::tr!("dlna.invalid-response"))?;
         if element_value(&transport, "CurrentTransportStatus") == Some("ERROR_OCCURRED") {
-            return Err("Устройство не смогло воспроизвести файл.".into());
+            return Err(crate::tr!("dlna.file-playback-failed").into());
         }
         match element_value(&transport, "CurrentTransportState") {
             Some("PLAYING") => Ok(RemoteState::Playing),
@@ -216,19 +214,19 @@ impl Session {
                 Ok(RemoteState::Paused)
             }
             Some("STOPPED" | "NO_MEDIA_PRESENT") => Ok(RemoteState::Stopped),
-            _ => Err("Устройство не подтвердило состояние воспроизведения.".into()),
+            _ => Err(crate::tr!("dlna.playback-unconfirmed").into()),
         }
     }
 
     fn position_info(&self) -> Result<PositionReport, String> {
         let position = self.transport("GetPositionInfo", &[])?;
         let position =
-            Document::parse(&position).map_err(|_| "Некорректная позиция устройства.")?;
+            Document::parse(&position).map_err(|_| crate::tr!("dlna.invalid-position"))?;
         let track_uri = element_value(&position, "TrackURI")
             .filter(|uri| !matches!(*uri, "" | "NOT_IMPLEMENTED"));
         if track_uri.is_some_and(|uri| uri != self.relay.url) {
             self.owns_track.store(false, Ordering::Release);
-            return Err("Воспроизводимая запись на устройстве изменилась.".into());
+            return Err(crate::tr!("dlna.track-changed").into());
         }
         Ok(PositionReport {
             current_track: track_uri.is_some(),
@@ -292,16 +290,16 @@ impl Service {
             .header("Content-Type", "text/xml; charset=utf-8")
             .header("SOAPAction", format!("\"{kind}#{action}\""))
             .send(body.as_str())
-            .map_err(|_| "Устройство трансляции не ответило.")?;
+            .map_err(|_| crate::tr!("dlna.device-no-response"))?;
         if !response.status().is_success() {
-            return Err("Устройство отклонило команду трансляции.".into());
+            return Err(crate::tr!("dlna.command-rejected").into());
         }
         response
             .body_mut()
             .with_config()
             .limit(XML_LIMIT)
             .read_to_string()
-            .map_err(|_| "Не удалось прочитать ответ устройства.".into())
+            .map_err(|_| crate::tr!("dlna.response-unreadable").into())
     }
 }
 

@@ -9,6 +9,8 @@ mod native;
 pub(super) use controls::like_button;
 pub(super) use view::TrackLikeChoice;
 
+use crate::{localization, tr, trf};
+
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{
@@ -145,7 +147,12 @@ impl PendingWrite {
     fn retry_caption(&self) -> Option<String> {
         let delay = self.retry_at?.saturating_duration_since(Instant::now());
         let seconds = delay.as_secs() + u64::from(delay.subsec_nanos() > 0);
-        (seconds > 0).then(|| format!("Повтор через {seconds} с"))
+        (seconds > 0).then(|| {
+            trf!(
+                "likes.retry-after",
+                seconds = localization::active().integer(seconds)
+            )
+        })
     }
 }
 
@@ -643,10 +650,7 @@ impl MainView {
                                     break Err(error.message);
                                 }
                                 if retries == 0 || retry_at > deadline {
-                                    break Err(
-                                        "Spotify ограничил запросы. Изменение отложено до следующей проверки подключения."
-                                            .into(),
-                                    );
+                                    break Err(tr!("likes.spotify-rate-limited").into());
                                 }
                                 retries -= 1;
                                 let _ = view.update(cx, |view, cx| {

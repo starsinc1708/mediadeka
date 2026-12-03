@@ -49,9 +49,9 @@ pub(crate) fn original(
             soundcloud::original(token, client_id, id, cancelled)
         }
         _ => {
-            return Err(format!(
-                "{} не предоставляет оригинал файла.",
-                credentials.provider().display_name()
+            return Err(crate::trf!(
+                "provider.download-original-unavailable",
+                service = credentials.provider().display_name()
             ));
         }
     }

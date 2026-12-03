@@ -58,11 +58,11 @@ impl MainView {
         let continuation = (additional.peek().is_some()).then(|| {
             let stacked = layout.continuation_rail() && spotlight.is_some();
             let title = if stacked {
-                "Другие подборки"
+                crate::tr!("home.other-feeds")
             } else {
-                "Продолжить прослушивание"
+                crate::tr!("home.resume")
             };
-            section("home-continue", "Продолжить прослушивание")
+            section("home-continue", crate::tr!("home.resume"))
                 .child(section_title(title))
                 .child(tiles().when(stacked, |rail| rail.flex_col()).children(
                     additional.map(|(index, record)| {
@@ -118,8 +118,8 @@ impl MainView {
             .peekable();
         if recent.peek().is_some() || collections.peek().is_some() {
             sections.push(
-                section("home-recent", "Недавно прослушанное")
-                    .child(section_title("Недавно прослушанное"))
+                section("home-recent", crate::tr!("home.recent"))
+                    .child(section_title(crate::tr!("home.recent")))
                     .child(
                         tiles()
                             .children(recent.map(|(index, row)| {
@@ -134,7 +134,7 @@ impl MainView {
                                 let open = target.clone();
                                 let control = tile(
                                     id.clone(),
-                                    format!("Открыть · {}", record.title),
+                                    crate::trf!("home.open-item", title = record.title),
                                     layout,
                                     collection_tile(record, layout),
                                 )
@@ -170,7 +170,7 @@ impl MainView {
             navigation::track_target(&key, &track).map(Destination::Object),
         );
         let id = format!("home-recent-track-{index}");
-        let label = format!("Слушать · {}", track.title);
+        let label = crate::trf!("home.play-item", title = track.title);
         let content = Tile {
             title: &track.title,
             detail: &track.artist,
@@ -195,8 +195,8 @@ impl MainView {
                 button(id, label, 38),
                 layout,
                 content,
-                "Недавно слушали",
-                "Слушать снова",
+                crate::tr!("home.recent-badge"),
+                crate::tr!("home.replay"),
                 None,
                 false,
             )
@@ -233,16 +233,28 @@ impl MainView {
             let track = record.progress.index + 1;
             match &key {
                 CollectionKey::LocalAlbum { artist, .. } if !artist.is_empty() => {
-                    format!("{artist} · трек {track}, {position} · {progress}")
+                    crate::trf!(
+                        "home.listening-track-detail",
+                        detail = artist,
+                        track = track,
+                        position = position,
+                        progress = progress
+                    )
                 }
-                _ => format!("{} · трек {track}, {position} · {progress}", content.detail),
+                _ => crate::trf!(
+                    "home.listening-track-detail",
+                    detail = content.detail,
+                    track = track,
+                    position = position,
+                    progress = progress
+                ),
             }
         } else {
             format!("{} · {progress}", content.detail)
         };
         content.detail = &detail;
         let id = format!("home-continue-{index}");
-        let label = format!("Продолжить · {} · {detail}", record.title);
+        let label = crate::trf!("home.resume-item", title = record.title, detail = detail);
         let target = collection_destination(record);
         let visibility = self.prefetch_visibility_probe(target.iter().cloned());
         let route_key = key.clone();
@@ -254,7 +266,7 @@ impl MainView {
             entity_link::hint(
                 entity_link::activate(
                     div().id(title_id.clone()).child(route_title.clone()),
-                    format!("Открыть · {route_title}"),
+                    crate::trf!("home.open-item", title = route_title),
                     38,
                     move |window, cx| {
                         let _ = view.update(cx, |view, cx| {
@@ -278,7 +290,7 @@ impl MainView {
             .id(format!("home-continue-progress-{index}"))
             .accessibility_id(format!("home-continue-progress-{index}"))
             .role(Role::ProgressIndicator)
-            .aria_label("Прогресс прослушивания")
+            .aria_label(crate::tr!("home.listening-progress"))
             .aria_min_numeric_value(0.)
             .aria_max_numeric_value(100.)
             .aria_numeric_value(f64::from(fraction) * 100.)
@@ -301,8 +313,8 @@ impl MainView {
                 button(id, label, 38),
                 layout,
                 content,
-                "Продолжить прослушивание",
-                "Продолжить",
+                crate::tr!("home.resume"),
+                crate::tr!("action.continue"),
                 Some(meter),
                 self.home.resume.is_some(),
             )
@@ -314,7 +326,7 @@ impl MainView {
             .children(visibility)
             .when(self.home.resume.is_some(), |control| {
                 control
-                    .aria_description("Восстанавливаем позицию прослушивания")
+                    .aria_description(crate::tr!("home.restoring-position"))
                     .cursor_default()
             })
             .on_activate(cx.listener(move |view, _, _, cx| {
@@ -397,7 +409,7 @@ impl MainView {
                             .err()
                             .map_or_else(String::new, |error| format!(" {error}"));
                         view.player.update(cx, |bar, cx| {
-                            bar.show_notice(format!("Не удалось продолжить подборку.{detail}"), cx)
+                            bar.show_notice(crate::trf!("home.resume-failed", detail = detail), cx)
                         });
                     }
                 }
@@ -440,9 +452,9 @@ fn collection_tile(record: &CollectionRecord, _layout: Layout) -> Tile<'_> {
     Tile {
         title: &record.title,
         detail: if record.key.is_album() {
-            "Альбом"
+            crate::tr!("home.open-album")
         } else {
-            "Плейлист"
+            crate::tr!("home.open-playlist")
         },
         artwork: record.artwork.as_deref(),
         fallback: match &record.key {

@@ -23,20 +23,20 @@ pub(super) struct Approval {
 impl Approval {
     pub(super) fn bind(port: u16) -> Result<Self, String> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
-            .map_err(|_| "Порт возврата Last.fm занят или недоступен.")?;
+            .map_err(|_| crate::tr!("account.lastfm-callback-busy"))?;
         listener
             .set_nonblocking(true)
-            .map_err(|_| "Порт возврата Last.fm недоступен.")?;
+            .map_err(|_| crate::tr!("account.lastfm-callback-unavailable"))?;
         let address = listener
             .local_addr()
-            .map_err(|_| "Порт возврата Last.fm недоступен.")?;
+            .map_err(|_| crate::tr!("account.lastfm-callback-unavailable"))?;
 
         // Keep unrelated loopback requests out of this one approval attempt.
         let mut nonce = [0; 16];
-        getrandom::fill(&mut nonce).map_err(|_| "Не удалось начать подключение Last.fm.")?;
+        getrandom::fill(&mut nonce).map_err(|_| crate::tr!("account.lastfm-start-failed"))?;
         let path = URL_SAFE_NO_PAD.encode(nonce);
         let url = Url::parse(&format!("http://{address}/scrobble/{path}"))
-            .map_err(|_| "Не удалось сформировать адрес возврата Last.fm.")?;
+            .map_err(|_| crate::tr!("account.lastfm-address-failed"))?;
         Ok(Self {
             listener,
             address,
@@ -55,7 +55,7 @@ impl Approval {
         loop {
             check_cancelled(cancelled)?;
             if Instant::now() >= deadline {
-                return Err("Время ожидания подтверждения Last.fm истекло.".into());
+                return Err(crate::tr!("account.lastfm-confirmation-timeout").into());
             }
             match self.listener.accept() {
                 Ok((mut stream, _)) => {
@@ -64,7 +64,7 @@ impl Approval {
                     }
                 }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => thread::sleep(POLL),
-                Err(_) => return Err("Не удалось получить ответ браузера Last.fm.".into()),
+                Err(_) => return Err(crate::tr!("account.lastfm-browser-no-response").into()),
             }
         }
     }
@@ -72,7 +72,7 @@ impl Approval {
 
 pub(super) fn check_cancelled(cancelled: &AtomicBool) -> Result<(), String> {
     if cancelled.load(Ordering::Relaxed) {
-        return Err("Подключение Last.fm отменено.".into());
+        return Err(crate::tr!("account.lastfm-canceled").into());
     }
     Ok(())
 }
@@ -104,12 +104,12 @@ fn read_callback(
     let request = std::str::from_utf8(&bytes).ok()?;
     let token = parse_callback(request, callback, host);
     let (status, text) = if token.is_some() {
-        (
-            "200 OK",
-            "Вернитесь в Mediadeka для завершения подключения Last.fm.",
-        )
+        ("200 OK", crate::tr!("account.lastfm-return"))
     } else {
-        ("404 Not Found", "Адрес подтверждения Last.fm не найден.")
+        (
+            "404 Not Found",
+            crate::tr!("account.lastfm-callback-not-found"),
+        )
     };
     let _ = write!(
         stream,

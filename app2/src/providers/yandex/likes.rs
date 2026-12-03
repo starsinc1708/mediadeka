@@ -57,7 +57,7 @@ pub(in crate::providers) fn set(
     if confirm_profile(&agent, access_token, Some(cancelled))?.id != *user {
         return Err(ProviderError::new(
             ErrorKind::Expired,
-            "Подключите нужный профиль Яндекс Музыки.",
+            crate::tr!("provider.yandex.other-profile"),
         ));
     }
     check_cancelled(cancelled)?;

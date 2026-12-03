@@ -49,21 +49,21 @@ struct Record {
 pub(crate) fn inspect(root: &Path) -> Result<Option<Installed>, String> {
     let record = match fs::read(root.join("install.json")) {
         Ok(bytes) => serde_json::from_slice::<Record>(&bytes)
-            .map_err(|_| "Не читается запись об установке Soloist.")?,
+            .map_err(|_| crate::tr!("soloist.install-record-unreadable"))?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(failed(error)),
     };
     if record.sha256.len() != 64 || !record.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("Не читается контрольная сумма установленного Soloist.".into());
+        return Err(crate::tr!("soloist.installed-checksum-unreadable").into());
     }
     let executable = root.join("bin").join(record.sha256.as_str()).join(EXE);
     validate_native(&executable, true)?;
     if digest(&executable)? != record.sha256 {
-        return Err("Контрольная сумма установленного Soloist изменилась.".into());
+        return Err(crate::tr!("soloist.installed-checksum-changed").into());
     }
     let version = probe(&executable, &AtomicBool::new(false))?;
     if version != record.version {
-        return Err("Версия установленного Soloist изменилась.".into());
+        return Err(crate::tr!("soloist.installed-version-changed").into());
     }
     Ok(Some(Installed {
         executable,
@@ -76,7 +76,7 @@ pub(crate) fn install(root: &Path, cancelled: &AtomicBool) -> Result<Installed, 
         all(any(windows, target_os = "linux"), target_arch = "x86_64"),
         all(target_os = "macos", target_arch = "aarch64")
     )) {
-        return Err("Для этой архитектуры нет поддерживаемой сборки Spotify Soloist.".into());
+        return Err(crate::tr!("soloist.architecture-unsupported").into());
     }
     fs::create_dir_all(root).map_err(failed)?;
     let _lease = install_lock(root, cancelled)?;
@@ -171,27 +171,27 @@ fn download(destination: &mut File, cancelled: &AtomicBool) -> Result<(), String
     for _ in 0..=5 {
         check(cancelled)?;
         if !trusted(&url) {
-            return Err("CDN Spotify перенаправил загрузку на неподдерживаемый адрес.".into());
+            return Err(crate::tr!("soloist.cdn-redirect-unsupported").into());
         }
         let mut response = http
             .get(url.as_str())
             .call()
-            .map_err(|_| "Нет ответа от CDN Spotify.")?;
+            .map_err(|_| crate::tr!("soloist.cdn-no-response"))?;
         if response.status().is_redirection() {
             let location = response
                 .headers()
                 .get("location")
                 .and_then(|value| value.to_str().ok())
-                .ok_or("CDN Spotify не вернул адрес перенаправления.")?;
+                .ok_or(crate::tr!("soloist.cdn-redirect-missing"))?;
             url = url
                 .join(location)
-                .map_err(|_| "CDN Spotify вернул неверный адрес.")?;
+                .map_err(|_| crate::tr!("soloist.cdn-address-invalid"))?;
             continue;
         }
         if !response.status().is_success() {
-            return Err(format!(
-                "CDN Spotify вернул HTTP {}.",
-                response.status().as_u16()
+            return Err(crate::trf!(
+                "soloist.cdn-http-error",
+                code = response.status().as_u16()
             ));
         }
         if response
@@ -199,7 +199,7 @@ fn download(destination: &mut File, cancelled: &AtomicBool) -> Result<(), String
             .content_length()
             .is_some_and(|length| length > ARCHIVE_LIMIT)
         {
-            return Err("Архив Soloist слишком большой.".into());
+            return Err(crate::tr!("soloist.archive-too-large").into());
         }
         copy_bounded(
             response.body_mut().as_reader(),
@@ -210,7 +210,7 @@ fn download(destination: &mut File, cancelled: &AtomicBool) -> Result<(), String
         destination.rewind().map_err(failed)?;
         return Ok(());
     }
-    Err("CDN Spotify вернул слишком много перенаправлений.".into())
+    Err(crate::tr!("soloist.cdn-too-many-redirects").into())
 }
 
 fn trusted(url: &Url) -> bool {
@@ -229,39 +229,39 @@ fn trusted(url: &Url) -> bool {
 #[cfg(windows)]
 fn extract(archive: &Path, path: &Path, cancelled: &AtomicBool) -> Result<(), String> {
     let file = File::open(archive).map_err(failed)?;
-    let mut zip = ZipArchive::new(file).map_err(|_| "Архив Soloist повреждён.")?;
+    let mut zip = ZipArchive::new(file).map_err(|_| crate::tr!("soloist.archive-invalid"))?;
     let mut found = false;
     for index in 0..zip.len() {
         check(cancelled)?;
         let file = zip
             .by_index(index)
-            .map_err(|_| "Не удалось прочитать архив Soloist.")?;
+            .map_err(|_| crate::tr!("soloist.archive-read-failed"))?;
         let name = file
             .enclosed_name()
             .filter(|path| {
                 path.components()
                     .all(|component| matches!(component, Component::Normal(_)))
             })
-            .ok_or("Небезопасное имя в архиве Soloist.")?;
+            .ok_or(crate::tr!("soloist.archive-unsafe-name"))?;
         if file.is_file()
             && name
                 .file_name()
                 .is_some_and(|name| name.eq_ignore_ascii_case(EXE))
         {
             if found || file.size() == 0 || file.size() > EXE_LIMIT {
-                return Err("Архив Soloist содержит неверный исполняемый файл.".into());
+                return Err(crate::tr!("soloist.archive-binary-invalid").into());
             }
             let size = file.size();
             let mut output = File::create(path).map_err(failed)?;
             let copied = copy_bounded(file, &mut output, EXE_LIMIT, cancelled)?;
             if copied != size {
-                return Err("Архив Soloist повреждён.".into());
+                return Err(crate::tr!("soloist.archive-invalid").into());
             }
             found = true;
         }
     }
     if !found {
-        return Err("В архиве Soloist отсутствует исполняемый файл.".into());
+        return Err(crate::tr!("soloist.archive-executable-missing").into());
     }
     Ok(())
 }
@@ -282,7 +282,7 @@ fn copy_bounded(
         }
         total += count as u64;
         if total > limit {
-            return Err("Размер файла Soloist превышает ограничение.".into());
+            return Err(crate::tr!("soloist.file-too-large").into());
         }
         output.write_all(&buffer[..count]).map_err(failed)?;
     }
@@ -296,7 +296,7 @@ fn validate_native(path: &Path, installed: bool) -> Result<(), String> {
     file.read_exact(&mut dos).map_err(failed)?;
     let pe_offset = u32::from_le_bytes([dos[60], dos[61], dos[62], dos[63]]) as u64;
     if &dos[..2] != b"MZ" || size > EXE_LIMIT || pe_offset + 26 > size {
-        return Err("Soloist не является исполняемым файлом Windows x64.".into());
+        return Err(crate::tr!("soloist.windows-binary-invalid").into());
     }
     file.seek(SeekFrom::Start(pe_offset)).map_err(failed)?;
     let mut pe = [0; 26];
@@ -306,7 +306,7 @@ fn validate_native(path: &Path, installed: bool) -> Result<(), String> {
         || pe[24..26] != [0x0b, 0x02]
         || pe[23] & 0x20 != 0
     {
-        return Err("Soloist не является исполняемым файлом Windows x64.".into());
+        return Err(crate::tr!("soloist.windows-binary-invalid").into());
     }
     signature::verify_spotify(path, installed)
 }
@@ -320,7 +320,7 @@ fn digest(path: &Path) -> Result<String, String> {
     let mut input = File::open(path).map_err(failed)?.take(EXE_LIMIT + 1);
     let mut hash = Sha256::new();
     if io::copy(&mut input, &mut hash).map_err(failed)? > EXE_LIMIT {
-        return Err("Размер исполняемого файла Soloist превышает ограничение.".into());
+        return Err(crate::tr!("soloist.executable-too-large").into());
     }
     Ok(format!("{:x}", hash.finalize()))
 }
@@ -331,15 +331,15 @@ fn probe(path: &Path, cancelled: &AtomicBool) -> Result<String, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|_| "Не удалось запустить проверку версии Soloist.")?;
+        .map_err(|_| crate::tr!("soloist.version-check-start-failed"))?;
     let until = Instant::now() + PROBE_TIMEOUT;
     loop {
         match child.try_wait() {
             Ok(Some(status)) if status.success() => break,
             Ok(Some(status)) => {
-                return Err(format!(
-                    "Soloist не подтвердил версию. Код {}.",
-                    status.code().unwrap_or_default()
+                return Err(crate::trf!(
+                    "soloist.version-check-failed",
+                    code = status.code().unwrap_or_default()
                 ));
             }
             Ok(None) if !cancelled.load(Ordering::Acquire) && Instant::now() < until => {
@@ -349,7 +349,7 @@ fn probe(path: &Path, cancelled: &AtomicBool) -> Result<String, String> {
                 let _ = child.kill();
                 let _ = child.wait();
                 check(cancelled)?;
-                return Err("Soloist не подтвердил версию вовремя.".into());
+                return Err(crate::tr!("soloist.version-check-timeout").into());
             }
         }
     }
@@ -357,7 +357,7 @@ fn probe(path: &Path, cancelled: &AtomicBool) -> Result<String, String> {
     child
         .stdout
         .take()
-        .ok_or("Soloist не вывел версию.")?
+        .ok_or(crate::tr!("soloist.version-output-empty"))?
         .take(4096)
         .read_to_string(&mut output)
         .map_err(failed)?;
@@ -366,7 +366,7 @@ fn probe(path: &Path, cancelled: &AtomicBool) -> Result<String, String> {
         .next()
         .is_none_or(|field| !field.eq_ignore_ascii_case("soloist"))
     {
-        return Err("Spotify Soloist вывел неожиданный формат версии.".into());
+        return Err(crate::tr!("soloist.version-output-invalid").into());
     }
     fields
         .next()
@@ -374,19 +374,19 @@ fn probe(path: &Path, cancelled: &AtomicBool) -> Result<String, String> {
             field.contains('.') && field.bytes().all(|b| b.is_ascii_digit() || b == b'.')
         })
         .map(str::to_owned)
-        .ok_or_else(|| "Spotify Soloist не сообщил номер версии.".into())
+        .ok_or_else(|| crate::tr!("soloist.version-number-missing").into())
 }
 
 fn check(cancelled: &AtomicBool) -> Result<(), String> {
     if cancelled.load(Ordering::Acquire) {
-        Err("Установка Soloist отменена.".into())
+        Err(crate::tr!("soloist.install-cancelled").into())
     } else {
         Ok(())
     }
 }
 
 fn failed(error: impl std::fmt::Display) -> String {
-    format!("Не удалось подготовить Soloist. {error}")
+    crate::trf!("soloist.install-prepare-failed", error)
 }
 
 #[cfg(test)]

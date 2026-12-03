@@ -112,16 +112,16 @@ impl Driver {
         }
         if self.frame.status == Status::Idle {
             if !self.dlna.renderers.iter().any(|renderer| renderer.id == id) {
-                return Err("Устройство DLNA больше недоступно.".into());
+                return Err(crate::tr!("dlna.device-disconnected").into());
             }
             self.frame.renderer = Some(id.to_owned());
             return Ok(());
         }
         if self.dlna.local_entry.is_none() {
-            return Err("DLNA доступен для воспроизведения локальной музыки.".into());
+            return Err(crate::tr!("dlna.local-music-only").into());
         }
         if !matches!(self.frame.status, Status::Playing | Status::Paused) {
-            return Err("Дождитесь загрузки текущего трека.".into());
+            return Err(crate::tr!("dlna.wait-for-track").into());
         }
         let paused = self.frame.status == Status::Paused;
         if self.file.is_some() {
@@ -157,14 +157,14 @@ impl Driver {
             .iter()
             .find(|renderer| renderer.id == id)
             .cloned()
-            .ok_or("Устройство DLNA больше недоступно.")?;
+            .ok_or(crate::tr!("dlna.device-disconnected"))?;
         let entry = self
             .dlna
             .local_entry
             .as_ref()
-            .ok_or("Локальный трек недоступен.")?;
+            .ok_or(crate::tr!("dlna.local-track-unavailable"))?;
         let Some(Media::File(path)) = &entry.track.media else {
-            return Err("DLNA доступен для воспроизведения локальной музыки.".into());
+            return Err(crate::tr!("dlna.local-music-only").into());
         };
         if self.dlna.worker.is_none() {
             self.dlna.worker = Some(CastWorker::spawn(sender.clone())?);
@@ -173,7 +173,7 @@ impl Driver {
             .dlna
             .worker
             .as_ref()
-            .ok_or("Вывод DLNA недоступен.")?
+            .ok_or(crate::tr!("dlna.output-unavailable"))?
             .start(
                 renderer,
                 path.clone(),
@@ -198,11 +198,11 @@ impl Driver {
             .dlna
             .active
             .as_ref()
-            .ok_or("Устройство DLNA недоступно.")?;
+            .ok_or(crate::tr!("dlna.device-unavailable"))?;
         self.dlna
             .worker
             .as_ref()
-            .ok_or("Вывод DLNA недоступен.")?
+            .ok_or(crate::tr!("dlna.output-unavailable"))?
             .action(active.epoch, action)
     }
 
@@ -279,7 +279,11 @@ impl Driver {
                     .as_ref()
                     .is_some_and(|receipt| receipt.pending()))
         {
-            let worker = self.dlna.worker.as_ref().ok_or("Вывод DLNA недоступен.")?;
+            let worker = self
+                .dlna
+                .worker
+                .as_ref()
+                .ok_or(crate::tr!("dlna.output-unavailable"))?;
             let (epoch, receipt) = worker.stop();
             active.epoch = epoch;
             active.returning = true;
@@ -328,9 +332,7 @@ impl Driver {
             {
                 self.finish();
             } else {
-                self.restore_local_after_cast(Some(
-                    "Воспроизведение на устройстве DLNA прервано.".into(),
-                ));
+                self.restore_local_after_cast(Some(crate::tr!("dlna.playback-interrupted").into()));
             }
             return;
         }
@@ -414,9 +416,11 @@ impl Driver {
             self.dlna
                 .local_entry
                 .as_ref()
-                .ok_or_else(|| "Локальный трек недоступен.".to_owned())
+                .ok_or_else(|| crate::tr!("dlna.local-track-unavailable").to_owned())
                 .and_then(resolve::local_file)
-                .and_then(|local| local.ok_or_else(|| "Локальный трек недоступен.".to_owned()))
+                .and_then(|local| {
+                    local.ok_or_else(|| crate::tr!("dlna.local-track-unavailable").to_owned())
+                })
                 .and_then(|local| self.load(local))
         };
         match restored {

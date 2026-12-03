@@ -124,7 +124,7 @@ impl Material {
                 .tab_stop(false)
                 .cursor_default()
                 .opacity(0.6)
-                .aria_description("Недоступно")
+                .aria_description(crate::tr!("status.unavailable"))
         })
     }
 

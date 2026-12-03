@@ -17,14 +17,18 @@ pub(super) fn gallery(cx: &App) -> Div {
             .text_color(style.secondary())
             .child(text)
     };
-    let entries = ["Тихая гавань", "Утренний свет"].map(|title| QueueEntry {
+    let entries = [
+        crate::tr!("settings.sample.harbor"),
+        crate::tr!("settings.sample.light"),
+    ]
+    .map(|title| QueueEntry {
         playlist: PlaylistKey::Local(0),
         playlist_revision: None,
         index: 0,
         track: PlaylistTrack {
             id: title.to_owned(),
             title: title.to_owned(),
-            artist: "Пример композиции".to_owned(),
+            artist: crate::tr!("settings.sample.track").to_owned(),
             artists: Vec::new(),
             artist_credits: Vec::new(),
             album_ref: None,
@@ -42,7 +46,7 @@ pub(super) fn gallery(cx: &App) -> Div {
         .gap(px(3.))
         .w_full()
         .max_w(px(360.))
-        .child(label("Очередь"))
+        .child(label(crate::tr!("settings.sample.queue")))
         .children(entries.iter().enumerate().map(|(index, entry)| {
             queue_row(entry, index, entries.len(), index == 0, false, Some(style))
                 .id(("appearance-queue-row", index))
@@ -51,6 +55,6 @@ pub(super) fn gallery(cx: &App) -> Div {
                 .role(Role::ListItem)
                 .cursor_default()
         }))
-        .child(label("Строка трека").mt(px(6.)))
+        .child(label(crate::tr!("settings.sample.track-row")).mt(px(6.)))
         .child(gallery_track_row(&entries[0].track, style))
 }

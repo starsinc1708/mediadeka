@@ -38,7 +38,10 @@ pub(crate) fn read_playlist_with_progress(
     if !valid_playlist_id(provider, id) {
         return Err(ProviderError::new(
             ErrorKind::InvalidInput,
-            format!("Некорректный адрес плейлиста {}.", provider.display_name()),
+            crate::trf!(
+                "provider.playlist.invalid-url",
+                service = provider.display_name()
+            ),
         ));
     }
     let mut result = match (provider, credentials) {
@@ -87,7 +90,10 @@ pub(crate) fn read_playlist_with_progress(
 fn no_connection(provider: ProviderId) -> ProviderError {
     ProviderError::new(
         ErrorKind::Expired,
-        format!("Откройте нужное подключение {}.", provider.display_name()),
+        crate::trf!(
+            "provider.playlist.connect-account",
+            service = provider.display_name()
+        ),
     )
 }
 
@@ -95,7 +101,7 @@ fn no_connection(provider: ProviderId) -> ProviderError {
 pub(super) fn unavailable_track(id: String) -> crate::model::PlaylistTrack {
     crate::model::PlaylistTrack {
         id,
-        title: "Трек недоступен".into(),
+        title: crate::localization::base_text("catalog.unavailable-track-title").into(),
         artist: String::new(),
         artists: Vec::new(),
         artist_credits: Vec::new(),

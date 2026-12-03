@@ -49,7 +49,7 @@ struct StopRequest {
 impl Drop for StopRequest {
     fn drop(&mut self) {
         self.receipt
-            .complete(Err("Остановка DLNA не была подтверждена.".into()));
+            .complete(Err(crate::tr!("dlna.stop-unconfirmed").into()));
     }
 }
 
@@ -88,7 +88,7 @@ impl StopReceipt {
         settled
             .result
             .clone()
-            .unwrap_or_else(|| Err("Устройство DLNA не подтвердило остановку вовремя.".into()))
+            .unwrap_or_else(|| Err(crate::tr!("dlna.stop-timeout").into()))
     }
 
     pub(super) fn for_video(&self, reply: VideoStopReply, position: Option<f64>) {
@@ -146,7 +146,7 @@ impl Mailbox {
     fn action(&self, epoch: u64, action: Action) -> Result<(), String> {
         let mut inbox = self.inbox.lock().unwrap();
         if inbox.closed || inbox.epoch != epoch || inbox.controls.len() >= ACTION_CAPACITY {
-            return Err("Устройство DLNA занято или недоступно.".into());
+            return Err(crate::tr!("dlna.device-busy").into());
         }
         inbox.controls.push_back((epoch, action));
         self.available.notify_one();
@@ -361,7 +361,7 @@ fn poll(active: &mut Option<Active>, events: &mpsc::Sender<Message>) {
             .is_some_and(|(deadline, _)| now >= deadline) =>
         {
             *active = None;
-            CastEvent::Lost("Устройство DLNA не подтвердило запуск воспроизведения.".into())
+            CastEvent::Lost(crate::tr!("dlna.start-unconfirmed").into())
         }
         Ok(_) => {
             session.failed_poll = false;

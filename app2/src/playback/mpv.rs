@@ -95,7 +95,7 @@ macro_rules! mpv_api {
                         let name = CStr::from_bytes_with_nul(concat!(stringify!($name), "\0").as_bytes())
                             .expect("static libmpv symbol");
                         let address = library.symbol(name)
-                            .ok_or_else(|| format!("В libmpv отсутствует {}.", stringify!($name)))?;
+                            .ok_or_else(|| crate::trf!("playback.mpv-symbol-missing", name = stringify!($name)))?;
                         unsafe { std::mem::transmute::<*mut c_void, $ty>(address) }
                     };
                 )*
@@ -135,7 +135,12 @@ pub(super) struct Mpv {
 
 impl Mpv {
     pub(super) fn open() -> Result<Self, String> {
-        let mpv = Self::initialize(&[])?;
+        let options: &[(&CStr, &CStr)] = if Self::capture_uses_null_output() {
+            &[(c"ao", c"null")]
+        } else {
+            &[]
+        };
+        let mpv = Self::initialize(options)?;
         for (name, format) in [
             (c"pause", FORMAT_FLAG),
             (c"paused-for-cache", FORMAT_FLAG),
@@ -152,6 +157,17 @@ impl Mpv {
             mpv.check(result)?;
         }
         Ok(mpv)
+    }
+
+    pub(super) fn playback_output(&self) -> Option<String> {
+        let output = self.string(c"current-ao")?;
+        let null = output == "null";
+        (null == Self::capture_uses_null_output()).then_some(output)
+    }
+
+    fn capture_uses_null_output() -> bool {
+        cfg!(all(windows, feature = "capture"))
+            && std::env::var("MEDIADEKA_LOCALIZATION_CAPTURE").as_deref() == Ok("1")
     }
 
     pub(super) fn open_stream_probe() -> Result<Self, String> {
@@ -207,14 +223,14 @@ impl Mpv {
         // versions are ABI incompatible, and playlist entry IDs require 2.3.
         let version = unsafe { (api.mpv_client_api_version)() };
         if version >> 16 != MIN_CLIENT_VERSION >> 16 || version < MIN_CLIENT_VERSION {
-            return Err(format!(
-                "Нужен клиентский API libmpv 2.3 или новее в ABI 2.x. Найден API {}.{}.",
-                version >> 16,
-                version & 0xffff
+            return Err(crate::trf!(
+                "playback.mpv-api-incompatible",
+                major = version >> 16,
+                minor = version & 0xffff,
             ));
         }
         let handle = NonNull::new(unsafe { (api.mpv_create)() })
-            .ok_or("Не удалось создать аудиодвижок libmpv.")?;
+            .ok_or(crate::tr!("playback.mpv-init-failed"))?;
         let mpv = Self {
             api,
             handle,
@@ -309,7 +325,7 @@ impl Mpv {
 
     fn playlist_id(&self, index: i64) -> Result<i64, String> {
         let property = CString::new(format!("playlist/{index}/id"))
-            .map_err(|_| "Неверная позиция очереди libmpv.")?;
+            .map_err(|_| crate::tr!("playback.invalid-queue-position"))?;
         self.integer(&property)
     }
 
@@ -363,7 +379,7 @@ impl Mpv {
             .iter()
             .map(|arg| CString::new(*arg))
             .collect::<Result<_, _>>()
-            .map_err(|_| "В параметре libmpv есть недопустимый символ.")?;
+            .map_err(|_| crate::tr!("playback.invalid-parameter-character"))?;
         let arguments: Vec<_> = strings
             .iter()
             .map(|arg| arg.as_ptr())
@@ -373,7 +389,7 @@ impl Mpv {
     }
 
     pub(super) fn set(&self, name: &CStr, value: &str) -> Result<(), String> {
-        let value = CString::new(value).map_err(|_| "Значение параметра libmpv недопустимо.")?;
+        let value = CString::new(value).map_err(|_| crate::tr!("playback.invalid-parameter"))?;
         self.set_option(name, &value)
     }
 
@@ -407,7 +423,7 @@ fn file_options(position: f64, headers: &[(String, String)]) -> Result<Option<St
                     .bytes()
                     .any(|byte| byte < 0x20 || byte == 0x7f || byte == b',')
             {
-                return Err("Недопустимый HTTP-заголовок для libmpv.".into());
+                return Err(crate::tr!("playback.invalid-http-header").into());
             }
             if !fields.is_empty() {
                 fields.push(',');
@@ -514,7 +530,7 @@ impl Mpv {
             if id == DEFAULT_AUDIO_DEVICE {
                 devices.push(AudioDevice {
                     id,
-                    label: "Системное устройство".into(),
+                    label: crate::tr!("playback.system-device").into(),
                 });
             } else if platform_audio_device(&id) {
                 let label_path = CString::new(format!("{name}/description"))
@@ -554,7 +570,7 @@ impl Mpv {
                     0 => Ok(()),                        // EOF, as opposed to a stop from another file
                     2 | 3 => return Some(Event::Other), // STOP or QUIT
                     4 => Err(self.error(end.error)),
-                    _ => Err("Источник вернул список или неподдерживаемый поток.".into()),
+                    _ => Err(crate::tr!("playback.unsupported-source").into()),
                 };
                 Event::End {
                     id: end.playlist_entry_id,

@@ -59,10 +59,10 @@ impl MainView {
         let group = library.location.group.as_ref()?;
         let subtitle = match group {
             LibraryGroup::Album { artist, .. } if !artist.is_empty() => {
-                format!("{artist} · Локальный альбом")
+                crate::trf!("library.local-album-by", artist)
             }
-            LibraryGroup::Album { .. } => "Локальный альбом".to_owned(),
-            LibraryGroup::Artist(_) => "Исполнитель · Локальные файлы".to_owned(),
+            LibraryGroup::Album { .. } => crate::tr!("library.local-album").to_owned(),
+            LibraryGroup::Artist(_) => crate::tr!("library.local-artist").to_owned(),
         };
         let seed = Seed::entry(&EntryAction::LocalGroup(group.clone()));
         let radius = hero.artwork_radius();
@@ -79,7 +79,7 @@ impl MainView {
             .id("library-group-artwork")
             .accessibility_id("library-group-artwork")
             .role(Role::Image)
-            .aria_label("Обложка локальной коллекции")
+            .aria_label(crate::tr!("library.local-artwork"))
             .child(artwork);
         let cover = shared_artwork(cover, HERO_ARTWORK_SPAN, self.music_hero_motion());
         let available = library
@@ -92,11 +92,11 @@ impl MainView {
         let paused = current && matches!(&self.player_snapshot.status, Status::Paused);
         let loading = current && matches!(&self.player_snapshot.status, Status::Loading);
         let label = if playing {
-            "Пауза"
+            crate::tr!("action.pause")
         } else if loading {
-            "Загрузка…"
+            crate::tr!("status.loading")
         } else {
-            "Слушать"
+            crate::tr!("action.listen")
         };
         let actions = div()
             .flex()
@@ -133,7 +133,7 @@ impl MainView {
                     .child(
                         icons::ghost_icon_button(
                             "library-group-shuffle",
-                            "Перемешать и слушать",
+                            crate::tr!("playlist.shuffle-play"),
                             Glyph::Shuffle,
                             false,
                             ACTION_EDGE,
@@ -148,7 +148,7 @@ impl MainView {
                     .child(
                         icons::ghost_icon_button(
                             "library-group-queue",
-                            "Добавить в очередь",
+                            crate::tr!("player.add-to-queue"),
                             Glyph::Queue,
                             false,
                             ACTION_EDGE,

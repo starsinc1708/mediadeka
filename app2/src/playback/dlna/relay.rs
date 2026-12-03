@@ -25,31 +25,30 @@ impl Relay {
         path: &Path,
         mime: &'static str,
     ) -> Result<Self, String> {
-        let file = File::open(path).map_err(|_| "Не удалось открыть выбранный аудиофайл.")?;
+        let file = File::open(path).map_err(|_| crate::tr!("dlna.audio-file-open-failed"))?;
         let metadata = file
             .metadata()
-            .map_err(|_| "Не удалось прочитать сведения об аудиофайле.")?;
+            .map_err(|_| crate::tr!("dlna.audio-file-metadata-failed"))?;
         if !metadata.is_file() || metadata.len() == 0 {
-            return Err("Выбранный аудиофайл недоступен для трансляции.".into());
+            return Err(crate::tr!("dlna.audio-file-unavailable").into());
         }
         let route = UdpSocket::bind("0.0.0.0:0")
             .and_then(|socket| {
                 socket.connect(peer)?;
                 socket.local_addr()
             })
-            .map_err(|_| "Не удалось определить локальный адрес для трансляции.")?;
+            .map_err(|_| crate::tr!("dlna.relay-route-failed"))?;
         let listener = TcpListener::bind((route.ip(), 0))
             .and_then(|listener| {
                 listener.set_nonblocking(true)?;
                 Ok(listener)
             })
-            .map_err(|_| "Не удалось открыть локальный порт трансляции.")?;
+            .map_err(|_| crate::tr!("dlna.relay-port-failed"))?;
         let address = listener
             .local_addr()
-            .map_err(|_| "Не удалось определить адрес трансляции.")?;
+            .map_err(|_| crate::tr!("dlna.relay-address-failed"))?;
         let mut token_bytes = [0; 16];
-        getrandom::fill(&mut token_bytes)
-            .map_err(|_| "Не удалось создать защищённую ссылку трансляции.")?;
+        getrandom::fill(&mut token_bytes).map_err(|_| crate::tr!("dlna.relay-link-failed"))?;
         let mut resource = String::from("/audio/");
         for byte in token_bytes {
             use std::fmt::Write as _;
@@ -81,7 +80,7 @@ impl Relay {
                     }
                 }
             })
-            .map_err(|_| "Не удалось запустить локальную передачу аудио.")?;
+            .map_err(|_| crate::tr!("dlna.relay-start-failed"))?;
         Ok(Self { url, closed })
     }
 

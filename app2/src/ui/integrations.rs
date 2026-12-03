@@ -7,7 +7,7 @@ use gpui::{Context, Task};
 
 use crate::{
     integrations::{
-        AccountStatus, Preferences, Service,
+        AccountStatus, InvalidDiscordId, Preferences, Service,
         playback::Listening,
         scrobble,
         submission::{Account, Delivery, Row},
@@ -18,7 +18,7 @@ use crate::{
 
 pub(in crate::ui) struct Integrations {
     preferences: Preferences,
-    preferences_error: Option<String>,
+    preferences_error: Option<PreferencesError>,
     preferences_task: Option<Task<()>>,
     initialized: bool,
     rows: [Row; Service::ALL.len()],
@@ -26,6 +26,20 @@ pub(in crate::ui) struct Integrations {
     listening: Listening,
     deliveries: async_channel::Sender<Delivery>,
     _delivery_task: Task<()>,
+}
+
+enum PreferencesError {
+    Validation(InvalidDiscordId),
+    Storage(String),
+}
+
+impl PreferencesError {
+    fn message(&self) -> &str {
+        match self {
+            Self::Validation(error) => error.message(),
+            Self::Storage(error) => error,
+        }
+    }
 }
 
 impl Integrations {
@@ -67,17 +81,18 @@ impl Integrations {
             let (preferences, accounts) = crate::runtime::database()
                 .spawn(|| {
                     let store = Store::open_default();
-                    let preferences =
-                        store
-                            .as_ref()
-                            .map_err(ToString::to_string)
-                            .and_then(|store| {
-                                let mut preferences = store
-                                    .listening_preferences()
-                                    .map_err(|error| error.to_string())?;
-                                preferences.validate()?;
-                                Ok(preferences)
-                            });
+                    let preferences = store
+                        .as_ref()
+                        .map_err(|error| PreferencesError::Storage(error.to_string()))
+                        .and_then(|store| {
+                            let mut preferences = store
+                                .listening_preferences()
+                                .map_err(|error| PreferencesError::Storage(error.to_string()))?;
+                            preferences
+                                .validate()
+                                .map_err(PreferencesError::Validation)?;
+                            Ok(preferences)
+                        });
                     let accounts = Service::ALL.map(|service| {
                         store
                             .as_ref()
@@ -125,7 +140,9 @@ impl Integrations {
     }
 
     pub(in crate::ui) fn preferences_error(&self) -> Option<&str> {
-        self.preferences_error.as_deref()
+        self.preferences_error
+            .as_ref()
+            .map(PreferencesError::message)
     }
 
     pub(in crate::ui) fn set_preferences(
@@ -136,7 +153,10 @@ impl Integrations {
         if self.preferences_busy() {
             return;
         }
-        self.preferences_error = preferences.validate().err();
+        self.preferences_error = preferences
+            .validate()
+            .err()
+            .map(PreferencesError::Validation);
         if self.preferences_error.is_some() || self.preferences == preferences {
             cx.notify();
             return;
@@ -157,7 +177,9 @@ impl Integrations {
                         this.preferences = saved;
                         this.apply_preferences();
                     }
-                    Err(error) => this.preferences_error = Some(error.to_string()),
+                    Err(error) => {
+                        this.preferences_error = Some(PreferencesError::Storage(error.to_string()))
+                    }
                 }
                 cx.notify();
             });
@@ -192,7 +214,7 @@ impl Integrations {
                 scrobble::last_fm_connect(key, secret, cancelled, |url| {
                     opener
                         .try_send(url.to_owned())
-                        .map_err(|_| "Не удалось открыть подтверждение Last.fm.".into())
+                        .map_err(|_| crate::tr!("account.lastfm-open-failed").into())
                 })
                 .map(Account::LastFm)
             },

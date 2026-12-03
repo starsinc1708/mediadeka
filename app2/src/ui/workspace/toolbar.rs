@@ -55,7 +55,7 @@ impl MainView {
             .id("workspace-toolbar")
             .accessibility_id("workspace-toolbar")
             .role(Role::Toolbar)
-            .aria_label("Панель навигации")
+            .aria_label(crate::tr!("navigation.toolbar"))
             .h(px(fluid::TITLEBAR))
             .flex_none()
             .flex()
@@ -88,7 +88,7 @@ impl MainView {
                     .when(self.global_search_pending(), |slot| {
                         slot.child(refresh_indicator(
                             "workspace-search-progress",
-                            "Идёт поиск",
+                            crate::tr!("search.loading"),
                             cx,
                         ))
                     }),
@@ -112,7 +112,7 @@ impl MainView {
     fn local_video_button(&self, cx: &Context<Self>) -> guise::ActionIcon {
         control(
             "open-local-video",
-            "Открыть видео",
+            crate::tr!("video.open"),
             IconName::Video,
             14,
             true,
@@ -134,7 +134,7 @@ impl MainView {
     fn torrserver_video_button(&self, cx: &Context<Self>) -> guise::ActionIcon {
         control(
             "open-torrserver-video",
-            "Открыть ссылку TorrServer",
+            crate::tr!("video.open-torrserver"),
             IconName::Link,
             15,
             true,
@@ -158,9 +158,19 @@ impl MainView {
             && !self.is_settings_login()
             && !self.disconnecting();
         let (id, title, glyph, order) = if forward {
-            ("workspace-forward", "Вперёд", IconName::ChevronRight, 9)
+            (
+                "workspace-forward",
+                crate::tr!("navigation.forward"),
+                IconName::ChevronRight,
+                9,
+            )
         } else {
-            ("workspace-back", "Назад", IconName::ChevronLeft, 8)
+            (
+                "workspace-back",
+                crate::tr!("navigation.back"),
+                IconName::ChevronLeft,
+                8,
+            )
         };
         let control = control(id, title, glyph, order, enabled, false, false)
             .size(Size::Md)
@@ -200,7 +210,7 @@ impl MainView {
             .id("workspace-search-suggestions")
             .accessibility_id("workspace-search-suggestions")
             .role(Role::ListBox)
-            .aria_label("Недавние запросы")
+            .aria_label(crate::tr!("search.recent"))
             .aria_size_of_set(suggestions.len())
             .track_focus(&search.suggestions_focus)
             .tab_stop(false)
@@ -220,7 +230,7 @@ impl MainView {
                     .px(px(space::SM))
                     .py(px(space::XS))
                     .text_size(px(text::CAPTION))
-                    .child("Недавние запросы"),
+                    .child(crate::tr!("search.recent")),
             )
             .children(suggestions.into_iter().enumerate().map(|(index, query)| {
                 let query = query.to_owned();

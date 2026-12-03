@@ -561,9 +561,7 @@ impl Request {
             Intent::Guest => self.select_guest(store),
             Intent::SwitchAccount => self.switch_account(store),
             Intent::Disconnect(provider) => self.disconnect_account(store, provider),
-            Intent::SignIn(_) | Intent::Connect(_) => {
-                Err(input_issue("Ожидается завершение входа через сервис."))
-            }
+            Intent::SignIn(_) | Intent::Connect(_) => Err(input_issue(crate::tr!("session.wait"))),
         })
     }
 
@@ -578,7 +576,7 @@ impl Request {
                 || session.profile.id.trim().is_empty()
             {
                 return Err(invalid_response(
-                    "Профиль сервиса не соответствует запросу входа.",
+                    crate::tr!("session.invalid-profile"),
                 ));
             }
             let yandex_access = (session.provider == ProviderId::YandexMusic)
@@ -590,7 +588,7 @@ impl Request {
                 let route = if self.selected_account.is_some() {
                     let previous = self.control.reconnect_account.get().ok_or_else(missing_account)?;
                     if previous.profile.id != session.profile.id {
-                        return Err(input_issue("Войдите в тот же аккаунт, чтобы восстановить подключение."));
+                        return Err(input_issue(crate::tr!("session.same-account")));
                     }
                     store.reconnect_account(&session, previous, || self.commit_permit(), committed)?
                 } else {
@@ -640,8 +638,7 @@ impl Request {
                 self.check_cancelled()?;
                 return Err(ProviderError {
                     kind: ErrorKind::Unavailable,
-                    message: "Подключение SoundCloud обновляется. Повторите выход чуть позже."
-                        .into(),
+                    message: crate::tr!("session.soundcloud-busy").into(),
                 }
                 .into());
             };
@@ -673,7 +670,7 @@ impl Request {
         self.check_cancelled()?;
         Err(ProviderError {
             kind: ErrorKind::Unavailable,
-            message: "Подключение Яндекс Музыки занято. Повторите действие чуть позже.".into(),
+            message: crate::tr!("session.yandex-busy").into(),
         }
         .into())
     }
@@ -710,7 +707,7 @@ impl Request {
 
     fn requested_account(&self, store: &Store) -> Result<Account, Issue> {
         let Some((provider, id)) = &self.selected_account else {
-            return Err(input_issue("Выберите подключённый аккаунт."));
+            return Err(input_issue(crate::tr!("session.choose-account")));
         };
         store.account(*provider, id)?.ok_or_else(missing_account)
     }
@@ -785,7 +782,7 @@ impl Request {
         if self.is_cancelled() {
             return Err(Issue::Provider(ProviderError {
                 kind: ErrorKind::Cancelled,
-                message: "Действие отменено.".into(),
+                message: crate::tr!("session.cancelled").into(),
             }));
         }
         Ok(())
@@ -867,7 +864,7 @@ fn input_issue(message: &str) -> Issue {
 }
 
 fn missing_account() -> Issue {
-    input_issue("Подключение изменилось. Выберите аккаунт снова.")
+    input_issue(crate::tr!("session.changed"))
 }
 
 #[cfg(test)]

@@ -10,6 +10,7 @@ sources:
   - docs/AUDIT-2026-12-01.md
   - docs/QUALITY.md
   - app2/examples/capture_window.rs
+  - app2/examples/capture_window/localization.rs
   - app2/examples/capture_window/silent_player.rs
   - app2/examples/capture_window/silent_player/porcelain.rs
   - app2/examples/capture_window/silent_player/volume.rs
@@ -26,6 +27,8 @@ sources:
   - app2/src/media_session/windows/tests.rs
   - app2/src/media_session/windows/tests/native.rs
   - app2/src/playback/tests/unix.rs
+  - app2/src/playback/mpv.rs
+  - app2/src/playback/worker/driver.rs
   - app2/src/playback/worker/driver/sleep_tests.rs
   - app2/src/playback/dlna/tests.rs
   - app2/src/playback/worker.rs
@@ -41,6 +44,7 @@ sources:
   - app2/src/ui/workspace/startup/tests.rs
   - app2/src/updates.rs
   - app2/src/profile.rs
+  - app2/src/providers.rs
   - app2/src/ui/video/tests/visual.rs
   - app2/src/storage/tests.rs
   - app2/src/storage/listening_stats/tests.rs
@@ -62,6 +66,7 @@ depends_on:
   - media.smart-playlists
   - media.listening-history
   - gui.interaction
+  - gui.localization
   - gui.desktop-controls
   - integrations.release-updates
 used_by:
@@ -82,6 +87,38 @@ used_by:
 3. Нативные проверки окна и GPU.
 4. Ручной визуальный аудит.
 5. Единичные unit-тесты для критических преобразований.
+
+## Язык настольного интерфейса
+
+- На Windows из `app2/` собрать
+  `cargo build --locked --features capture --example capture-window`.
+  Поместить `libmpv-2.dll` из настольной сборки рядом с `capture-window.exe`.
+  Для 800 × 400 DIP при 96 DPI запустить
+  `.\target\debug\examples\capture-window.exe --localization target/acceptance/localization`.
+  Для 1920 × 1080 DIP при 96 DPI использовать
+  `--localization-desktop target/acceptance/localization-desktop`,
+  а для 800 × 400 DIP при 144 DPI
+  `--localization-150 target/acceptance/localization-150`.
+  Каждый сценарий использует скрытое окно, один временный профиль
+  и локальный WAV. libmpv декодирует звук, передаёт
+  его на выход `null` и продвигает позицию воспроизведения. Каждый этап
+  запускается отдельным процессом. Сохраняются PNG и дерево доступности
+  для ошибки входа в Jellyfin без данных, гостевого входа, медиатеки,
+  воспроизведения, настроек и смены языка на играющем треке.
+- На одноразовом профиле пройти гостевой вход, открыть медиатеку, запустить
+  локальный трек и изменить настройку на русском и английском. После смены
+  языка повторно открыть приложение на том же профиле и сверить язык первого
+  видимого экрана и настроек.
+- Прочитать доступные имена элементов на обоих языках и проверить, что их
+  идентификаторы для автоматизации совпадают. Вызвать ошибку, отображаемую
+  приложением, и сверить её текст с выбранным языком.
+- Проверить подстановку русского сообщения при пропуске перевода, числовые
+  формы для 1, 2, 5 и 21, формат даты и группировку разрядов на обоих языках.
+- Проверить читаемость длинных подписей в обычном и минимальном окне
+  (800 × 400 DIP) и при повышенном DPI. В настройках, меню и диалогах длинный
+  текст должен помещаться с переносом или прокруткой, а элементы управления
+  оставаться доступны с клавиатуры.
+  [Контракт локализации](../gui/localization.md).
 
 ## Медиатека, история и рекомендации
 

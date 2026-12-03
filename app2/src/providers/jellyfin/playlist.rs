@@ -90,7 +90,7 @@ pub(crate) fn playlist(
         {
             return Err(ProviderError::new(
                 ErrorKind::InvalidResponse,
-                "Порядок плейлиста Jellyfin изменился во время загрузки. Обновите страницу.",
+                crate::tr!("provider.jellyfin.playlist-order-changed"),
             ));
         }
         expected_total = Some(total);

@@ -15,12 +15,7 @@ use crate::{
 };
 
 const TIMER_ORDER: isize = 600;
-const PRESETS: [(&str, u16); 4] = [
-    ("15 мин", 15),
-    ("30 мин", 30),
-    ("45 мин", 45),
-    ("60 мин", 60),
-];
+const PRESETS: [u16; 4] = [15, 30, 45, 60];
 
 impl PlayerBar {
     pub(super) fn sleep_section(
@@ -39,10 +34,13 @@ impl PlayerBar {
         let summary = match timer {
             Some(timer @ SleepTimer::Deadline { .. }) => {
                 let seconds = timer.remaining_seconds(Instant::now()).unwrap_or_default();
-                format!("Осталось {}:{:02}", seconds / 60, seconds % 60)
+                crate::trf!(
+                    "player.sleep-remaining",
+                    time = format!("{}:{:02}", seconds / 60, seconds % 60)
+                )
             }
-            Some(SleepTimer::TrackEnd { .. }) => "До конца трека".into(),
-            None => "Выключен".into(),
+            Some(SleepTimer::TrackEnd { .. }) => crate::tr!("player.sleep-track-end").into(),
+            None => crate::tr!("player.sleep-off").into(),
         };
         let row = || {
             div()
@@ -57,7 +55,11 @@ impl PlayerBar {
                 row()
                     .justify_between()
                     .text_size(px(text::CAPTION))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Таймер сна"))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(crate::tr!("player.sleep-timer")),
+                    )
                     .child(
                         div()
                             .id("player-sleep-state")
@@ -69,33 +71,28 @@ impl PlayerBar {
                     ),
             )
             .child(
-                row().children(
-                    PRESETS
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, (label, minutes))| {
-                            sleep_button(
-                                format!("player-sleep-{minutes}"),
-                                label,
-                                TIMER_ORDER + 1 + index as isize,
-                                material,
-                                available,
-                                duration == Some(minutes),
-                            )
-                            .when(available, |control| {
-                                control.on_activate(cx.listener(move |bar, _, _, cx| {
-                                    bar.command(cx, |playback| playback.sleep_after(minutes));
-                                }))
-                            })
-                        }),
-                ),
+                row().children(PRESETS.into_iter().enumerate().map(|(index, minutes)| {
+                    sleep_button(
+                        format!("player-sleep-{minutes}"),
+                        crate::trf!("units.minutes", minutes),
+                        TIMER_ORDER + 1 + index as isize,
+                        material,
+                        available,
+                        duration == Some(minutes),
+                    )
+                    .when(available, |control| {
+                        control.on_activate(cx.listener(move |bar, _, _, cx| {
+                            bar.command(cx, |playback| playback.sleep_after(minutes));
+                        }))
+                    })
+                })),
             )
             .child(
                 row()
                     .child(
                         sleep_button(
                             "player-sleep-track-end",
-                            "До конца трека",
+                            crate::tr!("player.sleep-track-end"),
                             TIMER_ORDER + 5,
                             material,
                             available,
@@ -110,7 +107,7 @@ impl PlayerBar {
                     .child(
                         sleep_button(
                             "player-sleep-cancel",
-                            "Выключить",
+                            crate::tr!("player.turn-off"),
                             TIMER_ORDER + 6,
                             material,
                             timer.is_some(),
@@ -128,19 +125,20 @@ impl PlayerBar {
 
 fn sleep_button(
     id: impl Into<gpui::ElementId>,
-    label: &'static str,
+    label: impl Into<gpui::SharedString>,
     order: isize,
     material: Material,
     enabled: bool,
     active: bool,
 ) -> Stateful<Div> {
-    let control = button(id, label, order)
+    let label = label.into();
+    let control = button(id, label.clone(), order)
         .role(Role::MenuItem)
         .aria_selected(active)
         .tab_stop(enabled)
         .when(!enabled, |control| {
             control
-                .aria_description("Недоступно")
+                .aria_description(crate::tr!("status.unavailable"))
                 .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
         })
         .h(px(space::XL))
