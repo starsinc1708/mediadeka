@@ -16,6 +16,8 @@ flowchart TD
     soloist[integrations.soloist]
     credentials[security.credentials]
     library[media.local-library]
+    android[media.android-playback]
+    androidSession[decision.android-media-session]
     video["media.local-video · файлы и TorrServer"]
     navigation[gui.navigation]
     interaction[gui.interaction]
@@ -41,6 +43,7 @@ flowchart TD
     credentials --> database
     library --> database
     library --> executors
+    androidSession --> android
     video --> executors
     video --> database
     video --> interaction
