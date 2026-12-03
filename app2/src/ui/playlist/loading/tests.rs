@@ -20,6 +20,7 @@ use super::*;
 mod owner;
 mod paging;
 mod prefetch;
+mod visibility;
 
 #[test]
 #[ignore = "requires an isolated Jellyfin fixture, a playlist with the order A–B–A and libmpv"]

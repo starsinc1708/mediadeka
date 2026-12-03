@@ -159,7 +159,10 @@ fn preferences_use_authenticated_account_and_confirm_remote_changes() {
         ),
         ("10", "Track", "Artist")
     );
-    assert_eq!(tracks[1].title, "Недоступный трек");
+    assert!(!tracks[0].unavailable);
+    assert_eq!(tracks[1].id, "11");
+    assert!(tracks[1].unavailable);
+    assert!(tracks[1].title.is_empty());
     let artists = suppression::read(&credentials, &profile, Kind::Artist, &cancelled).unwrap();
     assert_eq!(artists[0].title, "Other artist");
     suppression::remove(
