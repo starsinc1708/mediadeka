@@ -16,6 +16,7 @@ used_by:
   - architecture.overview
   - architecture.module-boundaries
   - integrations.provider-contract
+  - integrations.lrc-red
 ---
 
 # Доменная модель
@@ -54,6 +55,13 @@ pub(crate) fn parse_scoped_key(value: &str) -> Option<(ObjectKind, &str)>;
   У объектов OpenSubsonic нет публичного URL каталога.
 - Доменные типы не выполняют ввод-вывод; HTTP, SQLite и файлы остаются в
   `providers`, `storage` и `music`.
+- `Line` хранит оригинальный `text`, необязательную `romanization` и один
+  `time_ms`. `Word` содержит временные отметки и диапазоны UTF-16 в
+  оригинальном тексте. Романизация не меняет диапазоны и не задаёт свою
+  синхронизацию. serde читает старый снимок без `romanization` как `None`
+  и опускает поле при записи, если оно пустое (`None`).
+- `Source::LrcRed` — самостоятельный источник текста без `ProviderId`.
+  `Lyrics::attribution` хранит ссылку на найденную запись lrc.red.
 - Публичные пути `mediadeka::providers::ProviderId`, `mediadeka::playlist::*`
   и `mediadeka::music::ObjectRef` сохранены повторным экспортом.
 

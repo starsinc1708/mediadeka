@@ -16,6 +16,7 @@ used_by:
   - integrations.authentication
   - integrations.provider-contract
   - integrations.opensubsonic
+  - integrations.lrc-red
   - integrations.release-updates
 ---
 
@@ -127,6 +128,7 @@ pub(crate) struct Flight<K, V>;
 | OpenSubsonic | 3 | 1 | 8 |
 | Genius | 1 | 0 | 1 |
 | LRCLIB | 2 | 0 | 4 |
+| lrc.red | 1 | 0 | 1 |
 | Last.fm | 1 | 0 | 1 |
 | ListenBrainz | 1 | 0 | 1 |
 | Публичные ссылки | 4 | 1 | 8 |
@@ -134,6 +136,12 @@ pub(crate) struct Flight<K, V>;
 Ожидание слота ограничено 20 с и общим дедлайном запроса, если он задан.
 При исчерпании 20 с возвращается `Network` с сообщением «Источник занят».
 Бюджеты не разделяются между площадками.
+
+Операция lrc.red делит единый дедлайн в 12 с между ожиданием бюджета,
+поиском до двух страниц и загрузкой форматов. Редиректы отключены общим
+агентом. Лимит тела каждой страницы поиска 256 КиБ, лимит тела каждого
+текста 1 МиБ.
+[Контракт lrc.red](lrc-red.md).
 
 ## Spotify query-hash trust model
 

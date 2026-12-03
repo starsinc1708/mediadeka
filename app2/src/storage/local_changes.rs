@@ -4,7 +4,7 @@ use rusqlite::{Connection, ErrorCode, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    appearance::{GlassPalette, TrackColumnVisibility, TrackDensity},
+    appearance::{GlassPalette, LyricsTypography, TrackColumnVisibility, TrackDensity},
     integrations::Preferences,
     model::ProviderId,
     playback::SoundPreferences,
@@ -46,6 +46,7 @@ pub(crate) enum LocalChange {
     WorkspaceRoute(String),
     Palette(GlassPalette),
     Visual(VisualSettings, GlassPalette),
+    LyricsTypography(LyricsTypography),
     TrackDensity(TrackDensity),
     TrackColumns(u8),
     LikeDefaults(Vec<Option<ProviderId>>),
@@ -139,6 +140,9 @@ impl LocalChange {
             Self::Palette(palette) => Store::save_glass_palette_in(connection, palette)?,
             Self::Visual(visual, initial_palette) => {
                 Store::save_visual_in(connection, visual, initial_palette)?
+            }
+            Self::LyricsTypography(typography) => {
+                Store::save_lyrics_typography_in(connection, typography)?
             }
             Self::TrackDensity(density) => Store::save_track_density_in(connection, density)?,
             Self::TrackColumns(bits) => Store::save_track_columns_in(

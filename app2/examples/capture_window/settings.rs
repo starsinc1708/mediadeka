@@ -1,6 +1,7 @@
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
+    process::Command,
     time::{Duration, Instant},
 };
 
@@ -48,6 +49,9 @@ const POLL: Duration = Duration::from_millis(40);
 const DISCORD: &str = "settings-discord-enabled";
 const LASTFM: &str = "settings-lastfm-enabled";
 const LISTENBRAINZ: &str = "settings-listenbrainz-enabled";
+const LYRICS_PROFILE: &str = "MEDIADEKA_SETTINGS_LYRICS_REOPEN_PROFILE";
+const LYRICS_FONTS: [&str; 3] = ["default", "system-sans", "serif"];
+const LYRICS_SIZES: [&str; 3] = ["small", "standard", "large"];
 
 pub(super) fn host_sonora_gallery() -> gpui::Result<()> {
     let profile = tempfile::tempdir()?;
@@ -76,6 +80,9 @@ pub(super) fn host_sonora_gallery() -> gpui::Result<()> {
 
 pub(super) fn run(output: PathBuf, high_contrast: bool) -> gpui::Result<()> {
     fs::create_dir_all(&output)?;
+    if let Some(profile) = env::var_os(LYRICS_PROFILE) {
+        return reopen_lyrics_settings(PathBuf::from(profile), output, high_contrast);
+    }
     let profile = tempfile::tempdir()?;
     // The example owns the process. Isolate the profile before starting GPUI workers.
     unsafe { env::set_var("MEDIADEKA_PROFILE_DIR", profile.path()) };
@@ -91,11 +98,15 @@ pub(super) fn run(output: PathBuf, high_contrast: bool) -> gpui::Result<()> {
         )
         .unwrap_or_else(|error| fail(error));
         cx.spawn(async move |cx| {
-            let _profile = profile;
             for (index, scene) in SETTINGS_SCENES.into_iter().enumerate() {
-                if let Err(error) = capture(scene, &output, index > 0, high_contrast, cx).await {
+                if let Err(error) =
+                    capture(scene, &output, index > 0, high_contrast, profile.path(), cx).await
+                {
                     fail(error);
                 }
+            }
+            if let Err(error) = restart_lyrics_settings(profile.path(), &output, high_contrast) {
+                fail(error);
             }
             let _ = anchor.update(cx, |_, window, _| window.remove_window());
         })
@@ -104,13 +115,12 @@ pub(super) fn run(output: PathBuf, high_contrast: bool) -> gpui::Result<()> {
     Ok(())
 }
 
-async fn capture(
+async fn open_settings(
     scene: Scene,
-    output: &Path,
     restore: bool,
     high_contrast: bool,
     cx: &mut AsyncApp,
-) -> gpui::Result<()> {
+) -> gpui::Result<WindowHandle<MainView>> {
     let window = cx.update(|cx| {
         mediadeka::open_capture_window(
             cx,
@@ -150,6 +160,19 @@ async fn capture(
     }
     activate_accessibility(raw, cx)?;
     wait_for_page_settings(raw, cx).await?;
+    Ok(window)
+}
+
+async fn capture(
+    scene: Scene,
+    output: &Path,
+    restore: bool,
+    high_contrast: bool,
+    profile_directory: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let window = open_settings(scene, restore, high_contrast, cx).await?;
+    let raw = AnyWindowHandle::from(window);
     let settings_path = output.join(format!("settings-{}.png", scene.name));
     draw(raw, scene, Some(&settings_path), cx)?;
     let tree = accessibility(
@@ -168,6 +191,7 @@ async fn capture(
     }
     capture_appearance(window, scene, output, cx)?;
     capture_artwork_clear(window, raw, scene, output, cx).await?;
+    capture_lyrics_typography(raw, scene, output, profile_directory, cx).await?;
 
     let profile = window.update(cx, |view, _, _| view.active_profile_for_capture())?;
     for (provider, keys, method) in [
@@ -227,6 +251,145 @@ async fn capture(
     capture_section_jump(window, raw, scene, output, cx).await?;
     capture_listening_settings(window, scene, output, restore, cx).await?;
     raw.update(cx, |_, window, _| window.remove_window())?;
+    Ok(())
+}
+
+async fn capture_lyrics_typography(
+    raw: AnyWindowHandle,
+    scene: Scene,
+    output: &Path,
+    profile: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    activate_control(raw, "settings-library-shortcut", cx)?;
+    draw(raw, scene, None, cx)?;
+    let stem = format!("settings-lyrics-{}", scene.name);
+    let before = accessibility(raw, &output.join(format!("{stem}-default.json")), cx)?;
+    require_lyrics_choices(&before, "default", "standard")?;
+    let font = alternate_lyrics_font(&before)?;
+    let size = if scene.name == "minimum" {
+        "small"
+    } else {
+        "large"
+    };
+    for (group, value) in [("font", font), ("size", size)] {
+        activate_control(raw, &format!("settings-lyrics-{group}-{value}"), cx)?;
+    }
+    draw(raw, scene, Some(&output.join(format!("{stem}.png"))), cx)?;
+    let chosen = accessibility(raw, &output.join(format!("{stem}.json")), cx)?;
+    require_lyrics_choices(&chosen, font, size)?;
+
+    let connection = rusqlite::Connection::open(profile.join("mediadeka.sqlite3"))?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let saved: (String, String) = connection.query_row(
+            "SELECT lyrics_font, lyrics_size FROM appearance WHERE id = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        if (saved.0.as_str(), saved.1.as_str()) == (font, size) {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::other("Выбранные настройки текста не сохранились.").into());
+        }
+        cx.background_executor().timer(POLL).await;
+    }
+}
+
+fn alternate_lyrics_font(tree: &Value) -> gpui::Result<&'static str> {
+    ["serif", "system-sans"]
+        .into_iter()
+        .find(|font| node(tree, &format!("settings-lyrics-font-{font}")).is_some())
+        .ok_or_else(|| io::Error::other("GPUI не нашла дополнительный доступный шрифт.").into())
+}
+
+fn require_lyrics_choices(tree: &Value, font: &str, size: &str) -> gpui::Result<()> {
+    for (group, values, selected, label) in [
+        ("font", LYRICS_FONTS, font, "Шрифт"),
+        ("size", LYRICS_SIZES, size, "Размер"),
+    ] {
+        let group_id = format!("settings-lyrics-{group}");
+        let aria = &require_node(tree, &group_id)?["aria"];
+        if aria["role"] != "RadioGroup" || aria["label"] != label {
+            return Err(io::Error::other(format!("GPUI: отсутствует группа «{label}».")).into());
+        }
+        for value in values {
+            let id = format!("{group_id}-{value}");
+            if group == "font"
+                && value != "default"
+                && value != selected
+                && node(tree, &id).is_none()
+            {
+                continue;
+            }
+            let aria = &require_node(tree, &id)?["aria"];
+            let expected = value == selected;
+            if aria["role"] != "RadioButton"
+                || aria["selected"] != expected
+                || aria["toggled"] != if expected { "True" } else { "False" }
+                || aria["label"].as_str().is_none_or(str::is_empty)
+            {
+                return Err(io::Error::other(format!("GPUI: неверное состояние {id}.")).into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn restart_lyrics_settings(profile: &Path, output: &Path, high_contrast: bool) -> gpui::Result<()> {
+    let directory = output.join("reopen-lyrics");
+    fs::create_dir_all(&directory)?;
+    let mut command = Command::new(env::current_exe()?);
+    command
+        .arg("--settings")
+        .arg(&directory)
+        .env(LYRICS_PROFILE, profile);
+    if high_contrast {
+        command.arg("--high-contrast");
+    }
+    let result = command.output()?;
+    fs::write(directory.join("stdout.txt"), &result.stdout)?;
+    fs::write(directory.join("stderr.txt"), &result.stderr)?;
+    if !result.status.success() {
+        return Err(io::Error::other(format!(
+            "Перезапуск настроек текста завершился с {}: {}",
+            result.status,
+            String::from_utf8_lossy(&result.stderr),
+        ))
+        .into());
+    }
+    Ok(())
+}
+
+fn reopen_lyrics_settings(
+    profile: PathBuf,
+    output: PathBuf,
+    high_contrast: bool,
+) -> gpui::Result<()> {
+    unsafe { env::set_var("MEDIADEKA_PROFILE_DIR", profile) };
+    mediadeka::application().run(move |cx| {
+        cx.spawn(async move |cx| {
+            let scene = SETTINGS_SCENES[2];
+            let window = open_settings(scene, true, high_contrast, cx)
+                .await
+                .unwrap_or_else(|error| fail(error));
+            let raw = AnyWindowHandle::from(window);
+            let result = (|| -> gpui::Result<()> {
+                activate_control(raw, "settings-library-shortcut", cx)?;
+                draw(raw, scene, None, cx)?;
+                let tree = accessibility(raw, &output.join("settings-lyrics-restored.json"), cx)?;
+                require_lyrics_choices(&tree, alternate_lyrics_font(&tree)?, "large")?;
+                Ok(())
+            })();
+            if let Err(error) = result {
+                fail(error);
+            }
+            raw.update(cx, |_, window, _| window.remove_window())
+                .unwrap_or_else(|error| fail(error));
+        })
+        .detach();
+    });
     Ok(())
 }
 

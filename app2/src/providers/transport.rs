@@ -221,6 +221,24 @@ pub(crate) fn request_external(
     )
 }
 
+pub(crate) fn request_external_until(
+    service: Service,
+    label: &'static str,
+    cancelled: Option<&AtomicBool>,
+    idempotency: Idempotency,
+    deadline: Instant,
+    request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
+) -> Result<Response<Body>, ProviderError> {
+    retry::send_until(
+        budget::service(service),
+        label,
+        cancelled,
+        idempotency,
+        Some(deadline),
+        request,
+    )
+}
+
 pub(crate) fn decode<T: DeserializeOwned>(
     provider: ProviderId,
     response: Result<Response<Body>, ureq::Error>,

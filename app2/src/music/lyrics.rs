@@ -1,9 +1,11 @@
 pub(crate) mod genius;
 mod local;
+mod lrc_red;
 mod request;
 mod ttml;
 
 pub(crate) use crate::providers::lyrics::parse_lrc;
+pub(crate) use lrc_red::available as lrc_red_available;
 #[cfg(feature = "capture")]
 pub(crate) use request::seed_lrclib_versions_for_capture;
 pub(crate) use request::{load, prefetch, reload};

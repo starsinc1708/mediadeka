@@ -455,8 +455,8 @@ pub(crate) fn renew(session: &mut Session, cancelled: &AtomicBool) -> Result<(),
 pub(crate) use transport::agent as http_agent;
 pub(crate) use transport::epoch_seconds;
 pub(crate) use transport::{
-    Idempotency, Service, http_cooldown, request_external, request_limit, response_limit,
-    retry_delay, with_service_budget,
+    Idempotency, Service, http_cooldown, request_external, request_external_until, request_limit,
+    response_limit, retry_delay, with_service_budget,
 };
 
 pub fn home(session: &Session, cancelled: &AtomicBool) -> Result<Home, ProviderError> {

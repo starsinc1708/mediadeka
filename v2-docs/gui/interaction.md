@@ -16,6 +16,8 @@ sources:
   - app2/examples/capture_window/shell.rs
   - app2/examples/capture_window/shell/guest.rs
   - app2/examples/capture_window/login_ux.rs
+  - app2/examples/capture_window/settings.rs
+  - app2/examples/capture_window/lyrics/versions.rs
   - app2/src/ui/home/acceptance.rs
   - app2/examples/capture_window/studio/appearance.rs
   - app2/src/ui/player/acceptance.rs
@@ -26,6 +28,9 @@ sources:
   - app2/src/ui/login/panel.rs
   - app2/src/ui/login/opensubsonic.rs
   - app2/src/ui/settings/suppression.rs
+  - app2/src/ui/settings/lyrics_typography.rs
+  - app2/src/appearance/lyrics.rs
+  - app2/src/ui/appearance.rs
   - app2/src/ui/playlist/visibility.rs
   - app2/src/ui/connections/yandex.rs
   - app2/src/ui/workspace/scrolling.rs
@@ -44,12 +49,14 @@ sources:
   - app2/src/ui/design_system/materials.rs
   - app2/src/ui.rs
   - app2/src/ui/lyrics.rs
+  - app2/src/ui/lyrics/view.rs
   - app2/src/ui/fluid_glass/preview.rs
   - app2/src/ui/fluid_glass/graphics.rs
 depends_on:
   - runtime.executors
   - integrations.provider-contract
   - integrations.spotify-connect
+  - integrations.lrc-red
   - persistence.database
   - media.dlna-output
   - media.shared-listening
@@ -227,6 +234,33 @@ Mediadeka выполняет исполнитель базы данных. За�
 поколение открытия и текущий контекст плейлиста или список подключённых
 аккаунтов. Уже принятая команда записи может завершиться после
 закрытия, а следующее открытие читает актуальное состояние.
+
+### Тексты песен
+
+- `LyricsTypography` задаёт стабильные варианты гарнитуры и масштаба.
+  GPUI проверяет установленные семейства один раз за процесс. Доступные
+  варианты отображаются в группе выбора под именами найденных семейств.
+  При отсутствии сохранённого семейства используется базовая гарнитура темы.
+- Размеры 85%, 100% и 125% применяются к базовым 15 DIP в панели, 22 DIP
+  в компактном полноэкранном режиме и 35 DIP в обычном полноэкранном
+  режиме. Перерисовка использует текущий `LyricsView` и сохраняет
+  выбранный источник, активную строку, часы и режим следования. После
+  новой раскладки включённое следование сразу возвращает активную
+  строку в область просмотра, в том числе на паузе. При ручном скролле
+  принудительной прокрутки к активной строке нет.
+- Романизация отображается под оригиналом в одном интерактивном элементе.
+  Дерево доступности включает обе строки. Перемотка и активное состояние
+  относятся к элементу целиком, караоке использует интервалы слов оригинала.
+- Ссылка «Текст на lrc.red» доступна мышью и клавиатурой в боковой панели
+  и полноэкранном режиме. После выбора lrc.red без контакта для API
+  панель показывает причину недоступности.
+- Для приёмки `capture-window --settings` проверяет выбор, перезапуск и
+  доступность при изменении размера окна и DPI. Сценарий
+  `--lyrics-stage6 --local-versions` проверяет романизацию во время
+  воспроизведения, сохранение активной строки и временной позиции при
+  изменении размера на паузе и доступность ссылки lrc.red на обеих
+  поверхностях с локальной тестовой фикстурой. Сборка без контакта
+  также проверяет состояние ненастроенного источника.
 
 ### Материалы без воспроизведения
 

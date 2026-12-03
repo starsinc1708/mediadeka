@@ -63,6 +63,7 @@ fn line(line: FileLine) -> Option<Line> {
     Some(Line {
         time_ms: Some(line.start_ms),
         text: line.text,
+        romanization: None,
         words,
     })
 }

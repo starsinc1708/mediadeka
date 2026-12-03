@@ -77,6 +77,7 @@ pub(super) fn run(args: impl Iterator<Item = OsString>) -> gpui::Result<()> {
         Prefetch,
         Versions,
         LocalVersions,
+        LrcRedLive,
         YandexVersions,
         YouTubePublic,
         NowPlaying,
@@ -90,6 +91,7 @@ pub(super) fn run(args: impl Iterator<Item = OsString>) -> gpui::Result<()> {
         [mode, rest @ ..] if mode == "--prefetch" => (Check::Prefetch, rest),
         [mode, rest @ ..] if mode == "--versions" => (Check::Versions, rest),
         [mode, rest @ ..] if mode == "--local-versions" => (Check::LocalVersions, rest),
+        [mode, rest @ ..] if mode == "--lrc-red-live" => (Check::LrcRedLive, rest),
         [mode, rest @ ..] if mode == "--yandex-versions" => (Check::YandexVersions, rest),
         [mode, rest @ ..] if mode == "--youtube-public" => (Check::YouTubePublic, rest),
         [mode, rest @ ..] if mode == "--now-playing" => (Check::NowPlaying, rest),
@@ -97,6 +99,9 @@ pub(super) fn run(args: impl Iterator<Item = OsString>) -> gpui::Result<()> {
     };
     if check == Check::YandexVersions {
         return yandex_versions::run(arguments);
+    }
+    if check == Check::LrcRedLive {
+        return versions::run_lrc_red(arguments);
     }
     if check == Check::YouTubePublic {
         return youtube_public::run(arguments);

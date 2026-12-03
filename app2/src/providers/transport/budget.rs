@@ -233,15 +233,17 @@ pub(crate) enum Service {
     LastFm,
     ListenBrainz,
     PublicLinks,
+    LrcRed,
 }
 
 impl Service {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Genius,
         Self::Lrclib,
         Self::LastFm,
         Self::ListenBrainz,
         Self::PublicLinks,
+        Self::LrcRed,
     ];
 
     const fn index(self) -> usize {
@@ -251,6 +253,7 @@ impl Service {
             Self::LastFm => 2,
             Self::ListenBrainz => 3,
             Self::PublicLinks => 4,
+            Self::LrcRed => 5,
         }
     }
 }
@@ -268,6 +271,12 @@ fn service_limits(service: Service) -> Limits {
             background: 0,
             burst: 4.0,
             per_second: 4.0,
+        },
+        Service::LrcRed => Limits {
+            concurrent: 1,
+            background: 0,
+            burst: 1.0,
+            per_second: 1.0,
         },
         Service::LastFm => Limits {
             concurrent: 1,
@@ -303,7 +312,7 @@ pub(crate) fn service(service: Service) -> &'static Budget {
 
 #[cfg(not(test))]
 fn global_service(service: Service) -> &'static Budget {
-    static BUDGETS: OnceLock<[Budget; 5]> = OnceLock::new();
+    static BUDGETS: OnceLock<[Budget; Service::ALL.len()]> = OnceLock::new();
     &BUDGETS.get_or_init(|| {
         std::array::from_fn(|index| Budget::new(service_limits(Service::ALL[index])))
     })[service.index()]
@@ -312,7 +321,7 @@ fn global_service(service: Service) -> &'static Budget {
 #[cfg(test)]
 fn test_service(service: Service) -> &'static Budget {
     thread_local! {
-        static BUDGETS: [&'static Budget; 5] = std::array::from_fn(|index| {
+        static BUDGETS: [&'static Budget; Service::ALL.len()] = std::array::from_fn(|index| {
             let budget: &'static Budget =
                 Box::leak(Box::new(Budget::new(service_limits(Service::ALL[index]))));
             budget

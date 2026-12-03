@@ -4,6 +4,8 @@ status: implemented
 type: architecture
 sources:
   - app2/src/storage.rs
+  - app2/src/storage/appearance.rs
+  - app2/src/storage/local_changes.rs
   - app2/src/storage/catalog_identity.rs
   - app2/src/music/catalog_identity.rs
   - app2/src/storage/credential_cleanup.rs
@@ -61,6 +63,12 @@ journal_mode = WAL;
 ## Invariants
 
 - Схема append-only; более новая версия БД даёт `StoreError::NewerVersion`.
+- Миграция оформления добавляет к `appearance` колонки `lyrics_font`
+  (`default`, `system-sans`, `serif`) и `lyrics_size` (`small`,
+  `standard`, `large`) с CHECK-ограничениями и значениями `default` и
+  `standard` для существующих профилей. `LocalChange::LyricsTypography`
+  входит в журнал локальных изменений и обновляет обе колонки одним UPSERT
+  на исполнителе БД. Другие настройки оформления сохраняют свои значения.
 - Таблица `mini_player_geometry` хранит один JSON-снимок в `STRICT`-схеме.
   Размеры должны быть конечными и положительными. Координаты и идентификатор
   дисплея необязательны. Обновление целой записи идёт через

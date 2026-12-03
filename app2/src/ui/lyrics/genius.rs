@@ -598,6 +598,7 @@ mod tests {
             ["Сначала свет.", "Горят огни", "🎵 Снова свет", "светлячок"].map(|text| Line {
                 text: text.into(),
                 time_ms: None,
+                romanization: None,
                 words: Vec::new(),
             });
         let notes = ["СВЕТ\nгорят огни", "свет"].map(|fragment| Annotation {

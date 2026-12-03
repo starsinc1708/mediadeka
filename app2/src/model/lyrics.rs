@@ -13,6 +13,7 @@ pub(crate) enum Source {
     Lrclib,
     Spotify,
     YouTubeMusic,
+    LrcRed,
     Genius,
 }
 
@@ -24,6 +25,7 @@ impl Source {
             Self::Lrclib => "LRCLIB",
             Self::Spotify => ProviderId::Spotify.display_name(),
             Self::YouTubeMusic => ProviderId::YouTubeMusic.display_name(),
+            Self::LrcRed => "lrc.red",
             Self::Genius => "Genius",
         }
     }
@@ -33,7 +35,7 @@ impl Source {
             Self::YandexMusic => Some(ProviderId::YandexMusic),
             Self::Spotify => Some(ProviderId::Spotify),
             Self::YouTubeMusic => Some(ProviderId::YouTubeMusic),
-            Self::Local | Self::Lrclib | Self::Genius => None,
+            Self::Local | Self::Lrclib | Self::LrcRed | Self::Genius => None,
         }
     }
 }
@@ -103,6 +105,8 @@ impl LyricsVersions {
 pub(crate) struct Line {
     pub time_ms: Option<u64>,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub romanization: Option<String>,
     pub words: Vec<Word>,
 }
 
@@ -161,6 +165,7 @@ impl Lyrics {
             .map(|text| Line {
                 time_ms: None,
                 text: text.to_owned(),
+                romanization: None,
                 words: Vec::new(),
             })
             .collect();
@@ -221,5 +226,31 @@ impl Recording {
             album: track.album.clone(),
             duration_ms: track.duration.map(|seconds| u64::from(seconds) * 1000),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lyrics_snapshot_reads_legacy_lines_and_preserves_romanization() {
+        let legacy = r#"{"source":"spotify","lines":[{"time_ms":2500,"text":"星","words":[]}],"instrumental":false,"attribution":null}"#;
+        let mut versions: LyricsVersions = serde_json::from_str(legacy).unwrap();
+        let line = &versions.preferred().lines[0];
+        assert_eq!(line.romanization, None);
+        assert_eq!(versions.preferred().active_line(2500), Some(0));
+        assert!(
+            serde_json::to_value(&versions).unwrap()["lines"][0]
+                .get("romanization")
+                .is_none()
+        );
+
+        versions.preferred.lines[0].romanization = Some("hoshi".into());
+        let serialized = serde_json::to_string(&versions).unwrap();
+        assert_eq!(
+            serde_json::from_str::<LyricsVersions>(&serialized).unwrap(),
+            versions
+        );
     }
 }

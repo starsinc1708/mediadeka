@@ -132,6 +132,7 @@ mod tests {
             lines: vec![Line {
                 time_ms: Some(1_000),
                 text: "🎵 Привет".into(),
+                romanization: None,
                 words: vec![Word {
                     time_ms: 1_200,
                     end_ms: Some(1_500),

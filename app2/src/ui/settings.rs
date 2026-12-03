@@ -3,6 +3,7 @@ mod artwork_cache;
 mod catalog_cache;
 mod genius;
 mod integrations;
+mod lyrics_typography;
 #[cfg(feature = "capture")]
 mod shader_debug;
 mod sound;
@@ -142,6 +143,7 @@ impl MainView {
                                     cx,
                                 ))
                                 .child(self.local_folder_settings(interactive, cx))
+                                .child(self.lyrics_typography_settings(interactive, cx))
                                 .child(self.sound_download_settings(interactive, cx))
                                 .child(artwork_cache::section(interactive, glass, cx))
                                 .child(catalog_cache::section(interactive, glass, cx))

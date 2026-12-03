@@ -80,6 +80,14 @@ pub(super) struct LyricsView {
 impl EventEmitter<FullscreenRequested> for LyricsView {}
 
 impl LyricsView {
+    pub(super) fn typography_changed(&mut self, cx: &mut Context<Self>) {
+        if self.follow {
+            self.follow_current_line(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     pub(in crate::ui) fn is_writing(&self) -> bool {
         self.genius.is_writing()
     }

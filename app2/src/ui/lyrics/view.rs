@@ -9,6 +9,7 @@ use guise::IconName;
 use crate::{
     music::lyrics::{Line, Source},
     ui::{
+        appearance::{lyrics_font, lyrics_typography},
         components::{
             Activate, button,
             content_state::{empty_state, error_state, loading_state, refresh_indicator},
@@ -30,7 +31,7 @@ use crate::{
 use super::{FullscreenRequested, LyricsView, follow::FollowScroll, karaoke};
 
 const LYRICS_CONTENT_WIDTH: f32 = 820.;
-const MODES: [Option<Source>; 7] = [
+const MODES: [Option<Source>; 8] = [
     None,
     Some(Source::Local),
     Some(Source::YandexMusic),
@@ -38,6 +39,7 @@ const MODES: [Option<Source>; 7] = [
     Some(Source::Spotify),
     Some(Source::YouTubeMusic),
     Some(Source::Genius),
+    Some(Source::LrcRed),
 ];
 
 impl Render for LyricsView {
@@ -112,7 +114,8 @@ impl LyricsView {
                                 .text_color(secondary())
                                 .child(track.artist.clone())
                         })
-                    })),
+                    }))
+                    .children(self.lrc_red_credit(cx)),
             )
             .when(
                 player_track.is_some() && !self.has_picker_footer(),
@@ -140,6 +143,37 @@ impl LyricsView {
                 .into_any_element();
                 header.child(action)
             })
+    }
+
+    fn lrc_red_credit(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let lyrics = self
+            .current_text()
+            .filter(|text| text.source == Source::LrcRed)?;
+        let link = lyrics
+            .attribution
+            .as_deref()
+            .filter(|url| {
+                url.strip_prefix("https://lrc.red/s/").is_some_and(|id| {
+                    id.len() == 12 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+                })
+            })
+            .unwrap_or("https://lrc.red/")
+            .to_owned();
+        Some(
+            icons::text_action(
+                "lyrics-lrc-red-credit",
+                "Текст на lrc.red",
+                None,
+                false,
+                fluid::text::CAPTION,
+                562,
+                true,
+                cx,
+            )
+            .role(Role::Link)
+            .self_start()
+            .on_activate(move |_, _, cx| cx.open_url(&link)),
+        )
     }
 
     fn has_picker_footer(&self) -> bool {
@@ -254,10 +288,9 @@ impl LyricsView {
 
     fn lyric_scroll(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let text = self.current_text();
-        let seekable = self.seekable;
         let compact = !self.fullscreen && window.viewport_size().height < px(500.);
         let state = self.lyrics_state(compact, cx);
-        let row_size = if self.fullscreen {
+        let base_size = if self.fullscreen {
             if window.viewport_size().height < px(500.) {
                 22.
             } else {
@@ -266,6 +299,8 @@ impl LyricsView {
         } else {
             15.
         };
+        let row_size = lyrics_typography(cx).size.apply(base_size);
+        let font = lyrics_font(cx);
         let row_pad = if self.fullscreen { 12. } else { 7. };
         div()
             .id("lyrics-scroll")
@@ -322,12 +357,13 @@ impl LyricsView {
                             .flat_map(|text| text.lines.iter())
                             .enumerate()
                             .map(|(index, line)| {
-                                self.lyric_line(index, line, seekable, row_size, row_pad, cx)
+                                self.lyric_line(index, line, row_size, row_pad, font, cx)
                             }),
                     )
                     .children(state.map(|state| div().my_auto().child(state)))
                     .children(
-                        text.and_then(|text| text.attribution.as_ref())
+                        text.filter(|text| text.source != Source::LrcRed)
+                            .and_then(|text| text.attribution.as_ref())
                             .map(|label| {
                                 div()
                                     .flex_none()
@@ -372,7 +408,16 @@ impl LyricsView {
         if self.load.is_some() || self.genius.is_pending() {
             return Some(loading_state(ID, "Ищем текст…", cx));
         }
-        let state = if self.failed {
+        let unconfigured_lrc_red =
+            self.selection == Some(Source::LrcRed) && !crate::music::lyrics::lrc_red_available();
+        let state = if unconfigured_lrc_red {
+            error_state(
+                ID,
+                "lrc.red пока недоступен",
+                Some("В этой сборке не указан контакт Mediadeka для API."),
+                cx,
+            )
+        } else if self.failed {
             error_state(
                 ID,
                 "Не удалось загрузить текст",
@@ -412,13 +457,15 @@ impl LyricsView {
         Some(
             state
                 .when(compact, |state| state.py(px(4.)).gap(px(4.)))
-                .child(
-                    action("lyrics-retry", "Повторить поиск", 569, IconName::RefreshCw)
-                        .on_activate(cx.listener(|view, _, window, cx| {
-                            view.picker.focus_trigger(window, cx);
-                            view.retry_lyrics(cx);
-                        })),
-                )
+                .when(!unconfigured_lrc_red, |state| {
+                    state.child(
+                        action("lyrics-retry", "Повторить поиск", 569, IconName::RefreshCw)
+                            .on_activate(cx.listener(|view, _, window, cx| {
+                                view.picker.focus_trigger(window, cx);
+                                view.retry_lyrics(cx);
+                            })),
+                    )
+                })
                 .child(
                     action(
                         "lyrics-change-source",
@@ -448,13 +495,17 @@ impl LyricsView {
         &self,
         index: usize,
         line: &Line,
-        seekable: bool,
         size: f32,
         pad: f32,
+        font: Option<&'static str>,
         cx: &Context<Self>,
     ) -> Div {
         let active = self.highlight.line == Some(index);
-        let label = line.text.clone();
+        let romanization = line.romanization.as_deref();
+        let label = romanization.map_or_else(
+            || line.text.clone(),
+            |romanization| format!("{}\n{romanization}", line.text),
+        );
         let reduced = self.reduced_motion(cx);
         let sweep = active.then(|| self.active_sweep(reduced)).flatten();
         let accent = rgb(self.accent(cx));
@@ -490,12 +541,34 @@ impl LyricsView {
                     .layer_scale(1. + emphasis * 0.028)
                     .layer_scale_origin(point(0., 0.5))
             })
-            .child(karaoke::text(label.clone().into(), sweep, accent.into()));
+            .child(karaoke::text(
+                line.text.clone().into(),
+                sweep,
+                accent.into(),
+            ))
+            .when_some(romanization, |content, romanization| {
+                let roman_size = size * 0.72;
+                content
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(size * 0.12))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_size(px(roman_size))
+                            .line_height(px(roman_size * 1.36))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(tone.blend(primary.alpha(emphasis)))
+                            .child(romanization.to_owned()),
+                    )
+            });
         let style = |row: Div| {
             row.flex_1()
                 .min_w_0()
                 .px(px(pad))
                 .py(px(pad * 0.75))
+                .when_some(font, |row, family| row.font_family(family))
                 .text_size(px(size))
                 .line_height(px(size * 1.36))
                 .font_weight(if line.time_ms.is_some() {
@@ -512,7 +585,7 @@ impl LyricsView {
             };
             row.text_color(tone.blend(primary.alpha(contrast_mix)))
         };
-        let row = if let Some(time_ms) = line.time_ms.filter(|_| seekable) {
+        let row = if let Some(time_ms) = line.time_ms.filter(|_| self.seekable) {
             style(div())
                 .child(
                     ink(button(format!("lyrics-line-{index}"), label, 572))

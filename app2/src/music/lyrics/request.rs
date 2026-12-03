@@ -18,7 +18,7 @@ use crate::{
     storage::{Account, LyricsSnapshotSave, Store},
 };
 
-use super::local;
+use super::{local, lrc_red};
 
 use crate::model::{Lookup, LyricsVersions, Recording, Source, Timing};
 use crate::providers::lyrics::{http_cache, youtube_song_title};
@@ -36,6 +36,7 @@ enum Request {
     Lrclib {
         youtube_title: Option<String>,
     },
+    LrcRed,
     PublicYouTube {
         id: String,
         legacy_account: Option<Account>,
@@ -52,6 +53,7 @@ impl Request {
         match self {
             Self::Local(_) => Source::Local,
             Self::Lrclib { .. } => Source::Lrclib,
+            Self::LrcRed => Source::LrcRed,
             Self::PublicYouTube { .. } => Source::YouTubeMusic,
             Self::Native { source, .. } => *source,
         }
@@ -60,7 +62,9 @@ impl Request {
     fn account(&self) -> Option<&Account> {
         match self {
             Self::Native { account, .. } => Some(account),
-            Self::Local(_) | Self::Lrclib { .. } | Self::PublicYouTube { .. } => None,
+            Self::Local(_) | Self::Lrclib { .. } | Self::LrcRed | Self::PublicYouTube { .. } => {
+                None
+            }
         }
     }
 
@@ -77,6 +81,10 @@ impl Request {
                     None => [original, None],
                 }
             }
+            Self::LrcRed => [
+                serde_json::to_string(&(Source::LrcRed, recording)).ok(),
+                None,
+            ],
             Self::PublicYouTube { id, .. } => [native_key(Source::YouTubeMusic, id), None],
             Self::Native {
                 source, reference, ..
@@ -100,6 +108,7 @@ impl Request {
             Self::Lrclib { youtube_title } => {
                 lrclib::fetch(recording, youtube_title.as_deref(), cancelled)
             }
+            Self::LrcRed => lrc_red::fetch(recording, cancelled),
             Self::PublicYouTube { id, .. } => native::fetch_public_youtube(id, cancelled),
             Self::Native {
                 reference, account, ..
@@ -460,6 +469,9 @@ fn requests(
     manual: Option<Source>,
 ) -> Result<Vec<Request>, String> {
     let wanted = |source| manual.is_none_or(|selected| selected == source);
+    if manual == Some(Source::LrcRed) {
+        return Ok(vec![Request::LrcRed]);
+    }
     let mut requests = Vec::new();
     if wanted(Source::Local)
         && let Some(Media::File(path)) = &entry.track.media

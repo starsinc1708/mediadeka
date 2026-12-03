@@ -13,6 +13,7 @@ sources:
   - app2/src/storage/music/tests.rs
   - app2/src/storage/playlists/imports/cache.rs
   - app2/src/music/lyrics/request/pending.rs
+  - app2/src/music/lyrics/request.rs
   - app2/src/storage/sound_cache.rs
   - app2/src/storage/sound_cache/publish.rs
   - app2/src/playback/worker/driver/resolve/download.rs
@@ -30,6 +31,7 @@ depends_on:
   - integrations.authentication
 used_by:
   - decision.listening-statistics-scope
+  - integrations.lrc-red
 related:
   - decision.credential-rotation
 ---
@@ -178,6 +180,11 @@ fallback после ошибки, прямой вход/reconnect и стары�
   приостанавливается, когда панель скрыта. Предзагрузка следующего аудио
   повторяется не более трёх раз с задержкой 5 с и отменяется при смене
   очереди.
+- Ключ lrc.red включает источник и метаданные записи. Снимок хранится в
+  публичной области профиля SQLite без ссылки на учётные данные. Срок
+  свежести определяется минимумом по участвовавшим страницам поиска и
+  ответам форматов. Оценка размера текста в памяти включает строку
+  романизации, а дисковый бюджет учитывает её в JSON.
 - Запись снимка текста и вытеснение выполняются в одной транзакции. Сначала
   удаляются просроченные снимки, затем остаются последние записанные строки
   в пределах обоих лимитов. Снимки хранят абсолютный срок в секундах Unix.
