@@ -1,3 +1,5 @@
+mod cast;
+mod dlna_output;
 mod listening;
 mod resolve;
 mod source;
@@ -16,11 +18,13 @@ use std::{
 use async_channel::Sender;
 
 use super::super::{
-    DEFAULT_AUDIO_DEVICE,
+    DEFAULT_AUDIO_DEVICE, dlna,
     mpv::{Event, Mpv},
     soloist::SoloistPlayback,
 };
 use super::{Command, Failure, Frame, Message, Signals, Status};
+pub(super) use cast::CastEvent;
+use dlna_output::DlnaOutput;
 use listening::ListeningClock;
 pub(super) use resolve::Resolved;
 use resolve::{Prefetch, Resolver};
@@ -40,6 +44,7 @@ struct Driver {
     cancelled: Option<Arc<AtomicBool>>,
     pending: Option<Pending>,
     signals: Arc<Signals>,
+    dlna: DlnaOutput,
     #[cfg(all(test, windows))]
     direct_failure_url: Option<String>,
 }
@@ -102,10 +107,8 @@ fn run_driver(
                 command,
             }) => {
                 let current = generation == signals.requested.load(Ordering::Acquire);
-                let global = matches!(
-                    &command,
-                    Command::Volume(_) | Command::Devices | Command::Device(_)
-                );
+                let global = matches!(&command, Command::Volume(_) | Command::Devices)
+                    || matches!(&command, Command::Device(id) if !id.starts_with("dlna:"));
                 if !current && !global {
                     continue;
                 }
@@ -127,6 +130,12 @@ fn run_driver(
             }
             Some(Message::CacheChanged) => {
                 driver.frame.cache_revision = driver.frame.cache_revision.wrapping_add(1);
+            }
+            Some(Message::Renderers(renderers)) => driver.renderers_discovered(renderers),
+            Some(Message::Cast { epoch, event })
+                if driver.frame.generation == signals.requested.load(Ordering::Acquire) =>
+            {
+                driver.cast_event(epoch, event);
             }
             Some(Message::Downloading { generation })
                 if generation == signals.requested.load(Ordering::Acquire)
@@ -178,23 +187,39 @@ impl Driver {
             }
             Command::Pause(paused) => self.pause(paused),
             Command::StopForVideo(reply) => {
-                let position =
-                    (self.opening.is_some() || self.file.is_some() || self.soloist.is_some())
-                        .then_some(self.frame.position);
+                let position = (self.opening.is_some()
+                    || self.file.is_some()
+                    || self.soloist.is_some()
+                    || self.dlna.active.is_some())
+                .then_some(self.frame.position);
+                let stopped_remotely = self.stop_cast_for_video(reply.clone(), position);
                 let stopped = self.stop();
+                self.frame.renderer = None;
                 self.mpv = None;
                 self.frame.status = Status::Idle;
                 self.frame.completed = false;
                 self.frame.seekable = false;
                 self.frame.output = None;
                 self.frame.source = None;
-                let _ = reply.try_send(stopped.map(|()| position));
+                if !stopped_remotely {
+                    let _ = reply.try_send(stopped.map(|()| position));
+                }
                 return;
             }
             Command::Seek(seconds) => self.seek(seconds),
             Command::Volume(volume) => self.volume(volume),
-            Command::Devices => self.devices(),
-            Command::Device(device) => self.select_device(&device),
+            Command::Devices => {
+                self.discover_renderers(sender);
+                self.devices()
+            }
+            Command::Device(device) if device.starts_with("dlna:") => {
+                self.select_renderer(&device, sender)
+            }
+            Command::Device(device) if self.dlna.active.is_some() => self.return_from_cast(&device),
+            Command::Device(device) => {
+                self.frame.renderer = None;
+                self.select_device(&device)
+            }
         };
         if let Err(error) = result {
             self.frame.error = Some(error);
@@ -229,6 +254,7 @@ impl Driver {
     }
 
     fn stop_input(&mut self) -> Result<(), String> {
+        self.stop_cast();
         self.opening = None;
         if let Some(cancelled) = self.cancelled.take() {
             cancelled.store(true, Ordering::Release);
@@ -310,13 +336,13 @@ impl Driver {
 
     fn event(&mut self, event: Event) -> Result<(), String> {
         match event {
-            Event::Volume(value) if self.soloist.is_none() => {
+            Event::Volume(value) if self.soloist.is_none() && self.dlna.active.is_none() => {
                 self.frame.volume = (value / 100.).clamp(0., 1.);
             }
             Event::Devices => {
                 let devices = self.mpv.as_ref().and_then(|mpv| mpv.devices().ok());
                 if let Some(devices) = devices {
-                    self.frame.devices = devices;
+                    self.update_devices(devices);
                 }
             }
             Event::Device => {
@@ -331,7 +357,7 @@ impl Driver {
             Event::UnexpectedStop => {
                 self.mpv = None;
                 self.frame.device = DEFAULT_AUDIO_DEVICE.into();
-                self.frame.devices.clear();
+                self.update_devices(Vec::new());
                 if self.file.take().is_some() {
                     return Err("Движок libmpv завершился во время воспроизведения.".into());
                 }
@@ -417,12 +443,16 @@ impl Driver {
                 {
                     self.frame.position = position.max(0.);
                 }
-                self.update_status(paused, buffering);
+                if self.dlna.active.is_none() {
+                    self.update_status(paused, buffering);
+                }
             }
             Event::Buffering(buffering) if file.started => {
                 file.buffering = buffering;
                 let paused = file.paused;
-                self.update_status(paused, buffering);
+                if self.dlna.active.is_none() {
+                    self.update_status(paused, buffering);
+                }
             }
             _ => {}
         }
@@ -441,7 +471,9 @@ impl Driver {
     }
 
     fn pause(&mut self, paused: bool) -> Result<(), String> {
-        if let Some(soloist) = &self.soloist {
+        if self.dlna.active.is_some() {
+            self.cast_action(cast::Action::Pause(paused))
+        } else if let Some(soloist) = &self.soloist {
             soloist.set_paused(paused)
         } else if self.file.is_some() {
             self.mpv()?.set(c"pause", if paused { "yes" } else { "no" })
@@ -451,7 +483,9 @@ impl Driver {
     }
 
     fn seek(&mut self, seconds: f64) -> Result<(), String> {
-        if let Some(soloist) = &self.soloist {
+        if self.dlna.active.is_some() {
+            self.cast_action(cast::Action::Seek(seconds))?;
+        } else if let Some(soloist) = &self.soloist {
             soloist.seek(seconds, self.frame.sequence)?;
             self.listening
                 .soloist_seek(self.frame.sequence, Instant::now());
@@ -465,7 +499,9 @@ impl Driver {
 
     fn volume(&mut self, volume: f64) -> Result<(), String> {
         let volume = Self::percent(volume);
-        if let Some(soloist) = &self.soloist {
+        if self.dlna.active.is_some() {
+            self.cast_action(cast::Action::Volume(volume))
+        } else if let Some(soloist) = &self.soloist {
             soloist.set_volume(volume)
         } else {
             let mpv = self.mpv()?;
@@ -479,7 +515,8 @@ impl Driver {
     }
 
     fn devices(&mut self) -> Result<(), String> {
-        self.frame.devices = self.mpv()?.devices()?;
+        let devices = self.mpv()?.devices()?;
+        self.update_devices(devices);
         Ok(())
     }
 

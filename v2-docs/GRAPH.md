@@ -18,12 +18,14 @@ flowchart TD
     library[media.local-library]
     android[media.android-playback]
     androidSession[decision.android-media-session]
+    dlna[media.dlna-output]
     video["media.local-video · файлы и TorrServer"]
     navigation[gui.navigation]
     interaction[gui.interaction]
     gates[quality.quality-gates]
     testing[quality.testing-strategy]
     orchestration[quality.agent-orchestration]
+    userActions[quality.user-actions]
     directive[quality.engineering-directive]
 
     overview --> boundaries
@@ -44,6 +46,7 @@ flowchart TD
     library --> database
     library --> executors
     androidSession --> android
+    dlna --> executors
     video --> executors
     video --> database
     video --> interaction
@@ -53,15 +56,19 @@ flowchart TD
     interaction --> executors
     interaction --> provider
     interaction --> database
+    interaction --> dlna
     provider --> boundaries
     testing --> executors
     testing --> video
     testing --> interaction
+    testing --> dlna
     gates --> testing
     gates --> interaction
     directive -.-> gates
     orchestration --> directive
     orchestration --> gates
+    userActions --> orchestration
+    userActions --> dlna
 ```
 
 Пунктирные обратные связи вычисляются из `depends_on` спецификаций; `used_by` в

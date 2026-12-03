@@ -19,6 +19,10 @@ sources:
   - app2/src/media_session/windows/tests.rs
   - app2/src/media_session/windows/tests/native.rs
   - app2/src/playback/tests/unix.rs
+  - app2/src/playback/dlna/tests.rs
+  - app2/src/playback/worker.rs
+  - app2/src/playback/worker/driver/cast.rs
+  - app2/src/playback/worker/driver/dlna_output.rs
   - app2/src/profile.rs
   - app2/src/ui/video/tests/visual.rs
   - app2/src/storage/tests.rs
@@ -27,6 +31,7 @@ sources:
   - scripts/Check-Desktop-Release.sh
 depends_on:
   - runtime.executors
+  - media.dlna-output
   - media.local-video
   - gui.interaction
 used_by:
@@ -210,9 +215,20 @@ used_by:
 - Тест не удаляется только потому, что он падает.
 - Тест защищает пользовательский сценарий или сохранность данных.
 - Для одного механизма предпочтителен один содержательный сценарий.
-- Локальное воспроизведение проверяется одним путём —
-  `check-native-e2e.ps1`; `check-playlist-playback.ps1` отвечает только за
+- Воспроизведение через системный локальный выход проверяет
+  `check-native-e2e.ps1`. Скрипт `check-playlist-playback.ps1` проверяет
   живые провайдерские плейлисты.
+- Стенд DLNA проверяет SSDP, границы адресов, команды AVTransport и выдачу
+  локального файла из временного HTTP-ресурса. Тесты проверяют получение
+  результатов поиска в остановленном плеере, подтверждение запуска снимком,
+  потерю связи после последней известной позиции и приоритет остановки
+  над полной очередью команд. Тесты воркера различают окончание и
+  прерывание записи и проверяют ожидание нового ответа на остановку
+  при переходе к следующему локальному треку после выбора вывода на ПК.
+  Приёмка на телевизоре или ресивере подтверждает звук, паузу, переход
+  к следующему треку, перемотку на поддерживаемом устройстве и продолжение
+  на компьютере с последней позиции.
+  [Граница проверки UPnP/DLNA](../media/dlna-output.md#verification-boundary).
 - Внешние сервисы не выдаются за проверенные без реального аккаунта.
 - В юнит-тестах бюджеты сервисов изолированы по потоку, поэтому параллельные
   loopback-фикстуры не голодают друг друга; production-бюджеты остаются
