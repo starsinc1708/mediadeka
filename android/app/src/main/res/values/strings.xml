@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mediadeka</string>
+    <string name="library">Медиатека</string>
+    <string name="queue">Очередь</string>
+    <string name="queue_empty">Очередь пуста.</string>
+    <string name="current_item">Текущий трек</string>
+    <string name="permission_required">Разрешите доступ к аудиофайлам, чтобы открыть музыку на устройстве.</string>
+    <string name="permission_denied">Доступ к аудиофайлам не предоставлен.</string>
+    <string name="allow_audio">Разрешить доступ</string>
+    <string name="open_app_settings">Настройки приложения</string>
+    <string name="refresh">Обновить</string>
+    <string name="retry">Повторить</string>
+    <string name="loading_library">Читаем локальные треки…</string>
+    <string name="library_error">Не удалось прочитать локальную музыку.</string>
+    <string name="library_empty">На устройстве пока нет аудиофайлов.</string>
+    <string name="connecting">Подключаем плеер…</string>
+    <string name="playback_connection_error">Не удалось подключиться к плееру.</string>
+    <string name="playback_error">Не удалось воспроизвести трек. Нажмите «Играть», чтобы повторить.</string>
+    <string name="buffering">Загружаем трек…</string>
+    <string name="now_empty">Нет выбранного трека</string>
+    <string name="unknown_title">Трек без названия</string>
+    <string name="previous">Предыдущий</string>
+    <string name="play">Играть</string>
+    <string name="pause">Пауза</string>
+    <string name="next">Следующий</string>
+    <string name="seek_label">Позиция воспроизведения</string>
+    <string name="unknown_time">—</string>
+    <string name="track_menu_symbol" translatable="false">⋯</string>
+    <string name="track_actions">Действия с треком «%1$s»</string>
+    <string name="add_to_queue">Добавить в конец очереди</string>
+    <string name="added_to_queue">Трек добавлен в очередь</string>
+    <string name="search">Поиск</string>
+    <string name="search_hint">Трек, альбом или артист</string>
+    <string name="clear_search">Очистить поиск</string>
+    <string name="tracks">Треки</string>
+    <string name="albums">Альбомы</string>
+    <string name="artists">Артисты</string>
+    <string name="album">Альбом</string>
+    <string name="artist">Артист</string>
+    <string name="tracklist">Треклист</string>
+    <string name="play_album">Слушать альбом</string>
+    <string name="play_artist">Слушать треки артиста</string>
+    <string name="no_results">По этому запросу ничего не найдено.</string>
+    <string name="category_empty">В этой категории пока ничего нет.</string>
+    <string name="now_playing">Сейчас играет</string>
+    <string name="open_current_track">Сейчас играет · %1$s</string>
+    <string name="collapse_player">Свернуть плеер</string>
+    <string name="back">Назад</string>
+    <string name="lyrics">Текст</string>
+    <string name="choose_lyrics">Открыть файл TXT или LRC</string>
+    <string name="replace_lyrics">Заменить файл</string>
+    <string name="no_lyrics">К этому треку пока не добавлен текст.</string>
+    <string name="lyrics_error">Не удалось прочитать файл с текстом.</string>
+    <string name="lyrics_loading">Читаем текст…</string>
+    <string name="track_count">Треков: %1$d</string>
+</resources>

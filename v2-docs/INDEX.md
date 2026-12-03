@@ -26,6 +26,7 @@
 ## Медиа и интерфейс
 
 - [Локальная медиатека](media/local-library.md) — наблюдатель, инкрементальная индексация.
+- [Воспроизведение на Android](media/android-playback.md) — локальная медиатека, очередь и системная медиасессия.
 - [Видео](media/local-video.md) — локальные файлы, TorrServer и восстановление позиции.
 - [Навигация](gui/navigation.md) — маршруты и фоновая каноникализация.
 - [Взаимодействие](gui/interaction.md) — autoscroll, кадры скрытого окна, громкость.
@@ -41,3 +42,4 @@
 - [ADR-005](decisions/ADR-005-credential-vault-mutex.md) — мьютекс vault; первопричина нестабильного credential-теста.
 - [ADR-006](decisions/ADR-006-pending-like-intent.md) — намерение лайка до сети и повтор после перезапуска.
 - [ADR-007](decisions/ADR-007-credential-cleanup.md) — согласование SQLite и vault при сбое записи.
+- [ADR-008](decisions/ADR-008-android-media-session.md) — системная медиасессия Android.
