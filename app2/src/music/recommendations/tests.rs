@@ -41,6 +41,18 @@ fn confirm_yandex_alias(store: &Store, provider: ProviderId, id: &str) {
         .unwrap();
 }
 
+fn connect_yandex_fixture(profile: &std::path::Path) {
+    rusqlite::Connection::open(profile.join("mediadeka.sqlite3"))
+        .unwrap()
+        .execute_batch(
+            r#"INSERT INTO account (provider, profile_id, display_name, capabilities, credential_ref)
+             VALUES ('yandex-music', 'profile', 'Fixture',
+                     '{"home":true,"profile_selection":false,"device_code":true}', 'fixture-reference');
+             INSERT INTO account_source (provider, profile_id) VALUES ('yandex-music', 'profile');"#,
+        )
+        .unwrap();
+}
+
 fn list(provider: ProviderId, id: &str, title: &str, ids: &[(&str, &str)]) -> LoadedPlaylist {
     LoadedPlaylist {
         key: PlaylistKey::Source {
@@ -195,6 +207,7 @@ fn modes_use_history_and_likes_and_reactions_survive_reopening() {
         .unwrap();
     let profile = tempfile::tempdir().unwrap();
     let store = Store::open(profile.path()).unwrap();
+    connect_yandex_fixture(profile.path());
     confirm_yandex_alias(&store, Spotify, familiar);
     store
         .record_history(
@@ -281,6 +294,7 @@ fn more_promotes_the_full_artist_credit_until_the_recording_is_hidden() {
     )]);
     let profile = tempfile::tempdir().unwrap();
     let store = Store::open(profile.path()).unwrap();
+    connect_yandex_fixture(profile.path());
     confirm_yandex_alias(&store, SoundCloud, "1");
     set_reaction(&store, &candidates[0], Reaction::MoreLikeThis).unwrap();
     set_reaction(&store, &candidates[4], Reaction::MoreLikeThis).unwrap();

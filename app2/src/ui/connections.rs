@@ -1,3 +1,5 @@
+pub(in crate::ui) mod yandex;
+
 use std::{
     sync::{
         Arc,

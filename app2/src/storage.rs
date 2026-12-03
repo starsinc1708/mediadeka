@@ -11,6 +11,7 @@ mod home_cache;
 pub(crate) mod library_projection;
 mod likes;
 mod listening_integrations;
+mod listening_stats;
 mod local_changes;
 mod lyrics;
 mod mini_player_geometry;
@@ -20,6 +21,7 @@ mod pins;
 mod playlists;
 mod queue_resume;
 mod recommendations;
+mod smart_playlists;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod soloist;
 mod sound_cache;
@@ -58,6 +60,9 @@ pub(crate) use history::{HistoryRecord, LIMIT as HISTORY_LIMIT, LocalTimestamp};
 #[cfg(test)]
 pub(crate) use home_cache::{CONNECTED_FEED_TEST_CHILD, HOME_CACHE_BUSY_OBSERVED};
 pub(crate) use home_cache::{CacheScope, Snapshot};
+pub(crate) use listening_stats::{
+    ListeningStatsPeriod, ListeningStatsReport, listening_metadata_scope,
+};
 pub(crate) use local_changes::{LocalChange, LocalChangeReceipt, LocalChangeState};
 pub(crate) use lyrics::LyricsSnapshotSave;
 pub(crate) use mini_player_geometry::MiniPlayerGeometry;
@@ -66,9 +71,15 @@ pub(crate) use music::{CatalogSave, MusicSnapshot};
 use panel::PanelState;
 pub(crate) use panel::{PanelChange, PanelTab};
 pub(crate) use pins::{NewPin, PinId, PinnedKind, PinnedObject};
+pub(crate) use playlists::membership::ManualPlaylistMembership;
 pub(crate) use playlists::{
     FavoriteScope, FolderChange, FolderScan, ImportProgress, LocalPlaylistSnapshot,
     LocalPlaylistSummary, is_m3u_path, playlist_name,
+};
+pub(crate) use recommendations::{HIDDEN_RECOMMENDATIONS_PAGE_SIZE, HiddenRecommendation};
+pub(crate) use smart_playlists::{
+    SmartHistory, SmartHistoryPeriod, SmartLike, SmartPlaylist, SmartPlaylistFacts,
+    SmartPlaylistRules, SmartSource,
 };
 
 const DATABASE: &str = "mediadeka.sqlite3";
@@ -191,6 +202,10 @@ const MIGRATIONS: &[&[&str]] = &[
     &[playlists::TAG_CACHE_BUDGET_MIGRATION],
     &[sound_preferences::MIGRATION],
     &[mini_player_geometry::MIGRATION],
+    &[recommendations::HIDDEN_RECOMMENDATIONS_MIGRATION],
+    &[listening_stats::MIGRATION],
+    &[smart_playlists::MIGRATION],
+    &[sound_cache::PROVENANCE_MIGRATION],
 ];
 
 #[derive(Clone, Debug)]
@@ -914,6 +929,7 @@ impl Store {
             "DELETE FROM listening_history WHERE provider = ?1 AND profile_id = ?2",
             params![provider.as_str(), id],
         )?;
+        listening_stats::delete_account_listening_stats(&transaction, &provider, id)?;
         transaction.execute(
             "DELETE FROM recommendation_reaction
              WHERE json_extract(identity, '$.provider') = ?1

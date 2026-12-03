@@ -23,7 +23,7 @@ use crate::{
 
 use super::{
     Candidate, Decision, Failure, Input, Message, Resolve, Resolved, Route, cached_selection,
-    download, provider_route,
+    download, metadata_account, provider_route,
 };
 
 const COMPARISON_WINDOW: Duration = Duration::from_secs(3);
@@ -50,7 +50,7 @@ pub(super) fn resolve(
 ) -> Result<Route, Failure> {
     let initial = [
         cached_selection(store, &request.entry, &mut decision),
-        decision.link(&request.entry),
+        decision.link(&request.entry, Some(store)),
     ]
     .into_iter()
     .flatten()
@@ -106,7 +106,7 @@ pub(super) fn resolve(
             jobs.push(Job::Stream {
                 source,
                 evidence,
-                prepared,
+                prepared: prepared.map(Box::new),
             });
         }
     }
@@ -203,7 +203,7 @@ enum Job {
     Stream {
         source: Candidate,
         evidence: &'static str,
-        prepared: Option<Resolved>,
+        prepared: Option<Box<Resolved>>,
     },
     Original {
         provider: ProviderId,
@@ -251,8 +251,9 @@ impl Job {
             Self::Stream {
                 source,
                 evidence,
-                mut prepared,
+                prepared,
             } => {
+                let mut prepared = prepared.map(|resolved| *resolved);
                 let mut decision = Decision::new(stop, &[], false, Preparation::Playback);
                 match decision.direct(store, entry, source, evidence, &mut prepared) {
                     Ok(Some(mut selection)) => {
@@ -280,6 +281,7 @@ impl Job {
                 candidate,
                 directory,
             } => {
+                let metadata_account = metadata_account(entry, Some(store));
                 let original = download::fetch_verified(
                     store,
                     &directory,
@@ -290,7 +292,12 @@ impl Job {
                 )
                 .map_err(|error| Problem::media(format!("{}: {error}", provider.display_name())))?;
                 let selection = original
-                    .selection(provider, candidate, "Проверенный оригинал альбома")
+                    .selection(
+                        provider,
+                        candidate,
+                        "Проверенный оригинал альбома",
+                        metadata_account,
+                    )
                     .ok_or_else(|| Problem::media("Путь проверенного оригинала недоступен."))?;
                 Ok(Ready {
                     selection,
@@ -455,7 +462,7 @@ pub(super) fn publish(
             if cancelled.load(Ordering::Acquire) {
                 return;
             }
-            match store.publish_cached_audio(&entry, &file.path, &file.quality) {
+            match file.publish(&store, &entry) {
                 Ok(true) => {
                     let _ = sender.send(Message::CacheChanged);
                 }

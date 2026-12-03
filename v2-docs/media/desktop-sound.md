@@ -11,6 +11,8 @@ sources:
   - app2/src/playback/worker.rs
   - app2/src/playback/worker/driver.rs
   - app2/src/playback/worker/driver/equalizer.rs
+  - app2/src/playback/worker/driver/resolve.rs
+  - app2/src/playback/worker/driver/resolve/download.rs
   - app2/src/playback/worker/driver/resolve/prefetch.rs
   - app2/src/playback/worker/driver/sleep_tests.rs
   - app2/src/playback/worker/driver/source.rs
@@ -68,6 +70,15 @@ Mediadeka сохраняет порядок и текущую позицию. В
 Записи без подходящих тегов звучат со штатным уровнем. Защита ReplayGain
 ограничивает усиление по данным peak. Ползунок меняет пользовательскую
 громкость независимо от ReplayGain, фильтра эквалайзера и сведения.
+
+## Повторное воспроизведение из кэша
+
+При загрузке оригинала плеер передаёт в кэш площадку и профиль, которые
+предоставили аудио. В очереди может остаться запись другой площадки.
+При повторном воспроизведении плеер проверяет владельца файла и отдельно
+определяет профиль метаданных выбранной записи. Кэшированный файл без
+подтверждённого действующего владельца остаётся доступен, пока файл числится
+в кэше. Его воспроизведение не создаёт измерений статистики.
 
 ## Эквалайзер
 

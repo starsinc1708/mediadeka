@@ -24,6 +24,7 @@ pub(in crate::ui) enum Page {
     Artists,
     Playlists,
     Playlist,
+    SmartPlaylist,
     Object,
     Station,
     Settings,
@@ -128,6 +129,7 @@ pub(in crate::ui) enum Route {
     History,
     Library(LibraryTab),
     Playlist(Target),
+    SmartPlaylist(i64),
     Object(MusicTarget),
     Catalog {
         id: crate::music::CatalogId,
@@ -160,6 +162,7 @@ impl Route {
             Self::History => Page::History,
             Self::Library(tab) => tab.page(),
             Self::Playlist(_) => Page::Playlist,
+            Self::SmartPlaylist(_) => Page::SmartPlaylist,
             Self::Object(_) | Self::Catalog { .. } | Self::LocalTrack(_) => Page::Object,
             Self::Station(_) => Page::Station,
             Self::Settings => Page::Settings,
@@ -239,7 +242,9 @@ impl PageState {
     fn for_route(route: &Route) -> Self {
         match route {
             Route::History => Self::History(ListOffset::default()),
-            Route::Library(_) => Self::Library(LibraryLocation::default()),
+            Route::Library(_) | Route::SmartPlaylist(_) => {
+                Self::Library(LibraryLocation::default())
+            }
             Route::Playlist(_) => Self::Playlist(PlaylistLocation::default()),
             _ => Self::Scroll(Pixels::ZERO),
         }
@@ -400,7 +405,16 @@ impl Routes {
     }
 
     pub(in crate::ui) fn remove_local(&mut self, id: i64) {
-        let matches = |entry: &Entry| matches!(&entry.route, Route::Playlist(target) if target.key == PlaylistKey::Local(id));
+        self.remove_playlist_routes(|entry| {
+            matches!(&entry.route, Route::Playlist(target) if target.key == PlaylistKey::Local(id))
+        });
+    }
+
+    pub(in crate::ui) fn remove_smart(&mut self, id: i64) {
+        self.remove_playlist_routes(|entry| entry.route == Route::SmartPlaylist(id));
+    }
+
+    fn remove_playlist_routes(&mut self, matches: impl Fn(&Entry) -> bool) {
         let current_deleted = matches(&self.history[self.position]);
         let mut retained_before = self.history[..self.position]
             .iter()
@@ -749,6 +763,34 @@ mod tests {
         assert!(matches!(routes.state(), PageState::Library(place) if place.query == "Локальный"));
         routes.step(false);
         assert!(routes.current() == &Route::Home);
+    }
+
+    #[test]
+    fn deleting_a_smart_playlist_discards_its_history_and_preserves_a_manual_playlist_with_the_same_id()
+     {
+        let mut routes = Routes::default();
+        let library = Route::Library(LibraryTab::Playlists);
+        let manual = Route::Playlist(Target::local(4, "Ручной".into()));
+        let smart = Route::SmartPlaylist(4);
+        routes.push(library.clone());
+        routes.push(manual.clone());
+        routes.push(smart.clone());
+        routes.push(Route::Search {
+            kind: ObjectKind::Track,
+            query: "Поиск".into(),
+        });
+        routes.push(smart.clone());
+        routes.remove_smart(4);
+        assert!(routes.current() == &library);
+        routes.step(false);
+        assert!(matches!(routes.current(), Route::Search { .. }));
+        routes.step(false);
+        assert!(routes.current() == &manual);
+        routes.step(true);
+        assert!(matches!(routes.current(), Route::Search { .. }));
+        routes.step(true);
+        assert!(routes.current() == &library);
+        assert!(!routes.can_step(true));
     }
 
     #[test]

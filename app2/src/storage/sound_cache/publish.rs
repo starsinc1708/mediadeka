@@ -12,7 +12,7 @@ use crate::{
 };
 
 use super::{Result, Store, abandoned_sound_cutoff, existing_file, valid_name};
-use crate::storage::StoreError;
+use crate::storage::{Account, StoreError};
 
 const MAX_CACHE_BYTES: i64 = 2 * 1024 * 1024 * 1024;
 const PUBLISHED_PREFIX: &str = "audio-published-";
@@ -24,8 +24,9 @@ impl Store {
         entry: &QueueEntry,
         path: &Path,
         quality: &AudioQuality,
+        account: Option<&Account>,
     ) -> Result<bool> {
-        self.publish_with_limit(entry, path, quality, MAX_CACHE_BYTES)
+        self.publish_with_limit(entry, path, quality, account, MAX_CACHE_BYTES)
     }
 
     fn publish_with_limit(
@@ -33,6 +34,7 @@ impl Store {
         entry: &QueueEntry,
         path: &Path,
         quality: &AudioQuality,
+        account: Option<&Account>,
         limit: i64,
     ) -> Result<bool> {
         let Some(identity) = LikeIdentity::from_track(&entry.playlist, &entry.track) else {
@@ -59,6 +61,26 @@ impl Store {
             .ok_or(StoreError::InvalidData)?;
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(account) = account
+            && !transaction.query_row(
+                "SELECT EXISTS (
+                    SELECT 1 FROM account_source JOIN account USING (provider, profile_id)
+                    WHERE provider = ?1 AND profile_id = ?2 AND credential_ref = ?3
+                    AND NOT EXISTS (
+                        SELECT 1 FROM music_revoked
+                        WHERE provider = ?1 AND profile_id = ?2 AND credential_ref = ?3
+                    )
+                 )",
+                params![
+                    account.provider.as_str(),
+                    account.profile.id,
+                    account.credential_ref
+                ],
+                |row| row.get::<_, bool>(0),
+            )?
+        {
+            return Ok(false);
+        }
         let origin = entry.playlist.connected_source();
         if let Some((provider, Some(profile))) = origin
             && !transaction.query_row(
@@ -93,11 +115,17 @@ impl Store {
             )?;
         }
         transaction.execute(
-            "INSERT INTO sound_cache (identity, file_name, byte_count, last_played, quality)
-             VALUES (?1, ?2, ?3, CAST(unixepoch('subsec') * 1000 AS INTEGER), ?4)
+            "INSERT INTO sound_cache (identity, file_name, byte_count, last_played, quality,
+                                     audio_provider, audio_profile_id)
+             VALUES (?1, ?2, ?3, CAST(unixepoch('subsec') * 1000 AS INTEGER), ?4, ?5, ?6)
              ON CONFLICT(identity) DO UPDATE SET
-                 file_name=excluded.file_name, byte_count=excluded.byte_count, quality=excluded.quality",
-            params![identity, name, size, serde_json::to_string(quality)?],
+                 file_name=excluded.file_name, byte_count=excluded.byte_count, quality=excluded.quality,
+                 audio_provider=excluded.audio_provider, audio_profile_id=excluded.audio_profile_id",
+            params![
+                identity, name, size, serde_json::to_string(quality)?,
+                account.map(|account| account.provider.as_str()),
+                account.map(|account| account.profile.id.as_str()),
+            ],
         )?;
         if let Some((provider, profile)) = origin {
             let id = match &entry.playlist {
@@ -280,7 +308,7 @@ mod tests {
         let track = entry("kept", None);
         assert!(
             store
-                .publish_cached_audio(&track, &fixture, &quality)
+                .publish_cached_audio(&track, &fixture, &quality, None)
                 .unwrap()
         );
         let audio_directory = store.audio_directory();
@@ -344,21 +372,37 @@ mod tests {
         let first = entry("first", None);
         let retained = entry("retained", None);
         let last = entry("last", None);
-        assert!(store.publish_with_limit(&first, &file, &low, 16).unwrap());
-        let old = store.cached_audio(&first).unwrap().unwrap().path;
-        assert!(store.publish_with_limit(&first, &file, &high, 16).unwrap());
-        assert!(!old.exists());
-        assert!(!store.publish_with_limit(&first, &file, &low, 16).unwrap());
         assert!(
             store
-                .publish_with_limit(&retained, &file, &low, 16)
+                .publish_with_limit(&first, &file, &low, None, 16)
+                .unwrap()
+        );
+        let old = store.cached_audio(&first).unwrap().unwrap().path;
+        assert!(
+            store
+                .publish_with_limit(&first, &file, &high, None, 16)
+                .unwrap()
+        );
+        assert!(!old.exists());
+        assert!(
+            !store
+                .publish_with_limit(&first, &file, &low, None, 16)
+                .unwrap()
+        );
+        assert!(
+            store
+                .publish_with_limit(&retained, &file, &low, None, 16)
                 .unwrap()
         );
         store.connect().unwrap().execute(
             "UPDATE sound_cache SET retained=1,last_played=0 WHERE json_extract(identity,'$.id')='retained'",
             [],
         ).unwrap();
-        assert!(store.publish_with_limit(&last, &file, &low, 16).unwrap());
+        assert!(
+            store
+                .publish_with_limit(&last, &file, &low, None, 16)
+                .unwrap()
+        );
         let reopened = Store::open(directory.path()).unwrap();
         assert!(reopened.cached_audio(&first).unwrap().is_none());
         assert_eq!(
@@ -404,7 +448,7 @@ mod tests {
         for track in [&owned, &shared, &independent] {
             assert!(
                 store
-                    .publish_with_limit(track, &file, &quality, 1 << 20)
+                    .publish_with_limit(track, &file, &quality, None, 1 << 20)
                     .unwrap()
             );
         }
@@ -431,8 +475,12 @@ mod tests {
         let better = AudioQuality::new("flac".into(), Some(768_000), 48_000);
         let delayed_publication = || {
             (
-                store.publish_cached_audio(&late, &file, &better).unwrap(),
-                store.publish_cached_audio(&shared, &file, &better).unwrap(),
+                store
+                    .publish_cached_audio(&late, &file, &better, None)
+                    .unwrap(),
+                store
+                    .publish_cached_audio(&shared, &file, &better, None)
+                    .unwrap(),
             )
         };
         let (late_published, shared_replaced) = std::thread::scope(|scope| {
@@ -459,12 +507,16 @@ mod tests {
         assert!(independent_path.is_file());
         assert!(
             store
-                .publish_cached_audio(&entry("public", None), &file, &quality)
+                .publish_cached_audio(&entry("public", None), &file, &quality, None)
                 .unwrap()
         );
         let mut local = entry("local-after-disconnect", None);
         local.playlist = PlaylistKey::Local(0);
-        assert!(store.publish_cached_audio(&local, &file, &quality).unwrap());
+        assert!(
+            store
+                .publish_cached_audio(&local, &file, &quality, None)
+                .unwrap()
+        );
         let connection = store.connect().unwrap();
         let disconnected_origins: i64 = connection
             .query_row(

@@ -16,7 +16,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, RecvTimeoutError},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use async_channel::Sender;
@@ -29,7 +29,7 @@ use super::super::{
 use super::{Command, Failure, Frame, Message, Signals, SleepTimer, SoundDetails, Status};
 pub(super) use cast::CastEvent;
 use dlna_output::DlnaOutput;
-use listening::ListeningClock;
+use listening::{ListeningClock, MeasuredPlay};
 pub(super) use resolve::Resolved;
 use resolve::{Prefetch, Resolver};
 use source::Pending;
@@ -40,6 +40,8 @@ const TICK: Duration = Duration::from_millis(40);
 struct Driver {
     frame: Frame,
     listening: ListeningClock,
+    measured_play: Option<MeasuredPlay>,
+    closing_checkpoint: bool,
     mpv: Option<Mpv>,
     equalizer: super::super::EqualizerSettings,
     opening: Option<Instant>,
@@ -104,6 +106,7 @@ fn run_driver(
                 Err(_) => break,
             }
         };
+        let mut checkpoint_reply = None;
         match message {
             Some(Message::Shutdown) => break,
             _ if signals.closing.load(Ordering::SeqCst) => break,
@@ -142,6 +145,8 @@ fn run_driver(
             Some(Message::CacheChanged) => {
                 driver.frame.cache_revision = driver.frame.cache_revision.wrapping_add(1);
             }
+            Some(Message::CheckpointListening(reply)) => checkpoint_reply = Some(reply),
+            Some(Message::ReleaseListeningCheckpoint) => driver.closing_checkpoint = false,
             Some(Message::Renderers(renderers)) => driver.renderers_discovered(renderers),
             Some(Message::Cast { epoch, event })
                 if driver.frame.generation == signals.requested.load(Ordering::Acquire) =>
@@ -158,18 +163,86 @@ fn run_driver(
         }
         driver.poll_sleep_deadline(Instant::now());
         driver.poll();
-        driver.listening.sample(&mut driver.frame, Instant::now());
-        if driver.frame != previous {
+        let checkpoint_result =
+            checkpoint_reply.map(|reply| (reply, driver.stop_for_listening_checkpoint()));
+        if checkpoint_result.is_none() {
+            let now = Instant::now();
+            driver.sample_listening(now);
+            driver.publish_listening(now, false);
+        }
+        let sent = if driver.frame != previous {
             previous = driver.frame.clone();
-            if output.force_send(previous.clone()).is_err() {
-                break;
-            }
+            output.force_send(previous.clone()).is_ok()
+        } else {
+            true
+        };
+        if let Some((reply, result)) = checkpoint_result {
+            let _ = reply.try_send(result);
+        }
+        if !sent {
+            break;
         }
     }
     let _ = driver.stop();
 }
 
 impl Driver {
+    fn sample_listening(&mut self, now: Instant) {
+        if let Some(progress) = self.listening.sample(&mut self.frame, now)
+            && let Some(play) = &mut self.measured_play
+        {
+            play.observe(progress, SystemTime::now());
+        }
+    }
+
+    fn publish_listening(&mut self, now: Instant, force: bool) {
+        if let Some(play) = &mut self.measured_play {
+            self.signals.publish_listening(play.checkpoint(now, force));
+        }
+    }
+
+    fn separate_listening(&mut self, now: Instant) {
+        self.sample_listening(now);
+        self.publish_listening(now, true);
+        self.listening.clear_anchor();
+    }
+
+    fn stop_for_listening_checkpoint(&mut self) -> Result<(), String> {
+        self.closing_checkpoint = true;
+        if self.frame.status == Status::Playing
+            && self.dlna.active.is_none()
+            && !self.listening.mpv_seek_pending()
+            && let Some(file) = &self.file
+            && file.started
+            && file.loaded
+            && let Some(mpv) = &self.mpv
+            && mpv.current_playlist_id() == Some(file.id)
+            && mpv.set(c"pause", "yes").is_ok()
+            && let Some(position) = mpv.double(c"time-pos")
+        {
+            self.frame.position = position.max(0.);
+        }
+        let remote_stop = self.stop_cast_for_shutdown();
+        let stopped = self.stop();
+        self.measured_play = None;
+        self.listening.discontinuity();
+        self.mpv = None;
+        self.prefetch = None;
+        self.frame.checkpoint_stopped |= self.frame.completed
+            || matches!(
+                self.frame.status,
+                Status::Playing | Status::Paused | Status::Loading
+            );
+        if self.frame.checkpoint_stopped {
+            self.frame.status = Status::Idle;
+            self.frame.seekable = false;
+            self.frame.output = None;
+            self.frame.renderer = None;
+        }
+        let remote = self.wait_for_cast_shutdown(remote_stop);
+        stopped.and(remote)
+    }
+
     fn next_poll_wait(&self, now: Instant) -> Option<Duration> {
         let deadline = self.frame.sleep_timer.and_then(|timer| timer.wait(now));
         if self.opening.is_some() || self.file.is_some() || self.soloist.is_some() {
@@ -216,7 +289,6 @@ impl Driver {
         if self.frame.completed || matches!(self.frame.status, Status::Idle | Status::Failed(_)) {
             return;
         }
-        self.listening.sample(&mut self.frame, now);
         if let Err(error) = self.stop() {
             self.fail(error.into());
             return;
@@ -248,6 +320,12 @@ impl Driver {
                 transition_preferences,
                 automatic,
             } => {
+                if self.closing_checkpoint {
+                    self.frame.clear_track();
+                    self.frame.position = position;
+                    self.frame.checkpoint_stopped = true;
+                    return;
+                }
                 self.poll_sleep_deadline(Instant::now());
                 self.frame.sleep_blocked_load = automatic && self.frame.sleep_halted;
                 if self.frame.sleep_blocked_load {
@@ -268,10 +346,13 @@ impl Driver {
                     .sleep_timer
                     .filter(|timer| timer.for_generation(self.frame.generation));
                 self.frame.sleep_halted = false;
+                self.frame.checkpoint_stopped = false;
+                self.separate_listening(Instant::now());
                 self.listening = ListeningClock::default();
                 self.frame.listened = Duration::ZERO;
                 self.frame.seek_revision = 0;
                 self.reset_transition();
+                self.measured_play = None;
                 if let Err(error) = self
                     .set_transition_preferences(transition_preferences)
                     .and_then(|()| self.open(*entry, position, requested_at, sender))
@@ -356,6 +437,7 @@ impl Driver {
             }
             Command::Device(device) if self.dlna.active.is_some() => self.return_from_cast(&device),
             Command::Device(device) => {
+                self.separate_listening(Instant::now());
                 self.frame.renderer = None;
                 self.select_device(&device)
             }
@@ -395,6 +477,7 @@ impl Driver {
     }
 
     fn stop(&mut self) -> Result<(), String> {
+        self.separate_listening(Instant::now());
         self.pending = None;
         self.stop_input()
     }
@@ -451,7 +534,6 @@ impl Driver {
             self.frame.sleep_halted = true;
         }
         self.frame.status = Status::Idle;
-        self.listening.sample(&mut self.frame, now);
         if let Err(error) = self.stop() {
             self.fail(error.into());
             return;
@@ -515,6 +597,7 @@ impl Driver {
                     .and_then(|mpv| mpv.string(c"audio-device"))
                 {
                     if device != self.frame.device {
+                        self.separate_listening(Instant::now());
                         self.cancel_transition();
                     }
                     self.sync_equalizer_for_output(device);
@@ -633,6 +716,7 @@ impl Driver {
     }
 
     fn update_status(&mut self, paused: bool, buffering: bool) {
+        let was_playing = self.frame.status == Status::Playing;
         self.frame.status = if self.opening.is_some() || buffering {
             Status::Loading
         } else if paused {
@@ -641,6 +725,13 @@ impl Driver {
             Status::Playing
         };
         self.mark_started();
+        if was_playing != (self.frame.status == Status::Playing) {
+            let now = Instant::now();
+            self.sample_listening(now);
+            if was_playing {
+                self.publish_listening(now, true);
+            }
+        }
     }
 
     fn pause(&mut self, paused: bool) -> Result<(), String> {
@@ -660,6 +751,7 @@ impl Driver {
     fn seek(&mut self, seconds: f64) -> Result<(), String> {
         if self.dlna.active.is_some() {
             self.cast_action(cast::Action::Seek(seconds))?;
+            self.listening.cast_seek(Instant::now());
         } else if let Some(soloist) = &self.soloist {
             soloist.seek(seconds, self.frame.sequence)?;
             self.listening
@@ -715,4 +807,137 @@ impl Driver {
     fn percent(volume: f64) -> u32 {
         (volume * 100.).round() as u32
     }
+}
+
+#[cfg(test)]
+#[test]
+fn rapid_plays_keep_both_final_checkpoints_before_the_player_reads_them() {
+    use std::collections::BTreeMap;
+
+    use crate::{
+        playback::{SoundSource, tests::entry},
+        playlist::Media,
+    };
+
+    let now = Instant::now();
+    let (sender, _receiver) = mpsc::channel();
+    let first = entry(0, None);
+    let second = entry(1, Some(Media::File("missing-fixture.mp3".into())));
+    let mut driver = Driver {
+        measured_play: Some(MeasuredPlay::new(first, None, None, now)),
+        frame: Frame {
+            source: Some(SoundSource::LocalFile),
+            status: Status::Playing,
+            ..Frame::default()
+        },
+        ..Driver::default()
+    };
+
+    driver.sample_listening(now - Duration::from_secs(2));
+    driver.frame.position = 0.25;
+    driver.sample_listening(now - Duration::from_secs(1));
+    driver.publish_listening(now, true);
+    driver.frame.position = 0.5;
+    driver.handle(
+        Command::Load {
+            entry: Box::new(second),
+            position: 0.,
+            requested_at: now,
+            transition_preferences: Default::default(),
+            automatic: false,
+        },
+        &sender,
+    );
+
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let second = entry(1, Some(Media::File(file.path().to_path_buf())));
+    let source = resolve::local_file(&second).unwrap().unwrap();
+    driver.transition_source(second, source);
+    driver.opening = None;
+    driver.update_status(false, false);
+    driver.frame.position = 0.75;
+    driver.sample_listening(now + Duration::from_secs(1));
+    driver.finish();
+
+    let pending = driver.signals.listening.lock().unwrap();
+    let mut totals: BTreeMap<_, u64> = BTreeMap::new();
+    for (key, checkpoint) in pending.iter() {
+        *totals.entry((&key.0, &checkpoint.track.title)).or_default() += checkpoint.listened_ms;
+    }
+    assert_eq!(totals.len(), 2);
+    assert!(
+        totals
+            .iter()
+            .any(|((_, title), time)| *title == "Recording 0" && *time >= 499 && *time <= 500)
+    );
+    assert!(
+        totals
+            .iter()
+            .any(|((_, title), time)| *title == "Recording 1" && *time >= 749 && *time <= 750)
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn listening_checkpoint_acknowledges_after_the_final_frame_and_measurement() {
+    use super::Worker;
+    use crate::playback::{SoundSource, tests::entry};
+
+    let worker = Worker::spawn_with_driver(1., |sender, receiver, output, signals, volume| {
+        let now = Instant::now();
+        let mut driver = Driver {
+            signals,
+            measured_play: Some(MeasuredPlay::new(entry(0, None), None, None, now)),
+            frame: Frame {
+                source: Some(SoundSource::LocalFile),
+                output: Some("fixture".into()),
+                status: Status::Playing,
+                volume,
+                ..Frame::default()
+            },
+            ..Driver::default()
+        };
+        driver.sample_listening(now - Duration::from_secs(1));
+        driver.frame.position = 0.75;
+        run_driver(driver, sender, receiver, output);
+    })
+    .unwrap();
+
+    assert!(matches!(
+        worker.checkpoint_listening().unwrap().recv_blocking(),
+        Ok(Ok(()))
+    ));
+    let stopped = worker.frames.try_recv().unwrap();
+    assert!(stopped.checkpoint_stopped);
+    assert_eq!(stopped.status, Status::Idle);
+    assert_eq!(stopped.position, 0.75);
+    assert_eq!(stopped.output, None);
+    let measured: u64 = worker
+        .take_listening_checkpoints()
+        .iter()
+        .map(|sample| sample.listened_ms)
+        .sum();
+    assert!((749..=750).contains(&measured));
+
+    worker
+        .send(
+            1,
+            1,
+            Command::Load {
+                entry: Box::new(entry(1, None)),
+                position: 0.,
+                requested_at: Instant::now(),
+                transition_preferences: Default::default(),
+                automatic: false,
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        worker.checkpoint_listening().unwrap().recv_blocking(),
+        Ok(Ok(()))
+    ));
+    let still_stopped = worker.frames.try_recv().unwrap();
+    assert_eq!(still_stopped.generation, 1);
+    assert_eq!(still_stopped.status, Status::Idle);
+    assert!(worker.take_listening_checkpoints().is_empty());
 }

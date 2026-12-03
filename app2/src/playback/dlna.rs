@@ -1,7 +1,7 @@
 mod discovery;
 mod relay;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use std::{
     net::SocketAddrV4,
@@ -87,7 +87,7 @@ impl Renderer {
         };
         if paused
             && matches!(
-                session.transport_state()?,
+                session.transport_state(false)?,
                 RemoteState::Playing | RemoteState::Buffering
             )
         {
@@ -116,6 +116,14 @@ impl Renderer {
 }
 
 impl Session {
+    pub(super) fn renderer_id(&self) -> &str {
+        &self.renderer.id
+    }
+
+    pub(super) fn revoke_relay(&self) {
+        self.relay.close();
+    }
+
     pub(super) fn pause(&self, paused: bool) -> Result<(), String> {
         if paused {
             if !self.parked.load(Ordering::Acquire) {
@@ -161,15 +169,29 @@ impl Session {
     }
 
     pub(super) fn stop(&self) -> Result<(), String> {
-        if self.owns_track.swap(false, Ordering::AcqRel) && self.position_info()?.current_track {
-            self.transport("Stop", &[])?;
+        if self.owns_track.load(Ordering::Acquire)
+            && self.transport_state(false)? != RemoteState::Stopped
+        {
+            match self.position_info() {
+                Ok(report) if report.current_track => {
+                    self.transport("Stop", &[])?;
+                }
+                Ok(_) => {
+                    return Err(
+                        "Устройство DLNA не подтвердило, какая запись воспроизводится.".into(),
+                    );
+                }
+                Err(error) if self.owns_track.load(Ordering::Acquire) => return Err(error),
+                _ => {}
+            }
         }
+        self.owns_track.store(false, Ordering::Release);
         Ok(())
     }
 
     fn wait_for_seek(&self) -> Result<(), String> {
         let deadline = Instant::now() + SEEK_READY_TIMEOUT;
-        while self.transport_state()? == RemoteState::Buffering {
+        while self.transport_state(false)? == RemoteState::Buffering {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err("Устройство не подтвердило перемотку.".into());
@@ -179,7 +201,7 @@ impl Session {
         Ok(())
     }
 
-    fn transport_state(&self) -> Result<RemoteState, String> {
+    fn transport_state(&self, present_parked_as_paused: bool) -> Result<RemoteState, String> {
         let transport = self.transport("GetTransportInfo", &[])?;
         let transport =
             Document::parse(&transport).map_err(|_| "Некорректный ответ устройства.")?;
@@ -190,7 +212,9 @@ impl Session {
             Some("PLAYING") => Ok(RemoteState::Playing),
             Some("PAUSED_PLAYBACK") => Ok(RemoteState::Paused),
             Some("TRANSITIONING") => Ok(RemoteState::Buffering),
-            Some("STOPPED") if self.parked.load(Ordering::Acquire) => Ok(RemoteState::Paused),
+            Some("STOPPED") if present_parked_as_paused && self.parked.load(Ordering::Acquire) => {
+                Ok(RemoteState::Paused)
+            }
             Some("STOPPED" | "NO_MEDIA_PRESENT") => Ok(RemoteState::Stopped),
             _ => Err("Устройство не подтвердило состояние воспроизведения.".into()),
         }
@@ -216,7 +240,7 @@ impl Session {
     }
 
     pub(super) fn poll(&self) -> Result<Snapshot, String> {
-        let state = self.transport_state()?;
+        let state = self.transport_state(true)?;
         let report = self.position_info()?;
         if let Some(value) = report.position {
             self.last_position.store(value.to_bits(), Ordering::Release);

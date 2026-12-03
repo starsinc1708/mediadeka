@@ -1,6 +1,6 @@
 use std::{
     io,
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -504,62 +504,154 @@ pub(super) async fn check(
     )?;
 
     activate(raw, LOCAL, cx)?;
-    wait_library_snapshot(view, cx).await?;
-    frame(view, scene, directory, "tracks-local-for-write", cx)?;
+    let profile = std::env::var_os("MEDIADEKA_PROFILE_DIR")
+        .map(PathBuf::from)
+        .ok_or_else(|| io::Error::other("Нет временного профиля проверки медиатеки."))?;
     let query = if scene.width >= 1500. {
         "широкий"
     } else {
         "узкий"
     };
     let target_name = format!("Проверочный плейлист · {query}");
-    let target_playlist = MainView::create_track_destination_for_capture(target_name.clone())
+    let target_playlist = MainView::create_track_playlist_for_capture(target_name.clone(), vec![])
         .await
         .map_err(io::Error::other)?;
+    let (source_name, source_query) = if scene.width >= 1500. {
+        ("Исходный плейлист", "исходный")
+    } else {
+        ("Начальный плейлист", "начальный")
+    };
+    let source_playlist = MainView::create_track_playlist_for_capture(
+        source_name.into(),
+        vec![profile.join("local.wav")],
+    )
+    .await
+    .map_err(io::Error::other)?;
+    view.update(cx, |view, _, cx| view.retry_liked_for_capture(cx))?;
+    wait_library_snapshot(view, cx).await?;
+    let local_for_write = frame(view, scene, directory, "tracks-local-for-write", cx)?;
+    require(
+        local_for_write["tracks"] == 1 && local_for_write["sources"] == json!(["Mediadeka"]),
+        "Не загрузился локальный файл из временного плейлиста-источника.",
+    )?;
+    wait_representative_playlist(view, Some(source_playlist), cx).await?;
     activate(raw, "library-track-menu-0", cx)?;
     key(raw, "right", cx)?;
     for letter in query.chars() {
         key(raw, &letter.to_string(), cx)?;
     }
-    let deadline = Instant::now() + Duration::from_secs(8);
-    loop {
-        let tree = accessibility(raw, &directory.join("tracks-playlist-search-a11y.json"), cx)?;
-        let label = format!("{target_name} · Mediadeka");
-        if tree["nodes"].as_object().is_some_and(|nodes| {
-            nodes
-                .values()
-                .any(|node| node["aria"]["role"] == "MenuItem" && node["aria"]["label"] == label)
-        }) {
-            break;
-        }
-        require(
-            Instant::now() < deadline,
-            "Не найден доступный локальный плейлист.",
-        )?;
-        cx.background_executor()
-            .timer(Duration::from_millis(25))
-            .await;
-        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
-    }
+    let destination_id = format!("track-playlist-local-{target_playlist}");
+    let target = (target_playlist, target_name.as_str());
+    wait_playlist_membership(
+        raw,
+        target,
+        query,
+        false,
+        &directory.join("tracks-playlist-search-a11y.json"),
+        cx,
+    )
+    .await?;
     frame(view, scene, directory, "tracks-playlist-submenu", cx)?;
-    key(raw, "down", cx)?;
     key(raw, "enter", cx)?;
-    let settled = accessibility(raw, &directory.join("tracks-playlist-added-a11y.json"), cx)?;
-    require(
-        node(&settled, "track-playlist-query").is_none(),
-        "Клавиатура не выбрала плейлист.",
+    let choice = accessibility(
+        raw,
+        &directory.join("tracks-playlist-add-choice-a11y.json"),
+        cx,
     )?;
-    loop {
-        let count = MainView::track_destination_count_for_capture(target_playlist)
-            .await
-            .map_err(io::Error::other)?;
-        if count == 1 {
-            break;
-        }
-        require(Instant::now() < deadline, "Трек не записался в плейлист.")?;
-        cx.background_executor()
-            .timer(Duration::from_millis(25))
-            .await;
+    require(
+        active_menu_item(&choice, &destination_id),
+        "Enter в поиске не выбрал проверочный плейлист.",
+    )?;
+    key(raw, "enter", cx)?;
+    wait_representative_playlist(view, Some(target_playlist), cx).await?;
+    wait_playlist_membership(
+        raw,
+        target,
+        query,
+        true,
+        &directory.join("tracks-playlist-added-a11y.json"),
+        cx,
+    )
+    .await?;
+    raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+    let capture = directory.join("tracks-playlist-remove-choice-a11y.json");
+    let mut choice = accessibility(raw, &capture, cx)?;
+    if !active_menu_item(&choice, &destination_id) {
+        key(raw, "down", cx)?;
+        choice = accessibility(raw, &capture, cx)?;
     }
+    require(
+        active_menu_item(&choice, &destination_id),
+        "Клавиатура не выбрала действие снятия членства.",
+    )?;
+    key(raw, "enter", cx)?;
+    wait_representative_playlist(view, Some(source_playlist), cx).await?;
+    wait_playlist_membership(
+        raw,
+        target,
+        query,
+        false,
+        &directory.join("tracks-playlist-removed-a11y.json"),
+        cx,
+    )
+    .await?;
+    key(raw, "escape", cx)?;
+    let parent = accessibility(raw, &directory.join("tracks-playlist-back-a11y.json"), cx)?;
+    require(
+        focused(&parent, "playlist-menu") && node(&parent, "track-playlist-query").is_none(),
+        "Escape не вернул фокус в меню трека.",
+    )?;
+    key(raw, "escape", cx)?;
+    let closed = accessibility(raw, &directory.join("tracks-playlist-closed-a11y.json"), cx)?;
+    require(
+        node(&closed, "playlist-menu").is_none() && focused(&closed, "library-track-menu-0"),
+        "Escape не закрыл меню или не вернул фокус на кнопку трека.",
+    )?;
+
+    key(raw, "enter", cx)?;
+    key(raw, "right", cx)?;
+    for letter in source_query.chars() {
+        key(raw, &letter.to_string(), cx)?;
+    }
+    wait_playlist_membership(
+        raw,
+        (source_playlist, source_name),
+        source_query,
+        true,
+        &directory.join("tracks-playlist-source-a11y.json"),
+        cx,
+    )
+    .await?;
+    key(raw, "enter", cx)?;
+    let source_choice = accessibility(
+        raw,
+        &directory.join("tracks-playlist-source-choice-a11y.json"),
+        cx,
+    )?;
+    require(
+        active_menu_item(
+            &source_choice,
+            &format!("track-playlist-local-{source_playlist}"),
+        ),
+        "Клавиатура не выбрала исходный плейлист.",
+    )?;
+    key(raw, "enter", cx)?;
+    wait_representative_playlist(view, None, cx).await?;
+    raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+    let unlisted = accessibility(
+        raw,
+        &directory.join("tracks-playlist-unlisted-a11y.json"),
+        cx,
+    )?;
+    require(
+        node(&unlisted, "playlist-menu").is_none()
+            && node(&unlisted, "track-playlist-query").is_none()
+            && MainView::track_destination_count_for_capture(source_playlist)
+                .await
+                .map_err(io::Error::other)?
+                == 0,
+        "При удалении последнего вхождения меню должно закрыться.",
+    )?;
 
     Ok(json!({
         "all": all,
@@ -575,10 +667,88 @@ pub(super) async fn check(
         "reduced_motion": scene.reduced,
         "wheel_over_row_and_actions": extent > 35.,
         "keyboard_menus_and_search": true,
+        "local_playlist_membership_counts": [0, 1, 0],
+        "local_playlist_representatives": [Some(source_playlist), Some(target_playlist), Some(source_playlist), None::<i64>],
         "outside_click_collapses_search": true,
         "source_filters_in_toolbar": true,
         "hover_on_actions_highlights_full_row": true,
     }))
+}
+
+async fn wait_representative_playlist(
+    view: WindowHandle<MainView>,
+    expected: Option<i64>,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let current = view.update(cx, |view, _, _| {
+            view.library_representative_playlist_for_capture(0)
+        })?;
+        if current == expected {
+            return Ok(());
+        }
+        require(
+            Instant::now() < deadline,
+            "Не обновился плейлист-представитель локальной записи.",
+        )?;
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+    }
+}
+
+async fn wait_playlist_membership(
+    raw: AnyWindowHandle,
+    (id, name): (i64, &str),
+    query: &str,
+    present: bool,
+    capture: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let choice_id = format!("track-playlist-local-{id}");
+    let label = if present {
+        format!("Убрать из плейлиста «{name}»")
+    } else {
+        format!("Добавить в плейлист «{name}»")
+    };
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+        let tree = accessibility(raw, capture, cx)?;
+        require(
+            node(&tree, "track-playlist-query")
+                .is_some_and(|field| field["aria"]["value"] == query),
+            "Подменю плейлистов закрылось или потеряло запрос.",
+        )?;
+        let ready = node(&tree, &choice_id).is_some_and(|choice| {
+            let aria = &choice["aria"];
+            aria["role"] == "MenuItemCheckBox"
+                && aria["label"] == label
+                && aria["toggled"] == if present { "True" } else { "False" }
+        });
+        if ready
+            && MainView::track_destination_count_for_capture(id)
+                .await
+                .map_err(io::Error::other)?
+                == usize::from(present)
+        {
+            return Ok(());
+        }
+        require(
+            Instant::now() < deadline,
+            "Состояние пункта плейлиста и число треков в базе не подтвердили изменение.",
+        )?;
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+    }
+}
+
+fn active_menu_item(tree: &Value, id: &str) -> bool {
+    tree["active_descendant_focus"]
+        .as_str()
+        .is_some_and(|item| tree["nodes"][item]["element_id"] == format!("Name({id:?})"))
 }
 
 async fn check_like_submenu(

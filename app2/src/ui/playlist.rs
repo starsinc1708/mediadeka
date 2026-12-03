@@ -8,12 +8,14 @@ mod hero;
 mod labels;
 mod loading;
 mod local;
+mod membership;
 pub(super) mod navigation;
 mod page;
 pub(super) mod popup;
 mod scrollbar;
 mod snapshot;
 mod table;
+pub(super) mod visibility;
 
 use std::sync::{
     Arc,

@@ -9,11 +9,11 @@ use std::{
 
 use crate::{
     playback::{QueueEntry, SoundSource},
-    storage::Store,
+    storage::{Account, Store},
 };
 
 use super::{
-    Driver, Failure, Message, MpvFile, Resolved, Status,
+    Driver, Failure, MeasuredPlay, Message, MpvFile, Resolved, Status,
     dlna_output::DeferredOpen,
     resolve::{self, Candidate, Input, Resolve, Resolver, Ticket},
 };
@@ -24,11 +24,19 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(75);
 pub(super) struct Pending {
     entry: QueueEntry,
     started_at: Instant,
-    selected: Option<(Candidate, SoundSource)>,
+    selected: Option<Selected>,
     rejected: Vec<(Candidate, String)>,
     setup_failed: bool,
     prefetched: Option<Ticket>,
     downloading: bool,
+}
+
+struct Selected {
+    candidate: Candidate,
+    source: SoundSource,
+    account: Option<Account>,
+    metadata_account: Option<Account>,
+    statistics_eligible: bool,
 }
 
 impl Driver {
@@ -41,7 +49,13 @@ impl Driver {
         self.pending = Some(Pending {
             entry,
             started_at,
-            selected: Some((source.candidate, source.source)),
+            selected: Some(Selected {
+                candidate: source.candidate,
+                source: source.source,
+                account: source.account,
+                metadata_account: source.metadata_account,
+                statistics_eligible: source.statistics_eligible,
+            }),
             rejected: Vec::new(),
             setup_failed: false,
             prefetched: None,
@@ -109,7 +123,13 @@ impl Driver {
                 self.frame.error = Some(error);
             } else if self.dlna.active.is_some() {
                 if let Some(pending) = &mut self.pending {
-                    pending.selected = Some((Candidate::File, SoundSource::LocalFile));
+                    pending.selected = Some(Selected {
+                        candidate: local.candidate,
+                        source: local.source,
+                        account: local.account,
+                        metadata_account: local.metadata_account,
+                        statistics_eligible: local.statistics_eligible,
+                    });
                 }
                 self.frame.sound.reason = Some(local.reason);
                 return Ok(());
@@ -154,7 +174,13 @@ impl Driver {
             .filter(|_| matches!(input.source, SoundSource::Stream(_)))
             .map(str::to_owned);
         if let Some(pending) = &mut self.pending {
-            pending.selected = Some((input.candidate, input.source));
+            pending.selected = Some(Selected {
+                candidate: input.candidate,
+                source: input.source,
+                account: input.account,
+                metadata_account: input.metadata_account,
+                statistics_eligible: input.statistics_eligible,
+            });
             pending.downloading = false;
         }
         self.frame.sound.reason = Some(input.reason);
@@ -205,7 +231,9 @@ impl Driver {
     pub(super) fn start_failed(&mut self, error: Failure) {
         if self.frame.sound.time_to_sound_ms.is_none()
             && let Some(pending) = &mut self.pending
-            && let Some((candidate, source)) = pending.selected.take()
+            && let Some(Selected {
+                candidate, source, ..
+            }) = pending.selected.take()
             && candidate != Candidate::File
         {
             let setup_required = matches!(error, Failure::SoloistSetup(_));
@@ -249,8 +277,17 @@ impl Driver {
     pub(super) fn mark_started(&mut self) {
         if self.frame.status == Status::Playing
             && let Some(pending) = self.pending.take()
-            && let Some((candidate, source)) = pending.selected
+            && let Some(Selected {
+                candidate,
+                source,
+                account,
+                metadata_account,
+                statistics_eligible,
+            }) = pending.selected
         {
+            self.measured_play = statistics_eligible.then(|| {
+                MeasuredPlay::new(pending.entry, account, metadata_account, Instant::now())
+            });
             self.frame.source = Some(source);
             self.frame.sound.time_to_sound_ms = Some(
                 pending
@@ -276,7 +313,7 @@ impl Driver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{playback::tests::entry, playlist::Media};
+    use crate::{playback::tests::entry, playlist::Media, providers::ProviderId};
 
     #[test]
     fn promoted_source_replaces_the_dlna_local_entry_and_clears_it_for_cache() {
@@ -296,5 +333,80 @@ mod tests {
         source.candidate = Candidate::Cached(file.path().to_path_buf());
         driver.transition_source(entry(2, None), source);
         assert!(driver.dlna.local_entry.is_none());
+    }
+
+    #[test]
+    fn promoted_play_preserves_the_resolved_account_after_a_rebind() {
+        let profile = tempfile::tempdir().unwrap();
+        let store = Store::open(profile.path()).unwrap();
+        let db = rusqlite::Connection::open(profile.path().join("mediadeka.sqlite3")).unwrap();
+        db.execute_batch(
+            "INSERT INTO account VALUES ('jellyfin', 'one', 'Fixture',
+                '{\"home\":false,\"profile_selection\":false,\"device_code\":false}', 'binding-before');
+             INSERT INTO account_source VALUES ('jellyfin', 'one');",
+        ).unwrap();
+        let provider = ProviderId::Jellyfin;
+        let account = store.account(provider, "one").unwrap().unwrap();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut track = entry(0, Some(Media::File(file.path().to_path_buf())));
+        let mut source = resolve::local_file(&track).unwrap().unwrap();
+        track.track.media = Some(Media::Provider {
+            provider,
+            id: "track-id".into(),
+        });
+        source.source = SoundSource::Stream(provider);
+        source.candidate = Candidate::Provider {
+            provider,
+            profile: "one".into(),
+            id: "track-id".into(),
+        };
+        source.account = Some(account.clone());
+        source.metadata_account = Some(account.clone());
+        source.statistics_eligible = true;
+
+        let mut driver = Driver::default();
+        driver.transition_source(track, source);
+        db.execute("UPDATE account SET credential_ref = 'binding-after'", [])
+            .unwrap();
+        let rebound = store.account(provider, "one").unwrap().unwrap();
+
+        driver.opening = None;
+        driver.update_status(false, false);
+        driver.frame.position = 1.;
+        let now = Instant::now() + Duration::from_secs(1);
+        driver.sample_listening(now);
+        driver.publish_listening(now, true);
+
+        let checkpoints = driver.signals.listening.lock().unwrap();
+        assert!(!checkpoints.is_empty());
+        for checkpoint in checkpoints.values() {
+            let measured = checkpoint.account.as_ref().unwrap();
+            assert!(measured.same_binding(&account));
+            assert!(!measured.same_binding(&rebound));
+            assert!(
+                checkpoint
+                    .metadata_account
+                    .as_ref()
+                    .unwrap()
+                    .same_binding(&account)
+            );
+        }
+    }
+
+    #[test]
+    fn playback_with_unverified_provenance_does_not_create_statistics() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let track = entry(0, Some(Media::File(file.path().to_path_buf())));
+        let mut source = resolve::local_file(&track).unwrap().unwrap();
+        source.statistics_eligible = false;
+
+        let mut driver = Driver::default();
+        driver.transition_source(track, source);
+        driver.opening = None;
+        driver.update_status(false, false);
+
+        assert_eq!(driver.frame.status, Status::Playing);
+        assert_eq!(driver.frame.source, Some(SoundSource::LocalFile));
+        assert!(driver.measured_play.is_none());
     }
 }

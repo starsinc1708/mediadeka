@@ -10,6 +10,7 @@ use super::{Message, dlna};
 const ACTION_CAPACITY: usize = 8;
 const POLL_INTERVAL: Duration = Duration::from_millis(750);
 const START_CONFIRM_TIMEOUT: Duration = Duration::from_secs(8);
+const STOP_CONFIRM_TIMEOUT: Duration = Duration::from_secs(8);
 
 pub(in crate::playback::worker) enum CastEvent {
     Snapshot(dlna::Snapshot),
@@ -35,11 +36,81 @@ enum Lifecycle {
         position: f64,
         paused: bool,
     },
-    Stop,
-    StopForVideo(
-        async_channel::Sender<Result<Option<f64>, String>>,
-        Option<f64>,
-    ),
+    Stop(StopRequest),
+}
+
+type VideoStopReply = async_channel::Sender<Result<Option<f64>, String>>;
+
+struct StopRequest {
+    receipt: Arc<StopReceipt>,
+    notify_driver: bool,
+}
+
+impl Drop for StopRequest {
+    fn drop(&mut self) {
+        self.receipt
+            .complete(Err("Остановка DLNA не была подтверждена.".into()));
+    }
+}
+
+#[derive(Default)]
+pub(super) struct StopReceipt {
+    state: Mutex<StopOutcome>,
+    settled: Condvar,
+}
+
+#[derive(Default)]
+struct StopOutcome {
+    result: Option<Result<(), String>>,
+    video: Option<(VideoStopReply, Option<f64>)>,
+}
+
+impl StopReceipt {
+    pub(super) fn pending(&self) -> bool {
+        self.state.lock().unwrap().result.is_none()
+    }
+
+    pub(super) fn failed(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .result
+            .as_ref()
+            .is_some_and(Result::is_err)
+    }
+
+    pub(super) fn wait(&self) -> Result<(), String> {
+        let state = self.state.lock().unwrap();
+        let (settled, _) = self
+            .settled
+            .wait_timeout_while(state, STOP_CONFIRM_TIMEOUT, |state| state.result.is_none())
+            .unwrap();
+        settled
+            .result
+            .clone()
+            .unwrap_or_else(|| Err("Устройство DLNA не подтвердило остановку вовремя.".into()))
+    }
+
+    pub(super) fn for_video(&self, reply: VideoStopReply, position: Option<f64>) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(result) = &state.result {
+            let _ = reply.try_send(result.clone().map(|()| position));
+        } else {
+            state.video = Some((reply, position));
+        }
+    }
+
+    fn complete(&self, result: Result<(), String>) {
+        let mut state = self.state.lock().unwrap();
+        if state.result.is_some() {
+            return;
+        }
+        if let Some((reply, position)) = state.video.take() {
+            let _ = reply.try_send(result.clone().map(|()| position));
+        }
+        state.result = Some(result);
+        self.settled.notify_all();
+    }
 }
 
 enum Work {
@@ -155,16 +226,21 @@ impl CastWorker {
         self.0.action(epoch, action)
     }
 
-    pub(super) fn stop(&self) -> u64 {
-        self.0.lifecycle(Lifecycle::Stop)
+    pub(super) fn stop(&self) -> (u64, Arc<StopReceipt>) {
+        self.request_stop(true)
     }
 
-    pub(super) fn stop_for_video(
-        &self,
-        reply: async_channel::Sender<Result<Option<f64>, String>>,
-        position: Option<f64>,
-    ) {
-        self.0.lifecycle(Lifecycle::StopForVideo(reply, position));
+    pub(super) fn stop_detached(&self) -> Arc<StopReceipt> {
+        self.request_stop(false).1
+    }
+
+    fn request_stop(&self, notify_driver: bool) -> (u64, Arc<StopReceipt>) {
+        let receipt = Arc::new(StopReceipt::default());
+        let epoch = self.0.lifecycle(Lifecycle::Stop(StopRequest {
+            receipt: Arc::clone(&receipt),
+            notify_driver,
+        }));
+        (epoch, receipt)
     }
 }
 
@@ -180,46 +256,61 @@ struct Active {
     next_poll: Instant,
     confirmation: Option<(Instant, bool)>,
     failed_poll: bool,
+    waiting_for_stop: bool,
 }
 
 fn run(mailbox: &Mailbox, events: &mpsc::Sender<Message>) {
     let mut active: Option<Active> = None;
-    while let Some(work) = mailbox.work(active.as_ref().map(|session| session.next_poll)) {
+    while let Some(work) = mailbox.work(
+        active
+            .as_ref()
+            .filter(|session| !session.waiting_for_stop)
+            .map(|session| session.next_poll),
+    ) {
         match work {
-            Work::Lifecycle(epoch, command) => {
-                let stopped = stop(&mut active);
-                match command {
-                    Lifecycle::Start {
-                        renderer,
-                        path,
-                        title,
-                        position,
-                        paused,
-                    } if mailbox.is_current(epoch) => {
-                        match renderer.start(&path, &title, position, paused) {
-                            Ok(session) if mailbox.is_current(epoch) => {
-                                let now = Instant::now();
-                                active = Some(Active {
-                                    epoch,
-                                    session,
-                                    next_poll: now,
-                                    confirmation: Some((now + START_CONFIRM_TIMEOUT, paused)),
-                                    failed_poll: false,
-                                });
-                            }
-                            Ok(session) => {
-                                let _ = session.stop();
-                            }
-                            Err(error) => emit(events, epoch, CastEvent::Lost(error)),
+            Work::Lifecycle(epoch, command) => match command {
+                Lifecycle::Start {
+                    renderer,
+                    path,
+                    title,
+                    position,
+                    paused,
+                } if mailbox.is_current(epoch) => {
+                    if let Some(previous) = active.take() {
+                        let same_renderer = previous.session.renderer_id() == renderer.id;
+                        let stopped = previous.session.stop();
+                        drop(previous);
+                        if let Err(error) = stopped
+                            && same_renderer
+                        {
+                            emit(events, epoch, CastEvent::Lost(error));
+                            continue;
                         }
                     }
-                    Lifecycle::Start { .. } => {}
-                    Lifecycle::Stop => emit(events, epoch, CastEvent::Stopped(stopped)),
-                    Lifecycle::StopForVideo(reply, position) => {
-                        let _ = reply.try_send(stopped.map(|()| position));
+                    match renderer.start(&path, &title, position, paused) {
+                        Ok(session) => {
+                            let now = Instant::now();
+                            active = Some(Active {
+                                epoch,
+                                session,
+                                next_poll: now,
+                                confirmation: Some((now + START_CONFIRM_TIMEOUT, paused)),
+                                failed_poll: false,
+                                waiting_for_stop: false,
+                            });
+                        }
+                        Err(error) => emit(events, epoch, CastEvent::Lost(error)),
                     }
                 }
-            }
+                Lifecycle::Start { .. } => {}
+                Lifecycle::Stop(request) => {
+                    let stopped = stop(&mut active);
+                    request.receipt.complete(stopped.clone());
+                    if request.notify_driver {
+                        emit(events, epoch, CastEvent::Stopped(stopped));
+                    }
+                }
+            },
             Work::Control(epoch, action) => {
                 if let Some(session) = active.as_mut().filter(|session| session.epoch == epoch) {
                     let event = match apply(&session.session, action) {
@@ -248,7 +339,7 @@ fn poll(active: &mut Option<Active>, events: &mpsc::Sender<Message>) {
         Ok(snapshot)
             if snapshot.state == dlna::RemoteState::Stopped && session.confirmation.is_none() =>
         {
-            let _ = stop(active);
+            *active = None;
             CastEvent::Snapshot(snapshot)
         }
         Ok(snapshot)
@@ -269,7 +360,7 @@ fn poll(active: &mut Option<Active>, events: &mpsc::Sender<Message>) {
             .confirmation
             .is_some_and(|(deadline, _)| now >= deadline) =>
         {
-            let _ = stop(active);
+            *active = None;
             CastEvent::Lost("Устройство DLNA не подтвердило запуск воспроизведения.".into())
         }
         Ok(_) => {
@@ -281,7 +372,7 @@ fn poll(active: &mut Option<Active>, events: &mpsc::Sender<Message>) {
             return;
         }
         Err(error) => {
-            let _ = stop(active);
+            *active = None;
             CastEvent::Lost(error)
         }
     };
@@ -289,7 +380,15 @@ fn poll(active: &mut Option<Active>, events: &mpsc::Sender<Message>) {
 }
 
 fn stop(active: &mut Option<Active>) -> Result<(), String> {
-    active.take().map_or(Ok(()), |active| active.session.stop())
+    if let Some(session) = active {
+        session.waiting_for_stop = true;
+        if let Err(error) = session.session.stop() {
+            session.session.revoke_relay();
+            return Err(error);
+        }
+        *active = None;
+    }
+    Ok(())
 }
 
 fn apply(session: &dlna::Session, action: Action) -> Result<CastEvent, String> {
@@ -309,22 +408,68 @@ fn emit(events: &mpsc::Sender<Message>, epoch: u64, event: CastEvent) {
 #[cfg(test)]
 #[test]
 fn stop_supersedes_a_saturated_control_queue() {
-    let mailbox = Mailbox::default();
+    let worker = CastWorker(Arc::new(Mailbox::default()));
+    let mailbox = &worker.0;
     for _ in 0..ACTION_CAPACITY {
         mailbox.action(0, Action::Pause(true)).unwrap();
     }
     assert!(mailbox.action(0, Action::Pause(false)).is_err());
     assert!(mailbox.is_current(0));
 
-    let replaced = mailbox.lifecycle(Lifecycle::Stop);
-    let latest = mailbox.lifecycle(Lifecycle::Stop);
+    let (replaced, replaced_stop) = worker.stop();
+    let (latest, _) = worker.stop();
     assert!(!mailbox.is_current(replaced));
     assert!(mailbox.action(replaced, Action::Pause(false)).is_err());
+    assert!(replaced_stop.wait().is_err());
     assert!(
-        matches!(mailbox.work(None), Some(Work::Lifecycle(epoch, Lifecycle::Stop)) if epoch == latest)
+        matches!(mailbox.work(None), Some(Work::Lifecycle(epoch, Lifecycle::Stop(_))) if epoch == latest)
     );
     assert!(matches!(
         mailbox.work(Some(Instant::now())),
         Some(Work::Poll)
     ));
+}
+
+#[cfg(test)]
+#[test]
+fn terminal_dlna_loss_revokes_the_relay_and_allows_another_renderer() {
+    use std::{fs, net::TcpStream};
+
+    use dlna::tests::{Receiver, assert_relay_closed};
+
+    let remote = Receiver::start();
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("track.wav");
+    fs::write(&file, b"RIFF data").unwrap();
+    let (sender, events) = mpsc::channel();
+    let worker = CastWorker::spawn(sender).unwrap();
+    let first = worker.start(remote.renderer(), file.clone(), "Первый".into(), 0., false);
+    assert!(matches!(
+        events.recv_timeout(Duration::from_secs(2)).unwrap(),
+        Message::Cast { epoch, event: CastEvent::Snapshot(_) } if epoch == first
+    ));
+    let address = remote.relay_address();
+    let connect_timeout = Duration::from_millis(100);
+    assert!(TcpStream::connect_timeout(&address, connect_timeout).is_ok());
+
+    remote.disable_soap();
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        let event = events
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
+        if matches!(event, Message::Cast { epoch, event: CastEvent::Lost(_) } if epoch == first) {
+            break;
+        }
+    }
+    assert_relay_closed(address);
+
+    let other = Receiver::start();
+    let next = worker.start(other.renderer(), file, "Второй".into(), 0., false);
+    assert!(matches!(
+        events.recv_timeout(Duration::from_secs(2)).unwrap(),
+        Message::Cast { epoch, event: CastEvent::Snapshot(_) } if epoch == next
+    ));
+    worker.stop_detached().wait().unwrap();
+    assert_eq!(other.stops(), 1);
 }

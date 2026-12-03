@@ -178,7 +178,13 @@ impl Store {
     }
 
     pub(crate) fn listening_history_after(&self, id: i64) -> Result<Vec<HistoryRecord>> {
-        let connection = self.connect()?;
+        Self::read_listening_history(&self.connect()?, id)
+    }
+
+    pub(super) fn read_listening_history(
+        connection: &rusqlite::Connection,
+        id: i64,
+    ) -> Result<Vec<HistoryRecord>> {
         let mut statement = connection.prepare(
             "SELECT playlist_kind, provider, profile_id, playlist_id, platform,
                     source_kind, source_provider, track,

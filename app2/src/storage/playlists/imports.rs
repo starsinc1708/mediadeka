@@ -21,9 +21,8 @@ use lofty::{
 };
 use rusqlite::{Connection, params};
 
-use super::{Result, StoreError};
+use super::{M3U_BYTES_LIMIT, M3U_TRACK_METADATA_PREFIX, M3uTrackMetadata, Result, StoreError};
 
-const M3U_BYTES_LIMIT: u64 = 8 * 1024 * 1024;
 const BATCH_SIZE: usize = 64;
 const PREVIEW_TITLES: usize = 3;
 /// A junction or directory symlink may point back to an ancestor. Canonical
@@ -97,7 +96,7 @@ pub(super) fn stage_tracks(
             if file.is_dir() {
                 scan.read_folder(file, false)?;
             } else if is_m3u_path(file) {
-                import_m3u(file, scan)?;
+                import_m3u(file, scan, inspect_exported_audio)?;
             } else {
                 let track = scan.read_track(file, false)?;
                 scan.push(track, file, None)?;
@@ -120,7 +119,7 @@ pub(super) fn stage_changes(
         }
         for file in files {
             check_cancelled(cancelled)?;
-            if !has_extension(file, AUDIO_EXTENSIONS) {
+            if !is_audio_path(file) {
                 continue;
             }
             if let Ok(track) = scan.read_track(file, false) {
@@ -226,7 +225,7 @@ impl Scan<'_> {
                     kind.is_file() || followed.as_ref().is_some_and(fs::Metadata::is_file);
                 if is_dir {
                     directories.push((path, depth + 1));
-                } else if is_file && has_extension(&path, AUDIO_EXTENSIONS) {
+                } else if is_file && is_audio_path(&path) {
                     files.push(path);
                     if files.len().is_multiple_of(BATCH_SIZE) {
                         (self.progress)(ImportProgress::Discovering { found: files.len() });
@@ -250,7 +249,7 @@ impl Scan<'_> {
     }
 
     fn read_track(&mut self, path: &Path, allow_missing: bool) -> Result<Track> {
-        if !has_extension(path, AUDIO_EXTENSIONS) {
+        if !is_audio_path(path) {
             return Err(input_error(path, "неподдерживаемый формат аудио"));
         }
         let (absolute, file) = match fs::canonicalize(path) {
@@ -384,15 +383,19 @@ impl Scan<'_> {
     }
 }
 
-fn import_m3u(playlist: &Path, scan: &mut Scan<'_>) -> Result<()> {
+fn import_m3u(
+    playlist: &Path,
+    scan: &mut Scan<'_>,
+    inspect_exported: impl Fn(&Path) -> io::Result<(PathBuf, bool)>,
+) -> Result<()> {
     let absolute = fs::canonicalize(playlist)?;
     let playlist = display_path(&absolute);
     let parent = playlist.parent().ok_or(StoreError::InvalidData)?;
     let mut bytes = Vec::new();
     File::open(&absolute)?
-        .take(M3U_BYTES_LIMIT + 1)
+        .take(M3U_BYTES_LIMIT as u64 + 1)
         .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > M3U_BYTES_LIMIT {
+    if bytes.len() > M3U_BYTES_LIMIT {
         return Err(input_error(&playlist, "файл M3U превышает 8 МБ"));
     }
     let text = std::str::from_utf8(&bytes)
@@ -408,7 +411,9 @@ fn import_m3u(playlist: &Path, scan: &mut Scan<'_>) -> Result<()> {
         ));
     }
     let mut metadata = Metadata::default();
+    let mut exported_metadata: Option<M3uTrackMetadata> = None;
     let mut loaded = HashMap::<PathBuf, Track>::new();
+    let mut exported_paths = HashMap::<PathBuf, String>::new();
     for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
         check_cancelled(scan.cancelled)?;
         if let Some(extinf) = line.strip_prefix("#EXTINF:")
@@ -420,6 +425,9 @@ fn import_m3u(playlist: &Path, scan: &mut Scan<'_>) -> Result<()> {
                 .ok()
                 .filter(|duration| *duration > 0);
             metadata.title = (!title.trim().is_empty()).then(|| title.trim().to_owned());
+        }
+        if let Some(value) = line.strip_prefix(M3U_TRACK_METADATA_PREFIX) {
+            exported_metadata = serde_json::from_str(value).ok();
         }
         if line.starts_with('#') {
             continue;
@@ -434,16 +442,81 @@ fn import_m3u(playlist: &Path, scan: &mut Scan<'_>) -> Result<()> {
                 &playlist,
                 "поддерживаются ссылки только на локальные аудиофайлы",
             ));
+        } else if exported_metadata.is_some() {
+            exported_m3u_path(parent, line)
         } else {
             parent.join(line)
         };
-        let track = match loaded.entry(path.clone()) {
-            Entry::Occupied(track) => track.get().clone(),
-            Entry::Vacant(entry) => entry.insert(scan.read_track(&path, true)?).clone(),
+        let track = if let Some(exported) = exported_metadata.take() {
+            let normalized = match exported_paths.entry(path.clone()) {
+                Entry::Occupied(entry) => entry.get().clone(),
+                Entry::Vacant(entry) => entry
+                    .insert(resolve_exported_audio(&path, &inspect_exported)?)
+                    .clone(),
+            };
+            Track {
+                path: normalized,
+                title: exported.title,
+                artist: exported.artist,
+                album: exported.album,
+                duration: exported.duration.filter(|duration| *duration > 0),
+            }
+        } else {
+            match loaded.entry(path.clone()) {
+                Entry::Occupied(track) => track.get().clone(),
+                Entry::Vacant(entry) => entry.insert(scan.read_track(&path, true)?).clone(),
+            }
         };
         scan.push(track, &path, Some(std::mem::take(&mut metadata)))?;
     }
     Ok(())
+}
+
+fn exported_m3u_path(mut parent: &Path, mut line: &str) -> PathBuf {
+    while let Some(rest) = line.strip_prefix("../") {
+        parent = parent.parent().unwrap_or(parent);
+        line = rest;
+    }
+    parent.join(line)
+}
+
+fn inspect_exported_audio(path: &Path) -> io::Result<(PathBuf, bool)> {
+    let absolute = fs::canonicalize(path)?;
+    let is_file = fs::metadata(&absolute)?.is_file();
+    Ok((absolute, is_file))
+}
+
+fn resolve_exported_audio(
+    path: &Path,
+    inspect: impl FnOnce(&Path) -> io::Result<(PathBuf, bool)>,
+) -> Result<String> {
+    if path.as_os_str().as_encoded_bytes().contains(&0) {
+        return Err(input_error(path, "некорректный путь к локальному файлу"));
+    }
+    if !is_audio_path(path) {
+        return Err(input_error(path, "неподдерживаемый формат аудио"));
+    }
+    let absolute = match inspect(path) {
+        Ok((absolute, true)) => absolute,
+        Ok((_, false)) => return Err(input_error(path, "ожидается аудиофайл")),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::InvalidInput
+                    | io::ErrorKind::InvalidData
+                    | io::ErrorKind::InvalidFilename
+                    | io::ErrorKind::NotADirectory
+                    | io::ErrorKind::IsADirectory
+            ) =>
+        {
+            return Err(input_error(path, &error.to_string()));
+        }
+        Err(_) => std::path::absolute(path)?,
+    };
+    display_path(&absolute)
+        .to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| input_error(path, "путь не представим в UTF-8"))
 }
 
 fn probe(path: &Path) -> Option<Metadata> {
@@ -471,6 +544,10 @@ fn nonempty(value: Option<Cow<'_, str>>) -> Option<String> {
 
 pub(crate) fn is_m3u_path(path: &Path) -> bool {
     has_extension(path, &["m3u", "m3u8"])
+}
+
+pub(super) fn is_audio_path(path: &Path) -> bool {
+    has_extension(path, AUDIO_EXTENSIONS)
 }
 
 fn has_extension(path: &Path, choices: &[&str]) -> bool {
@@ -501,4 +578,97 @@ pub(super) fn display_path(path: &Path) -> Cow<'_, Path> {
 fn input_error(path: &Path, issue: &str) -> StoreError {
     let name = path.file_name().unwrap_or(path.as_os_str());
     StoreError::PlaylistInput(format!("{} — {issue}.", name.to_string_lossy()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn m3u8_exported_metadata_survives_file_access_errors_in_order() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(folder.path()).unwrap();
+        let root = display_path(&root);
+        super::super::tests::write_wave(&root.join("healthy.wav"));
+        let entries = [
+            ("denied.wav", "Доступ закрыт"),
+            ("healthy.wav", "Из снимка"),
+            ("network.wav", "Нет связи"),
+            ("raced.wav", "Файл исчез"),
+            ("denied.wav", "Повтор"),
+        ];
+        let mut manifest = String::from("#EXTM3U\n");
+        for (file, title) in entries {
+            let metadata = serde_json::to_string(&M3uTrackMetadata {
+                title: title.into(),
+                artist: "Исполнитель".into(),
+                album: Some("Альбом".into()),
+                duration: Some(12),
+            })
+            .unwrap();
+            manifest.push_str(&format!(
+                "{M3U_TRACK_METADATA_PREFIX}{metadata}\n./{file}\n"
+            ));
+        }
+        let playlist = root.join("test.m3u8");
+        fs::write(&playlist, manifest).unwrap();
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(super::super::MIGRATION).unwrap();
+        let staged = stage(
+            &mut connection,
+            &AtomicBool::new(false),
+            &mut |_| {},
+            |scan| {
+                import_m3u(&playlist, scan, |path| {
+                    match path.file_name().unwrap().to_str().unwrap() {
+                        "denied.wav" => Err(io::ErrorKind::PermissionDenied.into()),
+                        "network.wav" => Err(io::ErrorKind::NetworkUnreachable.into()),
+                        "raced.wav" => Err(io::ErrorKind::NotFound.into()),
+                        _ => inspect_exported_audio(path),
+                    }
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(staged.count, entries.len());
+
+        let mut statement = connection
+            .prepare("SELECT path, title, artist, album, duration FROM temp.import_track ORDER BY ordinal")
+            .unwrap();
+        let mut rows = statement.query([]).unwrap();
+        for (file, title) in entries {
+            let row = rows.next().unwrap().unwrap();
+            let path: String = row.get(0).unwrap();
+            assert_eq!(Path::new(&path), root.join(file));
+            assert_eq!(row.get::<_, String>(1).unwrap(), title);
+            assert_eq!(row.get::<_, String>(2).unwrap(), "Исполнитель");
+            assert_eq!(row.get::<_, String>(3).unwrap(), "Альбом");
+            assert_eq!(row.get::<_, u32>(4).unwrap(), 12);
+        }
+        assert!(rows.next().unwrap().is_none());
+    }
+
+    #[test]
+    fn m3u8_exported_metadata_rejects_invalid_paths_and_directories() {
+        let folder = tempfile::tempdir().unwrap();
+        let directory = folder.path().join("folder.wav");
+        fs::create_dir(&directory).unwrap();
+        for path in [
+            directory,
+            folder.path().join("missing.txt"),
+            folder.path().join("bad\0.wav"),
+        ] {
+            assert!(matches!(
+                resolve_exported_audio(&path, inspect_exported_audio),
+                Err(StoreError::PlaylistInput(_))
+            ));
+        }
+        let invalid = folder.path().join("invalid.wav");
+        for error in [io::ErrorKind::InvalidInput, io::ErrorKind::InvalidFilename] {
+            assert!(matches!(
+                resolve_exported_audio(&invalid, |_| Err(error.into())),
+                Err(StoreError::PlaylistInput(_))
+            ));
+        }
+    }
 }

@@ -24,6 +24,7 @@ mod panel;
 mod player;
 mod playlist;
 mod settings;
+mod smart_playlists;
 mod soloist;
 #[cfg(target_os = "macos")]
 pub(crate) mod soundcloud_browser;
@@ -62,8 +63,8 @@ use music::MusicUi;
 use native::Command;
 use panel::RightPanel;
 use player::{
-    EntityRequested, FavoriteRequested, ListeningChanged, ListeningRequested, LyricsRequested,
-    PlayerBar, QueueRequested, Snapshot, TrackMenuRequested, TrackRequested,
+    EntityRequested, FavoriteRequested, ListeningChanged, ListeningCheckpoints, ListeningRequested,
+    LyricsRequested, PlayerBar, QueueRequested, Snapshot, TrackMenuRequested, TrackRequested,
     mini::MiniPlayerWindow,
 };
 use playlist::PlaylistUi;
@@ -352,6 +353,7 @@ pub struct MainView {
     fluid_backdrop: Option<gpui::Entity<fluid_glass::Backdrop>>,
     home: HomeUi,
     playlist: PlaylistUi,
+    smart_playlists: smart_playlists::SmartPlaylistsUi,
     likes: likes::LikeUi,
     music: MusicUi,
     station: station::StationUi,
@@ -380,6 +382,7 @@ pub struct MainView {
     _sound_cache_subscription: Subscription,
     _collection_progress_subscription: Subscription,
     _queue_resume_subscription: Subscription,
+    _listening_checkpoints_subscription: Subscription,
     _station_end_subscription: Subscription,
     soloist: soloist::SoloistUi,
     login: Option<Connection>,
@@ -416,6 +419,8 @@ pub struct MainView {
     integration_controls: settings::IntegrationControls,
     settings_sections: [FocusHandle; 5],
     sound_settings: settings::SoundSettings,
+    suppression: settings::SuppressionSettings,
+    playlist_visibility: playlist::visibility::VisibilitySettings,
     scroll: ScrollHandle,
     started: Instant,
     /// The first painted frame is the splash; see [`MainView::splash`].
@@ -554,6 +559,10 @@ impl MainView {
                 view.record_queue_resume(event.clone(), cx);
             },
         );
+        let listening_checkpoints_subscription =
+            cx.subscribe(&player, |view, _, event: &ListeningCheckpoints, cx| {
+                view.record_listening_checkpoints(event.0.clone(), cx);
+            });
         let player_snapshot = player.read(cx).snapshot();
         let player_subscription = cx.observe_in(&player, window, |view, player, window, cx| {
             let state = player.read(cx).snapshot();
@@ -602,6 +611,7 @@ impl MainView {
             fluid_backdrop,
             home: HomeUi::new(cx),
             playlist: PlaylistUi::new(cx),
+            smart_playlists: smart_playlists::SmartPlaylistsUi::new(cx),
             likes: likes::LikeUi::default(),
             music: MusicUi::new(cx),
             station: station::StationUi::default(),
@@ -630,6 +640,7 @@ impl MainView {
             _sound_cache_subscription: sound_cache_subscription,
             _collection_progress_subscription: collection_progress_subscription,
             _queue_resume_subscription: queue_resume_subscription,
+            _listening_checkpoints_subscription: listening_checkpoints_subscription,
             _station_end_subscription: station_end_subscription,
             soloist: soloist::SoloistUi::new(window, cx),
             login: None,
@@ -677,6 +688,8 @@ impl MainView {
             integrations,
             integration_controls: settings::IntegrationControls::new(cx),
             settings_sections: std::array::from_fn(|_| cx.focus_handle()),
+            suppression: settings::SuppressionSettings::new(cx),
+            playlist_visibility: playlist::visibility::VisibilitySettings::default(),
             scroll: ScrollHandle::new(),
             started: Instant::now(),
             boot_splash: visible,

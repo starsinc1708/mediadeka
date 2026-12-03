@@ -5,15 +5,16 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use roxmltree::Document;
 use url::Url;
 
-use super::{RemoteState, discover_on, element_value, xml_escape};
+use super::{RemoteState, Renderer, discover_on, element_value, xml_escape};
 
 const WAIT: Duration = Duration::from_secs(2);
 const DISCOVERY_WAIT: Duration = Duration::from_millis(450);
@@ -185,6 +186,30 @@ fn control_loss_is_an_error_after_the_last_confirmed_position() {
 }
 
 #[test]
+fn a_parked_renderer_with_an_unknown_uri_is_already_physically_stopped() {
+    let receiver = Receiver::start();
+    let renderer = receiver.renderer();
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("track.wav");
+    fs::write(&file, b"RIFF data").unwrap();
+
+    for unknown_uri in ["", "NOT_IMPLEMENTED"] {
+        let session = renderer
+            .start(&file, "Проверка остановки", 0., true)
+            .unwrap();
+        receiver.state.lock().unwrap().uri = unknown_uri.into();
+        assert_eq!(session.poll().unwrap().state, RemoteState::Paused);
+        let before = receiver.state.lock().unwrap().commands.len();
+        session.stop().unwrap();
+        assert_eq!(
+            receiver.state.lock().unwrap().commands[before..],
+            ["GetTransportInfo"]
+        );
+    }
+    assert_eq!(receiver.stops(), 0);
+}
+
+#[test]
 fn discovery_rejects_transport_on_another_origin() {
     let other = TcpListener::bind("127.0.0.1:0").unwrap();
     other.set_nonblocking(true).unwrap();
@@ -207,7 +232,7 @@ fn discovery_rejects_transport_on_another_origin() {
     );
 }
 
-struct Receiver {
+pub(in crate::playback) struct Receiver {
     discovery: SocketAddrV4,
     state: Arc<Mutex<ReceiverState>>,
     stopped: Arc<AtomicBool>,
@@ -226,11 +251,48 @@ struct ReceiverState {
     seekable: bool,
     volume: u32,
     stops: usize,
+    stop_gate: Option<StopGate>,
+    soap_disabled: bool,
+}
+
+struct StopGate {
+    arrived: mpsc::Sender<()>,
+    succeed: mpsc::Receiver<bool>,
 }
 
 impl Receiver {
-    fn start() -> Self {
+    pub(in crate::playback) fn start() -> Self {
         Self::with_description(DESCRIPTION.to_owned())
+    }
+
+    pub(in crate::playback) fn renderer(&self) -> Renderer {
+        discover_on(self.discovery, true, DISCOVERY_WAIT)
+            .unwrap()
+            .pop()
+            .unwrap()
+    }
+
+    pub(in crate::playback) fn gate_stop(&self) -> (mpsc::Receiver<()>, mpsc::Sender<bool>) {
+        let (arrived, seen) = mpsc::channel();
+        let (release, succeed) = mpsc::channel();
+        self.state.lock().unwrap().stop_gate = Some(StopGate { arrived, succeed });
+        (seen, release)
+    }
+
+    pub(in crate::playback) fn stops(&self) -> usize {
+        self.state.lock().unwrap().stops
+    }
+
+    pub(in crate::playback) fn relay_address(&self) -> SocketAddr {
+        let state = self.state.lock().unwrap();
+        Url::parse(&state.uri)
+            .unwrap()
+            .socket_addrs(|| None)
+            .unwrap()[0]
+    }
+
+    pub(in crate::playback) fn disable_soap(&self) {
+        self.state.lock().unwrap().soap_disabled = true;
     }
 
     fn with_description(description: String) -> Self {
@@ -254,6 +316,8 @@ impl Receiver {
             seekable: true,
             volume: 0,
             stops: 0,
+            stop_gate: None,
+            soap_disabled: false,
         }));
         let stopped = Arc::new(AtomicBool::new(false));
         let worker_state = Arc::clone(&state);
@@ -339,6 +403,15 @@ fn serve(mut stream: &TcpStream, state: &Mutex<ReceiverState>, description: &str
             _ => panic!("unexpected SOAP service: {service}"),
         };
         assert!(request.starts_with(target));
+        let stop_allowed = action != "Stop"
+            || state.stop_gate.take().is_none_or(|gate| {
+                let _ = gate.arrived.send(());
+                gate.succeed.recv_timeout(WAIT).unwrap_or_default()
+            });
+        if state.soap_disabled || !stop_allowed {
+            write!(stream, "HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").unwrap();
+            return;
+        }
         let body = std::str::from_utf8(&body).unwrap();
         let values = state.apply(action, body);
         format!(
@@ -442,4 +515,15 @@ fn media_request(uri: &str, method: &str, headers: &str) -> (String, Vec<u8>) {
     let status_end = headers.find("\r\n").unwrap();
     headers[status_end..].make_ascii_lowercase();
     (headers, body)
+}
+
+pub(in crate::playback) fn assert_relay_closed(address: SocketAddr) {
+    let deadline = Instant::now() + WAIT;
+    while TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_ok() {
+        assert!(
+            Instant::now() < deadline,
+            "old DLNA relay is still accepting connections"
+        );
+        thread::sleep(Duration::from_millis(15));
+    }
 }

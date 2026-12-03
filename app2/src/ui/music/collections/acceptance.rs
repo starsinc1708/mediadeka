@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use gpui::{Bounds, Context, Pixels, Window};
 
 use crate::{
@@ -5,7 +7,7 @@ use crate::{
         ObjectKind, ObjectRef,
         library::{CollectionUpdate, MatchLinks, Scope, source_entries, spotify_album_snapshot},
     },
-    playlist::{Media, PlaylistTrack},
+    playlist::{Media, PlaylistKey, PlaylistTrack},
     providers::{ProviderId, collections::Collection},
     storage::{CollectionKind, CollectionView},
     ui::{
@@ -72,11 +74,14 @@ impl MainView {
         cx.notify();
     }
 
-    pub async fn create_track_destination_for_capture(name: String) -> Result<i64, String> {
+    pub async fn create_track_playlist_for_capture(
+        name: String,
+        files: Vec<PathBuf>,
+    ) -> Result<i64, String> {
         crate::runtime::database()
             .spawn(move || {
                 crate::storage::Store::open_default()
-                    .and_then(|store| store.create_local_playlist(&name, &[]))
+                    .and_then(|store| store.create_local_playlist(&name, &files))
                     .map_err(|error| error.to_string())
             })
             .await
@@ -94,6 +99,13 @@ impl MainView {
                     .ok_or_else(|| "Проверочный плейлист недоступен.".to_owned())
             })
             .await
+    }
+
+    pub fn library_representative_playlist_for_capture(&self, rank: usize) -> Option<i64> {
+        match self.library_recording(rank)?.playlist {
+            PlaylistKey::Local(id) => Some(id),
+            _ => None,
+        }
     }
 
     pub fn sample_library_for_capture(
@@ -291,7 +303,7 @@ impl MainView {
             .as_ref()
             .ok_or_else(|| std::io::Error::other("Нет данных libmpv для тестового файла."))?;
         let store = Store::open_default()?;
-        store.publish_cached_audio(&entry, audio, quality)?;
+        store.publish_cached_audio(&entry, audio, quality, None)?;
         let profile = format!("capture-{}", provider.as_str());
         let entries = source_entries(provider, &profile, Collection::Liked(vec![track]));
         self.receive_library_update(

@@ -18,14 +18,7 @@ pub(crate) fn playlist(
     cancelled: &AtomicBool,
 ) -> Result<Playlist, ProviderError> {
     check_cancelled(cancelled)?;
-    let endpoint =
-        if let Some((owner, kind)) = crate::model::reference::yandex_user_playlist_parts(id) {
-            format!("/users/{owner}/playlists/{kind}")
-        } else if valid_uuid(id) {
-            format!("/playlist/{id}?richTracks=true")
-        } else {
-            return Err(catalog::invalid_id(PROVIDER));
-        };
+    let endpoint = playlist_endpoint(id).ok_or_else(|| catalog::invalid_id(PROVIDER))?;
     let agent = agent();
     let response: Value = match token {
         Some(token) => get(&agent, &endpoint, token, Some(cancelled)),
@@ -35,6 +28,14 @@ pub(crate) fn playlist(
     }?;
     check_cancelled(cancelled)?;
     parse(response.get("result").unwrap_or(&response), id)
+}
+
+pub(super) fn playlist_endpoint(id: &str) -> Option<String> {
+    if let Some((owner, kind)) = crate::model::reference::yandex_user_playlist_parts(id) {
+        Some(format!("/users/{owner}/playlists/{kind}"))
+    } else {
+        valid_uuid(id).then(|| format!("/playlist/{id}?richTracks=true"))
+    }
 }
 
 fn parse(value: &Value, id: &str) -> Result<Playlist, ProviderError> {

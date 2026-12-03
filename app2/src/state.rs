@@ -10,9 +10,12 @@ pub(crate) use home_sources::{
 };
 pub(crate) use maintenance::{ConnectionCheck, ConnectionMaintenance};
 
-use std::sync::{
-    Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    fs::File,
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use crate::{
@@ -578,6 +581,9 @@ impl Request {
                     "Профиль сервиса не соответствует запросу входа.",
                 ));
             }
+            let yandex_access = (session.provider == ProviderId::YandexMusic)
+                .then(|| self.lock_yandex_connection(store))
+                .transpose()?;
             self.begin_login_save()?;
             if self.intent == Intent::Connect(session.provider) {
                 let committed = || self.control.connection_committed.store(true, Ordering::Relaxed);
@@ -590,6 +596,7 @@ impl Request {
                 } else {
                     store.connect_account(&session, || self.commit_permit(), committed)?
                 };
+                drop(yandex_access);
                 let Some(route) = route else {
                     self.check_cancelled()?;
                     return Err(missing_account());
@@ -603,11 +610,13 @@ impl Request {
                 }
                 return self.home_after_account_change(store, route);
             }
-            if !store.use_account(
+            let saved = store.use_account(
                 &session,
                 || self.commit_permit(),
                 || self.control.connection_committed.store(true, Ordering::Relaxed),
-            )? {
+            )?;
+            drop(yandex_access);
+            if !saved {
                 return Ok(Screen::Cancelled(self.intent));
             }
             crate::music::invalidate_account_cache(session.provider, &session.profile.id);
@@ -623,6 +632,9 @@ impl Request {
         if *selected != provider {
             return Err(missing_account());
         }
+        let yandex_access = (provider == ProviderId::YandexMusic)
+            .then(|| self.lock_yandex_connection(store))
+            .transpose()?;
         let _soundcloud_access = if provider == ProviderId::SoundCloud {
             let Some(lock) = store.lock_connection(provider, self.cancel_flag())? else {
                 self.check_cancelled()?;
@@ -641,6 +653,7 @@ impl Request {
             self.check_cancelled()?;
             return Err(missing_account());
         };
+        drop(yandex_access);
         crate::music::invalidate_account_cache(provider, id);
         if provider == ProviderId::SoundCloud
             && let Err(error) = providers::clear_soundcloud_browser_session(
@@ -651,6 +664,18 @@ impl Request {
             eprintln!("Не удалось очистить браузерную сессию SoundCloud: {error}");
         }
         self.home_after_account_change(store, route)
+    }
+
+    fn lock_yandex_connection(&self, store: &Store) -> Result<File, Issue> {
+        if let Some(lock) = store.lock_connection(ProviderId::YandexMusic, self.cancel_flag())? {
+            return Ok(lock);
+        }
+        self.check_cancelled()?;
+        Err(ProviderError {
+            kind: ErrorKind::Unavailable,
+            message: "Подключение Яндекс Музыки занято. Повторите действие чуть позже.".into(),
+        }
+        .into())
     }
 
     fn home_after_account_change(&self, store: &Store, route: Startup) -> Result<Screen, Issue> {

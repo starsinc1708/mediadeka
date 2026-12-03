@@ -10,7 +10,7 @@ use rusqlite::Connection;
 
 use crate::{music::likes::LikeIdentity, providers::ProviderId};
 
-use super::{Result, Store};
+use super::{Result, Store, parse_provider};
 
 pub(super) const MIGRATION: &str = "CREATE TABLE sound_cache (
     identity TEXT PRIMARY KEY NOT NULL,
@@ -30,9 +30,18 @@ CREATE TABLE sound_cache_origin (
 ) STRICT;
 CREATE TABLE sound_download_disabled (provider TEXT PRIMARY KEY NOT NULL) STRICT;";
 
+pub(super) const PROVENANCE_MIGRATION: &str = "
+ALTER TABLE sound_cache ADD COLUMN audio_provider TEXT;
+ALTER TABLE sound_cache ADD COLUMN audio_profile_id TEXT CHECK (
+    (audio_provider IS NULL AND audio_profile_id IS NULL) OR
+    (audio_provider IS NOT NULL AND audio_profile_id IS NOT NULL
+     AND length(audio_provider) > 0 AND length(audio_profile_id) > 0)
+);";
+
 pub(crate) struct CachedAudio {
     pub path: PathBuf,
     pub quality: crate::playback::AudioQuality,
+    pub owner: Option<(ProviderId, String)>,
 }
 
 impl Store {
@@ -101,18 +110,21 @@ impl Store {
         let connection = self.connect()?;
         let row = connection
             .query_row(
-                "SELECT file_name, byte_count, quality FROM sound_cache WHERE identity=?1",
+                "SELECT file_name, byte_count, quality, audio_provider, audio_profile_id
+                 FROM sound_cache WHERE identity=?1",
                 [&identity],
                 |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, i64>(1)?,
                         row.get::<_, String>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, Option<String>>(4)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((name, size, quality)) = row else {
+        let Some((name, size, quality, provider, profile)) = row else {
             return Ok(None);
         };
         let directory = self.audio_directory();
@@ -126,6 +138,10 @@ impl Store {
         Ok(Some(CachedAudio {
             path: directory.join(name),
             quality: serde_json::from_str(&quality)?,
+            owner: provider
+                .as_deref()
+                .and_then(parse_provider)
+                .zip(profile.filter(|profile| !profile.is_empty())),
         }))
     }
 

@@ -7,6 +7,8 @@ sources:
   - app2/src/providers/catalog.rs
   - app2/src/providers/streams.rs
   - app2/src/providers/playlist_edit.rs
+  - app2/src/providers/yandex/playlist_visibility.rs
+  - app2/src/providers/yandex/suppression.rs
 depends_on:
   - architecture.module-boundaries
   - architecture.model
@@ -14,6 +16,7 @@ depends_on:
 used_by:
   - integrations.authentication
   - gui.interaction
+  - quality.user-actions
 ---
 
 # Контракт провайдеров
@@ -73,6 +76,29 @@ pub(crate) enum StreamOffer {
 
 Плейлисты SoundCloud доступны для чтения. Обновление массива `tracks` через `PUT` может перезаписать изменения, сделанные другим клиентом после чтения плейлиста. Публичный контракт не описывает условную запись по ревизии или атомарное добавление трека. [Спецификация SoundCloud OpenAPI](https://github.com/soundcloud/api/blob/master/openapi/api.yaml).
 
+### Настройки плейлистов и рекомендаций Яндекс Музыки
+
+Перед использованием настроек адаптер сверяет UID из `/account/status` с
+подключённым профилем. Видимость доступна у собственного плейлиста, когда
+сервис подтвердил владельца, номер плейлиста и одно из значений `private`
+или `public`. Системные и рекомендательные плейлисты исключены. Смена
+видимости перечитывает плейлист и отправляет `value` на
+`POST /users/{uid}/playlists/{kind}/visibility` без автоматического
+повтора. Успех требует ответа с конкретным плейлистом и запрошенной
+видимостью. При совпадении с текущим значением повторная запись не нужна.
+[Справка Яндекс Музыки](https://yandex.ru/support/music/ru/collection/playlists-and-uploading) ·
+[Исходный код независимого клиента](https://github.com/MarshalX/yandex-music-api/blob/main/yandex_music/_client/playlists.py#L205-L236).
+
+Списки скрытий читаются независимо через
+`GET /users/{uid}/dislikes/{tracks|artists}`. Треки дополняются названиями
+из каталога отдельными запросами. Валидный ID остаётся доступен для отмены,
+даже если в каталоге нет метаданных. `POST /users/{uid}/dislikes/{tracks|artists}/remove`
+отправляет `track-ids` или `artist-ids` без автоматического повтора. Для
+трека успех подтверждается номером ревизии, для исполнителя строкой `ok`.
+Событие `dislike` в сессии «Моей волны» остаётся самостоятельным
+действием станции. Адаптер читает сохранённые отметки у сервиса.
+[Исходный код независимого клиента](https://github.com/MarshalX/yandex-music-api/blob/main/yandex_music/_client/likes.py#L404-L613).
+
 ## Implementation
 
 - `app2/src/providers.rs`
@@ -88,6 +114,11 @@ pub(crate) enum StreamOffer {
 - Управляемые HTTP-ответы (loopback fixtures) проверяют клиент: 429/503 с
   `Retry-After`, 401 с refresh, пагинацию, отмену, таймауты и отсутствие
   повтора неидемпотентных операций.
+- Для видимости и списка скрытий тестовый процесс Windows использует только
+  loopback. Он проверяет маршруты, форму записи, ответ о смене видимости,
+  обогащение списка, оба ответа об отмене и отказ при несовпадении профиля.
+  Сетевой контракт основан на открытом коде независимого клиента. Эти
+  проверки не подтверждают работу записи на сервере Яндекс Музыки.
 - Живые Spotify, YouTube Music, Яндекс Музыка, SoundCloud, Last.fm,
   ListenBrainz, Genius и Jellyfin не запускаются без разрешённых тестовых
   профилей. TorrServer отсутствует в продуктовой спецификации и дереве

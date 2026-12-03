@@ -7,6 +7,7 @@ mod integrations;
 mod shader_debug;
 mod sound;
 mod sound_downloads;
+mod suppression;
 mod updates;
 mod visual;
 
@@ -42,6 +43,7 @@ pub(super) use integrations::IntegrationControls;
 pub(super) use shader_debug::ShaderDebug;
 pub(super) use sound::SoundSettings;
 pub(super) use sound_downloads::SoundDownloadSettings;
+pub(super) use suppression::SuppressionSettings;
 
 const SETTINGS_SECTIONS: [(&str, &str, isize); 5] = [
     ("settings-connections", "Подключения", 30),
@@ -144,7 +146,8 @@ impl MainView {
                                 .child(artwork_cache::section(interactive, glass, cx))
                                 .child(catalog_cache::section(interactive, glass, cx))
                                 .child(self.like_settings(home, interactive, cx))
-                                .child(self.genius_settings(interactive, cx)),
+                                .child(self.genius_settings(interactive, cx))
+                                .child(self.suppression_settings(interactive, cx)),
                         ),
                 )
                 .child(

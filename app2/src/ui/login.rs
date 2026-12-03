@@ -514,6 +514,10 @@ impl MainView {
             self.forget_account_playlists(provider, None, cx);
         }
         if accounts_changed {
+            self.close_suppression_settings();
+            self.close_playlist_visibility();
+            self.invalidate_listening_stats(cx);
+            self.refresh_smart_accounts(cx);
             self.clear_music_prefetch();
             self.forget_artist_discography();
             self.forget_track_release();

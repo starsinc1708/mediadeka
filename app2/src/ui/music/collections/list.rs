@@ -8,7 +8,9 @@ use std::{collections::HashMap, ops::Range};
 
 use crate::{
     appearance::TrackColumn,
-    music::library::{EntryAction, EntryKey, LibraryGroup, LibraryResults, LibraryRow, Scope},
+    music::library::{
+        EntryAction, EntryId, EntryKey, LibraryGroup, LibraryResults, LibraryRow, Scope,
+    },
     playback::{QueueEntry, can_resolve},
     storage::CollectionView,
     ui::{
@@ -338,7 +340,7 @@ impl Library {
 
 impl MainView {
     fn library_scrolled(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.music_page().library_tab().is_none() {
+        if self.active_collection_tab().is_none() {
             return;
         }
         let library = &mut self.music.collections;
@@ -488,12 +490,14 @@ impl MainView {
         let view = cx.weak_entity();
         let surface = ScrollSurface::VirtualList(state.clone());
         let chrome = ScrollChrome::new(window);
-        let id = if page == Page::Tracks {
-            "music-liked-page"
-        } else {
-            "music-library-page"
+        let (id, title) = match page {
+            Page::Tracks => ("music-liked-page", "Треки"),
+            Page::SmartPlaylist => ("smart-playlist-page", "Умный плейлист"),
+            _ => (
+                "music-library-page",
+                page.library_tab().map_or("Медиатека", |tab| tab.label()),
+            ),
         };
-        let title = page.library_tab().map_or("Медиатека", |tab| tab.label());
         let short = window.viewport_size().height < px(560.);
         let group_hero = self.local_group_hero(width, width < WIDE_TABLE || short, cx);
         let group_hero_height = group_hero.as_ref().map(|hero| hero.expanded_height());
@@ -1159,6 +1163,12 @@ impl MainView {
             return None;
         };
         Some(super::super::detail::object_entry(key, index, track))
+    }
+
+    pub(in crate::ui) fn library_local_recording_rank(&self, path: &str) -> Option<usize> {
+        self.music
+            .collections
+            .row_rank(&EntryKey(Scope::Local, EntryId::Source(path.to_owned())))
     }
 
     pub(in crate::ui::music) fn activate_library_entry(

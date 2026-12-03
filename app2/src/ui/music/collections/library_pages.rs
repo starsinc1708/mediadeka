@@ -565,6 +565,7 @@ impl MainView {
     }
 
     pub(super) fn rebuild_active_library(&mut self, cx: &mut Context<Self>) {
+        let rules = self.smart_playlist().map(|playlist| playlist.rules.clone());
         let library = &mut self.music.collections;
         let Some(pages) = library.library_pages.as_mut() else {
             return;
@@ -593,6 +594,19 @@ impl MainView {
                 .spawn(move || {
                     if check.load(Ordering::Acquire) {
                         return None;
+                    }
+                    if let Some(rules) = rules {
+                        return Some(crate::storage::Store::open_default().and_then(|store| {
+                            LibraryGeneration::new_smart(
+                                &store,
+                                batches,
+                                &matches,
+                                &changes,
+                                &rules,
+                                &location.query,
+                                location.sort,
+                            )
+                        }));
                     }
                     let mut index = LibraryIndex::build_with_changes(batches, &matches, &changes);
                     index.apply_downloads(&downloads);
@@ -633,7 +647,7 @@ impl MainView {
     }
 
     pub(in crate::ui) fn request_library_window(&mut self, cx: &mut Context<Self>) {
-        let Some(tab) = self.music_page().library_tab() else {
+        let Some(tab) = self.active_collection_tab() else {
             return;
         };
         let loading = self.music_request_pending();
@@ -700,6 +714,16 @@ impl MainView {
                 {
                     if !view.accepts_library_action(actions.as_ref()) {
                         view.refresh_library_track_menu(cx);
+                        if view.smart_playlist().is_some() {
+                            let expiry = view
+                                .music
+                                .collections
+                                .library_pages
+                                .as_ref()
+                                .and_then(|pages| pages.current.as_ref())
+                                .and_then(|generation| generation.next_smart_refresh_at());
+                            view.schedule_smart_expiry(expiry, cx);
+                        }
                     }
                     cx.notify();
                 }

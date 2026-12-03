@@ -98,7 +98,7 @@ fn windows_stage5_profile_cache_reopens_offline_and_drives_the_queue() {
         let quality = validate(&fixture, entry.track.duration, &AtomicBool::new(false)).unwrap();
         assert!(
             store
-                .publish_cached_audio(&entry, &fixture, &quality)
+                .publish_cached_audio(&entry, &fixture, &quality, None)
                 .unwrap()
         );
         let child = Command::new(std::env::current_exe().unwrap())

@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, path::PathBuf, sync::atomic::AtomicBool};
+use std::{collections::BTreeMap, sync::atomic::AtomicBool};
 
 use crate::{
     music::{
@@ -14,28 +14,14 @@ use crate::{
 #[derive(Clone)]
 pub(crate) struct Target {
     pub title: String,
-    pub destination: Destination,
-}
-
-#[derive(Clone)]
-pub(crate) enum Destination {
-    Local {
-        id: i64,
-        file: PathBuf,
-    },
-    Remote {
-        account: Account,
-        playlist: String,
-        track: String,
-    },
+    account: Account,
+    playlist: String,
+    track: String,
 }
 
 impl Target {
     pub(crate) fn platform(&self) -> &'static str {
-        match &self.destination {
-            Destination::Local { .. } => "Mediadeka",
-            Destination::Remote { account, .. } => account.provider.display_name(),
-        }
+        self.account.provider.display_name()
     }
 }
 
@@ -50,29 +36,6 @@ pub(crate) fn choices(
 ) -> Result<Choices, String> {
     let store = Store::open_default().map_err(message)?;
     let mut targets = Vec::new();
-    if let Some(file) = recordings
-        .iter()
-        .find_map(|entry| match &entry.track.media {
-            Some(Media::File(file)) => Some(file),
-            _ => None,
-        })
-    {
-        let folders = store.connected_local_folders().map_err(message)?;
-        targets.extend(
-            store
-                .local_playlists()
-                .map_err(message)?
-                .into_iter()
-                .filter(|playlist| !folders.iter().any(|(id, _)| *id == playlist.id))
-                .map(|playlist| Target {
-                    title: playlist.name,
-                    destination: Destination::Local {
-                        id: playlist.id,
-                        file: file.clone(),
-                    },
-                }),
-        );
-    }
     let mut matches = BTreeMap::new();
     for entry in recordings {
         let Some(subject) = Subject::new(&entry.playlist, &entry.track) else {
@@ -130,11 +93,9 @@ pub(crate) fn choices(
                                 .into_iter()
                                 .map(|playlist| Target {
                                     title: playlist.title,
-                                    destination: Destination::Remote {
-                                        account: account.clone(),
-                                        playlist: playlist.id,
-                                        track: track.clone(),
-                                    },
+                                    account: account.clone(),
+                                    playlist: playlist.id,
+                                    track: track.clone(),
                                 })
                                 .collect::<Vec<_>>(),
                         )
@@ -157,14 +118,12 @@ pub(crate) fn choices(
 }
 
 pub(crate) fn append(target: &Target) -> Result<PlaylistKey, String> {
-    let Destination::Remote {
+    let Target {
         account,
         playlist,
         track,
-    } = &target.destination
-    else {
-        return Err("Не удалось открыть выбранное назначение.".into());
-    };
+        ..
+    } = target;
     let store = Store::open_default().map_err(message)?;
     let cancelled = AtomicBool::new(false);
     let (active, credentials) = access(&store, account.provider, &account.profile.id, &cancelled)?;
