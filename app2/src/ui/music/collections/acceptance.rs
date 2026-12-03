@@ -103,6 +103,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         let spotify = ProviderId::Spotify;
+        let yandex = ProviderId::YandexMusic;
         let youtube = ProviderId::YouTubeMusic;
         let jellyfin = ProviderId::Jellyfin;
         self.show_combined_home_for_capture(cx);
@@ -115,28 +116,34 @@ impl MainView {
         for (provider, titles) in [
             (
                 spotify,
-                ["Огни", "Улица без названия", "Ночью", "Тёплый ветер"],
+                ["Огни", "Улица без названия", "Ночью", "Тёплый ветер"].as_slice(),
             ),
-            (youtube, ["City Lights", "Рассвет", "Над рекой", "Касание"]),
+            (
+                youtube,
+                ["City Lights", "Рассвет", "Над рекой", "Касание"].as_slice(),
+            ),
             (
                 jellyfin,
-                ["Осенний сад", "К морю", "Северный берег", "Медленный танец"],
+                ["Осенний сад", "К морю", "Северный берег", "Медленный танец"].as_slice(),
             ),
+            (yandex, ["Огни", "Огни (Live)"].as_slice()),
         ] {
             let profile = format!("capture-{}", provider.as_str());
             let tracks = titles
-                .into_iter()
+                .iter()
                 .enumerate()
-                .map(|(index, title)| {
+                .map(|(index, &title)| {
                     let id = if provider == spotify {
                         format!("1AbCdEfgHiJkL0mNOpQR{index:02}")
+                    } else if provider == yandex {
+                        format!("{}:400", 100 + index)
                     } else {
                         format!("xyzabc01_{index:02}")
                     };
                     PlaylistTrack {
                         id: id.clone(),
                         title: title.into(),
-                        artist: if index % 2 == 0 {
+                        artist: if index % 2 == 0 || provider == yandex {
                             "Фонари"
                         } else {
                             "Море"
@@ -156,7 +163,7 @@ impl MainView {
                         artwork: None,
                         added: Some(format!(
                             "2026-11-{}",
-                            if index == 0 && provider == spotify {
+                            if index == 0 && (provider == spotify || provider == yandex) {
                                 24
                             } else if index == 0 && provider == youtube {
                                 23
@@ -166,7 +173,11 @@ impl MainView {
                                 21 - index
                             }
                         )),
-                        duration: Some(160 + index as u32 * 19),
+                        duration: Some(if provider == yandex {
+                            161
+                        } else {
+                            160 + index as u32 * 19
+                        }),
                         media: Some(Media::Provider { provider, id }),
                     }
                 })

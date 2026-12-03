@@ -124,7 +124,7 @@ async fn capture_library(
     loop {
         raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
         let state = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
-        if state["pending"] == false && state["tracks"] == 13 {
+        if state["pending"] == false && state["tracks"] == 14 {
             break;
         }
         if Instant::now() >= deadline {
@@ -147,9 +147,10 @@ async fn capture_library(
         );
     })?;
     let all = frame(view, scene, &directory, "tracks", cx)?;
-    if all["tracks"] != 13
+    if all["tracks"] != 14
         || all["downloaded"] != 2
         || all["counts"]["spotify"] != 4
+        || all["counts"]["yandex-music"] != 2
         || all["counts"]["youtube-music"] != 4
         || all["counts"]["jellyfin"] != 4
         || all["counts"]["local"] != 2
@@ -162,7 +163,7 @@ async fn capture_library(
         serde_json::to_vec_pretty(&evidence)?,
     )?;
     println!(
-        "{}: unified tracks, 4 source counts, wheel, resizable columns, keyboard menus, search and playlist writes",
+        "{}: unified tracks, 5 source counts, wheel, resizable columns, keyboard menus, search and playlist writes",
         scene.name
     );
     if let Some(profile) = spotify_profile {

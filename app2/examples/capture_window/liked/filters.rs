@@ -24,6 +24,7 @@ const SORT: &str = "tracks-sort-trigger";
 const SEARCH: &str = "tracks-search-trigger";
 const LOCAL: &str = "liked-source-local";
 const SPOTIFY: &str = "liked-source-spotify";
+const YANDEX: &str = "liked-source-yandex-music";
 const YOUTUBE: &str = "liked-source-youtube-music";
 const DOWNLOADED: &str = "library-downloaded";
 const QUERY: &str = "вечер";
@@ -44,7 +45,7 @@ pub(super) async fn check(
     require(
         node(&initial, "liked-source-all").is_none()
             && all["sources"] == json!([])
-            && [LOCAL, SPOTIFY, YOUTUBE].into_iter().all(|id| {
+            && [LOCAL, SPOTIFY, YANDEX, YOUTUBE].into_iter().all(|id| {
                 node(&initial, id).is_some_and(|node| node["aria"]["toggled"] == "False")
             }),
         "Начальное состояние должно показывать все треки без выбранных площадок.",
@@ -313,6 +314,41 @@ pub(super) async fn check(
     )?;
     activate(raw, DOWNLOADED, cx)?;
     wait_library_snapshot(view, cx).await?;
+    activate(raw, YANDEX, cx)?;
+    wait_library_snapshot(view, cx).await?;
+    let recordings = frame(view, scene, directory, "tracks-recording-platforms", cx)?;
+    let tree = accessibility(
+        raw,
+        &directory.join("tracks-recording-platforms-a11y.json"),
+        cx,
+    )?;
+    let labels: Vec<_> = tree["nodes"]
+        .as_object()
+        .into_iter()
+        .flat_map(|nodes| nodes.values())
+        .filter(|node| {
+            node["element_id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("Name(\"library-row-"))
+        })
+        .filter_map(|node| node["aria"]["label"].as_str())
+        .collect();
+    let studio = labels
+        .iter()
+        .filter(|label| label.split(" · ").any(|part| part == "Огни"))
+        .collect::<Vec<_>>();
+    require(
+        recordings["tracks"] == 2
+            && studio.len() == 1
+            && studio[0].contains("Spotify")
+            && studio[0].contains("Яндекс Музыка")
+            && labels
+                .iter()
+                .any(|label| label.contains("Огни (Live)") && !label.contains("Spotify")),
+        "Совпадающий трек должен показать Spotify и Яндекс Музыку, концертная версия остаётся отдельной.",
+    )?;
+    activate(raw, YANDEX, cx)?;
+    wait_library_snapshot(view, cx).await?;
     activate(raw, LOCAL, cx)?;
     wait_library_snapshot(view, cx).await?;
     let local = frame(view, scene, directory, "tracks-local", cx)?;
@@ -553,6 +589,7 @@ pub(super) async fn check(
         "compact": compact,
         "local": local,
         "combined": combined,
+        "recordings": recordings,
         "filtered": filtered,
         "reset": reset,
         "duration_column_dip_before_and_after_drag": [width, changed.1],

@@ -9,6 +9,110 @@ use crate::{
 use super::*;
 
 #[test]
+fn saved_recordings_share_a_row_when_the_release_and_recording_agree() {
+    let spotify = ProviderId::Spotify;
+    let yandex = ProviderId::YandexMusic;
+    let first = saved_recording("12AbCdEfgHiJkL0mNOpQRs", "It Is What It Is", "Y’all", 142);
+    let second = saved_recording("100:200", "It Is What It Is", "Y'all", 143);
+    let variants = [
+        saved_recording("101:200", "It Is What It Is (Live)", "Y’all", 142),
+        saved_recording("102:210", "It Is What It Is", "Another Release", 142),
+        saved_recording("103:200", "It Is What It Is", "Y’all", 154),
+    ];
+    let index = LibraryIndex::build(
+        [
+            source_entries(spotify, "sample", Collection::Liked(vec![first])).into(),
+            source_entries(
+                yandex,
+                "sample",
+                Collection::Liked([second].into_iter().chain(variants).collect()),
+            )
+            .into(),
+        ],
+        &MatchLinks::default(),
+    );
+    assert_eq!(index.rows.len(), 4);
+    let merged = index
+        .rows
+        .iter()
+        .find(|row| row.entries().count() == 2)
+        .unwrap();
+    assert_eq!(
+        merged
+            .scopes()
+            .filter_map(Scope::provider)
+            .collect::<Vec<_>>(),
+        [spotify, yandex]
+    );
+    let result = index.project(
+        &[Scope::Provider {
+            provider: spotify,
+            profile: "sample".into(),
+        }],
+        None,
+        "It Is What It Is",
+        false,
+        LibrarySort::Recent,
+    );
+    assert_eq!(result.visible.len(), 1);
+    assert_eq!(index.rows[result.visible[0]].scopes().count(), 2);
+}
+
+#[test]
+fn ambiguous_saved_recordings_do_not_create_cross_service_groups() {
+    let spotify = [
+        saved_recording("12AbCdEfgHiJkL0mNOpQRs", "Weird", "Y’all", 85),
+        saved_recording("12AbCdEfgHiJkL0mNOpQRt", "Weird", "Y’all", 86),
+        saved_recording("12AbCdEfgHiJkL0mNOpQRu", "Seconds", "Y’all", 100),
+    ];
+    let yandex = [
+        saved_recording("100:200", "Weird", "Y’all", 85),
+        saved_recording("101:200", "Seconds", "Y’all", 102),
+    ];
+    let youtube = [saved_recording("xyzabc01_00", "Seconds", "Y’all", 104)];
+    let index = LibraryIndex::build(
+        [
+            source_entries(
+                ProviderId::Spotify,
+                "sample",
+                Collection::Liked(spotify.into()),
+            )
+            .into(),
+            source_entries(
+                ProviderId::YandexMusic,
+                "sample",
+                Collection::Liked(yandex.into()),
+            )
+            .into(),
+            source_entries(
+                ProviderId::YouTubeMusic,
+                "sample",
+                Collection::Liked(youtube.into()),
+            )
+            .into(),
+        ],
+        &MatchLinks::default(),
+    );
+    assert_eq!(index.rows.len(), 6);
+}
+
+fn saved_recording(id: &str, title: &str, album: &str, duration: u32) -> PlaylistTrack {
+    PlaylistTrack {
+        id: id.into(),
+        title: title.into(),
+        artist: "glaive".into(),
+        artists: vec!["glaive".into()],
+        artist_credits: Vec::new(),
+        album: Some(album.into()),
+        album_ref: None,
+        artwork: None,
+        added: None,
+        duration: Some(duration),
+        media: None,
+    }
+}
+
+#[test]
 fn confirmed_recordings_share_one_row_and_keep_the_earliest_known_date() {
     let spotify = ProviderId::Spotify;
     let yandex = ProviderId::YandexMusic;

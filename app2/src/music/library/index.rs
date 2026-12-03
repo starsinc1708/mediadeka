@@ -23,6 +23,7 @@ use crate::{
 
 use super::MatchLinks;
 
+mod recordings;
 #[cfg(test)]
 mod sql_projection_tests;
 
@@ -623,10 +624,11 @@ impl LibraryIndex {
                 });
             }
         }
-        let matching = matches.groups(members.iter().map(|member| {
+        let mut matching = matches.groups(members.iter().map(|member| {
             let entry = member.entry();
             (entry.object(), entry.identity())
         }));
+        recordings::merge_saved_recordings(&members, &mut matching);
         let mut groups: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for (group, member) in matching.into_iter().zip(members) {
             groups.entry(group).or_default().push(member);

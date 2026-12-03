@@ -498,7 +498,11 @@ impl MainView {
             )
             .chain(row.scopes().cloned())
             .fold(Vec::new(), |mut scopes, scope| {
-                if !scopes.contains(&scope) && liked(&scope) {
+                if !scopes
+                    .iter()
+                    .any(|marked: &Scope| marked.provider() == scope.provider())
+                    && liked(&scope)
+                {
                     scopes.push(scope);
                 }
                 scopes
