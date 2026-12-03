@@ -1,6 +1,9 @@
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
 };
 
 use serde::{Deserialize, Serialize};
@@ -102,11 +105,43 @@ pub(crate) struct Destination {
     pub state: State,
 }
 
+#[derive(Clone)]
 pub(crate) struct RemoteIntent {
     target: LikeIdentity,
     recording: Match,
     liked: bool,
     written_at_ms: i64,
+}
+
+#[derive(Debug)]
+pub(crate) struct RemoteWriteError {
+    pub retry_at: Option<Instant>,
+    pub message: String,
+}
+
+impl From<String> for RemoteWriteError {
+    fn from(message: String) -> Self {
+        Self {
+            retry_at: None,
+            message,
+        }
+    }
+}
+
+impl From<spotify_access::AccessError> for RemoteWriteError {
+    fn from(error: spotify_access::AccessError) -> Self {
+        let retry_at = match &error {
+            spotify_access::AccessError::Provider(ProviderError {
+                kind: ErrorKind::RateLimited { retry_at },
+                ..
+            }) => Some(*retry_at),
+            _ => None,
+        };
+        Self {
+            retry_at,
+            message: error.to_string(),
+        }
+    }
 }
 
 pub(crate) fn timestamp_ms() -> i64 {
@@ -362,7 +397,7 @@ pub(crate) fn set_remote(
     intent: RemoteIntent,
     explicit_match: bool,
     cancelled: &AtomicBool,
-) -> Result<Option<super::library::LikeChange>, String> {
+) -> Result<Option<super::library::LikeChange>, RemoteWriteError> {
     let RemoteIntent {
         target,
         recording,
@@ -378,9 +413,10 @@ pub(crate) fn set_remote(
         .lock_remote_like_send(&target, cancelled)
         .map_err(message)?;
     if cancelled.load(Ordering::Relaxed) {
-        return Err("Сохранение отменено.".into());
+        return Err("Сохранение отменено.".to_owned().into());
     }
-    let _guard = guard.ok_or("Отметка ожидает отправки. Другая отправка ещё выполняется.")?;
+    let _guard = guard
+        .ok_or_else(|| "Отметка ожидает отправки. Другая отправка ещё выполняется.".to_owned())?;
     let (mut account, mut credentials) =
         remote_account_access(store, provider, profile, cancelled)?;
     if explicit_match {
@@ -400,9 +436,7 @@ pub(crate) fn set_remote(
         written_at_ms,
         liked,
         cancelled,
-    )
-    .map_err(message)?
-    {
+    )? {
         return Ok(None);
     }
     if !explicit_match && target != subject.identity {
@@ -613,7 +647,10 @@ fn database<T: Send + 'static>(
 fn retry_like_error(kind: crate::providers::ErrorKind) -> bool {
     use crate::providers::ErrorKind;
 
-    matches!(kind, ErrorKind::Network | ErrorKind::Cancelled)
+    matches!(
+        kind,
+        ErrorKind::Network | ErrorKind::RateLimited { .. } | ErrorKind::Cancelled
+    )
 }
 
 fn message(error: impl std::fmt::Display) -> String {

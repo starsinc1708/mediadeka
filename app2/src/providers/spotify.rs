@@ -28,7 +28,7 @@ use super::{
     Credentials, ErrorKind, Home, LoginPrompt, Profile, ProviderError, ProviderId, Session,
     transport::*,
 };
-use rate_limit::{ACCOUNTS, LIBRARY, LoginRetry, Step};
+use rate_limit::{ACCOUNTS, LoginRetry, Step};
 
 const PROVIDER: ProviderId = ProviderId::Spotify;
 
@@ -443,7 +443,6 @@ fn library_grant<'a>(
     if saved.username != profile.id {
         return Err(missing_library_profile());
     }
-    LIBRARY.check()?;
     Ok(access_token)
 }
 

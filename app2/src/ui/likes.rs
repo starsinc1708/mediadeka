@@ -14,6 +14,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use gpui::{Context, FocusHandle, Task, Window};
@@ -26,6 +27,7 @@ use crate::{
 
 use super::MainView;
 type Provider = Option<ProviderId>;
+const LIKE_RATE_LIMIT_RETRIES: usize = 2;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::ui) enum LikeAction {
@@ -120,6 +122,7 @@ struct PendingWrite {
     profile: Option<String>,
     liked: bool,
     staging: bool,
+    waiting_for_spotify: bool,
 }
 
 impl PendingWrite {
@@ -468,19 +471,55 @@ impl MainView {
                     });
                     match staged {
                         Ok(intent) => {
-                            crate::runtime::network()
-                                .spawn(move || {
-                                    let store =
-                                        Store::open_default().map_err(|error| error.to_string())?;
-                                    likes::set_remote(
-                                        &store,
-                                        &subject,
-                                        intent,
-                                        explicit_match,
-                                        &flag,
-                                    )
-                                })
-                                .await
+                            let mut retries = LIKE_RATE_LIMIT_RETRIES;
+                            loop {
+                                let subject = subject.clone();
+                                let intent = intent.clone();
+                                let send_flag = flag.clone();
+                                let result = crate::runtime::network()
+                                    .spawn(move || {
+                                        let store = Store::open_default()
+                                            .map_err(|error| error.to_string())?;
+                                        likes::set_remote(
+                                            &store,
+                                            &subject,
+                                            intent,
+                                            explicit_match,
+                                            &send_flag,
+                                        )
+                                    })
+                                    .await;
+                                let Some(retry_at) = result
+                                    .as_ref()
+                                    .err()
+                                    .and_then(|error| error.retry_at)
+                                    .filter(|_| retries > 0 && !flag.load(Ordering::Relaxed))
+                                else {
+                                    break result.map_err(|error| error.message);
+                                };
+                                retries -= 1;
+                                let _ = view.update(cx, |view, cx| {
+                                    if let Some(write) = view.likes.writes.get_mut(&tracked)
+                                        && Arc::ptr_eq(&write.work.cancelled, &cancelled_for_result)
+                                    {
+                                        write.waiting_for_spotify = true;
+                                        cx.notify();
+                                    }
+                                });
+                                while !flag.load(Ordering::Relaxed) {
+                                    let remaining =
+                                        retry_at.saturating_duration_since(Instant::now());
+                                    if remaining.is_zero() {
+                                        break;
+                                    }
+                                    cx.background_executor()
+                                        .timer(remaining.min(Duration::from_secs(1)))
+                                        .await;
+                                }
+                                if flag.load(Ordering::Relaxed) {
+                                    break result.map_err(|error| error.message);
+                                }
+                            }
                         }
                         Err(error) => Err(error),
                     }
@@ -577,6 +616,7 @@ impl MainView {
                 profile,
                 liked,
                 staging,
+                waiting_for_spotify: false,
             },
         );
         self.update_player_favorite(cx);

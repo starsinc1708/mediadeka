@@ -157,11 +157,17 @@ impl MainView {
         let pending =
             self.likes
                 .pending_mark(&dialog.subject.identity, provider, row.profile.as_deref());
+        let waiting_for_spotify = self
+            .likes
+            .writes
+            .get(&(dialog.subject.identity.clone(), provider))
+            .is_some_and(|write| write.waiting_for_spotify);
         let searching = dialog
             .search
             .as_ref()
             .is_some_and(|(active, _)| Some(*active) == provider);
         let (caption, liked) = match (pending, &row.state) {
+            (Some(liked), _) if waiting_for_spotify => ("Ждём Spotify…", Some(liked)),
             (Some(true), _) => ("Сохраняем…", Some(true)),
             (Some(false), _) => ("Убираем…", Some(false)),
             _ if searching => ("Ищем запись…", None),

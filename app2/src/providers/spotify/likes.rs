@@ -86,7 +86,7 @@ pub(in crate::providers) fn set(
     let endpoint = super::api_url("/v1/me/library");
     let uri = format!("spotify:track:{id}");
     let authorization = format!("Bearer {token}");
-    let response = LIBRARY.call_retryable(Step::Library, cancelled, || {
+    let response = LIBRARY.call_retryable(Step::LikeWrite, cancelled, || {
         if liked {
             agent
                 .put(&endpoint)

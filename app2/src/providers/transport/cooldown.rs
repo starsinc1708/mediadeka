@@ -53,6 +53,10 @@ impl Limit {
     pub(super) fn remaining(self) -> Duration {
         self.delay.saturating_sub(self.observed.elapsed())
     }
+
+    pub(super) fn rate_limit_deadline(self) -> Option<Instant> {
+        (self.status == StatusCode::TOO_MANY_REQUESTS).then_some(self.observed + self.delay)
+    }
 }
 
 pub(crate) fn limit_from_error(error: &ureq::Error) -> Option<Limit> {
