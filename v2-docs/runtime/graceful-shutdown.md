@@ -9,6 +9,8 @@ sources:
   - app2/src/ui/appearance.rs
   - app2/src/ui/integrations.rs
   - app2/src/ui/panel.rs
+  - app2/src/ui/player/mini.rs
+  - app2/src/ui/desktop_tray.rs
   - app2/src/ui/settings/sound.rs
   - app2/src/ui/likes.rs
   - app2/src/ui/workspace/pins/commands.rs
@@ -21,6 +23,7 @@ depends_on:
   - persistence.database
 used_by:
   - architecture.overview
+  - gui.desktop-controls
 related:
   - decision.shutdown-gate
 ---
@@ -70,6 +73,11 @@ const SHUTDOWN_LOCAL_GRACE: Duration = Duration::from_secs(7);
   в журнале. Загрузка настроек и уже полученная квитанция ожидающей записи
   сами по себе не задерживают закрытие. Квитанция сохраняет возможность
   повторить применение записи.
+- При закрытии главного окна и выходе из системного трея приложение
+  запрашивает актуальную геометрию мини-плеера и ждёт выполняемое сохранение.
+  После завершения записей и системной медиасессии мини-плеер закрывается.
+  Команда трея завершает приложение тем же путём. Когда ожидание записи
+  превышено, выход откладывается и запрос можно повторить.
   Буферизованные команды панели после закрытия канала игнорируются.
 - `SHUTDOWN_GRACE` ограничивает ожидание удалённых лайков и авторизации
   `SignIn`/`Connect`. Запрос помечает переход к записи под тем же мьютексом,

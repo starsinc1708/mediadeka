@@ -4,6 +4,7 @@ mod autoplay;
 mod components;
 mod connections;
 mod design_system;
+mod desktop_tray;
 mod diagnostics;
 mod effects;
 mod fluid_glass;
@@ -28,6 +29,7 @@ mod soloist;
 pub(crate) mod soundcloud_browser;
 mod station;
 mod theme;
+mod tray;
 mod video;
 mod welcome;
 mod welcome_motion;
@@ -62,6 +64,7 @@ use panel::RightPanel;
 use player::{
     EntityRequested, FavoriteRequested, ListeningChanged, ListeningRequested, LyricsRequested,
     PlayerBar, QueueRequested, Snapshot, TrackMenuRequested, TrackRequested,
+    mini::MiniPlayerWindow,
 };
 use playlist::PlaylistUi;
 use theme::primary;
@@ -125,7 +128,18 @@ pub fn run_desktop() {
                 .detach();
         }
         match open_window(cx, INITIAL_SIZE, WindowOpening::Visible, None, appearance) {
-            Ok(_) => cx.activate(true),
+            Ok(handle) => {
+                let _ = handle.update(cx, |_, window, cx| {
+                    cx.on_next_frame(window, |_, window, cx| {
+                        cx.on_next_frame(window, |view, window, cx| {
+                            if view.shutdown_window.is_none() && view.desktop_tray.is_none() {
+                                view.desktop_tray = desktop_tray::Binding::attach(window, cx);
+                            }
+                        });
+                    });
+                });
+                cx.activate(true);
+            }
             Err(error) => {
                 eprintln!("Не удалось открыть окно Mediadeka: {error:#}");
                 std::process::exit(1);
@@ -311,6 +325,7 @@ fn open_window(
         }),
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
+        app_id: Some("mediadeka".into()),
         show: visible,
         focus: visible,
         ..Default::default()
@@ -348,6 +363,7 @@ pub struct MainView {
     pins: workspace::pins::Pins,
     player: gpui::Entity<PlayerBar>,
     player_snapshot: Snapshot,
+    mini_player: MiniPlayerWindow,
     _player_subscription: Subscription,
     _favorite_subscription: Subscription,
     _queue_subscription: Subscription,
@@ -408,6 +424,8 @@ pub struct MainView {
     capture_time: Option<Duration>,
     diagnostics: Option<WindowHandle<Diagnostics>>,
     local_video: video::LocalVideo,
+    desktop_tray: Option<desktop_tray::Binding>,
+    tray_quit_pending: bool,
     shutdown_window: Option<AnyWindowHandle>,
     shutdown_timer: Option<gpui::Task<()>>,
     media_shutdown: Option<gpui::Task<()>>,
@@ -595,6 +613,7 @@ impl MainView {
             pins: workspace::pins::Pins::new(cx),
             player,
             player_snapshot,
+            mini_player: MiniPlayerWindow::default(),
             _player_subscription: player_subscription,
             _favorite_subscription: favorite_subscription,
             _queue_subscription: queue_subscription,
@@ -665,6 +684,8 @@ impl MainView {
             capture_time: fixed_motion.map(|_| Duration::ZERO),
             diagnostics: None,
             local_video: video::LocalVideo::default(),
+            desktop_tray: None,
+            tray_quit_pending: false,
             shutdown_window: None,
             shutdown_timer: None,
             media_shutdown: None,
@@ -1230,6 +1251,19 @@ fn window_controls(window: &Window, cx: &Context<MainView>) -> Div {
         .flex_none()
         .flex()
         .items_center()
+        .child(
+            components::music::compact_control(
+                "open-mini-player",
+                "Открыть мини-плеер",
+                IconName::PictureInPicture2,
+                98,
+                true,
+                false,
+            )
+            .pixel_size(px(34.))
+            .glyph_size(px(19.))
+            .on_click(cx.listener(|view, _, window, cx| view.show_mini_player(window, cx))),
+        )
         .child(
             chrome_button(
                 "diagnostics",

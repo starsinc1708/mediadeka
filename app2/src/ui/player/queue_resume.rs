@@ -51,6 +51,12 @@ impl PlayerBar {
         self.playback.dormant()
     }
 
+    pub(in crate::ui) fn queue_restore_pending(&self) -> bool {
+        self.queue_resume
+            .as_ref()
+            .is_some_and(|tracking| tracking.pending_restore)
+    }
+
     pub(super) fn cancel_queue_restore(&mut self) {
         if let Some(tracking) = &mut self.queue_resume {
             tracking.pending_restore = false;

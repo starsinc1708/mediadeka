@@ -7,6 +7,7 @@ mod integrations;
 mod shader_debug;
 mod sound;
 mod sound_downloads;
+mod updates;
 mod visual;
 
 use std::{cell::Cell, rc::Rc};
@@ -178,7 +179,12 @@ impl MainView {
                         .gap(px(8.))
                         .child(self.settings_section_heading(4, section_size, &anchors[4], cx))
                         .child(self.sound_settings(interactive, cx)),
-                ),
+                )
+                .child(updates::Section {
+                    interactive,
+                    glass,
+                    heading_size: section_size,
+                }),
         )
     }
 

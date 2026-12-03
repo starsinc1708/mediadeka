@@ -27,3 +27,8 @@ Mediadeka changed these files for release accessibility capture with test suppor
   crates/gpui/src/element.rs
   crates/gpui/src/window/a11y.rs
   crates/gpui/src/window/a11y/debug.rs
+
+Mediadeka changed these files for Wayland tray activation:
+  crates/gpui/src/platform.rs
+  crates/gpui/src/window.rs
+  crates/gpui_linux/src/linux/wayland/window.rs

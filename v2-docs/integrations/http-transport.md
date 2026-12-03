@@ -15,6 +15,7 @@ depends_on:
 used_by:
   - integrations.authentication
   - integrations.provider-contract
+  - integrations.release-updates
 ---
 
 # HTTP-транспорт

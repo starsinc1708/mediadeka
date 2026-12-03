@@ -69,12 +69,23 @@ impl MainView {
                         eprintln!("Не удалось восстановить очередь Mediadeka: {error}");
                         None
                     });
-                    Ok::<_, crate::storage::StoreError>((store, preview, route, queue))
+                    let mini_player_geometry =
+                        store.mini_player_geometry().unwrap_or_else(|error| {
+                            eprintln!("Не удалось восстановить геометрию мини-плеера: {error}");
+                            None
+                        });
+                    Ok::<_, crate::storage::StoreError>((
+                        store,
+                        preview,
+                        route,
+                        queue,
+                        mini_player_geometry,
+                    ))
                 })
                 .await;
             let _ = view.update_in(cx, |view, window, cx| {
                 view.workspace.startup.loading = false;
-                let (store, preview, route, queue) = match local {
+                let (store, preview, route, queue, mini_player_geometry) = match local {
                     Ok(value) => value,
                     Err(error) => {
                         view.workspace.startup.waiting_for_frame = false;
@@ -84,6 +95,7 @@ impl MainView {
                         return;
                     }
                 };
+                view.mini_player.restore(mini_player_geometry);
                 view.player
                     .update(cx, |bar, cx| bar.finish_queue_restore(queue, cx));
                 if let Some(preview) = preview
@@ -215,6 +227,7 @@ impl MainView {
         if self.shutdown_window.is_some() {
             return false;
         }
+        self.checkpoint_mini_player(cx);
         if let Some(update) = self.player.update(cx, |bar, _| bar.collection_checkpoint()) {
             self.record_collection_listening(update, cx);
         }
@@ -225,6 +238,7 @@ impl MainView {
         self.start_pin_writer(cx);
         let saving = self.shutdown_pending(cx);
         if !saving && self.media_session_stopped(cx) {
+            self.close_mini_player(cx);
             return true;
         }
         self.shutdown_window = Some(window.window_handle());
@@ -252,9 +266,14 @@ impl MainView {
         let Some(window) = self.shutdown_window.take() else {
             return;
         };
-        cx.defer(move |cx| {
-            let _ = window.update(cx, |_, window, _| window.remove_window());
-        });
+        self.close_mini_player(cx);
+        if std::mem::take(&mut self.tray_quit_pending) {
+            cx.defer(|cx| cx.quit());
+        } else {
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+            });
+        }
     }
 
     fn finish_shutdown_grace(&mut self, cx: &mut Context<Self>) {
@@ -276,6 +295,7 @@ impl MainView {
             return;
         }
         self.workspace.startup.network_grace_elapsed = false;
+        self.tray_quit_pending = false;
         let notice = "Закрытие отложено. Mediadeka ещё сохраняет изменения.";
         eprintln!("{notice}");
         self.player
@@ -301,6 +321,7 @@ impl MainView {
 
     fn shutdown_pending(&self, cx: &Context<Self>) -> bool {
         self.workspace.startup.writer.is_some()
+            || self.mini_player.is_saving()
             || self.state.has_pending_account_change()
             || self.history.is_writing()
             || self.pins.is_writing()

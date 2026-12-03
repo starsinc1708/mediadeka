@@ -13,6 +13,7 @@ mod likes;
 mod listening_integrations;
 mod local_changes;
 mod lyrics;
+mod mini_player_geometry;
 mod music;
 mod panel;
 mod pins;
@@ -59,6 +60,7 @@ pub(crate) use home_cache::{CONNECTED_FEED_TEST_CHILD, HOME_CACHE_BUSY_OBSERVED}
 pub(crate) use home_cache::{CacheScope, Snapshot};
 pub(crate) use local_changes::{LocalChange, LocalChangeReceipt, LocalChangeState};
 pub(crate) use lyrics::LyricsSnapshotSave;
+pub(crate) use mini_player_geometry::MiniPlayerGeometry;
 pub(crate) use music::{CatalogSave, MusicSnapshot};
 #[cfg(test)]
 use panel::PanelState;
@@ -188,6 +190,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[home_cache::SNAPSHOT_BUDGET_MIGRATION],
     &[playlists::TAG_CACHE_BUDGET_MIGRATION],
     &[sound_preferences::MIGRATION],
+    &[mini_player_geometry::MIGRATION],
 ];
 
 #[derive(Clone, Debug)]

@@ -13,6 +13,7 @@ flowchart TD
     provider[integrations.provider-contract]
     auth[integrations.authentication]
     http[integrations.http-transport]
+    updates[integrations.release-updates]
     soloist[integrations.soloist]
     credentials[security.credentials]
     library[media.local-library]
@@ -24,6 +25,7 @@ flowchart TD
     video["media.local-video · файлы и TorrServer"]
     navigation[gui.navigation]
     interaction[gui.interaction]
+    desktopControls[gui.desktop-controls]
     gates[quality.quality-gates]
     testing[quality.testing-strategy]
     orchestration[quality.agent-orchestration]
@@ -43,6 +45,8 @@ flowchart TD
     auth --> http
     auth --> credentials
     http --> credentials
+    updates --> http
+    updates --> executors
     soloist --> credentials
     credentials --> database
     library --> database
@@ -63,10 +67,15 @@ flowchart TD
     interaction --> provider
     interaction --> database
     interaction --> dlna
+    desktopControls --> database
+    desktopControls --> executors
+    desktopControls --> shutdown
     provider --> boundaries
     testing --> executors
     testing --> video
     testing --> interaction
+    testing --> desktopControls
+    testing --> updates
     testing --> dlna
     testing --> sound
     testing --> androidTv
@@ -77,6 +86,7 @@ flowchart TD
     orchestration --> gates
     userActions --> orchestration
     userActions --> dlna
+    userActions --> updates
 ```
 
 Пунктирные обратные связи вычисляются из `depends_on` спецификаций; `used_by` в
