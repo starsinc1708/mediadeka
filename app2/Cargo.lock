@@ -3863,7 +3863,9 @@ dependencies = [
  "librespot-protocol",
  "lofty",
  "md-5",
+ "objc2 0.6.5",
  "objc2-foundation 0.3.2",
+ "objc2-media-player",
  "protobuf",
  "raw-window-handle",
  "resvg",
@@ -4502,6 +4504,18 @@ dependencies = [
  "bitflags 2.13.2",
  "objc2 0.6.5",
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "objc2-media-player"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85f2a98483f6e76313cb85a5a185eaa3cda86a177b13a8852d56cbd0085bf635"
+dependencies = [
+ "bitflags 2.13.2",
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]

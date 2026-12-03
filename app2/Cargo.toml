@@ -51,7 +51,9 @@ soup3 = "0.5.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSHTTPCookie", "NSProcessInfo", "NSString", "NSURL", "NSURLRequest", "NSUUID"] }
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSDictionary", "NSHTTPCookie", "NSObject", "NSProcessInfo", "NSString", "NSURL", "NSURLRequest", "NSUUID", "NSValue"] }
+objc2-media-player = { version = "=0.3.2", default-features = false, features = ["MPMediaItem", "MPNowPlayingInfoCenter", "MPRemoteCommand", "MPRemoteCommandCenter", "MPRemoteCommandEvent", "block2"] }
 security-framework = "3.7.0"
 wry = { version = "0.57.3", default-features = false }
 
