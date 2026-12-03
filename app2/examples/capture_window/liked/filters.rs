@@ -167,6 +167,77 @@ pub(super) async fn check(
             .await;
     }
     frame(view, scene, directory, "tracks-sort-open", cx)?;
+    let panel = view
+        .update(cx, |view, window, _| {
+            view.glass_menu_bounds_for_capture("tracks-sort-menu", window)
+        })?
+        .ok_or_else(|| io::Error::other("Нет геометрии стеклянного меню."))?;
+    let item_height = if scene.height < 500. { 32. } else { 34. };
+    let hover_option = point(
+        panel.right() - px(36.),
+        panel.top() + px(7. + item_height * 1.5),
+    );
+    inputs(
+        raw,
+        [MouseMoveEvent {
+            position: hover_option,
+            ..Default::default()
+        }
+        .to_platform_input()],
+        cx,
+    )?;
+    cx.background_executor()
+        .timer(Duration::from_millis(95))
+        .await;
+    frame(view, scene, directory, "tracks-sort-hover", cx)?;
+    let sample = |filename| -> gpui::Result<u16> {
+        let frame = image::open(directory.join(filename))?.to_rgb8();
+        Ok(frame
+            .get_pixel(
+                f32::from(hover_option.x) as u32,
+                f32::from(hover_option.y) as u32,
+            )
+            .0
+            .iter()
+            .map(|&channel| u16::from(channel))
+            .sum())
+    };
+    require(
+        sample("tracks-sort-hover.png")? > sample("tracks-sort-open.png")? + 8,
+        "Нейтральная подсветка пункта не появилась под указателем.",
+    )?;
+    key(raw, "escape", cx)?;
+    let closed = accessibility(raw, &directory.join("tracks-sort-closed-a11y.json"), cx)?;
+    let exiting = view.update(cx, |view, window, _| {
+        view.glass_menu_bounds_for_capture("tracks-sort-menu", window)
+            .is_some()
+    })?;
+    require(
+        node(&closed, "tracks-sort-menu").is_none()
+            && focused(&closed, SORT)
+            && exiting != scene.reduced,
+        "При закрытии меню должно вернуть фокус, оставив только визуальный переход.",
+    )?;
+    if !scene.reduced {
+        cx.background_executor()
+            .timer(Duration::from_millis(170))
+            .await;
+        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+        let finished = view.update(cx, |view, window, _| {
+            view.glass_menu_bounds_for_capture("tracks-sort-menu", window)
+                .is_none()
+        })?;
+        require(finished, "Стеклянный слой не исчез после закрытия.")?;
+    }
+    activate(raw, SORT, cx)?;
+    click(raw, hover_option, cx)?;
+    wait_library_snapshot(view, cx).await?;
+    let by_name = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
+    require(
+        by_name["sort"] == "По названию",
+        "Нажатие на пункт меню не применило сортировку.",
+    )?;
+    activate(raw, SORT, cx)?;
     for id in [
         "track-sort-title",
         "track-sort-recent",
@@ -271,6 +342,23 @@ pub(super) async fn check(
         focused(&targets, "track-playlist-query"),
         "Фокус не перешёл в поиск плейлиста.",
     )?;
+    let (parent, child) = view.update(cx, |view, window, _| {
+        (
+            view.glass_menu_bounds_for_capture("playlist-menu", window),
+            view.glass_menu_bounds_for_capture("playlist-submenu", window),
+        )
+    })?;
+    require(
+        parent.zip(child).is_some_and(|(parent, child)| {
+            child.left() >= parent.right() || child.right() <= parent.left()
+        }),
+        "Выбор плейлиста должен открываться сбоку от родительского меню.",
+    )?;
+    if !scene.reduced {
+        cx.background_executor()
+            .timer(Duration::from_millis(150))
+            .await;
+    }
     key(raw, "x", cx)?;
     key(raw, "down", cx)?;
     key(raw, "escape", cx)?;
@@ -438,6 +526,7 @@ pub(super) async fn check(
             .await;
         raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
     }
+    frame(view, scene, directory, "tracks-playlist-submenu", cx)?;
     key(raw, "down", cx)?;
     key(raw, "enter", cx)?;
     let settled = accessibility(raw, &directory.join("tracks-playlist-added-a11y.json"), cx)?;

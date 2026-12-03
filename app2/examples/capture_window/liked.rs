@@ -10,8 +10,8 @@ use std::{
 };
 
 use gpui::{
-    AnyWindowHandle, AsyncApp, InputEvent as _, ScrollDelta, ScrollWheelEvent, WindowHandle, point,
-    px,
+    AnyWindowHandle, AsyncApp, InputEvent as _, MouseMoveEvent, ScrollDelta, ScrollWheelEvent,
+    WindowHandle, point, px,
 };
 use mediadeka::{CaptureLayout, MainView};
 use rusqlite::{Connection, OpenFlags};
@@ -136,6 +136,16 @@ async fn capture_library(
             .timer(Duration::from_millis(25))
             .await;
     }
+    raw.update(cx, |_, window, cx| {
+        window.dispatch_event(
+            MouseMoveEvent {
+                position: point(px(8.), px(8.)),
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })?;
     let all = frame(view, scene, &directory, "tracks", cx)?;
     if all["tracks"] != 13
         || all["downloaded"] != 2

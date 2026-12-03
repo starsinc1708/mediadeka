@@ -2,7 +2,8 @@ use std::sync::{Arc, atomic::AtomicBool};
 
 use gpui::{
     AnyWindowHandle, App, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle,
-    KeyDownEvent, Role, ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
+    KeyDownEvent, Role, ScrollHandle, SharedString, Stateful, Subscription, Window, div,
+    prelude::*, px,
 };
 use guise::{IconName, TextInput};
 
@@ -18,10 +19,7 @@ use crate::{
 use crate::ui::{
     Escape, ShiftTab, Tab,
     components::overlay::{self, MenuLayout, TriggerBounds},
-    design_system::{
-        controls::{ControlState, ControlVariant},
-        icons::{Glyph, animated_glyph},
-    },
+    design_system::controls::{ControlState, ControlVariant},
     theme::playlist,
     workspace::LibraryTab,
 };
@@ -60,6 +58,15 @@ pub(super) struct Menu {
     submenu: Option<TrackSubmenu>,
     parent_selection: usize,
     scroll: ScrollHandle,
+    submenu_scroll: ScrollHandle,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PopupLevel {
+    Root,
+    Parent { opens_left: bool },
+    Side,
+    Inline,
 }
 
 enum TrackSubmenu {
@@ -124,6 +131,13 @@ impl Item {
         self.separator = separate;
         self
     }
+}
+
+fn menu_metrics(items: &[Item], searching: bool) -> (usize, usize) {
+    (
+        items.len() + usize::from(searching) * 2,
+        items.iter().filter(|item| item.separator).count(),
+    )
 }
 
 impl MainView {
@@ -203,17 +217,20 @@ impl MainView {
             } else {
                 playlist::metrics::CONTROL
             };
-            let trigger = button(id.clone(), title.clone(), order)
+            let trigger = button(id, title.clone(), order)
                 .size(px(size))
                 .flex_none()
-                .justify_center();
-            let trigger = if matches!(glyph, IconName::Ellipsis | IconName::EllipsisVertical) {
-                trigger.child(animated_glyph(id, Glyph::More, expanded, 18., None, cx))
-            } else {
-                trigger.child(overlay::menu_icon(glyph))
-            };
+                .justify_center()
+                .child(overlay::menu_icon(glyph));
             ControlVariant::GhostIcon
-                .paint(trigger, material, ControlState::default())
+                .paint(
+                    trigger,
+                    material,
+                    ControlState {
+                        expanded,
+                        ..ControlState::default()
+                    },
+                )
                 .when(!expanded, |trigger| trigger.tooltip(guise::tooltip(title)))
         };
         let trigger = if kind == MenuKind::Import && self.playlist.local_busy {
@@ -271,6 +288,7 @@ impl MainView {
             submenu: None,
             parent_selection: 0,
             scroll: ScrollHandle::new(),
+            submenu_scroll: ScrollHandle::new(),
         });
         window.focus(&ui.menu_focus, cx);
         cx.notify();
@@ -352,47 +370,139 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Option<Div> {
         let menu = self.playlist.menu.as_ref()?;
-        let material = self.glass_controls(cx);
-        let width = if menu.submenu.is_some()
-            || matches!(
-                menu.kind,
-                MenuKind::ObjectLinks { .. } | MenuKind::LibraryTrack(_)
-            ) {
+        let width = if matches!(
+            menu.kind,
+            MenuKind::ObjectLinks { .. } | MenuKind::LibraryTrack(_)
+        ) {
             LINKS_WIDTH
         } else {
             WIDTH
         };
-        let focused = self.playlist.menu_focus.is_focused(window);
-        let searching = matches!(menu.submenu, Some(TrackSubmenu::Playlists { .. }));
-        let items = self.menu_items(menu, cx);
+        let align_end = matches!(
+            menu.kind,
+            MenuKind::Track(_)
+                | MenuKind::LibraryTrack(_)
+                | MenuKind::ObjectTrack(_)
+                | MenuKind::ObjectLinks { .. }
+                | MenuKind::ObjectHero { .. }
+                | MenuKind::NowPlaying
+        );
+        let anchor = menu.bounds.get();
         let layout = MenuLayout::new(window, width);
+        let items = self.root_menu_items(menu);
+        let bounds = layout.geometry(anchor, align_end, menu_metrics(&items, false));
+        let (bounds, panel, child) = if let Some(submenu) = &menu.submenu {
+            let searching = matches!(submenu, TrackSubmenu::Playlists { .. });
+            let choices = self.track_submenu_items(submenu, cx);
+            let child_layout = MenuLayout::new(window, LINKS_WIDTH);
+            let metrics = menu_metrics(&choices, searching);
+            let parent_index = menu.parent_selection.min(items.len().saturating_sub(1));
+            let preceding_rules = items
+                .iter()
+                .take(parent_index + 1)
+                .filter(|item| item.separator)
+                .count();
+            let row_top =
+                layout.row_top(bounds, parent_index, preceding_rules) + menu.scroll.offset().y;
+            if let Some(child_bounds) = child_layout.beside(bounds, row_top, metrics) {
+                let panel = self.playlist_menu_panel(
+                    menu,
+                    items,
+                    layout,
+                    PopupLevel::Parent {
+                        opens_left: child_bounds.right() <= bounds.left(),
+                    },
+                    window,
+                    cx,
+                );
+                let child = self.playlist_menu_panel(
+                    menu,
+                    choices,
+                    child_layout,
+                    PopupLevel::Side,
+                    window,
+                    cx,
+                );
+                (bounds, panel, Some((child_bounds, child)))
+            } else {
+                let bounds = child_layout.geometry(anchor, align_end, metrics);
+                let panel = self.playlist_menu_panel(
+                    menu,
+                    choices,
+                    child_layout,
+                    PopupLevel::Inline,
+                    window,
+                    cx,
+                );
+                (bounds, panel, None)
+            }
+        } else {
+            let panel = self.playlist_menu_panel(menu, items, layout, PopupLevel::Root, window, cx);
+            (bounds, panel, None)
+        };
+        Some(div().child(layout.overlay(
+            anchor,
+            bounds,
+            panel,
+            child,
+            !self.reduced_motion && !self.fluid_high_contrast(cx),
+            cx.listener(|view, _, window, cx| {
+                view.dismiss_playlist_overlay(window, cx);
+                cx.stop_propagation();
+            }),
+        )))
+    }
+
+    fn playlist_menu_panel(
+        &self,
+        menu: &Menu,
+        items: Vec<Item>,
+        layout: MenuLayout,
+        level: PopupLevel,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let material = self.glass_controls(cx);
+        let active = !matches!(level, PopupLevel::Parent { .. });
+        let child = matches!(level, PopupLevel::Side | PopupLevel::Inline);
+        let focused = active && self.playlist.menu_focus.is_focused(window);
         let count = items.len();
-        let rules = items.iter().filter(|item| item.separator).count();
-        let cursor = menu.selected.min(count.saturating_sub(1));
+        let cursor = if active {
+            menu.selected
+        } else {
+            menu.parent_selection
+        }
+        .min(count.saturating_sub(1));
         let actions = if matches!(menu.kind, MenuKind::LibraryTrack(_)) {
             self.library_action_token()
         } else {
             None
         };
         let keyboard_actions = actions.clone();
-        let panel = layout
+        layout
             .frame(
-                "playlist-menu",
-                if menu.kind == MenuKind::Import {
-                    "Импорт"
+                if level == PopupLevel::Side {
+                    "playlist-submenu"
                 } else {
-                    "Действия"
+                    "playlist-menu"
+                },
+                match (&menu.submenu, child, menu.kind) {
+                    (Some(TrackSubmenu::Playlists { .. }), true, _) => "Добавить в плейлист",
+                    (Some(TrackSubmenu::Radio), true, _) => "Радио по треку",
+                    (_, _, MenuKind::Import) => "Импорт",
+                    _ => "Действия",
                 },
                 material,
             )
-            .when(menu.kind == MenuKind::Import, |panel| {
-                overlay::select_surface(panel, material)
+            .when(active, |panel| panel.track_focus(&self.playlist.menu_focus))
+            .track_scroll(if child {
+                &menu.submenu_scroll
+            } else {
+                &menu.scroll
             })
-            .track_focus(&self.playlist.menu_focus)
-            .track_scroll(&menu.scroll)
             .when_some(
-                match &menu.submenu {
-                    Some(TrackSubmenu::Playlists { search, .. }) => Some(search),
+                match (&menu.submenu, child) {
+                    (Some(TrackSubmenu::Playlists { search, .. }), true) => Some(search),
                     _ => None,
                 },
                 |panel, search| {
@@ -469,24 +579,32 @@ impl MainView {
                 let row = button(id, item.title.clone(), 400 + index as isize)
                     .tab_stop(false)
                     .role(Role::MenuItem)
+                    .when(submenu, |row| row.aria_expanded(!active && pointed))
                     .when(pointed && focused, |row| row.aria_active_descendant())
                     .when_some(checked, |row, checked| row.aria_selected(checked))
                     .when(!enabled, |row| row.opacity(0.55).cursor_default());
-                let row = overlay::menu_item(row, layout, material, pointed && focused);
-                let row = row.when(checked.is_none(), |row| {
-                    row.child(overlay::menu_icon(item.glyph))
+                let row =
+                    overlay::menu_item(row, layout, material, pointed && (focused || !active));
+                let row = row.when(checked.is_none(), |row| match &item.command {
+                    Command::LibraryRadio(provider) => {
+                        row.child(crate::ui::assets::provider_mark(*provider, 16.))
+                    }
+                    _ => row.child(overlay::menu_icon(item.glyph)),
                 });
-                let rule = material
-                    .kind(crate::ui::design_system::materials::Kind::SmokedGlass)
-                    .style(crate::ui::design_system::materials::Interaction::Rest)
-                    .edge
-                    .unwrap_or_else(gpui::transparent_black);
+                let rule = overlay::menu_colors(material).1;
                 div()
                     .when(item.separator, |group| group.child(layout.rule(rule)))
                     .child(
                         overlay::menu_value(row, item.title, checked == Some(true))
                             .when(submenu, |row| {
-                                row.child(overlay::menu_icon(IconName::ChevronRight))
+                                let glyph = if pointed
+                                    && matches!(level, PopupLevel::Parent { opens_left: true })
+                                {
+                                    IconName::ChevronLeft
+                                } else {
+                                    IconName::ChevronRight
+                                };
+                                row.child(overlay::menu_icon(glyph))
                             })
                             .when(enabled, |row| {
                                 row.on_activate(cx.listener(move |view, _, window, cx| {
@@ -496,26 +614,7 @@ impl MainView {
                                 }))
                             }),
                     )
-            }));
-        Some(div().child(layout.place(
-            menu.bounds.get(),
-            matches!(
-                menu.kind,
-                MenuKind::Track(_)
-                    | MenuKind::LibraryTrack(_)
-                    | MenuKind::ObjectTrack(_)
-                    | MenuKind::ObjectLinks { .. }
-                    | MenuKind::ObjectHero { .. }
-                    | MenuKind::NowPlaying
-            ),
-            (count + usize::from(searching) * 2, rules),
-            panel,
-            !self.reduced_motion && !self.fluid_high_contrast(cx),
-            cx.listener(|view, _, window, cx| {
-                view.dismiss_playlist_overlay(window, cx);
-                cx.stop_propagation();
-            }),
-        )))
+            }))
     }
 
     fn playlist_menu_key(
@@ -588,7 +687,11 @@ impl MainView {
                 menu.selected = index;
                 let search =
                     usize::from(matches!(menu.submenu, Some(TrackSubmenu::Playlists { .. })));
-                menu.scroll.scroll_to_item(index + search);
+                if menu.submenu.is_some() {
+                    menu.submenu_scroll.scroll_to_item(index + search);
+                } else {
+                    menu.scroll.scroll_to_item(index);
+                }
             }
             window.focus(&self.playlist.menu_focus, cx);
             cx.notify();
@@ -600,6 +703,10 @@ impl MainView {
         if let Some(submenu) = &menu.submenu {
             return self.track_submenu_items(submenu, cx);
         }
+        self.root_menu_items(menu)
+    }
+
+    fn root_menu_items(&self, menu: &Menu) -> Vec<Item> {
         let kind = menu.kind;
         let radio = menu
             .radio
@@ -977,7 +1084,7 @@ impl MainView {
                     .menu
                     .as_ref()
                     .and_then(|menu| {
-                        self.menu_items(menu, cx)
+                        self.root_menu_items(menu)
                             .iter()
                             .position(|item| matches!(item.command, Command::LibraryRadioMenu))
                     })
@@ -986,7 +1093,8 @@ impl MainView {
                     menu.parent_selection = parent;
                     menu.submenu = Some(TrackSubmenu::Radio);
                     menu.selected = 0;
-                    menu.scroll = ScrollHandle::new();
+                    menu.submenu_scroll = ScrollHandle::new();
+                    window.focus(&self.playlist.menu_focus, cx);
                     cx.notify();
                 }
                 return;
@@ -1089,13 +1197,20 @@ impl MainView {
 }
 impl MainView {
     fn open_track_playlists(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Menu {
-            kind: MenuKind::LibraryTrack(rank),
-            ..
-        }) = &self.playlist.menu
+        let Some(
+            menu @ Menu {
+                kind: MenuKind::LibraryTrack(rank),
+                ..
+            },
+        ) = &self.playlist.menu
         else {
             return;
         };
+        let parent = self
+            .root_menu_items(menu)
+            .iter()
+            .position(|item| matches!(item.command, Command::LibraryPlaylists))
+            .unwrap_or_default();
         let recordings = self.library_recordings(*rank);
         let search = cx.new(|cx| {
             crate::ui::components::search_input::editor(
@@ -1152,8 +1267,9 @@ impl MainView {
                     _task: task,
                 }),
             });
+            menu.parent_selection = parent;
             menu.selected = 0;
-            menu.scroll = ScrollHandle::new();
+            menu.submenu_scroll = ScrollHandle::new();
         }
         search.update(cx, |field, cx| field.focus(window, cx));
         cx.notify();
@@ -1174,9 +1290,8 @@ impl MainView {
 
     fn close_track_submenu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(menu) = &mut self.playlist.menu {
-            let radio = matches!(menu.submenu.take(), Some(TrackSubmenu::Radio));
-            menu.selected = if radio { menu.parent_selection } else { 0 };
-            menu.scroll = ScrollHandle::new();
+            menu.submenu = None;
+            menu.selected = menu.parent_selection;
             window.focus(&self.playlist.menu_focus, cx);
             cx.notify();
         }

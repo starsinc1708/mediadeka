@@ -1,9 +1,6 @@
 //! Editorial styles for small interactive surfaces.
 
-use gpui::{
-    AnyElement, App, Background, Div, Hsla, Stateful, div, linear_color_stop, linear_gradient,
-    prelude::*, px, rgb, transparent_black,
-};
+use gpui::{AnyElement, App, Div, Hsla, Stateful, div, prelude::*, px, rgb, transparent_black};
 
 use super::materials::{Interaction, Kind, Material, action};
 use crate::ui::fluid_glass::tokens::{self, contrast};
@@ -188,14 +185,15 @@ impl ControlVariant {
     pub fn radius(self, global_search: bool) -> f32 {
         use tokens::radius;
         match self {
-            Self::PrimaryCircle | Self::TransportIcon | Self::SelectTrigger => radius::PILL,
+            Self::PrimaryCircle | Self::TransportIcon => radius::PILL,
             Self::SearchInput if global_search => 22.,
             Self::SearchInput => radius::INPUT,
             Self::Tab => radius::THUMB,
+            Self::MenuItem => 7.,
             Self::SecondaryButton
             | Self::GhostIcon
             | Self::TextAction
-            | Self::MenuItem
+            | Self::SelectTrigger
             | Self::DialogAction => radius::CONTROL,
         }
     }
@@ -296,20 +294,20 @@ impl ControlVariant {
             } else {
                 (
                     wash(if pressed {
-                        0.19
+                        0.15
                     } else if hovered || engaged {
-                        0.14
+                        0.10
                     } else {
-                        0.09
+                        0.055
                     }),
-                    neutral.alpha(if hovered || engaged { 0.25 } else { 0.15 }),
+                    neutral.alpha(if hovered || engaged { 0.15 } else { 0.10 }),
                 )
             };
             (bg, focus, edge)
         } else {
             let bg = if pressed {
                 wash(0.14)
-            } else if hovered || menu_cursor || state.expanded {
+            } else if hovered || state.expanded {
                 wash(0.07)
             } else if state.active && self == Self::GhostIcon {
                 if hc {
@@ -327,7 +325,12 @@ impl ControlVariant {
             } else {
                 muted
             };
-            (bg, fg, transparent_black())
+            let edge = if menu_cursor {
+                neutral.alpha(0.19)
+            } else {
+                transparent_black()
+            };
+            (bg, fg, edge)
         };
         ControlStyle {
             bg,
@@ -369,25 +372,13 @@ impl ControlVariant {
                 ..state
             },
         );
-        let face = |style: ControlStyle| -> Background {
-            if self == Self::SelectTrigger && !material.contrast() {
-                linear_gradient(
-                    180.,
-                    linear_color_stop(style.bg, 0.),
-                    linear_color_stop(style.bg.alpha(style.bg.a * 0.28), 1.),
-                )
-            } else {
-                style.bg.into()
-            }
-        };
-        let (rest_fill, hover_fill, press_fill) = (face(rest), face(hover), face(press));
         control
             .rounded(px(rest.radius))
-            .bg(rest_fill)
+            .bg(rest.bg)
             .text_color(rest.fg)
             .border_color(rest.border)
-            .hover(move |style| style.bg(hover_fill).text_color(hover.fg))
-            .active(move |style| style.bg(press_fill).text_color(press.fg))
+            .hover(move |style| style.bg(hover.bg).text_color(hover.fg))
+            .active(move |style| style.bg(press.bg).text_color(press.fg))
             .focus_visible(move |style| style.border_color(focus.border).text_color(focus.fg))
     }
 

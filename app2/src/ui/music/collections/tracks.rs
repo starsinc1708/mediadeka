@@ -547,7 +547,7 @@ impl MainView {
         let trigger = overlay::dropdown_trigger(
             button("tracks-sort-trigger", label.clone(), 41)
                 .track_focus(&self.music.library_filters_focus.clone().tab_index(41))
-                .tooltip(guise::tooltip(label))
+                .when(!opened, |button| button.tooltip(guise::tooltip(label)))
                 .child(Icon::new(IconName::ListFilter).pixel_size(px(15.)))
                 .when(full, |button| button.child(current.label())),
             "tracks-sort-trigger",
@@ -590,7 +590,7 @@ impl MainView {
                             (id, label, Some(icon), compact == value)
                         }));
                 let panel = layout
-                    .select_frame("tracks-sort-menu", "Сортировка и формат", material)
+                    .frame("tracks-sort-menu", "Сортировка и формат", material)
                     .track_focus(&menu.focus)
                     .on_action(cx.listener(|view, _: &Escape, window, cx| {
                         view.dismiss_collection_menu(window, cx);
@@ -654,7 +654,7 @@ impl MainView {
                     true,
                     (SORTS.len() + FORMATS.len() + 2, 1),
                     panel,
-                    false,
+                    !self.reduced_motion && !material.contrast(),
                     cx.listener(|view, _, window, cx| {
                         view.dismiss_collection_menu(window, cx);
                         cx.stop_propagation();

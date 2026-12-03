@@ -119,7 +119,7 @@ impl MainView {
                         .child(label)
                 };
                 let panel = layout
-                    .select_frame("collection-filter-menu", "Фильтры коллекции", material)
+                    .frame("collection-filter-menu", "Фильтры коллекции", material)
                     .track_focus(&menu.focus)
                     .on_action(cx.listener(|view, _: &Escape, window, cx| {
                         view.dismiss_collection_menu(window, cx);
@@ -261,7 +261,7 @@ impl MainView {
                     true,
                     (SORT_OPTIONS.len() + 4, 2),
                     panel,
-                    false,
+                    !self.reduced_motion && !material.contrast(),
                     cx.listener(|view, _, window, cx| {
                         view.dismiss_collection_menu(window, cx);
                         cx.stop_propagation();

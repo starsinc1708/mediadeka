@@ -1,11 +1,19 @@
 //! Shared menu geometry, layering and controls for context menus and selectors.
 
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, FocusHandle, FontWeight, Hsla,
-    IntoElement, KeyDownEvent, MouseDownEvent, Pixels, Role, SharedString, Size, Stateful, Window,
-    anchored, deferred, div, point, prelude::*, px, rgb, size,
+    Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, Element, ElementId,
+    FocusHandle, FontWeight, Global, GlobalElementId, HitboxBehavior, Hsla, InspectorElementId,
+    IntoElement, KeyDownEvent, LayerFilter, LayoutId, MouseDownEvent, Pixels, Point, Role,
+    SharedString, Size, SpanId, Stateful, Window, anchored, canvas, deferred, div, fill,
+    linear_color_stop, linear_gradient, point, prelude::*, px, rgb, size,
 };
 use guise::{Icon, IconName};
 
@@ -14,27 +22,30 @@ use crate::ui::{
     design_system::{
         controls::{ControlState, ControlVariant},
         icons::{Glyph, animated_glyph},
-        materials::{Interaction, Kind, Material},
-        motion::{MOTION, out_cubic},
+        materials::Material,
+        motion::{MOTION, Slide, out_cubic},
     },
-    fluid_glass::tokens::{contrast, radius, size, space},
+    fluid_glass::tokens::{self, contrast, space},
 };
 
 use super::{Activate, button};
 
 const WINDOW_INSET: f32 = space::XS;
-const ANCHOR_GAP: f32 = space::XS;
+const ANCHOR_GAP: f32 = 5.;
 const BORDER: f32 = 1.;
-const MENU_RADIUS: f32 = radius::POPOVER;
+const MENU_RADIUS: f32 = 12.;
 const MENU_PADDING: f32 = 6.;
-const MENU_OPACITY: f32 = 0.99;
-const MENU_ITEM_HEIGHT: f32 = size::MD;
-const COMPACT_ITEM_HEIGHT: f32 = size::XS;
+const MENU_OPACITY: f32 = 0.79;
+const MENU_BLUR: f32 = 28.;
+const MENU_ITEM_HEIGHT: f32 = 34.;
+const COMPACT_ITEM_HEIGHT: f32 = 32.;
 const MENU_RULE_HEIGHT: f32 = 7.;
 const MENU_ICON_SIZE: f32 = 18.;
 const MENU_ICON_GAP: f32 = space::MD;
-const MENU_MOTION: Duration = MOTION.interaction();
+const MENU_MOTION: Duration = MOTION.fast();
+const MENU_TRAVEL: f32 = 3.;
 
+#[derive(Clone, Copy)]
 pub(in crate::ui) struct MenuMotion {
     enabled: bool,
     #[cfg(feature = "capture")]
@@ -58,30 +69,226 @@ impl MenuMotion {
         self
     }
 
-    fn animate(self, panel: Stateful<Div>) -> AnyElement {
+    fn animate(self, panel: Stateful<Div>, offset: Point<Pixels>) -> AnyElement {
+        let id = Element::id(&panel).map(popover_span);
         if !self.enabled {
+            #[cfg(feature = "capture")]
+            return GlassPopover {
+                child: Some(panel.into_any_element()),
+                id,
+                travel: None,
+            }
+            .into_any_element();
+            #[cfg(not(feature = "capture"))]
             return panel.into_any_element();
         }
         #[cfg(feature = "capture")]
         if let Some(time) = self.sample {
             let progress = time.as_secs_f32() / MENU_MOTION.as_secs_f32();
-            return menu_frame(panel, progress).into_any_element();
+            return menu_frame(panel, progress, offset).into_any_element();
         }
-        panel
+        let child = panel
             .with_animation(
                 "editorial-menu-enter",
                 Animation::new(MENU_MOTION),
-                menu_frame,
+                move |panel, progress| menu_frame(panel, progress, offset),
             )
-            .into_any_element()
+            .into_any_element();
+        GlassPopover {
+            child: Some(child),
+            id,
+            travel: Some(offset),
+        }
+        .into_any_element()
     }
 }
 
-fn menu_frame(panel: Stateful<Div>, progress: f32) -> Stateful<Div> {
+fn popover_span(id: ElementId) -> SpanId {
+    let mut hasher = DefaultHasher::new();
+    ("glass-popover", id).hash(&mut hasher);
+    hasher.finish()
+}
+
+#[cfg(feature = "capture")]
+impl crate::ui::MainView {
+    pub fn glass_menu_bounds_for_capture(
+        &self,
+        id: &str,
+        window: &Window,
+    ) -> Option<Bounds<Pixels>> {
+        window.rendered_span(popover_span(ElementId::Name(id.to_string().into())))
+    }
+}
+
+fn menu_frame(panel: Stateful<Div>, progress: f32, offset: Point<Pixels>) -> Stateful<Div> {
     let settle = out_cubic(progress);
-    panel
-        .opacity(0.82 + 0.18 * settle)
-        .layer_scale(0.97 + 0.03 * settle)
+    panel.when(settle < 1., |panel| {
+        panel
+            .opacity(settle)
+            .layer_translate(offset * (1. - settle))
+    })
+}
+
+#[derive(Default)]
+struct RegisteredPopovers(BTreeMap<(u64, SpanId), Point<Pixels>>);
+
+impl Global for RegisteredPopovers {}
+
+#[derive(Clone, Default)]
+struct ClosingPopovers(Rc<RefCell<BTreeMap<SpanId, PopoverExit>>>);
+
+struct PopoverExit {
+    started: Instant,
+    alpha: f32,
+    travel: Point<Pixels>,
+}
+
+struct GlassPopover {
+    child: Option<AnyElement>,
+    id: Option<SpanId>,
+    travel: Option<Point<Pixels>>,
+}
+
+impl IntoElement for GlassPopover {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for GlassPopover {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, AnyElement) {
+        let mut child = self.child.take().unwrap();
+        (child.request_layout(window, cx), child)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        child: &mut AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        child: &mut AnyElement,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(id) = self.id {
+            if let Some(travel) = self.travel.filter(|_| !cx.reduce_motion()) {
+                let owner = window.window_handle().window_id().as_u64();
+                cx.default_global::<RegisteredPopovers>()
+                    .0
+                    .insert((owner, id), travel);
+            }
+            window.with_paint_span(id, bounds, |window| child.paint(window, cx));
+        } else {
+            child.paint(window, cx);
+        }
+    }
+}
+
+pub(in crate::ui) fn closing_popovers(
+    animate: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    let closing = window
+        .use_keyed_state("closing-glass-popovers", cx, |_, _| {
+            ClosingPopovers::default()
+        })
+        .read(cx)
+        .clone();
+    deferred(
+        canvas(
+            |_, _, _| (),
+            move |_, (), window, cx| {
+                let mut closing = closing.0.borrow_mut();
+                let animate = animate && !cx.reduce_motion();
+                if !animate {
+                    closing.clear();
+                }
+                let now = Instant::now();
+                let window_id = window.window_handle().window_id().as_u64();
+                cx.default_global::<RegisteredPopovers>()
+                    .0
+                    .retain(|&(owner, id), travel| {
+                        if owner != window_id {
+                            return true;
+                        }
+                        if window.span_painted(id) {
+                            closing.remove(&id);
+                            return animate;
+                        }
+                        if animate && window.rendered_span(id).is_some() {
+                            closing.insert(
+                                id,
+                                PopoverExit {
+                                    started: now,
+                                    alpha: 1.,
+                                    travel: *travel,
+                                },
+                            );
+                        }
+                        false
+                    });
+                closing.retain(|&id, exit| {
+                    let progress =
+                        now.duration_since(exit.started).as_secs_f32() / MENU_MOTION.as_secs_f32();
+                    let alpha = (1. - progress).max(0.);
+                    if alpha <= 0. {
+                        return false;
+                    }
+                    let Some(bounds) = window.rendered_span(id) else {
+                        return false;
+                    };
+                    let filter = LayerFilter {
+                        translate: Some(exit.travel * progress),
+                        ..Default::default()
+                    };
+                    let replayed = window.with_filter(bounds, filter, Pixels::ZERO, |window| {
+                        window.replay_span(id, alpha / exit.alpha)
+                    });
+                    exit.alpha = alpha;
+                    replayed
+                });
+                if !closing.is_empty() {
+                    window.request_animation_frame();
+                }
+            },
+        )
+        .absolute()
+        .inset_0(),
+    )
+    .priority(3)
 }
 
 /// The wrapper records the actual hit target, including keyboard-only triggers.
@@ -165,15 +372,6 @@ impl MenuLayout {
             .bg(color)
     }
 
-    pub(in crate::ui) fn select_frame(
-        self,
-        id: &'static str,
-        label: &'static str,
-        material: Material,
-    ) -> Stateful<Div> {
-        select_surface(self.frame(id, label, material), material)
-    }
-
     pub(in crate::ui) fn geometry(
         self,
         anchor: Bounds<Pixels>,
@@ -182,9 +380,7 @@ impl MenuLayout {
     ) -> Bounds<Pixels> {
         let inset = px(WINDOW_INSET);
         let gap = px(ANCHOR_GAP);
-        let height = px(self.item_height * items.max(1) as f32
-            + MENU_RULE_HEIGHT * rules as f32
-            + 2. * (self.padding + BORDER));
+        let height = self.height(items, rules);
         let below = anchor.bottom() + gap;
         let top = if below + height <= self.viewport.height - inset {
             below
@@ -204,6 +400,49 @@ impl MenuLayout {
         Bounds::new(point(left, top), size(px(self.width), height))
     }
 
+    fn height(self, items: usize, rules: usize) -> Pixels {
+        px(self.item_height * items.max(1) as f32
+            + MENU_RULE_HEIGHT * rules as f32
+            + 2. * (self.padding + BORDER))
+        .min(self.viewport.height - px(2. * WINDOW_INSET))
+    }
+
+    pub(in crate::ui) fn beside(
+        self,
+        parent: Bounds<Pixels>,
+        row_top: Pixels,
+        (items, rules): (usize, usize),
+    ) -> Option<Bounds<Pixels>> {
+        let gap = px(ANCHOR_GAP);
+        let inset = px(WINDOW_INSET);
+        let width = px(self.width);
+        let right = parent.right() + gap;
+        let left = parent.left() - gap - width;
+        let x = if right + width <= self.viewport.width - inset {
+            right
+        } else if left >= inset {
+            left
+        } else {
+            return None;
+        };
+        let height = self.height(items, rules);
+        let y = row_top.clamp(inset, self.viewport.height - inset - height);
+        Some(Bounds::new(point(x, y), size(width, height)))
+    }
+
+    pub(in crate::ui) fn row_top(
+        self,
+        parent: Bounds<Pixels>,
+        index: usize,
+        rules: usize,
+    ) -> Pixels {
+        parent.top()
+            + px(self.padding
+                + BORDER
+                + self.item_height * index as f32
+                + MENU_RULE_HEIGHT * rules as f32)
+    }
+
     pub(in crate::ui) fn place(
         self,
         anchor: Bounds<Pixels>,
@@ -214,9 +453,39 @@ impl MenuLayout {
         dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> impl IntoElement {
         let bounds = self.geometry(anchor, align_end, (items, rules));
-        let panel = motion.into().animate(panel);
-        // Measuring the trigger is local to its scroll container. Both the
-        // backdrop and popup paint in window coordinates, above that container.
+        self.overlay(anchor, bounds, panel, None, motion, dismiss)
+    }
+
+    pub(in crate::ui) fn overlay(
+        self,
+        anchor: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
+        panel: Stateful<Div>,
+        child: Option<(Bounds<Pixels>, Stateful<Div>)>,
+        motion: impl Into<MenuMotion>,
+        dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> impl IntoElement {
+        let motion = motion.into();
+        let direction = if bounds.top() >= anchor.bottom() {
+            -1.
+        } else {
+            1.
+        };
+        let layer = |bounds: Bounds<Pixels>, child: AnyElement| {
+            div()
+                .absolute()
+                .left(bounds.origin.x)
+                .top(bounds.origin.y)
+                .child(child)
+        };
+        let side = child.map(|(side, panel)| {
+            let direction = if side.left() > bounds.left() { -1. } else { 1. };
+            layer(
+                side,
+                motion.animate(panel, point(px(direction * MENU_TRAVEL), Pixels::ZERO)),
+            )
+        });
+        let panel = motion.animate(panel, point(Pixels::ZERO, px(direction * MENU_TRAVEL)));
         deferred(
             anchored().position(point(px(0.), px(0.))).child(
                 div()
@@ -231,13 +500,8 @@ impl MenuLayout {
                             .occlude()
                             .on_any_mouse_down(dismiss),
                     )
-                    .child(
-                        div()
-                            .absolute()
-                            .left(bounds.origin.x)
-                            .top(bounds.origin.y)
-                            .child(panel),
-                    ),
+                    .child(layer(bounds, panel))
+                    .children(side),
             ),
         )
         .priority(2)
@@ -252,11 +516,10 @@ pub(in crate::ui) fn menu_colors(material: Material) -> (Hsla, Hsla, Hsla) {
             rgb(contrast::PRIMARY).into(),
         );
     }
-    let style = material.kind(Kind::SmokedGlass).style(Interaction::Rest);
     (
-        style.flat.alpha(MENU_OPACITY),
-        style.edge.unwrap_or_else(gpui::transparent_black),
-        style.ink,
+        Hsla::from(rgb(0x211f25)).alpha(MENU_OPACITY),
+        Hsla::from(rgb(0xf1edf5)).alpha(0.16),
+        rgb(tokens::PRIMARY).into(),
     )
 }
 
@@ -267,16 +530,14 @@ pub(in crate::ui) fn menu_surface(panel: Stateful<Div>, material: Material) -> S
         .border_color(edge)
         .text_color(ink)
         .rounded(px(MENU_RADIUS))
-}
-
-pub(in crate::ui) fn select_surface(panel: Stateful<Div>, material: Material) -> Stateful<Div> {
-    let style = material.kind(Kind::OpticalGlass).style(Interaction::Rest);
-    panel.when(!material.contrast(), |panel| {
-        panel
-            .backdrop_blur(px(10.))
-            .bg(style.face)
-            .border_color(style.edge.unwrap_or_else(gpui::transparent_black))
-    })
+        .when(!material.contrast(), |panel| {
+            let light = Hsla::from(rgb(0x3b3841)).alpha(MENU_OPACITY);
+            panel.backdrop_blur(px(MENU_BLUR)).bg(linear_gradient(
+                180.,
+                linear_color_stop(light, 0.),
+                linear_color_stop(background, 0.30),
+            ))
+        })
 }
 
 pub(in crate::ui) fn menu_item(
@@ -285,22 +546,97 @@ pub(in crate::ui) fn menu_item(
     material: Material,
     pointed: bool,
 ) -> Stateful<Div> {
-    ControlVariant::MenuItem
-        .paint(
-            row,
+    let variant = ControlVariant::MenuItem;
+    let state = ControlState {
+        active: pointed,
+        ..ControlState::default()
+    };
+    let row = if material.contrast() {
+        variant.paint(row, material, state)
+    } else {
+        let rest = variant.resolve(material, state);
+        let hover = variant.resolve(
             material,
             ControlState {
-                active: pointed,
-                ..ControlState::default()
+                hovered: true,
+                ..state
             },
-        )
-        .w_full()
+        );
+        let pressed = variant.resolve(
+            material,
+            ControlState {
+                pressed: true,
+                ..state
+            },
+        );
+        let focus = variant.resolve(
+            material,
+            ControlState {
+                focused: true,
+                ..state
+            },
+        );
+        row.relative()
+            .rounded(px(rest.radius))
+            .bg(rest.bg)
+            .text_color(rest.fg)
+            .border_color(rest.border)
+            .hover(|style| style)
+            .active(move |style| style.bg(pressed.bg))
+            .focus_visible(move |style| style.border_color(focus.border))
+            .child(menu_hover(hover.bg, rest.radius))
+    };
+    row.w_full()
         .h(px(layout.item_height))
         .flex_none()
         .px(px(8.))
         .gap(px(MENU_ICON_GAP))
         .text_size(px(13.))
         .font_weight(FontWeight::MEDIUM)
+}
+
+fn menu_hover(color: Hsla, radius: f32) -> impl IntoElement {
+    canvas(
+        |bounds, window, cx| {
+            let state = window
+                .use_keyed_state("menu-row-hover", cx, |_, _| {
+                    Rc::new(Cell::new((
+                        Instant::now(),
+                        false,
+                        Slide::new(0., 0., Duration::ZERO, Duration::ZERO),
+                    )))
+                })
+                .read(cx)
+                .clone();
+            (window.insert_hitbox(bounds, HitboxBehavior::Normal), state)
+        },
+        move |bounds, (hitbox, state), window, cx| {
+            let current = hitbox.is_hovered(window);
+            let (origin, previous, mut slide) = state.get();
+            let now = origin.elapsed();
+            if current != previous {
+                let target = f32::from(u8::from(current));
+                let duration = if cx.reduce_motion() {
+                    Duration::ZERO
+                } else {
+                    MOTION.instant()
+                };
+                slide = Slide::new(slide.position(now), target, now, duration);
+                state.set((origin, current, slide));
+            }
+            let alpha = slide.position(now);
+            if alpha > 0. {
+                window.paint_quad(
+                    fill(bounds, color.alpha(alpha * color.a)).corner_radii(px(radius)),
+                );
+            }
+            if slide.active(now) {
+                window.request_animation_frame();
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// Applies the Fluid Glass style to an unavailable menu row.
@@ -649,7 +985,7 @@ impl Select {
                 #[cfg(not(feature = "capture"))]
                 let menu_motion = MenuMotion::from(motion);
                 let panel = layout
-                    .select_frame(label.menu, label.label, material)
+                    .frame(label.menu, label.label, material)
                     .track_focus(&self.menu)
                     .on_action(cx.listener(move |view, _: &Escape, window, cx| {
                         state(view).close(window, cx);
@@ -820,5 +1156,18 @@ mod tests {
         assert_eq!(below.top(), low_trigger.bottom() + px(ANCHOR_GAP));
         assert!(below.bottom() <= px(400.));
         assert!(below.right() <= px(800.));
+
+        let left = layout.beside(below, px(360.), (4, 0)).unwrap();
+        assert_eq!(left.right(), below.left() - px(ANCHOR_GAP));
+        assert_eq!(left.bottom(), px(400. - WINDOW_INSET));
+        let parent = Bounds::new(point(px(30.), px(100.)), size(px(235.), px(150.)));
+        let right = layout.beside(parent, px(135.), (3, 0)).unwrap();
+        assert_eq!(right.left(), parent.right() + px(ANCHOR_GAP));
+        assert_eq!(right.top(), px(135.));
+        let narrow = MenuLayout {
+            viewport: size(px(400.), px(400.)),
+            ..layout
+        };
+        assert!(narrow.beside(parent, px(135.), (3, 0)).is_none());
     }
 }

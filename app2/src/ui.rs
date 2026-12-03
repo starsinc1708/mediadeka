@@ -983,6 +983,11 @@ impl Render for MainView {
             window.focus(&self.provider_focus[provider_index(provider)], cx);
         }
         self.focus_soloist_if_pending(window, cx);
+        let closing_popovers = components::overlay::closing_popovers(
+            !self.reduced_motion && !self.fluid_high_contrast(cx),
+            window,
+            cx,
+        );
         let base = div()
             .id("mediadeka")
             .track_focus(&self.focus)
@@ -1041,6 +1046,7 @@ impl Render for MainView {
             .size_full()
             .flex()
             .flex_col()
+            .child(closing_popovers)
             .text_color(gpui::Hsla::from(rgb(fluid_glass::tokens::PRIMARY)))
             .font_family(fluid_glass::tokens::FONT);
         if let Some(mode) = self.listening.mode() {
