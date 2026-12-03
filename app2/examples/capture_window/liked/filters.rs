@@ -427,33 +427,7 @@ pub(super) async fn check(
         focused(&returned, "library-track-menu-0"),
         "Меню трека не вернуло фокус.",
     )?;
-    key(raw, "enter", cx)?;
-    key(raw, "up", cx)?;
-    key(raw, "enter", cx)?;
-    let deadline = Instant::now() + Duration::from_secs(8);
-    loop {
-        let like = accessibility(
-            raw,
-            &directory.join("tracks-like-destinations-a11y.json"),
-            cx,
-        )?;
-        require(
-            focused(&like, "like-destinations-menu"),
-            "Команда лайка не открыла выбор площадки.",
-        )?;
-        if node(&like, "like-destination-mediadeka").is_some() {
-            break;
-        }
-        require(
-            Instant::now() < deadline,
-            "Выбор площадки лайка не загрузился.",
-        )?;
-        cx.background_executor()
-            .timer(Duration::from_millis(25))
-            .await;
-        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
-    }
-    key(raw, "escape", cx)?;
+    check_like_submenu(view, scene, directory, cx).await?;
 
     activate(raw, SEARCH, cx)?;
     let opening_width = view.update(cx, |view, _, _| view.track_search_width_for_capture())?;
@@ -521,7 +495,11 @@ pub(super) async fn check(
     wait_library_snapshot(view, cx).await?;
     let reset = frame(view, scene, directory, "tracks-all-sources", cx)?;
     require(
-        reset["tracks"] == all["tracks"] && reset["sources"] == json!([]),
+        reset["tracks"]
+            .as_u64()
+            .zip(all["tracks"].as_u64())
+            .is_some_and(|(reset, all)| reset + 1 == all)
+            && reset["sources"] == json!([]),
         "Сброс площадки не вернул полный список.",
     )?;
 
@@ -601,6 +579,120 @@ pub(super) async fn check(
         "source_filters_in_toolbar": true,
         "hover_on_actions_highlights_full_row": true,
     }))
+}
+
+async fn check_like_submenu(
+    view: WindowHandle<MainView>,
+    scene: Scene,
+    directory: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let raw = AnyWindowHandle::from(view);
+    activate(raw, "library-track-menu-0", cx)?;
+    key(raw, "up", cx)?;
+    key(raw, "right", cx)?;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let like = accessibility(
+            raw,
+            &directory.join("tracks-like-destinations-a11y.json"),
+            cx,
+        )?;
+        require(
+            focused(&like, "like-destinations-submenu")
+                && node(&like, "playlist-menu").is_some()
+                && node(&like, "like-destinations-overlay").is_none(),
+            "Команда лайка не открыла вложенное меню рядом с действиями трека.",
+        )?;
+        if node(&like, "like-destination-mediadeka").is_some() {
+            break;
+        }
+        require(
+            Instant::now() < deadline,
+            "Выбор площадки лайка не загрузился.",
+        )?;
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+    }
+    let (parent, child) = view.update(cx, |view, window, _| {
+        (
+            view.glass_menu_bounds_for_capture("playlist-menu", window),
+            view.glass_menu_bounds_for_capture("like-destinations-submenu", window),
+        )
+    })?;
+    require(
+        parent.zip(child).is_some_and(|(parent, child)| {
+            child.left() >= parent.right() || child.right() <= parent.left()
+        }),
+        "Выбор площадки лайка должен открываться сбоку от родительского меню.",
+    )?;
+    if !scene.reduced {
+        cx.background_executor()
+            .timer(Duration::from_millis(150))
+            .await;
+    }
+    frame(view, scene, directory, "tracks-likes-submenu", cx)?;
+    key(raw, "down", cx)?;
+    key(raw, "enter", cx)?;
+    wait_saved_like(raw, directory, cx).await?;
+    wait_library_snapshot(view, cx).await?;
+    key(raw, "left", cx)?;
+    let actions = accessibility(
+        raw,
+        &directory.join("tracks-liked-menu-returned-a11y.json"),
+        cx,
+    )?;
+    require(
+        focused(&actions, "playlist-menu"),
+        "Стрелка влево не вернула фокус в меню трека.",
+    )?;
+    key(raw, "right", cx)?;
+    wait_saved_like(raw, directory, cx).await?;
+    key(raw, "down", cx)?;
+    key(raw, "enter", cx)?;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let state = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
+        let tree = accessibility(raw, &directory.join("tracks-like-removed-a11y.json"), cx)?;
+        if state["tracks"] == 1 && node(&tree, "like-destinations-submenu").is_none() {
+            break;
+        }
+        require(
+            Instant::now() < deadline,
+            "Последний лайк Mediadeka не убрал трек из коллекции.",
+        )?;
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+    }
+    Ok(())
+}
+
+async fn wait_saved_like(
+    raw: AnyWindowHandle,
+    directory: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let like = accessibility(raw, &directory.join("tracks-like-saved-a11y.json"), cx)?;
+        if node(&like, "like-destination-mediadeka").is_some_and(|node| {
+            node["aria"]["label"] == "Mediadeka · Сохранено" && node["aria"]["toggled"] == "True"
+        }) {
+            return Ok(());
+        }
+        require(
+            Instant::now() < deadline,
+            "Лайк Mediadeka не сохранился в подменю.",
+        )?;
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+    }
 }
 
 fn require(condition: bool, message: &str) -> gpui::Result<()> {

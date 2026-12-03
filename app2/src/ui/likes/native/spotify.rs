@@ -6,6 +6,7 @@ use crate::{
 };
 
 const TEST: &str = "ui::likes::native::spotify::spotify_unlike_retries_after_the_server_delay";
+const TEST_LONG: &str = "ui::likes::native::spotify::spotify_unlike_defers_a_long_server_delay";
 const CHILD: &str = "MEDIADEKA_SPOTIFY_UNLIKE_CHILD";
 const PROFILE: &str = "spotify-unlike-fixture";
 const TRACK: &str = "4uLU6hMCjMI75M1A2tKUQC";
@@ -13,11 +14,21 @@ const TRACK: &str = "4uLU6hMCjMI75M1A2tKUQC";
 #[test]
 #[ignore = "uses an isolated native GPUI window and a Spotify loopback server"]
 fn spotify_unlike_retries_after_the_server_delay() {
+    check_spotify_unlike(TEST, 2, true);
+}
+
+#[test]
+#[ignore = "uses an isolated native GPUI window and a Spotify loopback server"]
+fn spotify_unlike_defers_a_long_server_delay() {
+    check_spotify_unlike(TEST_LONG, 120, false);
+}
+
+fn check_spotify_unlike(test: &str, retry_after: u64, retry_expected: bool) {
     if env::var_os(CHILD).is_none() {
         let profile = tempfile::tempdir().unwrap();
         assert!(
             Command::new(env::current_exe().unwrap())
-                .args(["--exact", TEST, "--ignored", "--nocapture"])
+                .args(["--exact", test, "--ignored", "--nocapture"])
                 .env(CHILD, "1")
                 .env("MEDIADEKA_PROFILE_DIR", profile.path())
                 .status()
@@ -74,16 +85,14 @@ fn spotify_unlike_retries_after_the_server_delay() {
             id: TRACK.into(),
         }),
     };
-    let subject = Subject::new(&key, &track).unwrap();
-    let generation = store
-        .record_remote_like_intent(&account, &track, true)
-        .unwrap();
-    assert!(
-        store
-            .confirm_pending_like(&account, TRACK, generation)
-            .unwrap()
-    );
-    let row = likes::destinations(&store, &subject)
+    let spotify_member = Subject::new(&key, &track).unwrap();
+    let local_track = PlaylistTrack {
+        id: "local-track".into(),
+        media: Some(Media::File("local.wav".into())),
+        ..track
+    };
+    let subject = Subject::new(&PlaylistKey::Local(0), &local_track).unwrap();
+    let row = likes::destinations_for_recordings(&store, &subject, &[spotify_member])
         .unwrap()
         .into_iter()
         .find(|row| row.provider == Some(spotify))
@@ -102,7 +111,7 @@ fn spotify_unlike_retries_after_the_server_delay() {
     use_spotify_loopback_for_test(format!("http://{}", listener.local_addr().unwrap()));
     let stopped = Arc::new(AtomicBool::new(false));
     let stop = stopped.clone();
-    let server = thread::spawn(move || serve_unlike(listener, &stop));
+    let server = thread::spawn(move || serve_unlike(listener, &stop, retry_after));
     let outcome = Arc::new(Mutex::new(None));
     let result = outcome.clone();
     application().run(move |cx| {
@@ -150,9 +159,12 @@ fn spotify_unlike_retries_after_the_server_delay() {
                         view.likes
                             .writes
                             .get(&(identity.clone(), Some(spotify)))
-                            .map(|write| write.waiting_for_spotify)
+                            .map(|write| write.retry_caption())
                     })?;
-                    if phase == Some(true) && !saw_wait {
+                    if let Some(Some(caption)) = &phase
+                        && !saw_wait
+                    {
+                        assert!(caption.starts_with("Повтор через "), "{caption}");
                         assert_eq!(store.remote_like_override(&account, TRACK)?, None);
                         let pending = store.pending_remote_likes(&account)?;
                         assert_eq!(pending.len(), 1);
@@ -170,9 +182,26 @@ fn spotify_unlike_retries_after_the_server_delay() {
                         .timer(Duration::from_millis(15))
                         .await;
                 }
-                assert!(saw_wait);
-                assert_eq!(store.remote_like_override(&account, TRACK)?, Some(false));
-                assert!(store.pending_remote_likes(&account)?.is_empty());
+                assert_eq!(saw_wait, retry_expected);
+                let pending = store.pending_remote_likes(&account)?;
+                let override_state = store.remote_like_override(&account, TRACK)?;
+                if retry_expected {
+                    assert_eq!(override_state, Some(false));
+                    assert!(pending.is_empty());
+                } else {
+                    let status = main.update(cx, |view, _, _| {
+                        view.likes
+                            .write_errors
+                            .get(&identity)
+                            .and_then(|errors| errors.get(&Some(spotify)))
+                            .cloned()
+                    })?;
+                    assert!(status.is_some_and(|status| status.contains("отложено")));
+                    assert_eq!(override_state, None);
+                    assert_eq!(pending.len(), 1);
+                    assert_eq!(pending[0].0, TRACK);
+                    assert!(pending[0].1.is_none());
+                }
                 Ok(())
             }
             .await;
@@ -182,11 +211,18 @@ fn spotify_unlike_retries_after_the_server_delay() {
         .detach();
     });
     stopped.store(true, Ordering::Relaxed);
-    assert_eq!(server.join().unwrap().unwrap(), 2);
+    assert_eq!(
+        server.join().unwrap().unwrap(),
+        1 + usize::from(retry_expected)
+    );
     result.lock().unwrap().take().unwrap().unwrap();
 }
 
-fn serve_unlike(listener: TcpListener, stopped: &AtomicBool) -> io::Result<usize> {
+fn serve_unlike(
+    listener: TcpListener,
+    stopped: &AtomicBool,
+    retry_after: u64,
+) -> io::Result<usize> {
     let mut requests = 0;
     let mut first_response = None;
     while !stopped.load(Ordering::Relaxed) {
@@ -212,11 +248,11 @@ fn serve_unlike(listener: TcpListener, stopped: &AtomicBool) -> io::Result<usize
             }
         }
         let status = if let Some(sent) = first_response {
-            assert!(Instant::now().duration_since(sent) >= Duration::from_secs(2));
-            "200 OK\r\n"
+            assert!(Instant::now().duration_since(sent) >= Duration::from_secs(retry_after));
+            "200 OK\r\n".to_owned()
         } else {
             first_response = Some(Instant::now());
-            "429 Too Many Requests\r\nRetry-After: 2\r\n"
+            format!("429 Too Many Requests\r\nRetry-After: {retry_after}\r\n")
         };
         write!(
             stream,

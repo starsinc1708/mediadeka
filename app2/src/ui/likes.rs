@@ -7,6 +7,7 @@ mod view;
 mod native;
 
 pub(super) use controls::like_button;
+pub(super) use view::TrackLikeChoice;
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -28,6 +29,7 @@ use crate::{
 use super::MainView;
 type Provider = Option<ProviderId>;
 const LIKE_RATE_LIMIT_RETRIES: usize = 2;
+const LIKE_RATE_LIMIT_WAIT: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::ui) enum LikeAction {
@@ -100,9 +102,16 @@ pub(super) enum Gesture {
     EndPress,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Presentation {
+    Hidden,
+    Modal,
+    TrackSubmenu,
+}
+
 struct Dialog {
     subject: Subject,
-    visible: bool,
+    presentation: Presentation,
     return_focus: Option<FocusHandle>,
     choices: Option<Vec<Destination>>,
     named_errors: BTreeMap<Provider, String>,
@@ -122,13 +131,19 @@ struct PendingWrite {
     profile: Option<String>,
     liked: bool,
     staging: bool,
-    waiting_for_spotify: bool,
+    retry_at: Option<Instant>,
 }
 
 impl PendingWrite {
     fn mark_for(&self, profile: Option<&str>) -> Option<bool> {
         (self.profile.as_deref() == profile && !self.work.cancelled.load(Ordering::Relaxed))
             .then_some(self.liked)
+    }
+
+    fn retry_caption(&self) -> Option<String> {
+        let delay = self.retry_at?.saturating_duration_since(Instant::now());
+        let seconds = delay.as_secs() + u64::from(delay.subsec_nanos() > 0);
+        (seconds > 0).then(|| format!("Повтор через {seconds} с"))
     }
 }
 
@@ -246,27 +261,71 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let presentation = if quick {
+            Presentation::Hidden
+        } else {
+            Presentation::Modal
+        };
+        self.open_like_picker(subject, Vec::new(), presentation, window, cx);
+    }
+
+    pub(in crate::ui) fn open_track_like_destinations(
+        &mut self,
+        subject: Subject,
+        recordings: Vec<Subject>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_like_picker(subject, recordings, Presentation::TrackSubmenu, window, cx);
+    }
+
+    pub(in crate::ui) fn close_track_like_destinations(&mut self) {
+        if let Some(dialog) = self
+            .likes
+            .dialog
+            .take_if(|dialog| dialog.presentation == Presentation::TrackSubmenu)
+        {
+            self.likes.loading.remove(&dialog.subject.identity);
+        }
+    }
+
+    fn open_like_picker(
+        &mut self,
+        subject: Subject,
+        recordings: Vec<Subject>,
+        presentation: Presentation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.disconnecting() || self.is_settings_login() {
             return;
+        }
+        let quick = presentation == Presentation::Hidden;
+        let modal = presentation == Presentation::Modal;
+        if presentation == Presentation::TrackSubmenu {
+            self.likes.loading.remove(&subject.identity);
         }
         let pending_read = self.likes.loading.contains_key(&subject.identity);
         let pending_write = self.likes.has_pending(&subject.identity);
         if quick && (pending_read || pending_write) {
             return;
         }
-        if !quick
+        if presentation != Presentation::TrackSubmenu
+            && !quick
             && (pending_read || pending_write)
             && let Some(dialog) = self.likes.dialog.as_mut()
             && dialog.subject.identity == subject.identity
         {
-            dialog.visible = true;
-            self.focus_likes(window, cx);
+            dialog.presentation = presentation;
+            if modal {
+                self.focus_likes(window, cx);
+            }
             cx.notify();
             return;
         }
         self.likes.dialog = Some(Dialog {
             subject: subject.clone(),
-            visible: !quick,
+            presentation,
             return_focus: window.focused(cx),
             choices: None,
             named_errors: self
@@ -279,7 +338,7 @@ impl MainView {
             search: None,
             status_checks: BTreeMap::new(),
         });
-        if !quick {
+        if modal {
             self.focus_likes(window, cx);
         }
         if pending_read {
@@ -292,7 +351,11 @@ impl MainView {
             let result = crate::runtime::database()
                 .spawn(move || {
                     let store = Store::open_default().map_err(|error| error.to_string())?;
-                    likes::destinations(&store, &requested)
+                    if recordings.is_empty() {
+                        likes::destinations(&store, &requested)
+                    } else {
+                        likes::destinations_for_recordings(&store, &requested, &recordings)
+                    }
                 })
                 .await;
             let _ = view.update_in(cx, |view, window, cx| {
@@ -323,8 +386,10 @@ impl MainView {
             Err(error) => {
                 if let Some(dialog) = current {
                     dialog.error = Some(error);
-                    dialog.visible = true;
-                    self.focus_likes(window, cx);
+                    if dialog.presentation != Presentation::TrackSubmenu {
+                        dialog.presentation = Presentation::Modal;
+                        self.focus_likes(window, cx);
+                    }
                 }
                 return;
             }
@@ -340,7 +405,7 @@ impl MainView {
             .likes
             .dialog
             .as_ref()
-            .is_some_and(|dialog| dialog.visible)
+            .is_some_and(|dialog| dialog.presentation != Presentation::Hidden)
         {
             self.check_unknown_like_marks(cx);
         }
@@ -375,7 +440,10 @@ impl MainView {
             && let Some(dialog) = self.likes.dialog.as_mut()
             && dialog.subject.identity == subject.identity
         {
-            dialog.visible = true;
+            if dialog.presentation == Presentation::TrackSubmenu {
+                return;
+            }
+            dialog.presentation = Presentation::Modal;
             self.focus_likes(window, cx);
         }
         if new_value {
@@ -472,6 +540,7 @@ impl MainView {
                     match staged {
                         Ok(intent) => {
                             let mut retries = LIKE_RATE_LIMIT_RETRIES;
+                            let mut wait_until = None;
                             loop {
                                 let subject = subject.clone();
                                 let intent = intent.clone();
@@ -489,20 +558,30 @@ impl MainView {
                                         )
                                     })
                                     .await;
-                                let Some(retry_at) = result
-                                    .as_ref()
-                                    .err()
-                                    .and_then(|error| error.retry_at)
-                                    .filter(|_| retries > 0 && !flag.load(Ordering::Relaxed))
-                                else {
-                                    break result.map_err(|error| error.message);
+                                let error = match result {
+                                    Ok(change) => break Ok(change),
+                                    Err(error) => error,
                                 };
+                                let Some(retry_at) = error.retry_at else {
+                                    break Err(error.message);
+                                };
+                                let deadline = *wait_until
+                                    .get_or_insert_with(|| Instant::now() + LIKE_RATE_LIMIT_WAIT);
+                                if flag.load(Ordering::Relaxed) {
+                                    break Err(error.message);
+                                }
+                                if retries == 0 || retry_at > deadline {
+                                    break Err(
+                                        "Spotify ограничил запросы. Изменение отложено до следующей проверки подключения."
+                                            .into(),
+                                    );
+                                }
                                 retries -= 1;
                                 let _ = view.update(cx, |view, cx| {
                                     if let Some(write) = view.likes.writes.get_mut(&tracked)
                                         && Arc::ptr_eq(&write.work.cancelled, &cancelled_for_result)
                                     {
-                                        write.waiting_for_spotify = true;
+                                        write.retry_at = Some(retry_at);
                                         cx.notify();
                                     }
                                 });
@@ -515,10 +594,26 @@ impl MainView {
                                     cx.background_executor()
                                         .timer(remaining.min(Duration::from_secs(1)))
                                         .await;
+                                    let _ = view.update(cx, |view, cx| {
+                                        if view.likes.dialog.as_ref().is_some_and(|dialog| {
+                                            dialog.presentation != Presentation::Hidden
+                                                && dialog.subject.identity == tracked.0
+                                        }) {
+                                            cx.notify();
+                                        }
+                                    });
                                 }
                                 if flag.load(Ordering::Relaxed) {
-                                    break result.map_err(|error| error.message);
+                                    break Err(error.message);
                                 }
+                                let _ = view.update(cx, |view, cx| {
+                                    if let Some(write) = view.likes.writes.get_mut(&tracked)
+                                        && Arc::ptr_eq(&write.work.cancelled, &cancelled_for_result)
+                                    {
+                                        write.retry_at = None;
+                                        cx.notify();
+                                    }
+                                });
                             }
                         }
                         Err(error) => Err(error),
@@ -561,8 +656,8 @@ impl MainView {
                 if let Err(error) = result {
                     if let Some(dialog) = updated {
                         dialog.named_errors.insert(finished_row.provider, error);
-                        if !dialog.visible {
-                            dialog.visible = true;
+                        if dialog.presentation == Presentation::Hidden {
+                            dialog.presentation = Presentation::Modal;
                             view.focus_likes(window, cx);
                         }
                     } else {
@@ -616,7 +711,7 @@ impl MainView {
                 profile,
                 liked,
                 staging,
-                waiting_for_spotify: false,
+                retry_at: None,
             },
         );
         self.update_player_favorite(cx);

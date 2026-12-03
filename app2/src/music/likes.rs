@@ -149,6 +149,14 @@ pub(crate) fn timestamp_ms() -> i64 {
 }
 
 pub(crate) fn destinations(store: &Store, subject: &Subject) -> Result<Vec<Destination>, String> {
+    destinations_for_recordings(store, subject, &[])
+}
+
+pub(crate) fn destinations_for_recordings(
+    store: &Store,
+    subject: &Subject,
+    recordings: &[Subject],
+) -> Result<Vec<Destination>, String> {
     let local = store.local_like(&subject.identity).map_err(message)?;
     let mut destinations = vec![Destination {
         provider: None,
@@ -198,7 +206,17 @@ pub(crate) fn destinations(store: &Store, subject: &Subject) -> Result<Vec<Desti
                     })
                 })
             };
-            let Some(reference) = native.or_else(|| references.next()).or_else(confirmed) else {
+            let member = recordings.iter().find(|member| {
+                member.identity.provider == Some(provider)
+                    && member.identity.profile.as_deref() == Some(&profile)
+                    && member.identity.reference().is_some()
+            });
+            let Some(reference) = member
+                .and_then(|member| member.identity.reference())
+                .or(native)
+                .or_else(|| references.next())
+                .or_else(confirmed)
+            else {
                 return Ok(State::Unmatched);
             };
             let snapshot = liked_snapshot(store, &account, &region).map_err(message)?;
@@ -208,10 +226,11 @@ pub(crate) fn destinations(store: &Store, subject: &Subject) -> Result<Vec<Desti
             let liked = store
                 .remote_like_override(&account, &reference.id)
                 .map_err(message)?
+                .or_else(|| member.map(|_| true))
                 .or_else(|| snapshot.as_ref().map(|_| native_saved.is_some()));
             let recording = Arc::new(Match {
                 track: native_saved.unwrap_or_else(|| {
-                    let mut track = subject.track.clone();
+                    let mut track = member.unwrap_or(subject).track.clone();
                     track.id = reference.id.clone();
                     track.media = Some(Media::Provider {
                         provider,
