@@ -32,6 +32,23 @@ pub(super) struct Pending {
 }
 
 impl Driver {
+    pub(super) fn transition_source(&mut self, entry: QueueEntry, source: Resolved) {
+        let started_at = Instant::now();
+        self.dlna.local_entry = (source.source == SoundSource::LocalFile).then(|| entry.clone());
+        self.frame.soloist_setup_required = false;
+        self.frame.sound.reason = Some(source.reason);
+        self.opening = Some(started_at);
+        self.pending = Some(Pending {
+            entry,
+            started_at,
+            selected: Some((source.candidate, source.source)),
+            rejected: Vec::new(),
+            setup_failed: false,
+            prefetched: None,
+            downloading: false,
+        });
+    }
+
     pub(super) fn open(
         &mut self,
         entry: QueueEntry,
@@ -253,5 +270,31 @@ impl Driver {
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{playback::tests::entry, playlist::Media};
+
+    #[test]
+    fn promoted_source_replaces_the_dlna_local_entry_and_clears_it_for_cache() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let track = entry(1, Some(Media::File(file.path().to_path_buf())));
+        let mut source = resolve::local_file(&track).unwrap().unwrap();
+        let mut driver = Driver::default();
+        driver.dlna.local_entry = Some(entry(0, None));
+
+        driver.transition_source(track, source.clone());
+        assert_eq!(
+            driver.dlna.local_entry.as_ref().map(|entry| entry.index),
+            Some(1)
+        );
+
+        source.source = SoundSource::Cached;
+        source.candidate = Candidate::Cached(file.path().to_path_buf());
+        driver.transition_source(entry(2, None), source);
+        assert!(driver.dlna.local_entry.is_none());
     }
 }

@@ -24,6 +24,8 @@ fn windows_reopens_after_libmpv_shutdown() {
 
     let load = || Command::Load {
         requested_at: Instant::now(),
+        transition_preferences: Default::default(),
+        automatic: false,
         entry: Box::new(QueueEntry {
             playlist_revision: None,
             recommendations: Vec::new(),

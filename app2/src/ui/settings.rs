@@ -5,6 +5,7 @@ mod genius;
 mod integrations;
 #[cfg(feature = "capture")]
 mod shader_debug;
+mod sound;
 mod sound_downloads;
 mod visual;
 
@@ -38,13 +39,15 @@ pub(super) use genius::GeniusSettings;
 pub(super) use integrations::IntegrationControls;
 #[cfg(feature = "capture")]
 pub(super) use shader_debug::ShaderDebug;
+pub(super) use sound::SoundSettings;
 pub(super) use sound_downloads::SoundDownloadSettings;
 
-const SETTINGS_SECTIONS: [(&str, &str, isize); 4] = [
+const SETTINGS_SECTIONS: [(&str, &str, isize); 5] = [
     ("settings-connections", "Подключения", 30),
     ("settings-library", "Библиотека и тексты", 699),
     ("settings-integrations", "Интеграции", 729),
     ("settings-appearance", "Оформление", 759),
+    ("settings-sound", "Звук", 1_100),
 ];
 type SectionOffset = Rc<Cell<Option<Pixels>>>;
 
@@ -67,7 +70,8 @@ impl MainView {
         let glass = self.glass_controls(cx);
         let palette = theme(cx);
         let gap = px(if compact { space::LG } else { space::SECTION });
-        let anchors: [SectionOffset; 4] = std::array::from_fn(|_| SectionOffset::default());
+        let anchors: [SectionOffset; SETTINGS_SECTIONS.len()] =
+            std::array::from_fn(|_| SectionOffset::default());
         let section_size = if compact { 20. } else { text::SECTION_TITLE };
         let title_size = if compact {
             tokens::text::PAGE_TITLE_COMPACT
@@ -163,13 +167,24 @@ impl MainView {
                         .gap(px(8.))
                         .child(self.settings_section_heading(3, section_size, &anchors[3], cx))
                         .child(self.appearance_settings(compact, window, cx)),
+                )
+                .child(
+                    div()
+                        .border_t_1()
+                        .border_color(palette.border())
+                        .pt(px(if compact { 14. } else { 24. }))
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(self.settings_section_heading(4, section_size, &anchors[4], cx))
+                        .child(self.sound_settings(interactive, cx)),
                 ),
         )
     }
 
     fn settings_shortcuts(
         &self,
-        anchors: &[SectionOffset; 4],
+        anchors: &[SectionOffset; SETTINGS_SECTIONS.len()],
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let glass = self.glass_controls(cx);

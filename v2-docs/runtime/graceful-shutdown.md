@@ -9,6 +9,7 @@ sources:
   - app2/src/ui/appearance.rs
   - app2/src/ui/integrations.rs
   - app2/src/ui/panel.rs
+  - app2/src/ui/settings/sound.rs
   - app2/src/ui/likes.rs
   - app2/src/ui/workspace/pins/commands.rs
   - app2/src/ui/music/collections/views.rs
@@ -65,6 +66,10 @@ const SHUTDOWN_LOCAL_GRACE: Duration = Duration::from_secs(7);
   каналы панели. Поток отбрасывает ожидающий снимок, завершает уже начатый
   вызов, отписывается от SMTC и освобождает WinRT. GPUI асинхронно ждёт
   завершения и затем снимает окно через `cx.defer` и `window.remove_window()`.
+- Для настроек звука закрытие ждёт выполняемое сохранение или повтор записи
+  в журнале. Загрузка настроек и уже полученная квитанция ожидающей записи
+  сами по себе не задерживают закрытие. Квитанция сохраняет возможность
+  повторить применение записи.
   Буферизованные команды панели после закрытия канала игнорируются.
 - `SHUTDOWN_GRACE` ограничивает ожидание удалённых лайков и авторизации
   `SignIn`/`Connect`. Запрос помечает переход к записи под тем же мьютексом,

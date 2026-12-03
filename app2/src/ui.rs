@@ -398,7 +398,8 @@ pub struct MainView {
     genius_settings: settings::GeniusSettings,
     integrations: gpui::Entity<Integrations>,
     integration_controls: settings::IntegrationControls,
-    settings_sections: [FocusHandle; 4],
+    settings_sections: [FocusHandle; 5],
+    sound_settings: settings::SoundSettings,
     scroll: ScrollHandle,
     started: Instant,
     /// The first painted frame is the splash; see [`MainView::splash`].
@@ -652,6 +653,7 @@ impl MainView {
             #[cfg(feature = "capture")]
             editorial_gallery_tab: 0,
             sound_download_settings: settings::SoundDownloadSettings::default(),
+            sound_settings: settings::SoundSettings::new(cx),
             genius_settings: settings::GeniusSettings::new(cx),
             integrations,
             integration_controls: settings::IntegrationControls::new(cx),
@@ -693,6 +695,7 @@ impl MainView {
             });
             window.focus(&view.focus, cx);
             view.load_like_defaults(cx);
+            view.load_sound_settings(cx);
             view.load_saved_panel(cx);
             view.load_pins(cx);
             cx.spawn(async move |view, cx| {

@@ -113,3 +113,339 @@ fn setup_retry_loads_the_same_queue_occurrence_at_its_last_position() {
         command: Command::Load { entry, position: 42.5, .. }, ..
     }) if entry.index == 3 && entry.track.id == track_id));
 }
+
+fn transition_playback() -> (
+    Playback,
+    mpsc::Receiver<super::Message>,
+    async_channel::Sender<Frame>,
+) {
+    use super::super::tests::entry;
+    use super::{Arc, SoundSource};
+    use crate::playlist::Media;
+
+    let (commands, requests) = mpsc::channel();
+    let (output, frames) = async_channel::bounded(1);
+    let mut playback = Playback {
+        worker: Some(Worker {
+            commands,
+            frames,
+            signals: Arc::default(),
+            stopped: mpsc::channel().1,
+        }),
+        frame: Frame {
+            status: Status::Playing,
+            source: Some(SoundSource::LocalFile),
+            ..Frame::default()
+        },
+        ..Playback::default()
+    };
+    playback.queue.replace(
+        (0..3)
+            .map(|index| {
+                entry(
+                    index,
+                    Some(Media::File(format!("track-{index}.flac").into())),
+                )
+            })
+            .collect(),
+        0,
+    );
+    playback.report_start();
+    (playback, requests, output)
+}
+
+#[test]
+fn completed_handoff_reports_both_tracks_and_advances_after_adoption() {
+    use super::super::{ListeningPhase, transitions::TransitionHandoff};
+    use super::{Command, Duration, Message, PollChange, SoundSource};
+
+    let (mut playback, requests, output) = transition_playback();
+    assert_eq!(playback.take_sound_started().unwrap().entry.index, 0);
+
+    let finished = Frame {
+        completed: true,
+        position: 0.4,
+        duration: Some(0.4),
+        listened: Duration::from_millis(400),
+        source: Some(SoundSource::LocalFile),
+        ..Frame::default()
+    };
+    output
+        .try_send(Frame {
+            handoff: Some(TransitionHandoff {
+                entry_id: playback.queue.at(1).unwrap().0,
+                outgoing_position: 20.,
+                outgoing_listened: Duration::from_secs(20),
+            }),
+            ..finished.clone()
+        })
+        .unwrap();
+    assert_eq!(playback.poll(), PollChange::Transport);
+    assert_eq!(playback.current().unwrap().index, 1);
+    let completion = playback.take_completed_listening().unwrap();
+    assert!(matches!(completion.phase, ListeningPhase::Ended));
+    assert_eq!((completion.generation, completion.position), (0, 20.));
+    let started = playback.take_sound_started().unwrap();
+    assert_eq!((started.generation, started.entry.index), (1, 1));
+    assert!(playback.needs_poll());
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Message::Request {
+            generation: 1,
+            command: Command::AdoptTransition,
+            ..
+        })
+    ));
+
+    output
+        .try_send(Frame {
+            generation: 1,
+            sequence: playback.sequence,
+            ..finished
+        })
+        .unwrap();
+    assert_eq!(playback.poll(), PollChange::Transport);
+    let completion = playback.take_completed_listening().unwrap();
+    assert_eq!((completion.generation, completion.position), (1, 0.4));
+    assert_eq!(playback.current().unwrap().index, 2);
+    assert!(requests.try_iter().any(|message| matches!(
+        message,
+        Message::Request {
+            generation: 2,
+            command: Command::Load { entry, .. },
+            ..
+        } if entry.index == 2
+    )));
+}
+
+#[test]
+fn deadline_halted_handoff_resumes_the_incoming_track_at_its_stopped_position() {
+    use super::super::transitions::TransitionHandoff;
+    use super::{Command, Duration, Message, PollChange, SoundSource};
+
+    let (mut playback, requests, output) = transition_playback();
+    output
+        .try_send(Frame {
+            handoff: Some(TransitionHandoff {
+                entry_id: playback.queue.at(1).unwrap().0,
+                outgoing_position: 20.,
+                outgoing_listened: Duration::from_secs(20),
+            }),
+            position: 12.5,
+            source: Some(SoundSource::LocalFile),
+            sleep_halted: true,
+            ..Frame::default()
+        })
+        .unwrap();
+    assert_eq!(playback.poll(), PollChange::Transport);
+    assert_eq!(playback.current().unwrap().index, 1);
+    assert!(playback.dormant());
+
+    playback.toggle_pause();
+    assert!(requests.try_iter().any(|message| matches!(
+        message,
+        Message::Request {
+            command: Command::Load { entry, position: 12.5, automatic: false, .. },
+            ..
+        } if entry.index == 1
+    )));
+}
+
+#[test]
+fn blocked_repeat_all_disowns_removed_track_across_later_worker_frames() {
+    use super::super::Repeat;
+    use super::{Command, Duration, Message, PollChange, SoundSource, Status};
+
+    let (mut playback, requests, output) = transition_playback();
+    assert_eq!(playback.take_sound_started().unwrap().entry.index, 0);
+    playback.play_queued(2);
+    playback.repeat = Repeat::All;
+    let generation = playback.generation();
+    let outgoing = Frame {
+        generation,
+        sequence: playback.sequence,
+        source: Some(SoundSource::LocalFile),
+        status: Status::Playing,
+        position: 72.,
+        duration: Some(73.),
+        listened: Duration::from_secs(60),
+        seek_revision: 3,
+        ..Frame::default()
+    };
+    output.try_send(outgoing.clone()).unwrap();
+    assert_eq!(playback.poll(), PollChange::Transport);
+    assert_eq!(playback.take_sound_started().unwrap().entry.index, 2);
+    let finished = Frame {
+        status: Status::Idle,
+        position: 73.,
+        completed: true,
+        ..outgoing
+    };
+    output.try_send(finished.clone()).unwrap();
+    assert_eq!(playback.poll(), PollChange::Transport);
+    assert_eq!(playback.take_completed_listening().unwrap().position, 73.);
+    assert_eq!(playback.current().unwrap().index, 0);
+    assert!(requests.try_iter().any(|message| matches!(
+        message,
+        Message::Request {
+            command: Command::Load { entry, automatic: true, .. },
+            ..
+        } if entry.index == 0
+    )));
+    assert!(playback.clear_upcoming(playback.queue_revision()));
+    assert!(!playback.has_queued_next());
+
+    let blocked = Frame {
+        generation: playback.generation(),
+        sequence: playback.sequence,
+        sleep_blocked_load: true,
+        sleep_halted: true,
+        ..finished
+    };
+    for (offset, volume, error) in [(0, 0.6, None), (1, 0.7, Some("Output confirmation failed"))] {
+        output
+            .try_send(Frame {
+                sequence: blocked.sequence + offset,
+                volume,
+                error: error.map(str::to_owned),
+                ..blocked.clone()
+            })
+            .unwrap();
+        assert_eq!(playback.poll(), PollChange::Transport);
+        assert_eq!(playback.current().unwrap().index, 0);
+        assert_eq!(playback.status(), &Status::Idle);
+        assert_eq!(playback.position(), 0.);
+        assert_eq!(playback.duration(), None);
+        assert_eq!(playback.sound_source(), None);
+        assert_eq!(playback.frame.seek_revision, 0);
+        assert_eq!(playback.frame.listened, Duration::ZERO);
+        assert_eq!(playback.frame.error.as_deref(), error);
+        assert!(!playback.frame.completed && playback.frame.sleep_halted);
+        assert_eq!(playback.volume(), volume);
+        assert!(playback.take_sound_started().is_none());
+        assert!(playback.take_completed_listening().is_none());
+    }
+
+    playback.toggle_pause();
+    assert!(requests.try_iter().any(|message| matches!(
+        message,
+        Message::Request {
+            command: Command::Load { entry, position: 0., automatic: false, .. },
+            ..
+        } if entry.index == 0
+    )));
+}
+
+#[test]
+fn end_timer_follows_an_already_committed_handoff_and_stops_before_c() {
+    use super::super::transitions::TransitionHandoff;
+    use super::{Command, Duration, Message, PollChange, SleepTimer};
+
+    let (mut playback, requests, output) = transition_playback();
+    let completed = Frame {
+        completed: true,
+        ..Frame::default()
+    };
+    output
+        .try_send(Frame {
+            handoff: Some(TransitionHandoff {
+                entry_id: playback.queue.at(1).unwrap().0,
+                outgoing_position: 20.,
+                outgoing_listened: Duration::from_secs(20),
+            }),
+            ..completed.clone()
+        })
+        .unwrap();
+    playback.sleep_at_track_end();
+    assert_eq!(
+        playback.sleep_timer(),
+        Some(SleepTimer::TrackEnd { generation: 0 })
+    );
+    assert_eq!(playback.poll(), PollChange::Transport);
+    assert_eq!(playback.current().unwrap().index, 1);
+    assert_eq!(
+        playback.sleep_timer(),
+        Some(SleepTimer::TrackEnd { generation: 1 })
+    );
+
+    let sequence = requests
+        .try_iter()
+        .find_map(|message| match message {
+            Message::Request {
+                sequence,
+                generation: 1,
+                command: Command::SetSleepTimer(Some(SleepTimer::TrackEnd { generation: 1 })),
+            } => Some(sequence),
+            _ => None,
+        })
+        .expect("timer rebind to confirmed track");
+    output
+        .try_send(Frame {
+            generation: 1,
+            sequence: sequence - 1,
+            ..completed.clone()
+        })
+        .unwrap();
+    assert_eq!(playback.poll(), PollChange::None);
+    assert_eq!(playback.current().unwrap().index, 1);
+
+    output
+        .try_send(Frame {
+            generation: 1,
+            sequence,
+            sleep_halted: true,
+            ..completed
+        })
+        .unwrap();
+    assert_eq!(playback.poll(), PollChange::Transport);
+    assert_eq!(playback.current().unwrap().index, 1);
+    assert!(playback.sleep_timer().is_none());
+    assert!(!requests.try_iter().any(|message| matches!(
+        message,
+        Message::Request {
+            command: Command::Load { .. },
+            ..
+        }
+    )));
+}
+
+#[test]
+fn explicit_selection_cancels_end_timer_even_with_an_old_handoff_queued() {
+    use super::super::transitions::TransitionHandoff;
+    use super::{Command, Duration, Message, PollChange};
+
+    let (mut playback, requests, output) = transition_playback();
+    playback.sleep_at_track_end();
+    output
+        .try_send(Frame {
+            handoff: Some(TransitionHandoff {
+                entry_id: playback.queue.at(1).unwrap().0,
+                outgoing_position: 20.,
+                outgoing_listened: Duration::from_secs(20),
+            }),
+            ..Frame::default()
+        })
+        .unwrap();
+    playback.next();
+
+    assert_eq!(playback.poll(), PollChange::None);
+    assert_eq!(playback.current().unwrap().index, 1);
+    assert!(playback.sleep_timer().is_none());
+    let messages: Vec<_> = requests.try_iter().collect();
+    assert!(messages.iter().any(|message| matches!(
+        message,
+        Message::Request {
+            generation: 1,
+            command: Command::Load { entry, .. },
+            ..
+        } if entry.index == 1
+    )));
+    assert!(messages.iter().all(|message| !matches!(
+        message,
+        Message::Request {
+            generation: 1,
+            command: Command::AdoptTransition | Command::SetSleepTimer(_),
+            ..
+        }
+    )));
+}

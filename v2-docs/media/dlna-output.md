@@ -17,6 +17,7 @@ depends_on:
   - runtime.executors
 used_by:
   - gui.interaction
+  - media.desktop-sound
   - quality.testing-strategy
   - quality.user-actions
 ---

@@ -101,6 +101,7 @@ fn playback_highlights_one_occurrence_of_the_same_order() {
         continuation: None,
         sound_source: None,
         audio_quality: None,
+        equalizer_output: None,
     };
     assert!(!playing.highlights(&key, old.revision, 0));
     assert!(playing.highlights(&key, cache.get(&key).unwrap().revision, 2));

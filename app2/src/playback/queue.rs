@@ -313,6 +313,17 @@ impl Queue {
         true
     }
 
+    pub(super) fn select_entry(&mut self, id: usize) -> bool {
+        let Some(index) = self
+            .order
+            .iter()
+            .position(|&index| self.entries[index].id == id)
+        else {
+            return false;
+        };
+        self.select(index)
+    }
+
     pub(super) fn next(&self, repeat: bool) -> Option<usize> {
         let next = self.cursor.map_or(0, |cursor| cursor + 1);
         if next < self.order.len() {

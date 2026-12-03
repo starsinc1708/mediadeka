@@ -308,6 +308,7 @@ impl MainView {
             || self.appearance_writes.is_saving()
             || self.likes.is_writing_local()
             || self.sound_download_settings.saving
+            || self.sound_settings.is_saving()
             || self.integrations.read(cx).is_saving()
             || self.genius_settings.is_saving()
             || self.lyrics.read(cx).is_writing()

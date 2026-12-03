@@ -1,0 +1,99 @@
+use rusqlite::{Connection, OptionalExtension};
+
+use crate::playback::SoundPreferences;
+
+use super::{Result, Store, StoreError};
+
+pub(super) const MIGRATION: &str = "
+    CREATE TABLE sound_preferences (
+        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+        payload TEXT NOT NULL
+    ) STRICT;";
+
+impl Store {
+    pub(crate) fn sound_preferences(&self) -> Result<SoundPreferences> {
+        let payload: Option<String> = self
+            .connect()?
+            .query_row("SELECT payload FROM sound_preferences", [], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        let preferences: SoundPreferences = payload
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?
+            .unwrap_or_default();
+        preferences
+            .validate()
+            .map_err(|_| StoreError::InvalidData)?;
+        Ok(preferences)
+    }
+
+    pub(super) fn set_sound_preferences_in(
+        connection: &Connection,
+        preferences: &SoundPreferences,
+    ) -> Result<()> {
+        connection.execute(
+            "INSERT INTO sound_preferences (singleton, payload) VALUES (1, ?1)
+             ON CONFLICT (singleton) DO UPDATE SET payload = excluded.payload",
+            [serde_json::to_string(preferences)?],
+        )?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn sound_preferences_reopen_with_exact_device_assignments() {
+    use crate::{playback::EqBand, storage::LocalChange};
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    assert_eq!(
+        store.sound_preferences().unwrap(),
+        SoundPreferences::default()
+    );
+
+    let mut preferences = SoundPreferences::default();
+    preferences.transitions.crossfade_secs = 3;
+    let mut bands = EqBand::FLAT;
+    bands[0].gain_db = 6.0;
+    preferences
+        .equalizer
+        .presets
+        .insert("Наушники".into(), bands);
+    preferences
+        .equalizer
+        .outputs
+        .insert("pulse/lab".into(), "Наушники".into());
+    store
+        .write_local_change(LocalChange::SoundPreferences(preferences.clone()))
+        .unwrap();
+
+    let reopened = Store::open(directory.path()).unwrap();
+    assert_eq!(reopened.sound_preferences().unwrap(), preferences);
+    preferences
+        .equalizer
+        .outputs
+        .insert("auto".into(), "Удалённый пресет".into());
+    assert!(matches!(
+        reopened.write_local_change(LocalChange::SoundPreferences(preferences)),
+        Err(StoreError::InvalidData)
+    ));
+    assert_eq!(
+        reopened
+            .sound_preferences()
+            .unwrap()
+            .equalizer
+            .preset_for("pulse/lab"),
+        Some("Наушники")
+    );
+    assert_eq!(
+        reopened
+            .sound_preferences()
+            .unwrap()
+            .equalizer
+            .preset_for("auto"),
+        None
+    );
+}

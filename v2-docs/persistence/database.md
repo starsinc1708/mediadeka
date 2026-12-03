@@ -14,11 +14,13 @@ sources:
   - app2/src/storage/playlists/imports/cache.rs
   - app2/src/storage/queue_resume.rs
   - app2/src/storage/sound_cache.rs
+  - app2/src/storage/sound_preferences.rs
   - app2/src/storage/video_resume.rs
 depends_on: []
 used_by:
   - runtime.graceful-shutdown
   - media.local-library
+  - media.desktop-sound
   - media.local-video
   - gui.navigation
   - gui.interaction
@@ -31,7 +33,7 @@ used_by:
 ## Responsibility
 
 Хранить аккаунты, маршрут, историю, плейлисты, избранное, панель, кэш аудио
-и оформление в одном профиле SQLite.
+и настройки оформления и звука в одном профиле SQLite.
 
 ## Contracts
 
@@ -48,6 +50,11 @@ journal_mode = WAL;
 ## Invariants
 
 - Схема append-only; более новая версия БД даёт `StoreError::NewerVersion`.
+- Таблица `sound_preferences` содержит одну запись JSON в `STRICT`-схеме.
+  До первой настройки действует профиль по умолчанию. Запись проходит
+  валидацию и сохраняется целиком через `LocalChange::SoundPreferences` на
+  исполнителе БД. Настройки входят в журнал локальных изменений и выполненные
+  изменения сохраняются при штатном завершении приложения.
 - Таблицы `STRICT` с CHECK-ограничениями; внешние ключи включены.
 - Записи выполняются в транзакции `Immediate`.
 - `account_source` допускает один подключённый профиль на площадку.
