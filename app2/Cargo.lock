@@ -196,6 +196,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 
 [[package]]
+name = "arc-swap"
+version = "1.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "arg_enum_proc_macro"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -954,7 +963,7 @@ dependencies = [
 [[package]]
 name = "collections"
 version = "0.1.0"
-source = "git+https://github.com/starsinc1708/mediadeka.git?rev=e08fe879bc925c847a727494f2f2cc393e86aad0#e08fe879bc925c847a727494f2f2cc393e86aad0"
+source = "git+https://github.com/starsinc1708/mediadeka.git?rev=af0cc28193ba62dc5377a6e95d04f7a47634e7bc#af0cc28193ba62dc5377a6e95d04f7a47634e7bc"
 dependencies = [
  "gpui_util",
  "indexmap",
@@ -1433,7 +1442,7 @@ dependencies = [
 [[package]]
 name = "derive_refineable"
 version = "0.1.0"
-source = "git+https://github.com/starsinc1708/mediadeka.git?rev=e08fe879bc925c847a727494f2f2cc393e86aad0#e08fe879bc925c847a727494f2f2cc393e86aad0"
+source = "git+https://github.com/starsinc1708/mediadeka.git?rev=af0cc28193ba62dc5377a6e95d04f7a47634e7bc#af0cc28193ba62dc5377a6e95d04f7a47634e7bc"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2385,7 +2394,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.2.2"
-source = "git+https://github.com/starsinc1708/mediadeka.git?rev=e08fe879bc925c847a727494f2f2cc393e86aad0#e08fe879bc925c847a727494f2f2cc393e86aad0"
+source = "git+https://github.com/starsinc1708/mediadeka.git?rev=af0cc28193ba62dc5377a6e95d04f7a47634e7bc#af0cc28193ba62dc5377a6e95d04f7a47634e7bc"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2455,7 +2464,7 @@ dependencies = [
 [[package]]
 name = "gpui_apple"
 version = "0.1.0"
-source = "git+https://github.com/starsinc1708/mediadeka.git?rev=e08fe879bc925c847a727494f2f2cc393e86aad0#e08fe879bc925c847a727494f2f2cc393e86aad0"
+source = "git+https://github.com/starsinc1708/mediadeka.git?rev=af0cc28193ba62dc5377a6e95d04f7a47634e7bc#af0cc28193ba62dc5377a6e95d04f7a47634e7bc"
 dependencies = [
  "anyhow",
  "async-task",
@@ -2496,7 +2505,7 @@ dependencies = [
 [[package]]
 name = "gpui_linux"
 version = "0.1.0"
-source = "git+https://github.com/starsinc1708/mediadeka.git?rev=e08fe879bc925c847a727494f2f2cc393e86aad0#e08fe879bc925c847a727494f2f2cc393e86aad0"
+source = "git+https://github.com/starsinc1708/mediadeka.git?rev=af0cc28193ba62dc5377a6e95d04f7a47634e7bc#af0cc28193ba62dc5377a6e95d04f7a47634e7bc"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -2540,7 +2549,7 @@ dependencies = [
 [[package]]
 name = "gpui_macos"
 version = "0.1.0"
-source = "git+https://github.com/starsinc1708/mediadeka.git?rev=e08fe879bc925c847a727494f2f2cc393e86aad0#e08fe879bc925c847a727494f2f2cc393e86aad0"
+source = "git+https://github.com/starsinc1708/mediadeka.git?rev=af0cc28193ba62dc5377a6e95d04f7a47634e7bc#af0cc28193ba62dc5377a6e95d04f7a47634e7bc"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -2579,7 +2588,7 @@ dependencies = [
 [[package]]
 name = "gpui_macros"
 version = "0.1.0"
-source = "git+https://github.com/starsinc1708/mediadeka.git?rev=e08fe879bc925c847a727494f2f2cc393e86aad0#e08fe879bc925c847a727494f2f2cc393e86aad0"
+source = "git+https://github.com/starsinc1708/mediadeka.git?rev=af0cc28193ba62dc5377a6e95d04f7a47634e7bc#af0cc28193ba62dc5377a6e95d04f7a47634e7bc"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -2590,7 +2599,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform"
 version = "0.1.0"
-source = "git+https://github.com/starsinc1708/mediadeka.git?rev=e08fe879bc925c847a727494f2f2cc393e86aad0#e08fe879bc925c847a727494f2f2cc393e86aad0"
+source = "git+https://github.com/starsinc1708/mediadeka.git?rev=af0cc28193ba62dc5377a6e95d04f7a47634e7bc#af0cc28193ba62dc5377a6e95d04f7a47634e7bc"
 dependencies = [
  "anyhow",
  "gpui",
@@ -2603,7 +2612,7 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.1.0"
-source = "git+https://github.com/starsinc1708/mediadeka.git?rev=e08fe879bc925c847a727494f2f2cc393e86aad0#e08fe879bc925c847a727494f2f2cc393e86aad0"
+source = "git+https://github.com/starsinc1708/mediadeka.git?rev=af0cc28193ba62dc5377a6e95d04f7a47634e7bc#af0cc28193ba62dc5377a6e95d04f7a47634e7bc"
 dependencies = [
  "schemars",
  "serde",
@@ -2613,7 +2622,7 @@ dependencies = [
 [[package]]
 name = "gpui_util"
 version = "0.1.0"
-source = "git+https://github.com/starsinc1708/mediadeka.git?rev=e08fe879bc925c847a727494f2f2cc393e86aad0#e08fe879bc925c847a727494f2f2cc393e86aad0"
+source = "git+https://github.com/starsinc1708/mediadeka.git?rev=af0cc28193ba62dc5377a6e95d04f7a47634e7bc#af0cc28193ba62dc5377a6e95d04f7a47634e7bc"
 dependencies = [
  "anyhow",
  "log",
@@ -2623,7 +2632,7 @@ dependencies = [
 [[package]]
 name = "gpui_wgpu"
 version = "0.1.0"
-source = "git+https://github.com/starsinc1708/mediadeka.git?rev=e08fe879bc925c847a727494f2f2cc393e86aad0#e08fe879bc925c847a727494f2f2cc393e86aad0"
+source = "git+https://github.com/starsinc1708/mediadeka.git?rev=af0cc28193ba62dc5377a6e95d04f7a47634e7bc#af0cc28193ba62dc5377a6e95d04f7a47634e7bc"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2651,7 +2660,7 @@ dependencies = [
 [[package]]
 name = "gpui_windows"
 version = "0.1.0"
-source = "git+https://github.com/starsinc1708/mediadeka.git?rev=e08fe879bc925c847a727494f2f2cc393e86aad0#e08fe879bc925c847a727494f2f2cc393e86aad0"
+source = "git+https://github.com/starsinc1708/mediadeka.git?rev=af0cc28193ba62dc5377a6e95d04f7a47634e7bc#af0cc28193ba62dc5377a6e95d04f7a47634e7bc"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -2981,7 +2990,7 @@ dependencies = [
 [[package]]
 name = "http_client"
 version = "0.1.0"
-source = "git+https://github.com/starsinc1708/mediadeka.git?rev=e08fe879bc925c847a727494f2f2cc393e86aad0#e08fe879bc925c847a727494f2f2cc393e86aad0"
+source = "git+https://github.com/starsinc1708/mediadeka.git?rev=af0cc28193ba62dc5377a6e95d04f7a47634e7bc#af0cc28193ba62dc5377a6e95d04f7a47634e7bc"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3458,6 +3467,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
+name = "ksni"
+version = "0.3.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d49a7ac89853917f01d75f6bac3e7c8e282ae621dd63fbbfc50fe331304fa580"
+dependencies = [
+ "arc-swap",
+ "crossbeam-queue",
+ "futures-util",
+ "pastey 0.2.3",
+ "serde",
+ "tokio",
+ "zbus 5.19.0",
+]
+
+[[package]]
 name = "kurbo"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3862,12 +3886,14 @@ dependencies = [
  "icu_normalizer",
  "image",
  "javascriptcore-rs",
+ "ksni",
  "libloading",
  "librespot-core",
  "librespot-protocol",
  "lofty",
  "md-5",
  "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-media-player",
  "protobuf",
@@ -5692,7 +5718,7 @@ dependencies = [
 [[package]]
 name = "refineable"
 version = "0.1.0"
-source = "git+https://github.com/starsinc1708/mediadeka.git?rev=e08fe879bc925c847a727494f2f2cc393e86aad0#e08fe879bc925c847a727494f2f2cc393e86aad0"
+source = "git+https://github.com/starsinc1708/mediadeka.git?rev=af0cc28193ba62dc5377a6e95d04f7a47634e7bc#af0cc28193ba62dc5377a6e95d04f7a47634e7bc"
 dependencies = [
  "derive_refineable",
 ]
@@ -6016,7 +6042,7 @@ dependencies = [
 [[package]]
 name = "scheduler"
 version = "0.1.0"
-source = "git+https://github.com/starsinc1708/mediadeka.git?rev=e08fe879bc925c847a727494f2f2cc393e86aad0#e08fe879bc925c847a727494f2f2cc393e86aad0"
+source = "git+https://github.com/starsinc1708/mediadeka.git?rev=af0cc28193ba62dc5377a6e95d04f7a47634e7bc#af0cc28193ba62dc5377a6e95d04f7a47634e7bc"
 dependencies = [
  "async-task",
  "backtrace",
@@ -6617,7 +6643,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "sum_tree"
 version = "0.1.0"
-source = "git+https://github.com/starsinc1708/mediadeka.git?rev=e08fe879bc925c847a727494f2f2cc393e86aad0#e08fe879bc925c847a727494f2f2cc393e86aad0"
+source = "git+https://github.com/starsinc1708/mediadeka.git?rev=af0cc28193ba62dc5377a6e95d04f7a47634e7bc#af0cc28193ba62dc5377a6e95d04f7a47634e7bc"
 dependencies = [
  "heapless",
  "rayon",
@@ -7011,8 +7037,10 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
+ "tracing",
  "windows-sys 0.61.2",
 ]
 
@@ -8933,6 +8961,7 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_repr",
+ "tokio",
  "tracing",
  "uds_windows",
  "uuid",
@@ -9271,7 +9300,7 @@ dependencies = [
 [[package]]
 name = "ztracing"
 version = "0.1.0"
-source = "git+https://github.com/starsinc1708/mediadeka.git?rev=e08fe879bc925c847a727494f2f2cc393e86aad0#e08fe879bc925c847a727494f2f2cc393e86aad0"
+source = "git+https://github.com/starsinc1708/mediadeka.git?rev=af0cc28193ba62dc5377a6e95d04f7a47634e7bc#af0cc28193ba62dc5377a6e95d04f7a47634e7bc"
 dependencies = [
  "tracing",
  "ztracing_macro",
@@ -9280,7 +9309,7 @@ dependencies = [
 [[package]]
 name = "ztracing_macro"
 version = "0.1.0"
-source = "git+https://github.com/starsinc1708/mediadeka.git?rev=e08fe879bc925c847a727494f2f2cc393e86aad0#e08fe879bc925c847a727494f2f2cc393e86aad0"
+source = "git+https://github.com/starsinc1708/mediadeka.git?rev=af0cc28193ba62dc5377a6e95d04f7a47634e7bc#af0cc28193ba62dc5377a6e95d04f7a47634e7bc"
 
 [[package]]
 name = "zune-core"

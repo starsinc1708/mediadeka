@@ -25,6 +25,8 @@ sources:
   - app2/src/playback/dlna/relay.rs
 depends_on: []
 used_by:
+  - gui.desktop-controls
+  - integrations.release-updates
   - architecture.overview
   - runtime.graceful-shutdown
   - gui.navigation
@@ -136,7 +138,8 @@ cx.background_executor().spawn(async move { work() }).await;
 - Linux регистрирует `org.mpris.MediaPlayer2.mediadeka` по пути
   `/org/mpris/MediaPlayer2` в пользовательской шине D-Bus. Воркер
   работает за пределами потока GPUI и принимает только последний
-  снимок плеера. Он публикует изменения статуса, метаданных и
+  снимок плеера. В его Tokio-исполнителе включены таймеры и ввод-вывод
+  для соединения с D-Bus. Воркер публикует изменения статуса, метаданных и
   доступных команд. Свойство `Position` возвращает микросекунды
   без периодических уведомлений. Сигнал `Seeked` передаёт позицию
   при изменении подтверждённой ревизии перемотки

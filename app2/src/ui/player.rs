@@ -3,6 +3,7 @@ mod acceptance;
 mod controls;
 mod fluid_cover;
 mod layout;
+pub(super) mod mini;
 mod panels;
 mod progress;
 mod queue_resume;
@@ -1127,13 +1128,17 @@ impl PlayerBar {
             )
     }
 
+    fn can_toggle_playback(&self) -> bool {
+        !matches!(self.playback.status(), Status::Loading)
+            && !self.playback.video_holds_audio()
+            && (self.current().is_some() || self.playback.can_next())
+    }
+
     fn transport_controls(&self, compact: bool, cx: &Context<Self>) -> Div {
         let status = self.playback.status();
         let playing = matches!(status, Status::Playing);
         let loading = matches!(status, Status::Loading);
-        let enabled = !loading
-            && !self.playback.video_holds_audio()
-            && (self.current().is_some() || self.playback.can_next());
+        let enabled = self.can_toggle_playback();
         let shuffle = self.playback.shuffle();
         let repeat = self.playback.repeat() != Repeat::Off;
         let (repeat_label, repeat_icon) = match self.playback.repeat() {

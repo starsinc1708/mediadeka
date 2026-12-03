@@ -28,6 +28,64 @@ use super::{MainView, Route, SHUTDOWN_GRACE, Store};
 mod queue_resume;
 
 #[test]
+fn tray_transport_preserves_the_pending_queue_restore() {
+    use crate::{
+        playback::{Playback, QueueResume},
+        ui::tray::TrayCommand,
+    };
+
+    let mut fixture = Playback::new();
+    fixture.silent_capture_state(true);
+    let saved = fixture.queue_resume_update(None).unwrap();
+    let restored = QueueResume {
+        plan: (*saved.plan).clone(),
+        progress: saved.progress,
+    };
+
+    let context = gpui::TestAppContext::single();
+    context.update(|cx| {
+        let handle = open_capture_window(
+            cx,
+            CaptureLayout {
+                width: 900.,
+                height: 600.,
+                reduced_motion: true,
+            },
+        )
+        .unwrap();
+        handle
+            .update(cx, |view, window, cx| {
+                view.workspace.startup.waiting_for_frame = true;
+                view.player.update(cx, |bar, _| bar.begin_queue_restore());
+
+                view.handle_tray_command(TrayCommand::Next, window, cx);
+                view.player
+                    .update(cx, |bar, cx| bar.finish_queue_restore(Some(restored), cx));
+
+                let bar = view.player.read(cx);
+                assert!(bar.dormant());
+                assert_eq!(
+                    bar.current().map(|entry| entry.track.title.as_str()),
+                    Some("Track 1")
+                );
+
+                assert!(view.waiting_for_workspace_frame());
+                view.player
+                    .update(cx, |bar, cx| bar.set_silent_capture(true, cx));
+                view.handle_tray_command(TrayCommand::Next, window, cx);
+                assert_eq!(
+                    view.player
+                        .read(cx)
+                        .current()
+                        .map(|entry| entry.track.title.as_str()),
+                    Some("Track 2")
+                );
+            })
+            .unwrap();
+    });
+}
+
+#[test]
 #[ignore = "uses a fresh profile and a native Windows window"]
 fn native_shutdown_closes_when_remote_login_is_still_pending() {
     let profile = PathBuf::from(env::var_os("MEDIADEKA_PROFILE_DIR").unwrap());

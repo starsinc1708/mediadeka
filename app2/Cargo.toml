@@ -43,6 +43,8 @@ libloading = "0.8.9"
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 gtk = "0.18"
 javascriptcore-rs = "1.1.2"
+ksni = { version = "0.3.8", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
 webkit2gtk = { version = "2.0.2", features = ["v2_40"] }
 zbus = { version = "5.19", default-features = false, features = ["async-io"] }
 
@@ -53,6 +55,7 @@ soup3 = "0.5.0"
 block2 = "0.6.2"
 gpui_platform = { workspace = true, features = ["font-kit"] }
 objc2 = "0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSAccessibilityProtocols", "NSButton", "NSControl", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "objc2-core-foundation"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSDictionary", "NSHTTPCookie", "NSObject", "NSProcessInfo", "NSString", "NSURL", "NSURLRequest", "NSUUID", "NSValue"] }
 objc2-media-player = { version = "=0.3.2", default-features = false, features = ["MPMediaItem", "MPNowPlayingInfoCenter", "MPRemoteCommand", "MPRemoteCommandCenter", "MPRemoteCommandEvent", "block2"] }
 security-framework = "3.7.0"
@@ -62,7 +65,7 @@ wry = { version = "0.57.3", default-features = false }
 wasapi = "0.27.0"
 windows = { version = "0.62.2", features = ["Foundation", "Foundation_Collections", "Media", "Media_Control", "Storage_Streams", "Win32_Foundation", "Win32_System_WinRT", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 windows-core = "0.62.2"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Performance", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Performance", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 webview2-com = "0.39.1"
 wry = { version = "0.57.3", default-features = false }
 zip = { version = "9.8.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
@@ -88,5 +91,5 @@ members = [".", "vendor/guise", "xtask"]
 default-members = ["."]
 
 [workspace.dependencies]
-gpui = { git = "https://github.com/starsinc1708/mediadeka.git", rev = "e08fe879bc925c847a727494f2f2cc393e86aad0", default-features = false }
-gpui_platform = { git = "https://github.com/starsinc1708/mediadeka.git", rev = "e08fe879bc925c847a727494f2f2cc393e86aad0", default-features = false }
+gpui = { git = "https://github.com/starsinc1708/mediadeka.git", rev = "af0cc28193ba62dc5377a6e95d04f7a47634e7bc", default-features = false }
+gpui_platform = { git = "https://github.com/starsinc1708/mediadeka.git", rev = "af0cc28193ba62dc5377a6e95d04f7a47634e7bc", default-features = false }

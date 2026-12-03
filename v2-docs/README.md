@@ -65,12 +65,12 @@ cargo build --locked --features capture --example capture-window
 ## Релиз
 
 Пакеты содержат тексты `LICENSE` и `NOTICE` закреплённого форка GPUI
-`e08fe879bc925c847a727494f2f2cc393e86aad0`. В Windows ZIP они лежат в `licenses/`,
+`af0cc28193ba62dc5377a6e95d04f7a47634e7bc`. В Windows ZIP они лежат в `licenses/`,
 в Linux DEB — в `/usr/share/doc/mediadeka/`, в macOS app — в `Contents/Resources/`.
 Файлы лицензии и уведомления используют LF при checkout на каждой платформе.
 Windows ZIP включает `embedded-dxbc`. Флаг записывается в `build-info.json`.
 Скрипт [Build-Release.ps1](../scripts/Build-Release.ps1) использует этот же флаг при сборке.
-[Закреплённый снимок GPUI](https://github.com/starsinc1708/mediadeka/tree/e08fe879bc925c847a727494f2f2cc393e86aad0)
+[Закреплённый снимок GPUI](https://github.com/starsinc1708/mediadeka/tree/af0cc28193ba62dc5377a6e95d04f7a47634e7bc)
 
 [release/](../release/) — готовая сборка: `mediadeka.exe` и `libmpv-2.dll` лежат рядом.
 

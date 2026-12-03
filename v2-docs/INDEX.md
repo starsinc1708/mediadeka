@@ -21,6 +21,7 @@
 - [Контракт провайдеров](integrations/provider-contract.md) — DTO, восстановление, ошибки.
 - [Авторизация](integrations/authentication.md) — ротация refresh-токенов.
 - [HTTP-транспорт](integrations/http-transport.md) — таймауты, rate limiting.
+- [Настольные обновления](integrations/release-updates.md) — версии, заметки и граница проверки установщика.
 - [Soloist](integrations/soloist.md) — запуск, API-ключ, жизненный цикл.
 - [Учётные данные](security/credentials.md) — vault, DLL/URL-границы.
 
@@ -34,6 +35,7 @@
 - [Видео](media/local-video.md) — локальные файлы, TorrServer и восстановление позиции.
 - [Навигация](gui/navigation.md) — маршруты и фоновая каноникализация.
 - [Взаимодействие](gui/interaction.md) — autoscroll, кадры скрытого окна, громкость.
+- [Мини-плеер и системный трей](gui/desktop-controls.md) — отдельное окно, геометрия и команды плеера.
 - [Quality Gates](quality/quality-gates.md)
 - [Стратегия тестирования](quality/testing-strategy.md)
 

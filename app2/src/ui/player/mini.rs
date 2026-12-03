@@ -1,0 +1,743 @@
+use std::time::Duration;
+
+use gpui::{
+    App, AppContext, Bounds, Context, CursorStyle, Decorations, Div, Entity, FontWeight,
+    MouseButton, Pixels, ResizeEdge, Role, Subscription, Task, TitlebarOptions, WeakEntity, Window,
+    WindowBounds, WindowDecorations, WindowHandle, WindowOptions, div, point, prelude::*, px, rgb,
+    size,
+};
+use guise::{ActionIcon, IconName};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+use super::{ControlKind, PlayerBar, PositionChanged};
+use crate::{
+    playback::{Playback, Status},
+    storage::{LocalChange, MiniPlayerGeometry, Store},
+    ui::{
+        MainView, ShiftTab, Tab,
+        components::{
+            music::{compact_control, fluid_cover, time_label},
+            slider::{Slider, slider_in_window},
+        },
+        design_system::{
+            controls,
+            materials::{Interaction, Kind},
+        },
+        fluid_glass::{artwork::Seed, tokens},
+        native,
+    },
+};
+
+const TITLE: &str = "Mediadeka — Мини-плеер";
+const INITIAL_SIZE: (f32, f32) = (420., 184.);
+const MIN_SIZE: (f32, f32) = (320., 160.);
+const SAVE_INTERVAL: Duration = Duration::from_millis(250);
+
+#[derive(Default)]
+pub(in crate::ui) struct MiniPlayerWindow {
+    window: Option<WindowHandle<MiniPlayer>>,
+    geometry: Option<MiniPlayerGeometry>,
+    dirty: bool,
+    writer: Option<Task<()>>,
+}
+
+impl MiniPlayerWindow {
+    pub(in crate::ui) fn restore(&mut self, geometry: Option<MiniPlayerGeometry>) {
+        self.geometry = geometry;
+    }
+
+    pub(in crate::ui) fn is_saving(&self) -> bool {
+        self.writer.is_some()
+    }
+}
+
+impl MainView {
+    pub(in crate::ui) fn show_mini_player(&mut self, parent: &Window, cx: &mut Context<Self>) {
+        if self.shutdown_window.is_some() || self.waiting_for_workspace_frame() {
+            return;
+        }
+        if let Some(window) = self.mini_player.window
+            && window
+                .update(cx, |_, window, _| window.activate_window())
+                .is_ok()
+        {
+            return;
+        }
+
+        let options = mini_player_options(self.mini_player.geometry, parent, cx);
+        let owner = cx.weak_entity();
+        let player = self.player.clone();
+        let result = cx.open_window(options, move |window, cx| {
+            cx.new(|cx| MiniPlayer::new(player, Some(owner), window, cx))
+        });
+        self.mini_player.window = match result {
+            Ok(window) => Some(window),
+            Err(error) => {
+                let notice = format!("Не удалось открыть мини-плеер: {error}");
+                self.player
+                    .update(cx, |player, cx| player.show_notice(notice, cx));
+                None
+            }
+        };
+    }
+
+    pub(in crate::ui) fn checkpoint_mini_player(&mut self, cx: &mut Context<Self>) {
+        let geometry = self.mini_player.window.and_then(|handle| {
+            handle
+                .update(cx, |_, window, cx| window_geometry(window, cx))
+                .ok()
+                .flatten()
+        });
+        self.save_mini_player_geometry(geometry, cx);
+    }
+
+    pub(in crate::ui) fn close_mini_player(&mut self, cx: &mut Context<Self>) {
+        if let Some(window) = self.mini_player.window.take() {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+        }
+    }
+
+    fn save_mini_player_geometry(
+        &mut self,
+        geometry: Option<MiniPlayerGeometry>,
+        cx: &mut Context<Self>,
+    ) {
+        let mini = &mut self.mini_player;
+        if geometry.is_some() && geometry != mini.geometry {
+            mini.geometry = geometry;
+            mini.dirty = true;
+        }
+        if !mini.dirty || mini.writer.is_some() {
+            return;
+        }
+        mini.writer = Some(cx.spawn(async move |owner, cx| {
+            loop {
+                cx.background_executor().timer(SAVE_INTERVAL).await;
+                let Ok(Some(geometry)) = owner.update(cx, |view, _| {
+                    let mini = &mut view.mini_player;
+                    std::mem::take(&mut mini.dirty)
+                        .then_some(mini.geometry)
+                        .flatten()
+                }) else {
+                    break;
+                };
+                let result = crate::runtime::database()
+                    .spawn(move || {
+                        Store::open_default()?
+                            .write_local_change(LocalChange::MiniPlayerGeometry(geometry))?;
+                        Ok::<_, crate::storage::StoreError>(())
+                    })
+                    .await;
+                let Ok(more) = owner.update(cx, |view, _| {
+                    let mini = &mut view.mini_player;
+                    let newer = mini.dirty;
+                    if let Err(error) = result {
+                        eprintln!("Не удалось сохранить геометрию мини-плеера: {error}");
+                        mini.dirty = true;
+                    }
+                    newer
+                }) else {
+                    break;
+                };
+                if !more {
+                    break;
+                }
+            }
+            let _ = owner.update(cx, |view, cx| {
+                view.mini_player.writer = None;
+                view.finish_shutdown(cx);
+            });
+        }));
+    }
+}
+
+struct MiniPlayer {
+    player: Entity<PlayerBar>,
+    owner: Option<WeakEntity<MainView>>,
+    _subscriptions: [Subscription; 4],
+}
+
+impl MiniPlayer {
+    fn new(
+        player: Entity<PlayerBar>,
+        owner: Option<WeakEntity<MainView>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mini = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            let _ = mini.update(cx, |view, cx| view.checkpoint(window, true, cx));
+            true
+        });
+        let subscriptions = [
+            cx.observe(&player, |_, _, cx| cx.notify()),
+            cx.observe_global::<guise::Theme>(|_, cx| cx.notify()),
+            cx.subscribe(&player, |_, _, _: &PositionChanged, cx| cx.notify()),
+            cx.observe_window_bounds(window, |view, window, cx| {
+                view.checkpoint(window, false, cx)
+            }),
+        ];
+        Self {
+            player,
+            owner,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn checkpoint(&self, window: &Window, closed: bool, cx: &mut Context<Self>) {
+        let Some(owner) = &self.owner else {
+            return;
+        };
+        let geometry = window_geometry(window, cx);
+        let _ = owner.update(cx, |view, cx| {
+            if closed {
+                view.mini_player.window = None;
+            }
+            view.save_mini_player_geometry(geometry, cx);
+        });
+    }
+
+    fn transport_button(&self, transport: Transport, cx: &Context<Self>) -> ActionIcon {
+        let player = self.player.read(cx);
+        let (id, label, icon, order, kind) = transport.presentation(player);
+        let enabled = transport.enabled(player);
+        let control = compact_control(id, label, icon, order, enabled, false);
+        kind.editorial_style(control, true, !player.reduced_motion(), cx)
+            .when(enabled, |button| {
+                button.on_click(cx.listener(move |view, _, _, cx| {
+                    view.player
+                        .update(cx, |player, cx| transport.run(player, cx));
+                }))
+            })
+    }
+
+    fn progress(&self, cx: &Context<Self>) -> Div {
+        let player = self.player.read(cx);
+        let playback = &player.playback;
+        let position = player.position();
+        let duration = playback
+            .duration()
+            .filter(|duration| duration.is_finite() && *duration > 0.);
+        let generation = playback.generation();
+        let enabled = playback.seekable() && !playback.video_holds_audio() && duration.is_some();
+        let time_width = |label: &str| px((label.len() as f32 * 7.).max(32.));
+        let duration_label = duration.map_or_else(|| "—".to_owned(), time_label);
+        let position_label = time_label(position);
+        let width = time_width(&duration_label).max(time_width(&position_label));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(tokens::space::XS))
+            .text_size(px(tokens::text::CAPTION))
+            .child(
+                div()
+                    .w(width)
+                    .flex_none()
+                    .text_right()
+                    .child(position_label),
+            )
+            .child(div().flex_1().min_w_0().child(slider_in_window(
+                "mini-player-progress",
+                "Позиция воспроизведения",
+                4,
+                Slider {
+                    value: position,
+                    min: 0.,
+                    max: duration.unwrap_or(0.),
+                    step: 5.,
+                    enabled,
+                },
+                move |view: &mut Self, seconds, _, cx| {
+                    view.player.update(cx, |player, cx| {
+                        if player.playback.generation() == generation
+                            && !player.playback.video_holds_audio()
+                        {
+                            player.seek(seconds, cx);
+                        }
+                    });
+                },
+                cx,
+            )))
+            .child(div().w(width).flex_none().child(duration_label))
+    }
+
+    fn client_titlebar(&self, cx: &Context<Self>) -> Div {
+        div()
+            .h(px(30.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .id("mini-player-drag")
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .pl(px(tokens::space::MD))
+                    .text_size(px(tokens::text::CAPTION))
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+                    .child(TITLE),
+            )
+            .child(
+                ControlKind::Tool
+                    .editorial_style(
+                        compact_control(
+                            "mini-player-close",
+                            "Закрыть мини-плеер",
+                            IconName::X,
+                            5,
+                            true,
+                            false,
+                        ),
+                        true,
+                        false,
+                        cx,
+                    )
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.checkpoint(window, true, cx);
+                        window.remove_window();
+                    })),
+            )
+    }
+}
+
+impl Render for MiniPlayer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let player = self.player.read(cx);
+        let track = player.current().map(|entry| &entry.track);
+        let title = track
+            .map_or("Сейчас ничего не играет", |track| {
+                track.title.as_str()
+            })
+            .to_owned();
+        let artist = track
+            .map_or("Выберите трек", |track| track.artist.as_str())
+            .to_owned();
+        let material = controls::material(cx);
+        let panel = material.kind(Kind::SmokedGlass).style(Interaction::Rest);
+        let (canvas, primary, secondary) = if material.contrast() {
+            (
+                tokens::contrast::CANVAS,
+                tokens::contrast::PRIMARY,
+                tokens::contrast::SECONDARY,
+            )
+        } else {
+            (tokens::CANVAS, tokens::PRIMARY, tokens::SECONDARY)
+        };
+        let decorations = window.window_decorations();
+        let client_titlebar = matches!(decorations, Decorations::Client { .. });
+        let client_resize = matches!(decorations, Decorations::Client { tiling } if !tiling.bottom && !tiling.right)
+            && !window.is_fullscreen()
+            && !window.is_maximized();
+        let viewport = window.viewport_size();
+        let edge = (f32::from(viewport.width) * 0.27)
+            .min(f32::from(viewport.height) * 0.58)
+            .clamp(64., 148.);
+        let cover = fluid_cover(
+            track.and_then(|track| track.artwork.as_deref()),
+            track.and_then(Seed::track),
+            edge,
+            tokens::radius::INPUT,
+        );
+        div()
+            .id("mini-player")
+            .on_action(|_: &Tab, window, cx| window.focus_next(cx))
+            .on_action(|_: &ShiftTab, window, cx| window.focus_prev(cx))
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(canvas))
+            .text_color(rgb(primary))
+            .font_family(tokens::FONT)
+            .when(client_titlebar, |root| root.child(self.client_titlebar(cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .min_h_0()
+                    .items_center()
+                    .m(px(tokens::space::SM))
+                    .gap(px(tokens::space::MD))
+                    .p(px(tokens::space::MD))
+                    .rounded(px(tokens::radius::POPOVER))
+                    .border_1()
+                    .border_color(panel.edge.unwrap_or_else(gpui::transparent_black))
+                    .bg(panel.face)
+                    .child(cover)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(tokens::space::XS))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_size(px(tokens::text::TRACK_TITLE))
+                                            .child(title),
+                                    )
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(tokens::text::METADATA))
+                                            .text_color(rgb(secondary))
+                                            .child(artist),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("mini-player-transport")
+                                    .role(Role::Toolbar)
+                                    .aria_label("Управление воспроизведением")
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap(px(tokens::space::SM))
+                                    .child(self.transport_button(Transport::Previous, cx))
+                                    .child(self.transport_button(Transport::PlayPause, cx))
+                                    .child(self.transport_button(Transport::Next, cx)),
+                            )
+                            .child(self.progress(cx).text_color(rgb(secondary))),
+                    ),
+            )
+            .when(client_resize, |root| {
+                root.child(
+                    div()
+                        .id("mini-player-resize")
+                        .absolute()
+                        .bottom_0()
+                        .right_0()
+                        .size(px(16.))
+                        .cursor(CursorStyle::ResizeUpLeftDownRight)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .on_mouse_down(MouseButton::Left, |_, window, _| {
+                            window.start_window_resize(ResizeEdge::BottomRight)
+                        })
+                        .child(
+                            guise::Icon::new(IconName::Grip)
+                                .pixel_size(px(11.))
+                                .color(gpui::Hsla::from(rgb(secondary))),
+                        ),
+                )
+            })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Transport {
+    Previous,
+    PlayPause,
+    Next,
+}
+
+impl Transport {
+    fn presentation(
+        self,
+        player: &PlayerBar,
+    ) -> (&'static str, &'static str, IconName, isize, ControlKind) {
+        match self {
+            Self::Previous => (
+                "mini-player-previous",
+                "Предыдущий трек",
+                IconName::SkipBack,
+                1,
+                ControlKind::Transport,
+            ),
+            Self::PlayPause => {
+                let (label, icon) = match player.playback.status() {
+                    Status::Playing => ("Пауза", IconName::Pause),
+                    Status::Loading => ("Загрузка аудио", IconName::LoaderCircle),
+                    _ => ("Воспроизвести", IconName::Play),
+                };
+                ("mini-player-play", label, icon, 2, ControlKind::Primary)
+            }
+            Self::Next => (
+                "mini-player-next",
+                "Следующий трек",
+                IconName::SkipForward,
+                3,
+                ControlKind::Transport,
+            ),
+        }
+    }
+
+    fn enabled(self, player: &PlayerBar) -> bool {
+        match self {
+            Self::Previous => {
+                !player.playback.video_holds_audio() && player.playback.can_previous()
+            }
+            Self::PlayPause => player.can_toggle_playback(),
+            Self::Next => !player.playback.video_holds_audio() && player.playback.can_next(),
+        }
+    }
+
+    fn run(self, player: &mut PlayerBar, cx: &mut Context<PlayerBar>) {
+        if self.enabled(player) {
+            let command = match self {
+                Self::Previous => Playback::previous,
+                Self::PlayPause => Playback::toggle_pause,
+                Self::Next => Playback::next,
+            };
+            player.command(cx, command);
+        }
+    }
+}
+
+fn allows_position(window: &Window) -> bool {
+    !HasWindowHandle::window_handle(window)
+        .is_ok_and(|handle| matches!(handle.as_raw(), RawWindowHandle::Wayland(_)))
+}
+
+fn window_geometry(window: &Window, cx: &App) -> Option<MiniPlayerGeometry> {
+    let WindowBounds::Windowed(bounds) = window.window_bounds() else {
+        return None;
+    };
+    if native::minimized(window) || window.is_maximized() {
+        return None;
+    }
+    let content_size = if cfg!(target_os = "macos") {
+        window.viewport_size()
+    } else {
+        bounds.size
+    };
+    let origin = allows_position(window).then(|| (bounds.origin.x.into(), bounds.origin.y.into()));
+    let display = origin
+        .and_then(|_| window.display(cx))
+        .and_then(|display| display.uuid().ok())
+        .map(|uuid| *uuid.as_bytes());
+    let geometry = MiniPlayerGeometry {
+        width: content_size.width.into(),
+        height: content_size.height.into(),
+        origin,
+        display,
+    };
+    geometry.validate().ok().map(|()| geometry)
+}
+
+fn mini_player_options(
+    saved: Option<MiniPlayerGeometry>,
+    parent: &Window,
+    cx: &App,
+) -> WindowOptions {
+    let saved_origin = saved
+        .and_then(|saved| saved.origin)
+        .filter(|_| allows_position(parent))
+        .map(|(x, y)| point(px(x), px(y)));
+    let positioned_display = saved_origin.and_then(|origin| {
+        let saved_display = saved.and_then(|saved| saved.display);
+        cx.displays()
+            .into_iter()
+            .find(|display| match saved_display {
+                Some(id) => display.uuid().is_ok_and(|uuid| *uuid.as_bytes() == id),
+                None => display.bounds().contains(&origin),
+            })
+    });
+    let display = positioned_display
+        .clone()
+        .or_else(|| parent.display(cx))
+        .or_else(|| cx.primary_display());
+    let origin = saved_origin.filter(|_| positioned_display.is_some());
+    let area = display.as_ref().map(|display| {
+        let visible = display.visible_bounds();
+        #[cfg(windows)]
+        let visible = workspace_bounds(display.bounds(), visible);
+        visible
+    });
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(fitted_bounds(saved, origin, area))),
+        restore_position: origin.is_some(),
+        window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
+        titlebar: Some(TitlebarOptions {
+            title: Some(TITLE.into()),
+            ..Default::default()
+        }),
+        window_decorations: Some(WindowDecorations::Server),
+        display_id: display.map(|display| display.id()),
+        app_id: Some("mediadeka".into()),
+        ..Default::default()
+    }
+}
+
+#[cfg(windows)]
+fn workspace_bounds(monitor: Bounds<Pixels>, visible: Bounds<Pixels>) -> Bounds<Pixels> {
+    Bounds::new(monitor.origin, visible.size)
+}
+
+fn fitted_bounds(
+    saved: Option<MiniPlayerGeometry>,
+    origin: Option<gpui::Point<Pixels>>,
+    area: Option<Bounds<Pixels>>,
+) -> Bounds<Pixels> {
+    let (width, height) = saved.map_or(INITIAL_SIZE, |saved| (saved.width, saved.height));
+    let requested = size(px(width.max(MIN_SIZE.0)), px(height.max(MIN_SIZE.1)));
+    let Some(area) = area else {
+        return Bounds::new(point(px(0.), px(0.)), requested);
+    };
+    let fitted = requested.min(&area.size);
+    origin.map_or_else(
+        || Bounds::centered_at(area.center(), fitted),
+        |origin| {
+            Bounds::new(
+                point(
+                    origin.x.clamp(area.left(), area.right() - fitted.width),
+                    origin.y.clamp(area.top(), area.bottom() - fitted.height),
+                ),
+                fitted,
+            )
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mini_player_bounds_fit_the_work_area_and_keep_size_when_display_is_gone() {
+        let area = Bounds::new(point(px(-1000.), px(24.)), size(px(1000.), px(760.)));
+        let saved = MiniPlayerGeometry {
+            width: 420.,
+            height: 184.,
+            origin: Some((-200., -10.)),
+            display: None,
+        };
+        let fitted = fitted_bounds(Some(saved), Some(point(px(-200.), px(-10.))), Some(area));
+        assert_eq!(fitted.origin, point(px(-420.), px(24.)));
+        assert_eq!(fitted.size, size(px(420.), px(184.)));
+
+        let fallback = Bounds::new(point(px(0.), px(0.)), size(px(800.), px(600.)));
+        let recentered = fitted_bounds(Some(saved), None, Some(fallback));
+        assert_eq!(recentered.origin, point(px(190.), px(208.)));
+        assert_eq!(recentered.size, fitted.size);
+
+        let oversized = MiniPlayerGeometry {
+            width: 1200.,
+            height: 1100.,
+            ..saved
+        };
+        assert_eq!(
+            fitted_bounds(Some(oversized), None, Some(fallback)),
+            fallback
+        );
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn mini_player_requests_explicit_position_only_for_saved_origin_on_available_display() {
+        let context = gpui::TestAppContext::single();
+        context.update(|cx| {
+            let display = cx.primary_display().unwrap();
+            let display_uuid = *display.uuid().unwrap().as_bytes();
+            let mut unavailable_uuid = display_uuid;
+            unavailable_uuid[0] ^= 1;
+            let saved = MiniPlayerGeometry {
+                width: 583.,
+                height: 284.,
+                origin: Some((500., 411.)),
+                display: Some(display_uuid),
+            };
+            let parent = cx
+                .open_window(WindowOptions::default(), |_, cx| cx.new(|_| gpui::Empty))
+                .unwrap();
+            parent
+                .update(cx, |_, parent, cx| {
+                    let restored = mini_player_options(Some(saved), parent, cx);
+                    assert!(restored.restore_position);
+                    assert_eq!(restored.display_id, Some(display.id()));
+                    assert_eq!(
+                        restored.window_bounds.unwrap().get_bounds(),
+                        Bounds::new(point(px(500.), px(411.)), size(px(583.), px(284.)))
+                    );
+
+                    let missing = MiniPlayerGeometry {
+                        display: Some(unavailable_uuid),
+                        ..saved
+                    };
+                    let fallback = mini_player_options(Some(missing), parent, cx);
+                    assert!(!fallback.restore_position);
+                    let bounds = fallback.window_bounds.unwrap().get_bounds();
+                    assert_eq!(bounds.center(), display.visible_bounds().center());
+                    assert_eq!(bounds.size, size(px(583.), px(284.)));
+
+                    let size_only = MiniPlayerGeometry {
+                        origin: None,
+                        display: None,
+                        ..saved
+                    };
+                    assert!(!mini_player_options(Some(size_only), parent, cx).restore_position);
+                    assert!(!mini_player_options(None, parent, cx).restore_position);
+                })
+                .unwrap();
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn mini_player_restores_windows_bounds_with_a_top_or_left_taskbar() {
+        let monitor = Bounds::new(point(px(-1600.), px(-900.)), size(px(1600.), px(900.)));
+        let top_taskbar = Bounds::new(point(px(-1600.), px(-852.)), size(px(1600.), px(852.)));
+        let left_taskbar = Bounds::new(point(px(-1536.), px(-900.)), size(px(1536.), px(900.)));
+        let saved = MiniPlayerGeometry {
+            width: 420.,
+            height: 184.,
+            origin: Some((-1588., -888.)),
+            display: None,
+        };
+        let origin = saved.origin.map(|(x, y)| point(px(x), px(y)));
+        let expected = Bounds::new(origin.unwrap(), size(px(saved.width), px(saved.height)));
+
+        for visible in [top_taskbar, left_taskbar] {
+            let area = workspace_bounds(monitor, visible);
+            let restored = fitted_bounds(Some(saved), origin, Some(area));
+
+            assert_eq!(area.size, visible.size);
+            assert_eq!(restored, expected);
+            assert!(monitor.contains(&restored.center()));
+        }
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn mini_player_transport_uses_the_same_silent_player_as_the_main_window() {
+        let context = gpui::TestAppContext::single();
+        context.update(|cx| {
+            crate::ui::theme::install(cx);
+            crate::ui::appearance::install(cx, crate::appearance::Appearance::default());
+            crate::ui::design_system::icons::install(cx);
+            let player = PlayerBar::new(true, cx);
+            player.update(cx, |player, cx| player.set_silent_capture(true, cx));
+            let handle = cx
+                .open_window(WindowOptions::default(), |window, cx| {
+                    cx.new(|cx| MiniPlayer::new(player.clone(), None, window, cx))
+                })
+                .unwrap();
+
+            handle
+                .update(cx, |mini, _, cx| {
+                    assert_eq!(
+                        mini.player.read(cx).current().unwrap().track.title,
+                        "Track 1"
+                    );
+                    assert_eq!(mini.player.read(cx).position(), 120.);
+                    mini.player
+                        .update(cx, |player, cx| Transport::PlayPause.run(player, cx));
+                })
+                .unwrap();
+            assert_eq!(player.read(cx).playback.silent_pause_attempts(), 1);
+            handle
+                .update(cx, |_, window, _| window.remove_window())
+                .unwrap();
+            assert!(player.read(cx).is_playing());
+            assert_eq!(player.read(cx).playback.silent_pause_attempts(), 1);
+        });
+    }
+}

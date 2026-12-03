@@ -76,7 +76,7 @@ impl Session {
             .name("mediadeka-mpris".into())
             .spawn(move || {
                 if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-                    .enable_time()
+                    .enable_all()
                     .build()
                 {
                     runtime.block_on(run(snapshots, commands));

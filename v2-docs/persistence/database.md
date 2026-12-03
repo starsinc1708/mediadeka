@@ -10,6 +10,7 @@ sources:
   - app2/src/music/library/index/recordings.rs
   - app2/src/storage/lyrics.rs
   - app2/src/storage/music.rs
+  - app2/src/storage/mini_player_geometry.rs
   - app2/src/storage/playlists.rs
   - app2/src/storage/playlists/imports/cache.rs
   - app2/src/storage/queue_resume.rs
@@ -18,6 +19,7 @@ sources:
   - app2/src/storage/video_resume.rs
 depends_on: []
 used_by:
+  - gui.desktop-controls
   - runtime.graceful-shutdown
   - media.local-library
   - media.desktop-sound
@@ -50,6 +52,10 @@ journal_mode = WAL;
 ## Invariants
 
 - Схема append-only; более новая версия БД даёт `StoreError::NewerVersion`.
+- Таблица `mini_player_geometry` хранит один JSON-снимок в `STRICT`-схеме.
+  Размеры должны быть конечными и положительными. Координаты и идентификатор
+  дисплея необязательны. Обновление целой записи идёт через
+  `LocalChange::MiniPlayerGeometry` на исполнителе БД.
 - Таблица `sound_preferences` содержит одну запись JSON в `STRICT`-схеме.
   До первой настройки действует профиль по умолчанию. Запись проходит
   валидацию и сохраняется целиком через `LocalChange::SoundPreferences` на

@@ -12,8 +12,8 @@ use crate::{
 };
 
 use super::{
-    CollectionDisplay, CollectionDisplayChange, CollectionKind, NewPin, PanelChange, PinId, Result,
-    Store, StoreError,
+    CollectionDisplay, CollectionDisplayChange, CollectionKind, MiniPlayerGeometry, NewPin,
+    PanelChange, PinId, Result, Store, StoreError,
 };
 
 pub(super) const MIGRATION: &str = "CREATE TABLE local_change (
@@ -52,6 +52,7 @@ pub(crate) enum LocalChange {
     SoundDownload(ProviderId, bool),
     ListeningPreferences(Preferences),
     SoundPreferences(SoundPreferences),
+    MiniPlayerGeometry(MiniPlayerGeometry),
 }
 
 impl LocalChange {
@@ -82,6 +83,7 @@ impl LocalChange {
             Self::SoundPreferences(preferences) => {
                 preferences.validate().map_err(|_| StoreError::InvalidData)
             }
+            Self::MiniPlayerGeometry(geometry) => geometry.validate(),
             Self::ListeningPreferences(preferences) => preferences
                 .clone()
                 .validate()
@@ -149,6 +151,9 @@ impl LocalChange {
             }
             Self::SoundPreferences(preferences) => {
                 Store::set_sound_preferences_in(connection, &preferences)?
+            }
+            Self::MiniPlayerGeometry(geometry) => {
+                Store::set_mini_player_geometry_in(connection, geometry)?
             }
             Self::ListeningPreferences(preferences) => {
                 Store::set_listening_preferences_in(connection, &preferences)?
