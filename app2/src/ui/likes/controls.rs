@@ -332,7 +332,18 @@ fn row_like_marks_use_the_current_profile_before_projected_members() {
     );
 
     likes.writes.clear();
-    likes.cache_confirmed_mark(youtube.clone(), destination, false);
+    likes.cache_confirmed_marks([youtube.clone()], destination, false);
+    for index in 0..126 {
+        let revision = likes.next_mark_revision();
+        likes.cache_mark_snapshot(
+            LikeIdentity {
+                id: format!("other-track-{index}"),
+                ..spotify.clone()
+            },
+            revision,
+            [(destination, true)],
+        );
+    }
     likes.cache_mark_snapshot(spotify.clone(), menu_revision, [(destination, true)]);
     assert!(
         !likes
@@ -342,7 +353,7 @@ fn row_like_marks_use_the_current_profile_before_projected_members() {
 
     let menu_revision = likes.next_mark_revision();
     likes.cache_mark_snapshot(spotify, menu_revision, [(destination, false)]);
-    likes.cache_confirmed_mark(youtube.clone(), destination, true);
+    likes.cache_confirmed_marks([youtube.clone()], destination, true);
     likes.cache_mark_snapshot(youtube, menu_revision, [(destination, false)]);
     assert_eq!(
         likes.row_mark(&identities, destination, Some("current")),
@@ -354,5 +365,33 @@ fn row_like_marks_use_the_current_profile_before_projected_members() {
     assert_eq!(
         likes.row_mark(&identities, destination, Some("other")),
         None
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn removing_the_row_representative_preserves_the_confirmed_mark_on_its_alias() {
+    use crate::providers::ProviderId::{Spotify, YouTubeMusic};
+
+    let spotify = LikeIdentity {
+        provider: Some(Spotify),
+        profile: Some("spotify-account".into()),
+        id: "spotify-track".into(),
+    };
+    let youtube = LikeIdentity {
+        provider: Some(YouTubeMusic),
+        profile: Some("youtube-account".into()),
+        id: "youtube-track".into(),
+    };
+    let destination = Some(Spotify);
+    let mut likes = LikeUi::default();
+    likes.accounts.insert(Spotify, "spotify-account".into());
+    let menu_revision = likes.next_mark_revision();
+    likes.cache_mark_snapshot(youtube.clone(), menu_revision, [(destination, true)]);
+    likes.cache_confirmed_marks([spotify, youtube.clone()], destination, false);
+
+    assert_eq!(
+        likes.row_mark(&[youtube], destination, Some("spotify-account")),
+        Some(false)
     );
 }

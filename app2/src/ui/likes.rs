@@ -111,6 +111,7 @@ enum Presentation {
 
 struct Dialog {
     subject: Subject,
+    recording_aliases: Vec<LikeIdentity>,
     presentation: Presentation,
     mark_revision: u64,
     return_focus: Option<FocusHandle>,
@@ -189,12 +190,19 @@ impl LikeUi {
         self.mark_revision
     }
 
-    fn cache_confirmed_mark(&mut self, identity: LikeIdentity, provider: Provider, liked: bool) {
+    fn cache_confirmed_marks(
+        &mut self,
+        identities: impl IntoIterator<Item = LikeIdentity>,
+        provider: Provider,
+        liked: bool,
+    ) {
         let revision = self.next_mark_revision();
-        self.cached_marks
-            .entry(identity)
-            .or_default()
-            .insert(provider, CachedMark { liked, revision });
+        for identity in identities {
+            self.cached_marks
+                .entry(identity)
+                .or_default()
+                .insert(provider, CachedMark { liked, revision });
+        }
     }
 
     fn cache_mark_snapshot(
@@ -203,6 +211,18 @@ impl LikeUi {
         revision: u64,
         snapshot: impl IntoIterator<Item = (Provider, bool)>,
     ) {
+        const MARK_CACHE_LIMIT: usize = 128;
+        if self.cached_marks.len() >= MARK_CACHE_LIMIT {
+            self.cached_marks.retain(|_, marks| {
+                marks.retain(|_, mark| mark.revision > revision);
+                !marks.is_empty()
+            });
+            if self.cached_marks.len() >= MARK_CACHE_LIMIT
+                && !self.cached_marks.contains_key(&identity)
+            {
+                return;
+            }
+        }
         let marks = self.cached_marks.entry(identity).or_default();
         marks.retain(|_, mark| mark.revision > revision);
         for (provider, liked) in snapshot {
@@ -361,6 +381,11 @@ impl MainView {
         let mark_revision = self.likes.next_mark_revision();
         self.likes.dialog = Some(Dialog {
             subject: subject.clone(),
+            recording_aliases: recordings
+                .iter()
+                .filter(|recording| recording.identity != subject.identity)
+                .map(|recording| recording.identity.clone())
+                .collect(),
             presentation,
             mark_revision,
             return_focus: window.focused(cx),
@@ -543,6 +568,16 @@ impl MainView {
         if let Some(dialog) = self.likes.dialog.as_mut() {
             dialog.named_errors.remove(&row.provider);
         }
+        let recording_aliases = self
+            .likes
+            .dialog
+            .as_ref()
+            .filter(|dialog| {
+                row.provider.is_some()
+                    && dialog.presentation == Presentation::TrackSubmenu
+                    && dialog.subject.identity == subject.identity
+            })
+            .map_or_else(Vec::new, |dialog| dialog.recording_aliases.clone());
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = cancelled.clone();
         let cancelled_for_result = cancelled.clone();
@@ -721,8 +756,11 @@ impl MainView {
                             None => State::Local { liked },
                         };
                     }
-                    view.likes
-                        .cache_confirmed_mark(tracked.0.clone(), tracked.1, liked);
+                    view.likes.cache_confirmed_marks(
+                        std::iter::once(tracked.0.clone()).chain(recording_aliases),
+                        tracked.1,
+                        liked,
+                    );
                     if tracked.1.is_none() {
                         view.playlist
                             .favorites
@@ -756,11 +794,6 @@ impl MainView {
         let Some(dialog) = self.likes.dialog.as_ref() else {
             return;
         };
-        // This cache is for visible control state. Durable state lives in the profile store.
-        const MARK_CACHE_LIMIT: usize = 128;
-        if self.likes.cached_marks.len() >= MARK_CACHE_LIMIT {
-            self.likes.cached_marks.clear();
-        }
         let marks = dialog
             .choices
             .iter()
