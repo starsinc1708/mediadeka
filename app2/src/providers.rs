@@ -8,6 +8,7 @@ pub(crate) mod likes;
 pub(crate) mod live_tests;
 pub(crate) mod lrclib;
 pub(crate) mod lyrics;
+mod opensubsonic;
 pub(crate) mod playlist_edit;
 mod playlists;
 mod soundcloud;
@@ -26,6 +27,7 @@ pub(crate) use spotify::track_radio as spotify_track_radio;
 #[cfg(all(test, windows, feature = "capture"))]
 pub(crate) use spotify::use_loopback_for_test as use_spotify_loopback_for_test;
 mod spotify;
+pub(crate) use spotify::connect as spotify_connect;
 mod streams;
 mod transport;
 
@@ -40,6 +42,7 @@ use std::{fmt, path::Path, sync::atomic::AtomicBool};
 
 use serde::{Deserialize, Serialize};
 
+pub(crate) use opensubsonic::OpenSubsonicStream;
 pub(crate) use playlists::{read_playlist, read_playlist_with_progress};
 pub(crate) use soundcloud::SoundCloudUpdate;
 #[cfg(all(test, windows))]
@@ -74,6 +77,13 @@ pub struct SpotifySessionCredentials {
 }
 
 #[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum OpenSubsonicAuth {
+    Password { password: String },
+    ApiKey { key: String },
+}
+
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "provider", rename_all = "kebab-case")]
 pub enum Credentials {
     Spotify {
@@ -104,6 +114,12 @@ pub enum Credentials {
         device: String,
         access_token: String,
     },
+    #[serde(rename = "opensubsonic")]
+    OpenSubsonic {
+        server: String,
+        username: String,
+        auth: OpenSubsonicAuth,
+    },
 }
 
 impl Credentials {
@@ -130,6 +146,7 @@ impl Credentials {
             Self::YandexMusic { .. } => ProviderId::YandexMusic,
             Self::SoundCloud { .. } => ProviderId::SoundCloud,
             Self::Jellyfin { .. } => ProviderId::Jellyfin,
+            Self::OpenSubsonic { .. } => ProviderId::OpenSubsonic,
         }
     }
 }
@@ -171,7 +188,7 @@ pub(crate) fn personal_mix(home: &Home, provider: ProviderId, index: usize) -> b
             item.title.to_lowercase().as_str(),
             "плейлист дня" | "дежавю" | "премьера" | "тайник"
         ),
-        P::Jellyfin => false,
+        P::Jellyfin | P::OpenSubsonic => false,
     })
 }
 
@@ -245,6 +262,11 @@ pub enum LoginInput {
     JellyfinQuickConnect {
         server: String,
     },
+    OpenSubsonic {
+        server: String,
+        username: String,
+        auth: OpenSubsonicAuth,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -284,6 +306,14 @@ pub fn sign_in(
         (ProviderId::Jellyfin, LoginInput::JellyfinQuickConnect { server }) => {
             jellyfin::quick_connect(&server, cancelled, prompt)
         }
+        (
+            ProviderId::OpenSubsonic,
+            LoginInput::OpenSubsonic {
+                server,
+                username,
+                auth,
+            },
+        ) => opensubsonic::sign_in(&server, &username, auth, cancelled),
         _ => Err(ProviderError::new(
             ErrorKind::InvalidInput,
             "Способ входа недоступен для этой площадки.",
@@ -315,6 +345,7 @@ pub fn restore(
         ProviderId::YandexMusic => yandex::restore(credentials, cancelled),
         ProviderId::SoundCloud => soundcloud::restore(credentials, cancelled),
         ProviderId::Jellyfin => jellyfin::restore(credentials, cancelled),
+        ProviderId::OpenSubsonic => opensubsonic::restore(credentials, cancelled),
     }
 }
 
@@ -461,6 +492,7 @@ pub(crate) fn load_home(
             device,
             access_token,
         } => jellyfin::home(server, device, access_token, &session.profile.id, cancelled),
+        Credentials::OpenSubsonic { .. } => opensubsonic::home(&session.credentials, cancelled),
     }
     .map(HomeUpdate::Complete)
 }

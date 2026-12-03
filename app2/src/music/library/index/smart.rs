@@ -44,7 +44,7 @@ impl LibraryGeneration {
 
 fn active_identity(identity: &LikeIdentity, facts: &SmartPlaylistFacts) -> bool {
     match (identity.provider, identity.profile.as_ref()) {
-        (provider, None) => provider != Some(ProviderId::Jellyfin),
+        (provider, None) => !provider.is_some_and(ProviderId::is_profile_scoped),
         (Some(provider), Some(profile)) => facts.active_profiles.get(&provider) == Some(profile),
         _ => false,
     }

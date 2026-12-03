@@ -9,6 +9,7 @@ mod progress;
 mod queue_resume;
 mod sleep;
 mod sound_details;
+mod spotify_connect;
 
 use std::{
     sync::Arc,
@@ -138,6 +139,7 @@ pub(super) struct PlayerBar {
     devices_focus: FocusHandle,
     devices_anchor: TriggerBounds,
     devices_return: Option<FocusHandle>,
+    spotify_connect: spotify_connect::Panel,
     sound_popover: SoundPopover,
     queue_focus: FocusHandle,
     skip_focus: [FocusHandle; 2],
@@ -216,6 +218,7 @@ impl PlayerBar {
             devices_focus: cx.focus_handle(),
             devices_anchor: TriggerBounds::default(),
             devices_return: None,
+            spotify_connect: spotify_connect::Panel::default(),
             sound_popover: SoundPopover::new(cx),
             queue_focus: cx.focus_handle().tab_index(610).tab_stop(true),
             skip_focus: [602, 604].map(|order| cx.focus_handle().tab_index(order).tab_stop(true)),
@@ -1508,21 +1511,14 @@ impl PlayerBar {
                                 "Устройство вывода",
                                 IconName::MonitorSpeaker,
                                 609,
-                                self.playback.can_select_device(),
+                                true,
                                 self.devices_open,
                             ),
                             !self.devices_open,
                             self.devices_open,
                         )
                         .tooltip_enabled(!self.devices_open)
-                        .when(
-                            self.playback.can_select_device(),
-                            |control| {
-                                control.on_click(
-                                    cx.listener(|bar, _, window, cx| bar.show_devices(window, cx)),
-                                )
-                            },
-                        ),
+                        .on_click(cx.listener(|bar, _, window, cx| bar.show_devices(window, cx))),
                     )
                     .mr(px(fluid::space::XS)),
             )

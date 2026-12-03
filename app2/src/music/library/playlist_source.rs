@@ -101,6 +101,9 @@ impl PlaylistScope {
                 message: "Для чтения каталога нужен плейлист площадки.".into(),
             }));
         };
+        if *provider == ProviderId::OpenSubsonic && profile.is_none() {
+            return Err(ReadError::Access(AccessError::Disconnected));
+        }
         let store = Store::open_default().map_err(ReadError::Store)?;
         let account = match profile.as_deref() {
             Some(profile) => Some(
@@ -128,6 +131,13 @@ impl PlaylistScope {
         id: &str,
         region: &str,
     ) -> Result<Self, StoreError> {
+        if provider == ProviderId::OpenSubsonic
+            && !account
+                .as_ref()
+                .is_some_and(|account| account.provider == provider)
+        {
+            return Err(StoreError::InvalidData);
+        }
         Ok(Self {
             key: Key {
                 provider,
@@ -387,6 +397,19 @@ mod tests {
             PlaylistScope::for_source(&store, ProviderId::YandexMusic, None, "playlist-1", "ZZ")
                 .unwrap();
         (directory, scope)
+    }
+
+    #[test]
+    fn opensubsonic_playlist_requires_its_original_profile() {
+        let key = PlaylistKey::Source {
+            provider: ProviderId::OpenSubsonic,
+            profile: None,
+            id: "shared-list-id".into(),
+        };
+        assert!(matches!(
+            PlaylistScope::open(&key),
+            Err(ReadError::Access(AccessError::Disconnected))
+        ));
     }
 
     #[test]

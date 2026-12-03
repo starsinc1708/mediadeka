@@ -303,10 +303,13 @@ impl MainView {
                 if let Some(id) = id {
                     load_catalog_page(&id, cancelled, emit);
                 } else if catalog_route::is_catalogue_kind(target.object.kind)
-                    && target.object.provider == crate::providers::ProviderId::Jellyfin
+                    && target.object.provider.is_profile_scoped()
                 {
                     emit(PageUpdate::Error {
-                        message: "Для этой страницы нужен исходный профиль Jellyfin.".into(),
+                        message: format!(
+                            "Для этой страницы нужен исходный профиль {}.",
+                            target.object.provider.display_name()
+                        ),
                         hide: true,
                         needs_sign_in: true,
                     });

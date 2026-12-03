@@ -10,10 +10,67 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::source::TorrServerStream;
+use ureq::{Body, http::Response};
+
+use crate::{
+    providers::OpenSubsonicStream,
+    storage::{Account, Store},
+};
+
+use super::video::source::TorrServerStream;
 
 const MAX_CONNECTIONS: usize = 4;
 const HEADER_LIMIT: usize = 8192;
+const ACCOUNT_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+
+enum Upstream {
+    TorrServer {
+        endpoint: String,
+        agent: ureq::Agent,
+    },
+    OpenSubsonic {
+        stream: Box<OpenSubsonicStream>,
+        account: Account,
+        store: Store,
+    },
+}
+
+impl Upstream {
+    fn account_is_current(&self) -> bool {
+        let Self::OpenSubsonic { account, store, .. } = self else {
+            return true;
+        };
+        store.account_binding_is_current(account).unwrap_or(false)
+    }
+
+    fn request(
+        &self,
+        method: &str,
+        range: Option<&str>,
+        stopped: &AtomicBool,
+    ) -> Option<Response<Body>> {
+        if stopped.load(Ordering::Acquire) {
+            return None;
+        }
+        match self {
+            Self::TorrServer { endpoint, agent } => {
+                let mut request = if method == "HEAD" {
+                    agent.head(endpoint)
+                } else {
+                    agent.get(endpoint)
+                }
+                .header("accept-encoding", "identity");
+                if let Some(range) = range {
+                    request = request.header("range", range);
+                }
+                request.call().ok()
+            }
+            Self::OpenSubsonic { stream, .. } => stream
+                .request(range, stopped, || self.account_is_current())
+                .ok(),
+        }
+    }
+}
 
 pub(super) struct Relay {
     url: String,
@@ -22,26 +79,8 @@ pub(super) struct Relay {
 }
 
 impl Relay {
-    pub(super) fn start(source: &TorrServerStream) -> std::io::Result<Self> {
-        let listener = TcpListener::bind("127.0.0.1:0")?;
-        listener.set_nonblocking(true)?;
-        let address = listener.local_addr()?;
-        let mut token = [0u8; 32];
-        getrandom::fill(&mut token)
-            .map_err(|_| std::io::Error::other("Не удалось создать защищённый адрес видео."))?;
-        let capability = format!(
-            "/{}",
-            token.iter().map(|b| format!("{b:02x}")).collect::<String>()
-        );
-        let stopped = Arc::new(AtomicBool::new(false));
-        let shutdown = stopped.clone();
-        let endpoint = source.input().to_owned();
-        let path = capability.clone();
-        let active = Arc::new(AtomicUsize::new(0));
-        let sockets = Arc::new(Mutex::new(HashMap::new()));
-        let worker_sockets = sockets.clone();
-        let next_id = AtomicUsize::new(0);
-        let agent: ureq::Agent = ureq::Agent::config_builder()
+    pub(super) fn torrserver(source: &TorrServerStream) -> std::io::Result<Self> {
+        let agent = ureq::Agent::config_builder()
             .proxy(None)
             .max_redirects(0)
             .http_status_as_error(false)
@@ -51,10 +90,55 @@ impl Relay {
             .timeout_per_read(Some(Duration::from_secs(5)))
             .build()
             .into();
+        Self::start(Upstream::TorrServer {
+            endpoint: source.input().to_owned(),
+            agent,
+        })
+    }
+
+    pub(super) fn opensubsonic(
+        stream: Box<OpenSubsonicStream>,
+        account: Account,
+    ) -> std::io::Result<Self> {
+        let store = Store::open_default().map_err(std::io::Error::other)?;
+        Self::start(Upstream::OpenSubsonic {
+            stream,
+            account,
+            store,
+        })
+    }
+
+    fn start(upstream: Upstream) -> std::io::Result<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        listener.set_nonblocking(true)?;
+        let address = listener.local_addr()?;
+        let mut token = [0u8; 32];
+        getrandom::fill(&mut token)
+            .map_err(|_| std::io::Error::other("Не удалось создать защищённый адрес потока."))?;
+        let capability = format!(
+            "/{}",
+            token.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        );
+        let stopped = Arc::new(AtomicBool::new(false));
+        let shutdown = stopped.clone();
+        let upstream = Arc::new(upstream);
+        let path: Arc<str> = capability.as_str().into();
+        let active = Arc::new(AtomicUsize::new(0));
+        let sockets = Arc::new(Mutex::new(HashMap::new()));
+        let worker_sockets = sockets.clone();
+        let next_id = AtomicUsize::new(0);
         thread::Builder::new()
-            .name("mediadeka-video-relay".into())
+            .name("mediadeka-stream-relay".into())
             .spawn(move || {
+                let mut check_account_at = Instant::now();
                 while !shutdown.load(Ordering::Acquire) {
+                    if Instant::now() >= check_account_at {
+                        if !upstream.account_is_current() {
+                            close(&shutdown, &worker_sockets);
+                            break;
+                        }
+                        check_account_at = Instant::now() + ACCOUNT_CHECK_INTERVAL;
+                    }
                     match listener.accept() {
                         Ok((socket, peer)) if peer.ip().is_loopback() => {
                             if active
@@ -80,18 +164,17 @@ impl Relay {
                             let sockets = worker_sockets.clone();
                             let permit = active.clone();
                             let shutdown = shutdown.clone();
-                            let endpoint = endpoint.clone();
                             let path = path.clone();
-                            let agent = agent.clone();
+                            let upstream = upstream.clone();
                             if thread::Builder::new()
-                                .name("mediadeka-video-range".into())
+                                .name("mediadeka-stream-range".into())
                                 .spawn(move || {
                                     let _permit = Permit {
                                         active: permit,
                                         sockets,
                                         id,
                                     };
-                                    serve(socket, &path, &endpoint, &agent, &shutdown);
+                                    serve(socket, &path, upstream, &shutdown);
                                 })
                                 .is_err()
                             {
@@ -103,7 +186,10 @@ impl Relay {
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                             thread::sleep(Duration::from_millis(10))
                         }
-                        Err(_) => break,
+                        Err(_) => {
+                            close(&shutdown, &worker_sockets);
+                            break;
+                        }
                     }
                 }
             })?;
@@ -117,14 +203,22 @@ impl Relay {
     pub(super) fn input(&self) -> &str {
         &self.url
     }
+
+    pub(super) fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
 }
 
 impl Drop for Relay {
     fn drop(&mut self) {
-        self.stopped.store(true, Ordering::Release);
-        for socket in self.sockets.lock().unwrap().values() {
-            let _ = socket.shutdown(Shutdown::Both);
-        }
+        close(&self.stopped, &self.sockets);
+    }
+}
+
+fn close(stopped: &AtomicBool, sockets: &Mutex<HashMap<usize, TcpStream>>) {
+    stopped.store(true, Ordering::Release);
+    for socket in sockets.lock().unwrap().values() {
+        let _ = socket.shutdown(Shutdown::Both);
     }
 }
 
@@ -144,14 +238,8 @@ fn valid_range(value: &str) -> bool {
     let Some((start, end)) = value.strip_prefix("bytes=").and_then(|v| v.split_once('-')) else {
         return false;
     };
-    !start.is_empty()
-        && start.bytes().all(|c| c.is_ascii_digit())
-        && end.bytes().all(|c| c.is_ascii_digit())
-        && start.parse::<u64>().is_ok()
-        && (end.is_empty()
-            || end
-                .parse::<u64>()
-                .is_ok_and(|end| start.parse::<u64>().is_ok_and(|start| start <= end)))
+    decimal(start)
+        .is_some_and(|start| end.is_empty() || decimal(end).is_some_and(|end| start <= end))
 }
 
 fn fail(socket: &mut TcpStream, status: &str) {
@@ -161,13 +249,7 @@ fn fail(socket: &mut TcpStream, status: &str) {
     );
 }
 
-fn serve(
-    mut socket: TcpStream,
-    path: &str,
-    endpoint: &str,
-    agent: &ureq::Agent,
-    stopped: &AtomicBool,
-) {
+fn serve(mut socket: TcpStream, path: &str, upstream: Arc<Upstream>, stopped: &AtomicBool) {
     let _ = socket.set_read_timeout(Some(Duration::from_millis(100)));
     let header_deadline = Instant::now() + Duration::from_secs(3);
     let _ = socket.set_write_timeout(Some(Duration::from_secs(3)));
@@ -230,30 +312,32 @@ fn serve(
             range = Some(value.trim());
         }
     }
-    if stopped.load(Ordering::Acquire) {
-        return;
-    }
-    let mut upstream = if method == "HEAD" {
-        agent.head(endpoint)
-    } else {
-        agent.get(endpoint)
-    }
-    .header("accept-encoding", "identity");
-    if let Some(range) = range {
-        upstream = upstream.header("range", range);
-    }
-    let Ok(mut response) = upstream.call() else {
+    let open_subsonic = matches!(*upstream, Upstream::OpenSubsonic { .. });
+    let response = upstream.request(method, range, stopped);
+    drop(upstream);
+    let Some(mut response) = response else {
         fail(&mut socket, "502 Bad Gateway");
         return;
     };
     let code = response.status().as_u16();
+    let headers = response.headers();
+    if code == 416
+        && open_subsonic
+        && let Some(size) = unsatisfied_size(headers, range)
+    {
+        let _ = write!(
+            socket,
+            "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{size}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        return;
+    }
     if code != 200 && code != 206 || (range.is_some() != (code == 206)) {
         fail(&mut socket, "502 Bad Gateway");
         return;
     }
-    let headers = response.headers();
     if headers.contains_key("transfer-encoding")
         || headers.get_all("content-length").iter().count() != 1
+        || headers.get_all("content-encoding").iter().count() > 1
         || headers.get("content-encoding").is_some_and(|v| {
             v.to_str()
                 .map_or(true, |v| !v.eq_ignore_ascii_case("identity"))
@@ -265,7 +349,7 @@ fn serve(
     let Some(length) = headers
         .get("content-length")
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<u64>().ok())
+        .and_then(decimal)
     else {
         fail(&mut socket, "502 Bad Gateway");
         return;
@@ -317,6 +401,27 @@ fn serve(
     }
 }
 
+fn unsatisfied_size(headers: &ureq::http::HeaderMap, requested: Option<&str>) -> Option<u64> {
+    if headers.get_all("content-range").iter().count() != 1 {
+        return None;
+    }
+    let size = headers
+        .get("content-range")?
+        .to_str()
+        .ok()?
+        .strip_prefix("bytes */")
+        .and_then(decimal)?;
+    let start = decimal(requested?.strip_prefix("bytes=")?.split_once('-')?.0)?;
+    (start >= size).then_some(size)
+}
+
+fn decimal(value: &str) -> Option<u64> {
+    if !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
+}
+
 fn valid_content_range(value: &str, length: u64, requested: &str) -> bool {
     let Some((range, total)) = value.strip_prefix("bytes ").and_then(|v| v.split_once('/')) else {
         return false;
@@ -324,11 +429,8 @@ fn valid_content_range(value: &str, length: u64, requested: &str) -> bool {
     let Some((start, end)) = range.split_once('-') else {
         return false;
     };
-    let (Ok(start), Ok(end), Ok(total)) = (
-        start.parse::<u64>(),
-        end.parse::<u64>(),
-        total.parse::<u64>(),
-    ) else {
+    let (Some(start), Some(end), Some(total)) = (decimal(start), decimal(end), decimal(total))
+    else {
         return false;
     };
     let Some((wanted_start, wanted_end)) = requested
@@ -350,6 +452,11 @@ fn valid_content_range(value: &str, length: u64, requested: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::{self, Credentials, OpenSubsonicAuth, ProviderId, StreamOffer};
+    use std::{
+        io::{BufRead, BufReader},
+        net::SocketAddr,
+    };
 
     const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -369,7 +476,15 @@ mod tests {
         response
     }
 
-    fn fixture(response: String) -> (TorrServerStream, thread::JoinHandle<String>) {
+    fn endpoint(address: SocketAddr) -> String {
+        format!("http://{address}/stream?link={HASH}&index=1&play")
+    }
+
+    fn torrserver(endpoint: &str) -> Relay {
+        Relay::torrserver(&TorrServerStream::parse(endpoint).unwrap()).unwrap()
+    }
+
+    fn fixture(response: String) -> (String, thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let thread = thread::spawn(move || {
@@ -377,29 +492,29 @@ mod tests {
             socket
                 .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
-            let mut request = Vec::new();
-            let mut buf = [0; 1024];
-            while !request.ends_with(b"\r\n\r\n") {
-                let count = socket.read(&mut buf).unwrap();
-                if count == 0 {
-                    break;
-                }
-                request.extend_from_slice(&buf[..count]);
+            let mut reader = BufReader::new(&mut socket);
+            let mut request = String::new();
+            while !request.ends_with("\r\n\r\n") && reader.read_line(&mut request).unwrap() > 0 {}
+            let length = request.lines().find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().unwrap())
+            });
+            if let Some(length) = length {
+                let mut form = vec![0; length];
+                reader.read_exact(&mut form).unwrap();
+                request.push_str(std::str::from_utf8(&form).unwrap());
             }
             socket.write_all(response.as_bytes()).unwrap();
-            String::from_utf8(request).unwrap()
+            request
         });
-        (
-            TorrServerStream::parse(&format!("http://{address}/stream?link={HASH}&index=1&play"))
-                .unwrap(),
-            thread,
-        )
+        (endpoint(address), thread)
     }
 
     #[test]
     fn relay_forwards_only_single_range_and_validated_headers() {
         let (source, upstream) = fixture("HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 2-4/10\r\nSet-Cookie: private=1\r\nConnection: close\r\n\r\ncde".into());
-        let relay = Relay::start(&source).unwrap();
+        let relay = torrserver(&source);
         let path = url::Url::parse(relay.input()).unwrap().path().to_owned();
         let response = request(
             &relay,
@@ -417,6 +532,78 @@ mod tests {
     }
 
     #[test]
+    fn opensubsonic_posts_authenticated_range_and_retires_stale_binding() {
+        let (endpoint, upstream) = fixture("HTTP/1.1 206 Partial Content\r\nContent-Type: audio/flac\r\nContent-Length: 3\r\nContent-Range: bytes 2-4/10\r\nSet-Cookie: private=1\r\nConnection: close\r\n\r\ncde".into());
+        let server = url::Url::parse(&endpoint)
+            .unwrap()
+            .origin()
+            .ascii_serialization();
+        let provider = ProviderId::OpenSubsonic;
+        let StreamOffer::OpenSubsonic(stream) = providers::direct_stream(
+            provider,
+            Some(&Credentials::OpenSubsonic {
+                server,
+                username: "fixture".into(),
+                auth: OpenSubsonicAuth::ApiKey {
+                    key: "fixture-key".into(),
+                },
+            }),
+            "fixture-track",
+            &AtomicBool::new(false),
+        )
+        .unwrap() else {
+            panic!("expected an authenticated OpenSubsonic stream");
+        };
+        let profile = tempfile::tempdir().unwrap();
+        let store = Store::open(profile.path()).unwrap();
+        let db = rusqlite::Connection::open(profile.path().join("mediadeka.sqlite3")).unwrap();
+        db.execute_batch(
+            "INSERT INTO account VALUES ('opensubsonic', 'profile', 'Fixture',
+                '{\"home\":false,\"profile_selection\":false,\"device_code\":false}', 'before');
+             INSERT INTO account_source VALUES ('opensubsonic', 'profile');",
+        )
+        .unwrap();
+        let account = store.account(provider, "profile").unwrap().unwrap();
+        let relay = Relay::start(Upstream::OpenSubsonic {
+            stream,
+            account,
+            store,
+        })
+        .unwrap();
+        let url = url::Url::parse(relay.input()).unwrap();
+        assert_eq!(url.host_str(), Some("127.0.0.1"));
+        assert!(url.query().is_none());
+        let response = request(
+            &relay,
+            "GET",
+            url.path(),
+            "Range: bytes=2-4\r\nAuthorization: local-secret\r\n",
+        );
+        assert!(response.starts_with("HTTP/1.1 206"));
+        assert!(response.ends_with("cde"));
+        assert!(!response.contains("fixture-key"));
+        assert!(!response.to_ascii_lowercase().contains("set-cookie"));
+        let reported = upstream.join().unwrap();
+        let (headers, body) = reported.split_once("\r\n\r\n").unwrap();
+        assert!(headers.starts_with("POST /rest/stream.view HTTP/1.1\r\n"));
+        assert!(headers.to_ascii_lowercase().contains("range: bytes=2-4"));
+        assert!(!headers.contains("fixture-key"));
+        assert!(!headers.contains("local-secret"));
+        let form: HashMap<_, _> = url::form_urlencoded::parse(body.as_bytes()).collect();
+        assert_eq!(form["apiKey"], "fixture-key");
+        assert_eq!(form["id"], "fixture-track");
+        assert_eq!(form["format"], "raw");
+
+        db.execute("UPDATE account SET credential_ref = 'after'", [])
+            .unwrap();
+        let deadline = Instant::now() + ACCOUNT_CHECK_INTERVAL + Duration::from_secs(2);
+        while !relay.stopped() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(relay.stopped());
+    }
+
+    #[test]
     fn relay_never_follows_upstream_redirects() {
         let target = TcpListener::bind("127.0.0.1:0").unwrap();
         target.set_nonblocking(true).unwrap();
@@ -425,7 +612,7 @@ mod tests {
             target.local_addr().unwrap()
         );
         let (source, upstream) = fixture(redirect);
-        let relay = Relay::start(&source).unwrap();
+        let relay = torrserver(&source);
         let path = url::Url::parse(relay.input()).unwrap().path().to_owned();
         assert!(request(&relay, "GET", &path, "").starts_with("HTTP/1.1 502"));
         upstream.join().unwrap();
@@ -439,12 +626,8 @@ mod tests {
     fn wrong_capability_and_unapproved_method_never_contact_upstream() {
         let target = TcpListener::bind("127.0.0.1:0").unwrap();
         target.set_nonblocking(true).unwrap();
-        let source = TorrServerStream::parse(&format!(
-            "http://{}/stream?link={HASH}&index=1&play",
-            target.local_addr().unwrap()
-        ))
-        .unwrap();
-        let relay = Relay::start(&source).unwrap();
+        let source = endpoint(target.local_addr().unwrap());
+        let relay = torrserver(&source);
         let path = url::Url::parse(relay.input()).unwrap().path().to_owned();
         assert!(request(&relay, "GET", "/wrong", "").starts_with("HTTP/1.1 404"));
         assert!(request(&relay, "POST", &path, "").starts_with("HTTP/1.1 404"));
@@ -461,7 +644,7 @@ mod tests {
     fn head_ignores_range_and_returns_metadata() {
         let (source, upstream) =
             fixture("HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\n".into());
-        let relay = Relay::start(&source).unwrap();
+        let relay = torrserver(&source);
         let path = url::Url::parse(relay.input()).unwrap().path().to_owned();
         let response = request(&relay, "HEAD", &path, "Range: bytes=2-4\r\n");
         assert!(response.starts_with("HTTP/1.1 200"));
@@ -477,12 +660,8 @@ mod tests {
     #[test]
     fn dropping_relay_closes_incomplete_clients() {
         let target = TcpListener::bind("127.0.0.1:0").unwrap();
-        let source = TorrServerStream::parse(&format!(
-            "http://{}/stream?link={HASH}&index=1&play",
-            target.local_addr().unwrap()
-        ))
-        .unwrap();
-        let relay = Relay::start(&source).unwrap();
+        let source = endpoint(target.local_addr().unwrap());
+        let relay = torrserver(&source);
         let url = url::Url::parse(relay.input()).unwrap();
         let mut clients: Vec<_> = (0..MAX_CONNECTIONS)
             .map(|_| {
@@ -517,11 +696,7 @@ mod tests {
     #[test]
     fn dropped_relay_bounds_stalled_upstream_body() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let source = TorrServerStream::parse(&format!(
-            "http://{}/stream?link={HASH}&index=1&play",
-            listener.local_addr().unwrap()
-        ))
-        .unwrap();
+        let source = endpoint(listener.local_addr().unwrap());
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let (finish_tx, finish_rx) = std::sync::mpsc::channel();
         let upstream = thread::spawn(move || {
@@ -540,7 +715,7 @@ mod tests {
             ready_tx.send(()).unwrap();
             finish_rx.recv_timeout(Duration::from_secs(8)).unwrap();
         });
-        let relay = Relay::start(&source).unwrap();
+        let relay = torrserver(&source);
         let url = url::Url::parse(relay.input()).unwrap();
         let mut client = TcpStream::connect(("127.0.0.1", url.port().unwrap())).unwrap();
         write!(client, "GET {} HTTP/1.1\r\nHost: local\r\n\r\n", url.path()).unwrap();

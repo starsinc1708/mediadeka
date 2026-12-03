@@ -5,6 +5,7 @@ type: architecture
 sources:
   - app2/src/model.rs
   - app2/src/model/reference.rs
+  - app2/src/model/provider.rs
   - app2/src/model/page.rs
   - app2/src/model/home.rs
   - app2/src/model/playlist.rs
@@ -28,7 +29,7 @@ used_by:
 ## Contracts
 
 ```rust
-pub enum ProviderId { Spotify, YouTubeMusic, YandexMusic, SoundCloud, Jellyfin }
+pub enum ProviderId { Spotify, YouTubeMusic, YandexMusic, SoundCloud, Jellyfin, OpenSubsonic }
 pub struct ObjectRef { pub provider: ProviderId, pub kind: ObjectKind, pub id: String }
 pub struct MusicPage { pub reference: ObjectRef, pub title: String, .. }
 pub struct Home { pub title: String, pub items: Vec<HomeItem>, .. }
@@ -48,6 +49,9 @@ pub(crate) fn parse_scoped_key(value: &str) -> Option<(ObjectKind, &str)>;
 - Ключи областей `kind:id` строятся и разбираются только через `scoped_key`
   и `parse_scoped_key`. Их байтовое представление входит в сохранённые данные
   и кэш, поэтому изменение формата требует миграции.
+- Идентификаторы объектов Jellyfin и OpenSubsonic имеют область профиля.
+  Для сравнения таких объектов используются `ObjectRef` и исходный профиль.
+  У объектов OpenSubsonic нет публичного URL каталога.
 - Доменные типы не выполняют ввод-вывод; HTTP, SQLite и файлы остаются в
   `providers`, `storage` и `music`.
 - Публичные пути `mediadeka::providers::ProviderId`, `mediadeka::playlist::*`
@@ -68,6 +72,7 @@ flowchart LR
 
 - `app2/src/model.rs`
 - `app2/src/model/reference.rs` — идентификаторы и публичные адреса объектов
+- `app2/src/model/provider.rs` — идентификаторы площадок и область профиля
 - `app2/src/model/page.rs`, `home.rs`, `playlist.rs`, `lyrics.rs`
 - `app2/src/model/link.rs` — разбор публичных ссылок без сети
 

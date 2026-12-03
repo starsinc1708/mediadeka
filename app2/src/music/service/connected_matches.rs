@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::{
-    providers::{ErrorKind, catalog},
+    providers::{ErrorKind, ProviderId, catalog},
     storage::{Account, Store, StoreError},
 };
 
@@ -34,6 +34,9 @@ pub(super) fn find(
     known: &[ConfirmedLink],
     cancelled: &AtomicBool,
 ) -> Result<(Vec<(ObjectRef, ConfirmedLink)>, bool), StoreError> {
+    if source.reference.provider == ProviderId::OpenSubsonic {
+        return Ok((Vec::new(), false));
+    }
     let query = format!("{} {}", source.title, source.artists.join(" "));
     let mut links = Vec::new();
     let mut failed = false;
@@ -44,6 +47,7 @@ pub(super) fn find(
         }
         let provider = summary.provider;
         if provider == source.reference.provider
+            || provider == ProviderId::OpenSubsonic
             || known.iter().any(|link| link.platform == provider.as_str())
         {
             continue;

@@ -9,15 +9,18 @@ pub enum ProviderId {
     #[serde(rename = "soundcloud")]
     SoundCloud,
     Jellyfin,
+    #[serde(rename = "opensubsonic")]
+    OpenSubsonic,
 }
 
 impl ProviderId {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Spotify,
         Self::YouTubeMusic,
         Self::YandexMusic,
         Self::SoundCloud,
         Self::Jellyfin,
+        Self::OpenSubsonic,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -27,7 +30,12 @@ impl ProviderId {
             Self::YandexMusic => "yandex-music",
             Self::SoundCloud => "soundcloud",
             Self::Jellyfin => "jellyfin",
+            Self::OpenSubsonic => "opensubsonic",
         }
+    }
+
+    pub(crate) const fn is_profile_scoped(self) -> bool {
+        matches!(self, Self::Jellyfin | Self::OpenSubsonic)
     }
 
     pub const fn display_name(self) -> &'static str {
@@ -37,6 +45,7 @@ impl ProviderId {
             Self::YandexMusic => "Яндекс Музыка",
             Self::SoundCloud => "SoundCloud",
             Self::Jellyfin => "Jellyfin",
+            Self::OpenSubsonic => "OpenSubsonic",
         }
     }
 }

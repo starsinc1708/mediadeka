@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::PlaylistTrack;
 
 use super::{
-    Credentials, HomeItem, Profile, ProviderError, jellyfin, soundcloud, spotify,
+    Credentials, HomeItem, Profile, ProviderError, jellyfin, opensubsonic, soundcloud, spotify,
     transport::check_cancelled, yandex, youtube,
 };
 
@@ -60,6 +60,9 @@ pub(crate) fn read(
             device,
             access_token,
         } => jellyfin::read_collection(server, device, access_token, &profile.id, kind, cancelled),
+        Credentials::OpenSubsonic { .. } => {
+            opensubsonic::read_collection(credentials, kind, cancelled)
+        }
     };
     check_cancelled(cancelled)?;
     result

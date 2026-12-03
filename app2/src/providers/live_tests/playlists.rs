@@ -457,6 +457,16 @@ fn verify_stream(
             Ok(StreamOffer::Preview) => {
                 println!("{} audio descriptor: preview", provider.display_name());
             }
+            Ok(StreamOffer::OpenSubsonic(stream)) => {
+                if stream
+                    .request(Some("bytes=0-63"), cancelled, || true)
+                    .is_ok_and(|response| {
+                        response.status() == ureq::http::StatusCode::PARTIAL_CONTENT
+                    })
+                {
+                    return;
+                }
+            }
             Err(error) => println!("{} audio descriptor: {error}", provider.display_name()),
         }
     }

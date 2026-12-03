@@ -367,7 +367,7 @@ fn artwork_source(provider: ProviderId, url: &Url) -> bool {
         }
         ProviderId::YandexMusic => matches!(host, "avatars.yandex.net" | "avatars.mds.yandex.net"),
         ProviderId::SoundCloud => host.ends_with(".sndcdn.com"),
-        ProviderId::Jellyfin => false,
+        ProviderId::Jellyfin | ProviderId::OpenSubsonic => false,
     }
 }
 

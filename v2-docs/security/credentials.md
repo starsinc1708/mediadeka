@@ -10,12 +10,15 @@ sources:
   - app2/src/storage/vault.rs
   - app2/src/storage/connection_lock.rs
   - app2/src/providers/jellyfin/playlist.rs
+  - app2/src/providers/opensubsonic.rs
+  - app2/src/playback/relay.rs
   - app2/src/soloist/daemon/key.rs
 depends_on:
   - persistence.database
 used_by:
   - integrations.authentication
   - integrations.http-transport
+  - integrations.opensubsonic
   - integrations.soloist
   - media.android-tv
 ---
@@ -73,6 +76,11 @@ Windows использует Credential Manager, Linux — Secret Service, macOS
   сохраняется `api_key`, пока тот же redirect-тест не подтвердит изоляцию
   заголовка в системном libmpv. Токен проверяется до воспроизведения, URL не
   сохраняется в модели плейлиста и не логируется.
+- OpenSubsonic записывает API-ключ или пароль в vault. Запросы к серверу
+  передают авторизацию в теле form POST, отключают прокси и следуют общей
+  политике транспорта без редиректов. Libmpv получает временный адрес
+  loopback. Удалённый адрес, пароль, ключ и производные токены не входят
+  в адрес плеера или диагностику. [Контракт OpenSubsonic](../integrations/opensubsonic.md).
 - Заголовок авторизации Jellyfin действует только на текущий файл mpv:
   следующий источник загружается без него.
 - Клиент Android TV хранит зашифрованный сеанс в своём профиле и передаёт

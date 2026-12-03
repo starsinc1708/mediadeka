@@ -7,13 +7,20 @@ sources:
   - app2/src/ui/theme.rs
   - app2/src/ui/player.rs
   - app2/src/ui/player/panels.rs
+  - app2/src/ui/player/spotify_connect.rs
   - app2/src/ui/history.rs
   - app2/examples/capture_window/shell.rs
   - app2/examples/capture_window/shell/guest.rs
+  - app2/examples/capture_window/login_ux.rs
   - app2/src/ui/home/acceptance.rs
   - app2/examples/capture_window/studio/appearance.rs
   - app2/src/ui/player/acceptance.rs
   - app2/src/ui/settings.rs
+  - app2/src/ui/assets.rs
+  - app2/src/ui/welcome.rs
+  - app2/src/ui/login.rs
+  - app2/src/ui/login/panel.rs
+  - app2/src/ui/login/opensubsonic.rs
   - app2/src/ui/settings/suppression.rs
   - app2/src/ui/playlist/visibility.rs
   - app2/src/ui/connections/yandex.rs
@@ -38,6 +45,7 @@ sources:
 depends_on:
   - runtime.executors
   - integrations.provider-contract
+  - integrations.spotify-connect
   - persistence.database
   - media.dlna-output
 used_by:
@@ -90,6 +98,35 @@ used_by:
 позицию. Пауза, переход к следующему треку и шкала позиции остаются в плеере.
 Шкала разрешает перемотку, когда её поддерживает активное устройство.
 [Контракт UPnP/DLNA](../media/dlna-output.md).
+
+При подключённом аккаунте Spotify в том же меню есть раздел Spotify Connect.
+Пользователь обновляет список, выбирает устройство для переноса
+воспроизведения Spotify и отдельно применяет громкость активного устройства.
+В меню показывается подтверждённое состояние после повторного чтения.
+[Контракт Spotify Connect](../integrations/spotify-connect.md).
+
+### Подключение OpenSubsonic
+
+Плитка OpenSubsonic со значком сервера доступна при первом запуске и в
+настройках площадок. Форма запрашивает адрес и предлагает вход по паролю
+или API-ключу. При входе по паролю нужно указать имя пользователя. При
+входе по ключу имя владельца возвращает сервер. Поля пароля и ключа
+скрывают ввод. При переключении сохраняется адрес. Введённое имя остаётся
+в форме входа по паролю.
+
+Enter в поле отправляет форму. Если обязательное поле пусто, форма
+показывает сообщение рядом с полем, переводит фокус на него и прокручивает
+строку вместе с сообщением в видимую область, если места в форме мало. Во
+время подключения виден статус ожидания. Кнопка «Отменить» и Escape отменяют
+запрос. После ошибки площадки форма сохраняет введённые данные для
+исправления. Если фокус оставался в панели ожидания, он возвращается в поле
+секрета при отказе в доступе и в поле адреса при остальных ошибках площадки.
+[Контракт OpenSubsonic](../integrations/opensubsonic.md).
+
+Нативный сценарий `capture-window --login-ux` открывает форму с
+приветственного экрана в окнах 1920 × 1080 и 800 × 400. Проверка
+переключает способ входа, проверяет сохранение адреса, маскирование
+секретов и сообщение у пустого API-ключа после Enter.
 
 ### Таблица треков медиатеки
 

@@ -8,7 +8,7 @@ use std::{
 };
 
 use crate::{
-    playback::{QueueEntry, SoundSource},
+    playback::{QueueEntry, SoundSource, relay::Relay},
     storage::{Account, Store},
 };
 
@@ -167,6 +167,7 @@ impl Driver {
 
     pub(super) fn load(&mut self, input: Resolved) -> Result<(), String> {
         let volume = Self::percent(self.frame.volume);
+        let account = input.account;
         #[cfg(all(test, windows))]
         let failed_stream = self
             .direct_failure_url
@@ -177,7 +178,7 @@ impl Driver {
             pending.selected = Some(Selected {
                 candidate: input.candidate,
                 source: input.source,
-                account: input.account,
+                account: account.clone(),
                 metadata_account: input.metadata_account,
                 statistics_eligible: input.statistics_eligible,
             });
@@ -185,14 +186,13 @@ impl Driver {
         }
         self.frame.sound.reason = Some(input.reason);
         self.opening = Some(Instant::now());
-        let lease = input.lease;
-        match input.input {
+        let position = self.frame.position;
+        let (id, relay) = match input.input {
             Input::Mpv { url, headers } => {
                 #[cfg(all(test, windows))]
                 let (url, headers) = failed_stream
                     .map(|failure| (failure, Vec::new()))
                     .unwrap_or((url, headers));
-                let position = self.frame.position;
                 let paused = std::mem::take(&mut self.dlna.restore_paused);
                 let mpv = self.mpv()?;
                 mpv.set(c"volume", &volume.to_string())?;
@@ -203,28 +203,40 @@ impl Driver {
                 } else {
                     mpv.load_with_headers(&url, position, &headers)?
                 };
-                self.file = Some(MpvFile {
-                    id,
-                    started: false,
-                    loaded: false,
-                    paused: false,
-                    buffering: false,
-                    _lease: lease,
-                });
+                (id, None)
+            }
+            Input::OpenSubsonic(stream) => {
+                let account = account.ok_or("Профиль потока OpenSubsonic отсутствует.")?;
+                let relay = Relay::opensubsonic(stream, account)
+                    .map_err(|_| "Не удалось открыть локальный канал OpenSubsonic.")?;
+                let paused = std::mem::take(&mut self.dlna.restore_paused);
+                let mpv = self.mpv()?;
+                mpv.set(c"volume", &volume.to_string())?;
+                (mpv.load_relay(&relay, position, paused)?, Some(relay))
             }
             Input::Soloist(audio) => {
                 self.signals.soloist.store(true, Ordering::SeqCst);
                 let result = if self.signals.closing.load(Ordering::SeqCst) {
                     Err("Воспроизведение завершено при закрытии Mediadeka.".into())
                 } else {
-                    audio.start(volume, self.frame.position, false)
+                    audio.start(volume, position, false)
                 };
                 if result.is_err() {
                     self.signals.soloist.store(false, Ordering::SeqCst);
                 }
                 self.soloist = Some(result?);
+                return Ok(());
             }
-        }
+        };
+        self.file = Some(MpvFile {
+            id,
+            started: false,
+            loaded: false,
+            paused: false,
+            buffering: false,
+            _lease: input.lease,
+            relay,
+        });
         Ok(())
     }
 

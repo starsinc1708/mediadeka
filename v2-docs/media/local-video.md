@@ -6,7 +6,7 @@ sources:
   - app2/src/playback/video.rs
   - app2/src/playback/video/tests.rs
   - app2/src/playback/video/source.rs
-  - app2/src/playback/video/relay.rs
+  - app2/src/playback/relay.rs
   - scripts/Check-Desktop-Release.sh
   - app2/src/playback/mpv/video.rs
   - app2/src/storage/video_resume.rs
@@ -22,6 +22,8 @@ depends_on:
   - gui.interaction
 used_by:
   - quality.testing-strategy
+related:
+  - media.desktop-sound
 ---
 
 # Видео
@@ -65,7 +67,8 @@ Escape выходит из полноэкранного режима или за
   одним 40-значным hex `link`, положительным `index` и флагом `play`. Парсер
   отклоняет userinfo, fragment, повторные или посторонние параметры; адрес
   канонизируется и используется только локальным каналом этой сессии.
-  Непредсказуемый путь на `127.0.0.1` принимает GET/HEAD и один Range;
+  Общий с [настольным аудиоплеером](desktop-sound.md) ретранслятор выдаёт
+  непредсказуемый путь на `127.0.0.1` и принимает GET/HEAD и один Range;
   к серверу отправляются только разрешённые заголовки. `ureq` с rustls и
   WebPKI проверяет сертификат и имя сервера, запрещает все перенаправления
   и не использует proxy окружения. Ответ пропускает только проверенные длину

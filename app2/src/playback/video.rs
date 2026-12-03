@@ -10,9 +10,11 @@ use sha2::{Digest, Sha256};
 
 use crate::storage::{Store, StoreError};
 
-use super::mpv::{Event, Mpv, SoftwareVideo};
+use super::{
+    mpv::{Event, Mpv, SoftwareVideo},
+    relay::Relay,
+};
 
-mod relay;
 pub(crate) mod source;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -230,7 +232,7 @@ impl Playback {
                 )
             }
             VideoSource::TorrServer(stream) => {
-                let relay = relay::Relay::start(&stream)
+                let relay = Relay::torrserver(&stream)
                     .map_err(|_| "Не удалось открыть локальный канал видео.")?;
                 (
                     format!("ffmpeg://{}", relay.input()),

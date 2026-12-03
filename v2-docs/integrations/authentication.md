@@ -7,6 +7,7 @@ sources:
   - app2/src/providers/yandex/auth.rs
   - app2/src/providers/spotify.rs
   - app2/src/providers/soundcloud/account.rs
+  - app2/src/providers/opensubsonic.rs
   - app2/src/state.rs
   - app2/src/state/recovery.rs
   - app2/src/storage/connection_lock.rs
@@ -18,6 +19,7 @@ depends_on:
   - security.credentials
 used_by:
   - cache.architecture
+  - integrations.opensubsonic
 related:
   - decision.credential-rotation
 ---
@@ -90,6 +92,16 @@ credentials сразу после успешного обмена токена �
   Автоматическая ротация также атомарно отвергает отозванную прежнюю
   привязку. До обмена и при отсутствии ротации проверяется отзыв текущей
   привязки; это не отменяет уже начатый сетевой запрос при позднем отзыве.
+
+## Повторная проверка OpenSubsonic
+
+`restore` повторяет проверку по сохранённому паролю или API-ключу.
+`tokenInfo` связывает ключ с владельцем. `getUser` возвращает сведения
+о запрошенном пользователе, поэтому используется для входа по паролю,
+где имя входит в параметры аутентификации. При восстановлении сервер
+должен вернуть сохранённое имя. Несовпадение даёт `Expired`. ID профиля
+зависит от нормализованного адреса и подтверждённого имени.
+[Запросы входа](opensubsonic.md).
 
 ## Known Debt
 

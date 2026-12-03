@@ -8,9 +8,8 @@ use crate::providers::ProviderId;
 
 use super::{
     MainView,
-    assets::{BRAND_MARKS, mark},
+    assets::{colored_provider_mark, mark},
     components::{Activate, button, fluid_selection_marker, glass_control::Tone},
-    effects::ACCENTS,
     fluid_glass::tokens,
     theme::SOUNDCLOUD_TILE,
     welcome_motion::ConnectionFrame,
@@ -31,7 +30,7 @@ pub(super) fn split_layout(width: Pixels) -> bool {
 fn compact_pane_height(provider: Option<ProviderId>) -> f32 {
     match provider {
         Some(ProviderId::YouTubeMusic) => 460.,
-        Some(ProviderId::Jellyfin | ProviderId::SoundCloud) => 420.,
+        Some(ProviderId::Jellyfin | ProviderId::SoundCloud | ProviderId::OpenSubsonic) => 420.,
         Some(ProviderId::YandexMusic) => 323.,
         Some(ProviderId::Spotify) => 286.,
         None => 230.,
@@ -85,7 +84,9 @@ impl Metrics {
     }
 
     fn card_height(self) -> Pixels {
-        self.row_height(ACCENTS.len() - 1) + self.provider_height() * 0.5 + self.card_padding()
+        self.row_height(ProviderId::ALL.len() - 1)
+            + self.provider_height() * 0.5
+            + self.card_padding()
     }
 
     fn rail_height(self, show_guest: bool) -> Pixels {
@@ -352,13 +353,14 @@ impl MainView {
                     .when(provider == ProviderId::SoundCloud, |tile| {
                         tile.rounded_full().bg(rgb(SOUNDCLOUD_TILE))
                     })
-                    .child(mark(
-                        BRAND_MARKS[index],
+                    .child(colored_provider_mark(
+                        provider,
                         if provider == ProviderId::SoundCloud {
                             m.span(15., 22.)
                         } else {
                             m.span(19., 27.)
                         },
+                        false,
                     )),
             )
             .child(

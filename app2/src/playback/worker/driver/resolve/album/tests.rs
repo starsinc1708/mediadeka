@@ -6,6 +6,91 @@ use std::{
 
 use super::{super::declared_stream_quality, *};
 
+#[test]
+fn private_album_track_with_equal_ids_requires_its_own_queue_profile() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let db = rusqlite::Connection::open(profile.path().join("mediadeka.sqlite3")).unwrap();
+    db.execute_batch(
+        "INSERT INTO account VALUES
+            ('opensubsonic', 'one', 'One',
+                '{\"home\":false,\"profile_selection\":false,\"device_code\":false}', 'one'),
+            ('opensubsonic', 'two', 'Two',
+                '{\"home\":false,\"profile_selection\":false,\"device_code\":false}', 'two');
+         INSERT INTO account_source VALUES ('opensubsonic', 'one');",
+    )
+    .unwrap();
+    let provider = ProviderId::OpenSubsonic;
+    let id = "shared-track-id".to_owned();
+    let mut entry = crate::playback::tests::entry(
+        0,
+        Some(crate::playlist::Media::Provider {
+            provider,
+            id: id.clone(),
+        }),
+    );
+    entry.track.id.clone_from(&id);
+    let mut request = Resolve {
+        generation: 1,
+        entry,
+        cancelled: Arc::new(AtomicBool::new(false)),
+        rejected: Vec::new(),
+        setup_failed: false,
+        prefetched: None,
+    };
+    let playlist = |provider, profile: Option<&str>| PlaylistKey::Source {
+        provider,
+        profile: profile.map(str::to_owned),
+        id: crate::model::scoped_key(crate::model::ObjectKind::Album, "shared-album-id"),
+    };
+    let candidate = |profile: &str| Candidate::Provider {
+        provider,
+        profile: profile.into(),
+        id: id.clone(),
+    };
+    for (queue_provider, bound) in [(provider, None), (ProviderId::Jellyfin, Some("two"))] {
+        request.entry.playlist = playlist(queue_provider, bound);
+        assert!(is_entry(&request.entry));
+        assert!(!request.entry.is_playable());
+        assert!(matches!(
+            super::super::resolve(&request, || Ok(store.clone()), || panic!("unexpected download")),
+            Err(Failure::Track(message)) if message.starts_with("Для записи OpenSubsonic не указан профиль.")
+        ));
+    }
+
+    for (bound, other) in [("one", "two"), ("two", "one")] {
+        db.execute(
+            "UPDATE account_source SET profile_id = ?1 WHERE provider = 'opensubsonic'",
+            [bound],
+        )
+        .unwrap();
+        request.entry.playlist = playlist(provider, Some(bound));
+        assert!(request.entry.is_playable());
+        request.rejected = vec![(
+            candidate(bound),
+            format!("Трек отклонён для профиля {bound}."),
+        )];
+        assert!(matches!(
+            super::super::resolve(&request, || Ok(store.clone()), || panic!("unexpected download")),
+            Err(Failure::Track(message)) if message == format!(
+                "Трек отклонён для профиля {bound}. · Не удалось получить оригинал OpenSubsonic."
+            )
+        ));
+        let mut decision = Decision::new(&request.cancelled, &[], false, Preparation::Playback);
+        assert!(matches!(
+            decision.direct(
+                &store,
+                &request.entry,
+                candidate(other),
+                "fixture",
+                &mut None
+            ),
+            Ok(None)
+        ));
+        assert!(decision.notes.is_empty());
+    }
+}
+
 fn stream(source: SoundSource, quality: Option<AudioQuality>) -> Resolved {
     Resolved {
         input: Input::Mpv {

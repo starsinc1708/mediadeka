@@ -141,6 +141,12 @@ impl<'a> PageQuery<'a> {
         profile: Option<&str>,
         region: &str,
     ) -> Result<Self, ProviderError> {
+        if object.provider == crate::model::ProviderId::OpenSubsonic && profile.is_none() {
+            return Err(access_error(
+                ErrorKind::Expired,
+                "Для этой страницы нужен исходный профиль OpenSubsonic.",
+            ));
+        }
         let account = match profile {
             Some(id) => Some(
                 store

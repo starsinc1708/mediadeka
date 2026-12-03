@@ -24,7 +24,10 @@ pub(in crate::music) fn discover<T>(
     target: &Account,
     load: impl FnOnce() -> Option<T>,
 ) -> Option<T> {
-    if scope.cancelled.load(Ordering::Relaxed) {
+    if scope.cancelled.load(Ordering::Relaxed)
+        || origin.page.reference.provider == crate::model::ProviderId::OpenSubsonic
+        || target.provider == crate::model::ProviderId::OpenSubsonic
+    {
         return None;
     }
     let title = normalized(&origin.page.title);

@@ -2,7 +2,7 @@ use std::sync::atomic::AtomicBool;
 
 use super::{
     Credentials, ErrorKind, ProviderError, ProviderId, catalog::missing_access, jellyfin,
-    soundcloud, transport::check_cancelled, yandex,
+    opensubsonic, soundcloud, transport::check_cancelled, yandex,
 };
 
 pub(crate) struct DirectStream {
@@ -14,6 +14,7 @@ pub(crate) struct DirectStream {
 
 pub(crate) enum StreamOffer {
     Full(DirectStream),
+    OpenSubsonic(Box<opensubsonic::OpenSubsonicStream>),
     Preview,
 }
 
@@ -46,6 +47,11 @@ pub(crate) fn direct_stream(
                 headers: stream.headers,
             })
         }),
+        (ProviderId::OpenSubsonic, Some(credential @ Credentials::OpenSubsonic { .. })) => {
+            opensubsonic::prepare_stream(credential, id, cancelled)
+                .map(Box::new)
+                .map(StreamOffer::OpenSubsonic)
+        }
         (ProviderId::Spotify | ProviderId::YouTubeMusic, _) => Err(ProviderError::new(
             ErrorKind::Unavailable,
             format!(

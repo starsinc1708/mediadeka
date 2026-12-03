@@ -5,7 +5,7 @@ use url::Url;
 use crate::model::{MusicPage, ObjectKind, ObjectRef};
 
 use super::{
-    Credentials, ErrorKind, ProviderError, ProviderId, jellyfin, soundcloud, spotify,
+    Credentials, ErrorKind, ProviderError, ProviderId, jellyfin, opensubsonic, soundcloud, spotify,
     transport::check_cancelled, yandex, youtube,
 };
 
@@ -87,6 +87,9 @@ pub(crate) fn read(
         (ProviderId::Jellyfin, Some(credential)) => {
             jellyfin::catalog::read(reference, credential, cancelled)
         }
+        (ProviderId::OpenSubsonic, Some(credential)) => {
+            opensubsonic::read(reference, credential, cancelled)
+        }
         _ => Err(missing_access(provider)),
     };
     if credentials.is_none()
@@ -148,6 +151,7 @@ pub(crate) fn search(
         ProviderId::Spotify => spotify::catalog::search(credentials, kind, query, cancelled),
         ProviderId::SoundCloud => soundcloud::catalog::search(credentials, kind, query, cancelled),
         ProviderId::Jellyfin => jellyfin::catalog::search(credentials, kind, query, cancelled),
+        ProviderId::OpenSubsonic => opensubsonic::search(credentials, kind, query, cancelled),
     };
     check_cancelled(cancelled)?;
     result

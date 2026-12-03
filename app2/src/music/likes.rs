@@ -166,14 +166,16 @@ pub(crate) fn destinations_for_recordings(
     let links = store.confirmed_track_pairs().map_err(message)?;
     let region = region();
     let known = match subject.identity.reference() {
-        // Jellyfin IDs are meaningful only within the connected server.
-        Some(reference) if reference.provider != ProviderId::Jellyfin => {
+        Some(reference) if !reference.provider.is_profile_scoped() => {
             cached_links(store, &region, &reference).map_err(message)?
         }
         _ => Vec::new(),
     };
     for summary in store.accounts().map_err(message)? {
         let provider = summary.provider;
+        if provider == ProviderId::OpenSubsonic {
+            continue;
+        }
         let profile = summary.profile.id;
         let state = (|| {
             let Some(account) = store.account(provider, &profile).map_err(message)? else {
@@ -193,7 +195,7 @@ pub(crate) fn destinations_for_recordings(
             });
             let native = subject.identity.reference().filter(|reference| {
                 reference.provider == provider
-                    && (provider != ProviderId::Jellyfin
+                    && (!provider.is_profile_scoped()
                         || subject.identity.profile.as_deref() == Some(&profile))
             });
             let confirmed = || {

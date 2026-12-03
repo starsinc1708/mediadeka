@@ -1,5 +1,6 @@
 pub(super) mod catalog;
 mod collection;
+pub(crate) mod connect;
 mod librespot;
 pub(super) mod likes;
 pub(super) mod lyrics;
@@ -83,7 +84,21 @@ fn token_url() -> String {
     TOKEN_URL.to_owned()
 }
 const CALLBACK_LIMIT: u64 = 8192;
-const SCOPES: &str = "streaming user-read-private user-read-email user-library-read user-library-modify user-follow-read playlist-read-private playlist-read-collaborative playlist-modify-private playlist-modify-public";
+const SCOPES: &str = "streaming user-read-private user-read-email user-library-read user-library-modify user-follow-read playlist-read-private playlist-read-collaborative playlist-modify-private playlist-modify-public user-read-playback-state user-modify-playback-state";
+
+fn authorization_url(client_id: &str, callback: &Url, state: &str, challenge: &str) -> Url {
+    let mut authorize = Url::parse("https://accounts.spotify.com/authorize").expect("fixed URL");
+    authorize.query_pairs_mut().extend_pairs([
+        ("client_id", client_id),
+        ("redirect_uri", callback.as_str()),
+        ("response_type", "code"),
+        ("scope", SCOPES),
+        ("state", state),
+        ("code_challenge_method", "S256"),
+        ("code_challenge", challenge),
+    ]);
+    authorize
+}
 
 #[derive(Deserialize)]
 struct Token {
@@ -116,18 +131,8 @@ pub fn sign_in(
     let state = random()?;
     let verifier = random()?;
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    let mut authorize = Url::parse("https://accounts.spotify.com/authorize").expect("fixed URL");
-    authorize.query_pairs_mut().extend_pairs([
-        ("client_id", client_id.as_str()),
-        ("redirect_uri", callback.as_str()),
-        ("response_type", "code"),
-        ("scope", SCOPES),
-        ("state", &state),
-        ("code_challenge_method", "S256"),
-        ("code_challenge", &challenge),
-    ]);
     prompt(LoginPrompt::Browser {
-        url: authorize.into(),
+        url: authorization_url(&client_id, &callback, &state, &challenge).into(),
     });
     let deadline = Instant::now() + LOGIN_TIMEOUT;
     let code = loop {
@@ -555,6 +560,23 @@ pub(super) fn playlist(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_authorization_requests_spotify_connect_permissions() {
+        let callback = callback_url(CALLBACK).unwrap();
+        let authorize = authorization_url("fixture-client", &callback, "state", "challenge");
+        let scope = authorize
+            .query_pairs()
+            .find_map(|(name, value)| (name == "scope").then_some(value))
+            .unwrap();
+        for required in [
+            "streaming",
+            "user-read-playback-state",
+            "user-modify-playback-state",
+        ] {
+            assert!(scope.split_whitespace().any(|scope| scope == required));
+        }
+    }
 
     #[test]
     fn the_redirect_uri_stays_on_loopback_http() {

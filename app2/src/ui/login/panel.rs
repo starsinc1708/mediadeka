@@ -40,6 +40,7 @@ impl MainView {
             ProviderId::SoundCloud if matches!(entry.phase, Phase::Setup) => 216.,
             ProviderId::SoundCloud => 326.,
             ProviderId::Jellyfin => 390.,
+            ProviderId::OpenSubsonic => 420.,
             ProviderId::YouTubeMusic => 462.,
         };
         let height = px(preferred_height).min(viewport.height - px(42.));
@@ -99,23 +100,40 @@ impl MainView {
             return panel;
         }
         let pending = matches!(entry.phase, Phase::Working(_) | Phase::ChooseYouTube { .. });
-        let submit =
-            match (&entry.form, pending) {
-                (Some(Form::YouTube { .. }), false) => Some(actions_row().child(
+        let submit = match (&entry.form, pending) {
+            (Some(Form::YouTube { .. }), false) => {
+                Some(actions_row().child(
                     primary_action("choose-youtube", "Продолжить", 23, glass).on_click(
                         cx.listener(|view, _, window, cx| view.submit_youtube(window, cx)),
                     ),
-                )),
-                (
-                    Some(Form::Jellyfin {
-                        server,
-                        username,
-                        password,
-                    }),
-                    false,
-                ) => Some(jellyfin_actions(server, username, password, glass, cx)),
-                _ => None,
-            };
+                ))
+            }
+            (
+                Some(Form::Jellyfin {
+                    server,
+                    username,
+                    password,
+                }),
+                false,
+            ) => Some(jellyfin_actions(server, username, password, glass, cx)),
+            (Some(Form::OpenSubsonic(_)), false) => Some(actions_row().child(
+                primary_action("opensubsonic-submit", "Войти", 25, glass).on_click(
+                    cx.listener(|view, _, window, cx| view.submit_opensubsonic(window, cx)),
+                ),
+            )),
+            (Some(Form::OpenSubsonic(_)), true) => Some(
+                actions_row().child(
+                    ControlVariant::TextAction
+                        .text_button(
+                            Button::new("opensubsonic-cancel", "Отменить").variant(Variant::Light),
+                            glass,
+                        )
+                        .tab_order(25)
+                        .on_click(cx.listener(|view, _, window, cx| view.escape(window, cx))),
+                ),
+            ),
+            _ => None,
+        };
         let youtube_error = self.youtube_input_issue(entry, cx);
         let status = youtube_error
             .is_none()
@@ -123,7 +141,10 @@ impl MainView {
             .flatten();
         let status_rows = usize::from(status.is_some());
         let side_by_side = width >= px(410.);
-        let show_form = !matches!(entry.phase, Phase::ChooseYouTube { .. });
+        let show_form = !matches!(
+            (&entry.phase, entry.provider),
+            (Phase::ChooseYouTube { .. }, _) | (Phase::Working(_), ProviderId::OpenSubsonic)
+        );
         let fields = if show_form {
             focused_rows(entry, status_rows, side_by_side)
         } else {
@@ -386,6 +407,7 @@ fn focused_rows(
             (start + 1, username.clone()),
             (start + if side_by_side { 1 } else { 2 }, password.clone()),
         ],
+        Some(Form::OpenSubsonic(form)) => form.focused_rows(start, side_by_side),
         None => Vec::new(),
     }
 }
@@ -458,6 +480,9 @@ fn connection_form(
             .when(!side_by_side, |form| {
                 form.children([username.clone(), password.clone()])
             }),
+        Some(Form::OpenSubsonic(opensubsonic)) => {
+            opensubsonic.render(form, side_by_side, glass, cx)
+        }
         None => browser_form(entry, form, glass, cx),
     }
 }
@@ -540,7 +565,7 @@ fn browser_form(
             "Войти в SoundCloud",
             soundcloud_input,
         ),
-        _ => return form,
+        ProviderId::YouTubeMusic | ProviderId::Jellyfin | ProviderId::OpenSubsonic => return form,
     };
     if !matches!(entry.phase, Phase::Setup) {
         return form;

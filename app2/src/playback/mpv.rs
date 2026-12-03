@@ -7,7 +7,7 @@ use std::{
     ptr::{self, NonNull},
 };
 
-use super::{AudioDevice, DEFAULT_AUDIO_DEVICE, quality::AudioQuality};
+use super::{AudioDevice, DEFAULT_AUDIO_DEVICE, quality::AudioQuality, relay::Relay};
 use library::Library;
 pub(super) use video::SoftwareVideo;
 
@@ -263,6 +263,24 @@ impl Mpv {
         self.enqueue_with_headers(input, position, &[])
     }
 
+    pub(super) fn load_relay(
+        &self,
+        relay: &Relay,
+        position: f64,
+        paused: bool,
+    ) -> Result<i64, String> {
+        const STREAM: &str = "protocol_whitelist=[http,tcp]";
+        const DEMUXER: &str = "format_whitelist=[aac,aiff,ape,asf,caf,flac,matroska,mov,mp3,ogg,tta,wav,wv],protocol_whitelist=[http,tcp]";
+        let options = format!(
+            "start={position:.3},autoload-files=no,access-references=no,http-proxy=none,demuxer=lavf,stream-lavf-o=%{}%{STREAM},demuxer-lavf-o=%{}%{DEMUXER}",
+            STREAM.len(),
+            DEMUXER.len()
+        );
+        self.command(&["stop"])?;
+        self.set_option(c"pause", if paused { c"yes" } else { c"no" })?;
+        self.enqueue_options(&format!("ffmpeg://{}", relay.input()), Some(&options))
+    }
+
     pub(super) fn append_audio(&self, input: &str) -> Result<i64, String> {
         if !self.gapless_hook.get() {
             self.check(unsafe {
@@ -314,10 +332,14 @@ impl Mpv {
         headers: &[(String, String)],
     ) -> Result<i64, String> {
         let options = file_options(position, headers)?;
+        self.enqueue_options(input, options.as_deref())
+    }
+
+    fn enqueue_options(&self, input: &str, options: Option<&str>) -> Result<i64, String> {
         // Appending to an empty, idle mpv playlist gives us the entry ID before
         // a fast decoder error or a later replacement can change the entry.
         if let Some(options) = options {
-            self.command(&["loadfile", input, "append", "-1", &options])?;
+            self.command(&["loadfile", input, "append", "-1", options])?;
         } else {
             self.command(&["loadfile", input, "append"])?;
         }

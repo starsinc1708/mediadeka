@@ -344,3 +344,80 @@ fn catalog_ids_decode_only_as_durable_lowercase_tokens() {
         assert!(serde_json::from_str::<CatalogId>(&format!("\"{invalid}\"")).is_err());
     }
 }
+
+#[test]
+fn opensubsonic_catalog_ids_are_private_to_each_profile() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let provider = ProviderId::OpenSubsonic;
+    let kind = ObjectKind::Album;
+    let object = ObjectRef::native(provider, kind, "same-id".into()).unwrap();
+    assert!(CatalogBinding::new(object, None, None).is_none());
+    let first = binding(provider, kind, "same-id", Some("profile-one"));
+    let second = binding(provider, kind, "same-id", Some("profile-two"));
+    let first_id = store.resolve_catalog_binding(&first).unwrap();
+    let second_id = store.resolve_catalog_binding(&second).unwrap();
+    assert_ne!(first_id, second_id);
+    assert_eq!(
+        store.get_catalog_binding(&first).unwrap(),
+        Some(first_id.clone())
+    );
+    assert_eq!(
+        store.get_catalog_binding(&second).unwrap(),
+        Some(second_id.clone())
+    );
+    assert_eq!(
+        store.catalog_entity(&first_id).unwrap().unwrap().bindings,
+        vec![first]
+    );
+    assert_eq!(
+        store.catalog_entity(&second_id).unwrap().unwrap().bindings,
+        vec![second]
+    );
+}
+
+#[test]
+fn adding_scoped_providers_keeps_existing_catalog_links_and_preference() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+    db.execute_batch(MIGRATION).unwrap();
+    db.execute_batch(
+        "
+        INSERT INTO catalog_entity (id, kind)
+            VALUES ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'artist');
+        INSERT INTO catalog_binding
+            (binding_id, entity_id, kind, provider, object_id, native_key, identity_scope,
+             profile_scope, address)
+        VALUES (7, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'artist', 'jellyfin',
+            'abcdef0123456789abcdef0123456789', 'abcdef0123456789abcdef0123456789',
+            'profile', 'profile', 'https://jellyfin.invalid/artist');
+        INSERT INTO catalog_address VALUES ('https://jellyfin.invalid/artist', 7);
+        INSERT INTO catalog_preference VALUES ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 7);
+    ",
+    )
+    .unwrap();
+
+    let migration = db.unchecked_transaction().unwrap();
+    migration.execute_batch(SCOPED_PROVIDER_MIGRATION).unwrap();
+    migration.commit().unwrap();
+
+    let preserved: i64 = db
+        .query_row(
+            "SELECT count(*) FROM catalog_binding AS b
+             JOIN catalog_address AS a USING (binding_id)
+             JOIN catalog_preference AS p USING (binding_id)
+             WHERE b.binding_id = 7 AND b.identity_scope = 'profile'
+               AND a.address = b.address AND p.entity_id = b.entity_id",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(preserved, 1);
+    let invalid = db.execute(
+        "INSERT INTO catalog_binding
+            (entity_id, kind, provider, object_id, native_key, identity_scope, profile_scope)
+         VALUES ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'artist', 'opensubsonic', 'id', 'id', '', '')",
+        [],
+    );
+    assert!(invalid.is_err());
+}

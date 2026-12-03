@@ -32,7 +32,7 @@ impl Source {
     }
 
     pub(in crate::music) fn public_cache(&self, store: &Store, region: &str) -> Option<ScopedPage> {
-        if self.account.is_none() || self.object.provider == ProviderId::Jellyfin {
+        if self.account.is_none() || self.object.provider.is_profile_scoped() {
             return None;
         }
         let query = PageQuery::for_account(store, &self.object, None, region);
@@ -267,7 +267,7 @@ fn available(store: &Store, region: &str, entity: &CatalogEntity) -> Vec<Source>
     let mut choices = Vec::new();
     for binding in &entity.bindings {
         let provider = binding.object.provider;
-        let account = if provider == ProviderId::Jellyfin {
+        let account = if provider.is_profile_scoped() {
             binding
                 .profile
                 .as_deref()
@@ -277,7 +277,7 @@ fn available(store: &Store, region: &str, entity: &CatalogEntity) -> Vec<Source>
         }
         .filter(|account| matches!(store.account_revoked(account), Ok(false)));
         let accepts_public = matches!(provider, ProviderId::YandexMusic | ProviderId::YouTubeMusic);
-        if provider == ProviderId::Jellyfin && account.is_none() {
+        if provider.is_profile_scoped() && account.is_none() {
             continue;
         }
         let has_account = account.is_some();
