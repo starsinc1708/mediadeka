@@ -42,6 +42,7 @@ impl PlayerBar {
             self.playback.restore_queue(restored);
             self.refresh_cover();
             self.sync_progress(cx);
+            self.publish_media_snapshot();
             cx.notify();
         }
     }
