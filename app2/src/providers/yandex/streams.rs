@@ -1,6 +1,6 @@
 use std::{
     sync::atomic::AtomicBool,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
@@ -8,15 +8,19 @@ use hmac::{Hmac, Mac};
 use md5::{Digest, Md5};
 use serde_json::Value;
 use sha2::Sha256;
+use ureq::{Agent, Body, RequestBuilder, http::Response, typestate::WithoutBody};
 use url::Url;
 
 use crate::providers::{
-    ErrorKind, ProviderError,
+    Credentials, ErrorKind, Profile, ProviderError,
     streams::{DirectStream, StreamOffer},
     transport::*,
 };
 
-use super::{PROVIDER, api_endpoint, check_access, get, playlists::valid_track_id};
+use super::{
+    PROVIDER, api_endpoint, check_access, numeric_id, playlists::valid_track_id,
+    uncensored::is_uncensored_track_id,
+};
 
 const DESKTOP_CLIENT: &str = "YandexMusicDesktopAppWindows/5.60.2";
 // Protocol signing constants from the playback reference. Account authorization still
@@ -39,19 +43,123 @@ pub(crate) fn direct_stream(
     }
     check_access(token)?;
     let agent = agent();
-    let status = get(&agent, "/account/status", token, Some(cancelled))?;
+    let requests = StreamRequests {
+        agent: &agent,
+        token,
+        cancelled,
+        deadline: None,
+    };
+    require_subscription(&requests.get("/account/status")?)?;
+    resolve_stream(&requests, id)
+}
+
+pub(crate) fn uncensored_stream(
+    credentials: &Credentials,
+    profile: &Profile,
+    id: &str,
+    deadline: Instant,
+    cancelled: &AtomicBool,
+) -> Result<StreamOffer, ProviderError> {
     check_cancelled(cancelled)?;
+    if !is_uncensored_track_id(id) {
+        return Err(no_stream());
+    }
+    let Credentials::YandexMusic { access_token, .. } = credentials else {
+        return Err(invalid_response(PROVIDER));
+    };
+    check_access(access_token)?;
+    let agent = agent();
+    let requests = StreamRequests {
+        agent: &agent,
+        token: access_token,
+        cancelled,
+        deadline: Some(deadline),
+    };
+    let status = requests.get("/account/status")?;
+    let uid = numeric_id(&status["result"]["account"]["uid"]);
+    if uid.as_deref() != Some(profile.id.as_str()) {
+        return Err(ProviderError::new(
+            ErrorKind::Expired,
+            crate::tr!("provider.yandex.other-profile"),
+        ));
+    }
     require_subscription(&status)?;
+
+    let offer = resolve_stream(&requests, id)?;
+    check_cancelled(cancelled)?;
+    if Instant::now() >= deadline {
+        return Err(ProviderError::new(
+            ErrorKind::Network,
+            crate::tr!("provider.response-timeout"),
+        ));
+    }
+    match offer {
+        StreamOffer::Full(stream) => Ok(StreamOffer::Full(stream)),
+        StreamOffer::Preview | StreamOffer::OpenSubsonic(_) => Err(no_stream()),
+    }
+}
+
+struct StreamRequests<'a> {
+    agent: &'a Agent,
+    token: &'a str,
+    cancelled: &'a AtomicBool,
+    deadline: Option<Instant>,
+}
+
+impl StreamRequests<'_> {
+    fn authorized(&self, url: &str) -> RequestBuilder<WithoutBody> {
+        self.agent
+            .get(url)
+            .header("Authorization", format!("OAuth {}", self.token))
+    }
+
+    fn send(
+        &self,
+        build: impl Fn() -> RequestBuilder<WithoutBody>,
+    ) -> Result<Response<Body>, ProviderError> {
+        let cancelled = Some(self.cancelled);
+        let response = match self.deadline {
+            Some(deadline) => request_until(
+                PROVIDER,
+                cancelled,
+                Idempotency::Idempotent,
+                deadline,
+                || {
+                    let timeout = deadline
+                        .saturating_duration_since(Instant::now())
+                        .max(Duration::from_millis(1));
+                    build()
+                        .config()
+                        .timeout_global(Some(timeout))
+                        .build()
+                        .call()
+                },
+            ),
+            None => request(PROVIDER, cancelled, Idempotency::Idempotent, || {
+                build().call()
+            }),
+        }?;
+        check_cancelled(self.cancelled)?;
+        Ok(response)
+    }
+
+    fn get(&self, path: &str) -> Result<Value, ProviderError> {
+        let url = api_endpoint(path);
+        decode(PROVIDER, Ok(self.send(|| self.authorized(&url))?))
+    }
+}
+
+fn resolve_stream(requests: &StreamRequests<'_>, id: &str) -> Result<StreamOffer, ProviderError> {
     let canonical_id = crate::model::reference::yandex_track_id(id);
-    let preview = match raw_stream(&agent, token, canonical_id) {
+    let preview = match raw_stream(requests, canonical_id) {
         Ok(StreamOffer::Full(stream)) => return Ok(StreamOffer::Full(stream)),
         Ok(StreamOffer::Preview) => true,
         Ok(StreamOffer::OpenSubsonic(_)) => return Err(invalid_response(PROVIDER)),
         Err(error) if error.kind == ErrorKind::Expired => return Err(error),
         Err(_) => false,
     };
-    check_cancelled(cancelled)?;
-    match download_stream(&agent, token, id, cancelled) {
+    check_cancelled(requests.cancelled)?;
+    match download_stream(requests, id) {
         Err(error) if preview && error.kind == ErrorKind::Unavailable => Ok(StreamOffer::Preview),
         result => result,
     }
@@ -68,7 +176,7 @@ fn require_subscription(status: &Value) -> Result<(), ProviderError> {
     }
 }
 
-fn raw_stream(agent: &ureq::Agent, token: &str, id: &str) -> Result<StreamOffer, ProviderError> {
+fn raw_stream(requests: &StreamRequests<'_>, id: &str) -> Result<StreamOffer, ProviderError> {
     let epoch = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| invalid_response(PROVIDER))?
@@ -81,10 +189,10 @@ fn raw_stream(agent: &ureq::Agent, token: &str, id: &str) -> Result<StreamOffer,
         Hmac::<Sha256>::new_from_slice(FILE_INFO_KEY).expect("HMAC accepts any key length");
     signer.update(message.as_bytes());
     let signature = STANDARD_NO_PAD.encode(signer.finalize().into_bytes());
-    let data: Value = fetch(PROVIDER, None, || {
-        agent
-            .get(&api_endpoint("/get-file-info"))
-            .header("Authorization", format!("OAuth {token}"))
+    let endpoint = api_endpoint("/get-file-info");
+    let response = requests.send(|| {
+        requests
+            .authorized(&endpoint)
             .header("X-Yandex-Music-Client", DESKTOP_CLIENT)
             .query("ts", epoch.to_string())
             .query("trackId", id)
@@ -92,8 +200,8 @@ fn raw_stream(agent: &ureq::Agent, token: &str, id: &str) -> Result<StreamOffer,
             .query("codecs", codecs)
             .query("transports", transport)
             .query("sign", signature.as_str())
-            .call()
     })?;
+    let data = decode(PROVIDER, Ok(response))?;
     raw_offer(&data).ok_or_else(no_stream)
 }
 
@@ -141,18 +249,10 @@ fn playable_codec(codec: &str) -> bool {
     )
 }
 
-fn download_stream(
-    agent: &ureq::Agent,
-    token: &str,
-    id: &str,
-    cancelled: &AtomicBool,
-) -> Result<StreamOffer, ProviderError> {
-    let data = get(
-        agent,
-        &format!("/tracks/{id}/download-info?can_use_streaming=true"),
-        token,
-        Some(cancelled),
-    )?;
+fn download_stream(requests: &StreamRequests<'_>, id: &str) -> Result<StreamOffer, ProviderError> {
+    let data = requests.get(&format!(
+        "/tracks/{id}/download-info?can_use_streaming=true"
+    ))?;
     let rows = data["result"]
         .as_array()
         .ok_or_else(|| invalid_response(PROVIDER))?;
@@ -179,8 +279,8 @@ fn download_stream(
     }
     let mut last_error = no_stream();
     for (codec, bitrate_kbps, url) in sources {
-        check_cancelled(cancelled)?;
-        match download_descriptor(agent, url, token, Some(cancelled)) {
+        check_cancelled(requests.cancelled)?;
+        match download_descriptor(requests, url) {
             Ok(url) => {
                 return Ok(StreamOffer::Full(DirectStream {
                     url,
@@ -195,18 +295,8 @@ fn download_stream(
     Err(last_error)
 }
 
-fn download_descriptor(
-    agent: &ureq::Agent,
-    url: Url,
-    token: &str,
-    cancelled: Option<&AtomicBool>,
-) -> Result<String, ProviderError> {
-    let mut response = request(PROVIDER, cancelled, Idempotency::Idempotent, || {
-        agent
-            .get(url.as_str())
-            .header("Authorization", format!("OAuth {token}"))
-            .call()
-    })?;
+fn download_descriptor(requests: &StreamRequests<'_>, url: Url) -> Result<String, ProviderError> {
+    let mut response = requests.send(|| requests.authorized(url.as_str()))?;
     if !response.status().is_success() {
         return Err(http_error(PROVIDER, &response));
     }

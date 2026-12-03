@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, App, Context, Div, FocusHandle, FontWeight, IntoElement, Role, Stateful, Window,
-    div, prelude::*, px,
+    div, prelude::*, px, rgb,
 };
 use guise::{Icon, IconName};
 
@@ -16,7 +16,7 @@ use crate::{
             overlay::{MenuLayout, TriggerBounds},
         },
         design_system::controls::{self, ControlState, ControlVariant},
-        fluid_glass::tokens::{space, text},
+        fluid_glass::tokens::{self, radius, space, text},
         theme::{fluid_high_contrast, secondary},
     },
 };
@@ -288,6 +288,32 @@ fn stream_summary(source: SoundSource, quality: Option<&AudioQuality>) -> String
         || source.label().to_owned(),
         |quality| format!("{} · {}", source.label(), quality.label()),
     )
+}
+
+pub(super) fn uncensored_badge(id: &'static str, cx: &App) -> Stateful<Div> {
+    let label = crate::tr!("player.uncensored");
+    let accent = rgb(if fluid_high_contrast(cx) {
+        tokens::contrast::ACCENT
+    } else {
+        tokens::ACCENT
+    });
+    div()
+        .id(id)
+        .accessibility_id(id)
+        .role(Role::Label)
+        .aria_label(label)
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(15.))
+        .px(px(space::XS))
+        .border_1()
+        .border_color(accent)
+        .rounded(px(radius::CONTROL))
+        .text_size(px(text::CAPTION))
+        .line_height(px(12.))
+        .text_color(accent)
+        .child(label)
 }
 
 fn sound_icon(source: SoundSource) -> AnyElement {

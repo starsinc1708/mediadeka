@@ -12,6 +12,7 @@ const MAX_OUTPUTS: usize = 32;
 pub(crate) struct SoundPreferences {
     pub transitions: TransitionPreferences,
     pub equalizer: EqualizerSettings,
+    pub prefer_uncensored: bool,
 }
 
 impl SoundPreferences {

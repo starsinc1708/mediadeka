@@ -320,6 +320,14 @@ fn main() -> gpui::Result<()> {
             .ok_or_else(|| io::Error::other("Укажите каталог для кадров настроек Mediadeka."))?;
         return settings::run(evidence, capture_high_contrast(arguments)?);
     }
+    #[cfg(windows)]
+    if output.as_os_str() == "--uncensored-settings" {
+        let evidence = arguments.next().map(PathBuf::from);
+        if let (Some(evidence), None) = (evidence, arguments.next()) {
+            return settings::run_uncensored(evidence);
+        }
+        return Err(io::Error::other("--uncensored-settings <каталог кадров>").into());
+    }
     fs::create_dir_all(&output)?;
     let profile = tempfile::tempdir()?;
     // This tool owns the process. Redirect the store before GPUI starts workers.

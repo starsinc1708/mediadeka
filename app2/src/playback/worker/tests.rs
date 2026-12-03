@@ -68,6 +68,41 @@ fn steady_position_and_background_acknowledgements_do_not_change_transport() {
 }
 
 #[test]
+fn uncensored_indicator_only_matches_the_active_confirmed_yandex_generation() {
+    use super::{PollChange, SoundSource};
+    use crate::providers::ProviderId;
+
+    let mut playback = Playback::new();
+    playback.generation = 3;
+    playback.frame.generation = 3;
+    playback.frame.status = Status::Loading;
+    playback.frame.uncensored = true;
+    assert!(!playback.is_uncensored());
+
+    playback.frame.source = Some(SoundSource::Stream(ProviderId::YandexMusic));
+    let without_confirmation = Frame {
+        uncensored: false,
+        ..playback.frame.clone()
+    };
+    assert_eq!(
+        without_confirmation.change(&playback.frame),
+        PollChange::Transport
+    );
+    assert!(playback.is_uncensored());
+
+    playback.frame.status = Status::Paused;
+    playback.set_prefer_uncensored(false);
+    assert!(playback.is_uncensored());
+
+    playback.frame.status = Status::Idle;
+    assert!(!playback.is_uncensored());
+
+    playback.frame.status = Status::Playing;
+    playback.generation = 4;
+    assert!(!playback.is_uncensored());
+}
+
+#[test]
 fn setup_retry_loads_the_same_queue_occurrence_at_its_last_position() {
     use super::{Command, Message, QueueEntry};
     use crate::playlist::{Media, PlaylistKey, PlaylistTrack};

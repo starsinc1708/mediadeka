@@ -56,6 +56,7 @@ fn sound_preferences_reopen_with_exact_device_assignments() {
 
     let mut preferences = SoundPreferences::default();
     preferences.transitions.crossfade_secs = 3;
+    preferences.prefer_uncensored = true;
     let mut bands = EqBand::FLAT;
     bands[0].gain_db = 6.0;
     preferences
@@ -96,4 +97,23 @@ fn sound_preferences_reopen_with_exact_device_assignments() {
             .preset_for("auto"),
         None
     );
+}
+
+#[cfg(test)]
+#[test]
+fn legacy_sound_preferences_default_to_regular_playback() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    store
+        .connect()
+        .unwrap()
+        .execute(
+            "INSERT INTO sound_preferences (singleton, payload) VALUES (1, ?1)",
+            [r#"{"transitions":{"crossfade_secs":3}}"#],
+        )
+        .unwrap();
+
+    let preferences = store.sound_preferences().unwrap();
+    assert!(!preferences.prefer_uncensored);
+    assert_eq!(preferences.transitions.crossfade_secs, 3);
 }

@@ -233,3 +233,153 @@ impl MainView {
         )
     }
 }
+
+#[cfg(all(test, windows))]
+mod uncensored_badge {
+    use std::{
+        io,
+        sync::{Arc, Mutex},
+        time::{Duration, Instant},
+    };
+
+    use gpui::{AnyWindowHandle, AsyncApp, WindowHandle};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use serde_json::{Value, json};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_GETOBJECT};
+
+    use crate::{
+        playback::{QueueEntry, SoundPreferences, SoundSource, Status},
+        providers::ProviderId,
+        ui::{CaptureLayout, MainView, application, open_capture_window},
+    };
+
+    use super::super::SharedRoomUserAction;
+
+    impl MainView {
+        pub(crate) fn verify_uncensored_badge_for_capture(entries: [QueueEntry; 2]) {
+            let result = Arc::new(Mutex::new(None));
+            let captured = Arc::clone(&result);
+            application().run(move |cx| {
+                cx.spawn(async move |cx| {
+                    *captured.lock().unwrap() = Some(verify(cx, entries).await);
+                    cx.update(|cx| cx.quit());
+                })
+                .detach();
+            });
+            result.lock().unwrap().take().unwrap().unwrap();
+        }
+    }
+
+    async fn verify(cx: &mut AsyncApp, entries: [QueueEntry; 2]) -> gpui::Result<()> {
+        let [original, next] = entries.each_ref().map(|entry| entry.track.id.clone());
+        let window = cx.update(|cx| {
+            open_capture_window(
+                cx,
+                CaptureLayout {
+                    width: 1_280.,
+                    height: 800.,
+                    reduced_motion: true,
+                },
+            )
+        })?;
+        let hwnd = window.update(cx, |_, window, _| -> gpui::Result<_> {
+            let raw = window.window_handle().map_err(io::Error::other)?;
+            let RawWindowHandle::Win32(handle) = raw.as_raw() else {
+                return Err(io::Error::other("expected a Win32 player window").into());
+            };
+            Ok(handle.hwnd.get())
+        })??;
+        unsafe { SendMessageW(hwnd as _, WM_GETOBJECT, 0, -25) };
+
+        window.update(cx, |view, window, cx| {
+            view.start_local_guest_for_capture(window, cx);
+            view.player.update(cx, |bar, cx| {
+                bar.apply_sound_preferences(
+                    &SoundPreferences {
+                        prefer_uncensored: true,
+                        ..SoundPreferences::default()
+                    },
+                    cx,
+                );
+                bar.command(cx, |playback| playback.play(Vec::from(entries), 0));
+            });
+        })?;
+        let replacement = playing_badge(window, &original, cx).await?;
+        let expected = crate::tr!("player.uncensored");
+        if replacement["aria"]["role"] != "Label" || replacement["aria"]["label"] != expected {
+            return Err(io::Error::other(format!(
+                "expected the localized player-uncensored label while the replacement played; found {replacement}"
+            ))
+            .into());
+        }
+        window.update(cx, |view, _, cx| {
+            view.player.update(cx, |bar, cx| {
+                bar.transport(SharedRoomUserAction::Next, cx);
+            });
+        })?;
+        let ordinary = playing_badge(window, &next, cx).await?;
+        if !ordinary.is_null() {
+            return Err(io::Error::other("player-uncensored stayed on the next track").into());
+        }
+        println!(
+            "{}",
+            json!({
+                "scenario": "badge",
+                "replacement_label": replacement["aria"]["label"],
+                "next_track_has_badge": false,
+            })
+        );
+        Ok(())
+    }
+
+    async fn playing_badge(
+        window: WindowHandle<MainView>,
+        track: &str,
+        cx: &mut AsyncApp,
+    ) -> gpui::Result<Value> {
+        let deadline = Instant::now() + Duration::from_secs(14);
+        loop {
+            let ready = window.update(cx, |view, _, cx| {
+                let player = view.player.read(cx);
+                player
+                    .current()
+                    .is_some_and(|entry| entry.track.id == track)
+                    && player.playback.status() == &Status::Playing
+                    && player.position() > 0.02
+                    && player.current_sound_source()
+                        == Some(SoundSource::Stream(ProviderId::YandexMusic))
+            })?;
+            if ready {
+                return AnyWindowHandle::from(window).update(cx, |_, window, cx| {
+                    window.draw(cx).clear(cx);
+                    let tree = window
+                        .debug_a11y_tree_json()
+                        .ok_or_else(|| io::Error::other("missing player accessibility tree"))?;
+                    let tree: Value = serde_json::from_str(&tree)?;
+                    let nodes = tree["nodes"]
+                        .as_object()
+                        .ok_or_else(|| io::Error::other("missing player accessibility nodes"))?;
+                    if !nodes
+                        .values()
+                        .any(|node| node["element_id"] == r#"Name("player-play")"#)
+                    {
+                        return Err(io::Error::other("player controls were not rendered").into());
+                    }
+                    Ok(nodes
+                        .values()
+                        .find(|node| node["element_id"] == r#"Name("player-uncensored")"#)
+                        .cloned()
+                        .unwrap_or(Value::Null))
+                })?;
+            }
+            if Instant::now() >= deadline {
+                return Err(
+                    io::Error::other(format!("timed out waiting for track {track}")).into(),
+                );
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(15))
+                .await;
+        }
+    }
+}

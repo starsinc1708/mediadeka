@@ -423,6 +423,7 @@ impl Driver {
         self.frame.sleep_halted = false;
         self.frame.output = None;
         self.frame.source = None;
+        self.frame.uncensored = false;
         self.frame.sound = Default::default();
         self.file = Some(file);
         self.transition_source(plan.entry, source);

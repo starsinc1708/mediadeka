@@ -3,6 +3,8 @@ mod download;
 mod prefetch;
 #[cfg(all(test, windows))]
 mod tests;
+#[cfg(all(test, windows, feature = "capture"))]
+mod uncensored_native;
 
 use std::{
     path::PathBuf,
@@ -12,6 +14,7 @@ use std::{
         mpsc,
     },
     thread,
+    time::{Duration, Instant},
 };
 
 use async_channel::Sender;
@@ -31,6 +34,8 @@ use crate::{
 use super::{Failure, Message};
 
 pub(super) use prefetch::{Prefetch, Ticket};
+
+const UNCENSORED_RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub(in crate::playback::worker) enum Input {
@@ -53,11 +58,21 @@ pub(super) enum Candidate {
         profile: String,
         id: String,
     },
+    UncensoredYandex {
+        profile: String,
+        id: String,
+    },
     Provider {
         provider: ProviderId,
         profile: String,
         id: String,
     },
+}
+
+impl Candidate {
+    pub(super) fn is_uncensored(&self) -> bool {
+        matches!(self, Self::UncensoredYandex { .. })
+    }
 }
 
 #[derive(Clone)]
@@ -81,6 +96,7 @@ pub(super) struct Resolve {
     pub rejected: Vec<(Candidate, String)>,
     pub setup_failed: bool,
     pub prefetched: Option<Ticket>,
+    pub prefer_uncensored: bool,
 }
 
 pub(super) struct Resolver(Sender<Resolve>);
@@ -225,6 +241,12 @@ fn resolve(
         }
         decision.note(crate::tr!("playback.opensubsonic-original-unavailable").into());
         return Err(Failure::Track(decision.notes.join(" · ")));
+    }
+    if request.prefer_uncensored
+        && let Ok(store) = &store
+        && let Some(stream) = decision.uncensored(store, &request.entry)?
+    {
+        return Ok(Route::Ready(Box::new(decision.accept(stream))));
     }
     if let Ok(store) = &store
         && album::is_entry(&request.entry)
@@ -433,6 +455,35 @@ impl<'a> Decision<'a> {
         }
     }
 
+    fn uncensored(
+        &mut self,
+        store: &Store,
+        entry: &QueueEntry,
+    ) -> Result<Option<Resolved>, Failure> {
+        self.check_cancelled()?;
+        let Some(recording) = sound::recording(&entry.playlist, &entry.track)
+            .filter(|recording| recording.provider == ProviderId::YandexMusic)
+        else {
+            return Ok(None);
+        };
+        let Some(id) = providers::yandex::uncensored_track_id(&recording.id) else {
+            return Ok(None);
+        };
+        let Ok(Some(account)) = origin_account(store, entry, recording.provider) else {
+            return Ok(None);
+        };
+        self.direct(
+            store,
+            entry,
+            Candidate::UncensoredYandex {
+                profile: account.profile.id,
+                id: id.into(),
+            },
+            crate::tr!("playback.source-original-stream"),
+            &mut None,
+        )
+    }
+
     fn streams(
         &mut self,
         store: &Store,
@@ -468,11 +519,7 @@ impl<'a> Decision<'a> {
                 &mut None,
             );
         }
-        let account = match explicit_profile {
-            Some(profile) => store.account(origin, profile),
-            None => store.preferred_account(origin),
-        };
-        match account {
+        match origin_account(store, entry, origin) {
             Ok(Some(account)) => {
                 let candidate = Candidate::Provider {
                     provider: origin,
@@ -572,29 +619,32 @@ impl<'a> Decision<'a> {
         prefetched: &mut Option<Resolved>,
     ) -> Result<Option<Resolved>, Failure> {
         self.check_cancelled()?;
-        let Candidate::Provider {
-            provider,
-            profile,
-            id,
-        } = &candidate
-        else {
-            unreachable!("direct playback requires a provider");
+        let (provider, profile, id) = match &candidate {
+            Candidate::Provider {
+                provider,
+                profile,
+                id,
+            } => (*provider, profile, id),
+            Candidate::UncensoredYandex { profile, id } => (ProviderId::YandexMusic, profile, id),
+            _ => unreachable!("direct playback requires a provider"),
         };
-        if *provider == ProviderId::OpenSubsonic
+        let uncensored = candidate.is_uncensored();
+        if provider == ProviderId::OpenSubsonic
             && (!matches!(
                 entry.playlist.connected_source(),
                 Some((ProviderId::OpenSubsonic, Some(bound)))
                     if !bound.is_empty() && bound == profile
             ) || !sound::recording(&entry.playlist, &entry.track)
-                .is_some_and(|track| track.provider == *provider && track.id == *id))
+                .is_some_and(|track| track.provider == provider && track.id == *id))
         {
             return Ok(None);
         }
-        if providers::downloads::PROVIDERS.contains(provider)
+        if !uncensored
+            && providers::downloads::PROVIDERS.contains(&provider)
             && !self.downloads.contains(&candidate)
-            && !self.rejected(&Candidate::Download(*provider))
+            && !self.rejected(&Candidate::Download(provider))
             && !self.rejected(&Candidate::AlbumDownload {
-                provider: *provider,
+                provider,
                 profile: profile.clone(),
                 id: id.clone(),
             })
@@ -607,13 +657,13 @@ impl<'a> Decision<'a> {
         let metadata_account = metadata_account(entry, Some(store));
         let result = (|| {
             let account = if let Some(account) = self.room_account {
-                if account.provider != *provider || account.profile.id != *profile {
+                if account.provider != provider || account.profile.id != *profile {
                     return Err(crate::tr!("shared-room.track-binding-mismatch").into());
                 }
                 account.clone()
             } else {
                 store
-                    .account(*provider, profile)
+                    .account(provider, profile)
                     .map_err(|error| error.to_string())?
                     .ok_or(crate::tr!("playback.source-profile-disconnected"))?
             };
@@ -627,7 +677,7 @@ impl<'a> Decision<'a> {
             }) {
                 return Ok((stream.input, None, stream.quality, account));
             }
-            if *provider == ProviderId::Spotify {
+            if provider == ProviderId::Spotify {
                 let uri = SpotifyUri::from_uri(&format!("spotify:track:{id}"))
                     .map_err(|_| crate::tr!("playback.spotify-track-id-invalid"))?;
                 return SoloistAudio::prepare(
@@ -642,9 +692,22 @@ impl<'a> Decision<'a> {
                 )
                 .map(|audio| (Input::Soloist(audio), None, None, account));
             }
-            match providers::direct_stream(*provider, Some(&credentials), id, self.cancelled)
-                .map_err(|error| error.to_string())?
-            {
+            let offer = if uncensored {
+                providers::yandex::uncensored_stream(
+                    &credentials,
+                    &account.profile,
+                    id,
+                    Instant::now() + UNCENSORED_RESOLVE_TIMEOUT,
+                    self.cancelled,
+                )
+            } else {
+                providers::direct_stream(provider, Some(&credentials), id, self.cancelled)
+            }
+            .map_err(|error| error.to_string())?;
+            if uncensored && !store.account_binding_is_current(&account).unwrap_or(false) {
+                return Err(crate::tr!("playback.source-binding-changed").into());
+            }
+            match offer {
                 StreamOffer::Full(stream) => {
                     valid_url(&stream.url)?;
                     let quality =
@@ -667,16 +730,16 @@ impl<'a> Decision<'a> {
                         account,
                     ))
                 }
-                StreamOffer::OpenSubsonic(stream) => {
+                StreamOffer::OpenSubsonic(stream) if !uncensored => {
                     Ok((Input::OpenSubsonic(stream), None, None, account))
                 }
-                StreamOffer::Preview => Err(crate::tr!("playback.source-preview-only").into()),
+                _ => Err(crate::tr!("playback.source-preview-only").into()),
             }
         })();
         self.check_cancelled()?;
         let source = match &result {
             Ok((Input::Soloist(_), ..)) => SoundSource::Soloist,
-            _ => SoundSource::Stream(*provider),
+            _ => SoundSource::Stream(provider),
         };
         match result {
             Ok((input, declared_format, quality, account)) => Ok(Some(Resolved {
@@ -693,6 +756,7 @@ impl<'a> Decision<'a> {
                 statistics_eligible: true,
                 quality,
             })),
+            Err(_) if uncensored => Ok(None),
             Err(error) => {
                 self.setup_failure |= matches!(error, Failure::SoloistSetup(_));
                 self.note(format!(
@@ -704,6 +768,17 @@ impl<'a> Decision<'a> {
                 Ok(None)
             }
         }
+    }
+}
+
+fn origin_account(
+    store: &Store,
+    entry: &QueueEntry,
+    provider: ProviderId,
+) -> Result<Option<Account>, StoreError> {
+    match entry.playlist.connected_source() {
+        Some((source, Some(profile))) if source == provider => store.account(provider, profile),
+        _ => store.preferred_account(provider),
     }
 }
 

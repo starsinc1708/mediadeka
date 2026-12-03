@@ -49,6 +49,7 @@ pub(super) struct Frame {
     pub discovering_renderers: bool,
     pub output: Option<String>,
     pub source: Option<SoundSource>,
+    pub uncensored: bool,
     pub sound: SoundDetails,
     pub cache_revision: u64,
     #[cfg(test)]
@@ -86,6 +87,7 @@ impl Default for Frame {
             discovering_renderers: false,
             output: None,
             source: None,
+            uncensored: false,
             sound: SoundDetails::default(),
             cache_revision: 0,
             #[cfg(test)]
@@ -113,6 +115,7 @@ impl Frame {
         self.soloist_setup_required = false;
         self.output = None;
         self.source = None;
+        self.uncensored = false;
         self.sound = SoundDetails::default();
         #[cfg(test)]
         {
@@ -141,6 +144,7 @@ impl Frame {
             || self.discovering_renderers != next.discovering_renderers
             || self.output != next.output
             || self.source != next.source
+            || self.uncensored != next.uncensored
             || self.sound != next.sound
         {
             PollChange::Transport
@@ -158,6 +162,7 @@ pub(super) enum Command {
         position: f64,
         requested_at: Instant,
         transition_preferences: TransitionPreferences,
+        prefer_uncensored: bool,
         automatic: bool,
     },
     PrepareRoom {

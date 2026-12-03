@@ -52,6 +52,8 @@ const LISTENBRAINZ: &str = "settings-listenbrainz-enabled";
 const LYRICS_PROFILE: &str = "MEDIADEKA_SETTINGS_LYRICS_REOPEN_PROFILE";
 const LYRICS_FONTS: [&str; 3] = ["default", "system-sans", "serif"];
 const LYRICS_SIZES: [&str; 3] = ["small", "standard", "large"];
+const UNCENSORED_PROFILE: &str = "MEDIADEKA_SETTINGS_UNCENSORED_REOPEN_PROFILE";
+const UNCENSORED_SWITCH: &str = "settings-prefer-uncensored";
 
 pub(super) fn host_sonora_gallery() -> gpui::Result<()> {
     let profile = tempfile::tempdir()?;
@@ -113,6 +115,94 @@ pub(super) fn run(output: PathBuf, high_contrast: bool) -> gpui::Result<()> {
         .detach();
     });
     Ok(())
+}
+
+pub(super) fn run_uncensored(output: PathBuf) -> gpui::Result<()> {
+    fs::create_dir_all(&output)?;
+    if let Some(profile) = env::var_os(UNCENSORED_PROFILE) {
+        unsafe { env::set_var("MEDIADEKA_PROFILE_DIR", profile) };
+        run_uncensored_window(output, true);
+        return Ok(());
+    }
+
+    let profile = tempfile::tempdir()?;
+    unsafe { env::set_var("MEDIADEKA_PROFILE_DIR", profile.path()) };
+    run_uncensored_window(output.clone(), false);
+    let reopened = output.join("reopened");
+    fs::create_dir_all(&reopened)?;
+    let result = Command::new(env::current_exe()?)
+        .arg("--uncensored-settings")
+        .arg(&reopened)
+        .env(UNCENSORED_PROFILE, profile.path())
+        .output()?;
+    fs::write(reopened.join("stdout.txt"), &result.stdout)?;
+    fs::write(reopened.join("stderr.txt"), &result.stderr)?;
+    if !result.status.success() {
+        return Err(io::Error::other(format!(
+            "Проверка настройки после перезапуска завершилась с {}: {}",
+            result.status,
+            String::from_utf8_lossy(&result.stderr),
+        ))
+        .into());
+    }
+    Ok(())
+}
+
+fn run_uncensored_window(output: PathBuf, reopened: bool) {
+    mediadeka::application()
+        .with_quit_mode(gpui::QuitMode::LastWindowClosed)
+        .run(move |cx| {
+            cx.spawn(async move |cx| {
+                if let Err(error) = capture_uncensored(&output, reopened, cx).await {
+                    fail(error);
+                }
+            })
+            .detach();
+        });
+}
+
+async fn capture_uncensored(output: &Path, reopened: bool, cx: &mut AsyncApp) -> gpui::Result<()> {
+    let scene = SETTINGS_SCENES[0];
+    let window = open_settings(scene, reopened, false, cx).await?;
+    let raw = AnyWindowHandle::from(window);
+    window.update(cx, |view, _, cx| view.load_sound_settings_for_capture(cx))?;
+    wait_for_uncensored_preference(window, reopened, cx).await?;
+    activate_control(raw, "settings-sound-shortcut", cx)?;
+    let state = if reopened { "restored" } else { "default" };
+    draw(raw, scene, Some(&output.join(format!("{state}.png"))), cx)?;
+    let tree = accessibility(raw, &output.join(format!("{state}-a11y.json")), cx)?;
+    require_switch(&tree, UNCENSORED_SWITCH, reopened)?;
+
+    if !reopened {
+        activate_control(raw, UNCENSORED_SWITCH, cx)?;
+        wait_for_uncensored_preference(window, true, cx).await?;
+        draw(raw, scene, Some(&output.join("enabled.png")), cx)?;
+        let tree = accessibility(raw, &output.join("enabled-a11y.json"), cx)?;
+        require_switch(&tree, UNCENSORED_SWITCH, true)?;
+    }
+    raw.update(cx, |_, window, _| window.remove_window())?;
+    Ok(())
+}
+
+async fn wait_for_uncensored_preference(
+    window: WindowHandle<MainView>,
+    expected: bool,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let current = window.update(cx, |view, _, _| view.prefer_uncensored_for_capture())?;
+        if current == Some(expected) {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::other(format!(
+                "GPUI: считано предпочтение {current:?}, ожидалось {expected}."
+            ))
+            .into());
+        }
+        cx.background_executor().timer(POLL).await;
+    }
 }
 
 async fn open_settings(
