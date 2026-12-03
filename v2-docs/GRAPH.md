@@ -17,6 +17,7 @@ flowchart TD
     credentials[security.credentials]
     library[media.local-library]
     android[media.android-playback]
+    androidTv[media.android-tv]
     androidSession[decision.android-media-session]
     dlna[media.dlna-output]
     video["media.local-video · файлы и TorrServer"]
@@ -46,6 +47,7 @@ flowchart TD
     library --> database
     library --> executors
     androidSession --> android
+    androidTv --> credentials
     dlna --> executors
     video --> executors
     video --> database
@@ -62,6 +64,7 @@ flowchart TD
     testing --> video
     testing --> interaction
     testing --> dlna
+    testing --> androidTv
     gates --> testing
     gates --> interaction
     directive -.-> gates

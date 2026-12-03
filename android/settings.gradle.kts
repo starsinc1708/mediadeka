@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "MediadekaAndroid"
-include(":app")
+include(":app", ":tv")

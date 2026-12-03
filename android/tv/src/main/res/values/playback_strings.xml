@@ -1,0 +1,9 @@
+<resources>
+    <string name="tv_sign_in_failed">Не удалось подключиться к Jellyfin.</string>
+    <string name="tv_session_save_failed">Не удалось безопасно сохранить подключение Jellyfin.</string>
+    <string name="tv_catalog_failed">Не удалось загрузить музыку с сервера Jellyfin.</string>
+    <string name="tv_player_connection_failed">Не удалось подключиться к плееру. Откройте приложение снова.</string>
+    <string name="tv_playback_failed">Не удалось воспроизвести запись Jellyfin.</string>
+    <string name="tv_session_expired">Сеанс Jellyfin завершился. Подключитесь снова.</string>
+    <string name="tv_session_clear_failed">Не удалось удалить сохранённый сеанс Jellyfin.</string>
+</resources>

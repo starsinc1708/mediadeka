@@ -15,6 +15,12 @@ android {
         versionName = "0.1.0"
     }
 
+    sourceSets.getByName("main") {
+        java.srcDir("../shared-ui/src/main/java")
+        res.srcDir("../shared-ui/src/main/res")
+        assets.srcDir("../shared-ui/src/main/assets")
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

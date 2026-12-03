@@ -4,6 +4,7 @@ status: implemented
 type: architecture
 sources:
   - .github/workflows/linux-macos.yml
+  - android/tv/src/test/java/io/github/starsinc1708/mediadeka/tv/JellyfinClientTest.kt
   - docs/AUDIT-2026-12-01.md
   - docs/QUALITY.md
   - app2/examples/capture_window.rs
@@ -34,6 +35,7 @@ sources:
 depends_on:
   - runtime.executors
   - media.dlna-output
+  - media.android-tv
   - media.local-video
   - gui.interaction
 used_by:
@@ -57,6 +59,12 @@ used_by:
 
 ## Запуск
 
+- Тесты Jellyfin для Android TV проверяют сохранение базового пути сервера,
+  ограничения локального HTTP, привязку потока к подключению и расчёт
+  продолжения пагинации по исходным строкам и общему счётчику сервера.
+  Нативный прогон отдельного APK на Android TV включает вход с пульта,
+  поиск в Jellyfin, добавление трека в очередь и воспроизведение на
+  изолированном выходе. [Сценарий приёмки Android TV](../media/android-tv.md#сборка-и-приёмка).
 - Локальный тестовый EXE по умолчанию использует временный профиль процесса.
   Если `MEDIADEKA_PROFILE_DIR` передан явно, указывайте отдельный каталог
   сценария. Для разрешённых живых проверок чтения создают отдельный снимок
