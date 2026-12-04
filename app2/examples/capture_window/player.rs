@@ -464,6 +464,9 @@ async fn verify_mini_player(id: i64, output: &Path, cx: &mut AsyncApp) -> gpui::
             view.open_mini_player_for_capture(window, cx)
         })?
         .ok_or_else(|| io::Error::other("Мини-плеер не открылся."))?;
+    let timer = cx.background_executor().clone();
+    timer.timer(Duration::from_millis(400)).await;
+    mini.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
     let mut frames = Vec::new();
     for index in 0..3 {
         let (mode, bounds) = window
