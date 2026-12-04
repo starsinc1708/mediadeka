@@ -18,6 +18,8 @@ sources:
   - app2/src/storage/interface_language.rs
   - app2/src/storage/library_projection.rs
   - app2/src/storage/listening_stats.rs
+  - app2/src/storage/listening_integrations.rs
+  - app2/src/integrations.rs
   - app2/src/music/library/index/recordings.rs
   - app2/src/storage/lyrics.rs
   - app2/src/storage/music.rs
@@ -89,6 +91,12 @@ journal_mode = WAL;
   валидацию и сохраняется целиком через `LocalChange::SoundPreferences` на
   исполнителе БД. Настройки входят в журнал локальных изменений и выполненные
   изменения сохраняются при штатном завершении приложения.
+- Таблица `listening_preferences` хранит настройки интеграций одним JSON.
+  Пустое или отсутствующее поле `discord_application_id` выбирает
+  встроенный Application ID, а непустой корректный ID сохраняет выбор
+  пользователя. Это правило применяется и к старым профилям в существующей
+  схеме SQLite. `LocalChange::ListeningPreferences` сохраняет сброс как
+  пустой override и сохраняет текущее значение `discord_enabled`.
 - Миграция Антислопа создаёт две таблицы локального профиля. Пустая
   `antislop_setting` означает, что фильтр выключен. `antislop_track` хранит
   исключённые треки и их восстановление по точному ID Яндекс Музыки без
@@ -212,6 +220,7 @@ journal_mode = WAL;
 | Рекомендации | `antislop_setting`, `antislop_track`, `recommendation_reaction`, представление `visible_hidden_recommendation` |
 | Панель | `pinned_object`, `right_panel` |
 | Восстановление записей интерфейса | `local_change`, `invalid_local_change` |
+| Интеграции прослушивания | `listening_preferences`, `listening_connection` |
 | Genius | `genius_connection`, `genius_access`, `genius_snapshot` |
 | Палитры | `artwork_palette` |
 | Звук | `sound_cache`, `sound_cache_garbage`, `sound_cache_origin` |

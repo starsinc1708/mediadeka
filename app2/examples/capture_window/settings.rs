@@ -52,6 +52,7 @@ const SETTINGS_SCENES: [Scene; 3] = [
 const HOME_TIMEOUT: Duration = Duration::from_secs(32);
 const POLL: Duration = Duration::from_millis(40);
 const DISCORD: &str = "settings-discord-enabled";
+const DISCORD_BUILT_IN_ID: &str = "1578340186385940491";
 const LASTFM: &str = "settings-lastfm-enabled";
 const LISTENBRAINZ: &str = "settings-listenbrainz-enabled";
 const LYRICS_PROFILE: &str = "MEDIADEKA_SETTINGS_LYRICS_REOPEN_PROFILE";
@@ -798,25 +799,36 @@ async fn capture_listening_settings(
 
     if !restore {
         let tree = integration_frame(window, scene, output, "default", 0., cx)?;
-        require_node(&tree, "settings-discord-missing-id")?;
+        require_discord_id(&tree, DISCORD_BUILT_IN_ID)?;
         for id in [DISCORD, LASTFM, LISTENBRAINZ] {
             require_switch(&tree, id, false)?;
         }
 
-        // The hidden capture window has no playback and the profile exists only in this run.
-        window.update(cx, |view, _, cx| {
-            view.enter_discord_id_for_capture("42", cx)
-        })?;
-        draw(raw, scene, None, cx)?;
-        activate_control(raw, "settings-discord-save", cx)?;
+        activate_control(raw, DISCORD, cx)?;
         wait_for_preferences(window, cx).await?;
-        draw(raw, scene, None, cx)?;
+        let tree = integration_frame(window, scene, output, "discord-enabled", 0., cx)?;
+        require_switch(&tree, DISCORD, true)?;
+        require_discord_id(&tree, DISCORD_BUILT_IN_ID)?;
 
-        for id in [DISCORD, LASTFM] {
-            activate_control(raw, id, cx)?;
-            wait_for_preferences(window, cx).await?;
-            draw(raw, scene, None, cx)?;
+        save_discord_override(window, scene, cx).await?;
+        let tree = integration_frame(window, scene, output, "discord-override", 0., cx)?;
+        require_discord_id(&tree, "42")?;
+        activate_control(raw, "settings-discord-use-default", cx)?;
+        wait_for_preferences(window, cx).await?;
+        let tree = integration_frame(window, scene, output, "discord-reset", 0., cx)?;
+        require_switch(&tree, DISCORD, true)?;
+        require_discord_id(&tree, DISCORD_BUILT_IN_ID)?;
+        let field = require_node(&tree, "settings-discord-application-id")?;
+        if !tree["gpui_focus"]
+            .as_str()
+            .is_some_and(|focus| tree["nodes"][focus]["element_id"] == field["element_id"])
+        {
+            return Err(io::Error::other("GPUI: сброс ID Discord не вернул фокус в поле.").into());
         }
+        save_discord_override(window, scene, cx).await?;
+
+        activate_control(raw, LASTFM, cx)?;
+        wait_for_preferences(window, cx).await?;
         let tree = integration_frame(window, scene, output, "lastfm-enabled", 0., cx)?;
         require_switch(&tree, DISCORD, true)?;
         require_switch(&tree, LASTFM, true)?;
@@ -835,7 +847,7 @@ async fn capture_listening_settings(
     }
 
     let tree = integration_frame(window, scene, output, "configured", 0., cx)?;
-    require_node(&tree, "settings-discord-saved-id")?;
+    require_discord_id(&tree, "42")?;
     require_switch(&tree, LASTFM, false)?;
     for id in [
         DISCORD,
@@ -906,6 +918,33 @@ async fn capture_listening_settings(
         "GPUI: настройки Discord и два независимых скробблера, скрытые поля доступа ({})",
         scene.name
     );
+    Ok(())
+}
+
+async fn save_discord_override(
+    window: WindowHandle<MainView>,
+    scene: Scene,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let raw = AnyWindowHandle::from(window);
+    window.update(cx, |view, _, cx| {
+        view.enter_discord_id_for_capture("42", cx)
+    })?;
+    draw(raw, scene, None, cx)?;
+    activate_control(raw, "settings-discord-save", cx)?;
+    wait_for_preferences(window, cx).await?;
+    draw(raw, scene, None, cx)
+}
+
+fn require_discord_id(tree: &Value, id: &str) -> gpui::Result<()> {
+    let aria = &require_node(tree, "settings-discord-active-id")?["aria"];
+    if !aria["label"]
+        .as_str()
+        .is_some_and(|label| label.ends_with(id))
+        || node(tree, "settings-discord-use-default").is_some() != (id != DISCORD_BUILT_IN_ID)
+    {
+        return Err(io::Error::other(format!("GPUI: активный ID Discord не равен {id}.")).into());
+    }
     Ok(())
 }
 
