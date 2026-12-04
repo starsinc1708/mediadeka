@@ -178,11 +178,15 @@ impl MainView {
                                 _ => crate::localization::text(label),
                             };
                             let checked = option == sort;
-                            let row = button(id, label, LIBRARY_FILTER_ORDER + 1 + index as isize)
-                                .role(Role::MenuItem)
-                                .tab_stop(false)
-                                .aria_selected(checked)
-                                .when(cursor == index, |row| row.aria_active_descendant());
+                            let row = overlay::active_descendant(
+                                button(id, label, LIBRARY_FILTER_ORDER + 1 + index as isize)
+                                    .role(Role::MenuItem)
+                                    .tab_stop(false)
+                                    .aria_selected(checked),
+                                cursor == index,
+                                &menu.focus,
+                                window,
+                            );
                             overlay::menu_value(
                                 overlay::menu_item(row, layout, material, cursor == index),
                                 label.into(),
@@ -214,18 +218,20 @@ impl MainView {
                                     let checked = display == mode;
                                     ControlVariant::SecondaryButton
                                         .paint(
-                                            button(
-                                                format!("collection-view-{}", mode.as_str()),
-                                                label,
-                                                LIBRARY_FILTER_ORDER + 1 + index as isize,
+                                            overlay::active_descendant(
+                                                button(
+                                                    format!("collection-view-{}", mode.as_str()),
+                                                    label,
+                                                    LIBRARY_FILTER_ORDER + 1 + index as isize,
+                                                )
+                                                .tab_stop(false)
+                                                .role(Role::RadioButton)
+                                                .aria_selected(checked)
+                                                .aria_toggled(Toggled::from(checked)),
+                                                cursor == index,
+                                                &menu.focus,
+                                                window,
                                             )
-                                            .tab_stop(false)
-                                            .role(Role::RadioButton)
-                                            .aria_selected(checked)
-                                            .aria_toggled(Toggled::from(checked))
-                                            .when(cursor == index, |row| {
-                                                row.aria_active_descendant()
-                                            })
                                             .border_1()
                                             .flex_1()
                                             .justify_center()
@@ -248,14 +254,18 @@ impl MainView {
                     .child(layout.rule(rule))
                     .child(
                         overlay::menu_item(
-                            button(
-                                "collection-more-filters",
-                                more_filters,
-                                LIBRARY_FILTER_ORDER + 1 + FILTERS as isize,
-                            )
-                            .tab_stop(false)
-                            .role(Role::MenuItem)
-                            .when(cursor == FILTERS, |row| row.aria_active_descendant()),
+                            overlay::active_descendant(
+                                button(
+                                    "collection-more-filters",
+                                    more_filters,
+                                    LIBRARY_FILTER_ORDER + 1 + FILTERS as isize,
+                                )
+                                .tab_stop(false)
+                                .role(Role::MenuItem),
+                                cursor == FILTERS,
+                                &menu.focus,
+                                window,
+                            ),
                             layout,
                             material,
                             cursor == FILTERS,

@@ -13,7 +13,7 @@ use crate::ui::{
         content_state::refresh_indicator,
         glass_control::Material,
         music::control,
-        overlay::menu_surface,
+        overlay::{active_descendant, menu_surface},
         search_input::{Scope, SearchInput},
     },
     design_system::controls::{ControlState, ControlVariant},
@@ -237,15 +237,19 @@ impl MainView {
                 let selected = search.highlighted == Some(index);
                 ControlVariant::MenuItem
                     .paint(
-                        button(("workspace-search-suggestion", index), query.clone(), 11)
-                            .role(Role::ListBoxOption)
-                            .aria_selected(selected)
-                            .when(selected, |item| item.aria_active_descendant())
-                            .tab_stop(false)
-                            .h(px(size::SM))
-                            .gap(px(space::SM))
-                            .px(px(space::SM))
-                            .text_size(px(text::METADATA)),
+                        active_descendant(
+                            button(("workspace-search-suggestion", index), query.clone(), 11)
+                                .role(Role::ListBoxOption)
+                                .aria_selected(selected),
+                            selected,
+                            &search.suggestions_focus,
+                            window,
+                        )
+                        .tab_stop(false)
+                        .h(px(size::SM))
+                        .gap(px(space::SM))
+                        .px(px(space::SM))
+                        .text_size(px(text::METADATA)),
                         material,
                         ControlState {
                             active: selected,

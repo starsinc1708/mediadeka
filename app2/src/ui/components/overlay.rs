@@ -560,6 +560,17 @@ pub(in crate::ui) fn menu_surface(panel: Stateful<Div>, material: Material) -> S
         })
 }
 
+pub(in crate::ui) fn active_descendant(
+    row: Stateful<Div>,
+    active: bool,
+    menu: &FocusHandle,
+    window: &Window,
+) -> Stateful<Div> {
+    row.when(active && menu.is_focused(window), |row| {
+        row.aria_active_descendant()
+    })
+}
+
 pub(in crate::ui) fn menu_item(
     row: Stateful<Div>,
     layout: MenuLayout,
@@ -1071,11 +1082,15 @@ impl Select {
                             elements.push(layout.rule(rule).into_any_element());
                         }
                         if enabled {
-                            let row = button(id, label.clone(), self.order + 1 + index as isize)
-                                .tab_stop(false)
-                                .role(Role::MenuItem)
-                                .aria_selected(checked)
-                                .when(pointed, |row| row.aria_active_descendant());
+                            let row = active_descendant(
+                                button(id, label.clone(), self.order + 1 + index as isize)
+                                    .tab_stop(false)
+                                    .role(Role::MenuItem)
+                                    .aria_selected(checked),
+                                pointed,
+                                &self.menu,
+                                window,
+                            );
                             let row = menu_item(row, layout, material, pointed);
                             let choose = choose.clone();
                             elements.push(

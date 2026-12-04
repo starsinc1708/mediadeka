@@ -239,6 +239,32 @@ pub(super) async fn check(
         "Нажатие на пункт меню не применило сортировку.",
     )?;
     activate(raw, SORT, cx)?;
+    inputs(
+        raw,
+        [MouseMoveEvent {
+            position: hover_option,
+            ..Default::default()
+        }
+        .to_platform_input()],
+        cx,
+    )?;
+    frame(view, scene, directory, "tracks-sort-active-hover", cx)?;
+    key(raw, "enter", cx)?;
+    wait_library_snapshot(view, cx).await?;
+    let keyed = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
+    require(
+        keyed["sort"] == "По названию",
+        "Клавиатурный выбор активного пункта изменил порядок.",
+    )?;
+    activate(raw, SORT, cx)?;
+    click(raw, hover_option, cx)?;
+    wait_library_snapshot(view, cx).await?;
+    let clicked = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
+    require(
+        clicked["sort"] == "По названию",
+        "Нажатие на активный пункт изменило порядок.",
+    )?;
+    activate(raw, SORT, cx)?;
     for id in [
         "track-sort-title",
         "track-sort-recent",

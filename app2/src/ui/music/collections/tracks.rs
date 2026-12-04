@@ -726,11 +726,15 @@ impl MainView {
                     .child(heading(crate::tr!("library.sort")))
                     .children(rows.enumerate().map(|(index, (id, title, icon, checked))| {
                         let title = crate::localization::text(title);
-                        let item = button(id, title, 0)
-                            .tab_stop(false)
-                            .role(Role::MenuItem)
-                            .aria_selected(checked)
-                            .when(cursor == index, |item| item.aria_active_descendant());
+                        let item = overlay::active_descendant(
+                            button(id, title, 0)
+                                .tab_stop(false)
+                                .role(Role::MenuItem)
+                                .aria_selected(checked),
+                            cursor == index,
+                            &menu.focus,
+                            window,
+                        );
                         div()
                             .when(index == SORTS.len(), |section| {
                                 section

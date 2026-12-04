@@ -141,13 +141,17 @@ impl Samples {
                     };
                 let command = overlay::menu_value(
                     overlay::menu_item(
-                        button(
-                            "editorial-menu-copy",
-                            crate::tr!("settings.menu.copy-value"),
-                            900,
-                        )
-                        .role(Role::MenuItem)
-                        .aria_active_descendant(),
+                        overlay::active_descendant(
+                            button(
+                                "editorial-menu-copy",
+                                crate::tr!("settings.menu.copy-value"),
+                                900,
+                            )
+                            .role(Role::MenuItem),
+                            true,
+                            &self.menu_focus,
+                            window,
+                        ),
                         layout,
                         material,
                         true,

@@ -737,22 +737,26 @@ impl MainView {
                             }
                             _ => item.title.clone(),
                         };
-                        let row = button(id, label, 400 + index as isize)
-                            .tab_stop(false)
-                            .role(if membership {
-                                Role::MenuItemCheckBox
-                            } else {
-                                Role::MenuItem
-                            })
-                            .when(pointed && focused, |row| row.aria_active_descendant())
-                            .when_some(checked, |row, checked| {
-                                if membership {
-                                    row.aria_toggled(Toggled::from(checked))
+                        let row = overlay::active_descendant(
+                            button(id, label, 400 + index as isize)
+                                .tab_stop(false)
+                                .role(if membership {
+                                    Role::MenuItemCheckBox
                                 } else {
-                                    row.aria_selected(checked)
-                                }
-                            })
-                            .when(!enabled, |row| row.opacity(0.55).cursor_default());
+                                    Role::MenuItem
+                                }),
+                            pointed,
+                            &self.playlist.menu_focus,
+                            window,
+                        )
+                        .when_some(checked, |row, checked| {
+                            if membership {
+                                row.aria_toggled(Toggled::from(checked))
+                            } else {
+                                row.aria_selected(checked)
+                            }
+                        })
+                        .when(!enabled, |row| row.opacity(0.55).cursor_default());
                         let row = overlay::menu_item(
                             row,
                             layout,
