@@ -1,13 +1,13 @@
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::atomic::AtomicBool};
 
 use gpui::Context;
 
 use crate::{
     music::{
-        library::{EntryAction, EntryKey, LikeChange},
+        library::{EntryAction, EntryKey, playlist_destinations},
         likes::{self, Subject},
     },
-    playback::can_resolve,
+    playback::{QueueEntry, can_resolve},
     playlist::{PlaylistKey, PlaylistTrack},
     storage::Store,
     ui::{MainView, music::PlaybackAction},
@@ -19,6 +19,28 @@ use super::Library;
 pub(super) struct Selection {
     keys: BTreeSet<EntryKey>,
     anchor: Option<EntryKey>,
+}
+
+#[derive(Default)]
+pub(super) struct Remote {
+    epoch: u64,
+    pub(super) loading: bool,
+    pub(super) choices: Option<Result<playlist_destinations::BatchChoices, String>>,
+}
+
+impl Remote {
+    pub(super) fn begin(&mut self) -> u64 {
+        self.epoch += 1;
+        self.loading = true;
+        self.choices = None;
+        self.epoch
+    }
+
+    pub(super) fn cancel(&mut self) {
+        self.epoch += 1;
+        self.loading = false;
+        self.choices = None;
+    }
 }
 
 impl Selection {
@@ -121,7 +143,45 @@ impl Library {
         }
         self.selection.clear();
         self.selection_playlists_open = false;
+        self.selection_remote.cancel();
         true
+    }
+
+    fn selection_queue_entries(&self) -> Vec<QueueEntry> {
+        self.selection_tracks()
+            .into_iter()
+            .enumerate()
+            .map(|(index, (playlist, track))| QueueEntry {
+                playlist,
+                playlist_revision: None,
+                index,
+                track,
+                recommendations: Vec::new(),
+            })
+            .collect()
+    }
+
+    fn selection_recordings(&self) -> Vec<(Subject, Vec<Subject>)> {
+        self.selection
+            .keys
+            .iter()
+            .filter_map(|key| {
+                let rank = self.row_rank(key)?;
+                let row = self.row_at(rank)?;
+                let recordings = row
+                    .entries()
+                    .filter_map(|entry| match &entry.action {
+                        EntryAction::Track(key, track) => Subject::new(key, track),
+                        _ => None,
+                    })
+                    .collect();
+                let entry = row.playback_entry(self.row_sources(), self.row_downloaded_filter());
+                let EntryAction::Track(key, track) = &entry.action else {
+                    return None;
+                };
+                Some((Subject::new(key, track)?, recordings))
+            })
+            .collect()
     }
 
     pub(super) fn selection_tracks(&self) -> Vec<(PlaylistKey, PlaylistTrack)> {
@@ -173,38 +233,49 @@ impl MainView {
                 cx,
             );
         }
-        self.selection_notice("library.selection-queued", done, total, cx);
+        self.selection_notice(
+            "library.selection-queued",
+            &[("done", &done), ("total", &total)],
+            cx,
+        );
     }
 
     pub(super) fn selection_save_favorites(&mut self, cx: &mut Context<Self>) {
-        let tracks = self.music.collections.selection_tracks();
-        let total = tracks.len();
+        let selected = self.music.collections.selection_recordings();
+        let total = selected.len();
+        let defaults = self.like_defaults();
         cx.spawn(async move |view, cx| {
-            let result = crate::runtime::database()
-                .spawn(move || -> Result<(usize, Vec<LikeChange>), String> {
+            let result = crate::runtime::network()
+                .spawn(move || {
                     let store = Store::open_default().map_err(|error| error.to_string())?;
-                    let cancelled = std::sync::atomic::AtomicBool::new(false);
-                    let mut changes = Vec::new();
-                    let mut done = 0;
-                    for (key, track) in tracks {
-                        let Some(subject) = Subject::new(&key, &track) else {
-                            continue;
-                        };
-                        if let Ok(change) = likes::set_local(&store, &subject, true, &cancelled) {
-                            done += 1;
-                            changes.push(change);
-                        }
-                    }
-                    Ok((done, changes))
+                    let cancelled = AtomicBool::new(false);
+                    likes::save_selected(&store, &selected, &defaults, &cancelled)
                 })
                 .await;
             let _ = view.update(cx, |view, cx| {
                 match result {
-                    Ok((done, changes)) => {
-                        for change in changes {
+                    Ok(saved) => {
+                        for change in saved.changes {
                             view.apply_library_like(change, cx);
                         }
-                        view.selection_notice("library.selection-saved", done, total, cx);
+                        if saved.failed.is_empty() {
+                            view.selection_notice(
+                                "library.selection-saved",
+                                &[("done", &saved.done), ("total", &total)],
+                                cx,
+                            );
+                        } else {
+                            let providers = saved.failed.join(", ");
+                            view.selection_notice(
+                                "library.selection-saved-partial",
+                                &[
+                                    ("done", &saved.done),
+                                    ("total", &total),
+                                    ("providers", &providers),
+                                ],
+                                cx,
+                            );
+                        }
                     }
                     Err(error) => view.player.update(cx, |bar, cx| bar.show_notice(error, cx)),
                 }
@@ -214,10 +285,78 @@ impl MainView {
         .detach();
     }
 
+    pub(super) fn selection_playlists_toggle(&mut self, cx: &mut Context<Self>) {
+        let open = self.music.collections.selection_playlists_open;
+        self.music.collections.selection_playlists_open = !open;
+        if open {
+            self.music.collections.selection_remote.cancel();
+        } else {
+            self.load_selection_playlists(cx);
+        }
+        cx.notify();
+    }
+
+    fn load_selection_playlists(&mut self, cx: &mut Context<Self>) {
+        let recordings = self.music.collections.selection_queue_entries();
+        let epoch = self.music.collections.selection_remote.begin();
+        cx.spawn(async move |view, cx| {
+            let result = crate::runtime::network()
+                .spawn(move || {
+                    let cancelled = AtomicBool::new(false);
+                    playlist_destinations::selection_choices(&recordings, &cancelled)
+                })
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                let remote = &mut view.music.collections.selection_remote;
+                if remote.epoch != epoch {
+                    return;
+                }
+                remote.loading = false;
+                remote.choices = Some(result);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn selection_add_to_remote_playlist(
+        &mut self,
+        target: playlist_destinations::BatchTarget,
+        cx: &mut Context<Self>,
+    ) {
+        let total = target.total();
+        self.music.collections.selection_playlists_open = false;
+        self.music.collections.selection_remote.cancel();
+        cx.spawn(async move |view, cx| {
+            let result = crate::runtime::network()
+                .spawn(move || playlist_destinations::append_selected(&target))
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                match result {
+                    (0, Some(error)) => {
+                        let notice =
+                            crate::trf!("library.selection-playlist-failed", error = error);
+                        view.player
+                            .update(cx, |bar, cx| bar.show_notice(notice, cx));
+                    }
+                    (done, _) => view.selection_notice(
+                        "library.selection-playlisted",
+                        &[("done", &done), ("total", &total)],
+                        cx,
+                    ),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     pub(super) fn selection_add_to_playlist(&mut self, id: i64, cx: &mut Context<Self>) {
         let tracks = self.music.collections.selection_tracks();
         let total = tracks.len();
         self.music.collections.selection_playlists_open = false;
+        self.music.collections.selection_remote.cancel();
         cx.spawn(async move |view, cx| {
             let result = crate::runtime::disk()
                 .spawn(move || {
@@ -238,7 +377,11 @@ impl MainView {
                 match result {
                     Ok(done) => {
                         view.refresh_local_playlists(cx);
-                        view.selection_notice("library.selection-playlisted", done, total, cx);
+                        view.selection_notice(
+                            "library.selection-playlisted",
+                            &[("done", &done), ("total", &total)],
+                            cx,
+                        );
                     }
                     Err(error) => view.player.update(cx, |bar, cx| bar.show_notice(error, cx)),
                 }
@@ -249,12 +392,13 @@ impl MainView {
         cx.notify();
     }
 
-    fn selection_notice(&mut self, key: &str, done: usize, total: usize, cx: &mut Context<Self>) {
-        let text = crate::localization::format_for(
-            crate::localization::active(),
-            key,
-            &[("done", &done), ("total", &total)],
-        );
+    fn selection_notice(
+        &mut self,
+        key: &str,
+        arguments: &[(&str, &dyn std::fmt::Display)],
+        cx: &mut Context<Self>,
+    ) {
+        let text = crate::localization::format_for(crate::localization::active(), key, arguments);
         self.player.update(cx, |bar, cx| bar.show_notice(text, cx));
         self.music.collections.selection_clear();
         cx.notify();

@@ -1,6 +1,9 @@
 use crate::tr;
 
-use std::{collections::BTreeMap, sync::atomic::AtomicBool};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::atomic::AtomicBool,
+};
 
 use crate::{
     music::{
@@ -169,6 +172,129 @@ pub(crate) fn append(target: &Target) -> Result<PlaylistKey, String> {
         profile: Some(account.profile.id.clone()),
         id: playlist.clone(),
     })
+}
+
+#[derive(Clone)]
+pub(crate) struct BatchTarget {
+    pub title: String,
+    account: Account,
+    playlist: String,
+    tracks: Vec<String>,
+}
+
+impl BatchTarget {
+    pub(crate) fn platform(&self) -> &'static str {
+        self.account.provider.display_name()
+    }
+
+    pub(crate) fn total(&self) -> usize {
+        self.tracks.len()
+    }
+}
+
+pub(crate) struct BatchChoices {
+    pub targets: Vec<BatchTarget>,
+    pub unavailable: Vec<&'static str>,
+}
+
+pub(crate) fn selection_choices(
+    recordings: &[QueueEntry],
+    cancelled: &AtomicBool,
+) -> Result<BatchChoices, String> {
+    let store = Store::open_default().map_err(message)?;
+    let mut matches: BTreeMap<(ProviderId, String), BTreeSet<String>> = BTreeMap::new();
+    for entry in recordings {
+        let Some(subject) = Subject::new(&entry.playlist, &entry.track) else {
+            continue;
+        };
+        for destination in likes::destinations(&store, &subject)? {
+            let (Some(provider), Some(profile), State::Ready { recording, .. }) =
+                (destination.provider, destination.profile, destination.state)
+            else {
+                continue;
+            };
+            if !playlist_edit::supports_append(provider) {
+                continue;
+            }
+            let track = match &recording.track.media {
+                Some(Media::Provider {
+                    provider: source,
+                    id,
+                }) if *source == provider => id.clone(),
+                _ => recording.track.id.clone(),
+            };
+            matches
+                .entry((provider, profile))
+                .or_default()
+                .insert(track);
+        }
+    }
+
+    let mut targets = Vec::new();
+    let mut unavailable = Vec::new();
+    std::thread::scope(|scope| {
+        let jobs = matches
+            .iter()
+            .map(|((provider, profile), tracks)| {
+                let provider = *provider;
+                let profile = profile.clone();
+                let tracks = tracks.iter().cloned().collect::<Vec<_>>();
+                let store = &store;
+                (
+                    provider,
+                    scope.spawn(move || {
+                        let (account, credentials) = access(store, provider, &profile, cancelled)?;
+                        let playlists = playlist_edit::writable(
+                            provider,
+                            &credentials,
+                            &account.profile,
+                            cancelled,
+                        )
+                        .map_err(message)?;
+                        Ok::<_, String>((account, tracks, playlists))
+                    }),
+                )
+            })
+            .collect::<Vec<_>>();
+        for (provider, job) in jobs {
+            match job.join() {
+                Ok(Ok((account, tracks, playlists))) => {
+                    targets.extend(playlists.into_iter().map(|playlist| BatchTarget {
+                        title: playlist.title,
+                        account: account.clone(),
+                        playlist: playlist.id,
+                        tracks: tracks.clone(),
+                    }));
+                }
+                _ => unavailable.push(provider.display_name()),
+            }
+        }
+    });
+    targets.sort_by_cached_key(|target| (normalized(&target.title), target.platform()));
+    Ok(BatchChoices {
+        targets,
+        unavailable,
+    })
+}
+
+pub(crate) fn append_selected(target: &BatchTarget) -> (usize, Option<String>) {
+    let mut done = 0;
+    let mut error = None;
+    for track in &target.tracks {
+        let one = Target {
+            title: target.title.clone(),
+            account: target.account.clone(),
+            playlist: target.playlist.clone(),
+            track: track.clone(),
+        };
+        match append(&one) {
+            Ok(_) => done += 1,
+            Err(message) => {
+                error.get_or_insert(message);
+            }
+        }
+    }
+    (done, error)
 }
 
 fn access(

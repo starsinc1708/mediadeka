@@ -313,6 +313,10 @@ impl LikeUi {
 }
 
 impl MainView {
+    pub(in crate::ui) fn like_defaults(&self) -> Vec<Option<ProviderId>> {
+        self.likes.defaults.clone()
+    }
+
     pub(in crate::ui) fn sync_like_accounts(&mut self, cx: &mut Context<Self>) {
         let accounts = self
             .state

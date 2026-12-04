@@ -492,6 +492,87 @@ pub(crate) fn set_remote(
     )))
 }
 
+pub(crate) struct SelectedSave {
+    pub done: usize,
+    pub changes: Vec<super::library::LikeChange>,
+    pub failed: Vec<&'static str>,
+}
+
+pub(crate) fn save_selected(
+    store: &Store,
+    selected: &[(Subject, Vec<Subject>)],
+    defaults: &[Option<ProviderId>],
+    cancelled: &AtomicBool,
+) -> Result<SelectedSave, String> {
+    let mut done = 0;
+    let mut changes = Vec::new();
+    let mut failed = std::collections::BTreeSet::new();
+    for (subject, recordings) in selected {
+        if cancelled.load(Ordering::Relaxed) {
+            break;
+        }
+        let destinations = destinations_for_recordings(store, subject, recordings)?;
+        let (mut accepted, mut rejected) = (false, false);
+        for destination in destinations
+            .iter()
+            .filter(|destination| defaults.contains(&destination.provider))
+        {
+            match &destination.state {
+                State::Local { liked } => {
+                    if *liked {
+                        accepted = true;
+                    } else {
+                        match set_local(store, subject, true, cancelled) {
+                            Ok(change) => {
+                                changes.push(change);
+                                accepted = true;
+                            }
+                            Err(_) => rejected = true,
+                        }
+                    }
+                }
+                State::Ready { recording, liked } => {
+                    if *liked == Some(true) {
+                        accepted = true;
+                        continue;
+                    }
+                    let saved = stage_remote_intent(store, destination, recording, true, cancelled)
+                        .and_then(|intent| {
+                            set_remote(store, subject, intent, false, cancelled)
+                                .map_err(|error| error.message)
+                        });
+                    match saved {
+                        Ok(change) => {
+                            changes.extend(change);
+                            accepted = true;
+                        }
+                        Err(_) => {
+                            rejected = true;
+                            if let Some(provider) = destination.provider {
+                                failed.insert(provider.display_name());
+                            }
+                        }
+                    }
+                }
+                State::Unmatched | State::Error(_) => {
+                    rejected = true;
+                    if let Some(provider) = destination.provider {
+                        failed.insert(provider.display_name());
+                    }
+                }
+            }
+        }
+        if accepted && !rejected {
+            done += 1;
+        }
+    }
+    Ok(SelectedSave {
+        done,
+        changes,
+        failed: failed.into_iter().collect(),
+    })
+}
+
 pub(crate) fn needs_native_match(recording: &Match) -> bool {
     recording.reference.provider == ProviderId::SoundCloud
         && !recording.reference.id.bytes().all(|b| b.is_ascii_digit())

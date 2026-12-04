@@ -606,9 +606,7 @@ impl MainView {
                 .size(Size::Xs)
                 .tab_order(42)
                 .on_click(cx.listener(|view, _, _, cx| {
-                    let open = view.music.collections.selection_playlists_open;
-                    view.music.collections.selection_playlists_open = !open;
-                    cx.notify();
+                    view.selection_playlists_toggle(cx);
                 })),
             )
             .child(
@@ -635,6 +633,22 @@ impl MainView {
 
     fn selection_playlist_panel(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
         let playlists = &self.playlist.local;
+        let remote = &self.music.collections.selection_remote;
+        let remote_choices = remote
+            .choices
+            .as_ref()
+            .and_then(|choices| choices.as_ref().ok());
+        let remote_error = remote
+            .choices
+            .as_ref()
+            .and_then(|choices| choices.as_ref().err());
+        let unavailable = remote_choices
+            .filter(|choices| !choices.unavailable.is_empty())
+            .map(|choices| {
+                let providers = choices.unavailable.join(", ");
+                crate::trf!("playlist.membership.unavailable", providers = providers)
+            });
+        let remote_empty = matches!(remote_choices, Some(choices) if choices.targets.is_empty());
         div()
             .id("library-selection-playlists")
             .accessibility_id("library-selection-playlists")
@@ -645,13 +659,37 @@ impl MainView {
             .items_center()
             .gap(px(6.))
             .px(px(4.))
-            .when(playlists.is_empty(), |panel| {
+            .when(
+                playlists.is_empty() && remote_empty && !remote.loading,
+                |panel| {
+                    panel.child(
+                        status(
+                            "library-selection-playlists-empty",
+                            crate::tr!("library.selection-playlists-empty"),
+                        )
+                        .text_size(px(text::CAPTION)),
+                    )
+                },
+            )
+            .when(remote.loading, |panel| {
                 panel.child(
                     status(
-                        "library-selection-playlists-empty",
-                        crate::tr!("library.selection-playlists-empty"),
+                        "library-selection-playlists-loading",
+                        crate::tr!("playlist.membership.loading-providers"),
                     )
                     .text_size(px(text::CAPTION)),
+                )
+            })
+            .when_some(remote_error, |panel, error| {
+                panel.child(
+                    status("library-selection-playlists-error", error.clone())
+                        .text_size(px(text::CAPTION)),
+                )
+            })
+            .when_some(unavailable, |panel, label| {
+                panel.child(
+                    status("library-selection-playlists-unavailable", label)
+                        .text_size(px(text::CAPTION)),
                 )
             })
             .children(playlists.iter().map(|playlist| {
@@ -667,6 +705,29 @@ impl MainView {
                     view.selection_add_to_playlist(id, cx);
                 }))
             }))
+            .children(
+                remote_choices
+                    .into_iter()
+                    .flat_map(|choices| choices.targets.iter())
+                    .enumerate()
+                    .map(|(index, target)| {
+                        let target = target.clone();
+                        Button::new(
+                            format!("library-selection-playlist-remote-{index}"),
+                            crate::trf!(
+                                "library.selection-playlist-source",
+                                title = target.title,
+                                provider = target.platform()
+                            ),
+                        )
+                        .variant(Variant::Default)
+                        .size(Size::Xs)
+                        .tab_order(46)
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.selection_add_to_remote_playlist(target.clone(), cx);
+                        }))
+                    }),
+            )
     }
 }
 

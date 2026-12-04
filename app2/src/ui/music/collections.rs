@@ -73,6 +73,7 @@ pub(super) struct Library {
     library_pages: Option<library_pages::LibraryPages>,
     selection: selection::Selection,
     selection_playlists_open: bool,
+    selection_remote: selection::Remote,
     sync: sync::Sync,
     sync_clear: Option<Task<()>>,
 }

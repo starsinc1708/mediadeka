@@ -152,6 +152,7 @@ impl Library {
         change(&mut self.location);
         self.selection.clear();
         self.selection_playlists_open = false;
+        self.selection_remote.cancel();
         self.reveal();
     }
 
@@ -239,6 +240,7 @@ impl Library {
         self.list.jump_flash = None;
         self.selection.clear();
         self.selection_playlists_open = false;
+        self.selection_remote.cancel();
         self.apply_results_position(position, loading);
         if let Some(exits) = self.list.filter_exits.take() {
             self.list.reflow.begin(match self.list.layout {

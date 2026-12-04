@@ -32,6 +32,142 @@ fn track(id: &str, media: Option<Media>) -> PlaylistTrack {
 }
 
 #[test]
+fn selection_save_likes_every_local_record_and_counts_it() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let selected = ["local-a", "local-b", "local-c"]
+        .into_iter()
+        .map(|id| {
+            let track = track(id, Some(Media::File("fixture.wav".into())));
+            let subject =
+                Subject::new(&PlaylistKey::Local(0), &track).expect("a local like subject");
+            (subject, Vec::new())
+        })
+        .collect::<Vec<_>>();
+
+    let saved = save_selected(&store, &selected, &[None], &cancelled).unwrap();
+
+    assert_eq!(saved.done, 3);
+    assert_eq!(saved.changes.len(), 3);
+    assert!(saved.failed.is_empty());
+    assert_eq!(store.local_liked_tracks().unwrap().len(), 3);
+}
+
+#[test]
+fn selection_save_keeps_the_other_platforms_when_one_rejects() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        thread,
+        time::Duration,
+    };
+
+    use crate::providers::{Capabilities, Profile, Session};
+
+    const FIRST: &str = "29ef048cedd44ff8b81c413058f60d00";
+    const SECOND: &str = "0123456789abcdef0123456789abcdef";
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let server = format!("http://{}/", listener.local_addr().unwrap());
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let provider = ProviderId::Jellyfin;
+    let session = Session {
+        provider,
+        profile: Profile {
+            id: format!("{server}#{FIRST}"),
+            name: "Batch fixture".into(),
+        },
+        credentials: Credentials::Jellyfin {
+            server: server.clone(),
+            device: "test-device".into(),
+            access_token: "test-token".into(),
+        },
+        capabilities: Capabilities {
+            home: true,
+            profile_selection: false,
+            device_code: true,
+        },
+    };
+    let profile_id = session.profile.id.clone();
+    assert!(store.use_account(&session, || Some(()), || {}).unwrap());
+    let subject = |id: &str| {
+        Subject::new(
+            &PlaylistKey::Source {
+                provider,
+                profile: Some(profile_id.clone()),
+                id: "fixture".into(),
+            },
+            &track(
+                id,
+                Some(Media::Provider {
+                    provider,
+                    id: id.into(),
+                }),
+            ),
+        )
+        .unwrap()
+    };
+    let selected = vec![(subject(FIRST), Vec::new()), (subject(SECOND), Vec::new())];
+    let worker = thread::spawn(move || {
+        let respond = |expected: &str, status: &str, body: &str| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(8);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(std::time::Instant::now() < deadline, "missing {expected}");
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("{error}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(4)))
+                .unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert!(line.starts_with(expected), "{line}");
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        };
+        let user = format!(r#"{{"Id":"{FIRST}","Name":"Batch fixture"}}"#);
+        respond("GET /Users/Me ", "200 OK", &user);
+        respond(
+            &format!("POST /UserFavoriteItems/{FIRST}?"),
+            "200 OK",
+            r#"{"IsFavorite":true}"#,
+        );
+        respond("GET /Users/Me ", "200 OK", &user);
+        respond(
+            &format!("POST /UserFavoriteItems/{SECOND}?"),
+            "503 Service Unavailable",
+            "",
+        );
+    });
+    let cancelled = AtomicBool::new(false);
+    let saved = save_selected(&store, &selected, &[Some(provider)], &cancelled).unwrap();
+    worker.join().unwrap();
+
+    assert_eq!(saved.done, 1);
+    assert_eq!(saved.changes.len(), 1);
+    assert_eq!(saved.failed, ["Jellyfin"]);
+}
+
+#[test]
 fn a_saved_online_copy_preserves_its_original_identity_and_preferences() {
     let profile = tempfile::tempdir().unwrap();
     let store = Store::open(profile.path()).unwrap();
