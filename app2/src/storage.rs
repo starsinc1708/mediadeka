@@ -89,6 +89,8 @@ pub(crate) use smart_playlists::{
     SmartPlaylistRules, SmartSource,
 };
 
+pub(crate) use sound_cache::staging::{AudioStaging, MAX_STAGED_AUDIO_BYTES};
+
 const DATABASE: &str = "mediadeka.sqlite3";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -462,12 +464,24 @@ impl Store {
         let cutoff = sound_cache::abandoned_sound_cutoff();
         for entry in entries.flatten() {
             let path = entry.path();
+            let name = entry.file_name();
+            if name
+                .to_str()
+                .and_then(|name| name.strip_prefix("ready-"))
+                .is_some_and(|suffix| {
+                    !cfg!(windows)
+                        || suffix.len() != 6
+                        || !suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
+                })
+            {
+                continue;
+            }
             let stale = entry
                 .metadata()
                 .and_then(|metadata| metadata.modified())
                 .is_ok_and(|modified| modified < cutoff);
-            if stale {
-                let _ = fs::remove_file(path);
+            if stale && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                let _ = sound_cache::staging::remove_if_present(&path);
             }
         }
     }

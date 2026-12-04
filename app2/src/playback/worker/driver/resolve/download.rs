@@ -14,12 +14,11 @@ use std::{
 };
 
 use async_channel::Sender;
-use tempfile::TempPath;
 
 use crate::{
     playback::{AudioQuality, QueueEntry, SoundSource, quality::validate},
     providers::{ProviderId, downloads},
-    storage::{Account, Store, StoreError},
+    storage::{Account, AudioStaging, Store, StoreError},
 };
 
 use super::{Candidate, Failure, Input, Message, Resolved, bound_credentials, metadata_account};
@@ -82,7 +81,7 @@ impl Downloader {
 }
 
 pub(super) struct Verified {
-    path: Arc<TempPath>,
+    path: Arc<AudioStaging>,
     pub(super) quality: AudioQuality,
     declared: Vec<String>,
     account: Option<Account>,
@@ -96,7 +95,7 @@ impl Verified {
         description: &str,
         metadata_account: Option<Account>,
     ) -> Option<Resolved> {
-        let path = self.path.to_str()?;
+        let path = self.path.path().to_str()?;
         let declared = if self.declared.is_empty() {
             String::new()
         } else {
@@ -119,7 +118,12 @@ impl Verified {
     }
 
     pub(super) fn publish(&self, store: &Store, entry: &QueueEntry) -> Result<bool, StoreError> {
-        store.publish_cached_audio(entry, &self.path, &self.quality, self.account.as_ref())
+        store.publish_cached_audio(
+            entry,
+            self.path.path(),
+            &self.quality,
+            self.account.as_ref(),
+        )
     }
 }
 
@@ -284,7 +288,7 @@ pub(super) fn fetch_verified(
     let identity =
         serde_json::to_string(&(*provider, profile, id)).map_err(|error| error.to_string())?;
     let path = transfer::fetch(directory, &identity, &original, cancelled)?;
-    let quality = validate(&path, duration, cancelled)?;
+    let quality = validate(path.path(), duration, cancelled)?;
     Ok(Verified {
         path: Arc::new(path),
         quality,

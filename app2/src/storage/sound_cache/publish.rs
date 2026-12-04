@@ -1,7 +1,8 @@
 use std::{
     fs::{self, File},
+    io::{self, Read, Write},
     path::Path,
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -11,12 +12,17 @@ use crate::{
     playback::{AudioQuality, QueueEntry},
 };
 
+use super::staging::{AudioStaging, AudioStagingKind, MAX_STAGED_AUDIO_BYTES, remove_if_present};
 use super::{Result, Store, abandoned_sound_cutoff, existing_file, valid_name};
 use crate::storage::{Account, StoreError};
 
 const MAX_CACHE_BYTES: i64 = 2 * 1024 * 1024 * 1024;
 const PUBLISHED_PREFIX: &str = "audio-published-";
+const STAGED_PREFIX: &str = "audio-published-v1-";
+const PUBLICATION_TOKEN_BYTES: usize = 16;
 const LEGACY_NAME_LENGTH: usize = 6;
+const KNOWN_PUBLICATION: &str = "SELECT EXISTS(SELECT 1 FROM sound_cache WHERE file_name=?1
+                                              UNION ALL SELECT 1 FROM sound_cache_garbage WHERE file_name=?1)";
 
 impl Store {
     pub(crate) fn publish_cached_audio(
@@ -41,26 +47,25 @@ impl Store {
             return Ok(false);
         };
         let identity = serde_json::to_string(&identity)?;
-        let mut input = File::open(path)?;
-        let size = i64::try_from(input.metadata()?.len()).map_err(|_| StoreError::InvalidData)?;
-        if size <= 0 || size > limit {
+        let input = File::open(path)?;
+        let size = input.metadata()?.len();
+        if size == 0 || size > MAX_STAGED_AUDIO_BYTES || size as i64 > limit {
             return Ok(false);
         }
+        let Some(staging) = self.publication_slot()? else {
+            return Ok(false);
+        };
+        copy_to_stage(input, staging.path(), size)?;
         let directory = self.audio_directory();
-        let mut output = tempfile::Builder::new()
-            .prefix(PUBLISHED_PREFIX)
-            .tempfile_in(self.sound_partial_directory()?)?;
-        if std::io::copy(&mut input, &mut output)? != size as u64 {
-            return Err(StoreError::InvalidData);
-        }
-        output.as_file().sync_all()?;
-        let name = output
-            .path()
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or(StoreError::InvalidData)?;
+        let size = size as i64;
+        let mut token = [0; PUBLICATION_TOKEN_BYTES];
+        getrandom::fill(&mut token).map_err(|error| io::Error::other(error.to_string()))?;
+        let name = published_name(token);
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if transaction.query_row(KNOWN_PUBLICATION, [&name], |row| row.get::<_, bool>(0))? {
+            return Ok(false);
+        }
         if let Some(account) = account
             && !transaction.query_row(
                 "SELECT EXISTS (
@@ -179,17 +184,53 @@ impl Store {
                 return Ok(false);
             }
         }
-        let path = directory.join(name);
-        output
-            .into_temp_path()
-            .persist_noclobber(&path)
-            .map_err(|error| error.error)?;
-        if let Err(error) = transaction.commit() {
-            let _ = fs::remove_file(path);
-            return Err(error.into());
-        }
+        move_publication(&staging, &directory, token)?;
+        transaction.commit()?;
+        let _ = remove_if_present(&staging.path().with_extension("move"));
+        drop(staging);
         self.clean_sound_cache()?;
         Ok(true)
+    }
+
+    fn publication_slot(&self) -> Result<Option<AudioStaging>> {
+        let partial = self.sound_partial_directory()?;
+        for staging in AudioStaging::slots(&partial, AudioStagingKind::Publication, true)? {
+            if self.recover_publication(&staging).is_ok() {
+                return Ok(Some(staging));
+            }
+        }
+        Ok(None)
+    }
+
+    fn recover_publication(&self, staging: &AudioStaging) -> Result<()> {
+        let marker = staging.path().with_extension("move");
+        let mut saved = match File::open(&marker) {
+            Ok(saved) => saved,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        let mut token = [0; PUBLICATION_TOKEN_BYTES];
+        let length = saved.metadata()?.len();
+        if length > token.len() as u64 {
+            return Err(StoreError::InvalidData);
+        }
+        if length == token.len() as u64 {
+            saved.read_exact(&mut token)?;
+            let name = published_name(token);
+            let mut connection = self.connect()?;
+            connection.busy_timeout(Duration::ZERO)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let committed: bool =
+                transaction.query_row(KNOWN_PUBLICATION, [&name], |row| row.get(0))?;
+            if !committed {
+                remove_if_present(&self.audio_directory().join(name))?;
+            }
+            transaction.commit()?;
+        }
+        drop(saved);
+        remove_if_present(&marker)?;
+        Ok(())
     }
 
     pub(in crate::storage) fn recover_sound_cache(&self) -> Result<()> {
@@ -199,21 +240,26 @@ impl Store {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error.into()),
         };
+        let partial = directory.join("partial");
+        for staging in AudioStaging::slots(&partial, AudioStagingKind::Ready, false)? {
+            drop(staging);
+        }
+        for staging in AudioStaging::slots(&partial, AudioStagingKind::Publication, false)? {
+            let _ = self.recover_publication(&staging);
+        }
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let cutoff = abandoned_sound_cutoff();
         {
-            let mut indexed = transaction
-                .prepare_cached("SELECT EXISTS(SELECT 1 FROM sound_cache WHERE file_name=?1)")?;
+            let mut known = transaction.prepare_cached(KNOWN_PUBLICATION)?;
             for entry in &mut files {
                 let entry = entry?;
                 let name = entry.file_name();
                 let Some(name) = name.to_str() else { continue };
                 if entry.file_type()?.is_file()
                     && abandoned_publication(&entry, name, cutoff)
-                    && !indexed.query_row([name], |row| row.get::<_, bool>(0))?
-                    && let Err(error) = fs::remove_file(entry.path())
-                    && error.kind() != std::io::ErrorKind::NotFound
+                    && !known.query_row([name], |row| row.get::<_, bool>(0))?
+                    && let Err(error) = remove_if_present(&entry.path())
                 {
                     eprintln!("Не удалось удалить несохранённый файл аудиокэша: {error}");
                 }
@@ -246,7 +292,44 @@ impl Store {
     }
 }
 
+fn copy_to_stage(mut input: impl Read, destination: &Path, size: u64) -> Result<()> {
+    let mut output = File::create_new(destination)?;
+    let copied = io::copy(&mut input.by_ref().take(size), &mut output)?;
+    if copied != size || input.read(&mut [0])? != 0 {
+        return Err(StoreError::InvalidData);
+    }
+    output.sync_all()?;
+    Ok(())
+}
+
+fn published_name(token: [u8; PUBLICATION_TOKEN_BYTES]) -> String {
+    format!("{STAGED_PREFIX}{:032x}", u128::from_be_bytes(token))
+}
+
+fn move_publication(
+    staging: &AudioStaging,
+    directory: &Path,
+    token: [u8; PUBLICATION_TOKEN_BYTES],
+) -> io::Result<()> {
+    let destination = directory.join(published_name(token));
+    match destination.symlink_metadata() {
+        Ok(_) => return Err(io::Error::from(io::ErrorKind::AlreadyExists)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let mut marker = File::create_new(staging.path().with_extension("move"))?;
+    marker.write_all(&token)?;
+    marker.sync_all()?;
+    fs::rename(staging.path(), destination)
+}
+
 fn abandoned_publication(entry: &fs::DirEntry, name: &str, cutoff: SystemTime) -> bool {
+    if let Some(suffix) = name.strip_prefix(STAGED_PREFIX) {
+        return suffix.len() == 2 * PUBLICATION_TOKEN_BYTES
+            && suffix
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase());
+    }
     if name.starts_with(PUBLISHED_PREFIX) {
         return valid_name(name);
     }
@@ -262,6 +345,9 @@ fn abandoned_publication(entry: &fs::DirEntry, name: &str, cutoff: SystemTime) -
 }
 
 #[cfg(test)]
+mod staging_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
@@ -269,7 +355,7 @@ mod tests {
         providers::ProviderId,
     };
 
-    fn entry(id: &str, profile: Option<&str>) -> QueueEntry {
+    pub(super) fn entry(id: &str, profile: Option<&str>) -> QueueEntry {
         QueueEntry {
             playlist: PlaylistKey::Source {
                 provider: ProviderId::Jellyfin,
@@ -314,6 +400,10 @@ mod tests {
         let audio_directory = store.audio_directory();
         let interrupted = audio_directory.join("audio-published-interrupted");
         fs::write(&interrupted, b"orphan").unwrap();
+        let unmarked = audio_directory.join(published_name([42; PUBLICATION_TOKEN_BYTES]));
+        fs::write(&unmarked, b"unmarked orphan").unwrap();
+        let unrelated = audio_directory.join("audio-published-v1-unrelated");
+        fs::write(&unrelated, b"unrelated").unwrap();
         let fresh_legacy = audio_directory.join("audio-legacy");
         fs::write(&fresh_legacy, b"legacy").unwrap();
         let stale_time = abandoned_sound_cutoff() - std::time::Duration::from_secs(60 * 60);
@@ -352,6 +442,8 @@ mod tests {
 
         let reopened = Store::open(directory.path()).unwrap();
         assert!(!interrupted.exists());
+        assert!(!unmarked.exists());
+        assert!(unrelated.is_file());
         assert!(!orphan_path.exists());
         assert!(fresh_legacy.is_file());
         assert!(unowned.is_file());

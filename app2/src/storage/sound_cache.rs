@@ -1,4 +1,5 @@
 mod publish;
+pub(super) mod staging;
 
 use std::{
     collections::HashSet,

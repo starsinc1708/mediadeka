@@ -1,6 +1,8 @@
 #[cfg(windows)]
 mod acceptance;
 mod provenance;
+#[cfg(windows)]
+mod verified_staging;
 
 use std::{
     io::{BufRead, BufReader, Write},
@@ -74,7 +76,7 @@ fn resumes_partial_transfer_in_a_new_attempt_with_a_verified_range() {
             &AtomicBool::new(false),
         )
         .unwrap();
-        assert_eq!(std::fs::read(&downloaded).unwrap(), bytes);
+        assert_eq!(std::fs::read(downloaded.path()).unwrap(), bytes);
     });
     assert!(recorded.load(Ordering::Acquire));
 }
@@ -127,13 +129,10 @@ fn original_transfers_and_provider_api_share_the_origin_cooldown() {
 }
 
 fn result(directory: &Path, codec: &str, bitrate: u32) -> Verified {
-    let path = Arc::new(
-        tempfile::NamedTempFile::new_in(directory)
-            .unwrap()
-            .into_temp_path(),
-    );
+    let path = AudioStaging::try_ready(directory).unwrap().unwrap();
+    std::fs::File::create(path.path()).unwrap();
     Verified {
-        path,
+        path: Arc::new(path),
         quality: AudioQuality::new(codec.into(), Some(bitrate), 48_000),
         declared: Vec::new(),
         account: None,

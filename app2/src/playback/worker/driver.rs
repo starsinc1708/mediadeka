@@ -68,7 +68,6 @@ struct MpvFile {
     loaded: bool,
     paused: bool,
     buffering: bool,
-    _lease: Option<Arc<tempfile::TempPath>>,
     relay: Option<Relay>,
 }
 
@@ -541,6 +540,9 @@ impl Driver {
             self.signals.soloist.store(false, Ordering::SeqCst);
             result?;
         }
+        if self.mpv.as_ref().is_some_and(Mpv::has_staged_audio) {
+            self.mpv = None;
+        }
         if let Some(file) = self.file.take()
             && let Some(mpv) = &self.mpv
         {
@@ -696,6 +698,9 @@ impl Driver {
         match event {
             Event::Start(id) => file.started = id == file.id,
             Event::End { id, result } if id == file.id => {
+                if let Some(mpv) = &self.mpv {
+                    mpv.staged_audio_ended();
+                }
                 result?;
                 if self.opening.is_some() {
                     return Err(crate::tr!("playback.source-ended").into());

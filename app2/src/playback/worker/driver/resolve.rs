@@ -28,7 +28,7 @@ use crate::{
     },
     playlist::Media,
     providers::{self, OpenSubsonicStream, ProviderId, StreamOffer},
-    storage::{Account, Store, StoreError, listening_metadata_scope},
+    storage::{Account, AudioStaging, Store, StoreError, listening_metadata_scope},
 };
 
 use super::{Failure, Message};
@@ -81,7 +81,7 @@ pub(in crate::playback::worker) struct Resolved {
     pub(super) source: SoundSource,
     pub(super) candidate: Candidate,
     pub(super) reason: String,
-    pub(super) lease: Option<Arc<tempfile::TempPath>>,
+    pub(super) lease: Option<Arc<AudioStaging>>,
     pub(super) account: Option<Account>,
     pub(super) metadata_account: Option<Account>,
     pub(super) statistics_eligible: bool,

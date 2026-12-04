@@ -1,5 +1,7 @@
-use std::sync::atomic::Ordering;
+use std::sync::{Arc, atomic::Ordering};
 use std::time::{Duration, Instant};
+
+use crate::storage::AudioStaging;
 
 use super::super::super::transitions::{TransitionHandoff, TransitionPlan, TransitionPreferences};
 use super::resolve::{Input, Resolved};
@@ -191,7 +193,7 @@ impl Driver {
                 handoff: None,
             })
         } else {
-            self.prepare_incoming(url)
+            self.prepare_incoming(url, source.lease.clone())
                 .map(|incoming| Prepared::Crossfade {
                     incoming: Box::new(incoming),
                     source,
@@ -251,7 +253,6 @@ impl Driver {
             loaded: false,
             paused: false,
             buffering: false,
-            _lease: source.lease.clone(),
             relay: None,
         };
         self.promote(file, source, handoff);
@@ -280,7 +281,11 @@ impl Driver {
         Ok(())
     }
 
-    fn prepare_incoming(&self, input: &str) -> Result<Incoming, String> {
+    fn prepare_incoming(
+        &self,
+        input: &str,
+        lease: Option<Arc<AudioStaging>>,
+    ) -> Result<Incoming, String> {
         let mpv = Mpv::open()?;
         mpv.set(c"audio-device", &self.frame.device)?;
         if mpv.string(c"audio-device").as_deref() != Some(self.frame.device.as_str()) {
@@ -293,6 +298,7 @@ impl Driver {
         )?;
         self.apply_equalizer(&mpv)?;
         mpv.set_blend_gain(0.)?;
+        mpv.retain_staged_audio(lease);
         let id = mpv.load_with_headers(input, 0., &[])?;
         Ok(Incoming {
             mpv,
@@ -302,7 +308,6 @@ impl Driver {
                 loaded: false,
                 paused: false,
                 buffering: false,
-                _lease: None,
                 relay: None,
             },
             opened_at: Instant::now(),
@@ -376,11 +381,7 @@ impl Driver {
         let Some(handoff) = self.outgoing_handoff() else {
             return Ok(());
         };
-        let Some(Prepared::Crossfade {
-            mut incoming,
-            source,
-        }) = self.transition.prepared.take()
-        else {
+        let Some(Prepared::Crossfade { incoming, source }) = self.transition.prepared.take() else {
             return Ok(());
         };
         if let Err(error) = incoming.mpv.set_blend_gain(1.) {
@@ -389,7 +390,6 @@ impl Driver {
             }
             return Err(error);
         }
-        incoming.file._lease = source.lease.clone();
         self.mpv = Some(incoming.mpv);
         self.promote(incoming.file, source, handoff);
         self.file_event(Event::Restarted)
