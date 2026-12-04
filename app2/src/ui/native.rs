@@ -14,9 +14,9 @@ mod win32 {
         UI::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
             WindowsAndMessaging::{
-                IsIconic, PostMessageW, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE,
-                SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SystemParametersInfoW,
-                WM_SYSCOMMAND,
+                HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, PostMessageW, SC_MAXIMIZE, SC_MINIMIZE,
+                SC_RESTORE, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SWP_NOACTIVATE,
+                SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, SystemParametersInfoW, WM_SYSCOMMAND,
             },
         },
     };
@@ -48,6 +48,26 @@ mod win32 {
             // The handle is borrowed from the window for the duration of the query.
             unsafe { IsIconic(handle) != 0 }
         })
+    }
+
+    pub(super) fn topmost(window: &Window, enabled: bool) {
+        let Some(handle) = hwnd(window) else { return };
+        let insert_after = if enabled {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
+        let _ = unsafe {
+            SetWindowPos(
+                handle,
+                insert_after,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
+        };
     }
 
     pub(super) fn reduced_motion() -> bool {
@@ -113,6 +133,17 @@ pub(super) fn minimized(window: &Window) -> bool {
     #[cfg(not(windows))]
     {
         !window.is_visible()
+    }
+}
+
+pub(super) fn topmost(window: &Window, enabled: bool) {
+    #[cfg(windows)]
+    {
+        win32::topmost(window, enabled);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, enabled);
     }
 }
 

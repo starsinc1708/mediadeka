@@ -12,7 +12,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use super::{ControlKind, PlayerBar, PositionChanged, SharedRoomUserAction, sound_details};
 use crate::{
     playback::Status,
-    storage::{LocalChange, MiniPlayerGeometry, Store},
+    storage::{LocalChange, MiniPlayerGeometry, MiniPlayerMode, Store},
     ui::{
         MainView, ShiftTab, Tab,
         components::{
@@ -28,9 +28,34 @@ use crate::{
     },
 };
 
-const INITIAL_SIZE: (f32, f32) = (420., 184.);
-const MIN_SIZE: (f32, f32) = (320., 160.);
+const MIN_SIZE: (f32, f32) = (320., 96.);
 const SAVE_INTERVAL: Duration = Duration::from_millis(250);
+
+impl MiniPlayerMode {
+    fn next(self) -> Self {
+        match self {
+            Self::Wide => Self::Compact,
+            Self::Compact => Self::Minimal,
+            Self::Minimal => Self::Wide,
+        }
+    }
+
+    fn size(self) -> (f32, f32) {
+        match self {
+            Self::Wide => (420., 200.),
+            Self::Compact => (320., 144.),
+            Self::Minimal => (320., 128.),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Wide => crate::tr!("player.mini-mode-wide"),
+            Self::Compact => crate::tr!("player.mini-mode-compact"),
+            Self::Minimal => crate::tr!("player.mini-mode-minimal"),
+        }
+    }
+}
 
 #[derive(Default)]
 pub(in crate::ui) struct MiniPlayerWindow {
@@ -74,8 +99,16 @@ impl MainView {
         let options = mini_player_options(self.mini_player.geometry, parent, cx);
         let owner = cx.weak_entity();
         let player = self.player.clone();
+        let mode = self
+            .mini_player
+            .geometry
+            .map_or_default(|geometry| geometry.mode);
+        let pinned = self
+            .mini_player
+            .geometry
+            .is_some_and(|geometry| geometry.pinned);
         let result = cx.open_window(options, move |window, cx| {
-            cx.new(|cx| MiniPlayer::new(player, Some(owner), window, cx))
+            cx.new(|cx| MiniPlayer::new(player, Some(owner), mode, pinned, window, cx))
         });
         self.mini_player.window = match result {
             Ok(window) => Some(window),
@@ -91,7 +124,7 @@ impl MainView {
     pub(in crate::ui) fn checkpoint_mini_player(&mut self, cx: &mut Context<Self>) {
         let geometry = self.mini_player.window.and_then(|handle| {
             handle
-                .update(cx, |_, window, cx| window_geometry(window, cx))
+                .update(cx, |mini, window, cx| mini.geometry(window, cx))
                 .ok()
                 .flatten()
         });
@@ -161,6 +194,8 @@ impl MainView {
 struct MiniPlayer {
     player: Entity<PlayerBar>,
     owner: Option<WeakEntity<MainView>>,
+    mode: MiniPlayerMode,
+    pinned: bool,
     _subscriptions: [Subscription; 4],
 }
 
@@ -168,6 +203,8 @@ impl MiniPlayer {
     fn new(
         player: Entity<PlayerBar>,
         owner: Option<WeakEntity<MainView>>,
+        mode: MiniPlayerMode,
+        pinned: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -176,6 +213,9 @@ impl MiniPlayer {
             let _ = mini.update(cx, |view, cx| view.checkpoint(window, true, cx));
             true
         });
+        if pinned {
+            native::topmost(window, true);
+        }
         let subscriptions = [
             cx.observe(&player, |_, _, cx| cx.notify()),
             cx.observe_global::<guise::Theme>(|_, cx| cx.notify()),
@@ -187,21 +227,88 @@ impl MiniPlayer {
         Self {
             player,
             owner,
+            mode,
+            pinned,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn geometry(&self, window: &Window, cx: &App) -> Option<MiniPlayerGeometry> {
+        window_geometry(window, cx).map(|geometry| MiniPlayerGeometry {
+            mode: self.mode,
+            pinned: self.pinned,
+            ..geometry
+        })
     }
 
     fn checkpoint(&self, window: &Window, closed: bool, cx: &mut Context<Self>) {
         let Some(owner) = &self.owner else {
             return;
         };
-        let geometry = window_geometry(window, cx);
+        let geometry = self.geometry(window, cx);
         let _ = owner.update(cx, |view, cx| {
             if closed {
                 view.mini_player.window = None;
             }
             view.save_mini_player_geometry(geometry, cx);
         });
+    }
+
+    fn cycle_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mode = self.mode.next();
+        let (width, height) = self.mode.size();
+        window.resize(size(px(width), px(height)));
+        self.checkpoint(window, false, cx);
+        cx.notify();
+    }
+
+    fn toggle_pinned(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pinned = !self.pinned;
+        native::topmost(window, self.pinned);
+        self.checkpoint(window, false, cx);
+        cx.notify();
+    }
+
+    fn mode_control(&self, cx: &Context<Self>) -> ActionIcon {
+        let mode = self.mode;
+        ControlKind::Tool
+            .editorial_style(
+                compact_control(
+                    "mini-player-mode",
+                    crate::trf!("player.mini-mode", mode = mode.label()),
+                    IconName::Layers2,
+                    4,
+                    true,
+                    false,
+                ),
+                true,
+                false,
+                cx,
+            )
+            .on_click(cx.listener(|view, _, window, cx| view.cycle_mode(window, cx)))
+    }
+
+    fn pin_control(&self, cx: &Context<Self>) -> ActionIcon {
+        let pinned = self.pinned;
+        ControlKind::toggle(pinned)
+            .editorial_style(
+                compact_control(
+                    "mini-player-pin",
+                    crate::tr!("player.mini-pin"),
+                    if pinned {
+                        IconName::Pin
+                    } else {
+                        IconName::PinOff
+                    },
+                    6,
+                    true,
+                    pinned,
+                ),
+                true,
+                false,
+                cx,
+            )
+            .on_click(cx.listener(|view, _, window, cx| view.toggle_pinned(window, cx)))
     }
 
     fn transport_button(&self, transport: Transport, cx: &Context<Self>) -> ActionIcon {
@@ -339,6 +446,7 @@ impl Render for MiniPlayer {
             && !window.is_fullscreen()
             && !window.is_maximized();
         let viewport = window.viewport_size();
+        let mode = self.mode;
         let edge = (f32::from(viewport.width) * 0.27)
             .min(f32::from(viewport.height) * 0.58)
             .clamp(64., 148.);
@@ -348,6 +456,63 @@ impl Render for MiniPlayer {
             edge,
             tokens::radius::INPUT,
         );
+        let header = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(tokens::space::XS))
+            .when(mode == MiniPlayerMode::Wide, |header| {
+                header.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(tokens::text::TRACK_TITLE))
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .min_w_0()
+                                .items_center()
+                                .gap(px(tokens::space::XS))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(tokens::text::METADATA))
+                                        .text_color(rgb(secondary))
+                                        .child(artist),
+                                )
+                                .when(player.playback.is_uncensored(), |row| {
+                                    row.child(sound_details::uncensored_badge(
+                                        "mini-player-uncensored",
+                                        cx,
+                                    ))
+                                }),
+                        ),
+                )
+            })
+            .when(mode != MiniPlayerMode::Wide, |header| {
+                header.child(div().flex_1())
+            })
+            .child(self.mode_control(cx))
+            .child(self.pin_control(cx));
+        let transport = div()
+            .id("mini-player-transport")
+            .role(Role::Toolbar)
+            .aria_label(crate::tr!("player.playback-controls"))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(tokens::space::SM))
+            .child(self.transport_button(Transport::Previous, cx))
+            .child(self.transport_button(Transport::PlayPause, cx))
+            .child(self.transport_button(Transport::Next, cx));
         div()
             .id("mini-player")
             .on_action(|_: &Tab, window, cx| window.focus_next(cx))
@@ -373,7 +538,7 @@ impl Render for MiniPlayer {
                     .border_1()
                     .border_color(panel.edge.unwrap_or_else(gpui::transparent_black))
                     .bg(panel.face)
-                    .child(cover)
+                    .when(mode != MiniPlayerMode::Minimal, |card| card.child(cover))
                     .child(
                         div()
                             .flex_1()
@@ -381,53 +546,11 @@ impl Render for MiniPlayer {
                             .flex()
                             .flex_col()
                             .gap(px(tokens::space::XS))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_size(px(tokens::text::TRACK_TITLE))
-                                            .child(title),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .min_w_0()
-                                            .items_center()
-                                            .gap(px(tokens::space::XS))
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .truncate()
-                                                    .text_size(px(tokens::text::METADATA))
-                                                    .text_color(rgb(secondary))
-                                                    .child(artist),
-                                            )
-                                            .when(player.playback.is_uncensored(), |row| {
-                                                row.child(sound_details::uncensored_badge(
-                                                    "mini-player-uncensored",
-                                                    cx,
-                                                ))
-                                            }),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id("mini-player-transport")
-                                    .role(Role::Toolbar)
-                                    .aria_label(crate::tr!("player.playback-controls"))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .gap(px(tokens::space::SM))
-                                    .child(self.transport_button(Transport::Previous, cx))
-                                    .child(self.transport_button(Transport::PlayPause, cx))
-                                    .child(self.transport_button(Transport::Next, cx)),
-                            )
-                            .child(self.progress(cx).text_color(rgb(secondary))),
+                            .child(header)
+                            .child(transport)
+                            .when(mode != MiniPlayerMode::Compact, |column| {
+                                column.child(self.progress(cx).text_color(rgb(secondary)))
+                            }),
                     ),
             )
             .when(client_resize, |root| {
@@ -533,6 +656,8 @@ fn window_geometry(window: &Window, cx: &App) -> Option<MiniPlayerGeometry> {
         height: content_size.height.into(),
         origin,
         display,
+        mode: MiniPlayerMode::default(),
+        pinned: false,
     };
     geometry.validate().ok().map(|()| geometry)
 }
@@ -569,6 +694,7 @@ fn mini_player_options(
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(fitted_bounds(saved, origin, area))),
         restore_position: origin.is_some(),
+        focus: !saved.is_some_and(|saved| saved.pinned),
         window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
         titlebar: Some(TitlebarOptions {
             title: Some(crate::tr!("window.mini-title").into()),
@@ -591,7 +717,9 @@ fn fitted_bounds(
     origin: Option<gpui::Point<Pixels>>,
     area: Option<Bounds<Pixels>>,
 ) -> Bounds<Pixels> {
-    let (width, height) = saved.map_or(INITIAL_SIZE, |saved| (saved.width, saved.height));
+    let (width, height) = saved.map_or(MiniPlayerMode::Wide.size(), |saved| {
+        (saved.width, saved.height)
+    });
     let requested = size(px(width.max(MIN_SIZE.0)), px(height.max(MIN_SIZE.1)));
     let Some(area) = area else {
         return Bounds::new(point(px(0.), px(0.)), requested);
@@ -623,6 +751,8 @@ mod tests {
             height: 184.,
             origin: Some((-200., -10.)),
             display: None,
+            mode: MiniPlayerMode::Compact,
+            pinned: true,
         };
         let fitted = fitted_bounds(Some(saved), Some(point(px(-200.), px(-10.))), Some(area));
         assert_eq!(fitted.origin, point(px(-420.), px(24.)));
@@ -644,6 +774,49 @@ mod tests {
         );
     }
 
+    #[test]
+    fn mini_player_modes_cycle_through_three_distinct_sizes() {
+        let mut mode = MiniPlayerMode::Wide;
+        let mut sizes = Vec::new();
+        for _ in 0..3 {
+            assert!(!sizes.contains(&mode.size()));
+            sizes.push(mode.size());
+            mode = mode.next();
+        }
+        assert_eq!(mode, MiniPlayerMode::Wide);
+        assert!(MiniPlayerMode::Minimal.size().1 < MiniPlayerMode::Compact.size().1);
+        assert!(MiniPlayerMode::Compact.size().1 < MiniPlayerMode::Wide.size().1);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn mini_player_mode_resize_keeps_the_window_origin() {
+        let context = gpui::TestAppContext::single();
+        context.update(|cx| {
+            let origin = point(px(300.), px(200.));
+            let window = cx
+                .open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            origin,
+                            size(px(420.), px(200.)),
+                        ))),
+                        ..Default::default()
+                    },
+                    |_, cx| cx.new(|_| gpui::Empty),
+                )
+                .unwrap();
+            window
+                .update(cx, |_, window, _| {
+                    window.resize(size(px(320.), px(128.)));
+                    let bounds = window.window_bounds().get_bounds();
+                    assert_eq!(bounds.origin, origin);
+                    assert_eq!(bounds.size, size(px(320.), px(128.)));
+                })
+                .unwrap();
+        });
+    }
+
     #[cfg(feature = "capture")]
     #[test]
     fn mini_player_requests_explicit_position_only_for_saved_origin_on_available_display() {
@@ -658,6 +831,8 @@ mod tests {
                 height: 284.,
                 origin: Some((500., 411.)),
                 display: Some(display_uuid),
+                mode: MiniPlayerMode::Minimal,
+                pinned: false,
             };
             let parent = cx
                 .open_window(WindowOptions::default(), |_, cx| cx.new(|_| gpui::Empty))
@@ -666,6 +841,17 @@ mod tests {
                 .update(cx, |_, parent, cx| {
                     let restored = mini_player_options(Some(saved), parent, cx);
                     assert!(restored.restore_position);
+                    assert!(restored.focus);
+
+                    let pinned = mini_player_options(
+                        Some(MiniPlayerGeometry {
+                            pinned: true,
+                            ..saved
+                        }),
+                        parent,
+                        cx,
+                    );
+                    assert!(!pinned.focus);
                     assert_eq!(restored.display_id, Some(display.id()));
                     assert_eq!(
                         restored.window_bounds.unwrap().get_bounds(),
@@ -705,6 +891,8 @@ mod tests {
             height: 184.,
             origin: Some((-1588., -888.)),
             display: None,
+            mode: MiniPlayerMode::Wide,
+            pinned: false,
         };
         let origin = saved.origin.map(|(x, y)| point(px(x), px(y)));
         let expected = Bounds::new(origin.unwrap(), size(px(saved.width), px(saved.height)));
@@ -731,7 +919,16 @@ mod tests {
             player.update(cx, |player, cx| player.set_silent_capture(true, cx));
             let handle = cx
                 .open_window(WindowOptions::default(), |window, cx| {
-                    cx.new(|cx| MiniPlayer::new(player.clone(), None, window, cx))
+                    cx.new(|cx| {
+                        MiniPlayer::new(
+                            player.clone(),
+                            None,
+                            MiniPlayerMode::Wide,
+                            false,
+                            window,
+                            cx,
+                        )
+                    })
                 })
                 .unwrap();
 

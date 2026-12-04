@@ -72,7 +72,7 @@ pub(crate) use listening_stats::{
 };
 pub(crate) use local_changes::{LocalChange, LocalChangeReceipt, LocalChangeState};
 pub(crate) use lyrics::LyricsSnapshotSave;
-pub(crate) use mini_player_geometry::MiniPlayerGeometry;
+pub(crate) use mini_player_geometry::{MiniPlayerGeometry, MiniPlayerMode};
 pub(crate) use music::{CatalogSave, MusicSnapshot};
 #[cfg(test)]
 use panel::PanelState;

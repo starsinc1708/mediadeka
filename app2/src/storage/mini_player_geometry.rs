@@ -9,12 +9,25 @@ pub(super) const MIGRATION: &str = "
         payload TEXT NOT NULL
     ) STRICT;";
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum MiniPlayerMode {
+    #[default]
+    Wide,
+    Compact,
+    Minimal,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub(crate) struct MiniPlayerGeometry {
     pub(crate) width: f32,
     pub(crate) height: f32,
     pub(crate) origin: Option<(f32, f32)>,
     pub(crate) display: Option<[u8; 16]>,
+    #[serde(default)]
+    pub(crate) mode: MiniPlayerMode,
+    #[serde(default)]
+    pub(crate) pinned: bool,
 }
 
 impl MiniPlayerGeometry {
@@ -78,6 +91,8 @@ fn mini_player_geometry_journal_reopens_with_latest_windowed_geometry() {
         height: 190.,
         origin: Some((-720., 42.)),
         display: Some([1; 16]),
+        mode: MiniPlayerMode::Compact,
+        pinned: true,
     };
     assert!(matches!(
         store.write_local_change(LocalChange::MiniPlayerGeometry(geometry)),
@@ -85,6 +100,13 @@ fn mini_player_geometry_journal_reopens_with_latest_windowed_geometry() {
     ));
     let reopened = Store::open(directory.path()).unwrap();
     assert_eq!(reopened.mini_player_geometry().unwrap(), Some(geometry));
+
+    let legacy: MiniPlayerGeometry = serde_json::from_str(
+        r#"{"width":410.5,"height":190.0,"origin":[-720.0,42.0],"display":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]}"#,
+    )
+    .unwrap();
+    assert_eq!(legacy.mode, MiniPlayerMode::Wide);
+    assert!(!legacy.pinned);
 
     let size_only = MiniPlayerGeometry {
         origin: None,
