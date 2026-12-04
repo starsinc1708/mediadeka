@@ -13,7 +13,7 @@ use crate::{
 };
 
 use super::{
-    Driver, Failure, MeasuredPlay, Message, MpvFile, Resolved, Status,
+    Driver, Failure, MeasuredPlay, Message, Mpv, MpvFile, Resolved, Status,
     dlna_output::DeferredOpen,
     resolve::{self, Candidate, Input, Resolve, Resolver, Ticket},
 };
@@ -232,6 +232,9 @@ impl Driver {
         self.frame.sound.reason = Some(input.reason);
         self.opening = Some(started_at);
         let position = self.frame.position;
+        if self.mpv.as_ref().is_some_and(Mpv::has_staged_audio) {
+            self.mpv = None;
+        }
         let (id, relay) = match input.input {
             Input::Mpv { url, headers } => {
                 #[cfg(all(test, windows))]
@@ -241,6 +244,7 @@ impl Driver {
                 let paused = std::mem::take(&mut self.dlna.restore_paused);
                 let mpv = self.mpv()?;
                 mpv.set(c"volume", &volume.to_string())?;
+                mpv.retain_staged_audio(input.lease);
                 let id = if paused {
                     mpv.command(&["stop"])?;
                     mpv.set(c"pause", "yes")?;
@@ -279,7 +283,6 @@ impl Driver {
             loaded: false,
             paused: false,
             buffering: false,
-            _lease: input.lease,
             relay,
         });
         Ok(())

@@ -24,15 +24,27 @@ pub(super) struct Slot {
     _claim: File,
 }
 
-pub(super) struct Admission {
-    pub(super) slot: Option<Slot>,
-    _key: KeyClaim,
-}
-
-struct KeyClaim {
+pub(super) struct KeyClaim {
+    root: PathBuf,
+    key: String,
     path: PathBuf,
     admission: PathBuf,
     file: Option<File>,
+}
+
+impl KeyClaim {
+    pub(super) fn retained(&self, cancelled: &AtomicBool) -> Result<Option<Slot>, String> {
+        self.retained_with_limit(cancelled, SLOTS)
+    }
+
+    fn retained_with_limit(
+        &self,
+        cancelled: &AtomicBool,
+        limit: usize,
+    ) -> Result<Option<Slot>, String> {
+        let _admission = claim_admission(&self.admission, cancelled)?;
+        find_slot(&self.root, &self.key, cancelled, limit)
+    }
 }
 
 impl Drop for KeyClaim {
@@ -50,45 +62,40 @@ struct Entry {
     modified: SystemTime,
 }
 
-pub(super) fn acquire(
+pub(super) fn claim(
     directory: &Path,
     identity: &str,
     cancelled: &AtomicBool,
-) -> Result<Admission, String> {
-    acquire_with_limit(directory, identity, cancelled, SLOTS)
-}
-
-fn acquire_with_limit(
-    directory: &Path,
-    identity: &str,
-    cancelled: &AtomicBool,
-    limit: usize,
-) -> Result<Admission, String> {
+) -> Result<KeyClaim, String> {
     check_cancelled(cancelled)?;
     let key = format!("{:x}", Sha256::digest(identity));
     let root = directory.join("checkpoint-v2");
     fs::create_dir_all(&root).map_err(storage_error)?;
     let admission = root.join("admission.lock");
+    let _admission = claim_admission(&admission, cancelled)?;
+    claim_key(root, key, admission)
+}
+
+fn claim_admission(admission: &Path, cancelled: &AtomicBool) -> Result<File, String> {
     let deadline = Instant::now() + ADMISSION_WAIT;
-    let _admission = loop {
+    loop {
         check_cancelled(cancelled)?;
-        match claim_transfer(&admission) {
-            Ok(lock) => break lock,
+        match claim_transfer(admission) {
+            Ok(lock) => return Ok(lock),
             Err(_) if Instant::now() < deadline => thread::sleep(ADMISSION_POLL),
             Err(_) => return Err("Кэш незавершённых загрузок занят.".into()),
         }
-    };
-    let owner = claim_key(&root, &key, admission)?;
-    let slot = find_slot(&root, &key, cancelled, limit)?;
-    Ok(Admission { slot, _key: owner })
+    }
 }
 
-fn claim_key(root: &Path, key: &str, admission: PathBuf) -> Result<KeyClaim, String> {
+fn claim_key(root: PathBuf, key: String, admission: PathBuf) -> Result<KeyClaim, String> {
     let directory = root.join("claims");
     fs::create_dir_all(&directory).map_err(storage_error)?;
     let path = directory.join(format!("{key}.lock"));
     let file = claim_transfer(&path)?;
     let owner = KeyClaim {
+        root,
+        key,
         path,
         admission,
         file: Some(file),
@@ -114,6 +121,33 @@ fn claim_key(root: &Path, key: &str, admission: PathBuf) -> Result<KeyClaim, Str
         }
     }
     Ok(owner)
+}
+
+#[cfg(test)]
+pub(super) struct Admission {
+    pub(super) slot: Option<Slot>,
+    _key: KeyClaim,
+}
+
+#[cfg(test)]
+pub(super) fn acquire(
+    directory: &Path,
+    identity: &str,
+    cancelled: &AtomicBool,
+) -> Result<Admission, String> {
+    acquire_with_limit(directory, identity, cancelled, SLOTS)
+}
+
+#[cfg(test)]
+fn acquire_with_limit(
+    directory: &Path,
+    identity: &str,
+    cancelled: &AtomicBool,
+    limit: usize,
+) -> Result<Admission, String> {
+    let owner = claim(directory, identity, cancelled)?;
+    let slot = owner.retained_with_limit(cancelled, limit)?;
+    Ok(Admission { slot, _key: owner })
 }
 
 fn find_slot(
@@ -254,6 +288,8 @@ mod tests {
             sync::atomic::Ordering,
         };
 
+        use crate::storage::AudioStaging;
+
         const CHILD: &str = "MEDIADEKA_TEST_PARTIAL_PROCESS_ROOT";
         const NONCE: &str = "MEDIADEKA_TEST_PARTIAL_PROCESS_NONCE";
         const TEST: &str = "playback::worker::driver::resolve::download::transfer::slots::tests::process_death_releases_the_key_and_preserves_its_slot";
@@ -276,12 +312,17 @@ mod tests {
             let cancelled = AtomicBool::new(false);
             let held = acquire(&root, "synthetic-owner", &cancelled).unwrap();
             save(&held, b"synthetic partial");
+            let ready = AudioStaging::try_ready(&root).unwrap().unwrap();
+            fs::write(ready.path(), b"child ready audio").unwrap();
+            let file = File::open(ready.path()).unwrap();
             fs::write(root.join("child-ready"), b"held").unwrap();
             let deadline = Instant::now() + Duration::from_secs(30);
             while Instant::now() < deadline {
                 thread::sleep(Duration::from_millis(20));
             }
             assert!(!cancelled.load(Ordering::Relaxed));
+            drop(file);
+            drop(ready);
             drop(held);
             panic!("parent did not terminate fixture child");
         }
@@ -348,11 +389,27 @@ mod tests {
         assert!(acquire(root.path(), "synthetic-owner", &cancelled).is_err());
         let other = acquire(root.path(), "unrelated-owner", &cancelled).unwrap();
         assert_ne!(slot(&other).part, part);
+        let ready_path = root.path().join("ready-v1").join("0.ready");
+        let held: Vec<_> = (1..8)
+            .map(|_| {
+                let ready = AudioStaging::try_ready(root.path()).unwrap().unwrap();
+                fs::write(ready.path(), b"parent ready audio").unwrap();
+                ready
+            })
+            .collect();
+        assert!(AudioStaging::try_ready(root.path()).unwrap().is_none());
+        assert_eq!(fs::read(&ready_path).unwrap(), b"child ready audio");
         assert!(child.running());
         child.child.kill().unwrap();
         let status = child.child.wait().unwrap();
         child.reaped = true;
         assert!(!status.success());
+        let reclaimed = AudioStaging::try_ready(root.path()).unwrap().unwrap();
+        assert_eq!(reclaimed.path(), ready_path);
+        assert!(!ready_path.exists());
+        for ready in &held {
+            assert_eq!(fs::read(ready.path()).unwrap(), b"parent ready audio");
+        }
         assert!(claim.exists());
         let released_claim = claim_transfer(&claim).unwrap();
         drop(released_claim);

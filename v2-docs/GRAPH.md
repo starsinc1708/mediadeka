@@ -89,6 +89,7 @@ flowchart TD
     shutdown --> listeningRoom
     sound --> executors
     sound --> database
+    sound --> cache
     sound --> dlna
     sound --> localization
     sound -.-> provider
@@ -130,6 +131,7 @@ flowchart TD
     desktopControls --> listeningRoom
     provider --> boundaries
     testing --> executors
+    testing --> cache
     testing --> video
     testing --> interaction
     testing --> localization

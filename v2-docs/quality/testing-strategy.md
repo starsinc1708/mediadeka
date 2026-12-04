@@ -12,6 +12,11 @@ sources:
   - app2/examples/capture_window.rs
   - app2/examples/capture_window/localization.rs
   - app2/src/playback/worker/driver/resolve/uncensored_native.rs
+  - app2/src/playback/worker/driver/resolve/download/tests/verified_staging.rs
+  - app2/src/playback/worker/driver/resolve/download/transfer.rs
+  - app2/src/playback/worker/driver/resolve/download/transfer/slots.rs
+  - app2/src/storage/sound_cache/publish.rs
+  - app2/src/storage/sound_cache/publish/staging_tests.rs
   - app2/src/ui/playlist/loading/tests/visibility.rs
   - app2/examples/capture_window/silent_player.rs
   - app2/examples/capture_window/silent_player/porcelain.rs
@@ -67,6 +72,7 @@ sources:
   - app2/src/ui/music/collections/views.rs
   - scripts/Check-Desktop-Release.sh
 depends_on:
+  - cache.architecture
   - runtime.executors
   - media.dlna-output
   - media.desktop-sound
@@ -99,6 +105,33 @@ used_by:
 3. Нативные проверки окна и GPU.
 4. Ручной визуальный аудит.
 5. Единичные unit-тесты для критических преобразований.
+
+## Временные файлы аудио
+
+Проверки используют временный профиль, синтетические данные и HTTP на
+`127.0.0.1`. Для регрессии передачи, ключей и публикации из `app2/`
+выполните следующие команды.
+
+```text
+cargo test --locked --lib playback::worker::driver::resolve::download::transfer::
+cargo test --locked --lib storage::sound_cache::publish::
+```
+
+Отдельный тест Windows запускается из `app2/` с `libmpv-2.dll` рядом с
+тестовым EXE.
+
+```text
+cargo test --locked --lib playback::worker::driver::resolve::download::tests::verified_staging::full_ready_budget_resumes_a_verified_original_after_release -- --exact --ignored --nocapture
+```
+
+Сценарий заполняет восемь мест ready, запускает штатную загрузку и сверяет
+отсутствие GET до освобождения места. Штатный перенос сверяет SHA-1
+фикстуры, а тест проверяет байты WAV и измеренную частоту дискретизации.
+После уничтожения готового оригинала `Resolved` продолжает удерживать
+место. Тест проверяет его доступность после освобождения результата. libmpv декодирует в
+PCM-файл без вывода звука на аудиоустройство.
+
+[Границы байтов и восстановление](../cache/architecture.md#временные-файлы-аудио).
 
 ## Восстановление подключения и запросы текстов
 

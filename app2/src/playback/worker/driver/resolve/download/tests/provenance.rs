@@ -52,7 +52,7 @@ fn alternate_original_keeps_playback_and_checks_both_owners_on_cached_replay() {
     };
     let track = input("101");
     let mut verified = result(profile.path(), "mp3", 128_000);
-    std::fs::write(&*verified.path, b"fixture audio").unwrap();
+    std::fs::write(verified.path.path(), b"fixture audio").unwrap();
     assert!(verified.publish(&store, &track).unwrap());
 
     let cancelled = AtomicBool::new(false);

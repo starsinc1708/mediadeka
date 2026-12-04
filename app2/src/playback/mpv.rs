@@ -2,10 +2,13 @@ mod library;
 mod video;
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     ffi::{CStr, CString, c_char, c_int, c_ulong, c_void},
     ptr::{self, NonNull},
+    sync::Arc,
 };
+
+use crate::storage::AudioStaging;
 
 use super::{AudioDevice, DEFAULT_AUDIO_DEVICE, quality::AudioQuality, relay::Relay};
 use library::Library;
@@ -131,6 +134,7 @@ pub(super) struct Mpv {
     handle: NonNull<c_void>,
     pub(super) equalizer: Cell<Option<super::EqBands>>,
     gapless_hook: Cell<bool>,
+    staged_audio: RefCell<Option<Arc<AudioStaging>>>,
 }
 
 impl Mpv {
@@ -236,6 +240,7 @@ impl Mpv {
             handle,
             equalizer: Cell::new(None),
             gapless_hook: Cell::new(false),
+            staged_audio: RefCell::new(None),
         };
         let defaults = [
             (c"config", c"no"),
@@ -273,6 +278,19 @@ impl Mpv {
         self.command(&["stop"])?;
         self.set(c"pause", "no")?;
         self.enqueue_with_headers(input, position, headers)
+    }
+
+    pub(super) fn retain_staged_audio(&self, lease: Option<Arc<AudioStaging>>) {
+        debug_assert!(!self.has_staged_audio());
+        self.staged_audio.replace(lease);
+    }
+
+    pub(super) fn has_staged_audio(&self) -> bool {
+        self.staged_audio.borrow().is_some()
+    }
+
+    pub(super) fn staged_audio_ended(&self) {
+        self.staged_audio.take();
     }
 
     pub(super) fn enqueue(&self, input: &str, position: f64) -> Result<i64, String> {
