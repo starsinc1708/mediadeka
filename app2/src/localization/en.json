@@ -1293,6 +1293,7 @@
   "settings.integration.lastfm-key": "Last.fm API key",
   "settings.integration.lastfm-secret": "Last.fm API secret",
   "settings.integration.listenbrainz-check": "Checking your ListenBrainz token…",
+  "settings.integration.listenbrainz-get-token": "Get token",
   "settings.integration.listenbrainz-token": "ListenBrainz token",
   "settings.integration.not-sending": "Listening history sharing is off",
   "settings.integration.reconnect": "Reconnect",

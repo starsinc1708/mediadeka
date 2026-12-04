@@ -1293,6 +1293,7 @@
   "settings.integration.lastfm-key": "Ключ API Last.fm",
   "settings.integration.lastfm-secret": "Секрет API Last.fm",
   "settings.integration.listenbrainz-check": "Проверяем токен ListenBrainz…",
+  "settings.integration.listenbrainz-get-token": "Получить токен",
   "settings.integration.listenbrainz-token": "Токен ListenBrainz",
   "settings.integration.not-sending": "Отправка истории выключена",
   "settings.integration.reconnect": "Переподключить",
