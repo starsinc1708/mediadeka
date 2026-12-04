@@ -117,7 +117,7 @@ impl Snapshot {
             Arc::unwrap_or_clone(saved.playlist),
             revision,
             key,
-            Some(saved.receipt),
+            saved.receipt,
             saved.encoded_bytes,
         )
     }

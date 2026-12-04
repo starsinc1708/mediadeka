@@ -362,7 +362,7 @@ fn load(
     } else {
         now() + MATCH_EMPTY_SECONDS
     };
-    store
+    let written = store
         .save_music_match(
             &region,
             &aliases,
@@ -373,7 +373,7 @@ fn load(
             },
         )
         .map_err(display_error)?;
-    if has_source && confirmed.len() > 1 {
+    if written && has_source && confirmed.len() > 1 {
         store
             .remember_music_aliases(&region, object, &confirmed)
             .map_err(display_error)?;
@@ -448,7 +448,7 @@ pub(super) fn scoped(page: impl Into<Arc<MusicPage>>, account: Option<&Account>)
 pub(super) fn scoped_cache(page: CachedPage, query: &PageQuery<'_>) -> ScopedPage {
     let receipt = query.receipt(&page);
     ScopedPage {
-        receipt: Some(receipt),
+        receipt,
         ..scoped(page.data, query.account())
     }
 }

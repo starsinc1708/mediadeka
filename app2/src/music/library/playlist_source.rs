@@ -56,7 +56,7 @@ pub(crate) struct PlaylistScope {
 #[derive(Clone)]
 pub(crate) struct SavedPlaylist {
     pub(crate) playlist: Arc<Playlist>,
-    pub(crate) receipt: PlaylistReceipt,
+    pub(crate) receipt: Option<PlaylistReceipt>,
     pub(crate) encoded_bytes: usize,
 }
 
@@ -205,7 +205,7 @@ impl PlaylistScope {
                     generation,
                 }) => Some(PlaylistCache::Changed(SavedPlaylist {
                     playlist: Arc::new(value),
-                    receipt: self.receipt(saved_at_ms, generation),
+                    receipt: Some(self.receipt(saved_at_ms, generation)),
                     encoded_bytes,
                 })),
                 None => None,
@@ -222,7 +222,7 @@ impl PlaylistScope {
     pub(crate) fn save(&self, playlist: &Playlist) -> Result<bool, StoreError> {
         Ok(matches!(
             self.save_catalog(playlist)?,
-            CatalogSave::Stored { .. }
+            CatalogSave::Stored { .. } | CatalogSave::Uncached { .. }
         ))
     }
 
@@ -254,7 +254,10 @@ impl PlaylistScope {
         check_cancelled(cancelled).map_err(ReadError::Provider)?;
         if !force
             && let Ok(Some(saved)) = self.saved()
-            && playlist_snapshot_fresh(saved.receipt.saved_at_ms)
+            && saved
+                .receipt
+                .as_ref()
+                .is_some_and(|receipt| playlist_snapshot_fresh(receipt.saved_at_ms))
         {
             return Ok(saved);
         }
@@ -272,7 +275,10 @@ impl PlaylistScope {
             |publish| {
                 if !force
                     && let Ok(Some(saved)) = self.saved()
-                    && playlist_snapshot_fresh(saved.receipt.saved_at_ms)
+                    && saved
+                        .receipt
+                        .as_ref()
+                        .is_some_and(|receipt| playlist_snapshot_fresh(receipt.saved_at_ms))
                 {
                     return Ok(saved);
                 }
@@ -328,7 +334,12 @@ impl PlaylistScope {
                         encoded_bytes,
                     } => Ok(SavedPlaylist {
                         playlist: Arc::new(playlist),
-                        receipt: self.receipt(saved_at_ms, self.key.generation),
+                        receipt: Some(self.receipt(saved_at_ms, self.key.generation)),
+                        encoded_bytes,
+                    }),
+                    CatalogSave::Uncached { encoded_bytes } => Ok(SavedPlaylist {
+                        playlist: Arc::new(playlist),
+                        receipt: None,
                         encoded_bytes,
                     }),
                     CatalogSave::AccountChanged => Err(account_changed()),

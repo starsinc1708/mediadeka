@@ -196,7 +196,7 @@ impl PlayerBar {
 
     pub(super) fn new(reduced_motion: bool, cx: &mut App) -> Entity<Self> {
         let fluid_motion = super::fluid_glass::transition_motion_configured();
-        cx.new(|cx| Self {
+        let player = cx.new(|cx| Self {
             playback: Playback::new(),
             video_handoff: 0,
             media: None,
@@ -244,7 +244,10 @@ impl PlayerBar {
             fluid_motion,
             #[cfg(feature = "capture")]
             layout_probe: acceptance::LayoutProbe::default(),
-        })
+        });
+        cx.observe_release(&player, |bar, cx| bar.fluid_cover.release(cx))
+            .detach();
+        player
     }
 
     pub(super) fn current(&self) -> Option<&QueueEntry> {

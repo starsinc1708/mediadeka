@@ -1,6 +1,10 @@
 use std::{
     io::{BufReader, Read},
-    sync::atomic::{AtomicBool, Ordering},
+    ops::ControlFlow,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, SystemTime},
 };
 
@@ -9,7 +13,10 @@ use ureq::{Agent, Body, http::Response};
 use url::Url;
 
 use super::{PublicLink, public_link};
-use crate::{providers::retry_delay, telemetry};
+use crate::{
+    providers::{http_cooldown, retry_delay},
+    telemetry,
+};
 
 const BODY_LIMIT: u64 = 8 * 1024 * 1024;
 const RETRY_DELAY: Duration = Duration::from_secs(60);
@@ -27,44 +34,79 @@ pub(super) enum LookupError {
 pub(super) type Result<T> = std::result::Result<T, LookupError>;
 
 pub(super) fn client() -> Agent {
-    Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(5)))
-        .timeout_global(Some(Duration::from_secs(15)))
-        .max_redirects(0)
-        .max_redirects_will_error(false)
-        .http_status_as_error(false)
-        .build()
-        .new_agent()
+    static CLIENT: OnceLock<Agent> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            Agent::config_builder()
+                .timeout_connect(Some(Duration::from_secs(5)))
+                .timeout_global(Some(Duration::from_secs(15)))
+                .max_redirects(0)
+                .max_redirects_will_error(false)
+                .http_status_as_error(false)
+                .middleware(http_cooldown)
+                .build()
+                .new_agent()
+        })
+        .clone()
 }
 
 pub(super) fn json(agent: &Agent, url: &str, cancelled: &AtomicBool) -> Result<Value> {
-    let mut response = checked(get(agent, url, "application/json", cancelled)?)?;
-    let reader = body(&mut response);
-    serde_json::from_reader(BufReader::new(reader)).map_err(|_| LookupError::Temporary(RETRY_DELAY))
+    with_public_budget(cancelled, || {
+        let mut response = checked(get(agent, url, "application/json", cancelled)?)?;
+        let reader = body(&mut response);
+        serde_json::from_reader(BufReader::new(reader))
+            .map_err(|_| LookupError::Temporary(RETRY_DELAY))
+    })
 }
 
-pub(super) fn html(agent: &Agent, link: &PublicLink, cancelled: &AtomicBool) -> Result<String> {
-    let mut url = Url::parse(&link.url).map_err(|_| LookupError::Unsupported)?;
+pub(super) fn html<T>(
+    agent: &Agent,
+    link: &PublicLink,
+    cancelled: &AtomicBool,
+    parse: impl FnOnce(&str) -> Result<T>,
+) -> Result<T> {
+    let url = Url::parse(&link.url).map_err(|_| LookupError::Unsupported)?;
+    let mut request = (url, parse);
     for _ in 0..=MAX_PUBLIC_REDIRECTS {
-        let response = get(agent, url.as_str(), "text/html", cancelled)?;
-        if response.status().is_redirection() {
-            let location = response
-                .headers()
-                .get("Location")
-                .and_then(|value| value.to_str().ok());
-            url = location
-                .and_then(|location| checked_redirect(&url, location, link))
-                .ok_or(LookupError::Missing)?;
-            continue;
+        let (url, parse) = request;
+        match with_public_budget(cancelled, || {
+            let response = get(agent, url.as_str(), "text/html", cancelled)?;
+            if response.status().is_redirection() {
+                let next = response
+                    .headers()
+                    .get("Location")
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|location| checked_redirect(&url, location, link))
+                    .ok_or(LookupError::Missing)?;
+                return Ok(ControlFlow::Continue((next, parse)));
+            }
+            let mut response = checked(response)?;
+            let mut text = String::new();
+            body(&mut response)
+                .read_to_string(&mut text)
+                .map_err(|_| LookupError::Temporary(RETRY_DELAY))?;
+            Ok(ControlFlow::Break(parse(&text)?))
+        })? {
+            ControlFlow::Continue(next) => request = next,
+            ControlFlow::Break(value) => return Ok(value),
         }
-        let mut response = checked(response)?;
-        let mut text = String::new();
-        body(&mut response)
-            .read_to_string(&mut text)
-            .map_err(|_| LookupError::Temporary(RETRY_DELAY))?;
-        return Ok(text);
     }
     Err(LookupError::Missing)
+}
+
+fn with_public_budget<T>(cancelled: &AtomicBool, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    crate::providers::with_service_budget(
+        crate::providers::Service::PublicLinks,
+        Some(cancelled),
+        work,
+    )
+    .map_err(|error| {
+        if error.kind == crate::providers::ErrorKind::Cancelled {
+            LookupError::Cancelled
+        } else {
+            LookupError::Temporary(RETRY_DELAY)
+        }
+    })?
 }
 
 fn checked_redirect(from: &Url, location: &str, link: &PublicLink) -> Option<Url> {
@@ -85,28 +127,15 @@ fn get(agent: &Agent, url: &str, accept: &str, cancelled: &AtomicBool) -> Result
     if cancelled.load(Ordering::Relaxed) {
         return Err(LookupError::Cancelled);
     }
-    let response = crate::providers::with_service_budget(
-        crate::providers::Service::PublicLinks,
-        Some(cancelled),
-        || {
-            agent
-                .get(url)
-                .header("Accept", accept)
-                .header(
-                    "User-Agent",
-                    concat!("Mediadeka/", env!("CARGO_PKG_VERSION")),
-                )
-                .call()
-        },
-    )
-    .map_err(|error| {
-        if error.kind == crate::providers::ErrorKind::Cancelled {
-            LookupError::Cancelled
-        } else {
-            LookupError::Temporary(RETRY_DELAY)
-        }
-    })?
-    .map_err(|_| LookupError::Temporary(RETRY_DELAY))?;
+    let response = agent
+        .get(url)
+        .header("Accept", accept)
+        .header(
+            "User-Agent",
+            concat!("Mediadeka/", env!("CARGO_PKG_VERSION")),
+        )
+        .call()
+        .map_err(|_| LookupError::Temporary(RETRY_DELAY))?;
     if cancelled.load(Ordering::Relaxed) {
         return Err(LookupError::Cancelled);
     }

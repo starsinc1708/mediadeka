@@ -6,6 +6,8 @@ use std::{collections::VecDeque, f32::consts::TAU, sync::Arc};
 use gpui::{App, Asset, Global, Pixels, RenderImage, Window};
 use image::{Frame, Rgba, RgbaImage};
 
+use crate::ui::assets::retire_images;
+
 use super::{PALETTES, Seed, optics_enabled, tokens};
 
 const COVER_ENTRIES: usize = 80;
@@ -89,12 +91,14 @@ pub(in crate::ui) fn cached_cover(
         cache.bytes -= request.bytes();
         evicted.push(request);
     }
+    let mut retired = Vec::new();
     for request in evicted {
         if let Some(image) = cx.fetch_asset::<Texture>(&request) {
-            cx.defer(move |cx| cx.drop_image(image, None));
+            retired.push(image);
         }
         cx.remove_asset::<Texture>(&request);
     }
+    retire_images(cx, retired.into_iter());
     image
 }
 

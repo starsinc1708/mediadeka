@@ -95,9 +95,11 @@ fn snapshot_retention_uses_the_partial_recency_indexes() {
     let connection = store.connect().unwrap();
     let detail = plan(
         &connection,
-        "SELECT rowid, saved_at_ms, encoded_bytes FROM music_snapshot
-         WHERE slot GLOB 'track:*' OR slot GLOB 'album:*' OR slot GLOB 'artist:*' OR slot GLOB 'genre:*'
-         ORDER BY saved_at_ms DESC, rowid DESC",
+        &format!(
+            "SELECT rowid, saved_at_ms, octet_length(payload) FROM music_snapshot
+             WHERE {} ORDER BY saved_at_ms DESC, rowid DESC",
+            super::music::CATALOG_DETAIL_SLOTS
+        ),
     );
     assert!(detail.contains("music_snapshot_detail_recency"), "{detail}");
     let discovery = plan(

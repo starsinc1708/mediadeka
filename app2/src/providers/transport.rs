@@ -7,7 +7,7 @@ use std::{
     io::{BufReader, Read},
     sync::{
         OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -39,6 +39,8 @@ pub const HOME_LIMIT: usize = 24;
 pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 const BODY_LIMIT: u64 = 8 * 1024 * 1024;
 const JSON_BUFFER_LIMIT: u64 = BODY_LIMIT / 3;
+const MAX_JSON_BUFFERS: usize = 8;
+static JSON_BUFFERS: JsonBuffers = JsonBuffers(AtomicUsize::new(0));
 const ARTWORK_WIDTH: u64 = 320;
 const YOUTUBE_MIX_ART_QUERY_LIMIT: usize = 4096;
 const SOUNDCLOUD_MIX_ART_QUERY_LIMIT: usize = 4096;
@@ -255,23 +257,60 @@ pub fn decode_body<T: DeserializeOwned>(
     provider: ProviderId,
     response: &mut Response<Body>,
 ) -> Result<T, ProviderError> {
-    // Like ureq's JSON reader, parse small bodies from memory and stream larger ones.
-    let fits_buffer = response
-        .body()
-        .content_length()
-        .is_some_and(|size| size <= JSON_BUFFER_LIMIT);
-    let mut reader =
-        telemetry::api_body(response.body_mut().with_config().limit(BODY_LIMIT).reader());
-    let parsed = if fits_buffer {
-        let mut bytes = Vec::new();
+    let length = response.body().content_length();
+    let reader = telemetry::api_body(response.body_mut().with_config().limit(BODY_LIMIT).reader());
+    read_json(reader, length, &JSON_BUFFERS).map_err(|_| invalid_response(provider))
+}
+
+struct JsonBuffers(AtomicUsize);
+
+struct JsonBuffer<'a>(&'a AtomicUsize);
+
+impl JsonBuffers {
+    fn try_acquire(&self) -> Option<JsonBuffer<'_>> {
+        let mut active = self.0.load(Ordering::Relaxed);
+        while active < MAX_JSON_BUFFERS {
+            match self.0.compare_exchange_weak(
+                active,
+                active + 1,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Some(JsonBuffer(&self.0)),
+                Err(current) => active = current,
+            }
+        }
+        None
+    }
+}
+
+impl Drop for JsonBuffer<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+fn read_json<T: DeserializeOwned>(
+    mut reader: impl Read,
+    length: Option<u64>,
+    buffers: &JsonBuffers,
+) -> serde_json::Result<T> {
+    if let Some(size) = length.filter(|size| *size <= JSON_BUFFER_LIMIT)
+        && let Some(_buffer) = buffers.try_acquire()
+    {
+        let mut bytes = vec![0; size as usize];
         reader
-            .read_to_end(&mut bytes)
-            .map_err(|_| invalid_response(provider))?;
+            .read_exact(&mut bytes)
+            .map_err(serde_json::Error::io)?;
+        if reader.read(&mut [0]).map_err(serde_json::Error::io)? != 0 {
+            return Err(serde_json::Error::io(
+                std::io::ErrorKind::InvalidData.into(),
+            ));
+        }
         serde_json::from_slice(&bytes)
     } else {
         serde_json::from_reader(BufReader::new(reader))
-    };
-    parsed.map_err(|_| invalid_response(provider))
+    }
 }
 
 pub fn invalid_response(provider: ProviderId) -> ProviderError {
@@ -661,27 +700,44 @@ mod tests {
     }
 
     #[test]
-    fn retry_after_is_capped_and_honored_for_server_errors() {
+    fn full_json_buffer_budget_preserves_streaming_results() {
+        let buffers = JsonBuffers(AtomicUsize::new(0));
+        let input = br#"{"catalog":[1,2,3]}"#;
+        let size = input.len() as u64;
+        let buffered = read_json::<Value>(&input[..], Some(size), &buffers).unwrap();
+        let mut held = (0..MAX_JSON_BUFFERS)
+            .map(|_| buffers.try_acquire().unwrap())
+            .collect::<Vec<_>>();
+        assert!(buffers.try_acquire().is_none());
+        let streaming = read_json::<Value>(&input[..], Some(size), &buffers).unwrap();
+        assert_eq!(streaming, buffered);
+        drop(held.pop());
+        assert!(buffers.try_acquire().is_some());
+        assert!(read_json::<Value>(&input[..], Some(size - 1), &buffers).is_err());
+    }
+
+    #[test]
+    fn retry_after_preserves_long_deadlines_for_supported_errors() {
         use ureq::http::{HeaderMap, StatusCode, header::RETRY_AFTER};
 
         let now = SystemTime::now();
         let mut headers = HeaderMap::new();
-        headers.insert(RETRY_AFTER, "999999999".parse().unwrap());
-        assert_eq!(
-            retry_delay(StatusCode::INTERNAL_SERVER_ERROR, &headers, now),
-            Some(Duration::from_secs(60 * 60))
-        );
-        assert_eq!(
-            retry_delay(StatusCode::BAD_GATEWAY, &headers, now),
-            Some(Duration::from_secs(60 * 60))
-        );
+        headers.insert(RETRY_AFTER, "7200".parse().unwrap());
+        for status in [
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::BAD_GATEWAY,
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::REQUEST_TIMEOUT,
+        ] {
+            assert_eq!(
+                retry_delay(status, &headers, now),
+                Some(Duration::from_secs(7200))
+            );
+        }
+        headers.insert(RETRY_AFTER, "99999999999999999999999999".parse().unwrap());
         assert_eq!(
             retry_delay(StatusCode::TOO_MANY_REQUESTS, &headers, now),
-            Some(Duration::from_secs(60 * 60))
-        );
-        assert_eq!(
-            retry_delay(StatusCode::REQUEST_TIMEOUT, &headers, now),
-            Some(Duration::from_secs(60 * 60))
+            Some(Duration::from_secs(u64::MAX))
         );
         let empty = HeaderMap::new();
         assert_eq!(

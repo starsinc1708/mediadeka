@@ -67,7 +67,7 @@ pub(crate) fn read_playlist(
 pub(crate) fn prefetch_playlist(
     key: &PlaylistKey,
     cancelled: &AtomicBool,
-) -> Result<PlaylistReceipt, ReadError> {
+) -> Result<Option<PlaylistReceipt>, ReadError> {
     Ok(PlaylistScope::open(key)?.refresh(false, cancelled)?.receipt)
 }
 

@@ -18,6 +18,7 @@ use crate::ui::{
 };
 
 const CORNER_RADIUS: f32 = 8.;
+const BASE_BLEND_LAYERS: usize = 15;
 
 pub(super) struct Source<'a> {
     pub revision: usize,
@@ -103,6 +104,21 @@ impl Transition {
 }
 
 impl FluidCover {
+    fn images(&self) -> impl Iterator<Item = &Arc<RenderImage>> {
+        self.displayed
+            .iter()
+            .map(|(layer, _)| layer)
+            .chain(self.transition.iter().map(|transition| &transition.next))
+            .filter_map(|layer| match &layer.cover {
+                Cover::Image(image) => Some(image),
+                Cover::Empty | Cover::Pattern(_) => None,
+            })
+    }
+
+    pub(super) fn release(&self, cx: &mut App) {
+        artwork::retire_unretained_images(self.images().cloned(), cx);
+    }
+
     pub(super) fn image_for_revision(&self, revision: usize) -> Option<Arc<RenderImage>> {
         if self
             .selection
@@ -191,6 +207,7 @@ impl FluidCover {
         let selection = (source.track, source.revision, selected_seed);
         let decoded =
             decoded.or_else(|| (!animated).then(|| fallback.map_or(Cover::Empty, Cover::Pattern)));
+        let previous_images = self.images().cloned().collect::<Vec<_>>();
         if self.update(
             selection,
             now,
@@ -200,6 +217,12 @@ impl FluidCover {
         {
             window.request_animation_frame();
         }
+        artwork::retire_unretained_images(
+            previous_images
+                .into_iter()
+                .filter(|image| !self.images().any(|current| Arc::ptr_eq(image, current))),
+            cx,
+        );
         let visible = self.visible(now);
         let mut remaining = 1.;
         let mut covers = Vec::new();
@@ -232,7 +255,7 @@ impl FluidCover {
             .selection
             .is_none_or(|current| current.0 != selection.0 || current.1 != selection.1);
         if new_track {
-            self.displayed = self.visible(now);
+            self.displayed = blend_base(self.visible(now));
             self.transition = None;
             self.pending_since = Some(now);
         }
@@ -282,6 +305,22 @@ impl FluidCover {
             .filter(|(_, opacity)| *opacity > 0.)
             .collect()
     }
+}
+
+fn blend_base(mut layers: Vec<(Layer, f32)>) -> Vec<(Layer, f32)> {
+    if layers.len() > BASE_BLEND_LAYERS {
+        let weakest = layers
+            .iter()
+            .enumerate()
+            .min_by(|(_, (_, a)), (_, (_, b))| a.total_cmp(b))
+            .expect("overlapping cover layers");
+        layers.remove(weakest.0);
+        let total: f32 = layers.iter().map(|(_, weight)| weight).sum();
+        for (_, weight) in &mut layers {
+            *weight /= total;
+        }
+    }
+    layers
 }
 
 #[cfg(test)]
@@ -348,6 +387,30 @@ mod tests {
         assert!(matches!(player.visible(ms(50))[0].0.cover, Cover::Pattern(seed) if seed == first));
         assert!(player.update(track(2), ms(300), true, target));
         assert!(matches!(player.visible(ms(540))[0].0.cover, Cover::Pattern(seed) if seed == next));
+    }
+
+    #[test]
+    fn repeated_interrupted_blends_bound_retained_artwork() {
+        let mut player = FluidCover::new(true);
+        player.update(track(0), Duration::ZERO, false, Some(cover("original")));
+        let mut now = Duration::from_millis(50);
+        let mut peak = 0;
+        for id in 1..=64 {
+            let layer = cover(&id.to_string());
+            assert!(player.update(track(id), now, true, Some(layer.clone())));
+            now += COVER_DELAY;
+            assert!(player.update(track(id), now, true, Some(layer)));
+            now += COVER_FADE / 2;
+            peak = peak.max(player.images().count());
+            let shown = player.visible(now);
+            let weight: f32 = shown.iter().map(|(_, weight)| weight).sum();
+            assert!((weight - 1.).abs() < 0.0001);
+            assert_eq!(&*shown.last().unwrap().0.title, id.to_string());
+        }
+        assert_eq!(peak, BASE_BLEND_LAYERS + 1);
+        assert!(!player.update(track(64), now + COVER_FADE, true, None));
+        assert_eq!(player.images().count(), 1);
+        assert_eq!(&*player.displayed[0].0.title, "64");
     }
 
     #[test]

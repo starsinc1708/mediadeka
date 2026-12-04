@@ -104,6 +104,21 @@ struct MarkCache(HashMap<(&'static str, i32), Arc<RenderImage>>);
 
 impl Global for MarkCache {}
 
+pub(super) fn retire_images(
+    cx: &mut App,
+    images: impl Iterator<Item = Arc<RenderImage>> + 'static,
+) {
+    let mut images = images.peekable();
+    if images.peek().is_some() {
+        cx.refresh_windows();
+        cx.defer(move |cx| {
+            for image in images {
+                cx.drop_image(image, None);
+            }
+        });
+    }
+}
+
 fn mark_raster_side(edge: Pixels, scale: f32) -> i32 {
     ((f32::from(edge) * scale).round() as i32).clamp(1, MAX_MARK_RASTER_EDGE)
 }
@@ -127,12 +142,7 @@ impl RenderOnce for Mark {
             let evicted = (cache.len() >= MARK_CACHE_ENTRIES).then(|| std::mem::take(cache));
             cache.insert(key, image.clone());
             if let Some(evicted) = evicted {
-                cx.refresh_windows();
-                cx.defer(move |cx| {
-                    for image in evicted.into_values() {
-                        cx.drop_image(image, None);
-                    }
-                });
+                retire_images(cx, evicted.into_values());
             }
             Some(image)
         });

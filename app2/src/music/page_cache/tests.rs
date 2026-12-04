@@ -393,7 +393,7 @@ fn memory_budget_evicts_old_pages_without_affecting_durable_snapshots() {
     let query = PageQuery::resolve(&store, &album(), None, REGION).unwrap();
     let make = |title: &str| CachedPage {
         data: Arc::new(MusicPage::new(album(), title.into())),
-        modified_ms: 1,
+        modified_ms: Some(1),
         generation: 0,
     };
     let mut cache = ResidentCache {
@@ -427,7 +427,7 @@ fn retired_detail_cannot_repopulate_resident_memory_after_clear() {
     };
     let old = CachedPage {
         data: Arc::new(MusicPage::new(album(), "Old".into())),
-        modified_ms: 1,
+        modified_ms: Some(1),
         generation: 0,
     };
     cache.insert(query.key.clone(), old.clone(), 1);

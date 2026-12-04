@@ -40,7 +40,7 @@ pub(crate) mod test_support;
 use std::{
     fmt, fs, io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Mutex, OnceLock},
     time::Duration,
 };
 
@@ -219,12 +219,12 @@ const MIGRATIONS: &[&[&str]] = &[
     &[appearance::LYRICS_TYPOGRAPHY_MIGRATION],
     &[interface_language::MIGRATION],
     &[antislop::MIGRATION],
+    &[music::CATALOG_BUDGET_MIGRATION],
 ];
 
 #[derive(Clone, Debug)]
 pub(crate) struct Store {
     database: PathBuf,
-    music_match_sweep_after: Arc<Mutex<i64>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -323,10 +323,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 impl Store {
     fn with_database(database: PathBuf) -> Self {
-        Self {
-            database,
-            music_match_sweep_after: Arc::default(),
-        }
+        Self { database }
     }
 
     #[cfg(test)]
@@ -436,6 +433,9 @@ impl Store {
                 }
                 if migrations.contains(&playlists::TAG_CACHE_BUDGET_MIGRATION) {
                     playlists::install_tag_cache_budget(&transaction)?;
+                }
+                if migrations.contains(&music::CATALOG_BUDGET_MIGRATION) {
+                    music::install_catalog_budget(&transaction)?;
                 }
                 transaction.pragma_update(None, "user_version", index as i64 + 1)?;
             }

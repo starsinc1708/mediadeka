@@ -179,9 +179,9 @@ impl Cooldown {
                         && limit.status == StatusCode::TOO_MANY_REQUESTS
                     {
                         let mut error = limit.error();
-                        error.kind = ErrorKind::RateLimited {
-                            retry_at: limit.observed + limit.delay,
-                        };
+                        if let Some(retry_at) = limit.observed.checked_add(limit.delay) {
+                            error.kind = ErrorKind::RateLimited { retry_at };
+                        }
                         return Err(error);
                     }
                     let remaining = limit.remaining();
@@ -335,7 +335,10 @@ mod tests {
         assert_eq!(read(Some(&in_45_seconds)), Duration::from_secs(45));
         assert_eq!(read(Some("0")), Duration::from_secs(1));
         assert_eq!(read(Some("invalid")), DEFAULT_DELAY);
-        assert_eq!(read(Some("18446744073709551616")), DEFAULT_DELAY);
+        assert_eq!(
+            read(Some("18446744073709551616")),
+            Duration::from_secs(u64::MAX)
+        );
         assert_eq!(read(None), DEFAULT_DELAY);
     }
 

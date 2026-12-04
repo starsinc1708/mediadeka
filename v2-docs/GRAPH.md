@@ -54,6 +54,7 @@ flowchart TD
     pendingLike --> database
     cache --> database
     cache --> auth
+    cache --> http
     cache --> executors
     auth --> http
     auth --> credentials

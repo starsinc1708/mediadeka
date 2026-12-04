@@ -431,7 +431,9 @@ fn read_snapshot(
     if let Some(snapshot) =
         presented.filter(|snapshot| &snapshot.playlist == saved.playlist.as_ref())
     {
-        snapshot.mark_saved(saved.receipt);
+        if let Some(receipt) = saved.receipt {
+            snapshot.mark_saved(receipt);
+        }
         Ok(snapshot)
     } else {
         Ok(Snapshot::from_source(saved, revision, key))
