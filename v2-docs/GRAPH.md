@@ -54,8 +54,10 @@ flowchart TD
     pendingLike --> database
     cache --> database
     cache --> auth
+    cache --> executors
     auth --> http
     auth --> credentials
+    auth --> executors
     http --> credentials
     openSubsonic --> provider
     openSubsonic --> auth

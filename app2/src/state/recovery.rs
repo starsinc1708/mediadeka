@@ -1,42 +1,101 @@
-use std::{
-    ops::ControlFlow,
-    sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
-};
+mod connection;
+
+use std::{ops::ControlFlow, time::Duration};
 
 use crate::{
-    providers::{self, Credentials, ErrorKind, ProviderError, ProviderId, Session},
+    providers::{self, ErrorKind, ProviderError, ProviderId, Session},
+    runtime,
     storage::{Account, Store},
 };
+
+#[cfg(all(test, windows))]
+pub(super) use self::connection::read_current_credentials;
+pub(super) use self::connection::{
+    RENEWAL_LEAD, RestoredConnection, restore_connection, restore_connection_with_receipt,
+};
+use self::connection::{check_binding, check_receipt, check_restored_binding};
 
 use super::{
     ActiveSession, HomeContent, Intent, Issue, Request, Screen,
     home::{is_temporary, saved_snapshot},
-    missing_account,
 };
 
 const SPOTIFY_FEED_TTL: Duration = Duration::from_secs(5 * 60);
-pub(super) const RENEWAL_LEAD: Duration = Duration::from_secs(5 * 60);
 type PreparedHome = ControlFlow<(ActiveSession, HomeContent), (Session, Account)>;
 
 impl Request {
-    pub(super) fn restore_account(&self, store: &Store, account: Account) -> Result<Screen, Issue> {
-        let (session, content) = self.restore_account_content(store, account)?;
-        Ok(self.home_with_content(store, session, content))
-    }
-
-    pub(super) fn restore_account_content(
+    pub(super) async fn restore_account(
         &self,
         store: &Store,
         account: Account,
-    ) -> Result<(ActiveSession, HomeContent), Issue> {
-        let restored = restore_connection(store, &account, self.cancel_flag(), false);
-        let (session, binding) = match self.prepare_restored_home(store, &account, restored)? {
+    ) -> Result<Screen, Issue> {
+        let (session, content, binding) = self.restore_account_content(store, account).await?;
+        let request = self.clone();
+        let store = store.clone();
+        runtime::database()
+            .spawn(move || {
+                request.check_cancelled()?;
+                check_home_binding(&store, &binding, &content)?;
+                Ok(request.home_with_content(&store, session, content))
+            })
+            .await
+    }
+
+    pub(super) async fn restore_account_content(
+        &self,
+        store: &Store,
+        account: Account,
+    ) -> Result<(ActiveSession, HomeContent, Account), Issue> {
+        let (restored, receipt) =
+            restore_connection_with_receipt(store, &account, self.cancel_handle(), false).await;
+        let binding = receipt.unwrap_or(account);
+        let prepare = self.clone();
+        let store_for_prepare = store.clone();
+        let ready = runtime::database()
+            .spawn(move || {
+                prepare.check_cancelled()?;
+                check_restored_binding(&store_for_prepare, &binding, &restored)?;
+                let prepared =
+                    prepare.prepare_restored_home(&store_for_prepare, &binding, restored)?;
+                Ok::<_, Issue>(match prepared {
+                    ControlFlow::Break((active, content)) => {
+                        check_home_binding(&store_for_prepare, &binding, &content)?;
+                        ControlFlow::Break((active, content, binding))
+                    }
+                    ControlFlow::Continue(ready) => ControlFlow::Continue(ready),
+                })
+            })
+            .await?;
+        let (session, binding) = match ready {
             ControlFlow::Break(feed) => return Ok(feed),
             ControlFlow::Continue(ready) => ready,
         };
-        let result = providers::load_home(&session, self.cancel_flag());
-        self.finish_restored_home(store, session, &binding, result)
+        self.load_bound_home(store, session, binding).await
+    }
+
+    pub(super) async fn load_bound_home(
+        &self,
+        store: &Store,
+        session: Session,
+        binding: Account,
+    ) -> Result<(ActiveSession, HomeContent, Account), Issue> {
+        let request = self.clone();
+        let (session, result) = runtime::network()
+            .spawn(move || {
+                request.check_cancelled()?;
+                let result = providers::load_home(&session, request.cancel_flag());
+                Ok::<_, Issue>((session, result))
+            })
+            .await?;
+        let request = self.clone();
+        let store = store.clone();
+        runtime::database()
+            .spawn(move || {
+                let (active, content) =
+                    request.finish_restored_home(&store, session, &binding, result)?;
+                Ok((active, content, binding))
+            })
+            .await
     }
 
     pub(super) fn prepare_restored_home(
@@ -77,17 +136,23 @@ impl Request {
         result: Result<providers::HomeUpdate, ProviderError>,
     ) -> Result<(ActiveSession, HomeContent), Issue> {
         self.check_cancelled()?;
-        if result
+        let revoked = result
             .as_ref()
-            .is_err_and(|error| error.kind == ErrorKind::Revoked)
-            && let Some(current) = store.account(session.provider, &session.profile.id)?
-            && store.credentials(&current)?.as_ref() == Some(&session.credentials)
-        {
-            store.forget_music_account(&current)?;
+            .is_err_and(|error| error.kind == ErrorKind::Revoked);
+        if revoked {
+            store.forget_music_account(binding)?;
+            check_receipt(store, binding)?;
+        } else {
+            check_binding(store, binding)?;
         }
-        let active = ActiveSession::from(session);
         let content = self.bound_home_content(store, binding, result)?;
-        Ok((active, content))
+        if revoked {
+            check_receipt(store, binding)?;
+        } else {
+            check_binding(store, binding)?;
+        }
+        self.check_cancelled()?;
+        Ok((ActiveSession::from(session), content))
     }
 
     pub(super) fn restore_error(
@@ -113,171 +178,23 @@ impl Request {
     }
 }
 
-/// Confirm identity and persist renewed credentials without reading a feed or changing the route.
-pub(super) fn restore_connection(
-    store: &Store,
-    account: &Account,
-    cancelled: &AtomicBool,
-    proactive: bool,
-) -> Result<(Session, Account), Issue> {
-    restore_connection_with_receipt(store, account, cancelled, proactive, &mut None)
+pub(super) fn is_revoked_home(content: &HomeContent) -> bool {
+    matches!(
+        content,
+        HomeContent::Empty(Issue::Provider(error)) |
+        HomeContent::Cached { issue: Issue::Provider(error), .. }
+        if error.kind == ErrorKind::Revoked
+    )
 }
 
-pub(super) fn restore_connection_with_receipt(
+pub(super) fn check_home_binding(
     store: &Store,
-    account: &Account,
-    cancelled: &AtomicBool,
-    proactive: bool,
-    receipt: &mut Option<Account>,
-) -> Result<(Session, Account), Issue> {
-    let provider = account.provider;
-    if cancelled.load(Ordering::Relaxed) {
-        return Err(ProviderError {
-            kind: ErrorKind::Cancelled,
-            message: crate::tr!("session.verification-cancelled").into(),
-        }
-        .into());
-    }
-    let _lock = if matches!(
-        provider,
-        ProviderId::Spotify | ProviderId::YandexMusic | ProviderId::SoundCloud
-    ) {
-        Some(
-            store
-                .lock_connection(provider, cancelled)?
-                .ok_or_else(|| ProviderError {
-                    kind: if cancelled.load(Ordering::Relaxed) {
-                        ErrorKind::Cancelled
-                    } else {
-                        ErrorKind::Unavailable
-                    },
-                    message: crate::tr!("session.already-refreshing").into(),
-                })?,
-        )
+    binding: &Account,
+    content: &HomeContent,
+) -> Result<(), Issue> {
+    if is_revoked_home(content) {
+        check_receipt(store, binding)
     } else {
-        None
-    };
-    let account = receipt.insert(
-        store
-            .account(provider, &account.profile.id)?
-            .ok_or_else(missing_account)?,
-    );
-    if store.account_revoked(account)? {
-        return Err(revoked_connection(provider).into());
-    }
-    let credentials = read_current_credentials(store, account)?;
-    let mut credentials = credentials.ok_or_else(|| ProviderError {
-        kind: ErrorKind::Expired,
-        message: crate::trf!(
-            "session.connection-expired",
-            service = provider.display_name()
-        ),
-    })?;
-    let saved_credentials = credentials.clone();
-    let result = providers::restore_in_profile(
-        provider,
-        &account.profile,
-        &mut credentials,
-        store.directory(),
-        cancelled,
-    );
-    let mut session = match result {
-        Ok(session) => session,
-        Err(error) => {
-            if credentials != saved_credentials && error.kind != ErrorKind::Revoked {
-                let rotated = Session {
-                    provider,
-                    profile: account.profile.clone(),
-                    credentials: credentials.clone(),
-                    capabilities: account.capabilities,
-                };
-                if let Ok(Some(binding)) =
-                    store.update_account_with_receipt(&rotated, account, || Some(()))
-                {
-                    *account = binding;
-                    crate::music::invalidate_account_cache(provider, &rotated.profile.id);
-                }
-            }
-            if error.kind == ErrorKind::Revoked && !cancelled.load(Ordering::Relaxed) {
-                store.forget_music_account(account)?;
-            }
-            return Err(error.into());
-        }
-    };
-    check_identity(account, &session)?;
-
-    let deadline = session.credentials.renewal_deadline();
-    let due = proactive
-        && deadline == saved_credentials.renewal_deadline()
-        && deadline
-            .zip(providers::epoch_seconds())
-            .is_some_and(|(expiry, now)| expiry <= now.saturating_add(RENEWAL_LEAD.as_secs()));
-    let renewal_error = if due && !cancelled.load(Ordering::Relaxed) {
-        match providers::renew(&mut session, cancelled) {
-            Ok(()) => {
-                check_identity(account, &session)?;
-                None
-            }
-            // The current session just passed verification. A failed early exchange
-            // leaves it usable and gets a later retry.
-            Err(error) => Some(ProviderError {
-                kind: if error.needs_sign_in() {
-                    ErrorKind::Unavailable
-                } else {
-                    error.kind
-                },
-                message: error.message,
-            }),
-        }
-    } else {
-        None
-    };
-
-    let changed = session.credentials != saved_credentials
-        || session.profile != account.profile
-        || session.capabilities != account.capabilities;
-    if changed {
-        *account = store
-            .update_account_with_receipt(&session, account, || Some(()))?
-            .ok_or_else(missing_account)?;
-        crate::music::invalidate_account_cache(provider, &session.profile.id);
-    } else if store.account(provider, &account.profile.id)?.as_ref() != Some(&*account) {
-        return Err(missing_account());
-    }
-    if let Some(error) = renewal_error {
-        return Err(error.into());
-    }
-    Ok((session, account.clone()))
-}
-
-pub(super) fn read_current_credentials(
-    store: &Store,
-    account: &Account,
-) -> Result<Option<Credentials>, Issue> {
-    let credentials = store.credentials(account)?;
-    let current = store.account(account.provider, &account.profile.id)?;
-    if current.as_ref() != Some(account) {
-        return Err(missing_account());
-    }
-    Ok(credentials)
-}
-
-fn check_identity(account: &Account, session: &Session) -> Result<(), ProviderError> {
-    if session.provider == account.provider && session.profile.id == account.profile.id {
-        return Ok(());
-    }
-    Err(ProviderError {
-        kind: ErrorKind::Expired,
-        message: crate::tr!("session.unexpected-account").into(),
-    })
-}
-
-fn revoked_connection(provider: ProviderId) -> ProviderError {
-    ProviderError {
-        kind: ErrorKind::Revoked,
-        message: crate::trf!(
-            "session.connection-revoked",
-            service = provider.display_name()
-        ),
+        check_binding(store, binding)
     }
 }

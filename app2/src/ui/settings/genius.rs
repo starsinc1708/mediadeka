@@ -3,6 +3,7 @@ use guise::{Button, Size, TextInput, Variant, theme};
 
 use crate::{
     music::lyrics::genius,
+    runtime,
     storage::Store,
     ui::{MainView, components::heading, design_system::controls::ControlVariant, music::status},
 };
@@ -44,19 +45,29 @@ impl GeniusSettings {
 }
 
 impl Work {
-    fn run(self) -> Result<bool, String> {
-        let store = Store::open_default().map_err(|error| error.to_string())?;
+    async fn run(self) -> Result<bool, String> {
+        let store = runtime::database()
+            .spawn(|| Store::open_default().map_err(|error| error.to_string()))
+            .await?;
         match self {
-            Self::Load => store.genius_connected().map_err(|error| error.to_string()),
+            Self::Load => {
+                runtime::database()
+                    .spawn(move || store.genius_connected().map_err(|error| error.to_string()))
+                    .await
+            }
             Self::Connect(token) => {
-                genius::connect(&store, &token)?;
+                genius::connect_async(&store, token).await?;
                 Ok(true)
             }
             Self::Disconnect => {
-                store
-                    .set_genius_token(None)
-                    .map_err(|error| error.to_string())?;
-                Ok(false)
+                runtime::database()
+                    .spawn(move || {
+                        store
+                            .set_genius_token(None)
+                            .map_err(|error| error.to_string())?;
+                        Ok(false)
+                    })
+                    .await
             }
         }
     }
@@ -90,7 +101,7 @@ impl MainView {
         let changed = !matches!(work, Work::Load);
         settings.error = None;
         settings.task = Some(cx.spawn(async move |view, cx| {
-            let result = crate::runtime::network().spawn(move || work.run()).await;
+            let result = work.run().await;
             let _ = view.update(cx, |view, cx| {
                 let settings = &mut view.genius_settings;
                 settings.task = None;

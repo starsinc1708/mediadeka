@@ -56,6 +56,10 @@ pub(crate) use collection_layout::{
     CollectionDisplay, CollectionDisplayChange, CollectionKind, CollectionView,
 };
 pub(crate) use collection_listening::CollectionRecord;
+#[cfg(all(test, windows))]
+pub(crate) use credential_cleanup::{
+    CONNECTION_RESTORE_TEST_CHILD, CONNECTION_WRITE_BUSY_ATTEMPTS,
+};
 #[cfg(test)]
 pub(crate) use genius::GENIUS_BUSY_OBSERVED;
 pub(crate) use genius::{GeniusSession, GeniusSnapshot, GeniusSnapshotKind};
@@ -594,17 +598,55 @@ impl Store {
             .transpose()
     }
 
+    #[cfg(any(test, feature = "capture"))]
     pub(crate) fn select_account<T>(
         &self,
         provider: ProviderId,
         id: &str,
         permit: impl FnOnce() -> Option<T>,
     ) -> Result<bool> {
+        self.select_account_binding(provider, id, None, permit)
+    }
+
+    pub(crate) fn select_account_with_receipt<T>(
+        &self,
+        account: &Account,
+        revoked: bool,
+        permit: impl FnOnce() -> Option<T>,
+    ) -> Result<bool> {
+        self.select_account_binding(
+            account.provider,
+            &account.profile.id,
+            Some((&account.credential_ref, revoked)),
+            permit,
+        )
+    }
+
+    fn select_account_binding<T>(
+        &self,
+        provider: ProviderId,
+        id: &str,
+        expected: Option<(&str, bool)>,
+        permit: impl FnOnce() -> Option<T>,
+    ) -> Result<bool> {
+        let (credential_ref, revoked) = expected.unzip();
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let is_current = transaction.query_row(
-            "SELECT EXISTS (SELECT 1 FROM account_source WHERE provider = ?1 AND profile_id = ?2)",
-            params![provider.as_str(), id],
+            "SELECT EXISTS (
+                 SELECT 1 FROM account_source AS source
+                 JOIN account AS binding USING (provider, profile_id)
+                 WHERE source.provider = ?1 AND source.profile_id = ?2
+                   AND (?3 IS NULL OR (
+                       binding.credential_ref = ?3 AND ?4 = EXISTS (
+                           SELECT 1 FROM music_revoked AS marker
+                           WHERE marker.provider = binding.provider
+                             AND marker.profile_id = binding.profile_id
+                             AND marker.credential_ref = binding.credential_ref
+                       )
+                   ))
+             )",
+            params![provider.as_str(), id, credential_ref, revoked],
             |row| row.get::<_, bool>(0),
         )?;
         if !is_current {
@@ -683,14 +725,25 @@ impl Store {
         Ok(Some(credentials))
     }
 
+    #[cfg(test)]
     pub(crate) fn use_account<T>(
         &self,
         session: &Session,
         permit: impl FnOnce() -> Option<T>,
         committed: impl FnOnce(),
     ) -> Result<bool> {
+        self.use_account_with_receipt(session, permit, committed)
+            .map(|account| account.is_some())
+    }
+
+    pub(crate) fn use_account_with_receipt<T>(
+        &self,
+        session: &Session,
+        permit: impl FnOnce() -> Option<T>,
+        committed: impl FnOnce(),
+    ) -> Result<Option<Account>> {
         self.save_account(session, AccountWrite::Activate, permit, committed)
-            .map(|route| route.is_some())
+            .map(|saved| saved.map(|(_, account)| account))
     }
 
     pub(crate) fn connect_account<T>(
@@ -770,6 +823,8 @@ impl Store {
         let service = provider.as_str();
         let changes = credential_cleanup::CredentialChanges::lock(self)?;
         let mut connection = self.connect()?;
+        #[cfg(all(test, windows))]
+        credential_cleanup::observe_restore_contention(&mut connection)?;
         let reference = changes.stage(&connection, service, &credential)?;
 
         let saved = (|| -> Result<Option<(Startup, Option<String>)>> {

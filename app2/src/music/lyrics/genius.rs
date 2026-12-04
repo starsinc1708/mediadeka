@@ -1,11 +1,15 @@
 use std::{
     path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use crate::{
     music::shared_reads::{SharedReads, check_cancelled},
     providers::{ErrorKind, ProviderError, genius as api},
+    runtime,
     storage::{GeniusSession, GeniusSnapshot, GeniusSnapshotKind as Kind, Store},
 };
 
@@ -52,6 +56,7 @@ pub(crate) struct Song {
     epoch: i64,
 }
 
+#[cfg(test)]
 impl Song {
     pub(crate) fn is_current(&self, store: &Store) -> bool {
         store.genius_epoch_current(self.epoch).unwrap_or(false)
@@ -69,35 +74,77 @@ pub(crate) fn set_access(store: &Store, song: &Song, access: Access) -> Result<(
         .map_err(|error| format!("Не удалось изменить разрешение Genius. {error}"))
 }
 
+#[cfg(test)]
 pub(crate) fn connect(store: &Store, token: &str) -> Result<(), String> {
-    let token = token.trim();
-    api::validate_token(token, &AtomicBool::new(false))?;
-    store.set_genius_token(Some(token)).map_err(store_error)
+    runtime::wait(connect_async(store, token.to_owned()))
 }
 
+pub(crate) async fn connect_async(store: &Store, token: String) -> Result<(), String> {
+    let token = runtime::network()
+        .spawn(move || {
+            api::validate_token(token.trim(), &AtomicBool::new(false))?;
+            Ok::<_, String>(token)
+        })
+        .await?;
+    let store = store.clone();
+    runtime::database()
+        .spawn(move || {
+            store
+                .set_genius_token(Some(token.trim()))
+                .map_err(store_error)
+        })
+        .await
+}
+
+#[cfg(test)]
 pub(crate) fn load(
     store: &Store,
     recording: &Recording,
     cancelled: &AtomicBool,
+    publish_cached: impl FnMut(Song),
+) -> Result<Option<Song>, String> {
+    runtime::wait(load_async(
+        store,
+        recording,
+        Arc::new(AtomicBool::new(cancelled.load(Ordering::Acquire))),
+        publish_cached,
+    ))
+}
+
+pub(crate) async fn load_async(
+    store: &Store,
+    recording: &Recording,
+    cancelled: Arc<AtomicBool>,
     mut publish_cached: impl FnMut(Song),
 ) -> Result<Option<Song>, String> {
-    let Some(request) = Request::open(store, recording, cancelled)? else {
+    let Some(request) = Request::open(store, recording, cancelled).await? else {
         return Ok(None);
     };
-    store.prune_genius_snapshots().map_err(store_error)?;
-    if !request.current() {
+    let Some((cached, mut prepared)) = request
+        .database(|request| {
+            if !request.current() {
+                return Ok(None);
+            }
+            request
+                .store
+                .prune_genius_snapshots()
+                .map_err(store_error)?;
+            let cached = request.snapshot::<api::Details>(Kind::Details)?;
+            let prepared = cached
+                .as_ref()
+                .map(|details| request.prepare(&details.value))
+                .transpose()?;
+            Ok::<_, String>(request.current().then_some((cached, prepared)))
+        })
+        .await?
+    else {
+        return Ok(None);
+    };
+    if request.cancelled.load(Ordering::Acquire) {
         return Ok(None);
     }
-    let cached = request.snapshot::<api::Details>(Kind::Details)?;
     let fresh = cached.as_ref().is_some_and(|value| value.fresh);
-    let mut prepared = cached
-        .as_ref()
-        .map(|details| request.prepare(&details.value))
-        .transpose()?;
     if let Some(cached) = &prepared {
-        if !request.current() {
-            return Ok(None);
-        }
         if fresh && !cached.need_annotations && !cached.need_lyrics {
             return Ok(Some(cached.song.clone()));
         }
@@ -106,13 +153,13 @@ pub(crate) fn load(
     let details = if let Some(details) = cached.filter(|value| value.fresh) {
         details.value
     } else {
-        match request.fetch_details(recording) {
-            Ok(Some(fetched)) if request.current() => {
+        match request.fetch_details(recording).await {
+            Ok(Some(fetched)) => {
                 prepared = None;
                 fetched
             }
-            Ok(_) => return Ok(None),
-            Err(error) if request.current() => {
+            Ok(None) => return Ok(None),
+            Err(error) if request.is_current().await => {
                 let Some(mut cached) = prepared else {
                     return Err(error);
                 };
@@ -122,73 +169,122 @@ pub(crate) fn load(
             Err(_) => return Ok(None),
         }
     };
-    if !request.current() {
+    let Some(mut result) = (match prepared {
+        Some(cached) => request.is_current().await.then_some(cached),
+        None => {
+            let details = details.clone();
+            request
+                .database(move |request| {
+                    request
+                        .current()
+                        .then(|| request.prepare(&details))
+                        .transpose()
+                })
+                .await?
+        }
+    }) else {
         return Ok(None);
-    }
-    let mut result = match prepared {
-        Some(cached) => cached,
-        None => request.prepare(&details)?,
     };
-    if result.need_annotations && request.current() {
-        match api::annotations(&request.session.token, details.id, cancelled) {
-            Ok(fetched) if request.current() => {
-                request.save(
-                    Kind::Annotations,
-                    &details.url,
-                    &fetched.value,
-                    fetched.max_age,
-                );
-                result.song.annotations = fetched.value;
+    if result.need_annotations && request.is_current().await {
+        let id = details.id;
+        let fetched = request
+            .network(move |session, cancelled| api::annotations(&session.token, id, cancelled))
+            .await;
+        match fetched {
+            Ok(fetched) => {
+                let url = details.url.clone();
+                let annotations = request
+                    .database(move |request| {
+                        if !request.current() {
+                            return None;
+                        }
+                        request.save(Kind::Annotations, &url, &fetched.value, fetched.max_age);
+                        Some(fetched.value)
+                    })
+                    .await;
+                let Some(annotations) = annotations else {
+                    return Ok(None);
+                };
+                result.song.annotations = annotations;
             }
-            Ok(_) => return Ok(None),
             Err(error) => result.song.issue = Some(error),
         }
     }
-    if result.need_lyrics && request.current() {
-        match api::lyric_page(&details.url, cancelled) {
-            Ok(fetched) if request.current() => {
+    if result.need_lyrics && request.is_current().await {
+        let url = details.url.clone();
+        let fetched = request
+            .network(move |_, cancelled| api::lyric_page(&url, cancelled))
+            .await;
+        match fetched {
+            Ok(fetched) => {
                 if let Some(text) = fetched.value {
                     let mut lyrics = Lyrics::plain(Source::Genius, &text);
                     lyrics.attribution = Some(details.url.clone());
                     if result.song.access == Access::Save {
-                        request.save(Kind::Lyrics, &details.url, &lyrics, fetched.max_age);
+                        let url = details.url;
+                        let saved = request
+                            .database(move |request| {
+                                if !request.current() {
+                                    return None;
+                                }
+                                request.save(Kind::Lyrics, &url, &lyrics, fetched.max_age);
+                                Some(lyrics)
+                            })
+                            .await;
+                        let Some(saved) = saved else { return Ok(None) };
+                        lyrics = saved;
                     }
                     result.song.lyrics = Some(lyrics);
                 } else {
                     result.song.issue = Some("Genius не вернул текст песни.".into());
                 }
             }
-            Ok(_) => return Ok(None),
             Err(error) => result.song.issue = Some(error),
         }
     }
-    Ok(request.current().then_some(result.song))
+    Ok(request.is_current().await.then_some(result.song))
 }
 
+#[cfg(all(test, windows, feature = "capture"))]
 pub(crate) fn load_credits(
     store: &Store,
     recording: &Recording,
     cancelled: &AtomicBool,
 ) -> Result<Option<Credits>, String> {
-    let Some(request) = Request::open(store, recording, cancelled)? else {
+    runtime::wait(load_credits_async(
+        store,
+        recording,
+        Arc::new(AtomicBool::new(cancelled.load(Ordering::Acquire))),
+    ))
+}
+
+pub(crate) async fn load_credits_async(
+    store: &Store,
+    recording: &Recording,
+    cancelled: Arc<AtomicBool>,
+) -> Result<Option<Credits>, String> {
+    let Some(request) = Request::open(store, recording, cancelled).await? else {
         return Ok(None);
     };
-    let cached = request.snapshot::<api::Details>(Kind::Details)?;
+    let cached = request
+        .database(|request| request.snapshot::<api::Details>(Kind::Details))
+        .await?;
     let details = if let Some(value) = cached.as_ref().filter(|value| value.fresh) {
         Some(value.value.clone())
     } else {
-        match request.fetch_details(recording) {
+        match request.fetch_details(recording).await {
             Ok(details) => details,
-            Err(error) if request.current() => Some(cached.ok_or(error)?.value),
+            Err(error) if request.is_current().await => Some(cached.ok_or(error)?.value),
             Err(_) => return Ok(None),
         }
     };
-    Ok(details
-        .filter(|_| request.current())
-        .map(|details| Credits {
-            writers: details.writers,
-            producers: details.producers,
-        }))
+    if !request.is_current().await {
+        return Ok(None);
+    }
+    Ok(details.map(|details| Credits {
+        writers: details.writers,
+        producers: details.producers,
+    }))
 }
 
 struct Prepared {
@@ -197,35 +293,61 @@ struct Prepared {
     need_lyrics: bool,
 }
 
-struct Request<'a> {
-    store: &'a Store,
-    session: GeniusSession,
+#[derive(Clone)]
+struct Request {
+    store: Store,
+    session: Arc<GeniusSession>,
     key: String,
-    cancelled: &'a AtomicBool,
+    cancelled: Arc<AtomicBool>,
 }
 
-impl<'a> Request<'a> {
-    fn open(
-        store: &'a Store,
+impl Request {
+    async fn open(
+        store: &Store,
         recording: &Recording,
-        cancelled: &'a AtomicBool,
+        cancelled: Arc<AtomicBool>,
     ) -> Result<Option<Self>, String> {
         if cancelled.load(Ordering::Acquire) {
             return Ok(None);
         }
-        let Some(session) = store.genius_session().map_err(store_error)? else {
-            return Ok(None);
-        };
         let key = serde_json::to_string(recording).map_err(|error| error.to_string())?;
-        Ok(Some(Self {
-            store,
-            session,
-            key,
-            cancelled,
-        }))
+        let store = store.clone();
+        runtime::database()
+            .spawn(move || {
+                if cancelled.load(Ordering::Acquire) {
+                    return Ok(None);
+                }
+                let Some(session) = store.genius_session().map_err(store_error)? else {
+                    return Ok(None);
+                };
+                Ok(Some(Self {
+                    store,
+                    session: Arc::new(session),
+                    key,
+                    cancelled,
+                }))
+            })
+            .await
     }
 
-    fn fetch_details(&self, recording: &Recording) -> Result<Option<api::Details>, String> {
+    fn database<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(Self) -> T + Send + 'static,
+    ) -> impl Future<Output = T> + Send + 'static {
+        let request = self.clone();
+        runtime::database().spawn(move || work(request))
+    }
+
+    fn network<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&GeniusSession, &AtomicBool) -> T + Send + 'static,
+    ) -> impl Future<Output = T> + Send + 'static {
+        let session = Arc::clone(&self.session);
+        let cancelled = Arc::clone(&self.cancelled);
+        runtime::network().spawn(move || work(&session, &cancelled))
+    }
+
+    async fn fetch_details(&self, recording: &Recording) -> Result<Option<api::Details>, String> {
         let scope = DetailScope {
             profile: self.store.directory().to_owned(),
             epoch: self.session.epoch,
@@ -236,34 +358,51 @@ impl<'a> Request<'a> {
             message,
         };
         DETAILS
-            .read(&scope, self.cancelled, || {
-                check_cancelled(self.cancelled)?;
-                if !self.current() {
+            .read_async(&scope, &self.cancelled, || async {
+                let cached = self
+                    .database(|request| {
+                        request
+                            .current()
+                            .then(|| request.snapshot::<api::Details>(Kind::Details))
+                            .transpose()
+                    })
+                    .await
+                    .map_err(unavailable)?;
+                let Some(cached) = cached else {
                     return Ok(None);
-                }
-                if let Some(cached) = self
-                    .snapshot::<api::Details>(Kind::Details)
-                    .map_err(unavailable)?
-                    && cached.fresh
-                {
+                };
+                if let Some(cached) = cached.filter(|cached| cached.fresh) {
                     return Ok(Some(cached.value));
                 }
-                let details = api::details(&self.session.token, recording, self.cancelled);
-                check_cancelled(self.cancelled)?;
-                if !self.current() {
-                    return Ok(None);
-                }
-                Ok(details.map_err(unavailable)?.map(|fetched| {
-                    self.save(
-                        Kind::Details,
-                        &fetched.value.url,
-                        &fetched.value,
-                        fetched.max_age,
-                    );
-                    fetched.value
-                }))
+                let recording = recording.clone();
+                let details = self
+                    .network(move |session, cancelled| {
+                        api::details(&session.token, &recording, cancelled)
+                    })
+                    .await;
+                check_cancelled(&self.cancelled)?;
+                self.database(move |request| {
+                    if !request.current() {
+                        return Ok(None);
+                    }
+                    Ok(details.map_err(unavailable)?.map(|fetched| {
+                        request.save(
+                            Kind::Details,
+                            &fetched.value.url,
+                            &fetched.value,
+                            fetched.max_age,
+                        );
+                        fetched.value
+                    }))
+                })
+                .await
             })
+            .await
             .map_err(|error| error.message)
+    }
+
+    async fn is_current(&self) -> bool {
+        self.database(|request| request.current()).await && !self.cancelled.load(Ordering::Acquire)
     }
 
     fn current(&self) -> bool {

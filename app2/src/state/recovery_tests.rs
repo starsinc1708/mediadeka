@@ -234,8 +234,17 @@ fn expiry_keeps_account_snapshots_but_revocation_invalidates_current_binding() {
         Some(vec![1])
     );
 
+    let startup = Request::new(Intent::Startup, None, None);
+    assert!(matches!(
+        startup.home_preview(store).unwrap().content,
+        HomeContent::Fresh(_)
+    ));
     assert!(store.forget_music_account(&account).unwrap());
     assert!(store.account_revoked(&account).unwrap());
+    assert!(matches!(
+        startup.home_preview(store).unwrap().content,
+        HomeContent::Loading
+    ));
     store
         .save_session_cache(scope, &snapshot, || Some(()))
         .unwrap();

@@ -2,9 +2,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, Task};
 
-use crate::{music::lyrics, playback::QueueEntry, storage::Store};
+use crate::{music::lyrics, playback::QueueEntry};
 
-use super::{Job, LyricsView};
+use super::{Job, LyricsView, open_store};
 
 const RETRY_DELAY: Duration = Duration::from_secs(20);
 const RETRY_MAX_DELAY: Duration = Duration::from_secs(2 * 60);
@@ -171,14 +171,15 @@ impl LyricsView {
         };
         self.prefetch.wake = None;
         let requested = entry.clone();
-        let job = Job::run::<(), bool>(
+        let job = Job::run(
             cx,
-            move |flag, _| {
-                let store = Store::open_default().map_err(|error| error.to_string())?;
+            move |flag, _| async move {
+                let store = open_store().await?;
                 let mut found = false;
                 lyrics::prefetch(&store, &requested, flag, |_| {
                     found = true;
-                })?;
+                })
+                .await?;
                 Ok(found)
             },
             |_, (), _| {},

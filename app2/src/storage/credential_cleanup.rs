@@ -21,6 +21,30 @@ const REMOVE_STAGED: &str =
 const REMOVE_RETIRED: &str =
     "DELETE FROM credential_cleanup WHERE provider = ?1 AND credential_ref = ?2";
 
+#[cfg(all(test, windows))]
+pub(crate) const CONNECTION_RESTORE_TEST_CHILD: &str = "MEDIADEKA_TEST_CONNECTION_RESTORE_POOLS";
+
+#[cfg(all(test, windows))]
+pub(crate) static CONNECTION_WRITE_BUSY_ATTEMPTS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(all(test, windows))]
+pub(super) fn observe_restore_contention(connection: &mut Connection) -> Result<()> {
+    if std::env::var_os(CONNECTION_RESTORE_TEST_CHILD).is_some() {
+        connection.busy_handler(Some(observe_busy))?;
+    }
+    Ok(())
+}
+
+#[cfg(all(test, windows))]
+fn observe_busy(attempt: i32) -> bool {
+    if attempt == 0 {
+        CONNECTION_WRITE_BUSY_ATTEMPTS.fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+    thread::sleep(Duration::from_millis(5));
+    attempt < 35
+}
+
 pub(super) struct CredentialChanges {
     _lock: File,
 }

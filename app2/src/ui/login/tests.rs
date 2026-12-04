@@ -22,6 +22,8 @@ use crate::{
 
 use super::*;
 
+mod native_transitions;
+
 #[test]
 #[ignore = "renders the two recovery actions through GPUI/D3D11 without desktop input"]
 fn connection_recovery_frames() {

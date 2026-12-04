@@ -340,20 +340,22 @@ impl MainView {
         cx.spawn(async move |view, cx| {
             let work = request.clone();
             let (preview_tx, preview_rx) = async_channel::bounded(1);
-            let task = cx
-                .background_executor()
-                .spawn(
-                    crate::runtime::session().spawn(move || match Store::open_default() {
-                        Ok(store) => {
-                            if let Some(preview) = work.home_preview(&store) {
-                                let _ = preview_tx.try_send(preview);
-                            }
-                            drop(preview_tx);
-                            work.run(&store)
+            let task = cx.background_executor().spawn(async move {
+                let prepare = work.clone();
+                let opened = crate::runtime::database()
+                    .spawn(move || {
+                        let store = Store::open_default()?;
+                        if let Some(preview) = prepare.home_preview(&store) {
+                            let _ = preview_tx.try_send(preview);
                         }
-                        Err(error) => work.store_failure(error),
-                    }),
-                );
+                        Ok(store)
+                    })
+                    .await;
+                match opened {
+                    Ok(store) => work.run_async(&store).await,
+                    Err(error) => work.store_failure(error),
+                }
+            });
             if let Ok(preview) = preview_rx.recv().await {
                 let _ = view.update(cx, |view, cx| {
                     if view.state.set_home_preview(&request, preview) {
@@ -429,44 +431,11 @@ impl MainView {
         let (send, receive) = async_channel::unbounded();
         let work = request.clone();
         cx.foreground_executor()
-            .spawn(crate::runtime::session().spawn(move || {
-                let screen = match Store::open_default() {
-                    Ok(store) => {
-                        if let Some(screen) = work.login_preparation_failure(&store) {
-                            let _ = send.try_send(Outcome::Done(screen));
-                            return;
-                        }
-                        let input = match input {
-                            LoginInput::YouTubeMusic { cookies } => {
-                                match providers::youtube_profiles(cookies, work.cancel_flag()) {
-                                    Ok(choices) if choices.profiles().len() == 1 => {
-                                        let id = choices.profiles()[0].id.clone();
-                                        LoginInput::ChooseYouTube { choices, id }
-                                    }
-                                    Ok(choices) => {
-                                        let _ = send.try_send(Outcome::Profiles(choices));
-                                        return;
-                                    }
-                                    Err(error) => {
-                                        let _ = send.try_send(Outcome::Done(
-                                            work.finish_login(&store, Err(error)),
-                                        ));
-                                        return;
-                                    }
-                                }
-                            }
-                            input => input,
-                        };
-                        let result =
-                            providers::sign_in(provider, input, work.cancel_flag(), |prompt| {
-                                let _ = send.try_send(Outcome::Prompt(prompt));
-                            });
-                        work.finish_login(&store, result)
-                    }
-                    Err(error) => work.store_failure(error),
-                };
-                let _ = send.try_send(Outcome::Done(screen));
-            }))
+            .spawn(async move {
+                if let Some(screen) = run_login(work, provider, input, &send).await {
+                    let _ = send.try_send(Outcome::Done(screen));
+                }
+            })
             .detach();
         cx.spawn_in(window, async move |view, cx| {
             while let Ok(outcome) = receive.recv().await {
@@ -837,6 +806,66 @@ impl MainView {
                 .border_1(),
         )
     }
+}
+
+async fn run_login(
+    work: Request,
+    provider: ProviderId,
+    input: LoginInput,
+    send: &async_channel::Sender<Outcome>,
+) -> Option<Screen> {
+    let prepare = work.clone();
+    let opened = crate::runtime::database()
+        .spawn(move || {
+            let store = Store::open_default()?;
+            let failure = prepare.login_preparation_failure(&store);
+            Ok((store, failure))
+        })
+        .await;
+    let store = match opened {
+        Ok((_, Some(screen))) => return Some(screen),
+        Ok((store, None)) => store,
+        Err(error) => return Some(work.store_failure(error)),
+    };
+
+    let pool = match &input {
+        LoginInput::Spotify
+        | LoginInput::YandexDevice
+        | LoginInput::SoundCloudBrowser { .. }
+        | LoginInput::JellyfinQuickConnect { .. } => crate::runtime::session(),
+        _ => crate::runtime::network(),
+    };
+    let sign_in = work.clone();
+    let progress = send.clone();
+    let result = pool
+        .spawn(move || {
+            let input = match input {
+                LoginInput::YouTubeMusic { cookies } => {
+                    match providers::youtube_profiles(cookies, sign_in.cancel_flag()) {
+                        Ok(choices) if choices.profiles().len() == 1 => {
+                            let id = choices.profiles()[0].id.clone();
+                            LoginInput::ChooseYouTube { choices, id }
+                        }
+                        Ok(choices) => {
+                            let _ = progress.try_send(Outcome::Profiles(choices));
+                            return None;
+                        }
+                        Err(error) => return Some(Err(error)),
+                    }
+                }
+                input => input,
+            };
+            Some(providers::sign_in(
+                provider,
+                input,
+                sign_in.cancel_flag(),
+                |prompt| {
+                    let _ = progress.try_send(Outcome::Prompt(prompt));
+                },
+            ))
+        })
+        .await?;
+    Some(work.finish_login_async(&store, result).await)
 }
 
 fn pending_title(intent: Intent) -> &'static str {

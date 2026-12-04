@@ -438,7 +438,21 @@ fn exchange_credentials(
 ) -> Result<(), ProviderError> {
     match session.provider {
         ProviderId::Spotify => spotify::refresh_access_token(&mut session.credentials),
-        ProviderId::YandexMusic => yandex::renew(&mut session.credentials, cancelled).map(|_| ()),
+        ProviderId::YandexMusic => {
+            let mut credentials = session.credentials.clone();
+            let verified = yandex::renew(&mut credentials, cancelled);
+            if verified
+                .as_ref()
+                .is_ok_and(|verified| verified.profile.id != session.profile.id)
+            {
+                return Err(ProviderError::new(
+                    ErrorKind::Expired,
+                    crate::tr!("session.unexpected-account"),
+                ));
+            }
+            session.credentials = credentials;
+            verified.map(|_| ())
+        }
         _ => Ok(()),
     }
 }

@@ -280,6 +280,24 @@ pub(crate) fn compute() -> &'static Pool {
     })
 }
 
+pub(crate) fn async_handle() -> Option<&'static tokio::runtime::Handle> {
+    static HANDLE: OnceLock<Option<tokio::runtime::Handle>> = OnceLock::new();
+    HANDLE
+        .get_or_init(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .ok()?;
+            let handle = runtime.handle().clone();
+            thread::Builder::new()
+                .name("mediadeka-async".into())
+                .spawn(move || runtime.block_on(std::future::pending::<()>()))
+                .ok()?;
+            Some(handle)
+        })
+        .as_ref()
+}
+
 pub(crate) fn wait<T>(future: impl Future<Output = T>) -> T {
     struct ThreadWake(thread::Thread);
 

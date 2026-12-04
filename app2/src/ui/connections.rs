@@ -77,15 +77,13 @@ impl ConnectionWorker {
                 if running.load(Ordering::Relaxed) {
                     break;
                 }
-                let flag = running.clone();
-                let (next, updates) = crate::runtime::network()
-                    .spawn(move || {
-                        let updates =
-                            Store::open_default().and_then(|store| maintenance.poll(&store, &flag));
-                        (maintenance, updates)
-                    })
-                    .await;
-                maintenance = next;
+                let updates = match crate::runtime::database()
+                    .spawn_with(crate::runtime::Priority::Background, Store::open_default)
+                    .await
+                {
+                    Ok(store) => maintenance.poll_async(&store, running.clone()).await,
+                    Err(error) => Err(error),
+                };
                 if let Ok(updates) = updates
                     && view
                         .update(cx, |view, cx| view.apply_connection_checks(updates, cx))

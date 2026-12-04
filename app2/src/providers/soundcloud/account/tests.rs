@@ -14,10 +14,17 @@ const RENEWED_TOKEN: &str = "renewed-test-token";
 fn restore_without_renewal(
     mut credentials: Credentials,
     cancelled: &AtomicBool,
-    verify: impl FnMut(&str, &str) -> Result<Value, ProviderError>,
+    mut verify: impl FnMut(&str, &str) -> Result<Value, ProviderError>,
     discover: impl FnOnce() -> Result<String, ProviderError>,
 ) -> Result<Session, ProviderError> {
-    restore_with(&mut credentials, cancelled, verify, discover, |_| Ok(None))
+    restore_with(
+        &mut credentials,
+        None,
+        cancelled,
+        |token, client, _| verify(token, client),
+        discover,
+        |_| Ok(None),
+    )
 }
 
 fn saved_credentials() -> Credentials {
@@ -29,6 +36,13 @@ fn saved_credentials() -> Credentials {
 
 fn confirmed() -> Value {
     json!({"id": 42, "username": "Confirmed profile"})
+}
+
+fn previous_profile() -> Profile {
+    Profile {
+        id: "42".into(),
+        name: "Saved profile".into(),
+    }
 }
 
 #[test]
@@ -159,8 +173,9 @@ fn verifies_renewed_token_with_the_current_client_and_preserves_profile() {
     let mut checked = Vec::new();
     let session = restore_with(
         &mut saved_credentials(),
+        Some(&previous_profile()),
         &AtomicBool::new(false),
-        |token, client| {
+        |token, client, _| {
             checked.push((token.to_owned(), client.to_owned()));
             if token == RENEWED_TOKEN {
                 Ok(confirmed())
@@ -197,13 +212,82 @@ fn verifies_renewed_token_with_the_current_client_and_preserves_profile() {
 }
 
 #[test]
+fn saves_a_confirmed_browser_replacement_after_cancellation() {
+    let cancelled = AtomicBool::new(false);
+    let mut credentials = saved_credentials();
+    let error = restore_with(
+        &mut credentials,
+        Some(&previous_profile()),
+        &cancelled,
+        |token, _, verifying| match token {
+            TOKEN => Err(response_error(PROVIDER, 401)),
+            RENEWED_TOKEN => {
+                assert!(cancelled.load(Ordering::Relaxed));
+                assert!(!verifying.load(Ordering::Relaxed));
+                Ok(confirmed())
+            }
+            _ => panic!("unexpected test token"),
+        },
+        || Ok(OLD_CLIENT.into()),
+        |_| {
+            cancelled.store(true, Ordering::Relaxed);
+            Ok(Some(RENEWED_TOKEN.into()))
+        },
+    )
+    .err()
+    .unwrap();
+    assert_eq!(error.kind, ErrorKind::Cancelled);
+    assert!(matches!(credentials, Credentials::SoundCloud { token, .. } if token == RENEWED_TOKEN));
+}
+
+#[test]
+fn never_saves_an_unverified_browser_replacement() {
+    for (response, expected) in [
+        (
+            Ok(json!({"id": 7, "username": "Another profile"})),
+            ErrorKind::Expired,
+        ),
+        (Err(response_error(PROVIDER, 503)), ErrorKind::Network),
+    ] {
+        for cancel_after_candidate in [false, true] {
+            let cancelled = AtomicBool::new(false);
+            let mut credentials = saved_credentials();
+            let error = restore_with(
+                &mut credentials,
+                Some(&previous_profile()),
+                &cancelled,
+                |token, _, verifying| {
+                    assert!(!verifying.load(Ordering::Relaxed));
+                    if token == RENEWED_TOKEN {
+                        assert_eq!(cancelled.load(Ordering::Relaxed), cancel_after_candidate);
+                        return response.clone();
+                    }
+                    assert_eq!(token, TOKEN);
+                    Err(response_error(PROVIDER, 401))
+                },
+                || Ok(CURRENT_CLIENT.into()),
+                |_| {
+                    cancelled.store(cancel_after_candidate, Ordering::Relaxed);
+                    Ok(Some(RENEWED_TOKEN.into()))
+                },
+            )
+            .err()
+            .unwrap();
+            assert_eq!(error.kind, expected);
+            assert!(credentials == saved_credentials());
+        }
+    }
+}
+
+#[test]
 fn leaves_missing_or_unchanged_renewal_expired() {
     for token in [None, Some(TOKEN.to_owned())] {
         let mut checks = 0;
         let error = restore_with(
             &mut saved_credentials(),
+            Some(&previous_profile()),
             &AtomicBool::new(false),
-            |_, _| {
+            |_, _, _| {
                 checks += 1;
                 Err(response_error(PROVIDER, 401))
             },
@@ -223,8 +307,9 @@ fn preserves_temporary_renewal_failure_and_skips_renewal_on_forbidden() {
     let attempt = |status| {
         restore_with(
             &mut saved_credentials(),
+            Some(&previous_profile()),
             &AtomicBool::new(false),
-            |_, _| Err(response_error(PROVIDER, status)),
+            |_, _, _| Err(response_error(PROVIDER, status)),
             || Ok(OLD_CLIENT.into()),
             |_| {
                 assert_eq!(status, 401);
