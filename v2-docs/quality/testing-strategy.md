@@ -79,6 +79,7 @@ sources:
   - app2/src/storage/recommendations.rs
   - app2/src/storage/smart_playlists/tests.rs
   - app2/src/ui/design_system/icons.rs
+  - app2/src/ui/settings/appearance.rs
   - app2/src/ui/music/collections/views.rs
   - scripts/Check-Desktop-Release.sh
 depends_on:
@@ -338,6 +339,12 @@ PCM-файл без вывода звука на аудиоустройство.
   проверяет очередность конкурентной смены привязки и удалённой записи.
 - Нативная приёмка проверяет штатные входы к правилам плейлиста, импорту
   и экспорту, меню трека, статистике и локальной отмене в «Меньше такого».
+- `capture-window --settings` на 800 × 400 и 150% DPI проверяет, что подпись
+  и варианты строк «Оформления» остаются двумя колонками, а перенесённые
+  варианты выравниваются по первому варианту. `--fluid-glass --appearance`
+  с `MEDIADEKA_APPEARANCE_MENUS_ONLY=1` сверяет состояние Ghost, меню,
+  селектор и отключённый повтор без трека.
+  [Контракт взаимодействия](../gui/interaction.md#материалы-без-воспроизведения).
 - В Windows сценарий `native_yandex_playlist_visibility_menu` открывает
   штатное меню клавиатурой в отдельном окне захвата. Локальный HTTP-стенд
   проверяет пункты смены видимости приватного и публичного плейлиста

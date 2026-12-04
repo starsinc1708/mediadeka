@@ -65,23 +65,7 @@ impl MainView {
                 interactive,
             )
         };
-        let mut palette_row = div()
-            .id("appearance-palette-group")
-            .accessibility_id("appearance-palette-group")
-            .role(Role::RadioGroup)
-            .aria_label(crate::tr!("settings.palette.heading"))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(if compact { 118. } else { 150. }))
-                    .text_size(px(12.))
-                    .text_color(palette.dimmed())
-                    .child(crate::tr!("settings.palette.heading")),
-            );
+        let mut palette_choices = div().flex().flex_wrap().items_center().gap(px(8.));
         for (index, choice) in GlassPalette::ALL.into_iter().enumerate() {
             let selected = self.appearance.palette == choice;
             let id = match choice {
@@ -95,12 +79,32 @@ impl MainView {
                 GlassPalette::Glacier => "appearance-palette-glacier",
                 GlassPalette::Rosewood => "appearance-palette-rosewood",
             };
-            palette_row = palette_row.child(
+            palette_choices = palette_choices.child(
                 control(id, choice.label(), selected, PALETTE_ORDER + index as isize).on_activate(
                     cx.listener(move |view, _, _, cx| view.select_glass_palette(choice, cx)),
                 ),
             );
         }
+        let palette_row = div()
+            .id("appearance-palette-group")
+            .accessibility_id("appearance-palette-group")
+            .role(Role::RadioGroup)
+            .aria_label(crate::tr!("settings.palette.heading"))
+            .flex()
+            .items_start()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .h(px(32.))
+                    .w(px(if compact { 118. } else { 150. }))
+                    .text_size(px(12.))
+                    .text_color(palette.dimmed())
+                    .child(crate::tr!("settings.palette.heading")),
+            )
+            .child(palette_choices.flex_1().min_w_0());
         let mut section = div()
             .w_full()
             .flex()
@@ -162,65 +166,91 @@ impl MainView {
         let glass = self.glass_controls(cx);
         div()
             .flex()
-            .flex_wrap()
-            .items_center()
+            .items_start()
             .gap(px(10.))
             .child(
                 div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .h(px(tokens::size::SM))
                     .text_size(px(13.))
                     .text_color(secondary())
                     .child(crate::tr!("settings.palette.density")),
             )
-            .children(
-                TrackDensity::ALL
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, density)| {
-                        super::super::components::section_tab(
-                            format!("appearance-density-{}", density.as_str()),
-                            density.label(),
-                            self.track_density == density,
-                            PALETTE_ORDER + 25 + index as isize,
-                            glass,
-                        )
-                        .on_activate(cx.listener(move |view, _, _, cx| {
-                            view.choose_track_density(density, cx);
-                        }))
-                    }),
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(10.))
+                    .flex_1()
+                    .min_w_0()
+                    .children(
+                        TrackDensity::ALL
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, density)| {
+                                super::super::components::section_tab(
+                                    format!("appearance-density-{}", density.as_str()),
+                                    density.label(),
+                                    self.track_density == density,
+                                    PALETTE_ORDER + 25 + index as isize,
+                                    glass,
+                                )
+                                .on_activate(cx.listener(
+                                    move |view, _, _, cx| {
+                                        view.choose_track_density(density, cx);
+                                    },
+                                ))
+                            }),
+                    ),
             )
     }
 
     fn track_columns_control(&self, cx: &Context<Self>) -> Div {
         div()
             .flex()
-            .flex_wrap()
-            .items_center()
+            .items_start()
             .gap(px(10.))
             .child(
                 div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .h(px(tokens::size::SM))
                     .text_size(px(13.))
                     .text_color(secondary())
                     .child(crate::tr!("settings.palette.columns")),
             )
-            .children(
-                TrackColumn::ALL
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, column)| {
-                        let label = match column {
-                            TrackColumn::Artist => crate::tr!("settings.palette.artist"),
-                            TrackColumn::Album => crate::tr!("settings.palette.album"),
-                            TrackColumn::Date => crate::tr!("settings.palette.date"),
-                            TrackColumn::Source => crate::tr!("settings.palette.service"),
-                        };
-                        Chip::new(format!("appearance-column-{}", column.as_str()), label)
-                            .size(Size::Sm)
-                            .tab_order(PALETTE_ORDER + 28 + index as isize)
-                            .checked(self.track_column_visibility.shows(column))
-                            .on_change(cx.listener(move |view, _, _, cx| {
-                                view.toggle_track_column(column, cx);
-                            }))
-                    }),
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(10.))
+                    .flex_1()
+                    .min_w_0()
+                    .children(
+                        TrackColumn::ALL
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, column)| {
+                                let label = match column {
+                                    TrackColumn::Artist => crate::tr!("settings.palette.artist"),
+                                    TrackColumn::Album => crate::tr!("settings.palette.album"),
+                                    TrackColumn::Date => crate::tr!("settings.palette.date"),
+                                    TrackColumn::Source => crate::tr!("settings.palette.service"),
+                                };
+                                Chip::new(format!("appearance-column-{}", column.as_str()), label)
+                                    .size(Size::Sm)
+                                    .tab_order(PALETTE_ORDER + 28 + index as isize)
+                                    .checked(self.track_column_visibility.shows(column))
+                                    .on_change(cx.listener(move |view, _, _, cx| {
+                                        view.toggle_track_column(column, cx);
+                                    }))
+                            }),
+                    ),
             )
     }
 

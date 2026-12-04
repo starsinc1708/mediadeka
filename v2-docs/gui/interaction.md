@@ -34,6 +34,7 @@ sources:
   - app2/src/ui/settings/lyrics_typography.rs
   - app2/src/appearance/lyrics.rs
   - app2/src/ui/appearance.rs
+  - app2/src/ui/settings/appearance.rs
   - app2/src/ui/playlist/visibility.rs
   - app2/src/ui/connections/yandex.rs
   - app2/src/ui/workspace/scrolling.rs
@@ -411,6 +412,12 @@ Mediadeka выполняет исполнитель базы данных. За�
 повтора. Повтор остаётся выключенным, кнопка пропускается при обходе Tab,
 текущий трек отсутствует. Сценарий сохраняет PNG, дерево доступности и отчёт
 `appearance-menus-<размер>.json`.
+
+Строки «Палитра Fluid Glass», «Плотность треков» и «Колонки треков» держат
+подпись и варианты в двух колонках. При переносе вариантов следующая строка
+начинается под первым вариантом, а не под подписью; подпись остаётся на
+уровне первой строки. `capture-window --settings` проверяет это на 800 × 400
+и 800 × 400 при 150% DPI.
 
 ### Обход фокуса в истории
 
