@@ -632,15 +632,17 @@ impl MainView {
                     }
                 };
                 view.ensure_playlist_favorites(&entries[index].playlist, cx);
+                let before = view.player.read(cx).queue_replacement_revision();
                 view.player.update(cx, |bar, cx| {
                     bar.command(cx, |playback| match action {
                         PlaybackAction::Shuffle => playback.play_shuffled(entries),
                         _ => playback.play(entries, index),
                     })
                 });
-                view.music
-                    .collections
-                    .mark_library_queue(view.player.read(cx).queue_replacement_revision());
+                let replaced = view.player.read(cx).queue_replacement_revision();
+                if replaced != before {
+                    view.music.collections.mark_library_queue(replaced);
+                }
             });
         });
         pages.group_playback = Some(GroupPlayback {
