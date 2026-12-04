@@ -585,7 +585,7 @@ impl MainView {
         }
     }
 
-    pub(super) fn refresh_local_playlists(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn refresh_local_playlists(&mut self, cx: &mut Context<Self>) {
         if self.playlist.local_busy {
             return;
         }

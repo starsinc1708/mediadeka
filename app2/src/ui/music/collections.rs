@@ -10,6 +10,7 @@ mod menu;
 mod motion;
 #[cfg(all(test, windows, feature = "capture"))]
 mod native_refresh;
+mod selection;
 mod tracks;
 pub(super) use tracks::TrackTable;
 mod views;
@@ -68,6 +69,8 @@ pub(super) struct Library {
     filters_open: bool,
     list: list::LibraryList,
     library_pages: Option<library_pages::LibraryPages>,
+    selection: selection::Selection,
+    selection_playlists_open: bool,
 }
 
 impl LibraryTab {

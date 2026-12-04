@@ -1,10 +1,10 @@
 use gpui::{
-    AccessibleAction, AnyElement, Context, Div, FontWeight, IntoElement, KeyDownEvent,
-    ListAlignment, ListOffset, ListState, Pixels, Role, SharedString, Stateful, Window,
-    accesskit::ActionData, div, list, prelude::*, px, rgb,
+    AccessibleAction, AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, KeyDownEvent,
+    KeyboardButton, ListAlignment, ListOffset, ListState, Pixels, Point, Role, SharedString,
+    Stateful, Window, accesskit::ActionData, div, list, prelude::*, px, rgb,
 };
 use guise::{Icon, IconName};
-use std::{collections::HashMap, ops::Range};
+use std::{collections::HashMap, ops::Range, rc::Rc};
 
 use crate::{
     appearance::TrackColumn,
@@ -17,7 +17,7 @@ use crate::{
         MainView,
         assets::{mark, provider_mark},
         components::{
-            Activate, button,
+            activation_position, button,
             music::{TRACK_ROW_HEIGHT, time_label},
             scroll_viewport::{Density, FluidScrollViewport, ReadAhead},
             scrollbar::{ScrollChrome, ScrollSurface, scrollbar_element, with_list_height_hints},
@@ -137,6 +137,8 @@ impl Library {
     pub(super) fn change_filters(&mut self, change: impl FnOnce(&mut LibraryLocation)) {
         self.list.filter_exits = Some(self.visible_row_spans());
         change(&mut self.location);
+        self.selection.clear();
+        self.selection_playlists_open = false;
         self.reveal();
     }
 
@@ -215,6 +217,8 @@ impl Library {
         loading: bool,
     ) {
         self.results = results;
+        self.selection.clear();
+        self.selection_playlists_open = false;
         self.apply_results_position(position, loading);
         if let Some(exits) = self.list.filter_exits.take() {
             self.list.reflow.begin(match self.list.layout {
@@ -845,6 +849,47 @@ impl MainView {
         let row_style = track_row::Style::new(cx, high_contrast);
         let playable =
             matches!(&activation, EntryAction::Track(key, track) if can_resolve(key, track));
+        let selectable = track.is_some();
+        let selected = library.row_is_selected(index);
+        let action = activation.clone();
+        let activate = Rc::new(
+            move |view: &mut MainView,
+                  origin: Option<Point<Pixels>>,
+                  window: &mut Window,
+                  cx: &mut Context<MainView>| {
+                if !view
+                    .music
+                    .collections
+                    .accepts_library_action(actions.as_ref())
+                {
+                    return;
+                }
+                if let EntryAction::Track(key, track) = &action {
+                    if playable {
+                        if matches!(
+                            view.music.collections.location.group,
+                            Some(LibraryGroup::Album { .. })
+                        ) {
+                            view.play_from_fluid_row(origin, window, cx, |view, _, cx| {
+                                view.play_library_track(key, track, cx);
+                            });
+                        } else {
+                            view.play_library_row(index, origin, window, cx);
+                        }
+                    }
+                } else {
+                    view.navigate_from_artwork(artwork_span, window, cx, |view, window, cx| {
+                        view.activate_library_entry(
+                            &action,
+                            &title,
+                            artwork.as_deref(),
+                            window,
+                            cx,
+                        );
+                    });
+                }
+            },
+        );
         let description = if playable {
             crate::trf!("queue.play-title", title = description)
         } else {
@@ -933,6 +978,18 @@ impl MainView {
                 button
                     .aria_description(track_row::current_description(&self.player_snapshot.status))
             })
+            .aria_selected(selected)
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _window, cx| {
+                let keystroke = &event.keystroke;
+                if keystroke.key == "escape" && view.music.collections.selection_len() > 0 {
+                    view.selection_clear(cx);
+                    cx.stop_propagation();
+                } else if keystroke.key == "a" && keystroke.modifiers.control {
+                    view.music.collections.selection_all_visible();
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+            }))
             .when(playable, |button| button.cursor_pointer())
             .when(play_download && !current, |button| {
                 button.aria_description(crate::tr!("library.listen-offline"))
@@ -1062,39 +1119,43 @@ impl MainView {
             .when(track.is_some(), |button| {
                 button.child(column(cols.duration, duration, fluid::text::CAPTION).text_right())
             })
-            .on_activate_at(cx.listener(move |view, origin, window, cx| {
-                if !view
-                    .music
-                    .collections
-                    .accepts_library_action(actions.as_ref())
-                {
-                    return;
-                }
-                if let EntryAction::Track(key, track) = &activation {
-                    if playable {
-                        if matches!(
-                            view.music.collections.location.group,
-                            Some(LibraryGroup::Album { .. })
-                        ) {
-                            view.play_from_fluid_row(*origin, window, cx, |view, _, cx| {
-                                view.play_library_track(key, track, cx);
-                            });
-                        } else {
-                            view.play_library_row(index, *origin, window, cx);
-                        }
+            .on_click(cx.listener({
+                let activate = activate.clone();
+                move |view, event: &ClickEvent, window, cx| {
+                    let modifiers = event.modifiers();
+                    if selectable
+                        && matches!(event, ClickEvent::Keyboard(event) if event.button == KeyboardButton::Space)
+                    {
+                        view.music.collections.selection_toggle(index);
+                        cx.stop_propagation();
+                        cx.notify();
+                        return;
                     }
-                } else {
-                    view.navigate_from_artwork(artwork_span, window, cx, |view, window, cx| {
-                        view.activate_library_entry(
-                            &activation,
-                            &title,
-                            artwork.as_deref(),
-                            window,
-                            cx,
-                        );
-                    });
+                    if selectable && (modifiers.control || modifiers.shift) {
+                        view.music
+                            .collections
+                            .selection_click(index, modifiers.control, modifiers.shift);
+                        cx.stop_propagation();
+                        cx.notify();
+                        return;
+                    }
+                    view.music.collections.selection_clear();
+                    activate(
+                        view,
+                        Some(activation_position(event)),
+                        window,
+                        cx,
+                    );
+                    cx.notify();
                 }
-            }));
+            }))
+            .on_a11y_action(AccessibleAction::Click, {
+                let view = cx.weak_entity();
+                let activate = activate.clone();
+                move |_, window, cx| {
+                    let _ = view.update(cx, |view, cx| activate(view, None, window, cx));
+                }
+            });
         let likes = track.map(|(key, track)| {
             div()
                 .flex()
@@ -1161,6 +1222,12 @@ impl MainView {
                 row.child(div().w(px(QUEUE_CONTROL)).flex_none().children(queue))
             })
             .children(self.prefetch_visibility_probe(entry_target(entry)));
+        let row = row.when(selected, |row| row.bg(row_style.selection_fill()));
+        let row = if selected {
+            row_style.selected(row)
+        } else {
+            row
+        };
         let row = row_style.surface(row, current);
         painted_fragment(row, row_span, row_motion)
     }

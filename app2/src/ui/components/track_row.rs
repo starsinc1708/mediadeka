@@ -73,6 +73,14 @@ impl Style {
         }
     }
 
+    pub(in crate::ui) fn selection_fill(self) -> Hsla {
+        if self.high_contrast {
+            rgb(contrast::SELECTED).into()
+        } else {
+            self.accent.alpha(selection::ROW_TINT)
+        }
+    }
+
     pub(in crate::ui) fn secondary(self) -> Hsla {
         rgb(if self.high_contrast {
             contrast::SECONDARY

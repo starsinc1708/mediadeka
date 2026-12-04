@@ -126,7 +126,11 @@ impl MainView {
                                         .text_size(px(text::CAPTION)),
                                 )
                                 .when(self.is_tracks_table() && count > 0, |group| {
-                                    group.child(self.track_library_play_actions(cx))
+                                    group
+                                        .child(self.track_library_play_actions(cx))
+                                        .when(library.selection_len() > 0, |group| {
+                                            group.child(self.selection_actions(cx))
+                                        })
                                 }),
                         )
                         .child(
@@ -154,6 +158,12 @@ impl MainView {
                         .child(refresh_slot(refreshing, cx)),
                 )
             })
+            .when(
+                self.is_tracks_table()
+                    && library.selection_len() > 0
+                    && library.selection_playlists_open,
+                |header| header.child(self.selection_playlist_panel(cx)),
+            )
             .when(show_tabs && local_group.is_none(), |header| {
                 header.child(
                     div()
@@ -286,6 +296,13 @@ impl MainView {
             .pt(px(12.))
             .gap(px(8.))
             .child(self.smart_playlist_detail(track_count(count), window, cx))
+            .when(library.selection_len() > 0, |header| {
+                header.child(self.selection_actions(cx))
+            })
+            .when(
+                library.selection_len() > 0 && library.selection_playlists_open,
+                |header| header.child(self.selection_playlist_panel(cx)),
+            )
             .children(self.collection_status(LibraryTab::Tracks, cx))
             .when(
                 self.smart_playlist().is_some()
@@ -513,6 +530,104 @@ impl MainView {
                     },
                 ),
         )
+    }
+
+    fn selection_actions(&self, cx: &Context<Self>) -> Div {
+        let count = self.music.collections.selection_len();
+        let label = crate::trf!("library.selection-count", count = count);
+        div()
+            .flex()
+            .flex_none()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .child(
+                status("library-selection-count", label)
+                    .text_size(px(text::CAPTION))
+                    .a11y_synthetic_children(|builder| {
+                        builder.parent_node().set_live(Live::Polite);
+                    }),
+            )
+            .child(
+                Button::new(
+                    "library-selection-queue",
+                    crate::tr!("library.selection-queue"),
+                )
+                .variant(Variant::Default)
+                .size(Size::Xs)
+                .tab_order(41)
+                .on_click(cx.listener(|view, _, _, cx| view.selection_add_to_queue(cx))),
+            )
+            .child(
+                Button::new(
+                    "library-selection-playlist",
+                    crate::tr!("library.selection-playlist"),
+                )
+                .variant(Variant::Default)
+                .size(Size::Xs)
+                .tab_order(42)
+                .on_click(cx.listener(|view, _, _, cx| {
+                    let open = view.music.collections.selection_playlists_open;
+                    view.music.collections.selection_playlists_open = !open;
+                    cx.notify();
+                })),
+            )
+            .child(
+                Button::new(
+                    "library-selection-favorite",
+                    crate::tr!("library.selection-favorite"),
+                )
+                .variant(Variant::Default)
+                .size(Size::Xs)
+                .tab_order(43)
+                .on_click(cx.listener(|view, _, _, cx| view.selection_save_favorites(cx))),
+            )
+            .child(
+                Button::new(
+                    "library-selection-clear",
+                    crate::tr!("library.selection-clear"),
+                )
+                .variant(Variant::Subtle)
+                .size(Size::Xs)
+                .tab_order(44)
+                .on_click(cx.listener(|view, _, _, cx| view.selection_clear(cx))),
+            )
+    }
+
+    fn selection_playlist_panel(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let playlists = &self.playlist.local;
+        div()
+            .id("library-selection-playlists")
+            .accessibility_id("library-selection-playlists")
+            .role(Role::Menu)
+            .aria_label(crate::tr!("library.selection-playlists"))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .px(px(4.))
+            .when(playlists.is_empty(), |panel| {
+                panel.child(
+                    status(
+                        "library-selection-playlists-empty",
+                        crate::tr!("library.selection-playlists-empty"),
+                    )
+                    .text_size(px(text::CAPTION)),
+                )
+            })
+            .children(playlists.iter().map(|playlist| {
+                let id = playlist.id;
+                Button::new(
+                    format!("library-selection-playlist-{id}"),
+                    playlist.name.clone(),
+                )
+                .variant(Variant::Default)
+                .size(Size::Xs)
+                .tab_order(45)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.selection_add_to_playlist(id, cx);
+                }))
+            }))
     }
 }
 

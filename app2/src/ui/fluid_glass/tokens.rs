@@ -59,6 +59,7 @@ pub(in crate::ui) mod size {
 pub(in crate::ui) mod selection {
     pub const LIGHT: u32 = super::ACCENT;
     pub const TRACK_TINT: f32 = 0.04;
+    pub const ROW_TINT: f32 = 0.10;
     pub const MARKER: f32 = 0.85;
 }
 
