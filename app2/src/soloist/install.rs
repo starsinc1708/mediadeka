@@ -46,7 +46,21 @@ struct Record {
     version: String,
 }
 
+#[derive(Clone, Copy)]
+enum Validation {
+    Installed,
+    ExistingForInstall,
+    Download,
+}
+
 pub(crate) fn inspect(root: &Path) -> Result<Option<Installed>, String> {
+    inspect_with_validation(root, Validation::Installed)
+}
+
+fn inspect_with_validation(
+    root: &Path,
+    validation: Validation,
+) -> Result<Option<Installed>, String> {
     let record = match fs::read(root.join("install.json")) {
         Ok(bytes) => serde_json::from_slice::<Record>(&bytes)
             .map_err(|_| crate::tr!("soloist.install-record-unreadable"))?,
@@ -57,7 +71,7 @@ pub(crate) fn inspect(root: &Path) -> Result<Option<Installed>, String> {
         return Err(crate::tr!("soloist.installed-checksum-unreadable").into());
     }
     let executable = root.join("bin").join(record.sha256.as_str()).join(EXE);
-    validate_native(&executable, true)?;
+    validate_native(&executable, validation)?;
     if digest(&executable)? != record.sha256 {
         return Err(crate::tr!("soloist.installed-checksum-changed").into());
     }
@@ -81,7 +95,7 @@ pub(crate) fn install(root: &Path, cancelled: &AtomicBool) -> Result<Installed, 
     fs::create_dir_all(root).map_err(failed)?;
     let _lease = install_lock(root, cancelled)?;
     check(cancelled)?;
-    if let Ok(Some(installed)) = inspect(root) {
+    if let Ok(Some(installed)) = inspect_with_validation(root, Validation::ExistingForInstall) {
         check(cancelled)?;
         return Ok(installed);
     }
@@ -93,7 +107,7 @@ pub(crate) fn install(root: &Path, cancelled: &AtomicBool) -> Result<Installed, 
     let candidate = staging.path().join(EXE);
     extract(archive.path(), &candidate, cancelled)?;
     make_executable(&candidate)?;
-    validate_native(&candidate, false)?;
+    validate_native(&candidate, Validation::Download)?;
     let version = probe(&candidate, cancelled)?;
     let sha256 = digest(&candidate)?;
     let generation = bin.join(sha256.as_str());
@@ -289,7 +303,7 @@ fn copy_bounded(
 }
 
 #[cfg(windows)]
-fn validate_native(path: &Path, installed: bool) -> Result<(), String> {
+fn validate_native(path: &Path, validation: Validation) -> Result<(), String> {
     let mut file = File::open(path).map_err(failed)?;
     let size = file.metadata().map_err(failed)?.len();
     let mut dos = [0; 64];
@@ -308,7 +322,7 @@ fn validate_native(path: &Path, installed: bool) -> Result<(), String> {
     {
         return Err(crate::tr!("soloist.windows-binary-invalid").into());
     }
-    signature::verify_spotify(path, installed)
+    signature::verify_spotify(path, !matches!(validation, Validation::Download))
 }
 
 #[cfg(windows)]

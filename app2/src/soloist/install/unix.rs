@@ -7,18 +7,22 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-use super::{EXE, EXE_LIMIT, copy_bounded, digest, failed};
+use super::{EXE, EXE_LIMIT, Validation, copy_bounded, digest, failed};
 
-// The vendor's distribution URL is moving. Verify the archive and executable
-// of the approved build before running them, and refresh these together.
 #[cfg(target_os = "linux")]
-const ARCHIVE_SHA256: &str = "bece04a8be94690e9a080e725258ae55c71911f6eb073a8f398804608b611150";
+const ARCHIVE_SHA256: &str = "c86b255aa7337862c1105c688eccd0f0a8629df96b5e49dfd359b218aea18446";
 #[cfg(target_os = "macos")]
-const ARCHIVE_SHA256: &str = "a3b3b76311ff1d823735af86a33d8cf266a3a658c8333460b77cf76d8e1e9997";
+const ARCHIVE_SHA256: &str = "21cfc313cc669a2c24895a12456335d7e48b6d4265ee6d792b249fa14923f425";
 #[cfg(target_os = "linux")]
-const EXECUTABLE_SHA256: &str = "853d0237924c3c051a11d5fef3b921f7e865b522834bc5d874770f6c3c04b8ae";
+const EXECUTABLE_SHA256: &str = "a035d5e450d86382eaffa770cdf8cf75b79f94c7fb537373aa2a568fa5ceb2b4";
 #[cfg(target_os = "macos")]
-const EXECUTABLE_SHA256: &str = "4b1e791b0d58df77c3849b617fd03042c65ed3fbd970b4325d5c2fdf0f2cbc2a";
+const EXECUTABLE_SHA256: &str = "cfba4c88bdc3a6dd4f686f5821249238d46ad43560b030676678bbad66fe3889";
+#[cfg(target_os = "linux")]
+const PREVIOUS_EXECUTABLE_SHA256: &str =
+    "853d0237924c3c051a11d5fef3b921f7e865b522834bc5d874770f6c3c04b8ae";
+#[cfg(target_os = "macos")]
+const PREVIOUS_EXECUTABLE_SHA256: &str =
+    "4b1e791b0d58df77c3849b617fd03042c65ed3fbd970b4325d5c2fdf0f2cbc2a";
 
 pub(super) fn extract(
     archive: &Path,
@@ -58,7 +62,7 @@ pub(super) fn make_executable(path: &Path) -> Result<(), String> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(failed)
 }
 
-pub(super) fn validate_native(path: &Path, _: bool) -> Result<(), String> {
+pub(super) fn validate_native(path: &Path, validation: Validation) -> Result<(), String> {
     let mut header = [0; 20];
     File::open(path)
         .and_then(|mut file| file.read_exact(&mut header))
@@ -71,10 +75,15 @@ pub(super) fn validate_native(path: &Path, _: bool) -> Result<(), String> {
     let native = header.starts_with(&[0xcf, 0xfa, 0xed, 0xfe])
         && u32::from_le_bytes(header[4..8].try_into().unwrap()) == 0x0100000c
         && u32::from_le_bytes(header[12..16].try_into().unwrap()) == 2;
-    if !native || digest(path)? != EXECUTABLE_SHA256 {
+    if !native || !accepts_executable_digest(&digest(path)?, validation) {
         return Err(crate::tr!("soloist.release-binary-mismatch").into());
     }
     Ok(())
+}
+
+fn accepts_executable_digest(sha256: &str, validation: Validation) -> bool {
+    sha256 == EXECUTABLE_SHA256
+        || (matches!(validation, Validation::Installed) && sha256 == PREVIOUS_EXECUTABLE_SHA256)
 }
 
 #[cfg(target_os = "linux")]
@@ -89,6 +98,29 @@ mod tests {
     use crate::soloist::install::{inspect, install};
 
     #[test]
+    fn previous_digest_is_only_accepted_for_installed_soloist() {
+        assert!(accepts_executable_digest(
+            EXECUTABLE_SHA256,
+            Validation::Installed,
+        ));
+        assert!(accepts_executable_digest(
+            PREVIOUS_EXECUTABLE_SHA256,
+            Validation::Installed,
+        ));
+        for validation in [Validation::ExistingForInstall, Validation::Download] {
+            assert!(accepts_executable_digest(EXECUTABLE_SHA256, validation));
+            assert!(!accepts_executable_digest(
+                PREVIOUS_EXECUTABLE_SHA256,
+                validation,
+            ));
+        }
+        assert!(!accepts_executable_digest(
+            ARCHIVE_SHA256,
+            Validation::Installed,
+        ));
+    }
+
+    #[test]
     #[ignore = "downloads and executes Spotify's official native Soloist --version"]
     fn live_desktop_install_from_spotify_cdn() {
         let profile = tempfile::tempdir().unwrap();
@@ -98,7 +130,7 @@ mod tests {
             inspect(profile.path()).unwrap().unwrap().version,
             installed.version
         );
-        validate_native(&installed.executable, true).unwrap();
+        validate_native(&installed.executable, Validation::ExistingForInstall).unwrap();
         let data = tempfile::tempdir().unwrap();
         let stored = data.path().join("credentials/api_key");
         let temporary = prepare_key(
