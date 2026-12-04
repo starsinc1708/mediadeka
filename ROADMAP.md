@@ -57,3 +57,4 @@
 | Языки интерфейса | Английский перевод, выбор языка и ресурсы для новых переводов. | [#14](https://github.com/starsinc1708/mediadeka/issues/14) |
 | Воспроизведение без цензуры | Версии без запикивания в Яндекс Музыке по сопоставлениям FckCensor. | [#16](https://github.com/starsinc1708/mediadeka/issues/16) |
 | Антислоп | Фильтр ИИ-треков в рекомендациях и автоматической очереди. | [#17](https://github.com/starsinc1708/mediadeka/issues/17) |
+| Скачивание треков в исходном FLAC | Разобрать Flacora и проверить, разрешают ли TIDAL, Qobuz, Amazon Music и Deezer скачивать полные треки в исходном FLAC без аккаунта. | [#60](https://github.com/starsinc1708/mediadeka/issues/60) |
