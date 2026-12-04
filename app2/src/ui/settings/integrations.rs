@@ -134,31 +134,25 @@ impl MainView {
         can_change_preferences: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let has_application_id = !preferences.discord_application_id.is_empty();
+        let has_override = preferences.discord_application_id_override().is_some();
+        let app_id = preferences.effective_discord_application_id();
         let glass = self.glass_controls(cx);
         service_group("settings-discord", "Discord Rich Presence", cx)
             .child(self.integration_switch(
                 ("settings-discord-enabled", "Discord Rich Presence", 730),
                 preferences.discord_enabled,
-                can_change_preferences && (preferences.discord_enabled || has_application_id),
+                can_change_preferences,
                 |preferences| &mut preferences.discord_enabled,
                 cx,
             ))
-            .when(has_application_id, |row| {
-                row.child(status(
-                    "settings-discord-saved-id",
-                    crate::trf!(
-                        "settings.integration.app-id",
-                        app_id = preferences.discord_application_id
-                    ),
-                ))
-            })
-            .when(!has_application_id, |row| {
-                row.child(status(
-                    "settings-discord-missing-id",
-                    crate::tr!("settings.integration.save-id-instruction"),
-                ))
-            })
+            .child(status(
+                "settings-discord-active-id",
+                if has_override {
+                    crate::trf!("settings.integration.app-id", app_id = app_id)
+                } else {
+                    crate::trf!("settings.integration.default-app-id", app_id = app_id)
+                },
+            ))
             .child(
                 div()
                     .flex()
@@ -182,13 +176,33 @@ impl MainView {
                             ControlVariant::SecondaryButton,
                         )
                         .on_click(cx.listener(|view, _, _, cx| view.save_discord_id(cx))),
-                    ),
+                    )
+                    .when(has_override, |row| {
+                        row.child(
+                            action(
+                                "settings-discord-use-default",
+                                crate::tr!("settings.integration.use-default-id"),
+                                733,
+                                can_change_preferences,
+                                glass,
+                                ControlVariant::SecondaryButton,
+                            )
+                            .on_click(cx.listener(
+                                |view, _, window, cx| {
+                                    view.set_discord_id(String::new(), cx);
+                                    view.integration_controls
+                                        .discord_id
+                                        .update(cx, |input, cx| input.focus(window, cx));
+                                },
+                            )),
+                        )
+                    }),
             )
             .child(self.integration_switch(
                 (
                     "settings-discord-paused",
                     crate::tr!("settings.integration.show-paused"),
-                    733,
+                    734,
                 ),
                 preferences.discord_paused,
                 can_change_preferences,
@@ -199,7 +213,7 @@ impl MainView {
                 (
                     "settings-discord-private",
                     crate::tr!("settings.integration.hide-track"),
-                    734,
+                    735,
                 ),
                 preferences.discord_private,
                 can_change_preferences,
@@ -443,12 +457,16 @@ impl MainView {
         if id.is_empty() {
             return;
         }
+        self.set_discord_id(id.to_owned(), cx);
+    }
+
+    fn set_discord_id(&mut self, id: String, cx: &mut Context<Self>) {
         self.integration_controls
             .discord_id
             .update(cx, |input, cx| input.set_text("", cx));
         self.integrations.update(cx, |state, cx| {
             let mut preferences = state.preferences().clone();
-            preferences.discord_application_id = id.to_owned();
+            preferences.discord_application_id = id;
             state.set_preferences(preferences, cx);
         });
     }

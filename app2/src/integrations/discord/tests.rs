@@ -2,6 +2,8 @@ use super::*;
 #[cfg(windows)]
 use serde_json::Value;
 use serde_json::json;
+#[cfg(windows)]
+use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 
 const APPLICATION_ID: &str = "123456789012345678";
 const PUBLIC_COVER: &str = "https://i.scdn.co/image/cover";
@@ -61,21 +63,11 @@ fn activity_only_uses_public_artwork_and_omits_hidden_fields() {
 fn windows_pipe_receives_track_seek_pause_privacy_and_clear() {
     use std::time::Duration;
 
-    use tokio::{net::windows::named_pipe::ServerOptions, runtime::Builder, time::timeout};
+    use tokio::{runtime::Builder, time::timeout};
 
     let runtime = Builder::new_current_thread().enable_all().build().unwrap();
     runtime.block_on(async {
-        let mut random = [0; 8];
-        getrandom::fill(&mut random).unwrap();
-        let path = format!(
-            r"\\?\pipe\mediadeka-discord-test-{}-{}",
-            std::process::id(),
-            u64::from_ne_bytes(random)
-        );
-        let mut pipe = ServerOptions::new()
-            .first_pipe_instance(true)
-            .create(&path)
-            .unwrap();
+        let (path, mut pipe) = mock_pipe();
         let mut worker = Discord::for_pipe(path);
         let start = 1_760_000_000;
         let one = track("Первый трек", Some(PUBLIC_COVER));
@@ -87,7 +79,7 @@ fn windows_pipe_receives_track_seek_pause_privacy_and_clear() {
         )));
 
         timeout(Duration::from_secs(10), async {
-            handshake(&mut pipe).await;
+            handshake(&mut pipe, APPLICATION_ID).await;
             // Socket control traffic can precede the acknowledgement to an activity.
             ipc::write_json(&mut pipe, 3, &json!({"ping": "fixture"}))
                 .await
@@ -139,7 +131,7 @@ fn windows_pipe_receives_track_seek_pause_privacy_and_clear() {
 
             pipe.disconnect().unwrap();
             worker.publish(Some(Activity::track(APPLICATION_ID, &one, None)));
-            handshake(&mut pipe).await;
+            handshake(&mut pipe, APPLICATION_ID).await;
             assert_eq!(command(&mut pipe).await["details"], "Первый трек");
             drop(worker);
             assert_eq!(command(&mut pipe).await, Value::Null);
@@ -150,13 +142,104 @@ fn windows_pipe_receives_track_seek_pause_privacy_and_clear() {
 }
 
 #[cfg(windows)]
-async fn handshake(pipe: &mut tokio::net::windows::named_pipe::NamedPipeServer) {
+#[test]
+fn discord_reconcile_uses_the_effective_id_only_after_opt_in() {
+    use std::time::Duration;
+
+    use tokio::{runtime::Builder, time::timeout};
+
+    use crate::{
+        integrations::{Preferences, playback::Listening},
+        playback::{ListeningPhase, ListeningSample, QueueEntry, SoundSource, SoundStarted},
+        playlist::PlaylistKey,
+    };
+
+    let runtime = Builder::new_current_thread().enable_all().build().unwrap();
+    runtime.block_on(async {
+        let (path, mut built_in) = mock_pipe();
+        let mut listening = Listening::with_discord_pipe(path.clone());
+        let (deliveries, _receiver) = async_channel::unbounded();
+        listening.started(&SoundStarted {
+            generation: 1,
+            entry: QueueEntry {
+                playlist: PlaylistKey::Local(1),
+                playlist_revision: None,
+                index: 0,
+                track: track("Fixture", None),
+                recommendations: Vec::new(),
+            },
+            source: SoundSource::LocalFile,
+            details: Default::default(),
+        });
+        listening.sample(Some(ListeningSample {
+            generation: 1,
+            phase: ListeningPhase::Playing,
+            position: 0.,
+            duration: Some(120.),
+            listened: Duration::ZERO,
+            seek_revision: 0,
+        }));
+        let mut preferences = Preferences::default();
+        listening.reconcile(&preferences, &mut [], &deliveries);
+        assert!(
+            timeout(Duration::from_millis(1300), built_in.connect())
+                .await
+                .is_err()
+        );
+
+        timeout(Duration::from_secs(10), async {
+            preferences.discord_enabled = true;
+            listening.reconcile(&preferences, &mut [], &deliveries);
+            handshake(&mut built_in, "1578340186385940491").await;
+            assert_eq!(command(&mut built_in).await["details"], "Fixture");
+
+            let mut custom = ServerOptions::new().create(&path).unwrap();
+            preferences.discord_application_id = "42".into();
+            listening.reconcile(&preferences, &mut [], &deliveries);
+            assert!(command(&mut built_in).await.is_null());
+            handshake(&mut custom, "42").await;
+            assert_eq!(command(&mut custom).await["details"], "Fixture");
+
+            let mut reset = ServerOptions::new().create(&path).unwrap();
+            preferences.discord_application_id.clear();
+            listening.reconcile(&preferences, &mut [], &deliveries);
+            assert!(command(&mut custom).await.is_null());
+            handshake(&mut reset, "1578340186385940491").await;
+            assert_eq!(command(&mut reset).await["details"], "Fixture");
+
+            preferences.discord_enabled = false;
+            listening.reconcile(&preferences, &mut [], &deliveries);
+            assert!(command(&mut reset).await.is_null());
+        })
+        .await
+        .expect("Listening reconciled through the isolated Discord pipe");
+    });
+}
+
+#[cfg(windows)]
+fn mock_pipe() -> (String, NamedPipeServer) {
+    let mut random = [0; 8];
+    getrandom::fill(&mut random).unwrap();
+    let path = format!(
+        r"\\?\pipe\mediadeka-discord-test-{}-{}",
+        std::process::id(),
+        u64::from_ne_bytes(random)
+    );
+    let pipe = ServerOptions::new()
+        .first_pipe_instance(true)
+        .create(&path)
+        .unwrap();
+    (path, pipe)
+}
+
+#[cfg(windows)]
+async fn handshake(pipe: &mut NamedPipeServer, application_id: &str) {
     pipe.connect().await.unwrap();
     let (opcode, body) = ipc::read_frame(pipe).await.unwrap();
     assert_eq!(opcode, 0);
     assert_eq!(
         serde_json::from_slice::<Value>(&body).unwrap(),
-        json!({"v":1, "client_id":APPLICATION_ID})
+        json!({"v":1, "client_id":application_id})
     );
     ipc::write_json(pipe, 1, &json!({"cmd":"DISPATCH","evt":"READY"}))
         .await
@@ -164,7 +247,7 @@ async fn handshake(pipe: &mut tokio::net::windows::named_pipe::NamedPipeServer) 
 }
 
 #[cfg(windows)]
-async fn command(pipe: &mut tokio::net::windows::named_pipe::NamedPipeServer) -> Value {
+async fn command(pipe: &mut NamedPipeServer) -> Value {
     let (opcode, body) = ipc::read_frame(pipe).await.unwrap();
     assert_eq!(opcode, 1);
     let request: Value = serde_json::from_slice(&body).unwrap();

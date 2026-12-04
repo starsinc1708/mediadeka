@@ -54,6 +54,14 @@ struct Presence {
 }
 
 impl Listening {
+    #[cfg(all(test, windows))]
+    pub(super) fn with_discord_pipe(path: String) -> Self {
+        Self {
+            discord: Discord::for_pipe(path),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn started(&mut self, sound: &SoundStarted) {
         let track = sound.entry.track.clone();
         let at = SystemTime::now();
@@ -96,9 +104,11 @@ impl Listening {
             current.report(sample, rows, deliveries);
             wanted = current.presence(sample, preferences);
         }
-        let application = &preferences.discord_application_id;
+        let application = preferences.effective_discord_application_id();
         let changed = match (&self.shown, wanted) {
-            (Some((previous, id)), Some(wanted)) => *previous != wanted || id != application,
+            (Some((previous, id)), Some(wanted)) => {
+                *previous != wanted || id.as_str() != application
+            }
             (None, None) => false,
             _ => true,
         };
@@ -117,7 +127,7 @@ impl Listening {
                     }
                 });
             self.discord.publish(activity);
-            self.shown = wanted.map(|presence| (presence, application.clone()));
+            self.shown = wanted.map(|presence| (presence, application.to_owned()));
         }
     }
 }
