@@ -17,6 +17,35 @@ mod file;
 
 const AGENT: &str = concat!("Mediadeka/", env!("CARGO_PKG_VERSION"));
 
+#[cfg(all(test, windows, feature = "capture"))]
+pub(crate) mod test_server {
+    use std::{net::SocketAddr, sync::OnceLock};
+
+    static ENDPOINT: OnceLock<SocketAddr> = OnceLock::new();
+
+    pub(crate) fn use_loopback(address: SocketAddr) {
+        assert!(address.ip().is_loopback());
+        ENDPOINT.set(address).expect("isolated LRCLIB test process");
+    }
+
+    pub(super) fn url(path: &str) -> Option<url::Url> {
+        ENDPOINT
+            .get()
+            .map(|host| url::Url::parse(&format!("http://{host}{path}")).unwrap())
+    }
+}
+
+fn api_url(path: &str) -> Url {
+    #[cfg(all(test, windows, feature = "capture"))]
+    if let Some(url) = test_server::url(path) {
+        return url;
+    }
+    Url::parse("https://lrclib.net")
+        .expect("fixed LRCLIB origin")
+        .join(path)
+        .expect("fixed LRCLIB path")
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Record {
@@ -101,7 +130,7 @@ pub(crate) fn fetch(
     let mut plain = None;
     let mut exact_error = None;
     if let Some(album) = album {
-        let mut url = Url::parse("https://lrclib.net/api/get").expect("fixed LRCLIB URL");
+        let mut url = api_url("/api/get");
         url.query_pairs_mut()
             .extend_pairs(signature)
             .append_pair("album_name", album)
@@ -191,7 +220,7 @@ fn search(
     title: &str,
     artist: &str,
 ) -> Result<(Vec<Record>, Option<i64>), String> {
-    let mut url = Url::parse("https://lrclib.net/api/search").expect("fixed LRCLIB URL");
+    let mut url = api_url("/api/search");
     url.query_pairs_mut()
         .append_pair("track_name", title)
         .append_pair("artist_name", artist);

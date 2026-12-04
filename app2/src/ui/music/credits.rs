@@ -14,6 +14,7 @@ use crate::{
         },
     },
     playlist::PlaylistTrack,
+    runtime,
     storage::Store,
 };
 
@@ -82,13 +83,15 @@ impl MainView {
             let flag = Arc::clone(&cancelled);
             let requested = recording.clone();
             let task = cx.spawn(async move |view, cx| {
-                let check = Arc::clone(&flag);
-                let fetched = crate::runtime::network()
-                    .spawn(move || {
-                        let store = Store::open_default().map_err(|error| error.to_string())?;
-                        genius::load_credits(&store, &requested, &check)
-                    })
+                let store = runtime::database()
+                    .spawn(|| Store::open_default().map_err(|error| error.to_string()))
                     .await;
+                let fetched = match store {
+                    Ok(store) => {
+                        genius::load_credits_async(&store, &requested, Arc::clone(&flag)).await
+                    }
+                    Err(error) => Err(error),
+                };
                 if !flag.load(Ordering::Acquire) {
                     let _ = view.update(cx, |view, cx| {
                         if let Some(read) = view.music.credits.0.iter_mut().find(|read| {

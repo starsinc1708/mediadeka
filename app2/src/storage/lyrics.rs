@@ -7,6 +7,17 @@ use super::{Account, Result, Store};
 const MAX_SNAPSHOT_ROWS: i64 = 128;
 const MAX_SNAPSHOT_BYTES: i64 = 8 * 1024 * 1024;
 
+#[cfg(all(test, windows, feature = "capture"))]
+static LYRICS_SNAPSHOT_BUSY: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(all(test, windows, feature = "capture"))]
+fn observe_lyrics_snapshot_busy(retries: i32) -> bool {
+    LYRICS_SNAPSHOT_BUSY.store(true, std::sync::atomic::Ordering::Release);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    retries < 1600
+}
+
 pub(super) const MIGRATION: &str = "
 CREATE TABLE lyrics_snapshot (
     key TEXT NOT NULL,
@@ -47,6 +58,11 @@ pub(crate) enum LyricsSnapshotSave {
 }
 
 impl Store {
+    #[cfg(all(test, windows, feature = "capture"))]
+    pub(crate) fn lyrics_snapshot_busy_observed() -> bool {
+        LYRICS_SNAPSHOT_BUSY.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     pub(crate) fn lyrics_snapshot(
         &self,
         key: &str,
@@ -95,6 +111,10 @@ impl Store {
             return Ok(LyricsSnapshotSave::Uncached);
         }
         let mut connection = self.connect()?;
+        #[cfg(all(test, windows, feature = "capture"))]
+        if std::env::var_os("MEDIADEKA_TEST_LYRICS_PHASES").is_some() {
+            connection.busy_handler(Some(observe_lyrics_snapshot_busy))?;
+        }
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         purge_expired_lyrics(&tx, now)?;
         if expires_at <= now {

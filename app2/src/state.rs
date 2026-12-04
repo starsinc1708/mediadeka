@@ -4,22 +4,20 @@ mod maintenance;
 mod recovery;
 #[cfg(all(test, windows))]
 mod recovery_tests;
+mod transitions;
 
 pub(crate) use home_sources::{
     HomeSourceOutcome, HomeSourceRequest, refresh_connected_feed, refresh_guest_feed,
 };
 pub(crate) use maintenance::{ConnectionCheck, ConnectionMaintenance};
 
-use std::{
-    fs::File,
-    sync::{
-        Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError,
-        atomic::{AtomicBool, Ordering},
-    },
+use std::sync::{
+    Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError,
+    atomic::{AtomicBool, Ordering},
 };
 
 use crate::{
-    providers::{self, Capabilities, ErrorKind, Profile, ProviderError, ProviderId, Session},
+    providers::{Capabilities, ErrorKind, Profile, ProviderError, ProviderId, Session},
     storage::{Account, AccountSummary, CacheScope, Snapshot, Startup, Store, StoreError},
 };
 
@@ -46,7 +44,7 @@ pub(crate) struct Request {
 
 #[derive(Debug, Default)]
 struct RequestControl {
-    cancelled: AtomicBool,
+    cancelled: Arc<AtomicBool>,
     connection_committed: AtomicBool,
     reconnect_account: OnceLock<Account>,
     commit: Mutex<CommitState>,
@@ -436,6 +434,10 @@ impl Request {
         &self.control.cancelled
     }
 
+    fn cancel_handle(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.control.cancelled)
+    }
+
     pub(crate) fn is_cancelled(&self) -> bool {
         self.cancel_flag().load(Ordering::SeqCst)
     }
@@ -545,237 +547,11 @@ impl Request {
                 store
                     .credentials(account)
                     .is_ok_and(|credentials| credentials.is_some())
+                    && store.account_binding_is_current(account).unwrap_or(false)
             })
         });
         let content = snapshot.map_or(HomeContent::Loading, HomeContent::Fresh);
         (!self.is_cancelled()).then(|| self.home_view(store, session, content))
-    }
-
-    pub(crate) fn run(&self, store: &Store) -> Screen {
-        self.resolve(|| match self.intent {
-            Intent::Startup => {
-                store.retry_credential_cleanup();
-                self.restore_route(store)
-            }
-            Intent::Refresh => self.restore_route(store),
-            Intent::Guest => self.select_guest(store),
-            Intent::SwitchAccount => self.switch_account(store),
-            Intent::Disconnect(provider) => self.disconnect_account(store, provider),
-            Intent::SignIn(_) | Intent::Connect(_) => Err(input_issue(crate::tr!("session.wait"))),
-        })
-    }
-
-    pub(crate) fn finish_login(
-        &self,
-        store: &Store,
-        result: Result<Session, ProviderError>,
-    ) -> Screen {
-        self.resolve(|| {
-            let session = result?;
-            if !matches!(self.intent, Intent::SignIn(provider) | Intent::Connect(provider) if provider == session.provider)
-                || session.profile.id.trim().is_empty()
-            {
-                return Err(invalid_response(
-                    crate::tr!("session.invalid-profile"),
-                ));
-            }
-            let yandex_access = (session.provider == ProviderId::YandexMusic)
-                .then(|| self.lock_yandex_connection(store))
-                .transpose()?;
-            self.begin_login_save()?;
-            if self.intent == Intent::Connect(session.provider) {
-                let committed = || self.control.connection_committed.store(true, Ordering::Relaxed);
-                let route = if self.selected_account.is_some() {
-                    let previous = self.control.reconnect_account.get().ok_or_else(missing_account)?;
-                    if previous.profile.id != session.profile.id {
-                        return Err(input_issue(crate::tr!("session.same-account")));
-                    }
-                    store.reconnect_account(&session, previous, || self.commit_permit(), committed)?
-                } else {
-                    store.connect_account(&session, || self.commit_permit(), committed)?
-                };
-                drop(yandex_access);
-                let Some(route) = route else {
-                    self.check_cancelled()?;
-                    return Err(missing_account());
-                };
-                crate::music::invalidate_account_cache(session.provider, &session.profile.id);
-                if self.selected_account.is_some()
-                    && matches!(&route, Startup::Account(account) if account.provider == session.provider && account.profile.id == session.profile.id)
-                {
-                    let result = providers::load_home(&session, self.cancel_flag());
-                    return Ok(self.account_home(store, session, result));
-                }
-                return self.home_after_account_change(store, route);
-            }
-            let saved = store.use_account(
-                &session,
-                || self.commit_permit(),
-                || self.control.connection_committed.store(true, Ordering::Relaxed),
-            )?;
-            drop(yandex_access);
-            if !saved {
-                return Ok(Screen::Cancelled(self.intent));
-            }
-            crate::music::invalidate_account_cache(session.provider, &session.profile.id);
-            let result = providers::load_home(&session, self.cancel_flag());
-            Ok(self.account_home(store, session, result))
-        })
-    }
-
-    fn disconnect_account(&self, store: &Store, provider: ProviderId) -> Result<Screen, Issue> {
-        let Some((selected, id)) = &self.selected_account else {
-            return Err(missing_account());
-        };
-        if *selected != provider {
-            return Err(missing_account());
-        }
-        let yandex_access = (provider == ProviderId::YandexMusic)
-            .then(|| self.lock_yandex_connection(store))
-            .transpose()?;
-        let _soundcloud_access = if provider == ProviderId::SoundCloud {
-            let Some(lock) = store.lock_connection(provider, self.cancel_flag())? else {
-                self.check_cancelled()?;
-                return Err(ProviderError {
-                    kind: ErrorKind::Unavailable,
-                    message: crate::tr!("session.soundcloud-busy").into(),
-                }
-                .into());
-            };
-            Some(lock)
-        } else {
-            None
-        };
-        let Some(route) = store.disconnect_account(provider, id, || self.commit_permit())? else {
-            self.check_cancelled()?;
-            return Err(missing_account());
-        };
-        drop(yandex_access);
-        crate::music::invalidate_account_cache(provider, id);
-        if provider == ProviderId::SoundCloud
-            && let Err(error) = providers::clear_soundcloud_browser_session(
-                store.directory(),
-                &AtomicBool::new(false),
-            )
-        {
-            eprintln!("Не удалось очистить браузерную сессию SoundCloud: {error}");
-        }
-        self.home_after_account_change(store, route)
-    }
-
-    fn lock_yandex_connection(&self, store: &Store) -> Result<File, Issue> {
-        if let Some(lock) = store.lock_connection(ProviderId::YandexMusic, self.cancel_flag())? {
-            return Ok(lock);
-        }
-        self.check_cancelled()?;
-        Err(ProviderError {
-            kind: ErrorKind::Unavailable,
-            message: crate::tr!("session.yandex-busy").into(),
-        }
-        .into())
-    }
-
-    fn home_after_account_change(&self, store: &Store, route: Startup) -> Result<Screen, Issue> {
-        let route = if matches!(route, Startup::Welcome) {
-            Startup::Guest
-        } else {
-            route
-        };
-        let session = match &route {
-            Startup::Account(account) => ActiveSession::from(account),
-            Startup::Guest | Startup::Welcome => ActiveSession::Guest,
-        };
-        if self
-            .active_session
-            .as_ref()
-            .is_some_and(|active| active.cache_scope() == session.cache_scope())
-        {
-            // State carries forward the current collection at the same time as these accounts.
-            return Ok(self.home_with_content(store, session, HomeContent::Loading));
-        }
-        // Once the account change has committed, subsequent load failures belong to the
-        // fallback source. The old account must not reappear in the UI.
-        Ok(match self.load_route(store, route) {
-            Err(issue) => self.home_with_content(store, session, HomeContent::Empty(issue)),
-            Ok(screen) => screen,
-        })
-    }
-
-    fn switch_account(&self, store: &Store) -> Result<Screen, Issue> {
-        self.select_existing_account(store, self.requested_account(store)?)
-    }
-
-    fn requested_account(&self, store: &Store) -> Result<Account, Issue> {
-        let Some((provider, id)) = &self.selected_account else {
-            return Err(input_issue(crate::tr!("session.choose-account")));
-        };
-        store.account(*provider, id)?.ok_or_else(missing_account)
-    }
-
-    fn select_existing_account(&self, store: &Store, account: Account) -> Result<Screen, Issue> {
-        let provider = account.provider;
-        let id = account.profile.id.clone();
-        let home = self.restore_account(store, account)?;
-        self.check_cancelled()?;
-        if !store.select_account(provider, &id, || self.commit_permit())? {
-            self.check_cancelled()?;
-            return Err(missing_account());
-        }
-        Ok(home)
-    }
-
-    fn select_guest(&self, store: &Store) -> Result<Screen, Issue> {
-        if let Some(account) = store.preferred_account(ProviderId::YouTubeMusic)? {
-            return self.select_existing_account(store, account);
-        }
-        let result = providers::guest_home(self.cancel_flag());
-        self.check_cancelled()?;
-        if store.use_guest(|| self.commit_permit())? {
-            return Ok(self.guest_home(store, result));
-        }
-        self.check_cancelled()?;
-        let account = store
-            .preferred_account(ProviderId::YouTubeMusic)?
-            .ok_or_else(missing_account)?;
-        self.select_existing_account(store, account)
-    }
-
-    fn restore_route(&self, store: &Store) -> Result<Screen, Issue> {
-        let mut route = store.startup()?;
-        if matches!(route, Startup::Guest)
-            && store.preferred_account(ProviderId::YouTubeMusic)?.is_some()
-        {
-            store.upgrade_guest_route(|| self.commit_permit())?;
-            self.check_cancelled()?;
-            route = store.startup()?;
-        }
-        self.load_route(store, route)
-    }
-
-    fn load_route(&self, store: &Store, route: Startup) -> Result<Screen, Issue> {
-        match route {
-            Startup::Welcome => Ok(Screen::Welcome),
-            Startup::Guest => {
-                let result = providers::guest_home(self.cancel_flag());
-                self.check_cancelled()?;
-                Ok(self.guest_home(store, result))
-            }
-            Startup::Account(account) => self.restore_account(store, account),
-        }
-    }
-
-    fn resolve(&self, run: impl FnOnce() -> Result<Screen, Issue>) -> Screen {
-        let result = self.check_cancelled().and_then(|()| run());
-        if self.is_cancelled() {
-            return Screen::Cancelled(self.intent);
-        }
-        match result {
-            Ok(screen) => screen,
-            Err(Issue::Provider(error)) if error.kind == ErrorKind::Cancelled => {
-                Screen::Cancelled(self.intent)
-            }
-            Err(issue) => self.failed(issue),
-        }
     }
 
     fn check_cancelled(&self) -> Result<(), Issue> {

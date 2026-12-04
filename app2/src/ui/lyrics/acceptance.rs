@@ -197,3 +197,6 @@ impl MainView {
         });
     }
 }
+
+#[cfg(all(test, windows))]
+mod contention;

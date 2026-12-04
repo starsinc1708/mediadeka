@@ -20,7 +20,7 @@ use crate::{
     },
 };
 
-use super::{Job, LyricsView};
+use super::{Job, LyricsView, open_store};
 
 #[derive(Default)]
 pub(super) struct Genius {
@@ -62,14 +62,13 @@ impl LyricsView {
         self.genius.failed = false;
         self.genius.job = Some(Job::run(
             cx,
-            move |flag, sender| {
-                let store = Store::open_default().map_err(|error| error.to_string())?;
-                let song = genius::load(&store, &recording, flag, |cached| {
-                    if cached.is_current(&store) {
-                        let _ = sender.send_blocking(Some(cached));
-                    }
-                })?;
-                let _ = sender.send_blocking(song.filter(|song| song.is_current(&store)));
+            move |flag, sender| async move {
+                let store = open_store().await?;
+                let song = genius::load_async(&store, &recording, flag, |cached| {
+                    let _ = sender.try_send(Some(cached));
+                })
+                .await?;
+                let _ = sender.try_send(song);
                 Ok(())
             },
             |view, song, cx| {

@@ -1,5 +1,7 @@
 use super::*;
-use crate::providers::{Credentials, Home, HomeItem, HomeSection, SpotifySessionCredentials};
+use crate::providers::{
+    Credentials, Home, HomeItem, HomeSection, HomeUpdate, SpotifySessionCredentials,
+};
 
 const LIVE_GUEST_PROFILE: &str = "MEDIADEKA_TEST_LIVE_GUEST_PROFILE";
 
@@ -625,7 +627,7 @@ fn soundcloud_partial_refresh_preserves_activity_until_successful_empty_response
         let reply = request.account_home(
             &store,
             session.clone(),
-            Ok(providers::HomeUpdate::SoundCloud(Box::new(update))),
+            Ok(HomeUpdate::SoundCloud(Box::new(update))),
         );
         assert!(state.finish(&request, reply));
         let content = &state.home_view().unwrap().0.content;

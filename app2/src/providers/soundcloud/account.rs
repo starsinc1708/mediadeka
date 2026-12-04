@@ -86,7 +86,7 @@ pub(in crate::providers) fn restore(
     credentials: &mut Credentials,
     cancelled: &AtomicBool,
 ) -> Result<Session, ProviderError> {
-    restore_credentials(credentials, cancelled, |_| Ok(None))
+    restore_credentials(credentials, None, cancelled, |_| Ok(None))
 }
 
 pub(in crate::providers) fn restore_in_profile(
@@ -95,7 +95,7 @@ pub(in crate::providers) fn restore_in_profile(
     directory: &Path,
     cancelled: &AtomicBool,
 ) -> Result<Session, ProviderError> {
-    let session = restore_credentials(credentials, cancelled, |expired| {
+    restore_credentials(credentials, Some(previous), cancelled, |expired| {
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         return browser::renew(directory, expired, cancelled);
         #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
@@ -103,8 +103,7 @@ pub(in crate::providers) fn restore_in_profile(
             let _ = (directory, expired);
             Ok(None)
         }
-    })?;
-    confirm_restored_profile(session, previous)
+    })
 }
 
 fn confirm_restored_profile(
@@ -135,14 +134,18 @@ pub(crate) fn clear_browser_session(
 
 fn restore_credentials(
     credentials: &mut Credentials,
+    previous: Option<&Profile>,
     cancelled: &AtomicBool,
     renew: impl FnOnce(&str) -> Result<Option<String>, ProviderError>,
 ) -> Result<Session, ProviderError> {
     let agent = agent();
     restore_with(
         credentials,
+        previous,
         cancelled,
-        |token, client_id| get_with_cancelled(&agent, "/me", token, client_id, Some(cancelled)),
+        |token, client_id, cancelled| {
+            get_with_cancelled(&agent, "/me", token, client_id, Some(cancelled))
+        },
         || discover_client_id(cancelled),
         renew,
     )
@@ -150,12 +153,13 @@ fn restore_credentials(
 
 fn restore_with(
     credentials: &mut Credentials,
+    previous: Option<&Profile>,
     cancelled: &AtomicBool,
-    mut verify: impl FnMut(&str, &str) -> Result<Value, ProviderError>,
+    mut verify: impl FnMut(&str, &str, &AtomicBool) -> Result<Value, ProviderError>,
     discover: impl FnOnce() -> Result<String, ProviderError>,
     renew: impl FnOnce(&str) -> Result<Option<String>, ProviderError>,
 ) -> Result<Session, ProviderError> {
-    let Credentials::SoundCloud { token, client_id } = credentials else {
+    let Credentials::SoundCloud { token, client_id } = &*credentials else {
         unreachable!()
     };
     check_cancelled(cancelled)?;
@@ -166,7 +170,8 @@ fn restore_with(
         ));
     }
 
-    let mut response = verify(token, client_id);
+    let mut verified_client = client_id.clone();
+    let mut response = verify(token, client_id, cancelled);
     check_cancelled(cancelled)?;
     if response
         .as_ref()
@@ -176,29 +181,42 @@ fn restore_with(
         check_cancelled(cancelled)?;
         let current_client = discovered?;
         if current_client != *client_id {
-            response = verify(token, &current_client);
+            response = verify(token, &current_client, cancelled);
             check_cancelled(cancelled)?;
-            *client_id = current_client;
+            verified_client = current_client;
         }
     }
-    if response
-        .as_ref()
-        .is_err_and(|error| error.kind == ErrorKind::Expired)
+
+    let mut verified_token = token.clone();
+    if previous.is_some()
+        && response
+            .as_ref()
+            .is_err_and(|error| error.kind == ErrorKind::Expired)
     {
-        let renewed = renew(token);
-        check_cancelled(cancelled)?;
-        if let Some(new_token) = renewed?.filter(|new_token| new_token != token) {
-            *token = new_token;
-            response = verify(token, client_id);
-            check_cancelled(cancelled)?;
+        match renew(token) {
+            Ok(Some(candidate)) if candidate != *token => {
+                response = verify(&candidate, &verified_client, &AtomicBool::new(false));
+                verified_token = candidate;
+            }
+            result => {
+                check_cancelled(cancelled)?;
+                result?;
+            }
         }
     }
-    profile(
+    let session = profile(
         response.map_err(profile_error)?,
-        token.clone(),
-        client_id.clone(),
+        verified_token,
+        verified_client,
     )
-    .map_err(profile_error)
+    .map_err(profile_error)?;
+    let session = match previous {
+        Some(previous) => confirm_restored_profile(session, previous)?,
+        None => session,
+    };
+    *credentials = session.credentials.clone();
+    check_cancelled(cancelled)?;
+    Ok(session)
 }
 
 fn profile_error(error: ProviderError) -> ProviderError {

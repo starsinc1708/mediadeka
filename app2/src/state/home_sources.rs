@@ -1,17 +1,23 @@
 //! A single account or guest feed refresh, independent of the active session.
 
-use std::{ops::ControlFlow, sync::atomic::AtomicBool};
+use std::{
+    future::Future,
+    ops::ControlFlow,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 use async_channel::Sender;
 
 use crate::{
-    providers::{self, ErrorKind, Home, HomeUpdate, ProviderError, ProviderId, Session},
+    providers::{self, ErrorKind, Home, HomeUpdate, ProviderError, ProviderId},
     storage::{Account, Snapshot, Store, StoreError},
 };
 
 use super::{
-    ActiveSession, HomeContent, Intent, Issue, Request, home::read_snapshot, input_issue,
-    missing_account, recovery::restore_connection_with_receipt,
+    ActiveSession, HomeContent, Intent, Issue, Request,
+    home::read_snapshot,
+    input_issue, missing_account,
+    recovery::{RestoredConnection, restore_connection_with_receipt},
 };
 
 #[cfg(test)]
@@ -40,11 +46,6 @@ impl HomeSourceRequest {
         self.0.retire();
     }
 
-    fn connected_source_current(&self, store: &Store, account: &Account) -> Result<(), Issue> {
-        current_account(store, account.provider, Some(&account.profile.id))?;
-        self.0.check_cancelled()
-    }
-
     fn finish_connected_source(
         &self,
         store: &Store,
@@ -52,33 +53,49 @@ impl HomeSourceRequest {
         result: Result<HomeUpdate, ProviderError>,
     ) -> Result<HomeSourceOutcome, Issue> {
         self.0.check_cancelled()?;
-        if result
+        let allow_revoked = result
             .as_ref()
-            .is_err_and(|error| error.kind == ErrorKind::Revoked)
-        {
+            .is_err_and(|error| error.kind == ErrorKind::Revoked);
+        if allow_revoked {
             store.forget_music_account(binding)?;
         }
+        if let Some(obsolete) = self.connected_source_obsolete(store, binding, allow_revoked)? {
+            return Ok(obsolete);
+        }
         let content = self.0.bound_home_content(store, binding, result);
-        self.connected_source_outcome(store, binding, content)
+        if let Some(obsolete) = self.connected_source_obsolete(store, binding, allow_revoked)? {
+            return Ok(obsolete);
+        }
+        content.map(HomeSourceOutcome::Content)
     }
 
-    fn connected_source_outcome(
+    fn connected_source_obsolete(
         &self,
         store: &Store,
         binding: &Account,
-        content: Result<HomeContent, Issue>,
-    ) -> Result<HomeSourceOutcome, Issue> {
-        let current = store.account(binding.provider, &binding.profile.id)?;
+        allow_revoked: bool,
+    ) -> Result<Option<HomeSourceOutcome>, Issue> {
         self.0.check_cancelled()?;
-        if current
-            .as_ref()
-            .is_none_or(|account| !account.same_binding(binding))
-        {
-            return Ok(HomeSourceOutcome::Obsolete {
+        if allow_revoked {
+            let current = store.account(binding.provider, &binding.profile.id)?;
+            if current
+                .as_ref()
+                .is_some_and(|account| account.same_binding(binding))
+            {
+                return Ok(None);
+            }
+            return Ok(Some(HomeSourceOutcome::Obsolete {
                 still_connected: current.is_some(),
-            });
+            }));
         }
-        content.map(HomeSourceOutcome::Content)
+        if store.account_binding_is_current(binding)? {
+            return Ok(None);
+        }
+        Ok(Some(HomeSourceOutcome::Obsolete {
+            still_connected: store
+                .account(binding.provider, &binding.profile.id)?
+                .is_some(),
+        }))
     }
 
     pub(crate) fn cached(
@@ -93,12 +110,18 @@ impl HomeSourceRequest {
             .as_ref()
             .map_or(ActiveSession::Guest, ActiveSession::from);
         let snapshot = read_snapshot(store, &session)?;
-        current_account(store, provider, profile)?;
+        let snapshot = if let Some(account) = account {
+            snapshot.filter(|_| store.account_binding_is_current(&account).unwrap_or(false))
+        } else {
+            current_account(store, provider, profile)?;
+            snapshot
+        };
         self.0.check_cancelled()?;
         Ok(snapshot)
     }
 
-    pub(crate) fn refresh(
+    #[cfg(test)]
+    fn refresh(
         &self,
         store: &Store,
         provider: ProviderId,
@@ -106,7 +129,7 @@ impl HomeSourceRequest {
     ) -> Result<HomeContent, Issue> {
         self.0.check_cancelled()?;
         let content = if let Some(account) = current_account(store, provider, profile)? {
-            self.0.restore_account_content(store, account)?.1
+            crate::runtime::wait(self.0.restore_account_content(store, account))?.1
         } else {
             let result = providers::guest_home(self.0.cancel_flag()).map(HomeUpdate::Complete);
             self.0.check_cancelled()?;
@@ -130,29 +153,24 @@ pub(crate) async fn refresh_connected_feed(
         provider,
         profile,
         Store::open_default,
-        |store, account, cancelled, receipt| {
-            restore_connection_with_receipt(store, account, cancelled, false, receipt)
+        |store, account, cancelled| async move {
+            restore_connection_with_receipt(&store, &account, cancelled, false).await
         },
     )
     .await
 }
 
-async fn refresh_connected_feed_with(
+async fn refresh_connected_feed_with<F>(
     request: HomeSourceRequest,
     cached: Option<Sender<Snapshot>>,
     provider: ProviderId,
     profile: String,
     open: impl FnOnce() -> Result<Store, StoreError> + Send + 'static,
-    restore: impl FnOnce(
-        &Store,
-        &Account,
-        &AtomicBool,
-        &mut Option<Account>,
-    ) -> Result<(Session, Account), Issue>
-    + Send
-    + 'static,
-) -> Result<HomeSourceOutcome, Issue> {
-    let require_fallback_binding = cached.is_none();
+    restore: impl FnOnce(Store, Account, Arc<AtomicBool>) -> F,
+) -> Result<HomeSourceOutcome, Issue>
+where
+    F: Future<Output = RestoredConnection>,
+{
     let prepare = request.clone();
     let (store, account) = crate::runtime::database()
         .spawn(move || {
@@ -170,34 +188,24 @@ async fn refresh_connected_feed_with(
         })
         .await?;
 
-    let account_request = request.clone();
-    let (store, account, restored, receipt) = crate::runtime::network()
-        .spawn(move || {
-            let mut receipt = None;
-            let restored = restore(
-                &store,
-                &account,
-                account_request.0.cancel_flag(),
-                &mut receipt,
-            );
-            (store, account, restored, receipt)
-        })
-        .await;
-
+    let (restored, receipt) =
+        restore(store.clone(), account.clone(), request.0.cancel_handle()).await;
     let check = request.clone();
     let (store, ready) = crate::runtime::database()
         .spawn(move || {
-            let ready = match check.0.prepare_restored_home(&store, &account, restored)? {
-                ControlFlow::Break((_, content)) if require_fallback_binding => {
-                    ControlFlow::Break(check.connected_source_outcome(
-                        &store,
-                        receipt.as_ref().unwrap_or(&account),
-                        Ok(content),
-                    )?)
-                }
+            let binding = receipt.as_ref().unwrap_or(&account);
+            let allow_revoked =
+                matches!(&restored, Err(Issue::Provider(error)) if error.kind == ErrorKind::Revoked);
+            if let Some(obsolete) =
+                check.connected_source_obsolete(&store, binding, allow_revoked)?
+            {
+                return Ok((store, ControlFlow::Break(obsolete)));
+            }
+            let ready = match check.0.prepare_restored_home(&store, binding, restored)? {
                 ControlFlow::Break((_, content)) => {
-                    check.connected_source_current(&store, &account)?;
-                    ControlFlow::Break(HomeSourceOutcome::Content(content))
+                    let outcome =
+                        check.connected_source_obsolete(&store, binding, allow_revoked)?;
+                    ControlFlow::Break(outcome.unwrap_or(HomeSourceOutcome::Content(content)))
                 }
                 ControlFlow::Continue(ready) => ControlFlow::Continue(ready),
             };
@@ -626,7 +634,7 @@ mod tests {
                 provider,
                 "own".into(),
                 move || Ok(working_store),
-                move |store, account, cancelled, receipt| {
+                move |store, account, cancelled| async move {
                     assert!(account.same_binding(&original));
                     Connection::open(path).unwrap().execute(
                         "UPDATE account SET credential_ref='new' WHERE provider=?1 AND profile_id='own'",
@@ -634,18 +642,19 @@ mod tests {
                     ).unwrap();
                     if authoritative {
                         let current = store.preferred_account(provider).unwrap().unwrap();
-                        assert!(!current.same_binding(account));
+                        assert!(!current.same_binding(&account));
                         assert!(store.forget_music_account(&current).unwrap());
-                        return restore_connection_with_receipt(
-                            store, account, cancelled, false, receipt,
-                        );
+                        return restore_connection_with_receipt(&store, &account, cancelled, false)
+                            .await;
                     }
-                    *receipt = Some(account.clone());
-                    Err(ProviderError {
-                        kind: ErrorKind::Revoked,
-                        message: "Restore fixture".into(),
-                    }
-                    .into())
+                    (
+                        Err(ProviderError {
+                            kind: ErrorKind::Revoked,
+                            message: "Restore fixture".into(),
+                        }
+                        .into()),
+                        Some(account),
+                    )
                 },
             ))
         };

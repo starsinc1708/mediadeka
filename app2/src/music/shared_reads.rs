@@ -6,6 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use tokio::sync::Notify;
+
 use crate::{
     providers::{ErrorKind, ProviderError, ProviderId},
     telemetry::{self, CatalogRead},
@@ -18,6 +20,7 @@ struct Flight<K, T, P> {
     key: K,
     state: Mutex<FlightState<T, P>>,
     completed: Condvar,
+    ready: Notify,
 }
 
 struct FlightState<T, P> {
@@ -40,6 +43,24 @@ impl<K: Clone + Eq, T: Clone, P: Clone> SharedReads<K, T, P> {
         }
     }
 
+    fn join(&self, key: &K) -> (Arc<Flight<K, T, P>>, bool) {
+        let mut pending = lock(&self.pending);
+        if let Some(flight) = pending.iter().find(|flight| &flight.key == key) {
+            return (Arc::clone(flight), false);
+        }
+        let flight = Arc::new(Flight {
+            key: key.clone(),
+            state: Mutex::new(FlightState {
+                result: None,
+                progress: Vec::new(),
+            }),
+            completed: Condvar::new(),
+            ready: Notify::new(),
+        });
+        pending.push(Arc::clone(&flight));
+        (flight, true)
+    }
+
     pub(crate) fn read_with_progress(
         &self,
         key: &K,
@@ -49,23 +70,7 @@ impl<K: Clone + Eq, T: Clone, P: Clone> SharedReads<K, T, P> {
     ) -> ReadResult<T> {
         loop {
             check_cancelled(cancelled)?;
-            let (flight, leader) = {
-                let mut pending = lock(&self.pending);
-                if let Some(flight) = pending.iter().find(|flight| &flight.key == key) {
-                    (Arc::clone(flight), false)
-                } else {
-                    let flight = Arc::new(Flight {
-                        key: key.clone(),
-                        state: Mutex::new(FlightState {
-                            result: None,
-                            progress: Vec::new(),
-                        }),
-                        completed: Condvar::new(),
-                    });
-                    pending.push(Arc::clone(&flight));
-                    (flight, true)
-                }
-            };
+            let (flight, leader) = self.join(key);
             if leader {
                 let _active = telemetry::CatalogFlight::start();
                 let leader = Leader {
@@ -118,6 +123,43 @@ impl<K: Clone + Eq, T: Clone> SharedReads<K, T> {
     ) -> ReadResult<T> {
         self.read_with_progress(key, cancelled, |_| {}, |_| load())
     }
+
+    pub(crate) async fn read_async<F: Future<Output = ReadResult<T>>>(
+        &self,
+        key: &K,
+        cancelled: &AtomicBool,
+        load: impl FnOnce() -> F,
+    ) -> ReadResult<T> {
+        loop {
+            check_cancelled(cancelled)?;
+            let (flight, leader) = self.join(key);
+            if leader {
+                let _active = telemetry::CatalogFlight::start();
+                let leader = Leader {
+                    reads: self,
+                    flight,
+                };
+                let result = load().await.and_then(|value| {
+                    check_cancelled(cancelled)?;
+                    Ok(value)
+                });
+                lock(&leader.flight.state).result = Some(result.clone());
+                return result;
+            }
+
+            telemetry::joined_read();
+            loop {
+                let ready = flight.ready.notified();
+                check_cancelled(cancelled)?;
+                let result = lock(&flight.state).result.clone();
+                match result {
+                    Some(Err(error)) if error.kind == ErrorKind::Cancelled => break,
+                    Some(result) => return result,
+                    None => ready.await,
+                }
+            }
+        }
+    }
 }
 
 struct Leader<'a, K, T, P> {
@@ -132,6 +174,7 @@ impl<K, T, P> Drop for Leader<'_, K, T, P> {
             .result
             .get_or_insert_with(|| Err(cancelled_error()));
         self.flight.completed.notify_all();
+        self.flight.ready.notify_waiters();
     }
 }
 

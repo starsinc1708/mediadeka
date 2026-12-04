@@ -1,11 +1,16 @@
 use std::{
     collections::BTreeMap,
-    sync::atomic::{AtomicBool, Ordering},
+    future::Future,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use crate::{
     providers::{self, ProviderError, ProviderId},
+    runtime,
     storage::{Account, Store, StoreError},
 };
 
@@ -36,31 +41,73 @@ pub(crate) struct ConnectionCheck {
 }
 
 impl ConnectionMaintenance {
+    pub(crate) async fn poll_async(
+        &mut self,
+        store: &Store,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<Vec<ConnectionCheck>, StoreError> {
+        self.poll_async_with(store, cancelled, |store, account, cancelled| async move {
+            let (session, binding) =
+                restore_connection(&store, &account, Arc::clone(&cancelled), true).await?;
+            let expiry = session.credentials.renewal_deadline();
+            let replay_binding = binding.clone();
+            runtime::network()
+                .spawn_with(runtime::Priority::Background, move || {
+                    crate::music::likes::replay_pending(&store, &replay_binding, &cancelled);
+                })
+                .await;
+            Ok((expiry, binding))
+        })
+        .await
+    }
+
+    #[cfg(test)]
     pub(crate) fn poll(
         &mut self,
         store: &Store,
         cancelled: &AtomicBool,
     ) -> Result<Vec<ConnectionCheck>, StoreError> {
-        self.poll_with(store, cancelled, |store, account, cancelled| {
-            restore_connection(store, account, cancelled, true).map(|(session, _)| {
-                crate::music::likes::replay_pending(store, account, cancelled);
-                session.credentials.renewal_deadline()
-            })
-        })
+        runtime::wait(self.poll_async(
+            store,
+            Arc::new(AtomicBool::new(cancelled.load(Ordering::Relaxed))),
+        ))
     }
 
+    #[cfg(all(test, windows))]
     fn poll_with(
         &mut self,
         store: &Store,
         cancelled: &AtomicBool,
         mut check: impl FnMut(&Store, &Account, &AtomicBool) -> Result<Option<u64>, Issue>,
     ) -> Result<Vec<ConnectionCheck>, StoreError> {
+        let handle = Arc::new(AtomicBool::new(cancelled.load(Ordering::Relaxed)));
+        runtime::wait(self.poll_async_with(store, handle, |store, account, _| {
+            let result = check(&store, &account, cancelled);
+            std::future::ready(result.map(|expiry| (expiry, account)))
+        }))
+    }
+
+    async fn poll_async_with<F>(
+        &mut self,
+        store: &Store,
+        cancelled: Arc<AtomicBool>,
+        mut check: impl FnMut(Store, Account, Arc<AtomicBool>) -> F,
+    ) -> Result<Vec<ConnectionCheck>, StoreError>
+    where
+        F: Future<Output = Result<(Option<u64>, Account), Issue>>,
+    {
         let mut updates = Vec::new();
         for provider in ProviderId::ALL {
             if cancelled.load(Ordering::Relaxed) {
                 break;
             }
-            let Some(account) = store.preferred_account(provider)? else {
+            let lookup = store.clone();
+            let Some(account) = runtime::database()
+                .spawn_with(runtime::Priority::Background, move || {
+                    lookup.preferred_account(provider)
+                })
+                .await?
+            else {
                 self.accounts.remove(&provider);
                 continue;
             };
@@ -82,13 +129,23 @@ impl ConnectionMaintenance {
                 continue;
             }
 
-            let result = check(store, &account, cancelled);
+            let result = check(store.clone(), account.clone(), Arc::clone(&cancelled)).await;
+            if cancelled.load(Ordering::Relaxed) {
+                break;
+            }
             let now = Instant::now();
             match result {
-                Ok(expiry) => {
-                    let Some(current) = store.account(provider, &account.profile.id)? else {
+                Ok((expiry, current)) => {
+                    let lookup = store.clone();
+                    let expected = current.clone();
+                    if !runtime::database()
+                        .spawn_with(runtime::Priority::Background, move || {
+                            lookup.account_binding_is_current(&expected)
+                        })
+                        .await?
+                    {
                         continue;
-                    };
+                    }
                     *scheduled = Scheduled::new(
                         current.clone(),
                         now + normal_delay(expiry, providers::epoch_seconds()),
@@ -99,7 +156,16 @@ impl ConnectionMaintenance {
                     });
                 }
                 Err(Issue::Provider(error)) if error.needs_sign_in() => {
-                    if store.account(provider, &account.profile.id)?.as_ref() == Some(&account) {
+                    let lookup = store.clone();
+                    let expected = account.clone();
+                    if runtime::database()
+                        .spawn_with(runtime::Priority::Background, move || {
+                            lookup
+                                .account(provider, &expected.profile.id)
+                                .map(|current| current.as_ref() == Some(&expected))
+                        })
+                        .await?
+                    {
                         scheduled.next = None;
                         scheduled.terminal = Some(error.clone());
                         updates.push(ConnectionCheck {

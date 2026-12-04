@@ -154,14 +154,21 @@ fn verify_finish(ending: Finish, send_preview: bool) {
             provider,
             profile_id,
             move || Ok(working_store),
-            move |_, account, cancelled, _| {
-                let session = providers::restore(
-                    provider,
-                    &account.profile,
-                    &mut first_credentials,
-                    cancelled,
-                )?;
-                Ok((session, account.clone()))
+            move |_, account, cancelled| {
+                network().spawn(move || {
+                    let result = providers::restore(
+                        provider,
+                        &account.profile,
+                        &mut first_credentials,
+                        &cancelled,
+                    );
+                    (
+                        result
+                            .map(|session| (session, account.clone()))
+                            .map_err(Issue::from),
+                        Some(account),
+                    )
+                })
             },
         ));
         done.send(result).unwrap();
@@ -269,11 +276,22 @@ fn verify_finish(ending: Finish, send_preview: bool) {
             provider,
             profile.id.clone(),
             move || Ok(working_store),
-            move |_, account, cancelled, _| {
-                assert!(account.same_binding(&expected));
-                let session =
-                    providers::restore(provider, &account.profile, &mut credentials, cancelled)?;
-                Ok((session, account.clone()))
+            move |_, account, cancelled| {
+                network().spawn(move || {
+                    assert!(account.same_binding(&expected));
+                    let result = providers::restore(
+                        provider,
+                        &account.profile,
+                        &mut credentials,
+                        &cancelled,
+                    );
+                    (
+                        result
+                            .map(|session| (session, account.clone()))
+                            .map_err(Issue::from),
+                        Some(account),
+                    )
+                })
             },
         ))
         .unwrap_or_else(|issue| panic!("replacement Home refresh failed: {issue:?}"));

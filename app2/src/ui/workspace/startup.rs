@@ -48,7 +48,7 @@ impl MainView {
         let request = self.state.begin(Intent::Startup);
         cx.spawn_in(window, async move |view, cx| {
             let work = request.clone();
-            let local = crate::runtime::disk()
+            let local = crate::runtime::database()
                 .spawn(move || {
                     let store = Store::open_default()?;
                     let preview = work.home_preview(&store);
@@ -131,10 +131,7 @@ impl MainView {
                         view.sync_home_sources(cx);
                         if view.state.accepts(&request) {
                             cx.spawn(async move |view, cx| {
-                                let work = request.clone();
-                                let screen = crate::runtime::network()
-                                    .spawn(move || work.run(&store))
-                                    .await;
+                                let screen = request.run_async(&store).await;
                                 let _ =
                                     view.update(cx, |view, cx| view.finish(&request, screen, cx));
                             })

@@ -1,6 +1,6 @@
 param(
     [ValidateNotNullOrEmpty()]
-    [ValidateSet('Navigation', 'Playback', 'Video', 'TorrServerVideo', 'Prefetch', 'AudioPrefetch', 'Lifecycle')]
+    [ValidateSet('Navigation', 'Playback', 'Video', 'TorrServerVideo', 'Prefetch', 'AudioPrefetch', 'Lifecycle', 'Executors')]
     [string[]]$Scenario = @('Navigation', 'Playback', 'Prefetch', 'Lifecycle'),
     [string]$Mpv,
     [string]$Output
@@ -111,6 +111,19 @@ if ($Scenario -contains 'Lifecycle') {
     $cases += @{
         Name = 'shutdown-write'
         Test = 'ui::workspace::startup::tests::native_shutdown_defers_when_a_local_write_outlasts_the_grace'
+        Environment = @{}
+    }
+}
+
+if ($Scenario -contains 'Executors') {
+    $cases += @{
+        Name = 'connection-routes'
+        Test = 'ui::login::tests::native_transitions::startup_refresh_and_reconnect_use_the_native_routes'
+        Environment = @{}
+    }
+    $cases += @{
+        Name = 'lyrics-executors'
+        Test = 'ui::lyrics::acceptance::contention::native_lyrics_publish_after_writer_contention_without_occupying_network'
         Environment = @{}
     }
 }

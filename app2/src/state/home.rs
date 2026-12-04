@@ -1,7 +1,5 @@
 use crate::{
-    providers::{
-        ErrorKind, Home, HomeUpdate, ProviderError, ProviderId, Session, SoundCloudUpdate,
-    },
+    providers::{ErrorKind, Home, HomeUpdate, ProviderError, ProviderId, SoundCloudUpdate},
     storage::{Account, Snapshot, Store, StoreError},
 };
 
@@ -39,10 +37,11 @@ impl Request {
         )
     }
 
+    #[cfg(test)]
     pub(super) fn account_home(
         &self,
         store: &Store,
-        session: Session,
+        session: crate::providers::Session,
         result: Result<HomeUpdate, ProviderError>,
     ) -> Screen {
         self.home(store, ActiveSession::from(session), result)

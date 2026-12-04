@@ -25,6 +25,7 @@ use gpui::{
 use crate::{
     music::lyrics::{self, Lyrics, LyricsVersions, Source},
     playback::{QueueEntry, SoundSource},
+    runtime,
     storage::Store,
 };
 
@@ -350,15 +351,16 @@ impl LyricsView {
         let sound = self.sound;
         self.load = Some(Job::run(
             cx,
-            move |flag, sender| {
-                let store = Store::open_default().map_err(|error| error.to_string())?;
+            move |flag, sender| async move {
+                let store = open_store().await?;
                 let mut emit = |text| {
-                    let _ = sender.send_blocking(text);
+                    let _ = sender.try_send(text);
                 };
                 if retry {
-                    lyrics::reload(&store, &entry, sound.as_ref(), source, flag, &mut emit)
+                    lyrics::reload(&store, &entry, sound.as_ref(), source, flag, &mut emit).await
                 } else {
-                    lyrics::load(&store, &entry, sound.as_ref(), source, flag, &mut emit)
+                    lyrics::load_async(&store, &entry, sound.as_ref(), source, flag, &mut emit)
+                        .await
                 }
             },
             |view, text, cx| {
@@ -516,15 +518,25 @@ impl LyricsView {
     }
 }
 
+async fn open_store() -> Result<Store, String> {
+    runtime::database()
+        .spawn(|| Store::open_default().map_err(|error| error.to_string()))
+        .await
+}
+
 struct Job {
     cancelled: Arc<AtomicBool>,
     _task: Task<()>,
 }
 
 impl Job {
-    fn run<T: Send + 'static, O: Send + 'static>(
+    fn run<
+        T: Send + 'static,
+        O: Send + 'static,
+        F: Future<Output = Result<O, String>> + Send + 'static,
+    >(
         cx: &mut Context<LyricsView>,
-        work: impl FnOnce(&AtomicBool, async_channel::Sender<T>) -> Result<O, String> + Send + 'static,
+        work: impl FnOnce(Arc<AtomicBool>, async_channel::Sender<T>) -> F + 'static,
         receive: impl Fn(&mut LyricsView, T, &mut Context<LyricsView>) + 'static,
         finish: impl FnOnce(&mut LyricsView, Result<O, String>, &mut Context<LyricsView>) + 'static,
     ) -> Self {
@@ -533,9 +545,7 @@ impl Job {
         let task = cx.spawn(async move |view, cx| {
             let (tx, rx) = async_channel::unbounded();
             let flag = Arc::clone(&check);
-            let worker = cx
-                .background_executor()
-                .spawn(crate::runtime::network().spawn(move || work(&flag, tx)));
+            let worker = cx.background_executor().spawn(work(flag, tx));
             while let Ok(update) = rx.recv().await {
                 if check.load(Ordering::Relaxed)
                     || view

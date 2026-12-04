@@ -1,12 +1,12 @@
 use std::{
     cmp::Reverse,
+    future::{Future, poll_fn},
     path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc,
     },
-    thread,
+    task::Poll,
     time::Duration,
 };
 
@@ -14,7 +14,8 @@ use crate::{
     music::{ObjectKind, ObjectRef, links, region, service::cached_links, sound},
     playback::{QueueEntry, SoundSource},
     playlist::Media,
-    providers::{ProviderId, lrclib, lyrics as native},
+    providers::{Credentials, ProviderId, lrclib, lyrics as native},
+    runtime::{self, Priority},
     storage::{Account, LyricsSnapshotSave, Store},
 };
 
@@ -92,9 +93,9 @@ impl Request {
         }
     }
 
-    fn fetch(
+    fn fetch_remote(
         &self,
-        store: &Store,
+        credentials: Option<Credentials>,
         recording: &Recording,
         cancelled: &AtomicBool,
     ) -> Result<Lookup, String> {
@@ -102,24 +103,16 @@ impl Request {
             return Ok(Lookup::Indeterminate);
         }
         match self {
-            Self::Local(path) => Ok(local::read(path).map_or(Lookup::Indeterminate, |versions| {
-                Lookup::Found(versions, None)
-            })),
+            Self::Local(_) => unreachable!("local lyrics use the disk pool"),
             Self::Lrclib { youtube_title } => {
                 lrclib::fetch(recording, youtube_title.as_deref(), cancelled)
             }
             Self::LrcRed => lrc_red::fetch(recording, cancelled),
             Self::PublicYouTube { id, .. } => native::fetch_public_youtube(id, cancelled),
-            Self::Native {
-                reference, account, ..
-            } => {
-                let credentials = store.credentials(account).map_err(display)?;
-                let Some(credentials) = credentials.filter(native::supports) else {
+            Self::Native { reference, .. } => {
+                let Some(credentials) = credentials else {
                     return Ok(Lookup::Indeterminate);
                 };
-                if !store.lyrics_account_is_current(account).map_err(display)? {
-                    return Ok(Lookup::Indeterminate);
-                }
                 native::fetch(reference.provider, &credentials, &reference.id, cancelled).map(
                     |result| match result {
                         Some(versions) => {
@@ -134,17 +127,6 @@ impl Request {
                     },
                 )
             }
-        }
-    }
-
-    fn pending_key(&self, store: &Store, key: Option<&str>) -> Option<Key> {
-        match self {
-            Self::Local(path) => Some(Key::Local(path.clone(), local::revision(path))),
-            _ => key.map(|key| Key::Remote {
-                directory: store.directory().to_owned(),
-                account: self.account().cloned(),
-                key: key.to_owned(),
-            }),
         }
     }
 
@@ -193,12 +175,31 @@ fn native_keys(source: Source, id: &str, recording: &Recording) -> [Option<Strin
     ]
 }
 
+#[cfg(test)]
 pub(crate) fn load(
     store: &Store,
     entry: &QueueEntry,
     sound: Option<&SoundSource>,
     manual_source: Option<Source>,
     cancelled: &AtomicBool,
+    emit: impl FnMut(LyricsVersions),
+) -> Result<(), String> {
+    runtime::wait(load_async(
+        store,
+        entry,
+        sound,
+        manual_source,
+        Arc::new(AtomicBool::new(cancelled.load(Ordering::Relaxed))),
+        emit,
+    ))
+}
+
+pub(crate) async fn load_async(
+    store: &Store,
+    entry: &QueueEntry,
+    sound: Option<&SoundSource>,
+    manual_source: Option<Source>,
+    cancelled: Arc<AtomicBool>,
     emit: impl FnMut(LyricsVersions),
 ) -> Result<(), String> {
     load_requested(
@@ -210,14 +211,15 @@ pub(crate) fn load(
         Purpose::Current,
         emit,
     )
+    .await
 }
 
-pub(crate) fn reload(
+pub(crate) async fn reload(
     store: &Store,
     entry: &QueueEntry,
     sound: Option<&SoundSource>,
     manual_source: Option<Source>,
-    cancelled: &AtomicBool,
+    cancelled: Arc<AtomicBool>,
     emit: impl FnMut(LyricsVersions),
 ) -> Result<(), String> {
     load_requested(
@@ -229,15 +231,16 @@ pub(crate) fn reload(
         Purpose::Retry,
         emit,
     )
+    .await
 }
 
-pub(crate) fn prefetch(
+pub(crate) async fn prefetch(
     store: &Store,
     entry: &QueueEntry,
-    cancelled: &AtomicBool,
+    cancelled: Arc<AtomicBool>,
     emit: impl FnMut(LyricsVersions),
 ) -> Result<(), String> {
-    load_requested(store, entry, None, None, cancelled, Purpose::Upcoming, emit)
+    load_requested(store, entry, None, None, cancelled, Purpose::Upcoming, emit).await
 }
 
 #[cfg(feature = "capture")]
@@ -265,85 +268,99 @@ enum Purpose {
     Upcoming,
 }
 
-fn load_requested(
+async fn load_requested(
     store: &Store,
     entry: &QueueEntry,
     sound: Option<&SoundSource>,
     manual_source: Option<Source>,
-    cancelled: &AtomicBool,
+    cancelled: Arc<AtomicBool>,
     purpose: Purpose,
     mut emit: impl FnMut(LyricsVersions),
 ) -> Result<(), String> {
     if manual_source == Some(Source::Genius) || cancelled.load(Ordering::Relaxed) {
         return Ok(());
     }
-    let recording = Recording::from_entry(entry);
+    let recording = Arc::new(Recording::from_entry(entry));
     let origin = sound::recording(&entry.playlist, &entry.track);
     let sounding_provider = sound
         .and_then(|sound| sound.provider())
         .or_else(|| origin.as_ref().map(|reference| reference.provider));
-    let requests = requests(store, entry, origin, manual_source)?;
-    let now = http_cache::now();
-    store.purge_expired_lyrics(now).map_err(display)?;
+    let (cached, outstanding) = runtime::database()
+        .spawn({
+            let store = store.clone();
+            let entry = entry.clone();
+            let recording = Arc::clone(&recording);
+            let cancelled = Arc::clone(&cancelled);
+            move || {
+                let mut cached = Vec::new();
+                let outstanding = prepare_requests(
+                    &store,
+                    &entry,
+                    &recording,
+                    origin,
+                    manual_source,
+                    &cancelled,
+                    &mut cached,
+                );
+                (cached, outstanding)
+            }
+        })
+        .await;
     let mut selection = Selection::default();
-    let mut outstanding = Vec::with_capacity(requests.len());
-    'request: for request in requests {
+    for hit in cached {
         if cancelled.load(Ordering::Relaxed) {
             return Ok(());
         }
-        let [key, original] = request.cache_keys(&recording);
-        for lookup in [key.as_deref(), original.as_deref()].into_iter().flatten() {
-            if let Some(snapshot) = store
-                .lyrics_snapshot(lookup, request.account(), now)
-                .map_err(display)?
-            {
-                let fresh = snapshot.fresh && !snapshot.versions.needs_format_revalidation();
-                selection.consider(snapshot.versions, sounding_provider, &mut emit);
-                if fresh {
-                    continue 'request;
-                }
-                break;
-            }
+        let versions = hit.for_delivery(store).await?;
+        if cancelled.load(Ordering::Relaxed) {
+            return Ok(());
         }
-        outstanding.push((request, key));
+        if let Some(versions) = versions {
+            selection.consider(versions, sounding_provider, &mut emit);
+        }
+    }
+    if cancelled.load(Ordering::Relaxed) {
+        return Ok(());
     }
 
-    let mut error = None;
-    thread::scope(|scope| {
-        let (sender, receiver) = mpsc::channel();
-        for (request, key) in outstanding {
-            let sender = sender.clone();
-            let recording = &recording;
-            scope.spawn(move || {
+    let mut pending: Vec<_> = outstanding?
+        .into_iter()
+        .map(|(request, key)| {
+            let recording = Arc::clone(&recording);
+            let cancelled = Arc::clone(&cancelled);
+            Box::pin(async move {
                 let source = request.source();
-                let result = refresh(
-                    store,
-                    &request,
-                    key.as_deref(),
-                    recording,
-                    cancelled,
-                    purpose,
-                );
-                let _ = sender.send((source, result));
-            });
-        }
-        drop(sender);
-        for (source, result) in receiver {
-            if cancelled.load(Ordering::Relaxed) {
-                break;
-            }
-            match result {
-                Ok(Some(lyrics)) => {
-                    selection.consider(Arc::unwrap_or_clone(lyrics), sounding_provider, &mut emit);
+                let result = refresh(store, request, key, recording, &cancelled, purpose).await;
+                (source, result)
+            })
+        })
+        .collect();
+    let mut error = None;
+    while !pending.is_empty() && !cancelled.load(Ordering::Relaxed) {
+        let (source, result) = poll_fn(|cx| {
+            for (index, future) in pending.iter_mut().enumerate() {
+                if let Poll::Ready(result) = future.as_mut().poll(cx) {
+                    drop(pending.swap_remove(index));
+                    return Poll::Ready(result);
                 }
-                Ok(None) => {}
-                Err(message) if error.as_ref().is_none_or(|(other, _)| source < *other) => {
-                    error = Some((source, message));
-                }
-                Err(_) => {}
             }
+            Poll::Pending
+        })
+        .await;
+        if cancelled.load(Ordering::Relaxed) {
+            break;
         }
-    });
+        match result {
+            Ok(Some(lyrics)) => {
+                selection.consider(Arc::unwrap_or_clone(lyrics), sounding_provider, &mut emit);
+            }
+            Ok(None) => {}
+            Err(message) if error.as_ref().is_none_or(|(other, _)| source < *other) => {
+                error = Some((source, message));
+            }
+            Err(_) => {}
+        }
+    }
     if !cancelled.load(Ordering::Relaxed)
         && selection.best.is_none()
         && let Some((_, message)) = error
@@ -353,113 +370,295 @@ fn load_requested(
     Ok(())
 }
 
-fn refresh(
+struct CachedLyrics {
+    account: Option<Account>,
+    versions: LyricsVersions,
+}
+
+impl CachedLyrics {
+    async fn for_delivery(self, store: &Store) -> Result<Option<LyricsVersions>, String> {
+        let Self { account, versions } = self;
+        let Some(account) = account else {
+            return Ok(Some(versions));
+        };
+        let store = store.clone();
+        runtime::database()
+            .spawn(move || {
+                let current = store.lyrics_account_is_current(&account).map_err(display)?;
+                Ok(current.then_some(versions))
+            })
+            .await
+    }
+}
+
+fn prepare_requests(
     store: &Store,
-    request: &Request,
-    key: Option<&str>,
+    entry: &QueueEntry,
     recording: &Recording,
+    origin: Option<ObjectRef>,
+    manual_source: Option<Source>,
     cancelled: &AtomicBool,
+    cached: &mut Vec<CachedLyrics>,
+) -> Result<Vec<(Request, Option<String>)>, String> {
+    if cancelled.load(Ordering::Relaxed) {
+        return Ok(Vec::new());
+    }
+    let requests = requests(store, entry, origin, manual_source)?;
+    let now = http_cache::now();
+    store.purge_expired_lyrics(now).map_err(display)?;
+    let mut outstanding = Vec::with_capacity(requests.len());
+    'request: for request in requests {
+        if cancelled.load(Ordering::Relaxed) {
+            break;
+        }
+        let [key, original] = request.cache_keys(recording);
+        for lookup in [key.as_deref(), original.as_deref()].into_iter().flatten() {
+            if let Some(snapshot) = store
+                .lyrics_snapshot(lookup, request.account(), now)
+                .map_err(display)?
+            {
+                let fresh = snapshot.fresh && !snapshot.versions.needs_format_revalidation();
+                cached.push(CachedLyrics {
+                    account: request.account().cloned(),
+                    versions: snapshot.versions,
+                });
+                if fresh {
+                    continue 'request;
+                }
+                break;
+            }
+        }
+        outstanding.push((request, key));
+    }
+    Ok(outstanding)
+}
+
+async fn refresh(
+    store: &Store,
+    request: Request,
+    key: Option<String>,
+    recording: Arc<Recording>,
+    cancelled: &Arc<AtomicBool>,
     purpose: Purpose,
 ) -> Result<Option<Arc<LyricsVersions>>, String> {
-    let pending_key = request.pending_key(store, key);
-    let local_revision = match pending_key.as_ref() {
-        Some(Key::Local(_, revision)) => *revision,
-        _ => None,
-    };
-    let work = |foreground: &AtomicBool| {
-        if let Some(key) = key
-            && let Some(snapshot) = store
-                .lyrics_snapshot(key, request.account(), http_cache::now())
-                .map_err(display)?
-            && snapshot.fresh
-            && !snapshot.versions.needs_format_revalidation()
-        {
-            return Ok(Loaded {
-                text: Some(Arc::new(snapshot.versions)),
-                retain_for: None,
-            });
-        }
-        let found = match request {
-            Request::Local(_) => request.fetch(store, recording, cancelled),
-            _ => {
-                let Some(_slot) = NETWORK.acquire(request.source(), foreground, cancelled) else {
-                    return Ok(Loaded {
-                        text: None,
-                        retain_for: None,
-                    });
-                };
-                request.fetch(store, recording, cancelled)
-            }
-        }?;
-        let (mut versions, max_age) = match found {
-            Lookup::Found(versions, max_age) if versions.preferred().usable() => {
-                (versions, max_age)
-            }
-            Lookup::Missing(age) => {
-                let retain_for = age
-                    .and_then(|age| u64::try_from(age).ok())
-                    .map(|seconds| Duration::from_secs(seconds).min(ABSENCE_RETENTION));
-                return Ok(Loaded {
-                    text: None,
-                    retain_for,
-                });
-            }
-            _ => {
-                return Ok(Loaded {
-                    text: None,
-                    retain_for: None,
-                });
-            }
-        };
-        if cancelled.load(Ordering::Relaxed) {
-            return Ok(Loaded {
-                text: None,
-                retain_for: None,
-            });
-        }
-        versions.preferred.prepare();
-        let available = match key.zip(max_age) {
-            Some((key, age)) => {
-                store
-                    .save_lyrics_snapshot(key, request.account(), http_cache::now(), age, &versions)
-                    .map_err(display)?
-                    != LyricsSnapshotSave::AccountChanged
-            }
-            None => true,
-        };
-        let retain_for = match (request, local_revision) {
-            (Request::Local(path), Some(revision)) if local::revision(path) == Some(revision) => {
-                Some(LOCAL_RETENTION)
-            }
-            _ => None,
-        };
-        Ok(Loaded {
-            text: available.then(|| Arc::new(versions)),
-            retain_for,
-        })
-    };
     let foreground = purpose != Purpose::Upcoming;
+    let retry = purpose == Purpose::Retry;
+    if let Request::Local(path) = request {
+        return refresh_local(path, cancelled, foreground, retry).await;
+    }
+    let pending_key = key.as_ref().map(|key| Key::Remote {
+        directory: store.directory().to_owned(),
+        account: request.account().cloned(),
+        key: key.clone(),
+    });
+    let request = Arc::new(request);
+    let work =
+        |foreground| fetch_and_save(store, &request, &key, &recording, cancelled, foreground);
     let loaded = match pending_key {
-        Some(key) => pending::read(key, cancelled, foreground, purpose == Purpose::Retry, work),
-        None => work(&AtomicBool::new(foreground)).map(|loaded| loaded.text),
+        Some(key) => pending::read(key, cancelled, foreground, retry, work).await,
+        None => work(Arc::new(AtomicBool::new(foreground)))
+            .await
+            .map(|loaded| loaded.text),
     };
     if cancelled.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    // A private fallback must never be returned through the shared public flight.
-    let loaded = match loaded {
-        Err(message) => request
-            .legacy_lyrics(store, recording, key)?
-            .ok_or(message)
-            .map(Some)?,
-        Ok(loaded) => loaded,
+    let loaded = if loaded.is_err() || request.account().is_some() {
+        let store = store.clone();
+        let cancelled = Arc::clone(cancelled);
+        runtime::database()
+            .spawn(move || {
+                if cancelled.load(Ordering::Relaxed) {
+                    return Ok(None);
+                }
+                let loaded = match loaded {
+                    Err(message) => request
+                        .legacy_lyrics(&store, &recording, key.as_deref())?
+                        .ok_or(message)
+                        .map(Some)?,
+                    Ok(loaded) => loaded,
+                };
+                if let Some(account) = request.account()
+                    && !store.lyrics_account_is_current(account).map_err(display)?
+                {
+                    return Ok(None);
+                }
+                Ok::<_, String>(loaded)
+            })
+            .await?
+    } else {
+        loaded?
     };
-    if let Some(account) = request.account()
-        && !store.lyrics_account_is_current(account).map_err(display)?
-    {
-        return Ok(None);
-    }
     Ok(loaded.filter(|_| !cancelled.load(Ordering::Relaxed)))
+}
+
+async fn refresh_local(
+    path: PathBuf,
+    cancelled: &Arc<AtomicBool>,
+    foreground: bool,
+    retry: bool,
+) -> Result<Option<Arc<LyricsVersions>>, String> {
+    let (path, revision) = runtime::disk()
+        .spawn(move || {
+            let revision = local::revision(&path);
+            (path, revision)
+        })
+        .await;
+    pending::read(
+        Key::Local(path.clone(), revision),
+        cancelled,
+        foreground,
+        retry,
+        |_| {
+            let cancelled = Arc::clone(cancelled);
+            runtime::disk().spawn(move || {
+                let text = if cancelled.load(Ordering::Relaxed) {
+                    None
+                } else {
+                    local::read(&path)
+                        .filter(|versions| versions.preferred().usable())
+                        .map(|mut versions| {
+                            versions.preferred.prepare();
+                            Arc::new(versions)
+                        })
+                };
+                let retain_for = revision
+                    .filter(|revision| local::revision(&path) == Some(*revision))
+                    .map(|_| LOCAL_RETENTION)
+                    .filter(|_| text.is_some());
+                Ok(Loaded { text, retain_for })
+            })
+        },
+    )
+    .await
+}
+
+enum Refresh {
+    Ready(Loaded),
+    Fetch(Option<Credentials>),
+}
+
+fn prepare_refresh(
+    store: &Store,
+    request: &Request,
+    key: Option<&str>,
+    cancelled: &AtomicBool,
+) -> Result<Refresh, String> {
+    if cancelled.load(Ordering::Relaxed) {
+        return Ok(Refresh::Ready(Loaded::empty()));
+    }
+    if let Some(key) = key
+        && let Some(snapshot) = store
+            .lyrics_snapshot(key, request.account(), http_cache::now())
+            .map_err(display)?
+        && snapshot.fresh
+        && !snapshot.versions.needs_format_revalidation()
+    {
+        return Ok(Refresh::Ready(Loaded {
+            text: Some(Arc::new(snapshot.versions)),
+            retain_for: None,
+        }));
+    }
+    let credentials = if let Some(account) = request.account() {
+        let credentials = store.credentials(account).map_err(display)?;
+        let Some(credentials) = credentials.filter(native::supports) else {
+            return Ok(Refresh::Ready(Loaded::empty()));
+        };
+        if !store.lyrics_account_is_current(account).map_err(display)? {
+            return Ok(Refresh::Ready(Loaded::empty()));
+        }
+        Some(credentials)
+    } else {
+        None
+    };
+    Ok(Refresh::Fetch(credentials))
+}
+
+async fn fetch_and_save(
+    store: &Store,
+    request: &Arc<Request>,
+    key: &Option<String>,
+    recording: &Arc<Recording>,
+    cancelled: &Arc<AtomicBool>,
+    foreground: Arc<AtomicBool>,
+) -> Result<Loaded, String> {
+    let prepared = runtime::database()
+        .spawn({
+            let store = store.clone();
+            let request = Arc::clone(request);
+            let key = key.clone();
+            let cancelled = Arc::clone(cancelled);
+            move || prepare_refresh(&store, &request, key.as_deref(), &cancelled)
+        })
+        .await?;
+    let credentials = match prepared {
+        Refresh::Ready(loaded) => return Ok(loaded),
+        Refresh::Fetch(credentials) => credentials,
+    };
+    let Some(slot) = NETWORK
+        .acquire(request.source(), &foreground, cancelled)
+        .await
+    else {
+        return Ok(Loaded::empty());
+    };
+    let priority = if foreground.load(Ordering::Relaxed) {
+        Priority::Interactive
+    } else {
+        Priority::Background
+    };
+    let found = runtime::network()
+        .spawn_with(priority, {
+            let request = Arc::clone(request);
+            let recording = Arc::clone(recording);
+            let cancelled = Arc::clone(cancelled);
+            move || {
+                let _slot = slot;
+                request.fetch_remote(credentials, &recording, &cancelled)
+            }
+        })
+        .await?;
+    let (mut versions, max_age) = match found {
+        Lookup::Found(versions, max_age) if versions.preferred().usable() => (versions, max_age),
+        Lookup::Missing(age) => {
+            let retain_for = age
+                .and_then(|age| u64::try_from(age).ok())
+                .map(|seconds| Duration::from_secs(seconds).min(ABSENCE_RETENTION));
+            return Ok(Loaded {
+                text: None,
+                retain_for,
+            });
+        }
+        _ => return Ok(Loaded::empty()),
+    };
+    if cancelled.load(Ordering::Relaxed) {
+        return Ok(Loaded::empty());
+    }
+    versions.preferred.prepare();
+    let available = if let Some((key, age)) = key.clone().zip(max_age) {
+        let store = store.clone();
+        let account = request.account().cloned();
+        let cancelled = Arc::clone(cancelled);
+        let (available, prepared) = runtime::database()
+            .spawn(move || {
+                if cancelled.load(Ordering::Relaxed) {
+                    return Ok((false, versions));
+                }
+                let available = store
+                    .save_lyrics_snapshot(&key, account.as_ref(), http_cache::now(), age, &versions)
+                    .map_err(display)?
+                    != LyricsSnapshotSave::AccountChanged;
+                Ok::<_, String>((available, versions))
+            })
+            .await?;
+        versions = prepared;
+        available
+    } else {
+        true
+    };
+    Ok(Loaded {
+        text: available.then(|| Arc::new(versions)),
+        retain_for: None,
+    })
 }
 
 fn requests(
@@ -699,6 +898,97 @@ mod tests {
         entry.track.media = None;
         entry.playlist = PlaylistKey::Local(1);
         assert_eq!(load_cached(&entry), "Literal search");
+    }
+
+    #[test]
+    fn private_snapshot_prepared_before_rebind_is_discarded_at_delivery() {
+        let profile = tempfile::tempdir().unwrap();
+        let store = Store::open(profile.path()).unwrap();
+        let peer = rusqlite::Connection::open(profile.path().join("mediadeka.sqlite3")).unwrap();
+        let provider = ProviderId::YandexMusic;
+        peer.execute(
+            "INSERT INTO account VALUES (?1, 'profile', 'Fixture', ?2, 'old')",
+            [
+                provider.as_str(),
+                r#"{"home":true,"profile_selection":false,"device_code":false}"#,
+            ],
+        )
+        .unwrap();
+        peer.execute(
+            "INSERT INTO account_source VALUES (?1, 'profile')",
+            [provider.as_str()],
+        )
+        .unwrap();
+
+        let source = Source::YandexMusic;
+        let entry = QueueEntry {
+            playlist: PlaylistKey::Source {
+                provider,
+                profile: Some("profile".into()),
+                id: "liked".into(),
+            },
+            playlist_revision: None,
+            index: 0,
+            recommendations: Vec::new(),
+            track: PlaylistTrack {
+                id: "1234".into(),
+                title: "Synthetic track".into(),
+                artist: "Synthetic artist".into(),
+                artists: Vec::new(),
+                artist_credits: Vec::new(),
+                album_ref: None,
+                album: None,
+                artwork: None,
+                added: None,
+                duration: Some(60),
+                media: None,
+            },
+        };
+        let account = store.account(provider, "profile").unwrap().unwrap();
+        let versions = LyricsVersions::from_source(
+            parse_lrc(source, "[00:01.00]Private fixture").unwrap(),
+            None,
+        );
+        assert_eq!(
+            store
+                .save_lyrics_snapshot(
+                    &native_key(source, "1234").unwrap(),
+                    Some(&account),
+                    http_cache::now(),
+                    600,
+                    &versions,
+                )
+                .unwrap(),
+            LyricsSnapshotSave::Stored
+        );
+
+        let prepare = || {
+            let mut cached = Vec::new();
+            let outstanding = prepare_requests(
+                &store,
+                &entry,
+                &Recording::from_entry(&entry),
+                sound::recording(&entry.playlist, &entry.track),
+                Some(source),
+                &AtomicBool::new(false),
+                &mut cached,
+            )
+            .unwrap();
+            assert!(outstanding.is_empty());
+            assert_eq!(cached.len(), 1);
+            cached.pop().unwrap()
+        };
+        assert_eq!(
+            runtime::wait(prepare().for_delivery(&store)).unwrap(),
+            Some(versions)
+        );
+        let hit = prepare();
+        peer.execute(
+            "UPDATE account SET credential_ref='new' WHERE provider=?1 AND profile_id='profile'",
+            [provider.as_str()],
+        )
+        .unwrap();
+        assert!(runtime::wait(hit.for_delivery(&store)).unwrap().is_none());
     }
 
     #[test]

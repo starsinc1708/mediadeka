@@ -8,7 +8,7 @@ use crate::{
         ActiveSession, ConnectionCheck, HomeContent, HomeSourceOutcome, HomeSourceRequest,
         HomeView, Issue,
     },
-    storage::{Snapshot, Store},
+    storage::Snapshot,
 };
 
 use super::MainView;
@@ -310,26 +310,12 @@ impl MainView {
                     query.provider,
                     profile,
                 ))
-            } else if !update_active
-                && query.provider == ProviderId::YouTubeMusic
-                && query.profile.is_none()
-            {
+            } else {
                 cx.background_executor().spawn(async move {
                     crate::state::refresh_guest_feed((*cached_request).clone(), sender)
                         .await
                         .map(HomeSourceOutcome::Content)
                 })
-            } else {
-                cx.background_executor().spawn(crate::runtime::network().spawn(move || {
-                    let store = Store::open_default().map_err(Issue::Storage)?;
-                    if !update_active && let Ok(Some(snapshot)) =
-                        cached_request.cached(&store, query.provider, query.profile.as_deref())
-                    {
-                        let _ = sender.try_send(snapshot);
-                    }
-                    drop(sender);
-                    cached_request.refresh(&store, query.provider, query.profile.as_deref()).map(HomeSourceOutcome::Content)
-                }))
             };
             if let Ok(snapshot) = receiver.recv().await {
                 let _ = view.update(cx, |view, cx| {

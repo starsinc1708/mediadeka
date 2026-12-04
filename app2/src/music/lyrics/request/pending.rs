@@ -2,11 +2,13 @@ use std::{
     collections::VecDeque,
     path::PathBuf,
     sync::{
-        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
+
+use tokio::sync::Notify;
 
 use crate::{
     music::lyrics::{Line, LyricsVersions, Source, Word, local},
@@ -14,7 +16,6 @@ use crate::{
     telemetry,
 };
 
-const CANCELLATION_POLL: Duration = Duration::from_millis(40);
 pub(super) const LOCAL_RETENTION: Duration = Duration::from_secs(30 * 60);
 pub(super) const ABSENCE_RETENTION: Duration = Duration::from_secs(15 * 60);
 const CACHE_LIMIT: usize = 128;
@@ -26,60 +27,58 @@ pub(super) static NETWORK: Network = Network::new();
 
 pub(super) struct Network {
     active: Mutex<[u8; SOURCE_COUNT]>,
-    free: Condvar,
+    free: Notify,
 }
 
 impl Network {
     const fn new() -> Self {
         Self {
             active: Mutex::new([0; SOURCE_COUNT]),
-            free: Condvar::new(),
+            free: Notify::const_new(),
         }
     }
 
-    pub(super) fn acquire(
-        &self,
+    pub(super) async fn acquire(
+        &'static self,
         source: Source,
         foreground: &AtomicBool,
         cancelled: &AtomicBool,
-    ) -> Option<Slot<'_>> {
-        // Queue warmup starts only when the source is idle. A current track
-        // may still make progress while a previous request finishes.
-        let limit = || {
-            if foreground.load(Ordering::Relaxed) {
-                CURRENT_REQUEST_LIMIT
-            } else {
-                1
-            }
-        };
+    ) -> Option<Slot> {
         let index = source as usize;
-        let mut active = lock(&self.active);
-        while active[index] >= limit() && !cancelled.load(Ordering::Relaxed) {
-            (active, _) = self
-                .free
-                .wait_timeout(active, CANCELLATION_POLL)
-                .unwrap_or_else(PoisonError::into_inner);
+        loop {
+            let free = self.free.notified();
+            {
+                let mut active = lock(&self.active);
+                if cancelled.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let limit = if foreground.load(Ordering::Relaxed) {
+                    CURRENT_REQUEST_LIMIT
+                } else {
+                    1
+                };
+                if active[index] < limit {
+                    active[index] += 1;
+                    return Some(Slot {
+                        network: self,
+                        index,
+                    });
+                }
+            }
+            free.await;
         }
-        if cancelled.load(Ordering::Relaxed) {
-            return None;
-        }
-        active[index] += 1;
-        Some(Slot {
-            network: self,
-            index,
-        })
     }
 }
 
-pub(super) struct Slot<'a> {
-    network: &'a Network,
+pub(super) struct Slot {
+    network: &'static Network,
     index: usize,
 }
 
-impl Drop for Slot<'_> {
+impl Drop for Slot {
     fn drop(&mut self) {
         lock(&self.network.active)[self.index] -= 1;
-        self.network.free.notify_all();
+        self.network.free.notify_waiters();
     }
 }
 
@@ -98,12 +97,21 @@ pub(super) struct Loaded {
     pub retain_for: Option<Duration>,
 }
 
+impl Loaded {
+    pub(super) fn empty() -> Self {
+        Self {
+            text: None,
+            retain_for: None,
+        }
+    }
+}
+
 type Result = std::result::Result<Option<Arc<LyricsVersions>>, String>;
 
 struct Flight {
-    foreground: AtomicBool,
+    foreground: Arc<AtomicBool>,
     outcome: Mutex<Option<Outcome>>,
-    ready: Condvar,
+    ready: Notify,
 }
 
 #[derive(Clone)]
@@ -132,12 +140,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub(super) fn read(
+pub(super) async fn read<F: Future<Output = std::result::Result<Loaded, String>>>(
     key: Key,
     cancelled: &AtomicBool,
     foreground: bool,
     retry_missing: bool,
-    load: impl FnOnce(&AtomicBool) -> std::result::Result<Loaded, String>,
+    load: impl FnOnce(Arc<AtomicBool>) -> F,
 ) -> Result {
     loop {
         if cancelled.load(Ordering::Relaxed) {
@@ -154,7 +162,7 @@ pub(super) fn read(
         };
         if leader {
             let leader = Leader { key: &key, flight };
-            let result = load(&leader.flight.foreground);
+            let result = load(Arc::clone(&leader.flight.foreground)).await;
             if cancelled.load(Ordering::Relaxed) {
                 return Ok(None);
             }
@@ -173,20 +181,18 @@ pub(super) fn read(
         }
 
         telemetry::joined_read();
-        let mut outcome = lock(&flight.outcome);
-        while outcome.is_none() && !cancelled.load(Ordering::Relaxed) {
-            (outcome, _) = flight
-                .ready
-                .wait_timeout(outcome, CANCELLATION_POLL)
-                .unwrap_or_else(PoisonError::into_inner);
+        loop {
+            let ready = flight.ready.notified();
+            if cancelled.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            match lock(&flight.outcome).clone() {
+                Some(Outcome::Complete(result)) => return result,
+                Some(Outcome::Cancelled) => break,
+                None => {}
+            }
+            ready.await;
         }
-        if cancelled.load(Ordering::Relaxed) {
-            return Ok(None);
-        }
-        if let Some(Outcome::Complete(result)) = outcome.as_ref() {
-            return result.clone();
-        }
-        // A caller still interested in this answer replaces a cancelled leader.
     }
 }
 
@@ -194,14 +200,14 @@ impl Requests {
     fn join(&mut self, key: &Key, foreground: bool) -> (Arc<Flight>, bool) {
         if let Some((_, flight)) = self.flights.iter().find(|(existing, _)| existing == key) {
             if foreground && !flight.foreground.swap(true, Ordering::Relaxed) {
-                NETWORK.free.notify_all();
+                NETWORK.free.notify_waiters();
             }
             return (Arc::clone(flight), false);
         }
         let flight = Arc::new(Flight {
-            foreground: AtomicBool::new(foreground),
+            foreground: Arc::new(AtomicBool::new(foreground)),
             outcome: Mutex::new(None),
-            ready: Condvar::new(),
+            ready: Notify::new(),
         });
         self.flights.push((key.clone(), Arc::clone(&flight)));
         (flight, true)
@@ -273,7 +279,7 @@ impl Drop for Leader<'_> {
             requests.flights.retain(|(key, _)| key != self.key);
         }
         lock(&self.flight.outcome).get_or_insert(Outcome::Cancelled);
-        self.flight.ready.notify_all();
+        self.flight.ready.notify_waiters();
     }
 }
 
@@ -282,6 +288,22 @@ mod tests {
     use super::*;
     use crate::music::lyrics::Lyrics;
     use std::{sync::mpsc, thread};
+
+    fn read(
+        key: Key,
+        cancelled: &AtomicBool,
+        foreground: bool,
+        retry_missing: bool,
+        load: impl FnOnce(&AtomicBool) -> std::result::Result<Loaded, String>,
+    ) -> Result {
+        crate::runtime::wait(super::read(
+            key,
+            cancelled,
+            foreground,
+            retry_missing,
+            |foreground| async move { load(&foreground) },
+        ))
+    }
 
     fn key(directory: &std::path::Path) -> Key {
         Key::Remote {
@@ -354,6 +376,39 @@ mod tests {
             let second = follower.join().unwrap().unwrap().unwrap();
             assert!(Arc::ptr_eq(&first, &second));
         });
+    }
+
+    #[test]
+    fn dropping_the_leader_allows_an_interested_follower_to_retry() {
+        use std::{
+            future::pending,
+            task::{Context, Poll, Waker},
+        };
+
+        let profile = tempfile::tempdir().unwrap();
+        let key = key(profile.path());
+        let cancel = AtomicBool::new(false);
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut leader = Box::pin(super::read(key.clone(), &cancel, false, false, |_| {
+            pending()
+        }));
+        assert!(leader.as_mut().poll(&mut cx).is_pending());
+
+        let mut follower = Box::pin(super::read(key, &cancel, true, false, |_| async {
+            Ok(Loaded {
+                text: Some(Arc::new(
+                    Lyrics::plain(Source::Lrclib, "Replacement").into(),
+                )),
+                retain_for: None,
+            })
+        }));
+        assert!(follower.as_mut().poll(&mut cx).is_pending());
+        drop(leader);
+
+        assert!(matches!(
+            follower.as_mut().poll(&mut cx),
+            Poll::Ready(Ok(Some(_)))
+        ));
     }
 
     #[test]

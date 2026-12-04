@@ -134,7 +134,7 @@ const SHUTDOWN_LOCAL_GRACE: Duration = Duration::from_secs(7);
 - Намерение изменить избранное записывается в `liked_remote_change` до
   сетевого вызова (`state=0`). Штатное завершение не обязано ждать сеть:
   незавершённое намерение переживает перезапуск и повторяется из
-  `ConnectionMaintenance::poll` после восстановления сессии; ошибка сети
+  `ConnectionMaintenance::poll_async` после восстановления сессии; ошибка сети
   оставляет его, отказ площадки удаляет.
 
 ## Data Flow

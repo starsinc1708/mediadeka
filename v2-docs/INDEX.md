@@ -11,7 +11,7 @@
 - [Обзор](architecture/overview.md) — слои и направление зависимостей.
 - [Границы модулей](architecture/module-boundaries.md) — домен, провайдеры, хранилище, UI; устранённый цикл `music ↔ providers` и оставшийся долг.
 - [Доменная модель](architecture/model.md) — общий словарь ниже провайдеров и единственные правила идентификаторов.
-- [Исполнители](runtime/executors.md) — GPUI foreground/background, blocking I/O.
+- [Исполнители](runtime/executors.md) — GPUI, пулы ввода-вывода и фазы восстановления.
 - [Завершение приложения](runtime/graceful-shutdown.md) — ожидание пользовательских записей.
 - [База данных](persistence/database.md) — SQLite, миграции, транзакции.
 - [Кэши](cache/architecture.md) — метаданные, изображения, аудио, бюджеты.
@@ -19,7 +19,7 @@
 ## Интеграции и безопасность
 
 - [Контракт провайдеров](integrations/provider-contract.md) — DTO, восстановление, ошибки.
-- [Авторизация](integrations/authentication.md) — ротация refresh-токенов.
+- [Авторизация](integrations/authentication.md) — восстановление привязки и ротация refresh-токенов.
 - [HTTP-транспорт](integrations/http-transport.md) — таймауты, rate limiting.
 - [OpenSubsonic](integrations/opensubsonic.md) — подключение к Navidrome, каталог и настольное воспроизведение.
 - [Spotify Connect](integrations/spotify-connect.md) — список устройств, перенос воспроизведения и громкость.
