@@ -98,6 +98,12 @@ impl MainView {
         } else {
             crate::tr!("action.listen")
         };
+        let jump = self.library_jump_control(33, cx);
+        let jump_width = if jump.is_some() {
+            ACTION_EDGE + ACTION_GAP
+        } else {
+            0.
+        };
         let actions = div()
             .flex()
             .items_center()
@@ -160,7 +166,8 @@ impl MainView {
                             view.play_local_group(PlaybackAction::Append, cx);
                         })),
                     )
-            });
+            })
+            .children(jump);
         let details = div()
             .text_size(px(13.))
             .text_color(detail_style::Ink::new(true, high_contrast).secondary)
@@ -177,7 +184,7 @@ impl MainView {
                     hero.play_size() + 2. * (ACTION_EDGE + ACTION_GAP)
                 } else {
                     0.
-                },
+                } + jump_width,
                 high_contrast,
             },
             cover,

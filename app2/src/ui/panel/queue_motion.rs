@@ -37,6 +37,7 @@ pub(super) struct QueueMotion {
     frame: Option<Instant>,
     entries: Option<(u64, usize)>,
     inserted: Vec<(Range<usize>, Instant)>,
+    flash: Option<(usize, Instant)>,
     pub exits: ExitingSpans,
     #[cfg(feature = "capture")]
     capture_time: Option<(Instant, Instant)>,
@@ -100,6 +101,9 @@ impl QueueMotion {
             self.offsets
                 .retain(|_, offset| offset.seen >= previous_frame);
         }
+        self.flash = self
+            .flash
+            .filter(|(_, started)| now.saturating_duration_since(*started) < MOTION.normal());
         self.drag = self.drag.filter(|drag| {
             dragging && drag.row.revision == revision && drag.row.current == current
         });
@@ -117,16 +121,34 @@ impl QueueMotion {
         }
     }
 
+    pub(super) fn flash(&mut self, id: usize, now: Instant) {
+        self.flash = Some((id, now));
+    }
+
     pub(super) fn appearance(&self, id: usize, now: Instant, reduced: bool) -> f32 {
         if reduced {
             return 1.;
         }
-        let Some((_, started)) = self.inserted.iter().find(|(ids, _)| ids.contains(&id)) else {
-            return 1.;
-        };
-        out_quad(
-            now.saturating_duration_since(*started).as_secs_f32() / MOTION.normal().as_secs_f32(),
-        )
+        let inserted = self
+            .inserted
+            .iter()
+            .find(|(ids, _)| ids.contains(&id))
+            .map_or(1., |(_, started)| {
+                out_quad(
+                    now.saturating_duration_since(*started).as_secs_f32()
+                        / MOTION.normal().as_secs_f32(),
+                )
+            });
+        let flashed = self
+            .flash
+            .filter(|(row, _)| *row == id)
+            .map_or(1., |(_, started)| {
+                out_quad(
+                    now.saturating_duration_since(started).as_secs_f32()
+                        / MOTION.normal().as_secs_f32(),
+                )
+            });
+        inserted.min(flashed)
     }
 
     pub(super) fn offset(&mut self, row: Row, now: Instant, reduced: bool) -> (Pixels, bool) {

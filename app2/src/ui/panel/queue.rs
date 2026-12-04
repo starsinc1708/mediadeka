@@ -3,8 +3,8 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{
-    AnyElement, Context, Div, DragMoveEvent, FocusHandle, FontWeight, KeyDownEvent, ListState,
-    Pixels, Role, Stateful, Window, div, list, prelude::*, px, rgb,
+    AnyElement, Context, Div, DragMoveEvent, FocusHandle, FontWeight, KeyDownEvent, ListOffset,
+    ListState, Pixels, Role, Stateful, Window, div, list, prelude::*, px, rgb,
 };
 use guise::{Icon, IconName};
 
@@ -152,6 +152,16 @@ impl MainView {
                 }))
         });
         let on_playlist = self.music_page() == Page::Playlist;
+        let jump = panel_icon_action(
+            "queue-jump-current",
+            crate::tr!("queue.jump-to-current"),
+            IconName::LocateFixed,
+            611,
+            self.glass_controls(cx),
+            true,
+        )
+        .tooltip(guise::tooltip(crate::tr!("queue.jump-to-current")))
+        .on_activate(cx.listener(|view, _, window, cx| view.queue_jump_to_current(window, cx)));
         let mut body = div()
             .id("right-panel-queue-body")
             .flex()
@@ -169,6 +179,7 @@ impl MainView {
                     .items_start()
                     .gap(px(fluid::space::XS))
                     .child(div().flex_1().min_w_0().child(self.autoplay_control(cx)))
+                    .child(jump)
                     .children(clear),
             )
             .children(self.queue_recommendation_controls(cx));
@@ -187,6 +198,27 @@ impl MainView {
             body = body.child(self.queue_rows(entries, on_playlist, cx));
         }
         body.into_any_element()
+    }
+
+    pub(super) fn queue_jump_to_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.player.read(cx).current_index() else {
+            return;
+        };
+        let Some(id) = self.player.read(cx).queued(index).map(|(id, _)| id) else {
+            return;
+        };
+        self.panel.queue_list.scroll_to(ListOffset {
+            item_ix: index,
+            offset_in_item: px(0.),
+        });
+        let mut motion = self.panel.queue_motion.borrow_mut();
+        let now = motion.now();
+        motion.flash(id, now);
+        drop(motion);
+        if let Some(focus) = self.panel.queue_focus.get(index).cloned() {
+            window.focus(&focus, cx);
+        }
+        cx.notify();
     }
 
     fn queue_rows(&self, count: usize, on_playlist: bool, cx: &Context<Self>) -> Stateful<Div> {

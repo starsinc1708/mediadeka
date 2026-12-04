@@ -54,6 +54,7 @@ fn request(library: &Library, visible: Range<usize>) -> PageRequest {
     PageRequest {
         range: chunk_window(&visible, generation.total),
         generation,
+        current: None,
         position: None,
         fallback: 0,
         ready: true,
@@ -324,6 +325,7 @@ fn failed_first_page_preserves_the_saved_key_and_offset_until_retry() {
     let request = PageRequest {
         generation: removed,
         range: 0..24,
+        current: None,
         position: Some(position),
         fallback: 16,
         ready: true,
@@ -531,4 +533,85 @@ fn revoked_playlist_scope_rejects_stale_click_and_failed_replacement() {
             assert!(library.row_rank(&first).is_none());
         })
         .unwrap();
+}
+
+fn liked_track(id: &str, provider: ProviderId) -> crate::playlist::PlaylistTrack {
+    crate::playlist::PlaylistTrack {
+        id: id.into(),
+        title: "Огни".into(),
+        artist: "Фонари".into(),
+        artists: Vec::new(),
+        artist_credits: Vec::new(),
+        album_ref: None,
+        album: Some("Дорога домой".into()),
+        artwork: None,
+        added: None,
+        duration: Some(200),
+        media: Some(crate::playlist::Media::Provider {
+            provider,
+            id: id.into(),
+        }),
+    }
+}
+
+fn merged_library() -> Library {
+    let spotify = ProviderId::Spotify;
+    let youtube = ProviderId::YouTubeMusic;
+    let mut library = Library {
+        sources: [
+            (
+                spotify,
+                super::super::Source {
+                    entries: source_entries(
+                        spotify,
+                        "profile",
+                        Collection::Liked(vec![liked_track("spotify-1", spotify)]),
+                    )
+                    .into(),
+                },
+            ),
+            (
+                youtube,
+                super::super::Source {
+                    entries: source_entries(
+                        youtube,
+                        "profile",
+                        Collection::Liked(vec![liked_track("youtube-1", youtube)]),
+                    )
+                    .into(),
+                },
+            ),
+        ]
+        .into(),
+        library_pages: Some(LibraryPages::default()),
+        ..Library::default()
+    };
+    library.publish_test_library_snapshot(false);
+    library
+}
+
+#[test]
+fn current_rank_finds_a_merged_row_by_any_member_key() {
+    let library = merged_library();
+    assert_eq!(library.row_len(), 1);
+    let keys: Vec<_> = library
+        .row_at(0)
+        .unwrap()
+        .entries()
+        .map(|entry| entry.key.clone())
+        .collect();
+    assert_eq!(keys.len(), 2);
+    for key in &keys {
+        assert_eq!(library.current_rank(key), Some(0));
+    }
+}
+
+#[test]
+fn current_rank_is_none_when_the_recording_is_outside_the_projection() {
+    let library = merged_library();
+    let outside = crate::music::library::EntryKey(
+        crate::music::library::Scope::Local,
+        crate::music::library::EntryId::Source("missing".into()),
+    );
+    assert_eq!(library.current_rank(&outside), None);
 }

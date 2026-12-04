@@ -1,7 +1,8 @@
 use gpui::{
-    AccessibleAction, AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, KeyDownEvent,
-    KeyboardButton, ListAlignment, ListOffset, ListState, Pixels, Point, Role, SharedString,
-    Stateful, Window, accesskit::ActionData, div, list, prelude::*, px, rgb,
+    AccessibleAction, Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div,
+    FocusHandle, FontWeight, IntoElement, KeyDownEvent, KeyboardButton, ListAlignment, ListOffset,
+    ListState, Pixels, Point, Role, SharedString, Stateful, Window, accesskit::ActionData, div,
+    list, prelude::*, px, rgb,
 };
 use guise::{Icon, IconName};
 use std::{collections::HashMap, ops::Range, rc::Rc};
@@ -11,7 +12,8 @@ use crate::{
     music::library::{
         EntryAction, EntryId, EntryKey, LibraryGroup, LibraryResults, LibraryRow, Scope,
     },
-    playback::{QueueEntry, can_resolve},
+    playback::{QueueEntry, Status, can_resolve},
+    playlist::PlaylistKey,
     storage::CollectionView,
     ui::{
         MainView,
@@ -23,7 +25,10 @@ use crate::{
             scrollbar::{ScrollChrome, ScrollSurface, scrollbar_element, with_list_height_hints},
             track_row,
         },
-        design_system::adaptive_layout::{AdaptiveContent, TrackColumns},
+        design_system::{
+            adaptive_layout::{AdaptiveContent, TrackColumns},
+            motion::MOTION,
+        },
         fluid_glass::{ShellGeometry, tokens as fluid},
         music::{PlaybackAction, QUEUE_CONTROL, detail::sticky_hero::scroll_to_hero_top},
         playlist::popup::MenuKind,
@@ -64,6 +69,10 @@ pub(super) struct LibraryList {
     layout: Layout,
     restoring_layout: bool,
     filter_exits: Option<HashMap<EntryKey, gpui::SpanId>>,
+    jump: Option<EntryKey>,
+    jump_flash: Option<(EntryKey, u64)>,
+    jump_serial: u64,
+    jump_focus: Option<FocusHandle>,
     pub(super) reflow: Reflow,
 }
 
@@ -100,6 +109,10 @@ impl Default for LibraryList {
             layout: Layout::Rows(TRACK_ROW_HEIGHT as u16),
             restoring_layout: false,
             filter_exits: None,
+            jump: None,
+            jump_flash: None,
+            jump_serial: 0,
+            jump_focus: None,
             reflow: Reflow::default(),
         }
     }
@@ -171,6 +184,11 @@ impl Library {
 
     pub(super) fn init(&mut self, location: LibraryLocation, cx: &Context<MainView>) {
         self.clear_projection_motion();
+        self.list.jump = None;
+        self.list.jump_flash = None;
+        if self.list.jump_focus.is_none() {
+            self.list.jump_focus = Some(cx.focus_handle());
+        }
         self.list.restoring_layout = true;
         self.list.pending = Some(location.scroll.clone());
         self.list.applied_anchor = None;
@@ -217,6 +235,8 @@ impl Library {
         loading: bool,
     ) {
         self.results = results;
+        self.list.jump = None;
+        self.list.jump_flash = None;
         self.selection.clear();
         self.selection_playlists_open = false;
         self.apply_results_position(position, loading);
@@ -335,6 +355,21 @@ impl Library {
         self.list.remember_scroll(self.row_len());
     }
 
+    pub(super) fn jump_to(&mut self, rank: usize, key: EntryKey) {
+        let item_ix = rank / self.list.layout.columns() + HEADER_ITEMS;
+        self.list.pending = None;
+        self.list.restoring_layout = false;
+        self.list.jump_serial = self.list.jump_serial.wrapping_add(1);
+        self.list.jump_flash = Some((key.clone(), self.list.jump_serial));
+        self.list.jump = Some(key.clone());
+        self.list.applied_anchor = Some((item_ix, key));
+        self.list.state.scroll_to(ListOffset {
+            item_ix,
+            offset_in_item: Pixels::ZERO,
+        });
+        self.list.remember_scroll(self.row_len());
+    }
+
     pub(super) fn reset_pending_row_offset(&mut self) {
         if let Some(position) = self.list.pending.as_mut() {
             position.offset.offset_in_item = Pixels::ZERO;
@@ -418,6 +453,45 @@ impl MainView {
 
     pub(super) fn shows_library_rows(&self) -> bool {
         matches!(self.music.collections.list.layout, Layout::Rows(_))
+    }
+
+    pub(super) fn library_current_key(&self, cx: &App) -> Option<EntryKey> {
+        if matches!(self.player_snapshot.status, Status::Idle) {
+            return None;
+        }
+        let entry = self.player.read(cx).current()?;
+        let scope = match &entry.playlist {
+            PlaylistKey::Local(_) => Scope::Local,
+            PlaylistKey::Source {
+                provider,
+                profile: Some(profile),
+                ..
+            }
+            | PlaylistKey::Station {
+                provider,
+                profile: Some(profile),
+                ..
+            } => Scope::Provider {
+                provider: *provider,
+                profile: profile.clone(),
+            },
+            _ => return None,
+        };
+        Some(EntryKey(scope, EntryId::Source(entry.track.id.clone())))
+    }
+
+    pub(super) fn library_jump_to_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.library_current_key(cx) else {
+            return;
+        };
+        let Some(rank) = self.music.collections.current_rank(&key) else {
+            return;
+        };
+        self.music.collections.jump_to(rank, key);
+        if let Some(focus) = self.music.collections.list.jump_focus.clone() {
+            window.focus(&focus, cx);
+        }
+        cx.notify();
     }
 
     pub(super) fn library_table(&self, width: f32, tracks: bool) -> Table {
@@ -1153,6 +1227,18 @@ impl MainView {
                     let _ = view.update(cx, |view, cx| activate(view, None, window, cx));
                 }
             });
+        let jump_focus = self
+            .music
+            .collections
+            .list
+            .jump
+            .as_ref()
+            .filter(|key| *key == &entry.key)
+            .and_then(|_| self.music.collections.list.jump_focus.clone());
+        let row_button = match jump_focus {
+            Some(focus) => row_button.track_focus(&focus.tab_index(order)),
+            None => row_button,
+        };
         let likes = track.map(|(key, track)| {
             div()
                 .flex()
@@ -1226,6 +1312,29 @@ impl MainView {
             row
         };
         let row = row_style.surface(row, current);
+        let flash = self
+            .music
+            .collections
+            .list
+            .jump_flash
+            .as_ref()
+            .filter(|(key, _)| key == &entry.key)
+            .map(|(_, serial)| *serial)
+            .filter(|_| {
+                !self.reduced_motion && !cx.reduce_motion() && !self.fluid_high_contrast(cx)
+            });
+        let row = match flash {
+            Some(serial) => {
+                let fill = row_style.fill();
+                row.with_animation(
+                    ("library-jump-flash", serial),
+                    Animation::new(MOTION.page()),
+                    move |row, progress| row.bg(fill.alpha(0.45 * (1. - progress))),
+                )
+                .into_any_element()
+            }
+            None => row.into_any_element(),
+        };
         painted_fragment(row, row_span, row_motion)
     }
 

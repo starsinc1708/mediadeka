@@ -347,6 +347,7 @@ impl MainView {
             .items_center()
             .gap(px(6.))
             .child(track_search)
+            .children(self.library_jump_control(29, cx))
             .child(self.track_source_filters(cx))
             .child(self.track_sort_menu(width, window, cx))
     }

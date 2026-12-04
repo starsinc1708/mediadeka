@@ -62,6 +62,7 @@ pub(super) struct LibraryPages {
     library_queue: Option<u64>,
     request: Option<Arc<PageRequest>>,
     chunks: BTreeMap<usize, Vec<LibraryRow>>,
+    current_row: Option<(EntryKey, Option<usize>)>,
     failure: Option<PageFailure>,
     restored_anchor: Option<(EntryKey, usize)>,
 }
@@ -93,6 +94,8 @@ impl LibraryPages {
         {
             return None;
         }
+        let stale_current =
+            self.current_row.as_ref().map(|(key, _)| key) != request.current.as_ref();
         self.cancel_read();
         if request.position.is_some() {
             return Some(Vec::new());
@@ -103,7 +106,7 @@ impl LibraryPages {
         let missing: Vec<_> = chunk_starts(&request.range)
             .filter(|start| !self.chunks.contains_key(start))
             .collect();
-        (!missing.is_empty()).then_some(missing)
+        (!missing.is_empty() || stale_current).then_some(missing)
     }
 
     fn finish_read(&mut self, token: &Arc<AtomicBool>) -> Option<Arc<PageRequest>> {
@@ -165,6 +168,7 @@ fn chunk_window(viewport: &Range<usize>, total: usize) -> Range<usize> {
 struct PageRequest {
     generation: Arc<LibraryGeneration>,
     range: Range<usize>,
+    current: Option<EntryKey>,
     position: Option<LibraryScroll>,
     fallback: usize,
     ready: bool,
@@ -175,6 +179,7 @@ impl PageRequest {
     fn matches(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.generation, &other.generation)
             && self.range == other.range
+            && self.current == other.current
             && match (&self.position, &other.position) {
                 (Some(a), Some(b)) => {
                     self.fallback == other.fallback
@@ -221,10 +226,15 @@ impl PageRequest {
                 self.generation.window(start..end).map(|rows| (start, rows))
             })
             .collect::<Result<_, _>>()?;
+        let current = match &self.current {
+            Some(key) => Some((key.clone(), self.generation.anchor_rank(key)?)),
+            None => None,
+        };
         Ok(Page {
             range,
             chunks,
             anchor: anchor.cloned().zip(rank),
+            current,
         })
     }
 }
@@ -233,6 +243,7 @@ struct Page {
     range: Range<usize>,
     chunks: BTreeMap<usize, Vec<LibraryRow>>,
     anchor: Option<(EntryKey, usize)>,
+    current: Option<(EntryKey, Option<usize>)>,
 }
 
 impl Library {
@@ -300,6 +311,14 @@ impl Library {
     fn mark_library_queue(&mut self, revision: u64) {
         if let Some(pages) = self.library_pages.as_mut() {
             pages.library_queue = Some(revision);
+        }
+    }
+
+    pub(super) fn current_rank(&self, key: &EntryKey) -> Option<usize> {
+        let pages = self.library_pages.as_ref()?;
+        match &pages.current_row {
+            Some((cached, rank)) if cached == key => *rank,
+            _ => self.row_rank(key),
         }
     }
 
@@ -372,6 +391,7 @@ impl Library {
             pages.chunks.retain(|start, _| page.range.contains(start));
         }
         pages.chunks.extend(page.chunks);
+        pages.current_row = page.current;
         if let Some(position) = request.position.as_ref() {
             pages.candidate = None;
             pages.actions = Arc::new(());
@@ -432,6 +452,7 @@ impl Library {
         let request = PageRequest {
             generation: Arc::new(generation),
             range: 0..FIRST_WINDOW,
+            current: None,
             fallback: self.absolute_index(position.offset),
             position: Some(position),
             ready: self.layout_ready(),
@@ -745,6 +766,7 @@ impl MainView {
         let display_ready = tab
             .collection_kind()
             .is_none_or(|kind| self.music.collection_views.layout_ready(kind));
+        let current = self.library_current_key(cx);
         let library = &mut self.music.collections;
         let visible = library.visible_window();
         let position = library.scroll();
@@ -765,6 +787,7 @@ impl MainView {
                 chunk_window(&range, generation.total)
             },
             generation,
+            current,
             position: replace.then_some(position),
             fallback: if replace { fallback } else { 0 },
             ready,

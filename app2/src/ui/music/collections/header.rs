@@ -1,15 +1,15 @@
 use gpui::{App, Context, Div, Pixels, Role, Window, accesskit::Live, div, prelude::*, px};
-use guise::{Button, IconName, Size, Variant};
+use guise::{Button, Icon, IconName, Size, Variant};
 
 use crate::ui::{
     MainView,
     assets::provider_mark,
     components::{
-        Activate,
+        Activate, button,
         content_state::{empty_state, error_state, loading_state, refresh_indicator},
         section_tab,
     },
-    design_system::controls::ControlVariant,
+    design_system::controls::{ControlState, ControlVariant},
     fluid_glass::tokens::text,
     labels::{counted, track_count},
     music::{heading, search_box, status},
@@ -296,6 +296,7 @@ impl MainView {
             .pt(px(12.))
             .gap(px(8.))
             .child(self.smart_playlist_detail(track_count(count), window, cx))
+            .children(self.library_jump_control(29, cx))
             .when(library.selection_len() > 0, |header| {
                 header.child(self.selection_actions(cx))
             })
@@ -529,6 +530,31 @@ impl MainView {
                         )
                     },
                 ),
+        )
+    }
+
+    pub(super) fn library_jump_control(
+        &self,
+        order: isize,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        let key = self.library_current_key(cx)?;
+        self.music.collections.current_rank(&key)?;
+        let label = crate::tr!("library.jump-to-current");
+        Some(
+            ControlVariant::GhostIcon
+                .paint(
+                    button("library-jump-current", label, order)
+                        .size(px(32.))
+                        .justify_center()
+                        .tooltip(guise::tooltip(label))
+                        .child(Icon::new(IconName::LocateFixed).pixel_size(px(17.))),
+                    self.glass_controls(cx),
+                    ControlState::default(),
+                )
+                .on_activate(cx.listener(|view, _, window, cx| {
+                    view.library_jump_to_current(window, cx);
+                })),
         )
     }
 
