@@ -7,7 +7,8 @@ use std::{
 
 use gpui::{
     AnyWindowHandle, AsyncApp, FrameEvent, FrameTimingCollector, InputEvent as _, KeyUpEvent,
-    Keystroke, WindowHandle, px,
+    Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollDelta,
+    ScrollWheelEvent, WindowHandle, point, px,
 };
 use mediadeka::{CaptureLayout, MainView};
 use serde_json::json;
@@ -15,7 +16,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SPI_GETCLIENTAREAANIMATION, SPI_SETCLIENTAREAANIMATION, SPIF_SENDCHANGE, SystemParametersInfoW,
 };
 
-use super::{Scene, draw, fail, native_dpi_change};
+use super::{
+    Scene, draw, fail, native_dpi_change,
+    sound::{accessibility, activate_accessibility, node},
+};
+
+const QUEUE_JUMP: &str = "queue-jump-current";
+const QUEUE_JUMP_LABEL: &str = "К текущему треку";
+const QUEUE_ENTRY: &str = "player-queue-entry";
 
 const ARTWORK: &str = "https://i.scdn.co/image/ab67616d00001e02815e5c079d7641d60b51825d";
 const CACHED_ARTWORK: &str =
@@ -95,6 +103,7 @@ pub(super) fn run(args: impl Iterator<Item = OsString>) -> gpui::Result<()> {
                 }
                 verify_live_motion(id, &output.join("live-motion"), cx).await?;
                 verify_mini_player(id, &output, cx).await?;
+                capture_queue_jump(id, &output, cx).await?;
                 anchor.update(cx, |_, window, _| window.remove_window())?;
                 Ok(())
             }
@@ -536,6 +545,259 @@ async fn verify_mini_player(id: i64, output: &Path, cx: &mut AsyncApp) -> gpui::
     mini.update(cx, |_, window, _| window.remove_window())?;
     raw.update(cx, |_, window, _| window.remove_window())?;
     Ok(())
+}
+
+async fn capture_queue_jump(id: i64, output: &Path, cx: &mut AsyncApp) -> gpui::Result<()> {
+    let directory = output.join("current-track");
+    fs::create_dir_all(&directory)?;
+    let scene = Scene {
+        reduced: false,
+        ..SCENES[0]
+    };
+    let window = cx.update(|cx| new_window(scene, cx))?;
+    let raw = AnyWindowHandle::from(window);
+    raw.update(cx, |_, window, _| native_dpi_change(window, scene))??
+        .apply();
+    window.update(cx, |view, window, cx| {
+        view.open_local_playlist_for_capture(id, window, cx)
+    })?;
+    let timer = cx.background_executor().clone();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while window
+        .update(cx, |view, _, _| view.playlist_status_for_capture())?
+        .is_none()
+    {
+        require(
+            Instant::now() < deadline,
+            "Локальный плейлист не загрузился для очереди.",
+        )?;
+        timer.timer(Duration::from_millis(30)).await;
+    }
+    window.update(cx, |view, _, cx| {
+        view.play_local_with_artwork_for_capture(id, ARTWORK, cx)
+    })??;
+    await_seekable(window, 0, cx).await?;
+    activate_accessibility(raw, cx)?;
+    window.update(cx, |view, window, cx| {
+        view.reset_player_probe_focus_for_capture(window, cx)
+    })?;
+    draw(raw, scene, None, cx)?;
+    let tool_tabs = if scene.width >= 1400. { 4 } else { 3 };
+    for _ in 0..tool_tabs {
+        key(raw, "shift-tab", cx)?;
+        draw(raw, scene, None, cx)?;
+    }
+    key(raw, "enter", cx)?;
+    require(
+        state(window, cx)?.4 == Some("queue"),
+        "Клавиатура не открыла очередь для перехода.",
+    )?;
+    draw(raw, scene, None, cx)?;
+    let anchor = point(px(scene.width - 160.), px(scene.height * 0.64));
+    wheel(raw, anchor, -scene.height, cx)?;
+    let current = state(window, cx)?
+        .2
+        .ok_or_else(|| io::Error::other("Нет текущей записи."))?;
+    let viewport = window.update(cx, |view, _, _| view.queue_viewport_for_capture())?;
+    let queued = window.update(cx, |view, _, cx| view.queue_order_for_capture(cx))?;
+    let target = queued
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index > current + 1)
+        .filter_map(|(index, _)| {
+            let bounds = window
+                .update(cx, |view, _, _| view.queue_item_bounds_for_capture(index))
+                .ok()??;
+            (bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom())
+                .then_some((index, bounds))
+        })
+        .max_by_key(|(index, _)| *index);
+    let (target, bounds) = target
+        .ok_or_else(|| io::Error::other("Прокрутка не показала записи очереди ниже текущей."))?;
+    click(raw, point(bounds.left() + px(22.), bounds.center().y), cx)?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        draw(raw, scene, None, cx)?;
+        let playing = window.update(cx, |view, _, cx| view.queue_jump_state_for_capture(cx))?;
+        if playing["index"] == target && playing["position"].as_f64().unwrap_or_default() > 0.2 {
+            break;
+        }
+        require(
+            Instant::now() < deadline,
+            "Нажатие на строку очереди не запустило запись.",
+        )?;
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+    }
+    wheel(raw, anchor, scene.height * 8., cx)?;
+    let before = window.update(cx, |view, _, cx| view.queue_jump_state_for_capture(cx))?;
+    let tree = accessibility(
+        raw,
+        &directory.join("queue-current-track-before-a11y.json"),
+        cx,
+    )?;
+    let button = node(&tree, QUEUE_JUMP).map(|node| node["aria"].clone());
+    require(
+        button.as_ref().and_then(|aria| aria["label"].as_str()) == Some(QUEUE_JUMP_LABEL),
+        "Кнопка перехода в шапке очереди недоступна.",
+    )?;
+    window.update(cx, |view, window, cx| {
+        view.press_queue_jump_for_capture(window, cx)
+    })?;
+    save_frame(raw, &directory.join("queue-current-track.png"), cx)?;
+    let after = window.update(cx, |view, _, cx| view.queue_jump_state_for_capture(cx))?;
+    let focused = focus_element(&accessibility(
+        raw,
+        &directory.join("queue-current-track-a11y.json"),
+        cx,
+    )?);
+    cx.background_executor()
+        .timer(Duration::from_millis(300))
+        .await;
+    save_frame(raw, &directory.join("queue-current-track-settled.png"), cx)?;
+    let settled = window.update(cx, |view, _, cx| view.queue_jump_state_for_capture(cx))?;
+    require(
+        before["index"] == after["index"] && after["index"] == settled["index"],
+        "Переход в очереди сменил текущую запись.",
+    )?;
+    let moved = |state: &serde_json::Value| state["position"].as_f64().unwrap_or_default();
+    require(
+        (moved(&after) - moved(&before)).abs() < 0.2,
+        &format!("Переход в очереди сдвинул позицию воспроизведения: {before} -> {after}"),
+    )?;
+    require(
+        after["row_visible"] == true,
+        "Текущая запись не попала в окно очереди.",
+    )?;
+    require(
+        before["first_item"] != after["first_item"],
+        "Ведущая строка очереди не изменилась после перехода.",
+    )?;
+    let entry = window
+        .update(cx, |view, _, cx| view.queue_order_for_capture(cx))?
+        .get(target)
+        .map(|(id, _)| *id)
+        .ok_or_else(|| io::Error::other("Текущая запись покинула очередь."))?;
+    let expected = format!("NamedInteger({QUEUE_ENTRY:?}, {entry})");
+    require(
+        focused.as_deref() == Some(expected.as_str()),
+        &format!("Фокус очереди остался на {focused:?} вместо {expected}."),
+    )?;
+    let row = window
+        .update(cx, |view, _, _| view.queue_item_bounds_for_capture(target))?
+        .ok_or_else(|| io::Error::other("Строка очереди исчезла после перехода."))?;
+    let flash = row_luminance(&directory.join("queue-current-track.png"), row)?;
+    let base = row_luminance(&directory.join("queue-current-track-settled.png"), row)?;
+    require(
+        (flash - base).abs() > 3.,
+        &format!("Подсветка строки очереди не видна: {flash} против {base}"),
+    )?;
+    fs::write(
+        directory.join("queue-current-track.json"),
+        serde_json::to_vec_pretty(&json!({
+            "target": target,
+            "entry": entry,
+            "button": button,
+            "before": before,
+            "after": after,
+            "settled": settled,
+            "focus": focused,
+            "flash_luminance": flash,
+            "settled_luminance": base,
+        }))?,
+    )?;
+    println!(
+        "{}: очередь прокручена к записи {target}, подсветка подтверждена",
+        scene.name
+    );
+    window.update(cx, |_, window, _| window.remove_window())?;
+    Ok(())
+}
+
+fn wheel(
+    raw: AnyWindowHandle,
+    position: gpui::Point<gpui::Pixels>,
+    delta: f32,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    raw.update(cx, |_, window, cx| {
+        for event in [
+            MouseMoveEvent {
+                position,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            ScrollWheelEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+                ..Default::default()
+            }
+            .to_platform_input(),
+        ] {
+            window.dispatch_event(event, cx);
+        }
+        window.draw(cx).clear(cx);
+    })?;
+    Ok(())
+}
+
+fn click(
+    raw: AnyWindowHandle,
+    position: gpui::Point<gpui::Pixels>,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    raw.update(cx, |_, window, cx| {
+        for event in [
+            MouseMoveEvent {
+                position,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            MouseUpEvent {
+                position,
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+        ] {
+            window.dispatch_event(event, cx);
+        }
+    })?;
+    Ok(())
+}
+
+fn focus_element(tree: &serde_json::Value) -> Option<String> {
+    let focused = tree["gpui_focus"].as_str()?;
+    tree["nodes"][focused]["element_id"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+fn row_luminance(path: &Path, row: gpui::Bounds<gpui::Pixels>) -> gpui::Result<f32> {
+    let frame = image::open(path)?.to_rgb8();
+    let y = f32::from(row.center().y) as u32;
+    let right = f32::from(row.right()) as u32;
+    let mut total = 0f32;
+    let mut count = 0f32;
+    for x in (right.saturating_sub(150))..right.saturating_sub(30) {
+        let pixel = frame.get_pixel(x, y);
+        total += pixel
+            .0
+            .iter()
+            .map(|&channel| f32::from(channel))
+            .sum::<f32>();
+        count += 1.;
+    }
+    Ok(total / count.max(1.))
 }
 
 fn save_frame(raw: AnyWindowHandle, path: &Path, cx: &mut AsyncApp) -> gpui::Result<()> {

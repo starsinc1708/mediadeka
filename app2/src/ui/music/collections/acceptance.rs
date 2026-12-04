@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use gpui::{Bounds, Context, Pixels, Window};
+use serde_json::{Value, json};
 
 use crate::{
     music::{
@@ -348,5 +349,57 @@ impl MainView {
         self.workspace.routes.step(false);
         self.workspace.routes.step(false);
         self.show_route(window, cx);
+    }
+
+    pub fn sort_library_by_title_for_capture(&mut self, cx: &mut Context<Self>) {
+        self.sort_library_for_capture(crate::music::library::LibrarySort::Title, cx);
+    }
+
+    pub fn sort_library_by_date_for_capture(&mut self, cx: &mut Context<Self>) {
+        self.sort_library_for_capture(crate::music::library::LibrarySort::Recent, cx);
+    }
+
+    fn sort_library_for_capture(
+        &mut self,
+        sort: crate::music::library::LibrarySort,
+        cx: &mut Context<Self>,
+    ) {
+        self.music.collections.location.sort = sort;
+        self.rebuild_active_library(cx);
+        cx.notify();
+    }
+
+    pub fn library_rank_of_title_for_capture(&self, title: &str) -> Option<usize> {
+        let library = &self.music.collections;
+        (0..library.row_len()).find(|&rank| {
+            library
+                .row_at(rank)
+                .is_some_and(|row| row.entries().any(|entry| entry.title == title))
+        })
+    }
+
+    pub fn press_library_jump_for_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.library_jump_to_current(window, cx);
+    }
+
+    pub fn library_jump_state_for_capture(
+        &self,
+        rank: usize,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> Value {
+        let player = self.player.read(cx);
+        let viewport = self.liked_viewport_for_capture();
+        let row = self
+            .library_track_geometry_for_capture(rank, window)
+            .map(|(row, _)| row);
+        json!({
+            "index": player.current_index(),
+            "position": player.position(),
+            "first_item": self.liked_audit_for_capture()["first_item"],
+            "rank": rank,
+            "row_visible": row.is_some(),
+            "row_top_dip": row.map(|row| f32::from(row.top() - viewport.top())),
+        })
     }
 }

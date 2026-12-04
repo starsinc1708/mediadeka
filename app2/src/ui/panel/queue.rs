@@ -115,6 +115,35 @@ impl MainView {
             .map(|bounds| bounds.bottom())
     }
 
+    #[cfg(feature = "capture")]
+    pub fn queue_viewport_for_capture(&self) -> gpui::Bounds<gpui::Pixels> {
+        self.panel.queue_list.viewport_bounds()
+    }
+
+    #[cfg(feature = "capture")]
+    pub fn press_queue_jump_for_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.queue_jump_to_current(window, cx);
+    }
+
+    #[cfg(feature = "capture")]
+    pub fn queue_jump_state_for_capture(&self, cx: &gpui::App) -> serde_json::Value {
+        let bar = self.player.read(cx);
+        let index = bar.current_index();
+        let viewport = self.panel.queue_list.viewport_bounds();
+        let offset = self.panel.queue_list.logical_scroll_top();
+        let row = index.and_then(|index| self.panel.queue_list.bounds_for_item(index));
+        serde_json::json!({
+            "index": index,
+            "position": bar.position(),
+            "first_item": offset.item_ix,
+            "queue_len": bar.queue_len(),
+            "row_visible": row.is_some_and(|row|
+                row.top() >= viewport.top() && row.bottom() <= viewport.bottom()
+            ),
+            "row_top_dip": row.map(|row| f32::from(row.top() - viewport.top())),
+        })
+    }
+
     pub(super) fn queue_section(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let room = self.shared_room_panel_state();
         if self.panel.room.open {
@@ -323,7 +352,8 @@ impl MainView {
                         };
                         let (offset, moving) = motion.borrow_mut().offset(data, now, reduced);
                         let appearance = motion.borrow().appearance(id, now, reduced);
-                        if (moving || appearance < 1.)
+                        let flash = motion.borrow().flash_strength(id, now, reduced);
+                        if (moving || appearance < 1. || flash > 0.)
                             && window.is_visible()
                             && window.is_window_active()
                         {
@@ -342,6 +372,10 @@ impl MainView {
                         .on_activate(cx.listener(move |bar, _, _, cx| {
                             bar.command(cx, |playback| playback.play_queued(index))
                         }))
+                        .when(flash > 0., move |row| {
+                            let base = if current { style.fill().a } else { 0. };
+                            row.bg(style.fill().alpha(base + (0.45 - base) * flash))
+                        })
                         .relative()
                         .top(offset - px(8. * (1. - appearance)))
                         .opacity(0.30 + 0.70 * appearance)

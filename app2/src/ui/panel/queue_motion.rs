@@ -129,26 +129,27 @@ impl QueueMotion {
         if reduced {
             return 1.;
         }
-        let inserted = self
-            .inserted
-            .iter()
-            .find(|(ids, _)| ids.contains(&id))
-            .map_or(1., |(_, started)| {
-                out_quad(
-                    now.saturating_duration_since(*started).as_secs_f32()
-                        / MOTION.normal().as_secs_f32(),
-                )
-            });
-        let flashed = self
-            .flash
+        let Some((_, started)) = self.inserted.iter().find(|(ids, _)| ids.contains(&id)) else {
+            return 1.;
+        };
+        out_quad(
+            now.saturating_duration_since(*started).as_secs_f32() / MOTION.normal().as_secs_f32(),
+        )
+    }
+
+    pub(super) fn flash_strength(&self, id: usize, now: Instant, reduced: bool) -> f32 {
+        if reduced {
+            return 0.;
+        }
+        self.flash
             .filter(|(row, _)| *row == id)
-            .map_or(1., |(_, started)| {
-                out_quad(
-                    now.saturating_duration_since(started).as_secs_f32()
-                        / MOTION.normal().as_secs_f32(),
+            .map_or(0., |(_, started)| {
+                1. - out_quad(
+                    (now.saturating_duration_since(started).as_secs_f32()
+                        / MOTION.normal().as_secs_f32())
+                    .clamp(0., 1.),
                 )
-            });
-        inserted.min(flashed)
+            })
     }
 
     pub(super) fn offset(&mut self, row: Row, now: Instant, reduced: bool) -> (Pixels, bool) {
@@ -317,4 +318,20 @@ pub(super) fn target_at(list: &ListState, row: Row, pointer: Point<Pixels>) -> O
         }
     }
     (target >= upcoming).then_some(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jump_flash_fades_within_the_normal_motion_window() {
+        let mut motion = QueueMotion::default();
+        let now = Instant::now();
+        motion.flash(7, now);
+        assert_eq!(motion.flash_strength(7, now, false), 1.);
+        assert_eq!(motion.flash_strength(8, now, false), 0.);
+        assert_eq!(motion.flash_strength(7, now, true), 0.);
+        assert_eq!(motion.flash_strength(7, now + MOTION.normal(), false), 0.);
+    }
 }

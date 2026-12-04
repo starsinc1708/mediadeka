@@ -18,7 +18,14 @@ use mediadeka::{CaptureLayout, MainView};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
 
-use super::{Scene, draw, fail, native_dpi_change, sound::activate_accessibility};
+use super::{
+    Scene, draw, fail, native_dpi_change,
+    sound::{accessibility, activate_accessibility, node},
+};
+
+const LOCAL_TRACK: &str = "Тихий вечер";
+const JUMP: &str = "library-jump-current";
+const JUMP_LABEL: &str = "К текущему треку";
 
 const SCENES: [Scene; 2] = [
     Scene {
@@ -160,6 +167,7 @@ async fn capture_library(
     }
     if scene.width >= 1000. {
         capture_selection(view, scene, &directory, cx).await?;
+        capture_current_track(view, scene, &directory, cx).await?;
     }
     let evidence = filters::check(view, scene, &directory, all, cx).await?;
     fs::write(
@@ -234,15 +242,244 @@ async fn capture_selection(
     Ok(())
 }
 
+async fn capture_current_track(
+    view: WindowHandle<MainView>,
+    scene: Scene,
+    output: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let directory = output.join("current-track");
+    fs::create_dir_all(&directory)?;
+    let raw = AnyWindowHandle::from(view);
+    view.update(cx, |view, _, cx| view.sort_library_by_title_for_capture(cx))?;
+    wait_library_snapshot(view, cx).await?;
+    let rank = view
+        .update(cx, |view, _, _| {
+            view.library_rank_of_title_for_capture(LOCAL_TRACK)
+        })?
+        .ok_or_else(|| io::Error::other("В проекции нет локальной строки для перехода."))?;
+    let viewport = view.update(cx, |view, _, _| view.liked_viewport_for_capture())?;
+    wheel(raw, viewport.center(), -420., cx)?;
+    let (row, cover) = view
+        .update(cx, |view, window, _| {
+            view.library_track_geometry_for_capture(rank, window)
+        })?
+        .ok_or_else(|| io::Error::other("Строка для воспроизведения не попала в окно."))?;
+    pointer_click(
+        raw,
+        point(cover.right() + px(17.), row.center().y - px(5.)),
+        Modifiers::default(),
+        cx,
+    )?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+        let (_, index, position) =
+            view.update(cx, |view, _, cx| view.library_selection_for_capture(cx))?;
+        if index.is_some() && position > 0.2 {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::other(format!(
+                "Строка не запустила воспроизведение: {index:?}, {position}"
+            ))
+            .into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+    }
+    view.update(cx, |view, _, cx| {
+        view.reveal_album_rows_for_capture(false, cx)
+    })?;
+    raw.update(cx, |_, window, cx| {
+        window.dispatch_event(
+            MouseMoveEvent {
+                position: point(px(8.), px(8.)),
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.draw(cx).clear(cx);
+    })?;
+    let before = view.update(cx, |view, window, cx| {
+        view.library_jump_state_for_capture(rank, window, cx)
+    })?;
+    let tree = accessibility(raw, &directory.join("current-track-before-a11y.json"), cx)?;
+    let button = node(&tree, JUMP).map(|node| node["aria"].clone());
+    if button.as_ref().and_then(|aria| aria["label"].as_str()) != Some(JUMP_LABEL)
+        || button.as_ref().map(|aria| &aria["role"]) != Some(&json!("Button"))
+    {
+        return Err(io::Error::other(format!(
+            "Кнопка «К текущему треку» недоступна в дереве: {button:?}"
+        ))
+        .into());
+    }
+    view.update(cx, |view, window, cx| {
+        view.press_library_jump_for_capture(window, cx)
+    })?;
+    frame(view, scene, &directory, "current-track-jump", cx)?;
+    let after = view.update(cx, |view, window, cx| {
+        view.library_jump_state_for_capture(rank, window, cx)
+    })?;
+    let focused = focus_element(&accessibility(
+        raw,
+        &directory.join("current-track-a11y.json"),
+        cx,
+    )?);
+    cx.background_executor()
+        .timer(Duration::from_millis(300))
+        .await;
+    frame(view, scene, &directory, "current-track-jump-settled", cx)?;
+    let settled = view.update(cx, |view, window, cx| {
+        view.library_jump_state_for_capture(rank, window, cx)
+    })?;
+    if before["index"] != after["index"] || after["index"] != settled["index"] {
+        return Err(io::Error::other(format!(
+            "Переход сменил индекс воспроизведения: {before} -> {after}"
+        ))
+        .into());
+    }
+    let moved = |state: &Value| state["position"].as_f64().unwrap_or_default();
+    if (moved(&after) - moved(&before)).abs() > 0.2 {
+        return Err(io::Error::other(format!(
+            "Переход сдвинул позицию воспроизведения: {before} -> {after}"
+        ))
+        .into());
+    }
+    if after["row_visible"] != true {
+        return Err(io::Error::other(format!(
+            "Текущая запись не попала в отображаемое окно: {after}"
+        ))
+        .into());
+    }
+    if before["row_visible"] == false && before["first_item"] == after["first_item"] {
+        return Err(io::Error::other(format!(
+            "Ведущая строка списка не изменилась: {before} -> {after}"
+        ))
+        .into());
+    }
+    let row_id = format!("library-row-{rank}");
+    let expected = format!("Name({row_id:?})");
+    if focused.as_deref() != Some(expected.as_str()) {
+        return Err(
+            io::Error::other(format!("Фокус остался на {focused:?} вместо {expected}.")).into(),
+        );
+    }
+    let (row, _) = view
+        .update(cx, |view, window, _| {
+            view.library_track_geometry_for_capture(rank, window)
+        })?
+        .ok_or_else(|| io::Error::other("Текущая строка исчезла после перехода."))?;
+    let flash = row_luminance(&directory.join("current-track-jump.png"), row)?;
+    let base = row_luminance(&directory.join("current-track-jump-settled.png"), row)?;
+    if flash < base + 3. {
+        return Err(io::Error::other(format!(
+            "Подсветка строки не появилась: {flash} против {base}"
+        ))
+        .into());
+    }
+    fs::write(
+        directory.join("current-track.json"),
+        serde_json::to_vec_pretty(&json!({
+            "rank": rank,
+            "button": button,
+            "before": before,
+            "after": after,
+            "settled": settled,
+            "focus": focused,
+            "flash_luminance": flash,
+            "settled_luminance": base,
+        }))?,
+    )?;
+    println!(
+        "{}: текущая запись {} на строке {rank}, прокрутка и подсветка подтверждены",
+        scene.name, LOCAL_TRACK
+    );
+    view.update(cx, |view, _, cx| {
+        view.reveal_album_rows_for_capture(false, cx);
+        view.sort_library_by_date_for_capture(cx);
+    })?;
+    wait_library_snapshot(view, cx).await?;
+    raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+    Ok(())
+}
+
+fn focus_element(tree: &Value) -> Option<String> {
+    let focused = tree["gpui_focus"].as_str()?;
+    tree["nodes"][focused]["element_id"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+fn row_luminance(path: &Path, row: gpui::Bounds<Pixels>) -> gpui::Result<f32> {
+    let frame = image::open(path)?.to_rgb8();
+    let y = f32::from(row.center().y) as u32;
+    let right = f32::from(row.right()) as u32;
+    let mut total = 0f32;
+    let mut count = 0f32;
+    for x in (right.saturating_sub(150))..right.saturating_sub(30) {
+        let pixel = frame.get_pixel(x, y);
+        total += pixel
+            .0
+            .iter()
+            .map(|&channel| f32::from(channel))
+            .sum::<f32>();
+        count += 1.;
+    }
+    Ok(total / count.max(1.))
+}
+
+fn wheel(
+    raw: AnyWindowHandle,
+    position: Point<Pixels>,
+    delta: f32,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    raw.update(cx, |_, window, cx| {
+        for event in [
+            MouseMoveEvent {
+                position,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            ScrollWheelEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+                ..Default::default()
+            }
+            .to_platform_input(),
+        ] {
+            window.dispatch_event(event, cx);
+        }
+        window.draw(cx).clear(cx);
+    })?;
+    Ok(())
+}
+
 fn ctrl_click(
     raw: AnyWindowHandle,
     position: Point<Pixels>,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
-    let modifiers = Modifiers {
-        control: true,
-        ..Default::default()
-    };
+    pointer_click(
+        raw,
+        position,
+        Modifiers {
+            control: true,
+            ..Default::default()
+        },
+        cx,
+    )
+}
+
+fn pointer_click(
+    raw: AnyWindowHandle,
+    position: Point<Pixels>,
+    modifiers: Modifiers,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
     raw.update(cx, |_, window, cx| {
         for event in [
             MouseMoveEvent {

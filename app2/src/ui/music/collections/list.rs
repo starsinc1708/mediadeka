@@ -1326,10 +1326,17 @@ impl MainView {
         let row = match flash {
             Some(serial) => {
                 let fill = row_style.fill();
+                let base = if selected {
+                    row_style.selection_fill().a
+                } else if current {
+                    fill.a
+                } else {
+                    0.
+                };
                 row.with_animation(
                     ("library-jump-flash", serial),
                     Animation::new(MOTION.page()),
-                    move |row, progress| row.bg(fill.alpha(0.45 * (1. - progress))),
+                    move |row, progress| row.bg(fill.alpha(base + (0.45 - base) * (1. - progress))),
                 )
                 .into_any_element()
             }
