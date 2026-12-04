@@ -62,6 +62,7 @@ pub(in crate::ui) struct MiniPlayerWindow {
     window: Option<WindowHandle<MiniPlayer>>,
     geometry: Option<MiniPlayerGeometry>,
     dirty: bool,
+    failed: bool,
     writer: Option<Task<()>>,
 }
 
@@ -81,9 +82,19 @@ impl MiniPlayerWindow {
     pub(in crate::ui) fn is_saving(&self) -> bool {
         self.writer.is_some()
     }
+
+    pub(in crate::ui) fn has_failed(&self) -> bool {
+        self.failed
+    }
 }
 
 impl MainView {
+    pub(in crate::ui) fn retry_mini_player_save(&mut self, cx: &mut Context<Self>) {
+        self.mini_player.failed = false;
+        self.mini_player.dirty = true;
+        self.save_mini_player_geometry(None, cx);
+        cx.notify();
+    }
     pub(in crate::ui) fn mini_player_window(&self) -> Option<WindowHandle<MiniPlayer>> {
         self.mini_player.window
     }
@@ -178,6 +189,10 @@ impl MainView {
                     if let Err(error) = result {
                         eprintln!("Не удалось сохранить геометрию мини-плеера: {error}");
                         mini.dirty = true;
+                        mini.failed = true;
+                    } else {
+                        mini.failed = false;
+                        view.settings_saved = true;
                     }
                     newer
                 }) else {

@@ -72,6 +72,7 @@ pub(in crate::ui) struct Pins {
     load: Option<Task<()>>,
     write: Option<Task<()>>,
     pending: VecDeque<PinCommand>,
+    failed: Option<PinCommand>,
     waiting_for_replay: bool,
     refresh_after_write: bool,
     appearing: Option<(PinId, Instant)>,
@@ -97,6 +98,10 @@ impl Pins {
         }
     }
 
+    pub(in crate::ui) fn has_failed(&self) -> bool {
+        self.failed.is_some()
+    }
+
     pub(in crate::ui) fn new(cx: &mut Context<MainView>) -> Self {
         Self {
             committed: Vec::new(),
@@ -107,6 +112,7 @@ impl Pins {
             load: None,
             write: None,
             pending: VecDeque::new(),
+            failed: None,
             waiting_for_replay: false,
             refresh_after_write: false,
             appearing: None,

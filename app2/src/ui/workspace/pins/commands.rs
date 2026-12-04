@@ -110,7 +110,7 @@ impl PinCommand {
 impl Pins {
     fn projected(&self) -> Vec<PinnedObject> {
         let mut items = self.committed.clone();
-        for command in &self.pending {
+        for command in self.pending.iter().chain(self.failed.iter()) {
             command.project(&mut items);
         }
         for (index, pin) in items.iter_mut().enumerate() {
@@ -158,6 +158,7 @@ impl MainView {
         self.player.update(cx, |player, cx| {
             player.clear_localized_notice(PIN_FAILURE, cx)
         });
+        self.pins.failed = None;
         let departing = match &command {
             PinCommand::Unpin(id) if id.kind == PinnedKind::Playlist => Some(id.clone()),
             _ => None,
@@ -267,11 +268,25 @@ impl MainView {
             if let PinCommand::Unpin(id) = &command {
                 self.pins.exits.forget(pin_span(id));
             }
+            self.pins.failed = Some(command);
             self.player.update(cx, |player, cx| {
                 player.show_notice(crate::localization::text(PIN_FAILURE).into(), cx);
             });
+        } else {
+            self.settings_saved = true;
         }
         self.pins.replace(self.pins.projected(), cx);
         cx.notify();
+    }
+
+    pub(in crate::ui) fn retry_pin_save(&mut self, cx: &mut Context<Self>) {
+        if self.pins.write.is_some() {
+            return;
+        }
+        if let Some(command) = self.pins.failed.take() {
+            self.pins.pending.push_front(command);
+            self.start_pin_writer(cx);
+            cx.notify();
+        }
     }
 }

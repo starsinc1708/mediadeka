@@ -104,7 +104,7 @@ pub(super) async fn verify(
             && node(&tree, "appearance-restart-notice").is_none(),
         "В настройках не должно остаться выбора оболочки и перезапуска.",
     )?;
-    verify_track_display(raw, scene, output, profile, cx)?;
+    verify_track_display(raw, scene, output, profile, cx).await?;
 
     // Keyboard selection must retarget the live material.
     let before = theme(window, cx)?;
@@ -246,7 +246,7 @@ pub(super) async fn verify(
     Ok(())
 }
 
-fn verify_track_display(
+async fn verify_track_display(
     raw: AnyWindowHandle,
     scene: Scene,
     output: &Path,
@@ -258,16 +258,10 @@ fn verify_track_display(
     press(raw, &named(DENSITY), cx)?;
     press(raw, &named(COLUMN), cx)?;
     let tree = frame(raw, scene, output, "track-display", cx)?;
-    let connection = Connection::open(profile.join("mediadeka.sqlite3"))?;
-    let saved: (String, u8) = connection.query_row(
-        "SELECT density, hidden_columns FROM track_density WHERE id = 1",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
+    let saved = wait_for_track_display(profile, "comfortable", cx).await?;
     require(
         node(&tree, DENSITY).is_some_and(|choice| choice["aria"]["selected"] == true)
             && node(&tree, COLUMN).is_some_and(|choice| choice["aria"]["toggled"] == "False")
-            && saved.0 == "comfortable"
             && saved.1 != 0,
         "Клавиатура должна применять и сохранять плотность и видимость колонок.",
     )?;
@@ -604,6 +598,42 @@ fn saved(profile: &Path) -> Option<String> {
             |row| row.get(0),
         )
         .ok()
+}
+
+fn saved_track_display(profile: &Path) -> Option<(String, u8)> {
+    Connection::open(profile.join("mediadeka.sqlite3"))
+        .ok()?
+        .query_row(
+            "SELECT density, hidden_columns FROM track_density WHERE id = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .ok()
+}
+
+async fn wait_for_track_display(
+    profile: &Path,
+    density: &str,
+    cx: &mut AsyncApp,
+) -> gpui::Result<(String, u8)> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(saved) = saved_track_display(profile)
+            && saved.0 == density
+            && saved.1 != 0
+        {
+            return Ok(saved);
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::other(format!(
+                "Профиль не сохранил раскладку строк: ожидалось {density} с изменёнными колонками."
+            ))
+            .into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(40))
+            .await;
+    }
 }
 
 async fn wait_for_saved(profile: &Path, palette: &str, cx: &mut AsyncApp) -> gpui::Result<()> {

@@ -35,7 +35,7 @@ pub(crate) enum LocalChangeState {
     Pending(LocalChangeReceipt),
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case", tag = "change", content = "value")]
 pub(crate) enum LocalChange {
     Pin(NewPin),

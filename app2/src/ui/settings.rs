@@ -36,6 +36,7 @@ use super::{
     },
     design_system::controls::ControlVariant,
     fluid_glass::tokens::{self, radius, size, space, text},
+    music::status,
     theme::SETTINGS_ERROR_BACKGROUND,
 };
 pub(super) use antislop::AntislopSettings;
@@ -116,7 +117,14 @@ impl MainView {
                         .pb(px(if compact { 8. } else { 14. }))
                         .border_b_1()
                         .border_color(palette.border())
-                        .child(title)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.))
+                                .child(title)
+                                .children(self.settings_save_status(cx)),
+                        )
                         .child(self.settings_shortcuts(&anchors, cx)),
                 )
                 .child(self.language_settings(interactive, cx))
@@ -197,6 +205,63 @@ impl MainView {
                     heading_size: section_size,
                 }),
         )
+    }
+
+    fn settings_save_status(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let saving = self.appearance_writes.is_saving()
+            || self.panel.is_saving()
+            || self.pins.is_writing()
+            || self.mini_player.is_saving();
+        let failed = !saving
+            && (self.appearance_writes.has_failed()
+                || self.panel.has_failed()
+                || self.pins.has_failed()
+                || self.mini_player.has_failed());
+        let (id, label) = if saving {
+            ("settings-save-saving", crate::tr!("settings.save.saving"))
+        } else if failed {
+            ("settings-save-failed", crate::tr!("settings.save.failed"))
+        } else if self.settings_saved {
+            ("settings-save-saved", crate::tr!("settings.save.saved"))
+        } else {
+            return None;
+        };
+        let mut row = div()
+            .id("settings-save-status")
+            .accessibility_id("settings-save-status")
+            .flex()
+            .items_center()
+            .gap(px(space::XS))
+            .child(status(id, label));
+        if failed {
+            let glass = self.glass_controls(cx);
+            row = row.child(
+                glass
+                    .paint_enabled(
+                        button("settings-save-retry", crate::tr!("action.retry-save"), 29)
+                            .h(px(size::XS))
+                            .px(px(space::SM))
+                            .rounded(px(radius::CONTROL))
+                            .text_size(px(text::METADATA)),
+                        Tone::Quiet,
+                        true,
+                    )
+                    .on_activate(cx.listener(|view, _, _, cx| view.retry_settings_save(cx))),
+            );
+        }
+        Some(row)
+    }
+
+    fn retry_settings_save(&mut self, cx: &mut Context<Self>) {
+        if self.appearance_writes.has_failed() {
+            self.retry_appearance_save(cx);
+        } else if self.panel.has_failed() {
+            self.retry_panel_save(cx);
+        } else if self.pins.has_failed() {
+            self.retry_pin_save(cx);
+        } else if self.mini_player.has_failed() {
+            self.retry_mini_player_save(cx);
+        }
     }
 
     fn settings_shortcuts(

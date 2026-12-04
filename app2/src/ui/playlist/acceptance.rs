@@ -304,13 +304,12 @@ impl MainView {
     }
 
     pub fn playlist_density_for_capture(&self) -> gpui::Result<(&'static str, Option<f32>)> {
-        let (density, _) = Store::open_default()?.track_display()?;
         let height = self
             .playlist
             .list
             .bounds_for_item(super::page::PREFIX_ROWS)
             .map(|bounds| f32::from(bounds.size.height));
-        Ok((density.as_str(), height))
+        Ok((self.track_density.as_str(), height))
     }
 
     pub fn playlist_filter_top_for_capture(

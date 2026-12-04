@@ -155,6 +155,7 @@ pub(super) struct RightPanel {
     load: Option<Task<()>>,
     save: Option<Task<()>>,
     pending: Option<PanelChange>,
+    failed: bool,
 }
 
 impl RightPanel {
@@ -181,6 +182,7 @@ impl RightPanel {
             load: None,
             save: None,
             pending: None,
+            failed: false,
         }
     }
 
@@ -206,7 +208,11 @@ impl RightPanel {
     }
 
     pub(super) fn is_saving(&self) -> bool {
-        self.save.is_some() || self.pending.is_some()
+        self.save.is_some() || (self.pending.is_some() && !self.failed)
+    }
+
+    pub(super) fn has_failed(&self) -> bool {
+        self.failed
     }
 }
 
@@ -495,6 +501,7 @@ impl MainView {
     }
 
     pub(super) fn persist_panel(&mut self, change: PanelChange, cx: &mut Context<Self>) {
+        self.panel.failed = false;
         self.panel
             .pending
             .get_or_insert_with(Default::default)
@@ -502,8 +509,21 @@ impl MainView {
         self.start_panel_writer(cx);
     }
 
+    pub(super) fn retry_panel_save(&mut self, cx: &mut Context<Self>) {
+        if self.panel.save.is_some() || self.panel.pending.is_none() {
+            return;
+        }
+        self.panel.failed = false;
+        self.start_panel_writer(cx);
+        cx.notify();
+    }
+
     fn start_panel_writer(&mut self, cx: &mut Context<Self>) {
-        if self.panel.pending.is_none() || self.panel.load.is_some() || self.panel.save.is_some() {
+        if self.panel.pending.is_none()
+            || self.panel.failed
+            || self.panel.load.is_some()
+            || self.panel.save.is_some()
+        {
             return;
         }
         let task = cx.spawn(async move |view, cx| {
@@ -512,14 +532,37 @@ impl MainView {
                     Ok(Some(change)) => change,
                     _ => break,
                 };
+                let retry = change;
                 let result = crate::runtime::database()
                     .spawn(move || {
                         Store::open_default()
                             .and_then(|store| store.write_local_change(LocalChange::Panel(change)))
                     })
                     .await;
-                if let Err(error) = result {
-                    eprintln!("Не удалось сохранить состояние панели Mediadeka: {error}");
+                let Ok(more) = view.update(cx, |view, cx| {
+                    let more = match result {
+                        Ok(_) => {
+                            view.settings_saved = true;
+                            view.panel.pending.is_some()
+                        }
+                        Err(error) => {
+                            eprintln!("Не удалось сохранить состояние панели Mediadeka: {error}");
+                            view.panel.failed = true;
+                            let pending = view.panel.pending.get_or_insert_with(Default::default);
+                            pending.open = pending.open.or(retry.open);
+                            pending.tab = pending.tab.or(retry.tab);
+                            pending.autoplay = pending.autoplay.or(retry.autoplay);
+                            pending.width_dip = pending.width_dip.or(retry.width_dip);
+                            false
+                        }
+                    };
+                    cx.notify();
+                    more
+                }) else {
+                    break;
+                };
+                if !more {
+                    break;
                 }
             }
             let _ = view.update(cx, |view, cx| {
