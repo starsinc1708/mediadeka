@@ -436,6 +436,10 @@ impl PlayerBar {
         self.playback.sound_source().copied()
     }
 
+    pub(super) fn playback_capabilities(&self) -> crate::playback::PlaybackCapabilities {
+        self.playback.playback_capabilities()
+    }
+
     #[cfg(all(test, feature = "capture", windows))]
     pub(super) fn video_test_audio_outputs(&self) -> (&str, &[crate::playback::AudioDevice]) {
         (self.playback.audio_device(), self.playback.devices())
@@ -462,7 +466,7 @@ impl PlayerBar {
     }
 
     fn set_volume(&mut self, volume: f64, cx: &mut Context<Self>) {
-        if self.playback.video_holds_audio() {
+        if !self.playback.can_set_volume() {
             return;
         }
         self.cancel_queue_restore();
@@ -484,6 +488,8 @@ impl PlayerBar {
             .apply_transition_preferences(preferences.transitions);
         self.playback
             .set_prefer_uncensored(preferences.prefer_uncensored);
+        self.playback
+            .set_source_priority(preferences.source_priority);
         self.start_polling(cx);
     }
 
@@ -1428,7 +1434,7 @@ impl PlayerBar {
         cx: &Context<Self>,
     ) -> Div {
         let volume = self.playback.volume();
-        let audio_available = !self.playback.video_holds_audio();
+        let audio_available = self.playback.can_set_volume();
         let icon_size = if compact {
             metrics::CONTROL_SMALL
         } else {

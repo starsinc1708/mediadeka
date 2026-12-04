@@ -528,7 +528,7 @@ fn mpv_keeps_authorization_at_the_redirect_origin() {
         origin_tx.send(headers).unwrap();
     });
 
-    let mpv = Mpv::open_stream_probe().unwrap();
+    let mpv = Mpv::open_stream_probe(false).unwrap();
     mpv.load_with_headers(
         &format!("http://{origin_address}/stream"),
         0.0,

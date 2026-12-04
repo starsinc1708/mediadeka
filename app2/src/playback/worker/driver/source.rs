@@ -8,7 +8,10 @@ use std::{
 };
 
 use crate::{
-    playback::{QueueEntry, SoundSource, relay::Relay},
+    playback::{
+        ExternalPlayback, PlaybackMode, QueueEntry, SoundSource, SourcePreference, SourceStart,
+        relay::Relay,
+    },
     storage::{Account, Store},
 };
 
@@ -33,6 +36,7 @@ pub(super) struct Pending {
     prefetched: Option<Ticket>,
     uncensored_deadline: Option<Instant>,
     downloading: bool,
+    source_start: SourceStart,
 }
 
 struct Selected {
@@ -67,6 +71,7 @@ impl Driver {
             prefetched: None,
             uncensored_deadline: None,
             downloading: false,
+            source_start: SourceStart::default(),
         });
     }
 
@@ -76,6 +81,7 @@ impl Driver {
         position: f64,
         started_at: Instant,
         sender: &mpsc::Sender<Message>,
+        source_start: SourceStart,
     ) -> Result<(), String> {
         self.frame.completed = false;
         self.frame.status = Status::Loading;
@@ -83,12 +89,17 @@ impl Driver {
         self.frame.position = position;
         self.frame.seekable = false;
         self.frame.output = None;
+        self.frame.mode = None;
         self.frame.source = None;
+        self.frame.paused_source = None;
         self.frame.uncensored = false;
         self.frame.sound = Default::default();
         self.frame.soloist_setup_required = false;
+        let explicit = matches!(source_start.preference, SourcePreference::Only(_));
         if self.dlna.active.as_ref().is_some_and(|active| {
-            active.returning || !matches!(&entry.track.media, Some(crate::playlist::Media::File(_)))
+            active.returning
+                || explicit
+                || !matches!(&entry.track.media, Some(crate::playlist::Media::File(_)))
         }) {
             self.opening = None;
             self.pending = None;
@@ -98,12 +109,17 @@ impl Driver {
                 position,
                 started_at,
                 sender: sender.clone(),
+                source_start,
             });
             return Ok(());
         }
         self.stop()?;
         self.opening = Some(Instant::now());
-        let local = resolve::local_file(&entry);
+        let local = if explicit {
+            Ok(None)
+        } else {
+            resolve::local_file(&entry)
+        };
         self.dlna.local_entry = if matches!(local, Ok(Some(_))) {
             Some(entry.clone())
         } else {
@@ -125,6 +141,7 @@ impl Driver {
             prefetched,
             uncensored_deadline: None,
             downloading: false,
+            source_start,
         });
         if let Some(local) = local? {
             if let Some(renderer) = self.frame.renderer.clone()
@@ -173,6 +190,7 @@ impl Driver {
             prefetched: None,
             uncensored_deadline: None,
             downloading: false,
+            source_start: SourceStart::default(),
         });
         if self.resolver.is_none() {
             self.resolver = Some(Resolver::spawn(sender.clone())?);
@@ -198,6 +216,7 @@ impl Driver {
             setup_failed: pending.setup_failed,
             prefetched: pending.prefetched.clone(),
             prefer_uncensored: self.prefer_uncensored,
+            preference: pending.source_start.preference.clone(),
             cancelled: Arc::clone(&cancelled),
         })?;
         self.cancelled = Some(cancelled);
@@ -205,8 +224,16 @@ impl Driver {
         Ok(())
     }
 
-    pub(super) fn load(&mut self, input: Resolved) -> Result<(), String> {
+    pub(super) fn load(&mut self, mut input: Resolved) -> Result<(), String> {
         let volume = Self::percent(self.frame.volume);
+        let binding = input.revalidate_account(|account| {
+            Store::open_default()
+                .and_then(|store| store.account_binding_is_current(account))
+                .unwrap_or(false)
+        });
+        if self.frame.generation != self.signals.requested.load(Ordering::Acquire) {
+            return Ok(());
+        }
         let account = input.account;
         let started_at = Instant::now();
         #[cfg(all(test, windows))]
@@ -216,6 +243,19 @@ impl Driver {
             .filter(|_| matches!(input.source, SoundSource::Stream(_)))
             .map(str::to_owned);
         if let Some(pending) = &mut self.pending {
+            self.dlna.local_entry = match &input.candidate {
+                Candidate::File => self
+                    .dlna
+                    .local_entry
+                    .take()
+                    .or_else(|| Some(pending.entry.clone())),
+                Candidate::MatchedFile(path) => {
+                    let mut entry = pending.entry.clone();
+                    entry.track.media = Some(crate::playlist::Media::File(path.clone()));
+                    Some(entry)
+                }
+                _ => None,
+            };
             pending.uncensored_deadline = input
                 .candidate
                 .is_uncensored()
@@ -229,9 +269,14 @@ impl Driver {
             });
             pending.downloading = false;
         }
+        binding?;
         self.frame.sound.reason = Some(input.reason);
         self.opening = Some(started_at);
         let position = self.frame.position;
+        let paused = self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.source_start.paused);
         if self.mpv.as_ref().is_some_and(Mpv::has_staged_audio) {
             self.mpv = None;
         }
@@ -241,7 +286,7 @@ impl Driver {
                 let (url, headers) = failed_stream
                     .map(|failure| (failure, Vec::new()))
                     .unwrap_or((url, headers));
-                let paused = std::mem::take(&mut self.dlna.restore_paused);
+                let paused = std::mem::take(&mut self.dlna.restore_paused) || paused;
                 let mpv = self.mpv()?;
                 mpv.set(c"volume", &volume.to_string())?;
                 mpv.retain_staged_audio(input.lease);
@@ -258,7 +303,8 @@ impl Driver {
                 let account = account.ok_or("Профиль потока OpenSubsonic отсутствует.")?;
                 let relay = Relay::opensubsonic(stream, account)
                     .map_err(|_| "Не удалось открыть локальный канал OpenSubsonic.")?;
-                let paused = self.room.active || std::mem::take(&mut self.dlna.restore_paused);
+                let paused =
+                    std::mem::take(&mut self.dlna.restore_paused) || self.room.active || paused;
                 let mpv = self.mpv()?;
                 mpv.set(c"volume", &volume.to_string())?;
                 (mpv.load_relay(&relay, position, paused)?, Some(relay))
@@ -268,12 +314,13 @@ impl Driver {
                 let result = if self.signals.closing.load(Ordering::SeqCst) {
                     Err("Воспроизведение завершено при закрытии Mediadeka.".into())
                 } else {
-                    audio.start(volume, position, false)
+                    audio.start(volume, position, paused)
                 };
                 if result.is_err() {
                     self.signals.soloist.store(false, Ordering::SeqCst);
                 }
                 self.soloist = Some(result?);
+                self.frame.mode = Some(PlaybackMode::External(ExternalPlayback::Delegated));
                 return Ok(());
             }
         };
@@ -284,7 +331,9 @@ impl Driver {
             paused: false,
             buffering: false,
             relay,
+            quality_hint: input.quality,
         });
+        self.frame.mode = Some(PlaybackMode::Internal);
         Ok(())
     }
 
@@ -300,12 +349,12 @@ impl Driver {
             let setup_required = matches!(error, Failure::SoloistSetup(_));
             pending.setup_failed |= setup_required;
             pending.uncensored_deadline = None;
+            self.frame.seekable = false;
+            self.frame.output = None;
+            self.frame.sound.quality = None;
             if candidate.is_uncensored() {
                 self.frame.position = pending.position;
                 self.frame.duration = None;
-                self.frame.seekable = false;
-                self.frame.output = None;
-                self.frame.sound.quality = None;
             }
             let reason = format!("{}: {}", source.label(), error.into_message());
             pending.rejected.push((candidate, reason.clone()));
@@ -353,6 +402,12 @@ impl Driver {
     }
 
     pub(super) fn mark_started(&mut self) {
+        self.frame.paused_source = self
+            .pending
+            .as_ref()
+            .and_then(|pending| pending.selected.as_ref())
+            .filter(|_| self.frame.status == Status::Paused)
+            .map(|selected| selected.source);
         if self.frame.status == Status::Playing
             && let Some(pending) = self.pending.take()
             && let Some(Selected {

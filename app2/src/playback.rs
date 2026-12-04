@@ -4,6 +4,7 @@ mod soloist;
 pub(crate) use soloist::probe_managed_soloist;
 mod worker;
 
+mod capabilities;
 mod collection;
 mod quality;
 mod queue;
@@ -12,6 +13,7 @@ mod relay;
 mod shared_room;
 mod sleep;
 mod sound_preferences;
+mod source_choice;
 mod transitions;
 pub(crate) mod video;
 
@@ -25,18 +27,22 @@ use std::{
 
 use crate::playlist::{Media, PlaylistKey, PlaylistTrack};
 use crate::providers::ProviderId;
+pub(crate) use capabilities::{AudioSupport, ExternalPlayback, PlaybackCapabilities, PlaybackMode};
 use collection::CollectionListening;
 pub(crate) use collection::{
     CollectionKey, CollectionPlan, CollectionProgress, CollectionProgressUpdate,
 };
-pub(crate) use quality::AudioQuality;
+pub(crate) use quality::{AudioQuality, SignalFormat};
 use queue::{Placement, Queue};
 pub(crate) use queue_resume::{QueueResume, QueueResumePlan, QueueResumeUpdate};
 pub(crate) use shared_room::SharedRoomAudio;
 pub(crate) use sleep::SleepTimer;
 pub(crate) use sound_preferences::{EqBand, EqBands, EqualizerSettings, SoundPreferences};
+use source_choice::SourceStart;
+pub(crate) use source_choice::{SourceKey, SourceOption, SourcePreference, SourcePriority};
 pub(crate) use transitions::{ReplayGain, TransitionPreferences};
 use transitions::{TransitionHandoff, TransitionPlan, same_local_album};
+pub(crate) use worker::available_sources;
 use worker::{Command, Frame, Worker};
 
 const DEFAULT_AUDIO_DEVICE: &str = "auto";
@@ -144,11 +150,23 @@ impl SoundSource {
             Self::LocalFile | Self::Cached | Self::Link => None,
         }
     }
+
+    pub(crate) fn live_provider(self) -> Option<ProviderId> {
+        match self {
+            Self::Stream(provider) => Some(provider),
+            Self::Soloist => Some(ProviderId::Spotify),
+            Self::LocalFile | Self::Cached | Self::Download(_) | Self::Link => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(crate) struct SoundDetails {
     pub quality: Option<AudioQuality>,
+    #[serde(default)]
+    pub decoded_signal: Option<SignalFormat>,
+    #[serde(default)]
+    pub output_signal: Option<SignalFormat>,
     pub time_to_sound_ms: Option<u64>,
     pub reason: Option<String>,
 }
@@ -205,6 +223,7 @@ pub(crate) type ListeningStop = async_channel::Receiver<Result<(), String>>;
 
 pub(crate) struct StationTrackEnded {
     pub entry: QueueEntry,
+    pub source: Option<SoundSource>,
     pub seconds: f64,
     pub skipped: bool,
 }
@@ -261,6 +280,7 @@ pub(crate) struct Playback {
     collection_update: Option<CollectionProgressUpdate>,
     prefetched_near_end: bool,
     prefer_uncensored: bool,
+    source_priority: SourcePriority,
     transition_preferences: TransitionPreferences,
     resume_position: Option<f64>,
     video_holds_audio: bool,
@@ -337,6 +357,10 @@ impl Playback {
         self.frame.source.as_ref()
     }
 
+    pub(crate) fn loaded_sound_source(&self) -> Option<&SoundSource> {
+        self.sound_source().or(self.frame.paused_source.as_ref())
+    }
+
     pub(crate) fn is_uncensored(&self) -> bool {
         self.frame.generation == self.generation
             && self.frame.uncensored
@@ -349,6 +373,34 @@ impl Playback {
 
     pub(crate) fn set_prefer_uncensored(&mut self, prefer: bool) {
         self.prefer_uncensored = prefer;
+    }
+
+    pub(crate) fn set_source_priority(&mut self, priority: SourcePriority) {
+        self.source_priority = priority;
+    }
+
+    pub(crate) fn select_source(&mut self, source: SourceKey) {
+        if self.shared_room.is_some() || self.video_holds_audio || self.current().is_none() {
+            return;
+        }
+        if matches!(
+            self.frame.status,
+            Status::Loading | Status::Playing | Status::Paused
+        ) {
+            self.report_station_end(true);
+        }
+        self.start_current_with(
+            if self.frame.completed {
+                0.
+            } else {
+                self.position()
+            },
+            None,
+            SourceStart {
+                preference: SourcePreference::Only(source),
+                paused: self.frame.status == Status::Paused,
+            },
+        );
     }
 
     pub(crate) fn audio_quality(&self) -> Option<&AudioQuality> {
@@ -509,7 +561,10 @@ impl Playback {
     }
 
     pub(crate) fn equalizer_output(&self) -> Option<AudioDevice> {
-        if self.frame.renderer.is_some() || !self.can_select_device() {
+        if self.video_holds_audio
+            || self.frame.renderer.is_some()
+            || self.playback_capabilities().equalizer == AudioSupport::Unavailable
+        {
             return None;
         }
         let id = &self.frame.device;
@@ -538,7 +593,15 @@ impl Playback {
     }
 
     pub(crate) fn can_select_device(&self) -> bool {
-        !self.video_holds_audio && self.frame.output.as_deref() != Some("soloist")
+        !self.video_holds_audio
+            && self.playback_mode() != Some(PlaybackMode::External(ExternalPlayback::Delegated))
+    }
+
+    pub(crate) fn can_set_volume(&self) -> bool {
+        !self.video_holds_audio
+            && self
+                .playback_mode()
+                .is_none_or(|mode| mode.capabilities().volume == AudioSupport::Available)
     }
 
     pub(crate) fn play(&mut self, entries: Vec<QueueEntry>, index: usize) {
@@ -734,7 +797,9 @@ impl Playback {
         self.automatic_start_from = None;
         self.frame.seekable = false;
         self.frame.output = None;
+        self.frame.mode = None;
         self.frame.source = None;
+        self.frame.paused_source = None;
         self.frame.sound = SoundDetails::default();
         self.resume_position = position;
     }
@@ -781,7 +846,7 @@ impl Playback {
     }
 
     pub(crate) fn set_volume(&mut self, volume: f64) {
-        if !self.video_holds_audio && volume.is_finite() {
+        if self.can_set_volume() && volume.is_finite() {
             self.send(Command::Volume(volume.clamp(0., 1.)));
         }
     }
@@ -1084,6 +1149,7 @@ impl Playback {
         };
         self.station_ended = Some(StationTrackEnded {
             entry: entry.clone(),
+            source: self.frame.source,
             seconds: self.position(),
             skipped,
         });
@@ -1115,6 +1181,26 @@ impl Playback {
     }
 
     fn start_current_from(&mut self, position: f64, automatic_from: Option<usize>) {
+        let preference = match self.source_priority {
+            SourcePriority::Automatic => SourcePreference::Automatic,
+            priority => SourcePreference::Priority(priority),
+        };
+        self.start_current_with(
+            position,
+            automatic_from,
+            SourceStart {
+                preference,
+                paused: false,
+            },
+        );
+    }
+
+    fn start_current_with(
+        &mut self,
+        position: f64,
+        automatic_from: Option<usize>,
+        source_start: SourceStart,
+    ) {
         if self.video_holds_audio || self.shared_room.is_some() {
             return;
         }
@@ -1139,7 +1225,9 @@ impl Playback {
             .sleep_timer
             .filter(|timer| timer.for_generation(self.generation));
         self.frame.soloist_setup_required = false;
+        self.frame.mode = None;
         self.frame.source = None;
+        self.frame.paused_source = None;
         self.frame.uncensored = false;
         self.frame.sound = SoundDetails::default();
         self.send(Command::Load {
@@ -1149,6 +1237,7 @@ impl Playback {
             transition_preferences: self.transition_preferences,
             prefer_uncensored: self.prefer_uncensored,
             automatic: automatic_from.is_some(),
+            source_start,
         });
         self.update_prefetch(false);
     }
@@ -1251,7 +1340,9 @@ impl Playback {
             self.frame.status = Status::Failed(error.to_owned());
             self.frame.seekable = false;
             self.frame.output = None;
+            self.frame.mode = None;
             self.frame.source = None;
+            self.frame.paused_source = None;
             self.frame.sound = SoundDetails::default();
             self.frame.error = None;
         } else {

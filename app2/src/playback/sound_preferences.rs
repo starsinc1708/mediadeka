@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
-use super::TransitionPreferences;
+use super::{SourcePriority, TransitionPreferences};
 
 const MAX_PRESETS: usize = 12;
 const MAX_OUTPUTS: usize = 32;
@@ -13,6 +13,23 @@ pub(crate) struct SoundPreferences {
     pub transitions: TransitionPreferences,
     pub equalizer: EqualizerSettings,
     pub prefer_uncensored: bool,
+    #[serde(alias = "prefer_internal_audio", deserialize_with = "source_priority")]
+    pub source_priority: SourcePriority,
+}
+
+fn source_priority<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SourcePriority, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum StoredPriority {
+        Priority(SourcePriority),
+        PreferInternal(bool),
+    }
+
+    StoredPriority::deserialize(deserializer).map(|stored| match stored {
+        StoredPriority::Priority(priority) => priority,
+        StoredPriority::PreferInternal(true) => SourcePriority::PreferInternal,
+        StoredPriority::PreferInternal(false) => SourcePriority::Automatic,
+    })
 }
 
 impl SoundPreferences {

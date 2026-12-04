@@ -2,14 +2,13 @@
 mod startup;
 
 use super::{CONNECT_TIMEOUT, Preparation, disconnected, wire::Client};
-use crate::playback::worker::Failure;
+use crate::{playback::worker::Failure, soloist::PlaybackSession};
 #[cfg(windows)]
 use crate::{soloist::pairing::check_paired_account, storage::Store};
 #[cfg(windows)]
 use std::{env, fs, net::IpAddr, path::Path};
 use std::{
     net::SocketAddr,
-    path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -23,7 +22,7 @@ pub(super) fn prepare(
     account: &str,
     cancelled: &AtomicBool,
     preparation: Preparation,
-) -> Result<(SocketAddr, PathBuf), Failure> {
+) -> Result<PlaybackSession, Failure> {
     let managed = match preparation {
         Preparation::Playback => crate::soloist::playback_session(account, cancelled),
         Preparation::Prefetch => crate::soloist::warm_playback_session(account, cancelled),
@@ -45,7 +44,7 @@ fn legacy_session(
     account: &str,
     cancelled: &dyn Fn() -> bool,
     preparation: Preparation,
-) -> Result<(SocketAddr, PathBuf), String> {
+) -> Result<PlaybackSession, String> {
     let root = env::var_os("LOCALAPPDATA")
         .map(|root| Path::new(&root).join(INSTALL_DIRECTORY))
         .filter(|root| root.is_dir())
@@ -60,7 +59,7 @@ fn legacy_session(
         }
         None => return Err(disconnected().into()),
     };
-    Ok((endpoint, profile))
+    Ok(PlaybackSession::unowned(endpoint, profile))
 }
 
 pub(crate) fn probe_managed_soloist(
@@ -139,7 +138,8 @@ mod tests {
     #[test]
     #[ignore = "Requires the installed Windows Soloist. No playback commands."]
     fn installed_soloist_reports_live_authentication_state() {
-        let root = PathBuf::from(env::var_os("LOCALAPPDATA").unwrap()).join(INSTALL_DIRECTORY);
+        let root =
+            std::path::PathBuf::from(env::var_os("LOCALAPPDATA").unwrap()).join(INSTALL_DIRECTORY);
         let profile = root.join("data");
         let endpoint = endpoint(&profile).unwrap();
         let mut client = Client::connect(endpoint).unwrap();

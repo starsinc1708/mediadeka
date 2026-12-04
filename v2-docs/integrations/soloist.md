@@ -14,7 +14,11 @@ sources:
 depends_on:
   - gui.localization
   - security.credentials
-used_by: []
+used_by:
+  - media.desktop-sound
+  - quality.user-actions
+related:
+  - integrations.spotify-connect
 ---
 
 # Spotify Soloist
@@ -22,7 +26,9 @@ used_by: []
 ## Responsibility
 
 Установить нативный Soloist, выполнить сопряжение и запустить локальный
-WebSocket-демон для воспроизведения Spotify.
+WebSocket-демон для управления воспроизведением Spotify. Soloist
+аутентифицирует устройство Spotify Connect, получает и декодирует аудио,
+открывает системный аудиовыход.
 
 Сообщения Mediadeka об установке, сопряжении и запуске используют язык
 настольного интерфейса. [Язык интерфейса](../gui/localization.md).
@@ -66,9 +72,92 @@ flowchart LR
     Key[API key] -->|stdin| Setup[soloist setup-api-key]
     Setup --> File[data-dir/credentials/api_key]
     File --> Daemon[soloist daemon]
-    Daemon --> WS[ws.addr + ws.port]
-    WS --> Mediadeka
+    Daemon <-->|команды и события| WS[WebSocket 127.0.0.1]
+    WS <--> Mediadeka
+    Daemon --> Output[Системный аудиовыход]
 ```
+
+## Граница аудиовыхода
+
+Soloist выводит звук через WASAPI на Windows, Core Audio на macOS,
+PipeWire или PulseAudio на Linux. `--pipewire-device` выбирает узел в
+Linux. В справке `--help` двух подписанных сборок Windows x64
+(`1.4.0.5` из установленной копии и `2.0.0.4` с CDN Spotify от
+4 декабря 2026 года) параметр `--audio-device` принимает идентификатор
+устройства WASAPI. CLI и WebSocket API предоставляют управление,
+состояние и метаданные. Документированного интерфейса PCM через stdout,
+callback или собственный sink в Soloist нет. Spotify публикует
+репозиторий с инструкциями и разрешает ссылку на загрузку с CDN.
+[Командная строка](https://developer.spotify.com/documentation/soloist/reference/command-line) ·
+[WebSocket API](https://developer.spotify.com/documentation/soloist/reference/websocket-api) ·
+[Репозиторий Soloist](https://github.com/spotify/soloist) ·
+[Условия распространения](https://developer.spotify.com/documentation/soloist#access-and-distribution).
+
+Начиная с eSDK 3.167.55 Spotify использует Media Delivery вместо PCM
+callback. Этот API передаёт медиаданные декодеру партнёра и согласует
+перемотку, сброс и завершение потока. Подключение рассчитано на одобренных
+производителей устройств и системных интеграторов с соглашениями и
+сертификацией Spotify. Spotify также выпустила отдельные настольные
+DJ-интеграции по соглашениям с партнёрами. Публичная Developer Policy
+ограничивает анализ контента и сведение. Условия для Mediadeka следует
+уточнить у Spotify, включая право подать поток в собственный движок и
+выполнять локальный FFT или DSP. Общие вопросы о Soloist Spotify
+принимает в официальном обсуждении.
+[История eSDK](https://developer.spotify.com/documentation/commercial-hardware/implementation/changelog#version-316755) ·
+[Media Delivery](https://developer.spotify.com/documentation/commercial-hardware/implementation/guides/media-delivery) ·
+[Доступ к eSDK](https://developer.spotify.com/documentation/commercial-hardware/onboarding) ·
+[DJ-интеграции](https://newsroom.spotify.com/2025-09-24/dj-software-integration-premium/) ·
+[Обсуждение Soloist](https://community.spotify.com/forum/en/discussion/7529090/spotify-soloist-a-new-terminal-based-player-for-headless-and-diy-setups) ·
+[Spotify Developer Policy, раздел III](https://developer.spotify.com/policy#iii-some-prohibited-applications).
+
+Web Playback SDK воспроизводит Spotify в браузере и публикует
+управление и состояние браузерного плеера. Его публичный API не
+выдаёт PCM. Spotify документирует OAuth-разрешение `streaming` для
+Web Playback SDK и требует Premium для этой операции.
+[Разрешения OAuth](https://developer.spotify.com/documentation/web-api/concepts/scopes#streaming) ·
+[Web Playback SDK](https://developer.spotify.com/documentation/web-playback-sdk/reference).
+
+Mediadeka использует закреплённые `librespot-core` и `librespot-protocol`
+для сессии, каталога и URI Spotify. В той же ревизии `24495fa` есть
+`librespot-playback` с пользовательским `Sink` и выводом в pipe.
+Получению PCM предшествует отдельный запрос аудиоключа для файла трека.
+Успешная OAuth-авторизация и чтение каталога могут сочетаться с отказом
+в выдаче аудиоключа. Такой отказ подтверждён upstream для части аккаунтов,
+в том числе Premium. Совместимость с кодом сессии позволяет передать
+успешно декодированный поток в аудиодвижок при наличии разрешённого
+доступа к аудиоключам. Публичный контракт Spotify для такого доступа
+из Mediadeka не подтверждён.
+[Ревизия librespot](https://github.com/starsinc1708/mediadeka/commit/24495faf2d056b6eceb2949dcb98904c353d94cf) ·
+[Проверка аудиоключей upstream](https://github.com/librespot-org/librespot/issues/1649).
+
+### Актуальность альтернатив на 4 декабря 2026 года
+
+| Клиент | Проверенная ревизия | Результат |
+|---|---|---|
+| Librespot Rust | [v0.8.0 и dev 15e02e86](https://github.com/librespot-org/librespot/compare/v0.8.0...15e02e86c72d96dd39d548e3749f00abe39ffdde) | Вход по коду устройства и исправления Connect не влияют на серверный отказ в аудиоключе. Открытые PR [#1869](https://github.com/librespot-org/librespot/pull/1869) и [#1878](https://github.com/librespot-org/librespot/pull/1878) меняют обработку отказа и кэш. [#1871](https://github.com/librespot-org/librespot/pull/1871) касается переподключения. |
+| go-librespot | [v0.10.7 и master 658a2a07](https://github.com/devgianlu/go-librespot/compare/v0.10.7...658a2a07b4c942f50a4a62e59a7d89b4dd916723) | Исправлены команды Web API и восстановление связи после запроса без ответа. Серверный отказ остаётся отдельно описан в [#279](https://github.com/devgianlu/go-librespot/issues/279). |
+| Sonora | [v0.51.1](https://github.com/sonorahq/sonora/blob/v0.51.1/Cargo.lock) | Перешла со своего форка librespot на отдельную реализацию Spotify. Для аккаунтов с ограничением прямого воспроизведения автор рекомендует Soloist. [Переписывание Spotify](https://github.com/sonorahq/sonora/pull/1623#issuecomment-7085152885). |
+| Spotifast | [v0.17.3](https://github.com/crmne/spotifast/blob/v0.17.3/Cargo.toml) | Использует форк librespot и рекомендует Soloist при отказе в аудиоключе. Захват вывода в некоторых ОС демонстрирует способ визуализации уже сыгранного сигнала. В Windows конечным выводом владеет Soloist. [Внешний тракт Spotifast](https://github.com/crmne/spotifast/blob/main/docs/_reference/soloist.md). |
+
+Внутреннее воспроизведение Spotify остаётся открытой задачей до
+подтверждения допустимого доступа и приёмки на реальном потоке.
+[Issue #61](https://github.com/starsinc1708/mediadeka/issues/61).
+
+Mediadeka управляет паузой, перемоткой и громкостью Soloist через
+WebSocket. Выход и параметры сигнала Soloist остаются в ведении
+демона. Положение трека вычисляется по событиям Spotify Connect.
+Перед сменой источника воркер подтверждает, что запись на прежнем
+сеансе остановлена или заменена. После выхода из аккаунта Soloist
+может перестать отдавать состояние плеера. Тогда воркер завершает
+процесс только при наличии сохранённой привязки к дочернему процессу,
+который Mediadeka запустила для этого сеанса, и ждёт подтверждения
+выхода процесса. При переиспользовании чужого процесса воркер
+сохраняет ожидающую остановку и повторяет проверку по WebSocket.
+Захват системного выхода не используется для передачи аудио
+в Audio Engine. FFT использует уже полученные отсчёты. Когда плеер
+подтверждает Soloist как источник звука, Fluid Glass отключает
+захват звука для визуализации.
+[Контракт настольного плеера](../media/desktop-sound.md).
 
 ## Установка и обновление
 

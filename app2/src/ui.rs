@@ -537,7 +537,7 @@ impl MainView {
                 view.integrations
                     .update(cx, |integrations, _| integrations.started(event));
                 view.record_listening(event.clone(), cx);
-                view.station_track_started(&event.entry, cx);
+                view.station_track_started(&event.entry, event.source, cx);
             },
         );
         let listening_subscription =

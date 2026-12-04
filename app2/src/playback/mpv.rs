@@ -10,7 +10,7 @@ use std::{
 
 use crate::storage::AudioStaging;
 
-use super::{AudioDevice, DEFAULT_AUDIO_DEVICE, quality::AudioQuality, relay::Relay};
+use super::{AudioDevice, AudioQuality, DEFAULT_AUDIO_DEVICE, SignalFormat, relay::Relay};
 use library::Library;
 pub(super) use video::SoftwareVideo;
 
@@ -154,6 +154,8 @@ impl Mpv {
             (c"volume", FORMAT_DOUBLE),
             (c"audio-device-list", FORMAT_NONE),
             (c"audio-device", FORMAT_NONE),
+            (c"audio-params", FORMAT_NONE),
+            (c"audio-out-params", FORMAT_NONE),
         ] {
             // libmpv copies the property name while registering this observation.
             let result =
@@ -174,19 +176,25 @@ impl Mpv {
             && std::env::var("MEDIADEKA_LOCALIZATION_CAPTURE").as_deref() == Ok("1")
     }
 
-    pub(super) fn open_stream_probe() -> Result<Self, String> {
-        Self::initialize(&[
+    pub(super) fn open_stream_probe(local_file: bool) -> Result<Self, String> {
+        let protocols = if local_file {
+            c"protocol_whitelist=file"
+        } else {
+            c"protocol_whitelist=[http,https,tcp,tls,httpproxy,crypto]"
+        };
+        let mut options = vec![
             (c"ao", c"null"),
             (c"pause", c"yes"),
             (c"cache", c"no"),
             (c"autoload-files", c"no"),
             (c"network-timeout", c"1"),
             (c"demuxer", c"lavf"),
-            (
-                c"demuxer-lavf-o",
-                c"protocol_whitelist=[http,https,tcp,tls,httpproxy,crypto]",
-            ),
-        ])
+            (c"demuxer-lavf-o", protocols),
+        ];
+        if local_file {
+            options.push((c"access-references", c"no"));
+        }
+        Self::initialize(&options)
     }
 
     pub(super) fn open_pcm_decode(
@@ -521,10 +529,24 @@ impl Mpv {
     }
 
     pub(super) fn audio_quality(&self) -> Option<AudioQuality> {
+        let sample_rate = self
+            .double(c"audio-params/samplerate")
+            .and_then(positive_u32)?;
+        self.quality_with_rate(sample_rate)
+    }
+
+    pub(super) fn source_quality(&self) -> Option<AudioQuality> {
+        let sample_rate = self
+            .double(c"current-tracks/audio/demux-samplerate")
+            .and_then(positive_u32)
+            .unwrap_or_default();
+        self.quality_with_rate(sample_rate)
+    }
+
+    fn quality_with_rate(&self, sample_rate_hz: u32) -> Option<AudioQuality> {
         let codec = self
             .string(c"current-tracks/audio/codec")
             .or_else(|| self.string(c"audio-codec-name"))?;
-        let sample_rate_hz = positive_u32(self.double(c"audio-params/samplerate")?)?;
         let bitrate_bps = self
             .double(c"audio-bitrate")
             .and_then(positive_u32)
@@ -533,6 +555,35 @@ impl Mpv {
                     .and_then(positive_u32)
             });
         Some(AudioQuality::new(codec, bitrate_bps, sample_rate_hz))
+    }
+
+    pub(super) fn decoded_signal(&self) -> Option<SignalFormat> {
+        self.signal_format(
+            c"audio-params/format",
+            c"audio-params/samplerate",
+            c"audio-params/channel-count",
+        )
+    }
+
+    pub(super) fn output_signal(&self) -> Option<SignalFormat> {
+        self.signal_format(
+            c"audio-out-params/format",
+            c"audio-out-params/samplerate",
+            c"audio-out-params/channel-count",
+        )
+    }
+
+    fn signal_format(
+        &self,
+        format: &CStr,
+        sample_rate: &CStr,
+        channels: &CStr,
+    ) -> Option<SignalFormat> {
+        Some(SignalFormat {
+            sample_format: self.string(format)?,
+            sample_rate_hz: self.double(sample_rate).and_then(positive_u32)?,
+            channels: self.double(channels).and_then(positive_u32)?,
+        })
     }
 
     pub(super) fn devices(&self) -> Result<Vec<AudioDevice>, String> {
@@ -671,6 +722,7 @@ fn property(change: &PropertyEvent) -> Event {
         b"volume" => change.double().map_or(Event::Other, Event::Volume),
         b"audio-device-list" => Event::Devices,
         b"audio-device" => Event::Device,
+        b"audio-params" | b"audio-out-params" => Event::AudioChanged,
         _ => Event::Other,
     }
 }

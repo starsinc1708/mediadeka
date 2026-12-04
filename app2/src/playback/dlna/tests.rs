@@ -291,8 +291,8 @@ impl Receiver {
             .unwrap()[0]
     }
 
-    pub(in crate::playback) fn disable_soap(&self) {
-        self.state.lock().unwrap().soap_disabled = true;
+    pub(in crate::playback) fn set_soap_available(&self, available: bool) {
+        self.state.lock().unwrap().soap_disabled = !available;
     }
 
     fn with_description(description: String) -> Self {

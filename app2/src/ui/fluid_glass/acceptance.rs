@@ -206,7 +206,7 @@ impl MainView {
         let backdrop = self.fluid_backdrop.as_ref()?.read(cx);
         Some((
             backdrop.audio.capture_status(),
-            backdrop.process_audio_playing,
+            backdrop.active_audio_support == Some(crate::playback::AudioSupport::Available),
         ))
     }
 

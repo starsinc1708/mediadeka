@@ -23,7 +23,8 @@ use librespot_core::SpotifyUri;
 use crate::{
     music::sound::{self, AlternateStream},
     playback::{
-        AudioQuality, QueueEntry, SoundSource, is_opensubsonic_track,
+        AudioQuality, ExternalPlayback, PlaybackMode, QueueEntry, SoundSource, SourceKey,
+        SourceOption, SourcePreference, SourcePriority, is_opensubsonic_track,
         soloist::{Preparation, SoloistAudio},
     },
     playlist::Media,
@@ -33,6 +34,7 @@ use crate::{
 
 use super::{Failure, Message};
 
+use album::sources as known_sources;
 pub(super) use prefetch::{Prefetch, Ticket};
 
 const UNCENSORED_RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -50,6 +52,7 @@ pub(in crate::playback::worker) enum Input {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Candidate {
     File,
+    MatchedFile(PathBuf),
     Cached(PathBuf),
     Link,
     Download(ProviderId),
@@ -85,7 +88,28 @@ pub(in crate::playback::worker) struct Resolved {
     pub(super) account: Option<Account>,
     pub(super) metadata_account: Option<Account>,
     pub(super) statistics_eligible: bool,
-    quality: Option<AudioQuality>,
+    pub(super) quality: Option<AudioQuality>,
+}
+
+impl Resolved {
+    pub(super) fn revalidate_account(
+        &mut self,
+        current: impl FnOnce(&Account) -> bool,
+    ) -> Result<(), String> {
+        let Some(account) = self.account.as_ref() else {
+            return Ok(());
+        };
+        if current(account) {
+            return Ok(());
+        }
+        if self.source == SoundSource::Cached {
+            self.account = None;
+            self.statistics_eligible = false;
+            Ok(())
+        } else {
+            Err(crate::tr!("playback.source-binding-changed").into())
+        }
+    }
 }
 
 pub(super) struct Resolve {
@@ -97,6 +121,7 @@ pub(super) struct Resolve {
     pub setup_failed: bool,
     pub prefetched: Option<Ticket>,
     pub prefer_uncensored: bool,
+    pub preference: SourcePreference,
 }
 
 pub(super) struct Resolver(Sender<Resolve>);
@@ -173,21 +198,29 @@ pub(super) fn local_file(entry: &QueueEntry) -> Result<Option<Resolved>, String>
     let Some(Media::File(path)) = &entry.track.media else {
         return Ok(None);
     };
-    let input = file_input(path)?;
-    Ok(Some(Resolved {
+    local_selection(entry, path, Candidate::File, None).map(Some)
+}
+
+fn local_selection(
+    entry: &QueueEntry,
+    path: &std::path::Path,
+    candidate: Candidate,
+    store: Option<&Store>,
+) -> Result<Resolved, String> {
+    Ok(Resolved {
         input: Input::Mpv {
-            url: input,
+            url: file_input(path)?,
             headers: Vec::new(),
         },
         source: SoundSource::LocalFile,
-        candidate: Candidate::File,
+        candidate,
         reason: crate::tr!("playback.source-user-file").into(),
         lease: None,
         account: None,
-        metadata_account: metadata_account(entry, None),
+        metadata_account: metadata_account(entry, store),
         statistics_eligible: true,
         quality: None,
-    }))
+    })
 }
 
 fn file_input(path: &std::path::Path) -> Result<String, String> {
@@ -203,6 +236,91 @@ enum Route {
     Download(Box<download::Plan>),
 }
 
+pub(crate) fn available_sources(entry: &QueueEntry) -> Vec<SourceOption> {
+    let store = Store::open_default().ok();
+    source_options(entry, store.as_ref())
+}
+
+fn source_options(entry: &QueueEntry, store: Option<&Store>) -> Vec<SourceOption> {
+    let cancelled = AtomicBool::new(false);
+    let mut decision = Decision::new(&cancelled, &[], false, Preparation::Prefetch);
+    let mut options = Vec::new();
+    if let Some(Media::File(path)) = &entry.track.media
+        && file_input(path).is_ok()
+    {
+        options.push(local_option(path.clone()));
+    }
+    if let Some(store) = store {
+        options.extend(
+            decision
+                .matching_files(store, entry)
+                .into_iter()
+                .filter(|path| file_input(path).is_ok())
+                .map(local_option),
+        );
+        if !is_opensubsonic_track(&entry.playlist, &entry.track)
+            && let Some(cache) = cached_selection(store, entry, &mut decision)
+            && let Candidate::Cached(path) = cache.candidate
+        {
+            options.push(SourceOption {
+                key: SourceKey::Cached(path),
+                source: SoundSource::Cached,
+                quality: cache.quality,
+                label_detail: None,
+            });
+        }
+        options.extend(
+            known_sources(store, entry, &mut decision)
+                .into_iter()
+                .filter_map(|(candidate, _)| {
+                    let Candidate::Provider {
+                        provider,
+                        profile,
+                        id,
+                    } = candidate
+                    else {
+                        return None;
+                    };
+                    if provider == ProviderId::YouTubeMusic {
+                        return None;
+                    }
+                    let account = active_account(store, provider, &profile)?;
+                    Some(SourceOption {
+                        key: SourceKey::Provider {
+                            provider,
+                            profile,
+                            id,
+                        },
+                        source: provider_source(provider),
+                        quality: None,
+                        label_detail: Some(account.profile.name),
+                    })
+                }),
+        );
+    }
+    if matches!(&entry.track.media, Some(Media::Url(url)) if valid_url(url).is_ok()) {
+        options.push(SourceOption {
+            key: SourceKey::Link,
+            source: SoundSource::Link,
+            quality: None,
+            label_detail: None,
+        });
+    }
+    options
+}
+
+fn local_option(path: PathBuf) -> SourceOption {
+    let label_detail = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    SourceOption {
+        key: SourceKey::Local(path),
+        source: SoundSource::LocalFile,
+        quality: None,
+        label_detail,
+    }
+}
+
 fn resolve(
     request: &Resolve,
     open_store: impl FnOnce() -> Result<Store, StoreError>,
@@ -214,6 +332,9 @@ fn resolve(
         request.setup_failed,
         Preparation::Playback,
     );
+    if let SourcePreference::Priority(priority) = request.preference {
+        decision.priority = priority;
+    }
     if let Some(account) = request.room_account.as_ref() {
         decision.check_cancelled()?;
         if account.provider != ProviderId::OpenSubsonic
@@ -229,6 +350,38 @@ fn resolve(
         }
         return Err(crate::tr!("shared-room.exact-source-unavailable").into());
     }
+    if let SourcePreference::Only(key) = &request.preference {
+        let store = open_store().ok();
+        if let Some(selection) = explicit_selection(
+            &mut decision,
+            store.as_ref(),
+            &request.entry,
+            key,
+            request.prefetched.as_ref().and_then(Ticket::ready),
+        )? {
+            return Ok(Route::Ready(Box::new(decision.accept(selection))));
+        }
+        decision.check_cancelled()?;
+        if let Some(store) = store
+            && !decision.downloads.is_empty()
+        {
+            return Ok(Route::Download(Box::new(download::Plan {
+                store,
+                entry: request.entry.clone(),
+                generation: request.generation,
+                cancelled: Arc::clone(&request.cancelled),
+                candidates: decision.downloads,
+                notes: decision.notes,
+                setup_failure: decision.setup_failure,
+            })));
+        }
+        decision.note(crate::tr!("playback.selected-source-unavailable").into());
+        return Err(if decision.setup_failure {
+            Failure::SoloistSetup(decision.notes.join(" · "))
+        } else {
+            Failure::Track(decision.notes.join(" · "))
+        });
+    }
     if let Ok(Some(file)) = local_file(&request.entry) {
         return Ok(Route::Ready(Box::new(file)));
     }
@@ -242,16 +395,54 @@ fn resolve(
         decision.note(crate::tr!("playback.opensubsonic-original-unavailable").into());
         return Err(Failure::Track(decision.notes.join(" · ")));
     }
+    let mut download_notification = Some(download_started);
+    let mut notify_download = || {
+        if let Some(notify) = download_notification.take() {
+            notify();
+        }
+    };
+    if decision.priority == SourcePriority::PreferLocal
+        && let Ok(store) = &store
+        && let Some(local) = decision
+            .matching_selection(store, &request.entry)
+            .or_else(|| cached_selection(store, &request.entry, &mut decision))
+    {
+        return Ok(Route::Ready(Box::new(decision.accept(local))));
+    }
     if request.prefer_uncensored
         && let Ok(store) = &store
         && let Some(stream) = decision.uncensored(store, &request.entry)?
     {
         return Ok(Route::Ready(Box::new(decision.accept(stream))));
     }
+    let prefetched = request.prefetched.as_ref().and_then(Ticket::ready);
+    if matches!(
+        decision.priority,
+        SourcePriority::PreferQuality | SourcePriority::PreferProvider(_)
+    ) && let Ok(store) = &store
+        && let Some(route) = album::compare_sources(
+            store,
+            &request.entry,
+            &mut decision,
+            prefetched.as_ref(),
+            &mut notify_download,
+        )?
+    {
+        return Ok(route);
+    }
+    if let Ok(store) = &store
+        && let Some(file) = decision.matching_selection(store, &request.entry)
+    {
+        return Ok(Route::Ready(Box::new(decision.accept(file))));
+    }
+    let compare_internal = decision.priority == SourcePriority::PreferInternal
+        && sound::recording(&request.entry.playlist, &request.entry.track)
+            .is_some_and(|track| provider_mode(track.provider) != PlaybackMode::Internal);
     if let Ok(store) = &store
         && album::is_entry(&request.entry)
+        && !compare_internal
     {
-        return album::resolve(store, request, decision, download_started);
+        return album::resolve(store, request, decision, notify_download);
     }
     if let Ok(store) = &store
         && let Some(cached) = cached_selection(store, &request.entry, &mut decision)
@@ -259,11 +450,90 @@ fn resolve(
         return Ok(Route::Ready(Box::new(decision.accept(cached))));
     }
 
-    let prefetched = request.prefetched.as_ref().and_then(Ticket::ready);
     if let Some(link) = decision.link(&request.entry, store.as_ref().ok()) {
         return Ok(Route::Ready(Box::new(decision.accept(link))));
     }
+    if compare_internal
+        && let Ok(store) = &store
+        && let Some(route) = album::compare_sources(
+            store,
+            &request.entry,
+            &mut decision,
+            prefetched.as_ref(),
+            notify_download,
+        )?
+    {
+        return Ok(route);
+    }
     provider_route(request, decision, store, prefetched)
+}
+
+fn explicit_selection(
+    decision: &mut Decision<'_>,
+    store: Option<&Store>,
+    entry: &QueueEntry,
+    key: &SourceKey,
+    mut prefetched: Option<Resolved>,
+) -> Result<Option<Resolved>, Failure> {
+    decision.check_cancelled()?;
+    Ok(match key {
+        SourceKey::Local(path) if matches!(&entry.track.media, Some(Media::File(file)) if file == path) => {
+            if decision.rejected(&Candidate::File) {
+                None
+            } else {
+                local_file(entry)?
+            }
+        }
+        SourceKey::Local(path) => {
+            let candidate = Candidate::MatchedFile(path.clone());
+            if let Some(store) = store
+                && !decision.rejected(&candidate)
+                && decision.matching_files(store, entry).contains(path)
+            {
+                Some(local_selection(entry, path, candidate, Some(store))?)
+            } else {
+                None
+            }
+        }
+        SourceKey::Cached(path) if !is_opensubsonic_track(&entry.playlist, &entry.track) => store
+            .and_then(|store| cached_selection(store, entry, decision))
+            .filter(|selection| {
+                matches!(&selection.candidate, Candidate::Cached(known) if known == path)
+            }),
+        SourceKey::Cached(_) => None,
+        SourceKey::Link => decision.link(entry, store),
+        SourceKey::Provider { provider, profile, id } => {
+            let candidate = Candidate::Provider {
+                provider: *provider,
+                profile: profile.clone(),
+                id: id.clone(),
+            };
+            if let Some(store) = store
+                && let Some((_, reason)) = known_sources(store, entry, decision)
+                    .into_iter()
+                    .find(|(known, _)| known == &candidate)
+            {
+                decision.direct(store, entry, candidate, reason, &mut prefetched)?
+            } else {
+                None
+            }
+        }
+    })
+}
+
+fn provider_source(provider: ProviderId) -> SoundSource {
+    if provider_mode(provider) == PlaybackMode::External(ExternalPlayback::Delegated) {
+        SoundSource::Soloist
+    } else {
+        SoundSource::Stream(provider)
+    }
+}
+
+fn provider_mode(provider: ProviderId) -> PlaybackMode {
+    match provider {
+        ProviderId::Spotify => PlaybackMode::External(ExternalPlayback::Delegated),
+        _ => PlaybackMode::Internal,
+    }
 }
 
 fn provider_route(
@@ -370,6 +640,7 @@ struct Decision<'a> {
     setup_failure: bool,
     preparation: Preparation,
     room_account: Option<&'a Account>,
+    priority: SourcePriority,
 }
 
 impl<'a> Decision<'a> {
@@ -388,6 +659,7 @@ impl<'a> Decision<'a> {
             setup_failure,
             preparation,
             room_account: None,
+            priority: SourcePriority::Automatic,
         }
     }
 
@@ -408,7 +680,42 @@ impl<'a> Decision<'a> {
         }
     }
 
-    fn accept(self, mut selection: Resolved) -> Resolved {
+    fn matching_files(&mut self, store: &Store, entry: &QueueEntry) -> Vec<PathBuf> {
+        if is_opensubsonic_track(&entry.playlist, &entry.track) {
+            return Vec::new();
+        }
+        match sound::confirmed_local_files(store, &entry.playlist, &entry.track) {
+            Ok(files) => files,
+            Err(error) => {
+                self.note(error);
+                Vec::new()
+            }
+        }
+    }
+
+    fn matching_selection(&mut self, store: &Store, entry: &QueueEntry) -> Option<Resolved> {
+        self.matching_selections(store, entry, usize::MAX).next()
+    }
+
+    fn matching_selections<'b>(
+        &'b mut self,
+        store: &'b Store,
+        entry: &'b QueueEntry,
+        limit: usize,
+    ) -> impl Iterator<Item = Resolved> + 'b {
+        self.matching_files(store, entry)
+            .into_iter()
+            .take(limit)
+            .filter_map(move |path| {
+                let candidate = Candidate::MatchedFile(path.clone());
+                if self.rejected(&candidate) {
+                    return None;
+                }
+                local_selection(entry, &path, candidate, Some(store)).ok()
+            })
+    }
+
+    fn accept(&self, mut selection: Resolved) -> Resolved {
         if !self.notes.is_empty() {
             selection.reason = format!("{} · {}", selection.reason, self.notes.join(" · "));
         }
@@ -519,45 +826,56 @@ impl<'a> Decision<'a> {
                 &mut None,
             );
         }
-        match origin_account(store, entry, origin) {
-            Ok(Some(account)) => {
-                let candidate = Candidate::Provider {
-                    provider: origin,
-                    profile: account.profile.id,
-                    id: recording.id.clone(),
-                };
-                let reason = crate::tr!("playback.source-original-stream");
-                if let Some(stream) =
-                    self.direct(store, entry, candidate, reason, &mut prefetched)?
-                {
-                    return Ok(Some(stream));
-                }
-            }
-            Ok(None) => self.note(crate::trf!(
-                "playback.source-profile-not-connected",
-                provider = origin.display_name()
-            )),
-            Err(error) => self.note(format!("{}: {error}", origin.display_name())),
-        }
-        self.check_cancelled()?;
-        if let Some(mut stream) = prefetched.take()
-            && let Candidate::Provider {
-                provider, profile, ..
-            } = &stream.candidate
-            && *provider != origin
-            && stream.account.as_ref().is_some_and(|prepared| {
-                store.account(*provider, profile).is_ok_and(|account| {
-                    account.is_some_and(|active| active.same_binding(prepared))
-                })
-            })
-        {
-            stream.metadata_account = metadata_account(entry, Some(store));
+        if let Some(stream) = self.origin(store, entry, origin, &recording.id, &mut prefetched)? {
             return Ok(Some(stream));
         }
+        self.check_cancelled()?;
+        self.find_alternate(store, entry, &mut prefetched)
+    }
 
+    fn origin(
+        &mut self,
+        store: &Store,
+        entry: &QueueEntry,
+        provider: ProviderId,
+        id: &str,
+        prefetched: &mut Option<Resolved>,
+    ) -> Result<Option<Resolved>, Failure> {
+        match origin_account(store, entry, provider) {
+            Ok(Some(account)) => self.direct(
+                store,
+                entry,
+                Candidate::Provider {
+                    provider,
+                    profile: account.profile.id,
+                    id: id.into(),
+                },
+                crate::tr!("playback.source-original-stream"),
+                prefetched,
+            ),
+            Ok(None) => {
+                self.note(crate::trf!(
+                    "playback.source-profile-not-connected",
+                    provider = provider.display_name()
+                ));
+                Ok(None)
+            }
+            Err(error) => {
+                self.note(format!("{}: {error}", provider.display_name()));
+                Ok(None)
+            }
+        }
+    }
+
+    fn find_alternate(
+        &mut self,
+        store: &Store,
+        entry: &QueueEntry,
+        prefetched: &mut Option<Resolved>,
+    ) -> Result<Option<Resolved>, Failure> {
         match sound::confirmed_streams(store, &entry.playlist, &entry.track) {
             Ok(links) => {
-                if let Some(stream) = self.alternates(store, entry, links)? {
+                if let Some(stream) = self.alternates(store, entry, links, prefetched)? {
                     return Ok(Some(stream));
                 }
             }
@@ -581,7 +899,7 @@ impl<'a> Decision<'a> {
             Some(&isrc),
             self.cancelled,
         ) {
-            Ok(streams) => self.alternates(store, entry, streams),
+            Ok(streams) => self.alternates(store, entry, streams, prefetched),
             Err(error) => {
                 self.note(error);
                 Ok(None)
@@ -593,8 +911,17 @@ impl<'a> Decision<'a> {
         &mut self,
         store: &Store,
         entry: &QueueEntry,
-        streams: Vec<AlternateStream>,
+        mut streams: Vec<AlternateStream>,
+        prefetched: &mut Option<Resolved>,
     ) -> Result<Option<Resolved>, Failure> {
+        match self.priority {
+            SourcePriority::PreferInternal => streams
+                .sort_by_key(|stream| provider_mode(stream.provider) != PlaybackMode::Internal),
+            SourcePriority::PreferProvider(preferred) => {
+                streams.sort_by_key(|stream| stream.provider != preferred)
+            }
+            _ => {}
+        }
         for stream in streams {
             let candidate = Candidate::Provider {
                 provider: stream.provider,
@@ -602,7 +929,7 @@ impl<'a> Decision<'a> {
                 id: stream.id,
             };
             if let Some(selection) =
-                self.direct(store, entry, candidate, stream.evidence, &mut None)?
+                self.direct(store, entry, candidate, stream.evidence, prefetched)?
             {
                 return Ok(Some(selection));
             }
@@ -704,9 +1031,6 @@ impl<'a> Decision<'a> {
                 providers::direct_stream(provider, Some(&credentials), id, self.cancelled)
             }
             .map_err(|error| error.to_string())?;
-            if uncensored && !store.account_binding_is_current(&account).unwrap_or(false) {
-                return Err(crate::tr!("playback.source-binding-changed").into());
-            }
             match offer {
                 StreamOffer::Full(stream) => {
                     valid_url(&stream.url)?;
@@ -735,7 +1059,17 @@ impl<'a> Decision<'a> {
                 }
                 _ => Err(crate::tr!("playback.source-preview-only").into()),
             }
-        })();
+        })()
+        .and_then(|resolved| {
+            if store
+                .account_binding_is_current(&resolved.3)
+                .unwrap_or(false)
+            {
+                Ok(resolved)
+            } else {
+                Err(crate::tr!("playback.source-binding-changed").into())
+            }
+        });
         self.check_cancelled()?;
         let source = match &result {
             Ok((Input::Soloist(_), ..)) => SoundSource::Soloist,
@@ -787,14 +1121,10 @@ fn bound_credentials(store: &Store, account: &Account) -> Result<providers::Cred
         .credentials(account)
         .map_err(|error| error.to_string())?
         .ok_or(crate::tr!("playback.source-profile-sign-in-required"))?;
-    let current = if account.provider == ProviderId::OpenSubsonic {
-        store.account_binding_is_current(account)
-    } else {
-        store
-            .account(account.provider, &account.profile.id)
-            .map(|active| active.is_some_and(|active| active.same_binding(account)))
-    };
-    if !current.map_err(|error| error.to_string())? {
+    if !store
+        .account_binding_is_current(account)
+        .map_err(|error| error.to_string())?
+    {
         return Err(crate::tr!("playback.source-binding-changed").into());
     }
     Ok(credentials)

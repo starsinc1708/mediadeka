@@ -9,13 +9,14 @@ use std::time::{Duration, Instant};
 use async_channel::Receiver;
 
 use super::{
-    AudioDevice, DEFAULT_AUDIO_DEVICE, ListeningCheckpoint, PollChange, QueueEntry, SleepTimer,
-    SoundDetails, SoundSource, Status,
+    AudioDevice, DEFAULT_AUDIO_DEVICE, ListeningCheckpoint, PlaybackMode, PollChange, QueueEntry,
+    SleepTimer, SoundDetails, SoundSource, SourceStart, Status,
 };
 
 use super::transitions::{TransitionHandoff, TransitionPlan, TransitionPreferences};
 
 mod driver;
+pub(crate) use driver::available_sources;
 #[cfg(test)]
 mod tests;
 
@@ -48,7 +49,9 @@ pub(super) struct Frame {
     pub devices: Vec<AudioDevice>,
     pub discovering_renderers: bool,
     pub output: Option<String>,
+    pub mode: Option<PlaybackMode>,
     pub source: Option<SoundSource>,
+    pub paused_source: Option<SoundSource>,
     pub uncensored: bool,
     pub sound: SoundDetails,
     pub cache_revision: u64,
@@ -86,7 +89,9 @@ impl Default for Frame {
             devices: Vec::new(),
             discovering_renderers: false,
             output: None,
+            mode: None,
             source: None,
+            paused_source: None,
             uncensored: false,
             sound: SoundDetails::default(),
             cache_revision: 0,
@@ -114,7 +119,9 @@ impl Frame {
         self.handoff = None;
         self.soloist_setup_required = false;
         self.output = None;
+        self.mode = None;
         self.source = None;
+        self.paused_source = None;
         self.uncensored = false;
         self.sound = SoundDetails::default();
         #[cfg(test)]
@@ -143,7 +150,9 @@ impl Frame {
             || self.devices != next.devices
             || self.discovering_renderers != next.discovering_renderers
             || self.output != next.output
+            || self.mode != next.mode
             || self.source != next.source
+            || self.paused_source != next.paused_source
             || self.uncensored != next.uncensored
             || self.sound != next.sound
         {
@@ -164,6 +173,7 @@ pub(super) enum Command {
         transition_preferences: TransitionPreferences,
         prefer_uncensored: bool,
         automatic: bool,
+        source_start: SourceStart,
     },
     PrepareRoom {
         entry: Box<QueueEntry>,

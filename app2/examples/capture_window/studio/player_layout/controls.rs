@@ -123,6 +123,37 @@ pub(in super::super) async fn verify(
             && focused(&restored) == Some(named(QUALITY).as_str()),
         "Escape должен закрыть popover и вернуть фокус кнопке качества.",
     )?;
+    press(raw, &named(QUALITY), cx)?;
+    settle_panel(raw, scene, cx).await?;
+    press(raw, &named("player-choose-audio-source"), cx)?;
+    wait(cx, "открыт список источников", |cx| {
+        let view = snapshot(raw, cx)?;
+        Ok(node_label(&view, "player-audio-source-0")
+            .is_some_and(|label| label.starts_with("Локальный файл"))
+            .then_some(()))
+    })
+    .await?;
+    frame(raw, scene, output, "player-audio-source-picker", cx)?;
+    let before_source_change = seek_value(&snapshot(raw, cx)?).unwrap_or_default();
+    press(raw, &named("player-audio-source-0"), cx)?;
+    wait(
+        cx,
+        "источник открыт на прежней позиции и на паузе",
+        |cx| {
+            let sound = window.update(cx, |view, _, cx| view.sound_state_for_capture(cx))?;
+            let is_selected = sound.is_some_and(|sound| {
+                sound["source"] == "Локальный файл"
+                    && sound["playback_mode"] == "internal"
+                    && sound["time_to_sound_ms"].is_null()
+                    && sound["position"]
+                        .as_f64()
+                        .is_some_and(|position| (position - before_source_change).abs() < 0.25)
+            });
+            let view = snapshot(raw, cx)?;
+            Ok((is_selected && node_label(&view, PLAY) == Some("Воспроизвести")).then_some(()))
+        },
+    )
+    .await?;
     press(raw, &named(INSPECTOR), cx)?;
     settle_panel(raw, scene, cx).await?;
     let inspector = frame(raw, scene, output, "player-track-inspector", cx)?;

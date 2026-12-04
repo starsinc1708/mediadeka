@@ -17,7 +17,7 @@ pub(in crate::playback::worker) enum CastEvent {
     Paused(bool),
     Seeked,
     Volume(u32),
-    Lost(String),
+    Lost { error: String, released: bool },
     CommandFailed(String),
     Stopped(Result<(), String>),
 }
@@ -259,6 +259,20 @@ struct Active {
     waiting_for_stop: bool,
 }
 
+impl Active {
+    fn new(epoch: u64, session: dlna::Session, paused: bool) -> Self {
+        let now = Instant::now();
+        Self {
+            epoch,
+            session,
+            next_poll: now,
+            confirmation: Some((now + START_CONFIRM_TIMEOUT, paused)),
+            failed_poll: false,
+            waiting_for_stop: false,
+        }
+    }
+}
+
 fn run(mailbox: &Mailbox, events: &mpsc::Sender<Message>) {
     let mut active: Option<Active> = None;
     while let Some(work) = mailbox.work(
@@ -276,30 +290,28 @@ fn run(mailbox: &Mailbox, events: &mpsc::Sender<Message>) {
                     position,
                     paused,
                 } if mailbox.is_current(epoch) => {
-                    if let Some(previous) = active.take() {
-                        let same_renderer = previous.session.renderer_id() == renderer.id;
-                        let stopped = previous.session.stop();
-                        drop(previous);
-                        if let Err(error) = stopped
-                            && same_renderer
-                        {
-                            emit(events, epoch, CastEvent::Lost(error));
-                            continue;
-                        }
+                    if let Err(error) = stop(&mut active) {
+                        emit(
+                            events,
+                            epoch,
+                            CastEvent::Lost {
+                                error,
+                                released: false,
+                            },
+                        );
+                        continue;
                     }
                     match renderer.start(&path, &title, position, paused) {
                         Ok(session) => {
-                            let now = Instant::now();
-                            active = Some(Active {
-                                epoch,
-                                session,
-                                next_poll: now,
-                                confirmation: Some((now + START_CONFIRM_TIMEOUT, paused)),
-                                failed_poll: false,
-                                waiting_for_stop: false,
-                            });
+                            active = Some(Active::new(epoch, session, paused));
                         }
-                        Err(error) => emit(events, epoch, CastEvent::Lost(error)),
+                        Err(failure) => {
+                            active = failure
+                                .session
+                                .map(|session| Active::new(epoch, *session, paused));
+                            let event = lost(&mut active, failure.error);
+                            emit(events, epoch, event);
+                        }
                     }
                 }
                 Lifecycle::Start { .. } => {}
@@ -360,8 +372,7 @@ fn poll(active: &mut Option<Active>, events: &mpsc::Sender<Message>) {
             .confirmation
             .is_some_and(|(deadline, _)| now >= deadline) =>
         {
-            *active = None;
-            CastEvent::Lost(crate::tr!("dlna.start-unconfirmed").into())
+            lost(active, crate::tr!("dlna.start-unconfirmed").into())
         }
         Ok(_) => {
             session.failed_poll = false;
@@ -371,12 +382,14 @@ fn poll(active: &mut Option<Active>, events: &mpsc::Sender<Message>) {
             session.failed_poll = true;
             return;
         }
-        Err(error) => {
-            *active = None;
-            CastEvent::Lost(error)
-        }
+        Err(error) => lost(active, error),
     };
     emit(events, epoch, event);
+}
+
+fn lost(active: &mut Option<Active>, error: String) -> CastEvent {
+    let released = stop(active).is_ok();
+    CastEvent::Lost { error, released }
 }
 
 fn stop(active: &mut Option<Active>) -> Result<(), String> {
@@ -432,7 +445,7 @@ fn stop_supersedes_a_saturated_control_queue() {
 
 #[cfg(test)]
 #[test]
-fn terminal_dlna_loss_revokes_the_relay_and_allows_another_renderer() {
+fn unconfirmed_dlna_stop_blocks_another_renderer_until_retry() {
     use std::{fs, net::TcpStream};
 
     use dlna::tests::{Receiver, assert_relay_closed};
@@ -452,19 +465,28 @@ fn terminal_dlna_loss_revokes_the_relay_and_allows_another_renderer() {
     let connect_timeout = Duration::from_millis(100);
     assert!(TcpStream::connect_timeout(&address, connect_timeout).is_ok());
 
-    remote.disable_soap();
+    remote.set_soap_available(false);
     let deadline = Instant::now() + Duration::from_secs(4);
     loop {
         let event = events
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .unwrap();
-        if matches!(event, Message::Cast { epoch, event: CastEvent::Lost(_) } if epoch == first) {
+        if matches!(event, Message::Cast { epoch, event: CastEvent::Lost { released: false, .. } } if epoch == first)
+        {
             break;
         }
     }
     assert_relay_closed(address);
 
     let other = Receiver::start();
+    let blocked = worker.start(other.renderer(), file.clone(), "Второй".into(), 0., false);
+    assert!(matches!(
+        events.recv_timeout(Duration::from_secs(2)).unwrap(),
+        Message::Cast { epoch, event: CastEvent::Lost { released: false, .. } } if epoch == blocked
+    ));
+    remote.set_soap_available(true);
+    worker.stop_detached().wait().unwrap();
+    assert_eq!(remote.stops(), 1);
     let next = worker.start(other.renderer(), file, "Второй".into(), 0., false);
     assert!(matches!(
         events.recv_timeout(Duration::from_secs(2)).unwrap(),

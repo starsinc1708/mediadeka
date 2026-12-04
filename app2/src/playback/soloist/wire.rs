@@ -78,6 +78,7 @@ pub(super) struct WireState {
     pub(super) position: Position,
     pub(super) position_revision: u64,
     pub(super) status: Status,
+    pub(super) status_known: bool,
     pub(super) volume: Option<u32>,
 }
 
@@ -87,19 +88,43 @@ impl WireState {
             Some("auth_state") => self.logged_in = value["logged_in"].as_bool(),
             Some("playback_state") => {
                 self.item(&value["item"]);
-                self.status = Status::parse(&value["status"]);
+                self.update_status(&value["status"]);
                 self.update_position(&value["position"]);
                 self.volume = volume(&value["volume"]);
                 self.complete = true;
             }
             Some("track_changed") => self.item(&value["item"]),
-            Some("playback_changed") => self.status = Status::parse(&value["status"]),
+            Some("playback_changed") => self.update_status(&value["status"]),
             Some("position_sync") => self.update_position(&value["position"]),
             Some("volume_changed") => self.volume = volume(&value["volume"]),
             Some("error") => return Err(command_error().into()),
             _ => {}
         }
         Ok(())
+    }
+
+    pub(super) fn signed_out_and_idle(&self) -> bool {
+        self.logged_in == Some(false)
+            && self.complete
+            && self.status_known
+            && self.status == Status::Idle
+            && self.uri.is_empty()
+            && self.position.speed == 0.
+    }
+
+    pub(super) fn released_track(&self, uri: &str) -> bool {
+        self.signed_out_and_idle()
+            || self.logged_in == Some(true)
+                && (self.status_known && !self.status.advancing()
+                    || !self.uri.is_empty() && self.uri != uri)
+    }
+
+    fn update_status(&mut self, value: &Value) {
+        self.status = Status::parse(value);
+        self.status_known = matches!(
+            value.as_str(),
+            Some("idle" | "stopped" | "playing" | "paused" | "buffering")
+        );
     }
 
     fn update_position(&mut self, value: &Value) {

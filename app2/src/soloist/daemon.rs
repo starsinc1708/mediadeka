@@ -40,6 +40,12 @@ static RUNNING: LazyLock<Mutex<HashMap<PathBuf, Weak<Running>>>> = LazyLock::new
 #[derive(Clone)]
 pub(crate) struct Daemon(Arc<Running>);
 
+#[derive(Clone)]
+pub(crate) struct OwnedPlayback {
+    daemon: Weak<Running>,
+    exited: Arc<AtomicBool>,
+}
+
 struct Running {
     endpoint: SocketAddr,
     owned: Mutex<Option<OwnedDaemon>>,
@@ -47,6 +53,7 @@ struct Running {
 
 struct OwnedDaemon {
     child: Child,
+    exited: Arc<AtomicBool>,
     #[cfg(windows)]
     _job: Job,
     _lease: File,
@@ -55,10 +62,67 @@ struct OwnedDaemon {
 impl Drop for OwnedDaemon {
     fn drop(&mut self) {
         // Terminate only the Child we started, before releasing its profile lease.
-        if !matches!(self.child.try_wait(), Ok(Some(_))) {
-            let _ = self.child.kill();
+        let _ = self.stop_and_wait();
+    }
+}
+
+impl OwnedDaemon {
+    fn observed_exit(&mut self) -> io::Result<bool> {
+        if self.exited.load(Ordering::Acquire) || self.child.try_wait()?.is_some() {
+            self.exited.store(true, Ordering::Release);
+            return Ok(true);
         }
-        let _ = self.child.wait();
+        Ok(false)
+    }
+
+    fn stop_and_wait(&mut self) -> io::Result<()> {
+        if !self.observed_exit()? {
+            if let Err(error) = self.child.kill()
+                && !self.observed_exit()?
+            {
+                return Err(error);
+            }
+            self.child.wait()?;
+            self.exited.store(true, Ordering::Release);
+        }
+        Ok(())
+    }
+}
+
+impl OwnedPlayback {
+    pub(crate) fn observed_exit(&self) -> bool {
+        if self.exited.load(Ordering::Acquire) {
+            return true;
+        }
+        let Some(daemon) = self.daemon.upgrade() else {
+            return false;
+        };
+        let Ok(mut owned) = daemon.owned.lock() else {
+            return false;
+        };
+        owned.as_mut().is_some_and(|runtime| {
+            Arc::ptr_eq(&runtime.exited, &self.exited)
+                && runtime.observed_exit().is_ok_and(|exited| exited)
+        })
+    }
+
+    pub(crate) fn stop_and_wait(&self) -> Result<(), String> {
+        if !self.observed_exit()
+            && let Some(daemon) = self.daemon.upgrade()
+        {
+            let mut owned = daemon.owned.lock().map_err(failed)?;
+            if let Some(runtime) = owned.as_mut()
+                && Arc::ptr_eq(&runtime.exited, &self.exited)
+            {
+                runtime.stop_and_wait().map_err(failed)?;
+                owned.take();
+            }
+        }
+        if self.observed_exit() {
+            Ok(())
+        } else {
+            Err(crate::tr!("soloist.playback-connection-lost").into())
+        }
     }
 }
 
@@ -82,12 +146,10 @@ impl Daemon {
                     return Ok(Self(existing));
                 }
                 let mut owned = existing.owned.lock().map_err(failed)?;
-                if owned.as_mut().is_some_and(|runtime| {
-                    runtime
-                        .child
-                        .try_wait()
-                        .is_ok_and(|status| status.is_some())
-                }) {
+                if owned
+                    .as_mut()
+                    .is_some_and(|runtime| runtime.observed_exit().is_ok_and(|exited| exited))
+                {
                     owned.take();
                 }
             }
@@ -133,6 +195,7 @@ impl Daemon {
                     };
                     let mut owned = OwnedDaemon {
                         child,
+                        exited: Arc::default(),
                         #[cfg(windows)]
                         _job: job,
                         _lease: file,
@@ -159,6 +222,14 @@ impl Daemon {
 
     pub(crate) fn endpoint(&self) -> SocketAddr {
         self.0.endpoint
+    }
+
+    pub(crate) fn playback_owner(&self) -> Option<OwnedPlayback> {
+        let owned = self.0.owned.lock().ok()?;
+        Some(OwnedPlayback {
+            daemon: Arc::downgrade(&self.0),
+            exited: Arc::clone(&owned.as_ref()?.exited),
+        })
     }
 }
 
@@ -303,6 +374,61 @@ fn failed(error: impl std::fmt::Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn borrowed_endpoint_does_not_authorize_process_termination() {
+        let data = tempfile::tempdir().unwrap();
+        let daemon = shared(data.path(), "127.0.0.1:1234".parse().unwrap(), None).unwrap();
+        assert!(daemon.playback_owner().is_none());
+        let unverified = OwnedPlayback {
+            daemon: Arc::downgrade(&daemon.0),
+            exited: Arc::default(),
+        };
+        drop(daemon);
+        assert!(unverified.stop_and_wait().is_err());
+    }
+
+    #[test]
+    fn owned_child_exit_stays_verified_after_discarding_the_handle() {
+        let test_child = "MEDIADEKA_SOLOIST_OWNERSHIP_TEST_CHILD";
+        if std::env::var_os(test_child).is_some() {
+            thread::sleep(Duration::from_secs(30));
+            return;
+        }
+        let data = tempfile::tempdir().unwrap();
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let mut command = hidden(&std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                &format!("{module}::owned_child_exit_stays_verified_after_discarding_the_handle"),
+            ])
+            .env(test_child, "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let child = command.spawn().unwrap();
+        #[cfg(windows)]
+        let job = Job::attach(&child).unwrap();
+        let daemon = shared(
+            data.path(),
+            "127.0.0.1:1234".parse().unwrap(),
+            Some(OwnedDaemon {
+                child,
+                exited: Arc::default(),
+                #[cfg(windows)]
+                _job: job,
+                _lease: File::create(data.path().join("test.lock")).unwrap(),
+            }),
+        )
+        .unwrap();
+        let owned = daemon.playback_owner().unwrap();
+        assert!(!owned.observed_exit());
+        owned.stop_and_wait().unwrap();
+        drop(daemon);
+        assert!(owned.observed_exit());
+        owned.stop_and_wait().unwrap();
+    }
 
     #[test]
     fn accepts_only_loopback_endpoint_files() {

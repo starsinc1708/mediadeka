@@ -4,7 +4,8 @@ use gpui::{Context, Div, Role, Stateful, Task, Toggled, div, prelude::*, px};
 use guise::{Size, Switch};
 
 use crate::{
-    playback::{ReplayGain, SoundPreferences},
+    playback::{ReplayGain, SoundPreferences, SourcePriority},
+    providers::ProviderId,
     storage::{LocalChange, LocalChangeReceipt, LocalChangeState, Store, StoreError},
     ui::{
         MainView,
@@ -162,6 +163,12 @@ impl MainView {
             .when_some(settings.preferences.as_ref(), |section, preferences| {
                 section
                     .child(self.transition_settings(preferences, enabled, glass, cx))
+                    .child(self.source_priority_setting(
+                        preferences.source_priority,
+                        enabled,
+                        glass,
+                        cx,
+                    ))
                     .child(self.uncensored_setting(preferences, enabled, glass, cx))
                     .child(self.equalizer_settings(preferences, enabled, interactive, glass, cx))
             })
@@ -223,6 +230,84 @@ impl MainView {
             .when_some(settings.error.as_deref(), |section, error| {
                 section.child(status("sound-settings-error", error.to_owned()))
             })
+    }
+
+    fn source_priority_setting(
+        &self,
+        selected: SourcePriority,
+        enabled: bool,
+        glass: Material,
+        cx: &Context<Self>,
+    ) -> Div {
+        let label = crate::tr!("settings.audio-source-priority");
+        let choices = [
+            (
+                "auto",
+                crate::tr!("settings.audio-source-auto"),
+                SourcePriority::Automatic,
+            ),
+            (
+                "internal",
+                crate::tr!("settings.prefer-internal-audio"),
+                SourcePriority::PreferInternal,
+            ),
+            (
+                "quality",
+                crate::tr!("settings.audio-source-quality"),
+                SourcePriority::PreferQuality,
+            ),
+            (
+                "local",
+                crate::tr!("settings.audio-source-local"),
+                SourcePriority::PreferLocal,
+            ),
+        ];
+        let providers = ProviderId::ALL
+            .into_iter()
+            .filter(|provider| *provider != ProviderId::YouTubeMusic)
+            .map(|provider| {
+                (
+                    provider.as_str(),
+                    provider.display_name(),
+                    SourcePriority::PreferProvider(provider),
+                )
+            });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(space::SM))
+            .child(heading(label, 18.))
+            .child(
+                div()
+                    .id("sound-source-priority")
+                    .role(Role::Group)
+                    .aria_label(label)
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(space::XS))
+                    .children(choices.into_iter().chain(providers).enumerate().map(
+                        |(index, (id, label, priority))| {
+                            option(
+                                glass,
+                                format!("sound-source-priority-{id}"),
+                                label,
+                                1_081 + index as isize,
+                                Some(selected == priority),
+                                enabled,
+                            )
+                            .when(enabled, |row| {
+                                row.on_activate(cx.listener(move |view, _, _, cx| {
+                                    if let Some(mut preferences) =
+                                        view.sound_settings.preferences.clone()
+                                    {
+                                        preferences.source_priority = priority;
+                                        view.save_sound_settings(preferences, cx);
+                                    }
+                                }))
+                            })
+                        },
+                    )),
+            )
     }
 
     fn uncensored_setting(
