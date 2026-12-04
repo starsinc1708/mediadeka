@@ -546,6 +546,8 @@
   "library.sort-recent": "Recently added",
   "library.sort-title": "By title",
   "library.summary": "{sources} · {downloaded} downloaded · First added {added}",
+  "library.sync-count": "{done} of {total}",
+  "library.sync-done": "Collections updated",
   "library.title-column": "Title",
   "library.track-columns": "Track columns",
   "library.track-search": "Search tracks",

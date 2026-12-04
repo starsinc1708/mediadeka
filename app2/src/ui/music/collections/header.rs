@@ -17,7 +17,10 @@ use crate::ui::{
     workspace::{LibraryTab, Page},
 };
 
-use super::list::{COLUMN_HEADER_HEIGHT, columns, date_label};
+use super::{
+    list::{COLUMN_HEADER_HEIGHT, columns, date_label},
+    sync,
+};
 
 impl MainView {
     pub(super) fn library_header(
@@ -155,7 +158,7 @@ impl MainView {
                                     }
                                 }),
                         )
-                        .child(refresh_slot(refreshing, cx)),
+                        .child(refresh_slot(refreshing, &library.sync, cx)),
                 )
             })
             .when(
@@ -247,7 +250,7 @@ impl MainView {
                                 )
                             })
                             .when(local_group.is_some(), |row| {
-                                row.child(refresh_slot(refreshing, cx))
+                                row.child(refresh_slot(refreshing, &library.sync, cx))
                             }),
                     )
                 },
@@ -418,6 +421,7 @@ impl MainView {
         let loading = self.music.request.is_some() || library.projection_loading();
         let cold_loading = loading && library.row_len() == 0;
         let error = library.collection_error();
+        let updated = library.sync.updated && !loading;
         let errors = || {
             let sources = &library.location.sources;
             library.errors.iter().filter(move |&(&provider, _)| {
@@ -427,7 +431,7 @@ impl MainView {
                         .any(|scope| scope.provider() == Some(provider))
             })
         };
-        if !cold_loading && error.is_none() && errors().next().is_none() {
+        if !cold_loading && error.is_none() && !updated && errors().next().is_none() {
             return None;
         }
         let reconnect = errors()
@@ -442,9 +446,18 @@ impl MainView {
                 .when(cold_loading, |group| {
                     group.child(loading_state(
                         "collection-loading",
-                        crate::tr!("library.loading-collections"),
+                        library.sync.loading_label(),
                         cx,
                     ))
+                })
+                .when(updated, |group| {
+                    group.child(
+                        status("collection-synced", crate::tr!("library.sync-done"))
+                            .text_size(px(12.))
+                            .a11y_synthetic_children(|builder| {
+                                builder.parent_node().set_live(Live::Polite);
+                            }),
+                    )
                 })
                 .when_some(error, |group, error| {
                     if library.row_len() == 0 {
@@ -657,17 +670,26 @@ impl MainView {
     }
 }
 
-fn refresh_slot(refreshing: bool, cx: &App) -> Div {
-    div().size(px(24.)).flex_none().when(refreshing, |slot| {
-        slot.child(
-            refresh_indicator(
-                "collection-loading",
-                crate::tr!("library.refreshing-collections"),
-                cx,
+fn refresh_slot(refreshing: bool, sync: &sync::Sync, cx: &App) -> Div {
+    let caption = sync.caption();
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .when(!refreshing, |slot| slot.size(px(24.)))
+        .when(refreshing, |slot| {
+            slot.child(
+                refresh_indicator("collection-loading", sync.refreshing_label(), cx)
+                    .a11y_synthetic_children(|builder| {
+                        builder.parent_node().set_live(Live::Polite);
+                    }),
             )
-            .a11y_synthetic_children(|builder| {
-                builder.parent_node().set_live(Live::Polite);
-            }),
-        )
-    })
+            .children(caption.map(|count| {
+                div()
+                    .text_size(px(11.))
+                    .text_color(secondary())
+                    .child(count)
+            }))
+        })
 }

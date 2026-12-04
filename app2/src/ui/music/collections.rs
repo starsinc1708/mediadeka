@@ -11,6 +11,7 @@ mod motion;
 #[cfg(all(test, windows, feature = "capture"))]
 mod native_refresh;
 mod selection;
+mod sync;
 mod tracks;
 pub(super) use tracks::TrackTable;
 mod views;
@@ -20,6 +21,7 @@ pub(super) use views::CollectionViews;
 use std::{
     collections::{BTreeMap, HashSet},
     sync::Arc,
+    time::Duration,
 };
 
 use gpui::{App, Context, Task, Window};
@@ -71,6 +73,8 @@ pub(super) struct Library {
     library_pages: Option<library_pages::LibraryPages>,
     selection: selection::Selection,
     selection_playlists_open: bool,
+    sync: sync::Sync,
+    sync_clear: Option<Task<()>>,
 }
 
 impl LibraryTab {
@@ -433,6 +437,8 @@ impl MainView {
         }
         let library = &mut self.music.collections;
         library.error = None;
+        library.sync.begin();
+        library.sync_clear = None;
         let rebuild = library.retry_library_projection();
         library.folder_refresh = None;
         library.local_read += 1;
@@ -460,6 +466,16 @@ impl MainView {
                 let library = &mut view.music.collections;
                 if let Err(error) = result {
                     library.error = Some(error);
+                }
+                let settled = library.error.is_none() && library.errors.is_empty();
+                if library.sync.complete() && settled {
+                    library.sync_clear = Some(cx.spawn(async move |view, cx| {
+                        cx.background_executor().timer(Duration::from_secs(4)).await;
+                        let _ = view.update(cx, |view, cx| {
+                            view.music.collections.sync.clear();
+                            cx.notify();
+                        });
+                    }));
                 }
                 library.finish_position();
                 view.request_library_window(cx);
@@ -506,6 +522,10 @@ impl MainView {
                 let changed = library.downloads != downloads;
                 library.downloads = downloads;
                 changed
+            }
+            CollectionUpdate::Progress { done, total } => {
+                self.music.collections.sync.progress(done, total);
+                false
             }
             CollectionUpdate::Issue(message) => {
                 self.music.collections.error = Some(message);

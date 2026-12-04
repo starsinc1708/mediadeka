@@ -546,6 +546,8 @@
   "library.sort-recent": "Недавно добавленные",
   "library.sort-title": "По названию",
   "library.summary": "{sources} · {downloaded} скачано · Первое добавление {added}",
+  "library.sync-count": "{done} из {total}",
+  "library.sync-done": "Коллекции обновлены",
   "library.title-column": "Название",
   "library.track-columns": "Столбцы треков",
   "library.track-search": "Искать в треках",

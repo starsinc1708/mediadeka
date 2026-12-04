@@ -1,6 +1,6 @@
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 use crate::{
@@ -156,6 +156,10 @@ pub(crate) enum CollectionUpdate {
     Downloads(std::collections::HashSet<LikeIdentity>),
     Links(MatchLinks),
     Issue(String),
+    Progress {
+        done: usize,
+        total: usize,
+    },
     Error {
         provider: ProviderId,
         profile: String,
@@ -217,10 +221,16 @@ fn load_from_store(
         }
         accounts.push(account);
     }
+    let total = accounts.len();
+    let finished = AtomicUsize::new(0);
+    if total > 1 {
+        emit(CollectionUpdate::Progress { done: 0, total });
+    }
     std::thread::scope(|scope| {
         for account in accounts {
             let region = &region;
             let emit = &emit;
+            let finished = &finished;
             scope.spawn(move || {
                 if cancelled.load(Ordering::Relaxed) {
                     return;
@@ -236,6 +246,12 @@ fn load_from_store(
                     });
                 if !cancelled.load(Ordering::Relaxed) {
                     emit(update);
+                    if total > 1 {
+                        emit(CollectionUpdate::Progress {
+                            done: finished.fetch_add(1, Ordering::AcqRel) + 1,
+                            total,
+                        });
+                    }
                 }
             });
         }

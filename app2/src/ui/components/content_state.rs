@@ -51,7 +51,7 @@ pub(in crate::ui) fn empty_state(
 
 pub(in crate::ui) fn loading_state(
     id: &'static str,
-    title: &'static str,
+    title: impl Into<SharedString>,
     cx: &App,
 ) -> Stateful<Div> {
     empty_state(id, title, None, IconName::LoaderCircle, cx)
@@ -68,14 +68,15 @@ pub(in crate::ui) fn error_state(
 
 pub(in crate::ui) fn refresh_indicator(
     id: &'static str,
-    title: &'static str,
+    title: impl Into<SharedString>,
     cx: &App,
 ) -> Stateful<Div> {
+    let title = title.into();
     div()
         .id(id)
         .accessibility_id(id)
         .role(Role::Status)
-        .aria_label(title)
+        .aria_label(title.clone())
         .size(px(24.))
         .flex_none()
         .flex()
