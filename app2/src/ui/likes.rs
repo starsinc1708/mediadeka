@@ -46,15 +46,22 @@ impl LikeAction {
         selected: impl IntoIterator<Item = Provider>,
         mut marked: impl FnMut(Provider) -> Option<bool>,
     ) -> Self {
-        let mut all_known = true;
+        let mut unmarked = false;
+        let mut unknown = false;
         for provider in selected {
             match marked(provider) {
-                Some(false) => return Self::Save,
-                None => all_known = false,
+                Some(false) => unmarked = true,
                 Some(true) => {}
+                None => unknown = true,
             }
         }
-        if all_known { Self::Remove } else { Self::Check }
+        if unmarked {
+            Self::Save
+        } else if unknown {
+            Self::Check
+        } else {
+            Self::Remove
+        }
     }
 }
 
@@ -94,6 +101,18 @@ fn quick_like_removes_only_when_every_default_is_marked() {
         LikeAction::for_destinations(defaults, |id| id.is_none().then_some(true)),
         LikeAction::Check,
     );
+}
+
+#[cfg(test)]
+#[test]
+fn like_action_visits_every_destination_before_deciding() {
+    let mut seen = 0;
+    let action = LikeAction::for_destinations([None, Some(ProviderId::Jellyfin)], |id| {
+        seen += 1;
+        Some(id.is_some())
+    });
+    assert_eq!(seen, 2);
+    assert_eq!(action, LikeAction::Save);
 }
 
 #[derive(Clone, Copy)]
