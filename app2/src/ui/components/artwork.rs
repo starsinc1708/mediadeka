@@ -10,6 +10,7 @@ use crate::providers::soundcloud_card_artwork;
 use cache::{Artwork, ArtworkCache, ArtworkImage, ArtworkRequest};
 pub(in crate::ui) use cache::{
     ArtworkClearStatus, artwork_clear_status, artwork_disk_usage, clear_artwork_cache,
+    retire_unretained_images,
 };
 pub(in crate::ui) use colors::ArtworkColors;
 use decode::ArtworkEdge;

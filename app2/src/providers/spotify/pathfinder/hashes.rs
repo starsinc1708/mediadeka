@@ -4,6 +4,7 @@ use std::{
 };
 
 use serde_json::Value;
+use tokio::sync::Semaphore;
 use ureq::Agent;
 
 use super::Operation;
@@ -18,6 +19,7 @@ const PAGE_LIMIT: u64 = 1024 * 1024;
 const BUNDLE_LIMIT: u64 = 12 * 1024 * 1024;
 const REGISTRY_MAX_OPERATIONS: usize = 32;
 
+static DISCOVERY: Semaphore = Semaphore::const_new(1);
 static BUNDLE: Mutex<Option<(Instant, Arc<String>)>> = Mutex::new(None);
 static HOME: Mutex<Option<Discovered>> = Mutex::new(None);
 static BROWSE: Mutex<Option<Discovered>> = Mutex::new(None);
@@ -49,9 +51,8 @@ pub(super) async fn get(operation: Operation, rejected: Option<String>) -> Optio
     }
 
     // Discovery reads public assets only. No Spotify authorization enters this client.
-    if let Some(value) = tokio::task::spawn_blocking(move || discover(operation))
+    if let Some(value) = run_discovery(move || discover(operation))
         .await
-        .ok()
         .flatten()
         .filter(|value| rejected.as_ref() != Some(value))
     {
@@ -62,6 +63,18 @@ pub(super) async fn get(operation: Operation, rejected: Option<String>) -> Optio
         return Some(value);
     }
     reusable.map(|hash| hash.value)
+}
+
+async fn run_discovery<T: Send + 'static>(
+    attempt: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let permit = DISCOVERY.acquire().await.ok()?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        attempt()
+    })
+    .await
+    .ok()
 }
 
 fn discover(operation: Operation) -> Option<String> {
@@ -155,6 +168,24 @@ fn valid_digest(hash: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn cancelling_discovery_keeps_its_slot_until_the_reader_exits() {
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let (release, blocked) = std::sync::mpsc::channel();
+        let first = tokio::spawn(run_discovery(move || {
+            entered.send(()).unwrap();
+            blocked.recv().unwrap();
+        }));
+
+        started.await.unwrap();
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+        let next = tokio::spawn(run_discovery(|| 2));
+        assert_eq!(DISCOVERY.available_permits(), 0);
+        release.send(()).unwrap();
+        assert_eq!(next.await.unwrap(), Some(2));
+    }
 
     #[test]
     fn discovers_https_desktop_bundle_and_valid_persisted_query() {

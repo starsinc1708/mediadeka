@@ -103,8 +103,9 @@ pub(super) fn read(
         ("apple-music", Album | Artist) => apple_collection(agent, link, cancelled),
         ("qobuz", Album) => super::musicbrainz::release(agent, link, region, cancelled),
         ("apple-music", Track) | ("tidal", Track | Album | Artist) => {
-            let body = http::html(agent, link, cancelled)?;
-            structured_music(&body, link).ok_or(LookupError::Missing)
+            http::html(agent, link, cancelled, |body| {
+                structured_music(body, link).ok_or(LookupError::Missing)
+            })
         }
         _ => Err(LookupError::Unsupported),
     }

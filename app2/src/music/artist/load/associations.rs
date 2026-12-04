@@ -159,12 +159,16 @@ impl Request<'_> {
 }
 
 fn association_slot(object: &ObjectRef, provider: ProviderId) -> String {
-    format!("artist:{}:linked:{}", object.id, provider.as_str())
+    format!(
+        "catalog-identity:artist:{}:linked:{}",
+        object.id,
+        provider.as_str()
+    )
 }
 
 pub(super) fn reverse_slot(object: &ObjectRef, profile: Option<&str>) -> String {
     format!(
-        "artist:{}:available:{}:{}",
+        "catalog-identity:artist:{}:available:{}:{}",
         object.id,
         object.provider.as_str(),
         profile.unwrap_or_default()

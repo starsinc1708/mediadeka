@@ -109,13 +109,14 @@ pub(super) struct PageQuery<'a> {
 #[derive(Clone, Debug)]
 pub(super) struct CachedPage {
     pub(super) data: Arc<MusicPage>,
-    modified_ms: u64,
+    modified_ms: Option<u64>,
     generation: i64,
 }
 
 impl CachedPage {
     pub(super) fn fresh(&self, kind: ObjectKind) -> bool {
-        fresh_snapshot(kind, self.modified_ms)
+        self.modified_ms
+            .is_some_and(|time| fresh_snapshot(kind, time))
     }
 }
 
@@ -216,7 +217,7 @@ impl<'a> PageQuery<'a> {
                 &self.slot,
                 resident
                     .as_ref()
-                    .map(|page| (page.modified_ms, page.generation)),
+                    .and_then(|page| page.modified_ms.map(|time| (time, page.generation))),
             )
             .map_err(storage_error)?;
         Ok(match stored {
@@ -238,12 +239,12 @@ impl<'a> PageQuery<'a> {
         self.refresh_cached(cancelled).map(|page| page.data)
     }
 
-    pub(super) fn receipt(&self, page: &CachedPage) -> PageReceipt {
-        PageReceipt {
+    pub(super) fn receipt(&self, page: &CachedPage) -> Option<PageReceipt> {
+        page.modified_ms.map(|saved_at_ms| PageReceipt {
             scope: Arc::new(self.key.clone()),
-            saved_at_ms: page.modified_ms,
+            saved_at_ms,
             generation: page.generation,
-        }
+        })
     }
 
     pub(super) fn refresh_cached(
@@ -394,6 +395,11 @@ impl<'a> PageQuery<'a> {
                 saved_at_ms,
                 encoded_bytes,
             } => Ok(self.remember(value, saved_at_ms, encoded_bytes, generation)),
+            CatalogSave::Uncached { .. } => Ok(CachedPage {
+                data: Arc::new(value),
+                modified_ms: None,
+                generation,
+            }),
             CatalogSave::AccountChanged => Err(access_error(
                 ErrorKind::Revoked,
                 "Подключение изменилось во время загрузки.",
@@ -433,7 +439,7 @@ impl<'a> PageQuery<'a> {
             );
         let page = CachedPage {
             data: Arc::new(value),
-            modified_ms,
+            modified_ms: Some(modified_ms),
             generation,
         };
         let mut resident = lock_resident();

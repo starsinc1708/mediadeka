@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    music::{ConfirmedLink, MusicPage, ObjectKind},
+    music::{CatalogBinding, ConfirmedLink, MusicPage, ObjectKind},
     playlist::{ArtistCredit, Media, Playlist, PlaylistTrack},
     providers::{Capabilities, HomeItem, collections::Collection},
 };
@@ -8,213 +8,591 @@ use crate::{
 const PROVIDER: ProviderId = ProviderId::YandexMusic;
 const REGION: &str = "RU";
 
+fn legacy_store(directory: &std::path::Path) -> Store {
+    let version = super::super::MIGRATIONS
+        .iter()
+        .position(|migration| migration.contains(&CATALOG_BUDGET_MIGRATION))
+        .unwrap();
+    Store::versioned_fixture(directory, version).unwrap()
+}
+
 #[test]
-fn sweeps_only_expired_completed_empty_matches_without_retiring_a_lease() {
-    let profile = tempfile::tempdir().unwrap();
-    let store = Store::open(profile.path()).unwrap();
-    let mut connection = store.connect().unwrap();
-    let started = crate::music::now() + 60;
-    let lease = started + 300;
-    let expires = started + 3600;
-    let match_ref =
-        |id: u32| ObjectRef::native(PROVIDER, ObjectKind::Track, id.to_string()).unwrap();
-    let read = |object: &ObjectRef| {
-        store
-            .music_match::<serde_json::Value>(REGION, object)
-            .unwrap()
+fn match_budget_preserves_live_leases_and_durable_links_on_legacy_connection() {
+    let directory = tempfile::tempdir().unwrap();
+    let old = legacy_store(directory.path());
+    let legacy = old.connect().unwrap();
+    let mut insert = legacy
+        .prepare("INSERT INTO music_match VALUES ('RU', 'yandex-music', 'track', ?1, ?2, ?3)")
+        .unwrap();
+    let now = timestamp(crate::music::now());
+    let lease = now + 300;
+    let past = now - 1;
+    let empty = r#"{"links":[]}"#;
+    let object = |id: &str| ObjectRef::native(PROVIDER, ObjectKind::Track, id.to_owned()).unwrap();
+    let native = |id: &str| {
+        serde_json::json!({"links": [{
+            "platform": "yandex-music",
+            "id": id,
+            "url": format!("https://music.yandex.ru/track/{id}"),
+            "evidence": "Карточка каталога",
+            "checked_at": now
+        }]})
     };
-    let row_exists = |connection: &Connection, object: &ObjectRef| {
-        connection
+    let alternate = serde_json::json!({"links": [{
+        "platform": "spotify",
+        "id": "75UGzVK6Obcgg4TToPEJHk",
+        "url": "https://open.spotify.com/track/75UGzVK6Obcgg4TToPEJHk",
+        "evidence": "ISRC",
+        "checked_at": now
+    }]});
+    let public: ConfirmedLink = serde_json::from_value(alternate["links"][0].clone()).unwrap();
+    old.remember_music_aliases(REGION, &object("9"), std::slice::from_ref(&public))
+        .unwrap();
+    for (id, retry, payload) in [
+        ("5", past, None),
+        ("6", past, Some(empty)),
+        ("7", past, Some(&native("7").to_string())),
+        ("8", past, Some(&native("9").to_string())),
+        ("9", past, Some(&alternate.to_string())),
+        ("10", past, Some(r#"{"links":[],"manual":true}"#)),
+        ("11", lease, Some(empty)),
+        (
+            "12",
+            past,
+            Some(r#"{"links":[],"completed_empty_retry_at":{"manual":true}}"#),
+        ),
+    ] {
+        insert.execute(params![id, retry, payload]).unwrap();
+    }
+    legacy
+        .execute(
+            "WITH RECURSIVE ids(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM ids WHERE id < ?2)
+         INSERT INTO music_match
+         SELECT 'RU','yandex-music','track',CAST(id+100 AS TEXT),?1,NULL FROM ids",
+            params![lease, budget::MATCH_ROWS - 1],
+        )
+        .unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let exists = |id: &str| {
+        legacy
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM music_match
-                 WHERE region=?1 AND provider=?2 AND kind=?3 AND object_id=?4)",
-                params![
-                    REGION,
-                    PROVIDER.as_str(),
-                    ObjectKind::Track.path(),
-                    object.id
-                ],
+                "SELECT EXISTS(SELECT 1 FROM music_match WHERE object_id=?1)",
+                [id],
                 |row| row.get::<_, bool>(0),
             )
             .unwrap()
     };
-    let expired = match_ref(1);
-    let alias = match_ref(2);
-    let positive = match_ref(3);
-    let reclaimed = match_ref(4);
-    let lease_only = match_ref(5);
-    let legacy_empty = match_ref(6);
-    let waiting = match_ref(7);
-    let stale_alias = match_ref(8);
-    let empty = serde_json::json!({"links": []});
-    let links = serde_json::json!({"links": [{"platform": "spotify", "evidence": "ISRC"}]});
-    for source in [&expired, &positive, &reclaimed, &lease_only, &waiting] {
-        assert!(
-            store
-                .claim_music_match(REGION, source, started, lease)
-                .unwrap()
-        );
+    for id in ["5", "6", "7"] {
+        assert!(!exists(id), "{id}");
     }
-    store
-        .save_music_match(
-            REGION,
-            &[expired.clone(), alias.clone()],
-            lease,
-            expires,
-            &empty,
-        )
-        .unwrap();
-    store
-        .save_music_match(
-            REGION,
-            std::slice::from_ref(&positive),
-            lease,
-            expires,
-            &links,
-        )
-        .unwrap();
-    store
-        .save_music_match(
-            REGION,
-            std::slice::from_ref(&reclaimed),
-            lease,
-            expires,
-            &empty,
-        )
-        .unwrap();
-    store
-        .save_music_match(
-            REGION,
-            std::slice::from_ref(&waiting),
-            lease,
-            expires + 3600,
-            &empty,
-        )
-        .unwrap();
-    connection
-        .execute(
-            "INSERT INTO music_match (region, provider, kind, object_id, retry_at, payload)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                REGION,
-                PROVIDER.as_str(),
-                ObjectKind::Track.path(),
-                legacy_empty.id,
-                timestamp(expires),
-                empty.to_string()
-            ],
-        )
-        .unwrap();
-    assert_eq!(read(&expired).unwrap()["completed_empty_retry_at"], expires);
-    assert_eq!(read(&alias), Some(empty.clone()));
-    assert_eq!(read(&positive), Some(links.clone()));
-
-    *store.music_match_sweep_after.lock().unwrap() = 0;
+    for id in ["8", "9", "10", "11", "12", "101"] {
+        assert!(exists(id), "{id}");
+    }
     assert_eq!(
-        store
-            .sweep_completed_empty_matches(&mut connection, timestamp(expires - 1))
+        insert
+            .execute(params!["20000", lease, Option::<&str>::None])
             .unwrap(),
         0
     );
-    assert!(row_exists(&connection, &expired));
-
-    let replacement_lease = expires + 300;
+    let held = object("101");
+    let active_alias = object("102");
+    let replacement = lease + 1;
     assert!(
-        store
-            .claim_music_match(REGION, &reclaimed, expires, replacement_lease)
+        !store
+            .claim_music_match(REGION, &held, now as u64, replacement as u64)
             .unwrap()
     );
-    store
-        .save_music_match(
-            REGION,
-            &[reclaimed.clone(), stale_alias.clone()],
-            lease,
-            u64::MAX,
-            &links,
-        )
-        .unwrap();
-    assert!(!row_exists(&connection, &stale_alias));
-    *store.music_match_sweep_after.lock().unwrap() = 0;
-    assert_eq!(
+    assert!(
         store
-            .sweep_completed_empty_matches(&mut connection, timestamp(replacement_lease + 1))
-            .unwrap(),
-        1
+            .claim_music_match(REGION, &held, lease as u64, replacement as u64)
+            .unwrap()
     );
-    assert!(!row_exists(&connection, &expired));
-    assert_eq!(read(&legacy_empty), Some(empty.clone()));
-    assert_eq!(read(&alias), Some(empty));
-    assert_eq!(read(&positive), Some(links.clone()));
-    assert!(row_exists(&connection, &waiting));
-    assert!(row_exists(&connection, &lease_only));
-    assert_eq!(
-        read(&reclaimed).unwrap()["completed_empty_retry_at"],
-        expires
+    let alias = object("20000");
+    assert!(
+        !store
+            .save_music_match(
+                REGION,
+                &[held.clone(), alias.clone()],
+                lease as u64,
+                u64::MAX,
+                &alternate
+            )
+            .unwrap()
     );
-
-    for (source, token) in [(&reclaimed, replacement_lease), (&lease_only, lease)] {
+    assert!(!exists(&alias.id));
+    assert!(
         store
             .save_music_match(
                 REGION,
-                std::slice::from_ref(source),
-                token,
+                &[held, alias, active_alias.clone()],
+                replacement as u64,
                 u64::MAX,
-                &links,
-            )
-            .unwrap();
-        assert_eq!(read(source), Some(links.clone()));
-    }
-    assert!(
-        store
-            .claim_music_match(
-                REGION,
-                &expired,
-                replacement_lease + 1,
-                replacement_lease + 301
+                &alternate
             )
             .unwrap()
     );
-    assert!(read(&expired).is_none());
+    assert!(
+        store
+            .music_match::<serde_json::Value>(REGION, &active_alias)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        legacy
+            .query_row(
+                "SELECT retry_at FROM music_match WHERE object_id='102'",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+        lease
+    );
+    assert!(exists("20000"));
+    let durable = store
+        .music_matches::<serde_json::Value>(REGION, ObjectKind::Track)
+        .unwrap();
+    assert!(
+        durable
+            .iter()
+            .any(|(object, payload)| object.id == "9" && *payload == alternate)
+    );
+    assert!(durable.iter().any(|(object, _)| object.id == "8"));
+    let public = crate::music::links::public_link(&public.url).unwrap();
+    assert_eq!(
+        store.native_music_alias(REGION, &public).unwrap(),
+        Some(object("9"))
+    );
+    assert!(exists("11"));
+    assert_eq!(
+        insert
+            .execute(params!["20001", lease, Option::<&str>::None])
+            .unwrap(),
+        1
+    );
 }
 
 #[test]
-fn successful_match_saves_advance_a_bounded_sweep_across_store_clones() {
-    let profile = tempfile::tempdir().unwrap();
-    let store = Store::open(profile.path()).unwrap();
-    let connection = store.connect().unwrap();
-    for id in 1..=MATCH_SWEEP_ROWS {
-        connection
-            .execute(
-                "INSERT INTO music_match (region, provider, kind, object_id, retry_at)
-                 VALUES (?1, ?2, 'track', ?3, 1)",
-                params![REGION, PROVIDER.as_str(), id.to_string()],
-            )
-            .unwrap();
-    }
-    connection
+fn legacy_alias_upsert_respects_active_match_leases() {
+    let directory = tempfile::tempdir().unwrap();
+    let old = legacy_store(directory.path());
+    let mut legacy = old.connect().unwrap();
+    let lease = timestamp(crate::music::now()) + 300;
+    let retained = r#"{"links":[]}"#;
+    legacy
         .execute(
-            "INSERT INTO music_match (region, provider, kind, object_id, retry_at, payload)
-             VALUES (?1, ?2, 'track', '1000', 0, '{\"links\":[],\"completed_empty_retry_at\":0}')",
-            params![REGION, PROVIDER.as_str()],
+            "INSERT INTO music_match VALUES ('RU','yandex-music','track','1',?1,NULL),
+         ('RU','yandex-music','track','2',?1,NULL), ('RU','yandex-music','track','3',?1,?2)",
+            params![lease, retained],
         )
         .unwrap();
-    let count = || {
+    let store = Store::open(directory.path()).unwrap();
+    let alternate = r#"{"links":[],"manual":true}"#;
+    let transaction = legacy.transaction().unwrap();
+    assert_eq!(
+        transaction
+            .execute(
+                "UPDATE music_match SET retry_at=?1,payload=?2 WHERE region='RU'
+             AND provider='yandex-music' AND kind='track' AND object_id='1' AND retry_at=?3",
+                params![i64::MAX, alternate, lease],
+            )
+            .unwrap(),
+        1
+    );
+    for id in ["2", "3", "4"] {
+        let changed = transaction
+            .execute(
+                "INSERT INTO music_match (region,provider,kind,object_id,retry_at,payload)
+             VALUES ('RU','yandex-music','track',?1,?2,?3)
+             ON CONFLICT(region,provider,kind,object_id) DO UPDATE SET
+               retry_at=excluded.retry_at,payload=excluded.payload
+             WHERE music_match.payload IS NULL OR music_match.retry_at < excluded.retry_at",
+                params![id, i64::MAX, alternate],
+            )
+            .unwrap();
+        assert_eq!(changed, usize::from(id == "4"));
+    }
+    transaction.commit().unwrap();
+    for (id, payload) in [("2", None), ("3", Some(retained))] {
+        assert_eq!(
+            legacy
+                .query_row(
+                    "SELECT retry_at,payload FROM music_match WHERE object_id=?1",
+                    [id],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)),
+                )
+                .unwrap(),
+            (lease, payload.map(str::to_owned))
+        );
+        let object = ObjectRef::native(PROVIDER, ObjectKind::Track, id.to_owned()).unwrap();
+        assert!(
+            store
+                .save_music_match(
+                    REGION,
+                    &[object],
+                    lease as u64,
+                    u64::MAX,
+                    &serde_json::from_str::<serde_json::Value>(alternate).unwrap(),
+                )
+                .unwrap()
+        );
+    }
+}
+
+#[test]
+fn match_budget_counts_utf8_keys_and_payloads_without_releasing_retry() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let connection = store.connect().unwrap();
+    let started = timestamp(crate::music::now());
+    let retry = started + 300;
+    let key = "я".repeat((budget::MATCH_BYTES as usize - 40) / 2);
+    let insert = |id: &str| {
+        connection.execute(
+            "INSERT INTO music_match VALUES ('RU','yandex-music','track',?1,?2,'{\"links\":[]}')",
+            params![id, retry],
+        ).unwrap()
+    };
+    assert_eq!(insert(&key), 1);
+    assert_eq!(insert("20001"), 0);
+    assert_eq!(
         connection
-            .query_row("SELECT count(*) FROM music_match", [], |row| {
-                row.get::<_, i64>(0)
-            })
+            .query_row(
+                "SELECT retry_at FROM music_match WHERE object_id=?1",
+                [&key],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+        retry
+    );
+    connection
+        .execute(
+            "UPDATE music_match SET retry_at=?1 WHERE object_id=?2",
+            params![started - 1, key],
+        )
+        .unwrap();
+    assert_eq!(insert("20001"), 1);
+    assert_eq!(
+        connection
+            .query_row("SELECT COUNT(*) FROM music_match", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn catalog_budgets_migrate_legacy_snapshots_and_preserve_offline_associations() {
+    let directory = tempfile::tempdir().unwrap();
+    let old = legacy_store(directory.path());
+    let account = connect(&old, "scope");
+    let binding = CatalogBinding::new(
+        ObjectRef::native(PROVIDER, ObjectKind::Album, "7".into()).unwrap(),
+        None,
+        None,
+    )
+    .unwrap();
+    let entity = old.resolve_catalog_binding(&binding).unwrap();
+    assert!(old.set_catalog_preference(&entity, &binding).unwrap());
+    let legacy = old.connect().unwrap();
+    let mut insert = legacy
+        .prepare(
+            "INSERT INTO music_snapshot (provider,profile_id,region,slot,payload,saved_at_ms)
+         VALUES ('yandex-music','scope','RU',?1,?2,?3)
+         ON CONFLICT(provider,profile_id,region,slot) DO UPDATE SET
+           payload=excluded.payload,saved_at_ms=excluded.saved_at_ms",
+        )
+        .unwrap();
+    for (slot, content) in [
+        ("track:old", "\"evict\""),
+        ("album:7:equivalent:spotify:person", "\"release\""),
+        ("artist:7:linked:spotify", "\"artist\""),
+        ("artist:7:available:spotify:person", "\"reverse\""),
+    ] {
+        insert.execute(params![slot, content, 0]).unwrap();
+    }
+    legacy
+        .execute(
+            "WITH RECURSIVE ids(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM ids WHERE id < ?1)
+         INSERT INTO music_snapshot (provider,profile_id,region,slot,payload,saved_at_ms)
+         SELECT 'yandex-music','scope','RU','track:legacy-fixture-'||id,'true',
+                CAST(unixepoch('subsec') * 1000 AS INTEGER) + 60_000 + id FROM ids",
+            [budget::CATALOG_PAGE_LIMIT],
+        )
+        .unwrap();
+    legacy
+        .execute(
+            "WITH RECURSIVE ids(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM ids WHERE id < 129)
+         INSERT INTO music_snapshot (provider,profile_id,region,slot,payload,saved_at_ms)
+         SELECT 'yandex-music','scope',CAST(id AS TEXT),'liked','true',id FROM ids",
+            [],
+        )
+        .unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let cached = |slot: &str| {
+        store
+            .music_snapshot::<String>(PROVIDER, Some(&account), REGION, slot)
             .unwrap()
     };
-    let save = |handle: Store, id: &str| {
-        let source = ObjectRef::native(PROVIDER, ObjectKind::Track, id.to_owned()).unwrap();
-        handle
-            .save_music_match(REGION, &[source], 1, u64::MAX, &"verified")
-            .unwrap();
+    assert_eq!(cached("track:old"), None);
+    assert_eq!(
+        cached("catalog-identity:album:7:equivalent:spotify:person").as_deref(),
+        Some("release")
+    );
+    let collection = |region: &str| {
+        store
+            .music_snapshot::<bool>(PROVIDER, Some(&account), region, "liked")
+            .unwrap()
     };
-    save(store.clone(), "1");
-    assert_eq!(count(), MATCH_SWEEP_ROWS + 1);
-    save(store.clone(), "2");
-    assert_eq!(count(), MATCH_SWEEP_ROWS);
+    assert_eq!(collection("1"), None);
+    assert_eq!(collection("2"), Some(true));
+    let newest: i64 = legacy
+        .query_row("SELECT max(saved_at_ms) FROM music_snapshot", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    insert
+        .execute(params!["album:legacy-new", "\"ready\"", newest + 1])
+        .unwrap();
+    assert_eq!(cached("album:legacy-new").as_deref(), Some("ready"));
+    assert_eq!(
+        store
+            .music_snapshot::<bool>(PROVIDER, Some(&account), REGION, "track:legacy-fixture-1")
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        legacy.query_row(
+            "SELECT count(*) FROM music_snapshot WHERE slot GLOB 'track:legacy-fixture-*' OR slot='album:legacy-new'",
+            [],
+            |row| row.get::<_, i64>(0),
+        ).unwrap(),
+        budget::CATALOG_PAGE_LIMIT
+    );
+    let canonical = "catalog-identity:album:7:equivalent:spotify:person";
+    let legacy_slot = "album:7:equivalent:spotify:person";
+    let legacy_details =
+        "slot GLOB 'track:*' OR slot GLOB 'album:*' OR slot GLOB 'artist:*' OR slot GLOB 'genre:*'";
+    assert_eq!(
+        legacy.execute(
+            &format!(
+                "WITH snapshots AS (
+                    SELECT rowid, saved_at_ms, encoded_bytes FROM music_snapshot WHERE {legacy_details}
+                 ), ranked AS (
+                    SELECT rowid, ROW_NUMBER() OVER recent AS pages, SUM(encoded_bytes) OVER recent AS bytes
+                    FROM snapshots WHERE encoded_bytes <= ?2
+                    WINDOW recent AS (ORDER BY saved_at_ms DESC, rowid DESC)
+                 )
+                 DELETE FROM music_snapshot WHERE rowid IN (
+                    SELECT rowid FROM ranked WHERE pages > ?1 OR bytes > ?2
+                    UNION ALL SELECT rowid FROM snapshots WHERE encoded_bytes > ?2
+                 )"
+            ),
+            params![budget::CATALOG_PAGE_LIMIT, budget::CATALOG_DISK_BYTES],
+        ).unwrap(),
+        3
+    );
+    assert_eq!(cached(legacy_slot), None);
+    assert_eq!(cached(canonical).as_deref(), Some("release"));
+    insert
+        .execute(params![legacy_slot, "\"new legacy\"", newest + 2])
+        .unwrap();
+    assert_eq!(cached(canonical).as_deref(), Some("new legacy"));
+    insert
+        .execute(params![legacy_slot, "\"updated legacy\"", newest + 3])
+        .unwrap();
+    assert_eq!(cached(canonical).as_deref(), Some("updated legacy"));
+    let generation = store.catalog_generation().unwrap();
+    assert!(matches!(
+        store
+            .save_catalog_snapshot(
+                PROVIDER,
+                Some(&account),
+                REGION,
+                "album:uncached",
+                &"fresh",
+                generation
+            )
+            .unwrap(),
+        CatalogSave::Uncached { encoded_bytes: 7 }
+    ));
+    assert_eq!(cached("album:uncached"), None);
+    assert_eq!(cached("album:legacy-new").as_deref(), Some("ready"));
+    legacy
+        .execute_batch(&format!(
+            "BEGIN IMMEDIATE;
+             UPDATE catalog_cache_generation SET generation=generation+1 WHERE singleton=1;
+             DELETE FROM music_snapshot WHERE {legacy_details} OR slot GLOB 'playlist:*'
+                 OR slot GLOB 'catalog-discovery:*';
+             COMMIT;"
+        ))
+        .unwrap();
+    assert_eq!(cached(legacy_slot), None);
+    assert_eq!(cached(canonical).as_deref(), Some("updated legacy"));
+    assert_eq!(cached("album:legacy-new"), None);
+    insert
+        .execute(params!["album:legacy-new", "\"ready\"", newest + 4])
+        .unwrap();
+    store.clear_catalog_snapshots().unwrap();
+    assert_eq!(
+        store.catalog_entity(&entity).unwrap().unwrap().preferred,
+        Some(binding)
+    );
+    assert_eq!(cached("album:legacy-new"), None);
+    assert_eq!(
+        cached("catalog-identity:artist:7:linked:spotify").as_deref(),
+        Some("artist")
+    );
+    assert_eq!(
+        cached("catalog-identity:artist:7:available:spotify:person").as_deref(),
+        Some("reverse")
+    );
+    assert!(matches!(
+        store
+            .save_catalog_snapshot(
+                PROVIDER,
+                Some(&account),
+                REGION,
+                "catalog-identity:album:7:equivalent:spotify:person",
+                &"late",
+                generation
+            )
+            .unwrap(),
+        CatalogSave::CacheCleared
+    ));
+    let generation = store.catalog_generation().unwrap();
+    let successor = connect(&store, "scope");
+    assert!(matches!(
+        store
+            .save_catalog_snapshot(
+                PROVIDER,
+                Some(&account),
+                REGION,
+                "catalog-identity:album:7:equivalent:spotify:person",
+                &"late",
+                generation
+            )
+            .unwrap(),
+        CatalogSave::AccountChanged
+    ));
+    assert_eq!(
+        store
+            .music_snapshot::<String>(
+                PROVIDER,
+                Some(&successor),
+                REGION,
+                "catalog-identity:album:7:equivalent:spotify:person"
+            )
+            .unwrap()
+            .as_deref(),
+        Some("updated legacy")
+    );
+    insert
+        .execute(params![legacy_slot, "\"latest legacy\"", newest + 5])
+        .unwrap();
+    assert!(
+        !store
+            .remove_catalog_snapshot_if(
+                &successor,
+                REGION,
+                canonical,
+                &"updated legacy",
+                generation,
+            )
+            .unwrap()
+    );
+    assert!(store.remove_catalog_snapshot_if(
+        &successor, REGION, canonical, &"latest legacy", generation,
+    ).unwrap());
+    let remaining: i64 = legacy
+        .query_row(
+            "SELECT COUNT(*) FROM music_snapshot WHERE slot IN (?1,?2)",
+            params![canonical, legacy_slot],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining, 0);
+    insert
+        .execute(params![legacy_slot, "\"before detach\"", newest + 6])
+        .unwrap();
+    assert!(
+        store
+            .disconnect_account(PROVIDER, &successor.profile.id, || Some(()))
+            .unwrap()
+            .is_some()
+    );
+    let remaining: i64 = legacy
+        .query_row(
+            "SELECT COUNT(*) FROM music_snapshot WHERE slot IN (?1,?2)",
+            params![canonical, legacy_slot],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining, 0);
+}
+
+#[test]
+fn discovery_budget_backpressures_new_keys_without_releasing_old_attempts() {
+    let directory = tempfile::tempdir().unwrap();
+    let old = legacy_store(directory.path());
+    let account = connect(&old, "scope");
+    let legacy = old.connect().unwrap();
+    legacy
+        .execute(
+            "WITH RECURSIVE ids(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM ids WHERE id < ?1)
+         INSERT INTO music_snapshot (provider,profile_id,region,slot,payload,saved_at_ms)
+         SELECT 'yandex-music','scope','RU','catalog-discovery:'||id,'[]',
+                CAST(unixepoch('subsec') * 1000 AS INTEGER) FROM ids",
+            [budget::CATALOG_DISCOVERY_LIMIT],
+        )
+        .unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let generation = store.catalog_generation().unwrap();
+    let new = "catalog-discovery:next";
+    assert!(
+        !store
+            .claim_catalog_discovery(&account, REGION, new, &[1; 16], generation)
+            .unwrap()
+    );
+    assert!(
+        !store
+            .claim_catalog_discovery(
+                &account,
+                REGION,
+                "catalog-discovery:1",
+                &[1; 16],
+                generation
+            )
+            .unwrap()
+    );
+    assert_eq!(
+        legacy.execute(
+            "INSERT INTO music_snapshot (provider,profile_id,region,slot,payload,saved_at_ms)
+             VALUES ('yandex-music','scope','RU',?1,'[]',CAST(unixepoch('subsec') * 1000 AS INTEGER))",
+            [new],
+        ).unwrap(),
+        0
+    );
+    legacy
+        .execute(
+            "UPDATE music_snapshot SET saved_at_ms=1 WHERE slot='catalog-discovery:1'",
+            [],
+        )
+        .unwrap();
+    assert!(
+        store
+            .claim_catalog_discovery(&account, REGION, new, &[1; 16], generation)
+            .unwrap()
+    );
+    assert!(
+        !store
+            .remove_catalog_snapshot_if(&account, REGION, new, &[2; 16], generation)
+            .unwrap()
+    );
+    assert!(
+        !store
+            .claim_catalog_discovery(&account, REGION, new, &[3; 16], generation)
+            .unwrap()
+    );
 }
 
 fn connect(store: &Store, profile: &str) -> Account {
@@ -751,16 +1129,32 @@ fn match_lease_survives_restart_and_positive_aliases_stay_in_one_region() {
     }];
     let objects = [source, alias];
     let [source, alias] = &objects;
+    let now = crate::music::now();
+    let first = now + 20;
+    let second = now + 30;
+    let third = now + 2000;
     let store = Store::open(directory.path()).unwrap();
-    assert!(store.claim_music_match(REGION, source, 10, 20).unwrap());
+    assert!(store.claim_music_match(REGION, source, now, first).unwrap());
     drop(store);
 
     let store = Store::open(directory.path()).unwrap();
-    assert!(!store.claim_music_match(REGION, source, 19, 30).unwrap());
-    assert!(store.claim_music_match(REGION, source, 20, 30).unwrap());
-    assert!(store.claim_music_match("US", source, 20, 30).unwrap());
+    assert!(
+        !store
+            .claim_music_match(REGION, source, first - 1, second)
+            .unwrap()
+    );
+    assert!(
+        store
+            .claim_music_match(REGION, source, first, second)
+            .unwrap()
+    );
+    assert!(
+        store
+            .claim_music_match("US", source, first, second)
+            .unwrap()
+    );
     store
-        .save_music_match(REGION, &objects, 20, u64::MAX, &result)
+        .save_music_match(REGION, &objects, first, u64::MAX, &result)
         .unwrap();
     for object in &objects {
         assert!(
@@ -772,7 +1166,7 @@ fn match_lease_survives_restart_and_positive_aliases_stay_in_one_region() {
     }
 
     store
-        .save_music_match(REGION, &objects, 30, u64::MAX, &result)
+        .save_music_match(REGION, &objects, second, u64::MAX, &result)
         .unwrap();
     drop(store);
     let store = Store::open(directory.path()).unwrap();
@@ -781,7 +1175,11 @@ fn match_lease_survives_restart_and_positive_aliases_stay_in_one_region() {
             store.music_match(REGION, object).unwrap(),
             Some(result.clone())
         );
-        assert!(!store.claim_music_match(REGION, object, 1000, 2000).unwrap());
+        assert!(
+            !store
+                .claim_music_match(REGION, object, third - 1000, third)
+                .unwrap()
+        );
         assert!(
             store
                 .music_match::<Vec<ConfirmedLink>>("US", object)
@@ -789,15 +1187,19 @@ fn match_lease_survives_restart_and_positive_aliases_stay_in_one_region() {
                 .is_none()
         );
     }
-    assert!(store.claim_music_match("US", alias, 1000, 2000).unwrap());
     assert!(
         store
-            .reopen_completed_music_match(REGION, source, ProviderId::Spotify, 2000)
+            .claim_music_match("US", alias, third - 1000, third)
+            .unwrap()
+    );
+    assert!(
+        store
+            .reopen_completed_music_match(REGION, source, ProviderId::Spotify, third)
             .unwrap()
     );
     assert!(
         !store
-            .reopen_completed_music_match(REGION, source, ProviderId::Spotify, 2001)
+            .reopen_completed_music_match(REGION, source, ProviderId::Spotify, third + 1)
             .unwrap()
     );
     assert_eq!(store.music_match(REGION, source).unwrap(), Some(result));
@@ -805,14 +1207,14 @@ fn match_lease_survives_restart_and_positive_aliases_stay_in_one_region() {
         .save_music_match(
             REGION,
             &objects,
-            2000,
+            third,
             u64::MAX,
             &serde_json::json!({"links": [{"platform": "spotify"}]}),
         )
         .unwrap();
     assert!(
         !store
-            .reopen_completed_music_match(REGION, source, ProviderId::Spotify, 2001)
+            .reopen_completed_music_match(REGION, source, ProviderId::Spotify, third + 1)
             .unwrap()
     );
 }

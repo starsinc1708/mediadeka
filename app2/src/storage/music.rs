@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -11,6 +9,15 @@ use crate::{
 };
 
 use super::{Account, Result, Store};
+
+mod budget;
+
+pub(super) use budget::{CATALOG_BUDGET_MIGRATION, CATALOG_DETAIL_SLOTS, install_catalog_budget};
+use budget::{
+    CATALOG_DISCOVERY_INTERVAL_MS, CATALOG_DISCOVERY_SLOTS, CATALOG_IDENTITY_PREFIX,
+    CATALOG_PLAYLIST_DISK_BYTES, CATALOG_PLAYLIST_LIMIT, CATALOG_PLAYLIST_SLOTS, derived_match,
+    trim_snapshot_class,
+};
 
 #[cfg(test)]
 mod tests;
@@ -65,22 +72,12 @@ pub(super) const PLAYLIST_SNAPSHOT_BUDGET_MIGRATION: &str =
     "CREATE INDEX cached_playlist_recency ON music_snapshot(saved_at_ms DESC)
      WHERE slot GLOB 'playlist:*';";
 
-const CATALOG_PAGE_LIMIT: i64 = 1_024;
-const CATALOG_DISK_BYTES: i64 = 128 * 1_024 * 1_024;
-const CATALOG_DETAIL_SLOTS: &str =
-    "slot GLOB 'track:*' OR slot GLOB 'album:*' OR slot GLOB 'artist:*' OR slot GLOB 'genre:*'";
-const CATALOG_PLAYLIST_SLOTS: &str = "slot GLOB 'playlist:*'";
-const CATALOG_PLAYLIST_LIMIT: i64 = 256;
-const CATALOG_PLAYLIST_DISK_BYTES: i64 = 128 * 1_024 * 1_024;
-const CATALOG_DISCOVERY_SLOTS: &str = "slot GLOB 'catalog-discovery:*'";
-const CATALOG_DISCOVERY_LIMIT: i64 = 256;
-const CATALOG_DISCOVERY_DISK_BYTES: i64 = 64 * 1_024;
-const CATALOG_DISCOVERY_INTERVAL_MS: i64 = 60_000;
-const MATCH_SWEEP_ROWS: i64 = 64;
-
 pub(crate) enum CatalogSave {
     Stored {
         saved_at_ms: u64,
+        encoded_bytes: usize,
+    },
+    Uncached {
         encoded_bytes: usize,
     },
     AccountChanged,
@@ -110,10 +107,11 @@ impl Store {
         kind: ObjectKind,
     ) -> Result<Vec<(ObjectRef, T)>> {
         let connection = self.connect()?;
-        let mut records = connection.prepare(
+        let mut records = connection.prepare(&format!(
             "SELECT provider, object_id, payload FROM music_match
-             WHERE region=?1 AND kind=?2 AND payload IS NOT NULL",
-        )?;
+             WHERE region=?1 AND kind=?2 AND payload IS NOT NULL AND NOT ({})",
+            derived_match("")
+        ))?;
         let mut rows = records.query(params![region, kind.path()])?;
         let mut matches = Vec::new();
         while let Some(row) = rows.next()? {
@@ -195,21 +193,15 @@ impl Store {
         slot: &str,
         value: &impl Serialize,
     ) -> Result<bool> {
-        Self::save_music_snapshot_in(&self.connect()?, provider, account, region, slot, value)
-    }
-
-    pub(super) fn save_music_snapshot_in(
-        connection: &Connection,
-        provider: ProviderId,
-        account: Option<&Account>,
-        region: &str,
-        slot: &str,
-        value: &impl Serialize,
-    ) -> Result<bool> {
-        Ok(
-            Self::write_music_snapshot(connection, provider, account, region, slot, value)?
-                .is_some(),
-        )
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let saved =
+            Self::save_music_snapshot_in(&transaction, provider, account, region, slot, value)?;
+        transaction.commit()?;
+        Ok(matches!(
+            saved,
+            CatalogSave::Stored { .. } | CatalogSave::Uncached { .. }
+        ))
     }
 
     pub(crate) fn catalog_generation(&self) -> Result<i64> {
@@ -248,27 +240,9 @@ impl Store {
         if catalog_generation(&tx)? != generation {
             return Ok(CatalogSave::CacheCleared);
         }
-        let saved = Self::write_music_snapshot(&tx, provider, account, region, slot, value)?;
-        if saved.is_some() {
-            if slot.starts_with("playlist:") {
-                trim_playlist_snapshots(&tx)?;
-            } else {
-                trim_catalog_snapshots(
-                    &tx,
-                    CATALOG_DETAIL_SLOTS,
-                    CATALOG_PAGE_LIMIT,
-                    CATALOG_DISK_BYTES,
-                )?;
-            }
-        }
+        let saved = Self::save_music_snapshot_in(&tx, provider, account, region, slot, value)?;
         tx.commit()?;
-        Ok(match saved {
-            Some((saved_at_ms, encoded_bytes)) => CatalogSave::Stored {
-                saved_at_ms,
-                encoded_bytes,
-            },
-            None => CatalogSave::AccountChanged,
-        })
+        Ok(saved)
     }
 
     pub(crate) fn remove_catalog_snapshot_if(
@@ -280,22 +254,32 @@ impl Store {
         generation: i64,
     ) -> Result<bool> {
         let payload = serde_json::to_string(expected)?;
-        Ok(self.connect()?.execute(
-            "DELETE FROM music_snapshot WHERE provider=?1 AND profile_id=?2
-             AND region=?3 AND slot=?4 AND payload=?5
-             AND EXISTS (SELECT 1 FROM catalog_cache_generation WHERE singleton=1 AND generation=?6)
-             AND EXISTS (SELECT 1 FROM account_source JOIN account USING(provider, profile_id)
-                         WHERE provider=?1 AND profile_id=?2 AND credential_ref=?7)",
-            params![
-                account.provider.as_str(),
-                account.profile.id,
-                region,
-                slot,
-                payload,
-                generation,
-                account.credential_ref
-            ],
-        )? != 0)
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let remove = |slot: &str| {
+            transaction.execute(
+                "DELETE FROM music_snapshot WHERE provider=?1 AND profile_id=?2
+                 AND region=?3 AND slot=?4 AND payload=?5
+                 AND EXISTS (SELECT 1 FROM catalog_cache_generation WHERE singleton=1 AND generation=?6)
+                 AND EXISTS (SELECT 1 FROM account_source JOIN account USING(provider, profile_id)
+                             WHERE provider=?1 AND profile_id=?2 AND credential_ref=?7)",
+                params![
+                    account.provider.as_str(),
+                    account.profile.id,
+                    region,
+                    slot,
+                    payload,
+                    generation,
+                    account.credential_ref
+                ],
+            )
+        };
+        let removed = remove(slot)? != 0;
+        if removed && let Some(legacy) = slot.strip_prefix(CATALOG_IDENTITY_PREFIX) {
+            remove(legacy)?;
+        }
+        transaction.commit()?;
+        Ok(removed)
     }
 
     pub(crate) fn claim_catalog_discovery(
@@ -319,53 +303,64 @@ impl Store {
                                SELECT 1 FROM music_revoked WHERE provider=?1 AND profile_id=?2 AND credential_ref=?8))
              ON CONFLICT(provider, profile_id, region, slot) DO UPDATE SET
                  saved_at_ms=excluded.saved_at_ms, payload=excluded.payload, encoded_bytes=excluded.encoded_bytes
-             WHERE music_snapshot.saved_at_ms <= excluded.saved_at_ms - ?9
-                OR music_snapshot.saved_at_ms > excluded.saved_at_ms",
+             WHERE music_snapshot.saved_at_ms <= excluded.saved_at_ms - ?9",
             params![account.provider.as_str(), account.profile.id, region, slot, payload,
                     encoded_bytes, generation, account.credential_ref, CATALOG_DISCOVERY_INTERVAL_MS],
         )? != 0;
-        if written {
-            trim_catalog_snapshots(
-                &tx,
-                CATALOG_DISCOVERY_SLOTS,
-                CATALOG_DISCOVERY_LIMIT,
-                CATALOG_DISCOVERY_DISK_BYTES,
-            )?;
-        }
         tx.commit()?;
         Ok(written)
     }
 
-    fn write_music_snapshot(
+    pub(super) fn save_music_snapshot_in(
         connection: &Connection,
         provider: ProviderId,
         account: Option<&Account>,
         region: &str,
         slot: &str,
         value: &impl Serialize,
-    ) -> Result<Option<(u64, usize)>> {
-        let (profile, credential) = account.map_or(("", ""), |account| {
-            (account.profile.id.as_str(), account.credential_ref.as_str())
-        });
+    ) -> Result<CatalogSave> {
+        if let Some(account) = account
+            && (account.provider != provider || !account_binding_is_current(connection, account)?)
+        {
+            return Ok(CatalogSave::AccountChanged);
+        }
+        let profile = account.map_or("", |account| account.profile.id.as_str());
         let data = serde_json::to_string(value)?;
-        Ok(connection.query_row(
-            "INSERT INTO music_snapshot (
+        let encoded_bytes = data.len();
+        let saved: Option<i64> = connection
+            .query_row(
+                "INSERT INTO music_snapshot (
                 provider, profile_id, region, slot, payload, saved_at_ms, encoded_bytes)
-             SELECT ?1, ?2, ?3, ?4, ?5, CAST(unixepoch('subsec') * 1000 AS INTEGER), ?7
-             WHERE ?2='' OR EXISTS (
-                SELECT 1 FROM account_source JOIN account USING(provider, profile_id)
-                WHERE provider=?1 AND profile_id=?2 AND credential_ref=?6 AND NOT EXISTS (
-                  SELECT 1 FROM music_revoked WHERE provider=?1 AND profile_id=?2 AND credential_ref=?6))
+             VALUES (?1, ?2, ?3, ?4, ?5, CAST(unixepoch('subsec') * 1000 AS INTEGER), ?6)
              ON CONFLICT(provider,profile_id,region,slot) DO UPDATE SET payload=excluded.payload,
                 saved_at_ms=max(excluded.saved_at_ms, music_snapshot.saved_at_ms + 1),
                 encoded_bytes=excluded.encoded_bytes
              RETURNING saved_at_ms",
-            params![
-                provider.as_str(), profile, region, slot, data, credential,
-                i64::try_from(data.len()).unwrap_or(i64::MAX)
-            ],
-            |row| Ok((row.get::<_, i64>(0)?.max(0) as u64, data.len())),
-        ).optional()?)
+                params![
+                    provider.as_str(),
+                    profile,
+                    region,
+                    slot,
+                    data,
+                    i64::try_from(encoded_bytes).unwrap_or(i64::MAX)
+                ],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(saved_at_ms) = saved
+            && connection.query_row(
+                "SELECT EXISTS (SELECT 1 FROM music_snapshot
+                 WHERE provider=?1 AND profile_id=?2 AND region=?3 AND slot=?4 AND saved_at_ms=?5)",
+                params![provider.as_str(), profile, region, slot, saved_at_ms],
+                |row| row.get::<_, bool>(0),
+            )?
+        {
+            return Ok(CatalogSave::Stored {
+                saved_at_ms: saved_at_ms.max(0) as u64,
+                encoded_bytes,
+            });
+        }
+        Ok(CatalogSave::Uncached { encoded_bytes })
     }
 
     pub(crate) fn forget_music_account(&self, account: &Account) -> Result<bool> {
@@ -411,18 +406,7 @@ impl Store {
     }
 
     pub(crate) fn account_binding_is_current(&self, account: &Account) -> Result<bool> {
-        Ok(self.connect()?.query_row(
-            "SELECT EXISTS (SELECT 1 FROM account_source JOIN account USING (provider, profile_id)
-             WHERE provider=?1 AND profile_id=?2 AND credential_ref=?3
-               AND NOT EXISTS (SELECT 1 FROM music_revoked
-                 WHERE provider=?1 AND profile_id=?2 AND credential_ref=?3))",
-            params![
-                account.provider.as_str(),
-                account.profile.id,
-                account.credential_ref
-            ],
-            |row| row.get(0),
-        )?)
+        account_binding_is_current(&self.connect()?, account)
     }
 
     pub(crate) fn music_match<T: DeserializeOwned>(
@@ -431,7 +415,11 @@ impl Store {
         object: &ObjectRef,
     ) -> Result<Option<T>> {
         let data: Option<String> = self.connect()?.query_row(
-            "SELECT payload FROM music_match WHERE region=?1 AND provider=?2 AND kind=?3 AND object_id=?4",
+            &format!(
+                "SELECT payload FROM music_match WHERE region=?1 AND provider=?2 AND kind=?3 AND object_id=?4
+                 AND (retry_at > unixepoch() OR NOT ({}))",
+                derived_match("")
+            ),
             params![region, object.provider.as_str(), object.kind.path(), object.id],
             |row| row.get(0),
         ).optional()?.flatten();
@@ -530,7 +518,7 @@ impl Store {
     ) -> Result<bool> {
         Ok(self.connect()?.execute(
             "UPDATE music_match SET retry_at=?5
-             WHERE region=?1 AND provider=?2 AND kind=?3 AND object_id=?4 AND retry_at=?6
+             WHERE region=?1 AND provider=?2 AND kind=?3 AND object_id=?4 AND retry_at=?6 AND payload IS NOT NULL
              AND NOT EXISTS (
                  SELECT 1 FROM json_each(music_match.payload, '$.links')
                  WHERE json_extract(value, '$.platform') = ?7
@@ -554,16 +542,16 @@ impl Store {
         lease: u64,
         retry_at: u64,
         payload: &impl Serialize,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let lease = timestamp(lease);
         let retry_at = timestamp(retry_at);
         let Some((source, aliases)) = objects.split_first() else {
-            return Ok(());
+            return Ok(false);
         };
         let payload = serde_json::to_string(payload)?;
         let mut connection = self.connect()?;
         let transaction = connection.transaction()?;
-        let written = transaction.execute(
+        let mut written = transaction.execute(
             "UPDATE music_match SET retry_at=?5,
                 payload=CASE WHEN ?5 < ?8 AND ?6 = '{\"links\":[]}'
                 THEN json_set(?6, '$.completed_empty_retry_at', CAST(?5 AS INTEGER)) ELSE ?6 END
@@ -579,6 +567,24 @@ impl Store {
                 i64::MAX
             ],
         )?;
+        if written == 0 {
+            written = transaction.execute(
+                &format!(
+                    "UPDATE music_match SET retry_at=?5
+                     WHERE region=?1 AND provider=?2 AND kind=?3 AND object_id=?4
+                       AND retry_at=?6 AND ({})",
+                    derived_match("")
+                ),
+                params![
+                    region,
+                    source.provider.as_str(),
+                    source.kind.path(),
+                    source.id,
+                    retry_at,
+                    lease
+                ],
+            )?;
+        }
         if written != 0 {
             for alias in aliases {
                 transaction.execute(
@@ -586,7 +592,8 @@ impl Store {
                      VALUES (?1,?2,?3,?4,?5,?6)
                      ON CONFLICT(region,provider,kind,object_id) DO UPDATE SET
                        retry_at=excluded.retry_at,payload=excluded.payload
-                     WHERE music_match.payload IS NULL OR music_match.retry_at < excluded.retry_at",
+                     WHERE music_match.retry_at <= unixepoch()
+                       AND (music_match.payload IS NULL OR music_match.retry_at < excluded.retry_at)",
                     params![
                         region,
                         alias.provider.as_str(),
@@ -599,47 +606,23 @@ impl Store {
             }
         }
         transaction.commit()?;
-        if written != 0 && connection.busy_timeout(Duration::ZERO).is_ok() {
-            let _ =
-                self.sweep_completed_empty_matches(&mut connection, timestamp(crate::music::now()));
-        }
-        Ok(())
+        Ok(written != 0)
     }
+}
 
-    fn sweep_completed_empty_matches(
-        &self,
-        connection: &mut Connection,
-        now: i64,
-    ) -> Result<usize> {
-        let Ok(mut after) = self.music_match_sweep_after.try_lock() else {
-            return Ok(0);
-        };
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let last: Option<i64> = transaction.query_row(
-            "SELECT max(rowid) FROM (
-                SELECT rowid FROM music_match WHERE rowid > ?1 ORDER BY rowid LIMIT ?2
-             )",
-            params![*after, MATCH_SWEEP_ROWS],
-            |row| row.get(0),
-        )?;
-        let removed = if let Some(last) = last {
-            transaction.execute(
-                "DELETE FROM music_match WHERE rowid > ?1 AND rowid <= ?2
-                   AND retry_at <= ?3 AND retry_at < ?4
-                   AND CASE WHEN json_valid(payload) THEN
-                       json_type(payload, '$.completed_empty_retry_at') = 'integer'
-                       AND json_extract(payload, '$.completed_empty_retry_at') = retry_at
-                       AND json_remove(payload, '$.completed_empty_retry_at') = '{\"links\":[]}'
-                   ELSE 0 END",
-                params![*after, last, now, i64::MAX],
-            )?
-        } else {
-            0
-        };
-        transaction.commit()?;
-        *after = last.unwrap_or(0);
-        Ok(removed)
-    }
+fn account_binding_is_current(connection: &Connection, account: &Account) -> Result<bool> {
+    Ok(connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM account_source JOIN account USING (provider, profile_id)
+         WHERE provider=?1 AND profile_id=?2 AND credential_ref=?3
+           AND NOT EXISTS (SELECT 1 FROM music_revoked
+             WHERE provider=?1 AND profile_id=?2 AND credential_ref=?3))",
+        params![
+            account.provider.as_str(),
+            account.profile.id,
+            account.credential_ref
+        ],
+        |row| row.get(0),
+    )?)
 }
 
 fn timestamp(value: u64) -> i64 {
@@ -669,24 +652,7 @@ fn trim_catalog_snapshots(
     max_pages: i64,
     max_bytes: i64,
 ) -> Result<()> {
-    connection.execute(
-        &format!(
-            "WITH snapshots AS (
-            SELECT rowid, saved_at_ms, encoded_bytes FROM music_snapshot
-            WHERE {slots}
-         ),
-         ranked AS (
-            SELECT rowid, ROW_NUMBER() OVER recent AS pages, SUM(encoded_bytes) OVER recent AS bytes
-            FROM snapshots WHERE encoded_bytes <= ?2
-            WINDOW recent AS (ORDER BY saved_at_ms DESC, rowid DESC)
-         )
-         DELETE FROM music_snapshot WHERE rowid IN (
-            SELECT rowid FROM ranked WHERE pages > ?1 OR bytes > ?2
-            UNION ALL SELECT rowid FROM snapshots WHERE encoded_bytes > ?2
-         )"
-        ),
-        params![max_pages, max_bytes],
-    )?;
+    connection.execute(&trim_snapshot_class(slots, max_pages, max_bytes), [])?;
     Ok(())
 }
 

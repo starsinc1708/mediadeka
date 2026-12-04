@@ -139,7 +139,7 @@ fn aliases<'a>(
 
 fn slot(origin: &ObjectRef, profile: Option<&str>) -> String {
     format!(
-        "album:{}:equivalent:{}:{}",
+        "catalog-identity:album:{}:equivalent:{}:{}",
         origin.id,
         origin.provider.as_str(),
         profile.unwrap_or_default()

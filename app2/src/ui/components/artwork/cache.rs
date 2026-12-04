@@ -10,7 +10,7 @@ use std::{
 
 use gpui::{App, Asset, Global, Image, RenderImage, Task};
 
-use crate::storage::Store;
+use crate::{storage::Store, ui::assets::retire_images};
 
 use super::{ArtworkColors, ArtworkEdge, ArtworkSource, decode, disk, palette, source};
 
@@ -353,6 +353,25 @@ impl ArtworkCache {
         self.stale_bytes -= image.bytes;
         Some(image)
     }
+
+    fn retains_image(&self, image: &Arc<RenderImage>) -> bool {
+        self.recent
+            .iter()
+            .filter_map(|variant| variant.ready.as_ref())
+            .chain(self.stale_variants.iter().map(|(_, artwork)| artwork))
+            .any(|artwork| Arc::ptr_eq(&artwork.image, image))
+    }
+}
+
+pub(in crate::ui) fn retire_unretained_images(
+    images: impl Iterator<Item = Arc<RenderImage>>,
+    cx: &mut App,
+) {
+    let cache = cx.try_global::<ArtworkCache>();
+    let retired: Vec<_> = images
+        .filter(|image| cache.is_none_or(|cache| !cache.retains_image(image)))
+        .collect();
+    retire_images(cx, retired.into_iter());
 }
 
 pub(super) fn park_stale(request: ArtworkRequest, image: ArtworkImage, cx: &mut App) {
@@ -370,9 +389,7 @@ pub(super) fn park_stale(request: ArtworkRequest, image: ArtworkImage, cx: &mut 
             dropped.push(old);
         }
     }
-    for image in dropped {
-        cx.defer(move |cx| cx.drop_image(image.image, None));
-    }
+    retire_images(cx, dropped.into_iter().map(|artwork| artwork.image));
 }
 
 pub(super) fn cover_revision(url: &str, cx: &App) -> Option<disk::ContentId> {
@@ -415,9 +432,7 @@ pub(in crate::ui) fn clear_artwork_cache(cx: &mut App) {
     }
     let stale = std::mem::take(&mut cx.default_global::<ArtworkCache>().stale_variants);
     cx.default_global::<ArtworkCache>().stale_bytes = 0;
-    for (_, image) in stale {
-        cx.defer(move |cx| cx.drop_image(image.image, None));
-    }
+    retire_images(cx, stale.into_iter().map(|(_, artwork)| artwork.image));
 
     let task = cx.spawn(async move |cx| {
         let result = crate::runtime::disk()
@@ -443,11 +458,14 @@ pub(super) fn discard_variant(variant: RecentVariant, cx: &mut App) {
     let previous = cx
         .default_global::<ArtworkCache>()
         .take_stale(&variant.request);
-    for artwork in [previous, variant.ready].into_iter().flatten() {
-        // A canvas in the current frame can still paint this image.
-        cx.defer(move |cx| cx.drop_image(artwork.image, None));
-    }
     cx.remove_asset::<Artwork>(&variant.request);
+    retire_images(
+        cx,
+        [previous, variant.ready]
+            .into_iter()
+            .flatten()
+            .map(|artwork| artwork.image),
+    );
 }
 
 #[cfg(all(test, feature = "capture"))]
@@ -465,7 +483,7 @@ pub(super) fn present_result(
 ) -> (Option<Option<ArtworkImage>>, usize) {
     if let Some(current) = &value {
         if let Some(previous) = cx.default_global::<ArtworkCache>().take_stale(request) {
-            cx.defer(move |cx| cx.drop_image(previous.image, None));
+            retire_images(cx, std::iter::once(previous.image));
         }
         if let Some(image) = current {
             refresh::start(request, image, cx);

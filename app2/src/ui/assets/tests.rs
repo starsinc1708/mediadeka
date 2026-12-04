@@ -2,6 +2,9 @@ use gpui::{Context, Render, TestAppContext};
 
 use super::*;
 
+#[cfg(all(windows, feature = "capture"))]
+mod native;
+
 const LOGO: &str = "mediadeka.svg";
 
 struct SizedMark(f32);

@@ -136,14 +136,14 @@ impl Key {
                 cancelled,
             );
             match result {
-                Ok(receipt) => WarmResult::Ready {
+                Ok(Some(receipt)) => WarmResult::Ready {
                     receipt: Receipt::Playlist(Arc::new(receipt)),
                     cover: None,
                 },
                 Err(ReadError::Provider(error)) if error.kind == ErrorKind::Network => {
                     WarmResult::FailedNetwork
                 }
-                Err(_) => WarmResult::Unavailable,
+                Ok(None) | Err(_) => WarmResult::Unavailable,
             }
         } else {
             match prefetch_page(&self.object, self.profile.as_deref(), cancelled) {
