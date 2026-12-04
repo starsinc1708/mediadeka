@@ -10,7 +10,8 @@ use std::{
 };
 
 use gpui::{
-    AnyWindowHandle, AsyncApp, InputEvent as _, MouseMoveEvent, ScrollDelta, ScrollWheelEvent,
+    AnyWindowHandle, AsyncApp, InputEvent as _, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent,
     WindowHandle, point, px,
 };
 use mediadeka::{CaptureLayout, MainView};
@@ -157,6 +158,9 @@ async fn capture_library(
     {
         return Err(io::Error::other(format!("Счётчики не согласованы: {all}")).into());
     }
+    if scene.width >= 1000. {
+        capture_selection(view, scene, &directory, cx).await?;
+    }
     let evidence = filters::check(view, scene, &directory, all, cx).await?;
     fs::write(
         directory.join("semantics.json"),
@@ -170,6 +174,101 @@ async fn capture_library(
         capture_spotify_albums(view, scene, &directory, profile, cx).await?;
     }
     view.update(cx, |_, window, _| window.remove_window())?;
+    Ok(())
+}
+
+async fn capture_selection(
+    view: WindowHandle<MainView>,
+    scene: Scene,
+    output: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let directory = output.join("selection");
+    fs::create_dir_all(&directory)?;
+    let raw = AnyWindowHandle::from(view);
+    let before = view.update(cx, |view, _, cx| view.library_selection_for_capture(cx))?;
+    let rows = view.update(cx, |view, window, _| {
+        [0, 2]
+            .into_iter()
+            .map(|index| {
+                view.library_track_geometry_for_capture(index, window)
+                    .map(|(row, cover)| point(cover.right() + px(17.), row.center().y - px(5.)))
+            })
+            .collect::<Option<Vec<_>>>()
+    })?;
+    let rows = rows.ok_or_else(|| io::Error::other("Не найдены строки треков для выбора."))?;
+    for position in rows {
+        ctrl_click(raw, position, cx)?;
+        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+    }
+    let selected = view.update(cx, |view, _, cx| view.library_selection_for_capture(cx))?;
+    frame(view, scene, &directory, "selected", cx)?;
+    if selected.0 != 2 || selected.1 != before.1 || selected.2 != before.2 {
+        return Err(io::Error::other(format!(
+            "Выбор строк изменил воспроизведение: {before:?} -> {selected:?}"
+        ))
+        .into());
+    }
+    let escape = Keystroke::parse("escape")?;
+    raw.update(cx, |_, window, cx| {
+        window.dispatch_keystroke(escape.clone(), cx);
+        window.dispatch_event(KeyUpEvent { keystroke: escape }.to_platform_input(), cx);
+    })?;
+    frame(view, scene, &directory, "cleared", cx)?;
+    let cleared = view.update(cx, |view, _, cx| view.library_selection_for_capture(cx))?;
+    if cleared.0 != 0 {
+        return Err(io::Error::other(format!("Escape не снял выбор: {cleared:?}")).into());
+    }
+    fs::write(
+        directory.join("selection.json"),
+        serde_json::to_vec_pretty(&json!({
+            "before": {"selected": before.0, "index": before.1, "position": before.2},
+            "selected": {"selected": selected.0, "index": selected.1, "position": selected.2},
+            "cleared": {"selected": cleared.0, "index": cleared.1, "position": cleared.2},
+        }))?,
+    )?;
+    println!(
+        "{}: две выбранные строки, панель действий, Escape снял выбор",
+        scene.name
+    );
+    Ok(())
+}
+
+fn ctrl_click(
+    raw: AnyWindowHandle,
+    position: Point<Pixels>,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let modifiers = Modifiers {
+        control: true,
+        ..Default::default()
+    };
+    raw.update(cx, |_, window, cx| {
+        for event in [
+            MouseMoveEvent {
+                position,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers,
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers,
+                click_count: 1,
+            }
+            .to_platform_input(),
+        ] {
+            window.dispatch_event(event, cx);
+        }
+    })?;
     Ok(())
 }
 

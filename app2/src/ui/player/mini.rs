@@ -84,6 +84,10 @@ impl MiniPlayerWindow {
 }
 
 impl MainView {
+    pub(in crate::ui) fn mini_player_window(&self) -> Option<WindowHandle<MiniPlayer>> {
+        self.mini_player.window
+    }
+
     pub(in crate::ui) fn show_mini_player(&mut self, parent: &Window, cx: &mut Context<Self>) {
         if self.shutdown_window.is_some() || self.waiting_for_workspace_frame() {
             return;
@@ -191,7 +195,7 @@ impl MainView {
     }
 }
 
-struct MiniPlayer {
+pub(in crate::ui) struct MiniPlayer {
     player: Entity<PlayerBar>,
     owner: Option<WeakEntity<MainView>>,
     mode: MiniPlayerMode,
@@ -254,7 +258,11 @@ impl MiniPlayer {
         });
     }
 
-    fn cycle_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn mode(&self) -> MiniPlayerMode {
+        self.mode
+    }
+
+    pub(in crate::ui) fn cycle_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mode = self.mode.next();
         let (width, height) = self.mode.size();
         window.resize(size(px(width), px(height)));

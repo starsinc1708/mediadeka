@@ -981,10 +981,7 @@ impl MainView {
             .aria_selected(selected)
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, _window, cx| {
                 let keystroke = &event.keystroke;
-                if keystroke.key == "escape" && view.music.collections.selection_len() > 0 {
-                    view.selection_clear(cx);
-                    cx.stop_propagation();
-                } else if keystroke.key == "a" && keystroke.modifiers.control {
+                if keystroke.key == "a" && keystroke.modifiers.control {
                     view.music.collections.selection_all_visible();
                     cx.notify();
                     cx.stop_propagation();

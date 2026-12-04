@@ -7,7 +7,7 @@ use super::{PlayerBar, PositionChanged};
 use crate::{
     playback::QueueEntry,
     playlist::PlaylistKey,
-    storage::Store,
+    storage::{MiniPlayerMode, Store},
     ui::{MainView, SilentPlayerCaptureProbe},
 };
 
@@ -220,6 +220,38 @@ impl MainView {
         Ok(())
     }
 
+    pub fn open_mini_player_for_capture(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyWindowHandle> {
+        self.show_mini_player(window, cx);
+        self.mini_player_window().map(gpui::AnyWindowHandle::from)
+    }
+
+    pub fn mini_player_state_for_capture(
+        &self,
+        cx: &mut gpui::App,
+    ) -> Option<(&'static str, Bounds<Pixels>)> {
+        self.mini_player_window()?
+            .update(cx, |mini, window, _| {
+                (
+                    mini_mode_name(mini.mode()),
+                    window.window_bounds().get_bounds(),
+                )
+            })
+            .ok()
+    }
+
+    pub fn cycle_mini_player_mode_for_capture(&self, cx: &mut Context<Self>) {
+        let Some(mini) = self.mini_player_window() else {
+            return;
+        };
+        cx.defer(move |cx| {
+            let _ = mini.update(cx, |mini, window, cx| mini.cycle_mode(window, cx));
+        });
+    }
+
     pub fn player_state_for_capture(
         &self,
         cx: &gpui::App,
@@ -237,6 +269,14 @@ impl MainView {
             },
             bar.playback.devices().len(),
         )
+    }
+}
+
+fn mini_mode_name(mode: MiniPlayerMode) -> &'static str {
+    match mode {
+        MiniPlayerMode::Wide => "wide",
+        MiniPlayerMode::Compact => "compact",
+        MiniPlayerMode::Minimal => "minimal",
     }
 }
 

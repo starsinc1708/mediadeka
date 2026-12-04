@@ -7,9 +7,10 @@ use std::{
 
 use gpui::{
     AnyWindowHandle, AsyncApp, FrameEvent, FrameTimingCollector, InputEvent as _, KeyUpEvent,
-    Keystroke, WindowHandle,
+    Keystroke, WindowHandle, px,
 };
 use mediadeka::{CaptureLayout, MainView};
+use serde_json::json;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     SPI_GETCLIENTAREAANIMATION, SPI_SETCLIENTAREAANIMATION, SPIF_SENDCHANGE, SystemParametersInfoW,
 };
@@ -93,6 +94,7 @@ pub(super) fn run(args: impl Iterator<Item = OsString>) -> gpui::Result<()> {
                     verify_scene(scene, id, &output, cx).await?;
                 }
                 verify_live_motion(id, &output.join("live-motion"), cx).await?;
+                verify_mini_player(id, &output, cx).await?;
                 anchor.update(cx, |_, window, _| window.remove_window())?;
                 Ok(())
             }
@@ -431,6 +433,105 @@ async fn await_motion(
         )?;
         timer.timer(Duration::from_millis(10)).await;
     }
+    Ok(())
+}
+
+async fn verify_mini_player(id: i64, output: &Path, cx: &mut AsyncApp) -> gpui::Result<()> {
+    let window = cx.update(|cx| new_window(SCENES[0], cx))?;
+    let raw = AnyWindowHandle::from(window);
+    window.update(cx, |view, window, cx| {
+        view.open_local_playlist_for_capture(id, window, cx)
+    })?;
+    let timer = cx.background_executor().clone();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while window
+        .update(cx, |view, _, _| view.playlist_status_for_capture())?
+        .is_none()
+    {
+        require(
+            Instant::now() < deadline,
+            "Локальный плейлист не загрузился.",
+        )?;
+        timer.timer(Duration::from_millis(30)).await;
+    }
+    window.update(cx, |view, _, cx| {
+        view.play_local_with_artwork_for_capture(id, ARTWORK, cx)
+    })??;
+    await_seekable(window, 0, cx).await?;
+    raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+    let mini = window
+        .update(cx, |view, window, cx| {
+            view.open_mini_player_for_capture(window, cx)
+        })?
+        .ok_or_else(|| io::Error::other("Мини-плеер не открылся."))?;
+    let mut frames = Vec::new();
+    for index in 0..3 {
+        let (mode, bounds) = window
+            .update(cx, |view, _, cx| view.mini_player_state_for_capture(cx))?
+            .ok_or_else(|| io::Error::other("Мини-плеер закрылся до кадра."))?;
+        save_frame(mini, &output.join(format!("mini-{mode}.png")), cx)?;
+        frames.push((mode, bounds));
+        if index < 2 {
+            let previous = mode;
+            window.update(cx, |view, _, cx| {
+                view.cycle_mini_player_mode_for_capture(cx)
+            })?;
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(10))
+                    .await;
+                let current =
+                    window.update(cx, |view, _, cx| view.mini_player_state_for_capture(cx))?;
+                if current.is_some_and(|(mode, _)| mode != previous) {
+                    break;
+                }
+                require(
+                    Instant::now() < deadline,
+                    "Режим мини-плеера не переключился.",
+                )?;
+            }
+        }
+    }
+    let modes: Vec<_> = frames.iter().map(|(mode, _)| *mode).collect();
+    require(
+        modes == ["wide", "compact", "minimal"],
+        "Режимы мини-плеера переключаются не по кругу.",
+    )?;
+    let origin = frames[0].1.origin;
+    for (mode, bounds) in &frames {
+        require(
+            bounds.origin == origin,
+            match *mode {
+                "wide" => "Мини-плеер открылся не в левом верхнем углу.",
+                _ => "Смена режима сдвинула левый верхний угол мини-плеера.",
+            },
+        )?;
+    }
+    let sizes: Vec<_> = frames.iter().map(|(_, bounds)| bounds.size).collect();
+    require(
+        sizes[0] == gpui::size(px(420.), px(200.))
+            && sizes[1] == gpui::size(px(320.), px(144.))
+            && sizes[2] == gpui::size(px(320.), px(128.)),
+        "Размеры режимов мини-плеера не совпали с ожидаемыми.",
+    )?;
+    let evidence: Vec<_> = frames
+        .iter()
+        .map(|(mode, bounds)| {
+            json!({
+                "mode": mode,
+                "origin": [f32::from(bounds.origin.x), f32::from(bounds.origin.y)],
+                "size": [f32::from(bounds.size.width), f32::from(bounds.size.height)],
+            })
+        })
+        .collect();
+    std::fs::write(
+        output.join("mini-modes.json"),
+        serde_json::to_vec_pretty(&evidence)?,
+    )?;
+    println!("мини-плеер: режимы {modes:?}");
+    mini.update(cx, |_, window, _| window.remove_window())?;
+    raw.update(cx, |_, window, _| window.remove_window())?;
     Ok(())
 }
 

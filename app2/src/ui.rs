@@ -1078,6 +1078,9 @@ impl Render for MainView {
                 if this.dismiss_library_filters(window, cx) {
                     return;
                 }
+                if this.dismiss_library_selection(cx) {
+                    return;
+                }
                 if this.stop_workspace_scrolling() {
                     cx.notify();
                 } else {

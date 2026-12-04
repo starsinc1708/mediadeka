@@ -18,6 +18,15 @@ use crate::{
 };
 
 impl MainView {
+    pub fn library_selection_for_capture(&self, cx: &gpui::App) -> (usize, Option<usize>, f64) {
+        let player = self.player.read(cx);
+        (
+            self.music.collections.selection_len(),
+            player.current_index(),
+            player.position(),
+        )
+    }
+
     pub fn library_track_geometry_for_capture(
         &self,
         index: usize,

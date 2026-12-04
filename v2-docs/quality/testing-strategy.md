@@ -35,7 +35,10 @@ sources:
   - app2/scripts/check-playlist-window.ps1
   - app2/scripts/check-sonora-controls.ps1
   - app2/src/ui/playlist/acceptance.rs
+  - app2/src/ui/music/collections/acceptance.rs
+  - app2/src/ui/player/acceptance.rs
   - app2/examples/capture_window/playlist.rs
+  - app2/examples/capture_window/liked.rs
   - app2/examples/capture_window/player.rs
   - app2/scripts/window-uia-search.ps1
   - app2/src/music/library/index/sql_projection_tests.rs
@@ -557,6 +560,15 @@ PCM-файл без вывода звука на аудиоустройство.
   аргументов берёт тот же сгенерированный WAV и кладёт яркую обложку в кэш
   профиля через общий `seed_cover`, поэтому воспроизведение и ожидание
   яркой обложки проходят на чистом профиле без ручной подготовки.
+- Тот же `--player` открывает мини-плеер из главного окна и сохраняет
+  `mini-wide.png`, `mini-compact.png`, `mini-minimal.png` и `mini-modes.json`.
+  Сценарий требует неизменного начала окна и размеров 420 × 200, 320 × 144 и
+  320 × 128 DIP для трёх режимов.
+- `--library-stage4 <кадры> wide` отмечает Ctrl+кликом две строки треков,
+  сохраняет `selection/selected.png`, `selection/cleared.png` и
+  `selection/selection.json`. Проверяются счётчик выбора, панель массовых
+  действий, неизменные индекс и позиция воспроизведения, затем снятие выбора
+  клавишей Escape.
 - `check-player.ps1`, `check-playlist-window.ps1` и `check-sonora-controls.ps1`
   передают `-Media`/`-Wave` только когда параметр задан явно; по умолчанию
   плейлист сеется без входного файла.
