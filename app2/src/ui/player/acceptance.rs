@@ -139,15 +139,21 @@ impl MainView {
 
     pub fn sound_state_for_capture(&self, cx: &gpui::App) -> Option<serde_json::Value> {
         let playback = &self.player.read(cx).playback;
-        let source = playback.sound_source()?;
-        let quality = playback.audio_quality()?;
+        let source = playback.loaded_sound_source()?;
+        let mode = playback.playback_mode();
+        let quality = playback.audio_quality();
+        if quality.is_none() && !matches!(mode, Some(crate::playback::PlaybackMode::External(_))) {
+            return None;
+        }
         let details = playback.sound_details();
         Some(serde_json::json!({
             "source": source.label(),
-            "quality": quality.label(),
-            "codec": quality.codec,
-            "bitrate_bps": quality.bitrate_bps,
-            "sample_rate_hz": quality.sample_rate_hz,
+            "quality": quality.map(|quality| quality.label()),
+            "codec": quality.map(|quality| &quality.codec),
+            "bitrate_bps": quality.and_then(|quality| quality.bitrate_bps),
+            "sample_rate_hz": quality.map(|quality| quality.sample_rate_hz),
+            "playback_mode": mode,
+            "capabilities": playback.playback_capabilities(),
             "position": playback.position(),
             "duration": playback.duration(),
             "time_to_sound_ms": details.time_to_sound_ms,

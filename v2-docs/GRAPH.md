@@ -25,6 +25,7 @@ flowchart TD
     listeningHistory[media.listening-history]
     statisticsScope[decision.listening-statistics-scope]
     sound[media.desktop-sound]
+    soundInput[decision.desktop-audio-input]
     listeningRoom[media.shared-listening]
     listeningRoomTrust[decision.shared-listening-lan]
     android[media.android-playback]
@@ -81,6 +82,7 @@ flowchart TD
     library --> executors
     smartPlaylists --> database
     smartPlaylists --> listeningHistory
+    listeningHistory --> sound
     listeningHistory --> database
     listeningHistory --> executors
     statisticsScope --> listeningHistory
@@ -93,7 +95,12 @@ flowchart TD
     sound --> cache
     sound --> dlna
     sound --> localization
-    sound -.-> provider
+    sound --> provider
+    sound --> soloist
+    sound -.-> library
+    soundInput --> sound
+    soundInput --> provider
+    soundInput --> soloist
     listeningRoom --> sound
     listeningRoom --> openSubsonic
     listeningRoom --> database
@@ -160,6 +167,7 @@ flowchart TD
     userActions --> updates
     userActions --> provider
     userActions --> lrcRed
+    userActions --> soloist
 ```
 
 Пунктирные обратные связи вычисляются из `depends_on` спецификаций; `used_by` в

@@ -36,7 +36,7 @@ use gpui::{
 use super::{components::artwork as cover_cache, player::PlayerBar};
 use crate::{
     appearance::GlassPalette,
-    playback::{SoundSource, SoundStarted},
+    playback::{AudioSupport, SoundStarted},
     visual::VisualSettings,
 };
 pub(super) use audio::Availability as AudioAvailability;
@@ -98,7 +98,7 @@ pub(super) struct Backdrop {
     exposure: Exposure,
     contextual: Contextual,
     scene: Scene,
-    process_audio_playing: bool,
+    active_audio_support: Option<AudioSupport>,
     audio: Reactivity,
     audio_availability: AudioAvailability,
     last_pattern: contextual::PatternMix,
@@ -130,9 +130,9 @@ impl Backdrop {
         let track = effects.then(|| {
             cx.observe(player, |view, player, cx| {
                 let player = player.read(cx);
-                let playing = renders_process_audio(player);
-                let playback_changed = view.process_audio_playing != playing;
-                view.process_audio_playing = playing;
+                let support = active_audio_support(player);
+                let playback_changed = view.active_audio_support != support;
+                view.active_audio_support = support;
                 let selected = player.fluid_track_position();
                 let track_changed = view.selected_track != selected;
                 if track_changed {
@@ -192,7 +192,7 @@ impl Backdrop {
             exposure: Exposure::new(tokens::atmosphere::HOME),
             contextual: Contextual::default(),
             scene: Scene::Workspace,
-            process_audio_playing: renders_process_audio(player.read(cx)),
+            active_audio_support: active_audio_support(player.read(cx)),
             audio: Reactivity::default(),
             audio_availability: AudioAvailability::Inactive,
             last_pattern: contextual::PatternMix::default(),
@@ -354,11 +354,10 @@ impl Backdrop {
     }
 }
 
-fn renders_process_audio(player: &PlayerBar) -> bool {
-    player.is_playing()
-        && player
-            .current_sound_source()
-            .is_some_and(|source| source != SoundSource::Soloist)
+fn active_audio_support(player: &PlayerBar) -> Option<AudioSupport> {
+    player
+        .is_playing()
+        .then(|| player.playback_capabilities().fft)
 }
 
 fn can_present(window: &Window) -> bool {
@@ -414,15 +413,23 @@ impl Render for Backdrop {
             sample => self.clock.phase(sample.map(|sample| sample.wall), active),
         };
         let settings = super::appearance::visual(cx);
+        let audio_enabled = motion
+            && quality.reacts_to_audio()
+            && settings.audio.enabled
+            && self.sample.is_none_or(|sample| sample.live_audio);
         let features = self.audio.update(
-            motion
-                && quality.reacts_to_audio()
-                && settings.audio.enabled
-                && self.sample.is_none_or(|sample| sample.live_audio),
+            audio_enabled,
             active,
-            self.process_audio_playing,
+            self.active_audio_support == Some(AudioSupport::Available),
         );
-        let availability = self.audio.availability();
+        let availability = if audio_enabled
+            && active
+            && self.active_audio_support == Some(AudioSupport::Unavailable)
+        {
+            AudioAvailability::Unavailable
+        } else {
+            self.audio.availability()
+        };
         if self.audio_availability != availability {
             self.audio_availability = availability;
             cx.emit(availability);

@@ -45,7 +45,11 @@ impl Store {
 #[cfg(test)]
 #[test]
 fn sound_preferences_reopen_with_exact_device_assignments() {
-    use crate::{playback::EqBand, storage::LocalChange};
+    use crate::{
+        playback::{EqBand, SourcePriority},
+        providers::ProviderId,
+        storage::LocalChange,
+    };
 
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path()).unwrap();
@@ -57,6 +61,7 @@ fn sound_preferences_reopen_with_exact_device_assignments() {
     let mut preferences = SoundPreferences::default();
     preferences.transitions.crossfade_secs = 3;
     preferences.prefer_uncensored = true;
+    preferences.source_priority = SourcePriority::PreferProvider(ProviderId::YandexMusic);
     let mut bands = EqBand::FLAT;
     bands[0].gain_db = 6.0;
     preferences
@@ -115,5 +120,15 @@ fn legacy_sound_preferences_default_to_regular_playback() {
 
     let preferences = store.sound_preferences().unwrap();
     assert!(!preferences.prefer_uncensored);
+    assert_eq!(
+        preferences.source_priority,
+        crate::playback::SourcePriority::Automatic
+    );
     assert_eq!(preferences.transitions.crossfade_secs, 3);
+    let legacy: SoundPreferences =
+        serde_json::from_str(r#"{"prefer_internal_audio":true}"#).unwrap();
+    assert_eq!(
+        legacy.source_priority,
+        crate::playback::SourcePriority::PreferInternal
+    );
 }

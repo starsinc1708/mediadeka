@@ -63,6 +63,52 @@ struct Running {
     daemon: daemon::Daemon,
 }
 
+#[derive(Clone)]
+pub(crate) struct PlaybackSession {
+    pub endpoint: SocketAddr,
+    pub data: PathBuf,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    owner: Option<daemon::OwnedPlayback>,
+}
+
+impl PlaybackSession {
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    fn managed(data: PathBuf, daemon: &daemon::Daemon) -> Self {
+        Self {
+            endpoint: daemon.endpoint(),
+            data,
+            owner: daemon.playback_owner(),
+        }
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn unowned(endpoint: SocketAddr, data: PathBuf) -> Self {
+        Self {
+            endpoint,
+            data,
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            owner: None,
+        }
+    }
+
+    pub(crate) fn owned_exited(&self) -> bool {
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        if let Some(owner) = &self.owner {
+            return owner.observed_exit();
+        }
+        false
+    }
+
+    pub(crate) fn stop_owned(&self) -> Result<bool, String> {
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        if let Some(owner) = &self.owner {
+            owner.stop_and_wait()?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+}
+
 pub(crate) struct Lifetime;
 
 impl Drop for Lifetime {
@@ -207,16 +253,16 @@ fn readiness_at(
 pub(crate) fn playback_session(
     account: &str,
     cancelled: &AtomicBool,
-) -> Result<Option<(SocketAddr, PathBuf)>, String> {
+) -> Result<Option<PlaybackSession>, String> {
     check_cancelled(cancelled)?;
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     {
         let root = root()?;
         let pairing = pairing::Pairing::configured(&root);
         if let Ok(Some(pair)) = &pairing
-            && let Some(endpoint) = reuse(pair, account, cancelled, true)?
+            && let Some(session) = reuse(pair, account, cancelled, true)?
         {
-            return Ok(Some((endpoint, pair.data.clone())));
+            return Ok(Some(session));
         }
         let Some(installed) = install::inspect(&root)? else {
             return Ok(None);
@@ -235,12 +281,12 @@ pub(crate) fn playback_session(
 pub(crate) fn warm_playback_session(
     account: &str,
     cancelled: &AtomicBool,
-) -> Result<Option<(SocketAddr, PathBuf)>, String> {
+) -> Result<Option<PlaybackSession>, String> {
     check_cancelled(cancelled)?;
     let Some(pair) = pairing::Pairing::configured(&root()?)? else {
         return Ok(None);
     };
-    Ok(reuse(&pair, account, cancelled, false)?.map(|endpoint| (endpoint, pair.data)))
+    reuse(&pair, account, cancelled, false)
 }
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -249,14 +295,14 @@ fn connect(
     pair: pairing::Pairing,
     account: &str,
     cancelled: &AtomicBool,
-) -> Result<(SocketAddr, PathBuf), String> {
+) -> Result<PlaybackSession, String> {
     validate_account(&pair, account)?;
     let key = pair.key()?;
     let daemon = daemon::Daemon::start(installed, &pair.data, &pair.cache, &key, cancelled)?;
-    let endpoint = daemon.endpoint();
+    let session = PlaybackSession::managed(pair.data.clone(), &daemon);
     check_cancelled(cancelled)?;
-    keep(pair.data.clone(), daemon)?;
-    Ok((endpoint, pair.data))
+    keep(pair.data, daemon)?;
+    Ok(session)
 }
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -273,7 +319,7 @@ fn reuse(
     account: &str,
     cancelled: &AtomicBool,
     remove_stale: bool,
-) -> Result<Option<SocketAddr>, String> {
+) -> Result<Option<PlaybackSession>, String> {
     let existing = RUNNING
         .lock()
         .map_err(|_| connection_save_failed())?
@@ -287,7 +333,7 @@ fn reuse(
     validate_account(pair, account)?;
     let endpoint = existing.endpoint();
     if crate::playback::probe_managed_soloist(endpoint, cancelled) == Ok(true) {
-        return Ok(Some(endpoint));
+        return Ok(Some(PlaybackSession::managed(pair.data.clone(), &existing)));
     }
     check_cancelled(cancelled)?;
     if !remove_stale {

@@ -12,7 +12,7 @@ use std::{
 use crate::{
     music::sound::{self, AlternateStream},
     playback::{
-        AudioQuality, QueueEntry, SoundSource,
+        AudioQuality, PlaybackMode, QueueEntry, SoundSource, SourcePriority,
         mpv::{Event, Mpv},
         soloist::Preparation,
     },
@@ -23,12 +23,14 @@ use crate::{
 
 use super::{
     Candidate, Decision, Failure, Input, Message, Resolve, Resolved, Route, cached_selection,
-    download, metadata_account, provider_route,
+    download, metadata_account, provider_mode, provider_route,
 };
 
 const COMPARISON_WINDOW: Duration = Duration::from_secs(3);
+const PREFERRED_SOURCE_WINDOW: Duration = Duration::from_secs(12);
 const STREAM_PROBE_WINDOW: Duration = Duration::from_secs(1);
 const CANCEL_POLL: Duration = Duration::from_millis(40);
+const LOCAL_PROBE_LIMIT: usize = 8;
 
 #[cfg(test)]
 mod tests;
@@ -55,52 +57,36 @@ pub(super) fn resolve(
     .into_iter()
     .flatten()
     .collect::<Vec<_>>();
-    let entry = &request.entry;
-    let sources = sources(store, entry, &mut decision);
+    let candidates = sources(store, &request.entry, &mut decision);
     let prefetched = request.prefetched.as_ref().and_then(super::Ticket::ready);
+    let jobs = source_jobs(store, candidates, &mut decision, prefetched.as_ref());
+    let competition = run_jobs(
+        store,
+        &request.entry,
+        &mut decision,
+        initial,
+        jobs,
+        None,
+        download_started,
+    )?;
+    let Some(route) = competition.route(store, &decision) else {
+        return provider_route(request, decision, Ok(store.clone()), prefetched);
+    };
+    Ok(route)
+}
+
+fn source_jobs(
+    store: &Store,
+    candidates: impl IntoIterator<Item = (Candidate, &'static str)>,
+    decision: &mut Decision<'_>,
+    prefetched: Option<&Resolved>,
+) -> Vec<Job> {
     let mut jobs = Vec::new();
     let mut directory = None;
-    for (source, evidence) in sources {
-        let Candidate::Provider {
-            provider,
-            profile,
-            id,
-        } = &source
-        else {
-            unreachable!("album sources require a provider");
-        };
-        let original = Candidate::AlbumDownload {
-            provider: *provider,
-            profile: profile.clone(),
-            id: id.clone(),
-        };
-        if providers::downloads::PROVIDERS.contains(provider)
-            && !decision.rejected(&original)
-            && !decision.rejected(&Candidate::Download(*provider))
-        {
-            match store.sound_download_enabled(*provider) {
-                Ok(true) => {
-                    match directory.get_or_insert_with(|| {
-                        store
-                            .sound_partial_directory()
-                            .map_err(|error| error.to_string())
-                    }) {
-                        Ok(path) => jobs.push(Job::Original {
-                            provider: *provider,
-                            source: source.clone(),
-                            candidate: original,
-                            directory: path.clone(),
-                        }),
-                        Err(error) => decision.note(format!("Загрузка оригинала: {error}")),
-                    }
-                }
-                Ok(false) => {}
-                Err(error) => decision.note(format!("Загрузка оригинала: {error}")),
-            }
-        }
+    for (source, evidence) in candidates {
+        jobs.extend(original_job(store, decision, &mut directory, &source));
         if !decision.rejected(&source) {
             let prepared = prefetched
-                .as_ref()
                 .filter(|ready| ready.candidate == source)
                 .cloned();
             jobs.push(Job::Stream {
@@ -110,36 +96,112 @@ pub(super) fn resolve(
             });
         }
     }
+    jobs
+}
+
+fn original_job(
+    store: &Store,
+    decision: &mut Decision<'_>,
+    directory: &mut Option<Result<PathBuf, String>>,
+    source: &Candidate,
+) -> Option<Job> {
+    let Candidate::Provider {
+        provider,
+        profile,
+        id,
+    } = source
+    else {
+        return None;
+    };
+    if !providers::downloads::PROVIDERS.contains(provider) {
+        return None;
+    }
+    let candidate = Candidate::AlbumDownload {
+        provider: *provider,
+        profile: profile.clone(),
+        id: id.clone(),
+    };
+    if decision.rejected(&candidate) || decision.rejected(&Candidate::Download(*provider)) {
+        return None;
+    }
+    let result = store
+        .sound_download_enabled(*provider)
+        .map_err(|error| error.to_string());
+    match result {
+        Ok(true) => match directory.get_or_insert_with(|| {
+            store
+                .sound_partial_directory()
+                .map_err(|error| error.to_string())
+        }) {
+            Ok(directory) => Some(Job::Original {
+                provider: *provider,
+                source: source.clone(),
+                candidate,
+                directory: directory.clone(),
+            }),
+            Err(error) => {
+                decision.note(format!("Загрузка оригинала: {error}"));
+                None
+            }
+        },
+        Ok(false) => None,
+        Err(error) => {
+            decision.note(format!("Загрузка оригинала: {error}"));
+            None
+        }
+    }
+}
+
+fn run_jobs(
+    store: &Store,
+    entry: &QueueEntry,
+    decision: &mut Decision<'_>,
+    initial: Vec<Resolved>,
+    jobs: Vec<Job>,
+    no_source_deadline: Option<Duration>,
+    download_started: impl FnOnce(),
+) -> Result<Competition, Failure> {
     let store_for_jobs = store.clone();
     let entry_for_jobs = entry.clone();
-    if jobs.iter().any(|job| matches!(job, Job::Original { .. })) {
+    let originals: Vec<_> = jobs
+        .iter()
+        .filter_map(|job| match job {
+            Job::Original {
+                source, candidate, ..
+            } => Some((source.clone(), candidate.clone())),
+            Job::Stream { .. } | Job::Probe(_) => None,
+        })
+        .collect();
+    if !originals.is_empty() {
         download_started();
     }
-    let competition = compete(
+    let mut competition = compete(
         initial,
         jobs,
-        &request.cancelled,
+        decision.cancelled,
         COMPARISON_WINDOW,
+        no_source_deadline,
+        decision.priority,
         move |job, stop| job.run(&store_for_jobs, &entry_for_jobs, stop),
     );
     decision.check_cancelled()?;
-    for problem in competition.problems {
+    if no_source_deadline.is_some() {
+        for (source, original) in originals {
+            decision.downloads.retain(|candidate| candidate != &source);
+            decision.tried.push(original);
+        }
+    }
+    for problem in competition.problems.drain(..) {
         decision.setup_failure |= problem.setup_failure;
         if let Some(candidate) = problem.attempted {
             decision.tried.push(candidate);
         }
         decision.note(problem.reason);
     }
-    let Some((_, selection)) = competition.best else {
-        return provider_route(request, decision, Ok(store.clone()), prefetched);
-    };
-    Ok(Route::AlbumReady(
-        Box::new(decision.accept(selection)),
-        competition.cache.map(|file| (store.clone(), file)),
-    ))
+    Ok(competition)
 }
 
-fn sources(
+pub(super) fn sources(
     store: &Store,
     entry: &QueueEntry,
     decision: &mut Decision<'_>,
@@ -154,6 +216,7 @@ fn sources(
             .and_then(|(_, profile)| profile);
         let account = match profile {
             Some(profile) => store.account(provider, profile),
+            None if provider == ProviderId::OpenSubsonic => Ok(None),
             None => store.preferred_account(provider),
         };
         match account {
@@ -167,6 +230,9 @@ fn sources(
             )),
             Ok(None) => decision.note(format!("{}: профиль не подключён", provider.display_name())),
             Err(error) => decision.note(format!("{}: {error}", provider.display_name())),
+        }
+        if provider == ProviderId::OpenSubsonic {
+            return sources;
         }
     }
     let confirmed = [
@@ -199,7 +265,70 @@ fn sources(
     sources
 }
 
+pub(super) fn compare_sources(
+    store: &Store,
+    entry: &QueueEntry,
+    decision: &mut Decision<'_>,
+    prefetched: Option<&Resolved>,
+    download_started: impl FnOnce(),
+) -> Result<Option<Route>, Failure> {
+    let priority = decision.priority;
+    let candidates = sources(store, entry, decision)
+        .into_iter()
+        .filter(|(candidate, _)| {
+            let Candidate::Provider { provider, .. } = candidate else {
+                return false;
+            };
+            match priority {
+                SourcePriority::PreferInternal => {
+                    provider_mode(*provider) == PlaybackMode::Internal
+                }
+                SourcePriority::PreferProvider(preferred) => *provider == preferred,
+                SourcePriority::PreferQuality => true,
+                _ => false,
+            }
+        });
+    let mut jobs = source_jobs(store, candidates, decision, prefetched);
+    let mut initial = Vec::new();
+    if priority == SourcePriority::PreferQuality {
+        initial = decision
+            .matching_selections(store, entry, LOCAL_PROBE_LIMIT)
+            .collect();
+        initial.extend(decision.link(entry, Some(store)));
+        jobs.extend(
+            initial
+                .iter()
+                .map(|selection| Job::Probe(Box::new(selection.clone()))),
+        );
+    }
+    if matches!(
+        priority,
+        SourcePriority::PreferQuality | SourcePriority::PreferProvider(_)
+    ) {
+        initial.extend(
+            cached_selection(store, entry, decision).filter(|selection| match priority {
+                SourcePriority::PreferProvider(preferred) => selection
+                    .account
+                    .as_ref()
+                    .is_some_and(|account| account.provider == preferred),
+                _ => true,
+            }),
+        );
+    }
+    let competition = run_jobs(
+        store,
+        entry,
+        decision,
+        initial,
+        jobs,
+        Some(PREFERRED_SOURCE_WINDOW),
+        download_started,
+    )?;
+    Ok(competition.route(store, decision))
+}
+
 enum Job {
+    Probe(Box<Resolved>),
     Stream {
         source: Candidate,
         evidence: &'static str,
@@ -237,6 +366,7 @@ impl Problem {
 impl Job {
     fn run(self, store: &Store, entry: &QueueEntry, stop: &AtomicBool) -> Result<Ready, Problem> {
         let attempted = match &self {
+            Self::Probe(selection) => selection.candidate.clone(),
             Self::Stream { source, .. } => source.clone(),
             Self::Original { candidate, .. } => candidate.clone(),
         };
@@ -248,6 +378,13 @@ impl Job {
 
     fn open(self, store: &Store, entry: &QueueEntry, stop: &AtomicBool) -> Result<Ready, Problem> {
         match self {
+            Self::Probe(mut selection) => {
+                inspect_stream_quality(&mut selection, stop);
+                Ok(Ready {
+                    selection: *selection,
+                    cache: None,
+                })
+            }
             Self::Stream {
                 source,
                 evidence,
@@ -257,11 +394,7 @@ impl Job {
                 let mut decision = Decision::new(stop, &[], false, Preparation::Playback);
                 match decision.direct(store, entry, source, evidence, &mut prepared) {
                     Ok(Some(mut selection)) => {
-                        if let Input::Mpv { url, headers } = &selection.input
-                            && let Some(quality) = stream_quality(url, headers, stop)
-                        {
-                            selection.quality = Some(quality);
-                        }
+                        inspect_stream_quality(&mut selection, stop);
                         Ok(Ready {
                             selection,
                             cache: None,
@@ -295,7 +428,7 @@ impl Job {
                     .selection(
                         provider,
                         candidate,
-                        "Проверенный оригинал альбома",
+                        "Проверенный оригинал записи",
                         metadata_account,
                     )
                     .ok_or_else(|| Problem::media("Путь проверенного оригинала недоступен."))?;
@@ -308,6 +441,14 @@ impl Job {
     }
 }
 
+fn inspect_stream_quality(selection: &mut Resolved, stop: &AtomicBool) {
+    if let Input::Mpv { url, headers } = &selection.input
+        && let Some(quality) = stream_quality(url, headers, stop)
+    {
+        selection.quality = Some(quality);
+    }
+}
+
 fn stream_quality(
     url: &str,
     headers: &[(String, String)],
@@ -317,12 +458,12 @@ fn stream_quality(
         return None;
     }
     let deadline = Instant::now() + STREAM_PROBE_WINDOW;
-    let mpv = Mpv::open_stream_probe().ok()?;
+    let mpv = Mpv::open_stream_probe(std::path::Path::new(url).is_absolute()).ok()?;
     let id = mpv.enqueue_with_headers(url, 0., headers).ok()?;
     while Instant::now() < deadline && !stop.load(Ordering::Acquire) {
         match mpv.wait_event(0.025) {
             Some(Event::Loaded | Event::AudioChanged | Event::Restarted) => {
-                if let Some(quality) = mpv.audio_quality() {
+                if let Some(quality) = mpv.source_quality() {
                     return Some(quality);
                 }
             }
@@ -336,16 +477,27 @@ fn stream_quality(
 
 #[derive(Default)]
 struct Competition {
+    priority: SourcePriority,
     best: Option<(usize, Resolved)>,
     cache: Option<download::Verified>,
     problems: Vec<Problem>,
 }
 
 impl Competition {
+    fn route(self, store: &Store, decision: &Decision<'_>) -> Option<Route> {
+        let (_, selection) = self.best?;
+        Some(Route::AlbumReady(
+            Box::new(decision.accept(selection)),
+            self.cache.map(|file| (store.clone(), file)),
+        ))
+    }
+
     fn ready(&mut self, order: usize, ready: Ready) {
         if self.best.as_ref().is_none_or(|(before, best)| {
-            (rank(&ready.selection), std::cmp::Reverse(order))
-                > (rank(best), std::cmp::Reverse(*before))
+            (
+                rank(&ready.selection, self.priority),
+                std::cmp::Reverse(order),
+            ) > (rank(best, self.priority), std::cmp::Reverse(*before))
         }) {
             self.best = Some((order, ready.selection));
         }
@@ -360,12 +512,15 @@ impl Competition {
     }
 }
 
-fn rank(source: &Resolved) -> (Option<(bool, u32, u32)>, bool) {
+fn rank(source: &Resolved, priority: SourcePriority) -> (bool, Option<(bool, u32, u32)>, bool) {
+    let preferred =
+        priority == SourcePriority::PreferInternal && source.source != SoundSource::Soloist;
     let verified = matches!(
         source.source,
         SoundSource::Cached | SoundSource::Download(_)
     );
     (
+        preferred,
         source.quality.as_ref().map(|quality| quality.rank()),
         verified,
     )
@@ -376,10 +531,17 @@ fn compete<T: Send + 'static>(
     jobs: Vec<T>,
     cancelled: &AtomicBool,
     window: Duration,
+    no_source_deadline: Option<Duration>,
+    priority: SourcePriority,
     run: impl Fn(T, &AtomicBool) -> Result<Ready, Problem> + Send + Sync + 'static,
 ) -> Competition {
-    let deadline = Instant::now() + window;
-    let mut competition = Competition::default();
+    let started = Instant::now();
+    let deadline = started + window;
+    let no_source_deadline = no_source_deadline.map(|window| started + window);
+    let mut competition = Competition {
+        priority,
+        ..Competition::default()
+    };
     let initial_count = initial.len();
     for (order, selection) in initial.into_iter().enumerate() {
         competition.ready(
@@ -410,23 +572,24 @@ fn compete<T: Send + 'static>(
         {
             competition
                 .problems
-                .push(Problem::media("Не удалось проверить источник альбома."));
+                .push(Problem::media("Не удалось проверить источник звука."));
         }
     }
     drop(send);
     while !cancelled.load(Ordering::Acquire) {
-        // Without a usable source, keep waiting through the transports' normal deadlines.
-        // After a source is ready, completion time controls eligibility for comparison.
-        let wait = if competition.best.is_some() {
-            deadline
+        let until = if competition.best.is_some() {
+            Some(deadline)
+        } else {
+            no_source_deadline
+        };
+        let wait = until.map_or(CANCEL_POLL, |until| {
+            until
                 .saturating_duration_since(Instant::now())
                 .min(CANCEL_POLL)
-        } else {
-            CANCEL_POLL
-        };
+        });
         if wait.is_zero() {
             for (order, completed, result) in receive.try_iter() {
-                if completed <= deadline
+                if until.is_some_and(|until| completed <= until)
                     && let Ok(ready) = result
                 {
                     competition.ready(order, ready);
@@ -436,7 +599,7 @@ fn compete<T: Send + 'static>(
         }
         match receive.recv_timeout(wait) {
             Ok((order, completed, Ok(ready))) => {
-                if completed <= deadline || competition.best.is_none() {
+                if until.is_none_or(|until| completed <= until) {
                     competition.ready(order, ready);
                 }
             }

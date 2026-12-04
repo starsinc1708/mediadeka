@@ -22,6 +22,7 @@ use url::Url;
 const XML_LIMIT: u64 = 128 * 1024;
 const SEEK_READY_TIMEOUT: Duration = Duration::from_secs(2);
 const SEEK_READY_INTERVAL: Duration = Duration::from_millis(100);
+const STOP_READY_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug)]
 pub(super) struct Renderer {
@@ -68,15 +69,42 @@ pub(super) struct Session {
     owns_track: AtomicBool,
 }
 
+pub(super) struct StartFailure {
+    pub error: String,
+    pub session: Option<Box<Session>>,
+}
+
+impl std::fmt::Debug for StartFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StartFailure")
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
+}
+
+impl From<String> for StartFailure {
+    fn from(error: String) -> Self {
+        Self {
+            error,
+            session: None,
+        }
+    }
+}
+
 impl Renderer {
+    pub(super) fn supports_volume(&self) -> bool {
+        self.rendering.is_some()
+    }
+
     pub(super) fn start(
         &self,
         path: &Path,
         title: &str,
         position: f64,
         paused: bool,
-    ) -> Result<Session, String> {
-        let mime = audio_mime(path).ok_or(crate::tr!("dlna.file-format"))?;
+    ) -> Result<Session, StartFailure> {
+        let mime = audio_mime(path).ok_or_else(|| crate::tr!("dlna.file-format").to_owned())?;
         let session = Session {
             agent: lan_agent(Duration::from_secs(2)),
             renderer: self.clone(),
@@ -91,35 +119,36 @@ impl Renderer {
                 RemoteState::Playing | RemoteState::Buffering
             )
         {
-            return Err(crate::tr!("dlna.already-playing").into());
+            return Err(crate::tr!("dlna.already-playing").to_owned().into());
         }
         let metadata = didl(title, &session.relay.url, mime);
-        session.transport(
-            "SetAVTransportURI",
-            &[
-                ("CurrentURI", &session.relay.url),
-                ("CurrentURIMetaData", &metadata),
-            ],
-        )?;
-        let result = if position >= 1.0 {
-            session.seek(position)
-        } else {
-            Ok(())
-        }
-        .and_then(|()| if paused { Ok(()) } else { session.pause(false) });
+        let result = session
+            .transport(
+                "SetAVTransportURI",
+                &[
+                    ("CurrentURI", &session.relay.url),
+                    ("CurrentURIMetaData", &metadata),
+                ],
+            )
+            .and_then(|_| {
+                if position >= 1.0 {
+                    session.seek(position)
+                } else {
+                    Ok(())
+                }
+            })
+            .and_then(|()| if paused { Ok(()) } else { session.pause(false) });
         if let Err(error) = result {
-            let _ = session.stop();
-            return Err(error);
+            return Err(StartFailure {
+                error,
+                session: Some(Box::new(session)),
+            });
         }
         Ok(session)
     }
 }
 
 impl Session {
-    pub(super) fn renderer_id(&self) -> &str {
-        &self.renderer.id
-    }
-
     pub(super) fn revoke_relay(&self) {
         self.relay.close();
     }
@@ -169,22 +198,36 @@ impl Session {
     }
 
     pub(super) fn stop(&self) -> Result<(), String> {
-        if self.owns_track.load(Ordering::Acquire)
-            && self.transport_state(false)? != RemoteState::Stopped
-        {
-            match self.position_info() {
-                Ok(report) if report.current_track => {
-                    self.transport("Stop", &[])?;
+        if self.still_owns_transport()? {
+            let stopped = self.transport("Stop", &[]);
+            let deadline = Instant::now() + STOP_READY_TIMEOUT;
+            while self.still_owns_transport()? {
+                if let Err(error) = &stopped {
+                    return Err(error.clone());
                 }
-                Ok(_) => {
-                    return Err(crate::tr!("dlna.track-unconfirmed").into());
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(crate::tr!("dlna.stop-unconfirmed").into());
                 }
-                Err(error) if self.owns_track.load(Ordering::Acquire) => return Err(error),
-                _ => {}
+                thread::sleep(remaining.min(SEEK_READY_INTERVAL));
             }
         }
         self.owns_track.store(false, Ordering::Release);
         Ok(())
+    }
+
+    fn still_owns_transport(&self) -> Result<bool, String> {
+        if !self.owns_track.load(Ordering::Acquire)
+            || self.transport_state(false)? == RemoteState::Stopped
+        {
+            return Ok(false);
+        }
+        match self.position_info() {
+            Ok(report) if report.current_track => Ok(true),
+            Ok(_) => Err(crate::tr!("dlna.track-unconfirmed").into()),
+            Err(error) if self.owns_track.load(Ordering::Acquire) => Err(error),
+            Err(_) => Ok(false),
+        }
     }
 
     fn wait_for_seek(&self) -> Result<(), String> {

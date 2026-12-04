@@ -6,6 +6,7 @@ use std::{
 };
 
 use crate::{
+    music::likes::LikeIdentity,
     playback::{Playback, Status, quality::validate, tests::windows::Loopback},
     playlist::{PlaylistKey, PlaylistTrack},
 };
@@ -52,10 +53,147 @@ fn cancellation_stops_the_decision_before_provider_work() {
         setup_failed: false,
         prefetched: None,
         prefer_uncensored: false,
+        preference: SourcePreference::Automatic,
     };
     assert!(
         matches!(resolve(&request, Store::open_default, || {}), Err(Failure::Track(message)) if message.contains("отменён"))
     );
+}
+
+#[test]
+fn spotify_sources_keep_local_cache_and_provider_identity_exact() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let db = rusqlite::Connection::open(profile.path().join("mediadeka.sqlite3")).unwrap();
+    db.execute_batch(
+        r#"INSERT INTO account VALUES ('spotify', 'test', 'Spotify fixture',
+            '{"home":false,"profile_selection":false,"device_code":false}', 'binding');
+         INSERT INTO account_source VALUES ('spotify', 'test');
+         INSERT INTO local_playlist(id,name) VALUES (1,'Fixture album');"#,
+    )
+    .unwrap();
+    let exact = profile.path().join("exact.wav");
+    let remaster = profile.path().join("remaster.wav");
+    let cache_fixture = profile.path().join("download.wav");
+    let mut entry = entry();
+    entry.track.album = Some("Fixture album".into());
+    let remote = LikeIdentity {
+        profile: Some("test".into()),
+        ..LikeIdentity::from_track(&entry.playlist, &entry.track).unwrap()
+    };
+    let account = store.account(ProviderId::Spotify, "test").unwrap().unwrap();
+    for (index, path, album) in [
+        (0, &exact, "Fixture album"),
+        (1, &remaster, "Fixture album (2025 remaster)"),
+    ] {
+        std::fs::write(path, b"fixture file").unwrap();
+        let name = path.to_str().unwrap();
+        db.execute(
+            "INSERT INTO local_playlist_track(playlist_id,ordinal,path,title,artist,album,duration,added)
+             VALUES(1,?1,?2,?3,?4,?5,3,'2026-01-01')",
+            (index, name, &entry.track.title, &entry.track.artist, album),
+        )
+        .unwrap();
+        let local = LikeIdentity {
+            provider: None,
+            profile: None,
+            id: name.into(),
+        };
+        store
+            .remember_track_confirmation(&local, &remote, &account)
+            .unwrap();
+    }
+    std::fs::write(&cache_fixture, b"verified fixture content").unwrap();
+    assert!(
+        store
+            .publish_cached_audio(
+                &entry,
+                &cache_fixture,
+                &AudioQuality::new("pcm_s16le".into(), None, 48_000),
+                Some(&account),
+            )
+            .unwrap()
+    );
+    let cached = store.cached_audio(&entry).unwrap().unwrap().path;
+    let provider = SourceKey::Provider {
+        provider: ProviderId::Spotify,
+        profile: "test".into(),
+        id: entry.track.id.clone(),
+    };
+    let options = source_options(&entry, Some(&store));
+    assert_eq!(
+        options
+            .into_iter()
+            .map(|option| option.key)
+            .collect::<Vec<_>>(),
+        [
+            SourceKey::Local(exact.clone()),
+            SourceKey::Cached(cached.clone()),
+            provider
+        ]
+    );
+    let mut request = Resolve {
+        generation: 1,
+        entry,
+        room_account: None,
+        cancelled: Arc::new(AtomicBool::new(false)),
+        rejected: Vec::new(),
+        setup_failed: false,
+        prefetched: None,
+        prefer_uncensored: false,
+        preference: SourcePreference::Automatic,
+    };
+    let resolve = |request: &Resolve| {
+        super::resolve(
+            request,
+            || Ok(store.clone()),
+            || panic!("unexpected download"),
+        )
+    };
+    assert!(matches!(
+        resolve(&request),
+        Ok(Route::Ready(result)) if result.candidate == Candidate::MatchedFile(exact.clone())
+    ));
+    request.preference = SourcePreference::Priority(SourcePriority::PreferLocal);
+    assert!(matches!(
+        resolve(&request),
+        Ok(Route::Ready(result)) if result.candidate == Candidate::MatchedFile(exact)
+    ));
+    for priority in [
+        SourcePriority::PreferQuality,
+        SourcePriority::PreferProvider(ProviderId::Spotify),
+    ] {
+        request.preference = SourcePreference::Priority(priority);
+        assert!(matches!(
+            resolve(&request),
+            Ok(Route::AlbumReady(result, None)) if result.candidate == Candidate::Cached(cached.clone())
+        ));
+    }
+    request.preference = SourcePreference::Only(SourceKey::Cached(cached.clone()));
+    let Ok(Route::Ready(mut offline)) = resolve(&request) else {
+        panic!("cached selection unavailable");
+    };
+    assert_eq!(offline.candidate, Candidate::Cached(cached));
+    assert!(offline.statistics_eligible && offline.account.is_some());
+    let mut live = offline.clone();
+    live.source = SoundSource::Soloist;
+    assert!(store.forget_music_account(&account).unwrap());
+    let current = |account: &Account| store.account_binding_is_current(account).unwrap();
+    assert!(live.revalidate_account(current).is_err());
+    offline.revalidate_account(current).unwrap();
+    assert!(!offline.statistics_eligible && offline.account.is_none());
+    for key in [
+        SourceKey::Local(remaster),
+        SourceKey::Cached(cache_fixture),
+        SourceKey::Provider {
+            provider: ProviderId::Spotify,
+            profile: "test".into(),
+            id: "0000000000000000000002".into(),
+        },
+    ] {
+        request.preference = SourcePreference::Only(key);
+        assert!(matches!(resolve(&request), Err(Failure::Track(_))));
+    }
 }
 
 #[test]

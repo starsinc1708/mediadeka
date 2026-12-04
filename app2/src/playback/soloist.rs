@@ -4,8 +4,6 @@ mod wire;
 pub(crate) use profile::probe_managed_soloist;
 
 use std::{
-    net::SocketAddr,
-    path::PathBuf,
     sync::{
         Arc, Mutex, TryLockError,
         atomic::{AtomicBool, Ordering},
@@ -18,7 +16,7 @@ use std::{
 use librespot_core::SpotifyUri;
 use serde_json::json;
 
-use crate::soloist::pairing::check_paired_account;
+use crate::soloist::{PlaybackSession, pairing::check_paired_account};
 use profile::{auth_status, sign_in_required};
 use wire::{Client, Status, WireState};
 
@@ -47,10 +45,28 @@ fn unavailable() -> &'static str {
 
 static PLAYING: Mutex<()> = Mutex::new(());
 
+fn lock_playing(
+    cancelled: &dyn Fn() -> bool,
+) -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    let deadline = Instant::now() + COMMAND_TIMEOUT;
+    loop {
+        if cancelled() {
+            return Err(command_error().into());
+        }
+        match PLAYING.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                thread::sleep(POLL_INTERVAL);
+            }
+            Err(TryLockError::Poisoned(poisoned)) => return Ok(poisoned.into_inner()),
+            Err(_) => return Err(command_error().into()),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct SoloistAudio {
-    endpoint: SocketAddr,
-    profile: PathBuf,
+    session: PlaybackSession,
     account: String,
     uri: String,
     expected_duration: Option<u64>,
@@ -75,10 +91,24 @@ pub(super) struct SoloistState {
 
 type Update = Arc<Mutex<Option<Result<SoloistState, Failure>>>>;
 
+#[derive(Clone, Default)]
+struct Release {
+    requested: bool,
+    restore_volume: Option<(u32, String)>,
+}
+
+impl Release {
+    fn pending(&self) -> bool {
+        self.requested || self.restore_volume.is_some()
+    }
+}
+
 pub(super) struct SoloistPlayback {
+    audio: SoloistAudio,
     commands: SyncSender<Control>,
     stopped: Arc<AtomicBool>,
     update: Update,
+    release: Arc<Mutex<Release>>,
     worker: Option<JoinHandle<Result<(), Failure>>>,
 }
 
@@ -100,10 +130,9 @@ impl SoloistAudio {
         if !matches!(uri, SpotifyUri::Track { .. }) {
             return Err(crate::tr!("soloist.playback-track-id-required").into());
         }
-        let (endpoint, profile) = profile::prepare(&account, cancelled, preparation)?;
+        let session = profile::prepare(&account, cancelled, preparation)?;
         Ok(Self {
-            endpoint,
-            profile,
+            session,
             account,
             uri: uri.to_uri(),
             expected_duration,
@@ -119,8 +148,10 @@ impl SoloistAudio {
         let (commands, receiver) = mpsc::sync_channel(32);
         let stopped = Arc::new(AtomicBool::new(false));
         let update = Arc::new(Mutex::new(None));
+        let release = Arc::new(Mutex::new(Release::default()));
         let worker_update = update.clone();
         let worker_stopped = stopped.clone();
+        let worker_release = release.clone();
         let audio = self.clone();
         let worker = thread::Builder::new()
             .name("spotify-soloist".into())
@@ -134,6 +165,7 @@ impl SoloistAudio {
                     },
                     &receiver,
                     &worker_update,
+                    &worker_release,
                     &cancelled,
                 );
                 if let Err(error) = &result
@@ -146,9 +178,11 @@ impl SoloistAudio {
             })
             .map_err(|_| crate::tr!("soloist.playback-control-start-failed").to_owned())?;
         Ok(SoloistPlayback {
+            audio: self.clone(),
             commands,
             stopped,
             update,
+            release,
             worker: Some(worker),
         })
     }
@@ -158,25 +192,14 @@ impl SoloistAudio {
         start: Start,
         receiver: &Receiver<Control>,
         update: &Update,
+        release: &Mutex<Release>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(), Failure> {
-        let deadline = Instant::now() + COMMAND_TIMEOUT;
-        let _guard = loop {
-            if cancelled() {
-                return Ok(());
-            }
-            match PLAYING.try_lock() {
-                Ok(guard) => break guard,
-                Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
-                    thread::sleep(POLL_INTERVAL);
-                }
-                // A panic in one session must not disable Soloist for the rest
-                // of the process.
-                Err(TryLockError::Poisoned(poisoned)) => break poisoned.into_inner(),
-                Err(_) => return Err(command_error().into()),
-            }
-        };
-        let mut client = Client::connect(self.endpoint).map_err(Failure::SoloistSetup)?;
+        let _guard = lock_playing(cancelled)?;
+        if self.session.owned_exited() {
+            return Err(Failure::SoloistSetup(disconnected().into()));
+        }
+        let mut client = Client::connect(self.session.endpoint).map_err(Failure::SoloistSetup)?;
         if !auth_status(&mut client, cancelled).map_err(Failure::SoloistSetup)? {
             return Err(Failure::SoloistSetup(sign_in_required().into()));
         }
@@ -186,66 +209,78 @@ impl SoloistAudio {
         if client.state.logged_in != Some(true) {
             return Err(Failure::SoloistSetup(sign_in_required().into()));
         }
-        check_paired_account(&self.profile, &self.account)
+        check_paired_account(&self.session.data, &self.account)
             .map_err(|error| Failure::SoloistSetup(error.message().into()))?;
-        let previous_volume = client.state.volume.ok_or(wire_error())?;
-        let mut requested = false;
-        let mut muted = false;
         let result = self
-            .arm(&mut client, start, cancelled, &mut requested, &mut muted)
+            .arm(&mut client, start, cancelled, release)
             .and_then(|()| self.monitor(&mut client, receiver, update, cancelled));
-        let restore_volume = muted.then_some(previous_volume);
-        let cleanup = self
-            .release(&mut client, requested, restore_volume)
-            .map_err(Failure::from);
-        if cancelled() {
-            cleanup
-        } else {
-            result.and(cleanup)
-        }
+        self.release(Some(&mut client), release)?;
+        result
     }
 
-    fn release(
-        &self,
-        client: &mut Client,
-        requested: bool,
-        restore_volume: Option<u32>,
-    ) -> Result<(), String> {
-        if !requested && restore_volume.is_none() {
+    fn release(&self, client: Option<&mut Client>, state: &Mutex<Release>) -> Result<(), String> {
+        let pending = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if !pending.pending() {
             return Ok(());
         }
-        let release = |client: &mut Client| {
+        let release = |client: &mut Client| -> Result<(), String> {
             client.refresh()?;
             client.wait(
                 CONNECT_TIMEOUT,
                 || false,
-                |state| state.logged_in == Some(true) && state.complete,
+                |state| {
+                    state.complete
+                        && (state.released_track(&self.uri)
+                            || state.logged_in == Some(true)
+                                && state.status.advancing()
+                                && state.uri == self.uri)
+                },
             )?;
-            if requested && client.state.uri == self.uri && client.state.status.advancing() {
+            if client.state.signed_out_and_idle() {
+                return Ok(());
+            }
+            check_paired_account(&self.session.data, &self.account)
+                .map_err(|error| error.message().to_owned())?;
+            if pending.requested && client.state.uri == self.uri && client.state.status.advancing()
+            {
                 client.send("pause", json!({}))?;
                 client.wait(
                     CONNECT_TIMEOUT,
                     || false,
-                    |state| state.uri != self.uri || !state.status.advancing(),
+                    |state| state.released_track(&self.uri),
                 )?;
             }
-            if let Some(volume) = restore_volume
-                && volume != 0
+            if let Some((volume, previous_uri)) = &pending.restore_volume
+                && *volume != 0
                 && client.state.volume == Some(0)
+                && (client.state.uri == *previous_uri
+                    || pending.requested && client.state.uri == self.uri)
             {
                 client.send("set_volume", json!({"volume": volume}))?;
                 client.wait(
                     CONNECT_TIMEOUT,
                     || false,
-                    |state| state.volume == Some(volume),
+                    |state| state.volume == Some(*volume),
                 )?;
             }
             Ok(())
         };
-        match release(client) {
-            Ok(()) => Ok(()),
-            Err(_) => release(&mut Client::connect(self.endpoint)?),
+        if !self.session.owned_exited()
+            && !client.is_some_and(|client| release(client).is_ok())
+            && !self.session.owned_exited()
+            && let Err(error) =
+                Client::connect(self.session.endpoint).and_then(|mut client| release(&mut client))
+            && !self.session.stop_owned()?
+        {
+            return Err(error);
         }
+        *state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Release::default();
+        Ok(())
     }
 
     fn arm(
@@ -253,20 +288,26 @@ impl SoloistAudio {
         client: &mut Client,
         start: Start,
         cancelled: &dyn Fn() -> bool,
-        requested: &mut bool,
-        muted: &mut bool,
+        release: &Mutex<Release>,
     ) -> Result<(), Failure> {
         if cancelled() {
             return Err(command_error().into());
         }
+        let volume = client.state.volume.ok_or(wire_error())?;
+        release
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .restore_volume = Some((volume, client.state.uri.clone()));
         client.send("set_volume", json!({"volume": 0}))?;
-        *muted = true;
         client.wait(COMMAND_TIMEOUT, cancelled, |state| state.volume == Some(0))?;
         if cancelled() {
             return Err(command_error().into());
         }
+        release
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .requested = true;
         client.send("play", json!({"uri": self.uri}))?;
-        *requested = true;
         client
             .wait(START_TIMEOUT, cancelled, |state| {
                 state.logged_in == Some(false)
@@ -297,7 +338,10 @@ impl SoloistAudio {
         client.wait(COMMAND_TIMEOUT, cancelled, |state| {
             self.matches(state) && state.volume == Some(start.volume)
         })?;
-        *muted = false;
+        release
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .restore_volume = None;
         Ok(())
     }
 
@@ -420,6 +464,9 @@ struct Start {
 
 impl SoloistPlayback {
     pub(super) fn poll(&mut self) -> Result<Option<SoloistState>, Failure> {
+        if self.stopped.load(Ordering::Acquire) {
+            return Ok(None);
+        }
         self.update
             .lock()
             .map_err(|_| wire_error().to_owned())?
@@ -444,14 +491,24 @@ impl SoloistPlayback {
         Ok(())
     }
 
-    pub(super) fn stop_and_wait(mut self) -> Result<(), String> {
+    pub(super) fn stop_and_wait(&mut self) -> Result<(), String> {
         self.stop()?;
-        self.worker.take().map_or(Ok(()), |worker| {
-            worker
-                .join()
-                .map_err(|_| wire_error().to_owned())?
-                .map_err(Failure::into_message)
-        })
+        if let Some(worker) = self.worker.take() {
+            let result = worker.join().map_err(|_| wire_error().to_owned());
+            if self
+                .release
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pending()
+            {
+                return result?
+                    .map_err(Failure::into_message)
+                    .and(Err(wire_error().into()));
+            }
+            return Ok(());
+        }
+        let _guard = lock_playing(&|| false)?;
+        self.audio.release(None, &self.release)
     }
 
     fn send(&self, command: Control) -> Result<(), String> {
@@ -479,6 +536,55 @@ fn seek_ms(position: f64, duration_ms: u64) -> u64 {
 
 #[cfg(test)]
 #[test]
+fn failed_soloist_release_remains_pending_across_stop_retries() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut playback = SoloistPlayback {
+        audio: SoloistAudio {
+            session: PlaybackSession::unowned(
+                "127.0.0.1:0".parse().unwrap(),
+                profile.path().to_owned(),
+            ),
+            account: "fixture".into(),
+            uri: "spotify:track:0On1SxfkvTOfzvjVgFLK7V".into(),
+            expected_duration: None,
+        },
+        commands: mpsc::sync_channel(1).0,
+        stopped: Arc::default(),
+        update: Arc::default(),
+        release: Arc::new(Mutex::new(Release {
+            requested: true,
+            restore_volume: None,
+        })),
+        worker: Some(thread::spawn(|| Err("unconfirmed stop".into()))),
+    };
+
+    assert_eq!(playback.stop_and_wait().unwrap_err(), "unconfirmed stop");
+    assert!(playback.worker.is_none());
+    assert!(playback.stop_and_wait().is_err());
+    assert!(playback.release.lock().unwrap().requested);
+}
+
+#[cfg(test)]
+#[test]
+fn soloist_signout_requires_a_stopped_snapshot_without_the_pending_track() {
+    let uri = "spotify:track:0On1SxfkvTOfzvjVgFLK7V";
+    let mut wire = WireState::default();
+    wire.event(&json!({"type": "auth_state", "logged_in": false}))
+        .unwrap();
+    assert!(!wire.released_track(uri));
+    wire.event(&json!({"type": "playback_state", "status": "idle", "item": {"uri": uri}}))
+        .unwrap();
+    assert!(!wire.released_track(uri));
+    wire.event(&json!({"type": "playback_state", "status": "unknown"}))
+        .unwrap();
+    assert!(!wire.released_track(uri));
+    wire.event(&json!({"type": "playback_state", "status": "idle"}))
+        .unwrap();
+    assert!(wire.released_track(uri));
+}
+
+#[cfg(test)]
+#[test]
 fn soloist_reports_exact_track_duration_and_volume() {
     let uri = "spotify:track:0On1SxfkvTOfzvjVgFLK7V";
     let mut wire = WireState::default();
@@ -491,8 +597,7 @@ fn soloist_reports_exact_track_duration_and_volume() {
     }))
     .unwrap();
     let item = SoloistAudio {
-        endpoint: "127.0.0.1:9999".parse().unwrap(),
-        profile: PathBuf::new(),
+        session: PlaybackSession::unowned("127.0.0.1:9999".parse().unwrap(), Default::default()),
         account: String::new(),
         uri: uri.into(),
         expected_duration: Some(263640),

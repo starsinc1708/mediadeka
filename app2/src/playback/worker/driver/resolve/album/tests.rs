@@ -39,6 +39,7 @@ fn private_album_track_with_equal_ids_requires_its_own_queue_profile() {
         setup_failed: false,
         prefetched: None,
         prefer_uncensored: false,
+        preference: crate::playback::SourcePreference::Automatic,
     };
     let playlist = |provider, profile: Option<&str>| PlaylistKey::Source {
         provider,
@@ -126,6 +127,8 @@ fn album_comparison_waits_for_the_better_parallel_candidate_and_cancels_slow_wor
         vec![0, 1, 2],
         &AtomicBool::new(false),
         Duration::from_millis(350),
+        None,
+        SourcePriority::Automatic,
         move |index, stop| {
             started.wait();
             match index {
@@ -164,12 +167,100 @@ fn album_without_any_ready_source_at_deadline_still_accepts_a_working_stream() {
         vec![()],
         &AtomicBool::new(false),
         Duration::ZERO,
+        None,
+        SourcePriority::Automatic,
         |(), _| Ok(ready(SoundSource::Stream(ProviderId::Jellyfin), None)),
     );
     assert_eq!(
         winner.best.unwrap().1.source,
         SoundSource::Stream(ProviderId::Jellyfin)
     );
+}
+
+#[test]
+fn internal_preference_keeps_exact_originals_and_bounds_fallback() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let provider = ProviderId::Jellyfin;
+    let source = Candidate::Provider {
+        provider,
+        profile: "test-profile".into(),
+        id: "exact-track".into(),
+    };
+    let rejected = [(source.clone(), "Unavailable direct stream".into())];
+    let mut decision = Decision::new(&cancelled, &rejected, false, Preparation::Playback);
+    let jobs = source_jobs(
+        &store,
+        [(source.clone(), "exact fixture")],
+        &mut decision,
+        None,
+    );
+    assert!(matches!(
+        jobs.as_slice(),
+        [Job::Original { source: queued, candidate: Candidate::AlbumDownload { profile, id, .. }, .. }]
+            if queued == &source && profile == "test-profile" && id == "exact-track"
+    ));
+
+    let original = compete(
+        vec![stream(SoundSource::Soloist, None)],
+        jobs,
+        &cancelled,
+        Duration::from_secs(2),
+        Some(Duration::from_secs(2)),
+        SourcePriority::PreferInternal,
+        move |_, _| Ok(ready(SoundSource::Download(provider), None)),
+    );
+    assert_eq!(
+        original.best.unwrap().1.source,
+        SoundSource::Download(provider)
+    );
+
+    let internal = SoundSource::Stream(provider);
+    for (priority, expected) in [
+        (SourcePriority::Automatic, SoundSource::Soloist),
+        (SourcePriority::PreferInternal, internal),
+    ] {
+        let winner = compete(
+            vec![stream(SoundSource::Soloist, None), stream(internal, None)],
+            Vec::new(),
+            &cancelled,
+            Duration::ZERO,
+            None,
+            priority,
+            |(), _| unreachable!(),
+        );
+        assert_eq!(winner.best.unwrap().1.source, expected);
+    }
+
+    let (observed, stopped) = mpsc::channel();
+    let fallback = compete(
+        Vec::new(),
+        vec![()],
+        &cancelled,
+        Duration::ZERO,
+        Some(Duration::ZERO),
+        SourcePriority::PreferInternal,
+        move |(), stop| {
+            while !stop.load(Ordering::Acquire) {
+                thread::yield_now();
+            }
+            observed.send(()).unwrap();
+            Err(Problem::media("pending source cancelled"))
+        },
+    );
+    assert!(fallback.best.is_none());
+    stopped.recv_timeout(Duration::from_secs(2)).unwrap();
+    let external = compete(
+        vec![stream(SoundSource::Soloist, None)],
+        vec![()],
+        &cancelled,
+        Duration::from_secs(2),
+        None,
+        SourcePriority::PreferInternal,
+        |(), _| Err(Problem::media("internal source declined")),
+    );
+    assert_eq!(external.best.unwrap().1.source, SoundSource::Soloist);
 }
 
 #[test]
@@ -184,6 +275,8 @@ fn rejected_source_leaves_ready_audio_and_unknown_container_has_no_rank() {
         vec![false, true],
         &AtomicBool::new(false),
         Duration::from_secs(1),
+        None,
+        SourcePriority::Automatic,
         |fails, _| {
             if fails {
                 Err(Problem::media("unavailable fixture"))
@@ -209,6 +302,8 @@ fn album_compares_quality_from_two_real_http_audio_streams() {
         vec![(low, ProviderId::YandexMusic), (high, ProviderId::Jellyfin)],
         &AtomicBool::new(false),
         COMPARISON_WINDOW,
+        None,
+        SourcePriority::Automatic,
         |(url, provider), stop| {
             let quality =
                 stream_quality(&url, &[], stop).ok_or_else(|| Problem::media("probe failed"))?;

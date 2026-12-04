@@ -25,7 +25,7 @@
 - [Spotify Connect](integrations/spotify-connect.md) — список устройств, перенос воспроизведения и громкость.
 - [lrc.red](integrations/lrc-red.md) — ручной источник текстов, синхронизация TTML и LRC.
 - [Настольные обновления](integrations/release-updates.md) — версии, заметки и граница проверки установщика.
-- [Soloist](integrations/soloist.md) — запуск, API-ключ, жизненный цикл.
+- [Soloist](integrations/soloist.md) — сопряжение, управление Spotify Connect и граница аудиовыхода.
 - [Учётные данные](security/credentials.md) — vault, DLL/URL-границы.
 
 ## Медиа и интерфейс
@@ -34,7 +34,7 @@
 - [Умные плейлисты](media/smart-playlists.md) — правила и обновляемая выборка медиатеки.
 - [Рекомендации и автопродолжение](media/recommendations.md) — подборки, очереди и фильтр «Антислоп».
 - [Журнал и статистика прослушивания](media/listening-history.md) — измерения плеера, недели и рейтинги.
-- [Звук в настольном плеере](media/desktop-sound.md) — переходы, ReplayGain, эквалайзер, предпочтение версий без цензуры и таймер сна.
+- [Звук в настольном плеере](media/desktop-sound.md) — выбор источника, аудиоконтракт, выход, переходы, эквалайзер и таймер сна.
 - [Совместное прослушивание](media/shared-listening.md) — приглашения, общая очередь и синхронизация OpenSubsonic.
 - [Воспроизведение на Android](media/android-playback.md) — локальная медиатека, очередь и системная медиасессия.
 - [Google Cast на Android](media/android-cast.md) — выбор приёмника, перенос очереди и временная выдача локальных файлов.
@@ -61,3 +61,4 @@
 - [ADR-009](decisions/ADR-009-listening-statistics-scope.md) — привязки аудио и метаданных в статистике.
 - [ADR-010](decisions/ADR-010-android-cast-relay.md) — временный HTTP relay для Google Cast.
 - [ADR-011](decisions/ADR-011-shared-listening-lan.md) — граница доверия LAN-комнаты и собственный доступ к каталогу.
+- [ADR-012](decisions/ADR-012-desktop-audio-input.md) — граница входа PCM, общий тракт libmpv и внешний вывод.

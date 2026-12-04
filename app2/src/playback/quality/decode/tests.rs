@@ -22,7 +22,7 @@ fn validates_audio_and_rejects_silent_edges_wrong_duration_and_corruption() {
     fs::write(&truncated, broken).unwrap();
     let active = AtomicBool::new(false);
     let quality = validate(&valid, Some(4), &active).unwrap();
-    assert_eq!(quality.label(), "PCM · 1536 кбит/с · 48 кГц");
+    assert_eq!(quality.label(), "PCM · 1\u{202f}536 кбит/с · 48 кГц");
     assert_eq!(quality.rank(), (true, 1_536_000, 48_000));
     assert!(
         validate(&valid, Some(9), &active)

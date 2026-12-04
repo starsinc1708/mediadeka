@@ -20,7 +20,7 @@ use crate::{
         ObjectKind, ObjectRef,
         station::{self, Feed, MY_WAVE},
     },
-    playback::{QueueEntry, StationTrackEnded, Status, can_resolve},
+    playback::{QueueEntry, SoundSource, StationTrackEnded, Status, can_resolve},
     playlist::PlaylistKey,
     providers::{ProviderId, yandex::station::MAX_RECENT_TRACKS},
 };
@@ -252,8 +252,18 @@ impl MainView {
         self.station.starting.is_some() || self.station.active.is_some()
     }
 
-    pub(super) fn station_track_started(&mut self, entry: &QueueEntry, cx: &mut Context<Self>) {
-        self.send_station_feedback(entry, Event::Started);
+    pub(super) fn station_track_started(
+        &mut self,
+        entry: &QueueEntry,
+        source: SoundSource,
+        cx: &mut Context<Self>,
+    ) {
+        if source
+            .live_provider()
+            .is_some_and(|provider| entry.playlist.provider() == Some(provider))
+        {
+            self.send_station_feedback(entry, Event::Started);
+        }
         if self.station.refill.is_some() {
             return;
         }
@@ -319,13 +329,19 @@ impl MainView {
     }
 
     pub(super) fn station_track_ended(&self, event: &StationTrackEnded) {
-        self.send_station_feedback(
-            &event.entry,
-            Event::Ended {
-                seconds: event.seconds,
-                skipped: event.skipped,
-            },
-        );
+        if event
+            .source
+            .and_then(SoundSource::live_provider)
+            .is_some_and(|provider| event.entry.playlist.provider() == Some(provider))
+        {
+            self.send_station_feedback(
+                &event.entry,
+                Event::Ended {
+                    seconds: event.seconds,
+                    skipped: event.skipped,
+                },
+            );
+        }
     }
 
     pub(super) fn station_like(&self, key: &PlaylistKey, id: &str, cx: &Context<Self>) {

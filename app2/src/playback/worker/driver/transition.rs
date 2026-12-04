@@ -254,6 +254,7 @@ impl Driver {
             paused: false,
             buffering: false,
             relay: None,
+            quality_hint: None,
         };
         self.promote(file, source, handoff);
         Ok(true)
@@ -309,6 +310,7 @@ impl Driver {
                 paused: false,
                 buffering: false,
                 relay: None,
+                quality_hint: None,
             },
             opened_at: Instant::now(),
             fade: None,
@@ -405,7 +407,7 @@ impl Driver {
         })
     }
 
-    fn promote(&mut self, file: MpvFile, source: Resolved, handoff: TransitionHandoff) {
+    fn promote(&mut self, mut file: MpvFile, source: Resolved, handoff: TransitionHandoff) {
         let Some(plan) = self.transition.plan.take() else {
             return;
         };
@@ -423,8 +425,10 @@ impl Driver {
         self.frame.sleep_halted = false;
         self.frame.output = None;
         self.frame.source = None;
+        self.frame.paused_source = None;
         self.frame.uncensored = false;
         self.frame.sound = Default::default();
+        file.quality_hint.clone_from(&source.quality);
         self.file = Some(file);
         self.transition_source(plan.entry, source);
     }

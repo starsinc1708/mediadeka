@@ -260,6 +260,42 @@ impl Store {
             .collect()
     }
 
+    pub(crate) fn confirmed_track_pairs_for(
+        &self,
+        identity: &LikeIdentity,
+    ) -> Result<Vec<(LikeIdentity, LikeIdentity)>> {
+        let Some(provider) = identity.provider else {
+            return Ok(Vec::new());
+        };
+        let connection = self.connect()?;
+        let mut query = connection.prepare(
+            "SELECT source,target FROM confirmed_track_link
+             WHERE (json_extract(source,'$.provider')=?1
+                    AND json_extract(source,'$.id')=?2
+                    AND (NOT ?3 OR json_extract(source,'$.profile') IS ?4))
+                OR (provider=?1 AND json_extract(target,'$.id')=?2
+                    AND (NOT ?3 OR profile_id IS ?4))",
+        )?;
+        query
+            .query_map(
+                params![
+                    provider.as_str(),
+                    identity.id,
+                    provider.is_profile_scoped(),
+                    identity.profile
+                ],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )?
+            .map(|row| {
+                let (source, target) = row?;
+                Ok((
+                    serde_json::from_str(&source)?,
+                    serde_json::from_str(&target)?,
+                ))
+            })
+            .collect()
+    }
+
     pub(crate) fn lock_remote_like_send(
         &self,
         target: &LikeIdentity,

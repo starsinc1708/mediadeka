@@ -1,7 +1,27 @@
 use serde::{Deserialize, Serialize};
 
+use super::AudioSupport;
+
 mod decode;
 pub(crate) use decode::validate;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SignalFormat {
+    pub sample_format: String,
+    pub sample_rate_hz: u32,
+    pub channels: u32,
+}
+
+impl SignalFormat {
+    pub(crate) fn label(&self) -> String {
+        crate::trf!(
+            "player.signal-format",
+            rate = sample_rate_label(self.sample_rate_hz),
+            format = &self.sample_format,
+            channels = crate::localization::active().integer(u64::from(self.channels))
+        )
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct AudioQuality {
@@ -35,15 +55,21 @@ impl AudioQuality {
         if let Some(bitrate) = self.bitrate_label() {
             quality.push_str(&format!(" · {bitrate}"));
         }
-        quality.push_str(&format!(" · {}", self.sample_rate_label()));
+        if self.sample_rate_hz != 0 {
+            quality.push_str(&format!(" · {}", self.sample_rate_label()));
+        }
         quality
     }
 
     pub(crate) fn compact_label(&self) -> String {
+        let codec = self.codec_label();
         let rate = self
             .bitrate_label()
-            .unwrap_or_else(|| self.sample_rate_label());
-        format!("{} · {rate}", self.codec_label())
+            .or_else(|| (self.sample_rate_hz != 0).then(|| self.sample_rate_label()));
+        match rate {
+            Some(rate) => format!("{codec} · {rate}"),
+            None => codec,
+        }
     }
 
     fn is_lossless(&self) -> bool {
@@ -65,6 +91,43 @@ impl AudioQuality {
             .any(|prefix| self.codec.starts_with(prefix))
     }
 
+    pub(super) fn with_provenance(mut self, checked: Option<&Self>) -> Self {
+        self.spectral_bitrate_bps = checked
+            .filter(|checked| checked.codec == self.codec)
+            .and_then(|checked| checked.spectral_bitrate_bps);
+        self
+    }
+
+    pub(super) fn source_quality_support(&self) -> (AudioSupport, AudioSupport) {
+        use AudioSupport::{Available, Unavailable, Unknown};
+
+        let lossless = match self.codec.as_str() {
+            "aac" | "aac_latm" | "ac3" | "eac3" | "mp2" | "mp3" | "opus" | "vorbis" | "wmav1"
+            | "wmav2" => Unavailable,
+            "wavpack" => Unknown,
+            _ if self.is_lossless() && self.spectral_bitrate_bps.is_none() => Available,
+            _ => Unknown,
+        };
+        let integer_pcm_depth = self
+            .codec
+            .strip_prefix("pcm_s")
+            .or_else(|| self.codec.strip_prefix("pcm_u"))
+            .and_then(|format| {
+                format
+                    .trim_end_matches("_planar")
+                    .trim_end_matches("le")
+                    .trim_end_matches("be")
+                    .parse::<u32>()
+                    .ok()
+            });
+        let hi_res = match (lossless, self.sample_rate_hz, integer_pcm_depth) {
+            (Unavailable, _, _) | (_, 1..=48_000, _) | (Available, _, Some(..=23)) => Unavailable,
+            (Available, 48_001.., Some(24..)) => Available,
+            _ => Unknown,
+        };
+        (lossless, hi_res)
+    }
+
     pub(crate) fn codec_label(&self) -> String {
         match self.codec.as_str() {
             "aac_latm" => "AAC".into(),
@@ -84,19 +147,22 @@ impl AudioQuality {
     }
 
     pub(crate) fn sample_rate_label(&self) -> String {
-        let rate = self.sample_rate_hz;
-        let precision = if rate.is_multiple_of(1000) {
-            0
-        } else if rate.is_multiple_of(100) {
-            1
-        } else if rate.is_multiple_of(10) {
-            2
-        } else {
-            3
-        };
-        let value = crate::localization::active().decimal(f64::from(rate) / 1000., precision);
-        crate::trf!("units.kilohertz", value)
+        sample_rate_label(self.sample_rate_hz)
     }
+}
+
+fn sample_rate_label(rate: u32) -> String {
+    let precision = if rate.is_multiple_of(1000) {
+        0
+    } else if rate.is_multiple_of(100) {
+        1
+    } else if rate.is_multiple_of(10) {
+        2
+    } else {
+        3
+    };
+    let value = crate::localization::active().decimal(f64::from(rate) / 1000., precision);
+    crate::trf!("units.kilohertz", value)
 }
 
 #[cfg(test)]
@@ -110,6 +176,13 @@ mod tests {
         assert!(lossless.rank() > lossy.rank());
         lossless.spectral_bitrate_bps = Some(128_000);
         assert!(lossless.rank() < lossy.rank());
+        let opened = AudioQuality::new("flac".into(), Some(800_000), 44_100)
+            .with_provenance(Some(&lossless));
+        assert_eq!(
+            opened.source_quality_support().0,
+            super::AudioSupport::Unknown
+        );
+        assert_eq!(opened.bitrate_bps, Some(800_000));
         assert_eq!(lossless.label(), "FLAC · 700 кбит/с · 44,1 кГц");
         assert_eq!(lossless.compact_label(), "FLAC · 700 кбит/с");
     }

@@ -14,7 +14,7 @@ use std::{
 use serde_json::json;
 
 use crate::{
-    playback::{Playback, QueueEntry, SoundSource, Status},
+    playback::{Playback, QueueEntry, SoundSource, SourceKey, Status, available_sources},
     playlist::{Media, PlaylistKey, PlaylistTrack},
     providers::{Capabilities, Credentials, Profile, ProviderId, Session, yandex::test_server},
     storage::Store,
@@ -77,6 +77,13 @@ fn windows_uncensored_playback_keeps_queue_and_falls_back() {
     assert_eq!(player.generation(), started.generation);
     assert_eq!(started.entry.track.id, ORIGINAL);
     assert_eq!(started.source, SoundSource::Stream(ProviderId::YandexMusic));
+    assert_eq!(
+        started.details.quality.as_ref().unwrap().sample_rate_hz,
+        8_000
+    );
+    let decoded = started.details.decoded_signal.as_ref().unwrap();
+    assert_eq!((decoded.sample_rate_hz, decoded.channels), (8_000, 1));
+    assert!(started.details.output_signal.is_some());
     let requests = fixture.events.lock().unwrap().clone();
     assert!(
         requests
@@ -102,6 +109,38 @@ fn windows_uncensored_playback_keeps_queue_and_falls_back() {
         Some(&SoundSource::Stream(ProviderId::YandexMusic))
     );
     let revision = player.queue_revision();
+    if scenario == "disabled" {
+        player.toggle_pause();
+        poll_until(&mut player, &fixture, |player| {
+            player.status() == &Status::Paused
+        });
+        let position = player.position();
+        let key = SourceKey::Provider {
+            provider: ProviderId::YandexMusic,
+            profile: PROFILE.into(),
+            id: ORIGINAL.into(),
+        };
+        assert!(
+            available_sources(player.current().unwrap())
+                .iter()
+                .any(|option| option.key == key)
+        );
+        player.select_source(key);
+        poll_until(&mut player, &fixture, |player| {
+            player.status() == &Status::Paused && player.loaded_sound_source().is_some()
+        });
+        assert!((player.position() - position).abs() < 0.25);
+        assert_eq!(player.queue_revision(), revision);
+        assert!(player.take_sound_started().is_none());
+        player.toggle_pause();
+        poll_until(&mut player, &fixture, |player| {
+            player.status() == &Status::Playing
+        });
+        assert_eq!(
+            player.take_sound_started().unwrap().source,
+            SoundSource::Stream(ProviderId::YandexMusic)
+        );
+    }
     player.next();
     poll_until(&mut player, &fixture, |player| {
         player.current().is_some_and(|entry| entry.track.id == NEXT)

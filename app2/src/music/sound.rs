@@ -1,4 +1,7 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 mod album;
 pub(crate) use super::service::{
@@ -13,8 +16,8 @@ use crate::{
 };
 
 use super::{
-    MusicPage, ObjectKind, ObjectRef, isrc, links, normalized, page_cache::PageQuery,
-    recording_title, region, service::cached_links,
+    MusicPage, ObjectKind, ObjectRef, artist_names, isrc, likes::LikeIdentity, links, normalized,
+    page_cache::PageQuery, recording_title, region, service::cached_links,
 };
 
 const STREAM_PROVIDERS: [ProviderId; 4] = [
@@ -83,6 +86,63 @@ pub(crate) fn recording_isrc(
         .map_err(|error| error.to_string())?;
     check_cancelled(cancelled)?;
     Ok(isrc(page.isrc.as_deref()))
+}
+
+pub(crate) fn confirmed_local_files(
+    store: &Store,
+    playlist: &PlaylistKey,
+    track: &PlaylistTrack,
+) -> Result<Vec<PathBuf>, String> {
+    let Some(source) = LikeIdentity::from_track(playlist, track).filter(|identity| {
+        identity.reference().is_some_and(|recording| {
+            !recording.provider.is_profile_scoped()
+                || identity
+                    .profile
+                    .as_ref()
+                    .is_some_and(|profile| !profile.is_empty())
+        })
+    }) else {
+        return Ok(Vec::new());
+    };
+    let mut paths = Vec::new();
+    let pairs = store
+        .confirmed_track_pairs_for(&source)
+        .map_err(|error| error.to_string())?;
+    for (left, right) in pairs {
+        let target = if same_recording_identity(&source, &left) {
+            right
+        } else if same_recording_identity(&source, &right) {
+            left
+        } else {
+            continue;
+        };
+        if target.provider.is_some() {
+            continue;
+        }
+        let Some((_, local)) = store
+            .local_library_track(&target.id)
+            .map_err(|error| error.to_string())?
+        else {
+            continue;
+        };
+        if matching_album_track(track, &local)
+            && same_known_album(track.album.as_deref(), local.album.as_deref())
+            && let Some(Media::File(path)) = local.media
+            && !paths.contains(&path)
+        {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+fn same_recording_identity(left: &LikeIdentity, right: &LikeIdentity) -> bool {
+    left.provider == right.provider
+        && left.id == right.id
+        && left
+            .provider
+            .is_none_or(|provider| !provider.is_profile_scoped() || left.profile == right.profile)
 }
 
 pub(crate) fn confirmed_streams(
@@ -184,6 +244,12 @@ fn find_isrc(
     else {
         return Ok(None);
     };
+    if !store
+        .account_binding_is_current(&account)
+        .map_err(|error| error.to_string())?
+    {
+        return Ok(None);
+    }
     // The text query finds candidate rows even at providers whose search API
     // has no ISRC filter. Only confirmed ISRC equality admits a candidate.
     let query = format!("{} {}", track.title.trim(), track.artist.trim());
@@ -225,11 +291,29 @@ fn find_isrc(
 }
 
 fn isrc_matches(track: &PlaylistTrack, wanted: &str, page: &MusicPage) -> bool {
-    isrc(page.isrc.as_deref()).as_deref() == Some(wanted)
+    let title = normalized(&track.title);
+    let artists = artist_names(&page.artists);
+    let same_artists = if track.artists.is_empty() {
+        normalized(&track.artist) == normalized(&page.artists.join(", "))
+    } else {
+        artist_names(&track.artists) == artists
+    };
+    !title.is_empty()
+        && title == recording_title(page)
+        && !artists.is_empty()
+        && same_artists
+        && same_known_album(track.album.as_deref(), page.album.as_deref())
+        && isrc(page.isrc.as_deref()).as_deref() == Some(wanted)
         && track
             .duration
             .zip(page.duration)
             .is_none_or(|(seconds, ms)| seconds.abs_diff(ms / 1000) <= DURATION_TOLERANCE_SECS)
+}
+
+fn same_known_album(left: Option<&str>, right: Option<&str>) -> bool {
+    left.filter(|name| !name.trim().is_empty())
+        .zip(right.filter(|name| !name.trim().is_empty()))
+        .is_none_or(|(left, right)| normalized(left) == normalized(right))
 }
 
 fn isrc_candidate(account: Account, id: String) -> AlternateStream {
@@ -278,9 +362,18 @@ mod tests {
         assert_eq!(reference.id, track.id);
         assert!(recording(&PlaylistKey::Local(1), &track).is_none());
         let mut page = MusicPage::new(reference, "Song".into());
+        page.artists = vec!["Artist".into()];
         page.duration = Some(180_600);
         assert!(!isrc_matches(&track, "USABC2400123", &page));
         page.isrc = Some("us-abc-24-00123".into());
+        assert!(isrc_matches(&track, "USABC2400123", &page));
+        page.title = "Song (Remastered)".into();
+        assert!(!isrc_matches(&track, "USABC2400123", &page));
+        page.title = "Song".into();
+        track.album = Some("Original Album".into());
+        page.album = Some("Original Album (Remaster)".into());
+        assert!(!isrc_matches(&track, "USABC2400123", &page));
+        page.album = track.album.clone();
         assert!(isrc_matches(&track, "USABC2400123", &page));
         page.duration = Some(200_000);
         assert!(!isrc_matches(&track, "USABC2400123", &page));

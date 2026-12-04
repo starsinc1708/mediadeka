@@ -1,13 +1,16 @@
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, Context, Div, FocusHandle, FontWeight, IntoElement, Role, Stateful, Window,
-    div, prelude::*, px, rgb,
+    AnyElement, App, Context, Div, FocusHandle, FontWeight, IntoElement, Role, Stateful, Task,
+    Window, div, prelude::*, px, rgb,
 };
 use guise::{Icon, IconName};
 
 use crate::{
-    playback::{AudioQuality, SleepTimer, SoundDetails, SoundSource},
+    playback::{
+        AudioQuality, AudioSupport, PlaybackMode, SleepTimer, SoundDetails, SoundSource,
+        SourceOption, available_sources,
+    },
     ui::{
         Escape,
         assets::provider_mark,
@@ -32,6 +35,13 @@ pub(super) struct SoundPopover {
     focus: FocusHandle,
     trigger: FocusHandle,
     sleep_seconds: Option<u64>,
+    sources: Option<SourceList>,
+    source_task: Option<Task<()>>,
+}
+
+struct SourceList {
+    generation: u64,
+    choices: Option<Vec<SourceOption>>,
 }
 
 impl SoundPopover {
@@ -42,6 +52,8 @@ impl SoundPopover {
             focus: cx.focus_handle(),
             trigger: cx.focus_handle().tab_index(QUALITY_ORDER).tab_stop(true),
             sleep_seconds: None,
+            sources: None,
+            source_task: None,
         }
     }
 
@@ -57,7 +69,7 @@ impl SoundPopover {
 impl PlayerBar {
     pub(in crate::ui) fn sound_report(&self) -> (Option<SoundSource>, &SoundDetails) {
         (
-            self.playback.sound_source().copied(),
+            self.playback.loaded_sound_source().copied(),
             self.playback.sound_details(),
         )
     }
@@ -65,9 +77,157 @@ impl PlayerBar {
     pub(super) fn dismiss_sound_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sound_popover.open {
             self.sound_popover.open = false;
+            self.sound_popover.sources = None;
+            self.sound_popover.source_task = None;
             window.focus(&self.sound_popover.trigger, cx);
             cx.notify();
         }
+    }
+
+    fn open_source_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(entry) = self.current().cloned() else {
+            return;
+        };
+        let generation = self.playback.generation();
+        self.sound_popover.sources = Some(SourceList {
+            generation,
+            choices: None,
+        });
+        self.sound_popover.source_task = Some(cx.spawn(async move |bar, cx| {
+            let choices = crate::runtime::database()
+                .spawn(move || available_sources(&entry))
+                .await;
+            let _ = bar.update(cx, |bar, cx| {
+                if let Some(list) = &mut bar.sound_popover.sources
+                    && list.generation == generation
+                    && bar.playback.generation() == generation
+                {
+                    list.choices = Some(choices);
+                    cx.notify();
+                }
+            });
+        }));
+        window.focus(&self.sound_popover.focus, cx);
+        cx.notify();
+    }
+
+    fn source_list_panel(
+        &self,
+        list: &SourceList,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let material = controls::material(cx);
+        let layout = MenuLayout::new(window, 320.);
+        let title = crate::tr!("player.choose-audio-source");
+        let row_height = px(layout.item_height);
+        let generation = list.generation;
+        let mut panel = layout
+            .frame("player-audio-source-picker", title, material)
+            .role(Role::Dialog)
+            .track_focus(&self.sound_popover.focus)
+            .tab_group()
+            .on_action(cx.listener(|bar, _: &Escape, window, cx| {
+                bar.dismiss_sound_popover(window, cx);
+                cx.stop_propagation();
+            }))
+            .child(
+                div()
+                    .flex_none()
+                    .h(row_height)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(space::SM))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title)
+                    .child(
+                        ControlVariant::GhostIcon
+                            .paint(
+                                button(
+                                    "player-close-audio-source-picker",
+                                    crate::tr!("action.close-esc"),
+                                    QUALITY_ORDER + 1,
+                                ),
+                                material,
+                                ControlState::default(),
+                            )
+                            .size(px(space::XL))
+                            .justify_center()
+                            .child(Icon::new(IconName::X).pixel_size(px(space::LG)))
+                            .on_activate(cx.listener(|bar, _, window, cx| {
+                                bar.dismiss_sound_popover(window, cx);
+                            })),
+                    ),
+            );
+        let count = if let Some(choices) = list.choices.as_deref().filter(|items| !items.is_empty())
+        {
+            panel = panel.children(choices.iter().enumerate().map(|(index, source)| {
+                let mut label = source.source.label().to_owned();
+                if let Some(detail) = &source.label_detail {
+                    label.push_str(&format!(" · {detail}"));
+                }
+                if let Some(quality) = &source.quality {
+                    label.push_str(&format!(" · {}", quality.compact_label()));
+                }
+                let mode = if source.source == SoundSource::Soloist {
+                    crate::tr!("player.playback-external")
+                } else {
+                    crate::tr!("player.playback-internal")
+                };
+                let key = source.key.clone();
+                ControlVariant::GhostIcon
+                    .paint(
+                        button(
+                            format!("player-audio-source-{index}"),
+                            format!("{label} · {mode}"),
+                            QUALITY_ORDER + 2 + index as isize,
+                        ),
+                        material,
+                        ControlState::default(),
+                    )
+                    .flex_none()
+                    .h(row_height)
+                    .px(px(space::SM))
+                    .w_full()
+                    .justify_between()
+                    .gap(px(space::SM))
+                    .child(div().min_w_0().truncate().child(label))
+                    .child(div().flex_none().text_color(secondary()).child(mode))
+                    .on_activate(cx.listener(move |bar, _, window, cx| {
+                        if bar.playback.generation() == generation {
+                            let key = key.clone();
+                            bar.command(cx, move |playback| playback.select_source(key));
+                        }
+                        bar.dismiss_sound_popover(window, cx);
+                    }))
+            }));
+            choices.len()
+        } else {
+            let status = if list.choices.is_some() {
+                crate::tr!("player.no-audio-sources")
+            } else {
+                crate::tr!("player.identifying")
+            };
+            panel = panel.child(
+                div()
+                    .flex_none()
+                    .h(row_height)
+                    .px(px(space::SM))
+                    .child(status),
+            );
+            1
+        };
+        layout
+            .place(
+                self.sound_popover.anchor.get(),
+                false,
+                (count + 1, 0),
+                panel,
+                self.fluid_motion && !self.reduced_motion && !fluid_high_contrast(cx),
+                cx.listener(|bar, _, window, cx| bar.dismiss_sound_popover(window, cx)),
+            )
+            .into_any_element()
     }
 
     fn toggle_sound_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -82,7 +242,7 @@ impl PlayerBar {
     }
 
     pub(super) fn sound_control(&self, labeled: bool, cx: &Context<Self>) -> Option<Div> {
-        let source = self.playback.sound_source().copied();
+        let source = self.playback.loaded_sound_source().copied();
         let quality_label = crate::tr!("player.sound-quality");
         let timer_active = self.playback.sleep_timer().is_some();
         if source.is_none() && self.current().is_none() && !timer_active {
@@ -150,23 +310,56 @@ impl PlayerBar {
         if !self.sound_popover.open {
             return None;
         }
+        if let Some(list) = &self.sound_popover.sources
+            && list.generation == self.playback.generation()
+        {
+            return Some(self.source_list_panel(list, window, cx));
+        }
         let material = controls::material(cx);
         let layout = MenuLayout::new(window, 290.);
         let (source, details) = self.sound_report();
+        let can_choose_source = self.current().is_some()
+            && !self.in_shared_room()
+            && !self.playback.video_holds_audio();
         let mut fields = vec![(
             crate::tr!("track.source"),
             source
                 .map_or(crate::tr!("player.identifying"), SoundSource::label)
                 .to_owned(),
         )];
+        if let Some(mode) = self.playback.playback_mode() {
+            let label = match mode {
+                PlaybackMode::Internal => crate::tr!("player.playback-internal"),
+                PlaybackMode::External(_) => crate::tr!("player.playback-external"),
+            };
+            fields.push((crate::tr!("player.playback-mode"), label.into()));
+            let capabilities = self.playback_capabilities();
+            if matches!(mode, PlaybackMode::External(_))
+                && capabilities.fft == AudioSupport::Unavailable
+                && capabilities.equalizer == AudioSupport::Unavailable
+            {
+                fields.push((
+                    crate::tr!("player.signal-processing"),
+                    crate::tr!("player.fft-eq-unavailable").into(),
+                ));
+            }
+        }
         if let Some(quality) = &details.quality {
             fields.push((crate::tr!("track.codec"), quality.codec_label()));
-            fields.push((crate::tr!("track.sample-rate"), quality.sample_rate_label()));
+            if quality.sample_rate_hz != 0 {
+                fields.push((crate::tr!("track.sample-rate"), quality.sample_rate_label()));
+            }
             if let Some(bitrate) = quality.bitrate_label() {
                 fields.push((crate::tr!("track.bitrate"), bitrate));
             }
         }
-        let items = fields.len() + 4;
+        if let Some(decoded) = &details.decoded_signal {
+            fields.push((crate::tr!("player.decoded-signal"), decoded.label()));
+        }
+        if let Some(output) = &details.output_signal {
+            fields.push((crate::tr!("player.output-signal"), output.label()));
+        }
+        let items = fields.len() + 4 + usize::from(can_choose_source);
         let panel = layout
             .frame(
                 "player-sound-popover",
@@ -223,6 +416,25 @@ impl PlayerBar {
                     .child(div().text_color(secondary()).child(field))
                     .child(value)
             }))
+            .when(can_choose_source, |panel| {
+                let label = crate::tr!("player.choose-audio-source");
+                panel.child(
+                    ControlVariant::GhostIcon
+                        .paint(
+                            button("player-choose-audio-source", label, QUALITY_ORDER + 2),
+                            material,
+                            ControlState::default(),
+                        )
+                        .h(px(layout.item_height))
+                        .w_full()
+                        .justify_start()
+                        .px(px(space::SM))
+                        .child(label)
+                        .on_activate(cx.listener(|bar, _, window, cx| {
+                            bar.open_source_list(window, cx);
+                        })),
+                )
+            })
             .child(self.sleep_section(layout, material, cx));
         Some(
             layout
@@ -242,7 +454,7 @@ impl PlayerBar {
     }
 
     pub(in crate::ui) fn sound_details(&self, compact: bool) -> Option<Stateful<Div>> {
-        let source = *self.playback.sound_source()?;
+        let source = *self.playback.loaded_sound_source()?;
         let quality = self.playback.audio_quality();
         let label = stream_summary(source, quality);
         let text = if compact {

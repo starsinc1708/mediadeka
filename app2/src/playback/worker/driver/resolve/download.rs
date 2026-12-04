@@ -278,6 +278,14 @@ pub(super) fn fetch_verified(
         return Err("Источник не подтвердил исходный файл.".into());
     };
     let (original, account) = original(store, *provider, profile, id, cancelled)?;
+    let current = || {
+        account
+            .as_ref()
+            .is_none_or(|account| store.account_binding_is_current(account).unwrap_or(false))
+    };
+    if !current() {
+        return Err(crate::tr!("playback.source-binding-changed").into());
+    }
     let mut declared: Vec<_> = original.format.iter().cloned().collect();
     if let Some(bitrate) = original.bitrate_bps {
         declared.push(format!("{} кбит/с", bitrate / 1000));
@@ -289,6 +297,9 @@ pub(super) fn fetch_verified(
         serde_json::to_string(&(*provider, profile, id)).map_err(|error| error.to_string())?;
     let path = transfer::fetch(directory, &identity, &original, cancelled)?;
     let quality = validate(path.path(), duration, cancelled)?;
+    if !current() {
+        return Err(crate::tr!("playback.source-binding-changed").into());
+    }
     Ok(Verified {
         path: Arc::new(path),
         quality,

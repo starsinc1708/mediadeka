@@ -3,6 +3,7 @@ mod dlna_output;
 mod equalizer;
 mod listening;
 mod resolve;
+pub(crate) use resolve::available_sources;
 mod room;
 #[cfg(test)]
 mod sleep_tests;
@@ -23,7 +24,7 @@ use std::{
 use async_channel::Sender;
 
 use super::super::{
-    DEFAULT_AUDIO_DEVICE, dlna,
+    AudioQuality, DEFAULT_AUDIO_DEVICE, dlna,
     mpv::{Event, Mpv},
     relay::Relay,
     soloist::SoloistPlayback,
@@ -69,6 +70,7 @@ struct MpvFile {
     paused: bool,
     buffering: bool,
     relay: Option<Relay>,
+    quality_hint: Option<AudioQuality>,
 }
 
 pub(super) fn run(
@@ -332,6 +334,7 @@ impl Driver {
                 transition_preferences,
                 prefer_uncensored,
                 automatic,
+                source_start,
             } => {
                 if self.closing_checkpoint {
                     self.frame.clear_track();
@@ -374,7 +377,7 @@ impl Driver {
                 self.prefer_uncensored = prefer_uncensored;
                 if let Err(error) = self
                     .set_transition_preferences(transition_preferences)
-                    .and_then(|()| self.open(*entry, position, requested_at, sender))
+                    .and_then(|()| self.open(*entry, position, requested_at, sender, source_start))
                 {
                     self.fail(error.into());
                 }
@@ -530,15 +533,19 @@ impl Driver {
 
     fn stop_input(&mut self) -> Result<(), String> {
         self.cancel_transition();
-        self.stop_cast();
+        self.frame.sound.decoded_signal = None;
+        self.frame.sound.output_signal = None;
+        self.frame.mode = None;
+        self.frame.paused_source = None;
         self.opening = None;
         if let Some(cancelled) = self.cancelled.take() {
             cancelled.store(true, Ordering::Release);
         }
-        if let Some(soloist) = self.soloist.take() {
-            let result = soloist.stop_and_wait();
+        let cast_stopped = self.stop_cast();
+        if let Some(soloist) = &mut self.soloist {
+            soloist.stop_and_wait()?;
+            self.soloist = None;
             self.signals.soloist.store(false, Ordering::SeqCst);
-            result?;
         }
         if self.mpv.as_ref().is_some_and(Mpv::has_staged_audio) {
             self.mpv = None;
@@ -546,10 +553,13 @@ impl Driver {
         if let Some(file) = self.file.take()
             && let Some(mpv) = &self.mpv
         {
-            mpv.command(&["stop"])?;
+            if let Err(error) = mpv.command(&["stop"]) {
+                self.mpv = None;
+                return Err(error);
+            }
             drop(file);
         }
-        Ok(())
+        cast_stopped
     }
 
     fn fail(&mut self, error: Failure) {
@@ -725,7 +735,11 @@ impl Driver {
                     .playback_output()
                     .ok_or(crate::tr!("playback.no-active-output"))?;
                 self.frame.output = Some(output);
-                self.frame.sound.quality = mpv.audio_quality();
+                self.frame.sound.quality = mpv
+                    .source_quality()
+                    .map(|quality| quality.with_provenance(file.quality_hint.as_ref()));
+                self.frame.sound.decoded_signal = mpv.decoded_signal();
+                self.frame.sound.output_signal = mpv.output_signal();
                 // A replacement can leave the observed properties unchanged.
                 // Read initial values explicitly after the new entry has started.
                 self.frame.duration = mpv.double(c"duration").filter(|value| *value > 0.);
@@ -765,11 +779,16 @@ impl Driver {
                 self.frame.room_seeking = false;
             }
             Event::AudioChanged if file.loaded && self.opening.is_none() => {
-                if let Some(output) = self.mpv.as_ref().and_then(Mpv::playback_output) {
-                    self.frame.output = Some(output);
-                }
-                if let Some(quality) = self.mpv.as_ref().and_then(Mpv::audio_quality) {
-                    self.frame.sound.quality = Some(quality);
+                if let Some(mpv) = &self.mpv {
+                    if let Some(output) = mpv.playback_output() {
+                        self.frame.output = Some(output);
+                    }
+                    if let Some(quality) = mpv.source_quality() {
+                        self.frame.sound.quality =
+                            Some(quality.with_provenance(file.quality_hint.as_ref()));
+                    }
+                    self.frame.sound.decoded_signal = mpv.decoded_signal();
+                    self.frame.sound.output_signal = mpv.output_signal();
                 }
             }
             Event::Position(position) if file.started && !self.frame.room_seeking => {
@@ -936,6 +955,7 @@ fn rapid_plays_keep_both_final_checkpoints_before_the_player_reads_them() {
             transition_preferences: Default::default(),
             prefer_uncensored: false,
             automatic: false,
+            source_start: Default::default(),
         },
         &sender,
     );
@@ -1021,6 +1041,7 @@ fn listening_checkpoint_acknowledges_after_the_final_frame_and_measurement() {
                 transition_preferences: Default::default(),
                 prefer_uncensored: false,
                 automatic: false,
+                source_start: Default::default(),
             },
         )
         .unwrap();
