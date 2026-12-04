@@ -5,7 +5,7 @@ use gpui::prelude::*;
 use gpui::{div, px, AnyView, App, Global, Hsla, IntoElement, Role, SharedString, Window};
 
 use crate::devtools::Probed;
-use crate::theme::{theme, ColorName, Size};
+use crate::theme::{theme, ColorName};
 
 /// An optional application-wide material for tooltips.
 #[derive(Clone, Copy)]
@@ -45,21 +45,18 @@ impl Render for Tooltip {
       .accessibility_id("guise-tooltip")
       .role(Role::Tooltip)
       .aria_label(self.label.clone())
-      .px(px(10.0))
-      .py(px(6.0))
-      .rounded(px(t.radius(Size::Sm)))
+      .px(px(6.0))
+      .py(px(3.0))
+      .rounded(px(5.0))
       .bg(bg.hsla())
-      .text_size(px(t.font_size(Size::Sm)))
+      .text_size(px(12.0))
       .text_color(t.white.hsla())
       .when_some(surface, |tooltip, surface| {
         tooltip
-          .rounded(px(8.))
-          .border_1()
-          .border_color(surface.border)
+          .rounded(px(5.0))
           .bg(surface.background)
           .text_color(surface.foreground)
       })
-      .shadow_md()
       .child(self.label.clone())
       .probe("Tooltip")
   }

@@ -66,15 +66,21 @@ pub(super) async fn capture(playlist: i64, output: &Path, cx: &mut AsyncApp) -> 
         )?);
     }
 
-    for (tab, content, name) in [
-        ("right-panel-queue", "player-queue-list", "compact-queue"),
+    for (action, tab, content, name) in [
         (
+            "player-queue",
+            "right-panel-queue",
+            "player-queue-list",
+            "compact-queue",
+        ),
+        (
+            "player-track-inspector",
             "right-panel-track",
             "playlist-inspector-title",
             "compact-track",
         ),
     ] {
-        press(raw, tab, cx)?;
+        press(raw, action, cx)?;
         cx.background_executor()
             .timer(Duration::from_millis(220))
             .await;
@@ -82,7 +88,7 @@ pub(super) async fn capture(playlist: i64, output: &Path, cx: &mut AsyncApp) -> 
         panel(&observed, tab, false)?;
         require_node(&observed, content)?;
     }
-    press(raw, "right-panel-lyrics", cx)?;
+    press(raw, "player-lyrics", cx)?;
     local_text(view, cx).await?;
     focus(raw, SOURCE, cx)?;
     view.update(cx, |view, _, cx| {
@@ -179,22 +185,15 @@ fn lyrics_frame(
 }
 
 fn panel(tree: &Value, selected: &str, docked: bool) -> gpui::Result<()> {
-    for id in [
-        "right-panel",
-        "right-panel-queue",
-        "right-panel-track",
-        "right-panel-lyrics",
-        "right-panel-close",
-        "player-play",
-    ] {
+    for id in ["right-panel", "right-panel-close", "player-play"] {
         require_node(tree, id)?;
     }
     if node(tree, "workspace-content").is_some() != docked
         || node(tree, "right-panel-resize").is_some() != docked
-        || !node(tree, selected).is_some_and(|tab| tab["aria"]["selected"] == true)
+        || node(tree, selected).is_none()
     {
         return Err(io::Error::other(format!(
-            "Вкладка {selected} должна сохраняться в режиме docked={docked}."
+            "Раздел {selected} должен сохраняться в режиме docked={docked}."
         ))
         .into());
     }

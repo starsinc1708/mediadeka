@@ -165,22 +165,20 @@ pub(super) async fn capture(
             Some(&output.join(format!("home-{}-for-you-queue.png", scene.name))),
             cx,
         )?;
-        for (tab, marker) in [
-            ("right-panel-track", "track"),
-            ("right-panel-lyrics", "lyrics"),
+        for (action, tab, marker) in [
+            ("player-track-inspector", "right-panel-track", "track"),
+            ("player-lyrics", "right-panel-lyrics", "lyrics"),
         ] {
-            activate_control(raw, tab, cx)?;
+            activate_control(raw, action, cx)?;
             draw(
                 raw,
                 scene,
                 Some(&output.join(format!("home-{}-panel-{marker}.png", scene.name))),
                 cx,
             )?;
-            if node(&accessibility_tree(raw, cx)?, tab)
-                .is_none_or(|node| node["aria"]["selected"] != true)
-            {
+            if node(&accessibility_tree(raw, cx)?, tab).is_none() {
                 return Err(
-                    io::Error::other(format!("Правая панель не выбрала вкладку {tab}.")).into(),
+                    io::Error::other(format!("Правая панель не открыла раздел {tab}.")).into(),
                 );
             }
         }
@@ -198,10 +196,9 @@ pub(super) async fn capture(
         let focus = returned["gpui_focus"]
             .as_str()
             .and_then(|id| returned["nodes"][id]["element_id"].as_str());
-        let expected = format!("Name({QUEUE_TRIGGER:?})");
-        if node(&returned, "right-panel").is_some() || focus != Some(expected.as_str()) {
+        if node(&returned, "right-panel").is_some() || focus != Some("Name(\"player-lyrics\")") {
             return Err(io::Error::other(format!(
-                "Escape не вернул фокус кнопке «Очередь» на главной: {focus:?}."
+                "Escape не вернул фокус кнопке текста в плеере: {focus:?}."
             ))
             .into());
         }

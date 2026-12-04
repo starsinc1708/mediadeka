@@ -148,16 +148,10 @@ async fn verify(
             true,
             None,
         ),
-        (
-            "queue",
-            "right-panel-queue",
-            "player-queue-list",
-            false,
-            None,
-        ),
+        ("queue", "player-queue", "player-queue-list", false, None),
         (
             "docked-return",
-            "right-panel-lyrics",
+            "player-lyrics",
             "right-panel-lyrics",
             true,
             None,

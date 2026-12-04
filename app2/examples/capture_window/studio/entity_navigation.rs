@@ -692,9 +692,8 @@ async fn check_queue_and_inspector(
     press(raw, &track, cx)?;
     wait_for_release_selection(view, raw, ALBUM, TRACK, 1, cx).await?;
     if node(&snapshot(raw, cx)?, "right-panel-track").is_none() {
-        press(raw, &named("player-queue"), cx)?;
+        press(raw, &named("player-track-inspector"), cx)?;
     }
-    press(raw, &named("right-panel-track"), cx)?;
     let tree = frame(raw, scene, output, "inspector-link", cx)?;
     require(
         node(&tree, "playlist-inspector-artwork-link")

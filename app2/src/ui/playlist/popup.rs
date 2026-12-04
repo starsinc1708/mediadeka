@@ -22,7 +22,7 @@ use crate::ui::{
     components::overlay::{self, MenuLayout, TriggerBounds},
     design_system::controls::{ControlState, ControlVariant},
     likes::TrackLikeChoice,
-    theme::playlist,
+    theme::{playlist, primary, secondary},
 };
 
 use super::{
@@ -36,6 +36,7 @@ use crate::ui::components::{Activate, button};
 
 const WIDTH: f32 = 235.;
 const LINKS_WIDTH: f32 = 278.;
+const SUBMENU_MAX_HEIGHT: f32 = 360.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::ui) enum MenuKind {
@@ -250,10 +251,11 @@ impl MainView {
                 cx,
             )
         } else {
-            let size = if matches!(
+            let row = matches!(
                 kind,
                 MenuKind::Track(_) | MenuKind::ObjectTrack(_) | MenuKind::LibraryTrack(_)
-            ) {
+            );
+            let size = if row {
                 playlist::metrics::CONTROL_SMALL
             } else {
                 playlist::metrics::CONTROL
@@ -261,18 +263,24 @@ impl MainView {
             let trigger = button(id, title.clone(), order)
                 .size(px(size))
                 .flex_none()
-                .justify_center()
-                .child(overlay::menu_icon(glyph));
-            ControlVariant::GhostIcon
-                .paint(
-                    trigger,
+                .justify_center();
+            if row {
+                trigger
+                    .rounded(px(6.))
+                    .text_color(if expanded { primary() } else { secondary() })
+                    .hover(|trigger| trigger.text_color(primary()))
+                    .child(overlay::menu_icon(glyph))
+            } else {
+                ControlVariant::GhostIcon.paint(
+                    trigger.child(overlay::menu_icon(glyph)),
                     material,
                     ControlState {
                         expanded,
                         ..ControlState::default()
                     },
                 )
-                .when(!expanded, |trigger| trigger.tooltip(guise::tooltip(title)))
+            }
+            .when(!expanded, |trigger| trigger.tooltip(guise::tooltip(title)))
         };
         let trigger = if kind == MenuKind::Import && self.playlist.local_busy {
             trigger
@@ -486,7 +494,8 @@ impl MainView {
             let searching = matches!(submenu, TrackSubmenu::Playlists(_));
             let likes = matches!(submenu, TrackSubmenu::Likes { .. });
             let choices = self.track_submenu_items(submenu, cx);
-            let child_layout = MenuLayout::new(window, LINKS_WIDTH);
+            let child_layout =
+                MenuLayout::new(window, LINKS_WIDTH).with_max_height(px(SUBMENU_MAX_HEIGHT));
             let (rows, rules) = menu_metrics(&choices, searching);
             let metrics = (
                 rows + usize::from(likes && self.track_like_status().is_some()),
