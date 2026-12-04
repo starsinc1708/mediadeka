@@ -14,7 +14,7 @@ use crate::{
         assets::provider_mark,
         components::{Activate, button, heading, music::time_label, overlay},
         design_system::controls::{ControlState, ControlVariant},
-        theme::{ACCENT, ELEVATED, secondary, surface_border},
+        theme::{ACCENT, ELEVATED, primary, secondary, surface_border},
     },
 };
 
@@ -492,14 +492,10 @@ impl MainView {
                     .items_center()
                     .gap(px(6.))
                     .text_size(px(if submenu.is_some() { 12. } else { 13. }))
-                    .child(div().text_color(secondary()).child(caption))
-                    .children(liked.filter(|liked| *liked).map(|_| {
-                        Icon::new(IconName::Check)
-                            .pixel_size(px(15.))
-                            .when(submenu.is_none(), |check| {
-                                check.color(gpui::Hsla::from(rgb(ACCENT)))
-                            })
-                    })),
+                    .when(liked.is_some(), |side| side.child(like_mark(liked)))
+                    .when(liked.is_none(), |side| {
+                        side.child(div().text_color(secondary()).child(caption))
+                    }),
             )
             .when(enabled, |element| {
                 element.on_activate(cx.listener(move |view, _, window, cx| {
@@ -556,6 +552,31 @@ pub(super) fn display_name(provider: Provider) -> &'static str {
 
 pub(super) fn slug(provider: Provider) -> &'static str {
     provider.map_or("mediadeka", ProviderId::as_str)
+}
+
+pub(super) fn like_mark(checked: Option<bool>) -> Div {
+    let on = checked == Some(true);
+    let edge = if on {
+        gpui::Hsla::from(rgb(ELEVATED))
+    } else {
+        surface_border().alpha(0.7)
+    };
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(18.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(edge)
+        .when(on, |mark| {
+            mark.bg(gpui::Hsla::from(rgb(ELEVATED))).child(
+                Icon::new(IconName::Check)
+                    .pixel_size(px(13.))
+                    .color(primary()),
+            )
+        })
 }
 
 pub(super) fn destination_icon(provider: Provider) -> gpui::AnyElement {

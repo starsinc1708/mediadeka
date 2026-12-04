@@ -860,6 +860,22 @@ impl MainView {
                 )
             })
             .flatten();
+        let table_queue = tracks_table
+            .then(|| {
+                self.music_queue_button(
+                    format!("library-queue-{index}"),
+                    order + 2,
+                    &activation,
+                    cx,
+                )
+            })
+            .flatten()
+            .map(|action| {
+                action
+                    .opacity(0.)
+                    .group_hover(track_row::HOVER_GROUP, |action| action.opacity(1.))
+                    .focus_visible(|action| action.opacity(1.))
+            });
         use crate::ui::{components::entity_link, playlist::navigation};
         let title_style = div()
             .min_w_0()
@@ -1089,7 +1105,9 @@ impl MainView {
                     LIKE_WIDTH
                 }))
                 .flex_none()
-                .when(tracks_table, |actions| actions.justify_center())
+                .when(tracks_table, |actions| {
+                    actions.justify_end().gap(px(6.)).pr(px(ROW_INSET))
+                })
                 .when(!tracks_table, |actions| {
                     actions.child(self.like_control_with_mark(
                         SharedString::from(format!("library-like-{index}")),
@@ -1100,11 +1118,23 @@ impl MainView {
                         cx,
                     ))
                 })
+                .when(tracks_table, |actions| {
+                    actions
+                        .children(table_queue)
+                        .child(self.like_control_with_mark(
+                            SharedString::from(format!("library-like-{index}")),
+                            order + 1,
+                            key,
+                            track,
+                            liked.as_slice(),
+                            cx,
+                        ))
+                })
                 .child(self.playlist_menu_trigger(
                     SharedString::from(format!("library-track-menu-{index}")),
                     crate::trf!("track.actions-title", title = track.title),
                     IconName::Ellipsis,
-                    order + if tracks_table { 1 } else { 2 },
+                    order + if tracks_table { 3 } else { 2 },
                     MenuKind::LibraryTrack(index),
                     cx,
                 ))
@@ -1120,7 +1150,7 @@ impl MainView {
             .opacity(row_opacity)
             .max_w(px(table.width))
             .border_b_1()
-            .border_color(gpui::Hsla::from(rgb(fluid::RULE)).alpha(0.40))
+            .border_color(gpui::Hsla::from(rgb(fluid::RULE)).alpha(0.18))
             .child(row_button)
             .children(likes)
             .when(tracks_table, |row| {
@@ -1272,7 +1302,7 @@ pub(super) fn columns(table: Table, tracks: bool) -> Div {
     let cols = table.columns;
     let inset = ROW_INSET + BUTTON_BORDER;
     let action_width = if tracks {
-        LIKE_WIDTH + QUEUE_CONTROL
+        super::tracks::TRACK_ACTION_WIDTH
     } else {
         0.
     };

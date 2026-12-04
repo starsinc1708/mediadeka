@@ -312,11 +312,7 @@ impl MainView {
                 .justify_center()
                 .rounded(px(8.))
                 .text_color(rgb(tokens::SECONDARY))
-                .hover(|style| {
-                    style
-                        .bg(rgb(tokens::ELEVATED))
-                        .text_color(rgb(tokens::PRIMARY))
-                })
+                .hover(|style| style.text_color(rgb(tokens::PRIMARY)))
                 .tooltip(guise::tooltip(crate::tr!("player.add-to-queue")))
                 .child(Icon::new(IconName::ListPlus).pixel_size(px(16.)))
                 .on_activate(cx.listener(move |view, _, _, cx| {

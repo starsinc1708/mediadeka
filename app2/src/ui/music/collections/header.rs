@@ -124,7 +124,10 @@ impl MainView {
                                 .child(
                                     status("library-counts", count_label)
                                         .text_size(px(text::CAPTION)),
-                                ),
+                                )
+                                .when(self.is_tracks_table() && count > 0, |group| {
+                                    group.child(self.track_library_play_actions(cx))
+                                }),
                         )
                         .child(
                             div()

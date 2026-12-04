@@ -1015,6 +1015,7 @@ impl PlayerBar {
                 600,
                 crate::tr!("player.current-prefix"),
                 self.liked,
+                false,
                 self.compact_chrome(),
                 cx as &App,
                 cx.listener(|bar, gesture, _, cx| {

@@ -85,13 +85,26 @@ impl MainView {
         track: &PlaylistTrack,
         known_liked: &[Provider],
     ) -> Option<LikeAction> {
+        self.track_like_state(key, track, known_liked)
+            .map(|(action, _)| action)
+    }
+
+    pub(in crate::ui) fn track_like_state(
+        &self,
+        key: &PlaylistKey,
+        track: &PlaylistTrack,
+        known_liked: &[Provider],
+    ) -> Option<(LikeAction, bool)> {
         let identity = LikeIdentity::from_track(key, track)?;
         let marks = self.likes.cached_marks.get(&identity);
         let selected = effective_defaults(&self.likes.defaults, |id| {
             id.is_none_or(|provider| self.likes.accounts.contains_key(&provider))
         });
+        let (mut saved, mut total) = (0usize, 0usize);
         let action = LikeAction::for_destinations(selected, |destination| {
-            self.likes
+            total += 1;
+            let mark = self
+                .likes
                 .pending_mark(&identity, destination, self.likes.profile(destination))
                 .or_else(|| marks.and_then(|marks| marks.get(&destination).map(|mark| mark.liked)))
                 .or_else(|| known_liked.contains(&destination).then_some(true))
@@ -99,15 +112,21 @@ impl MainView {
                     self.playlist
                         .favorites
                         .destination_mark(&identity, destination)
-                })
+                });
+            saved += usize::from(mark == Some(true));
+            mark
         });
-        Some(if self.likes.has_pending(&identity) {
-            LikeAction::Pending {
-                marked: action == LikeAction::Remove,
-            }
-        } else {
-            action
-        })
+        let partial = saved > 0 && saved < total;
+        Some((
+            if self.likes.has_pending(&identity) {
+                LikeAction::Pending {
+                    marked: action == LikeAction::Remove,
+                }
+            } else {
+                action
+            },
+            partial,
+        ))
     }
 
     pub(in crate::ui) fn like_control(
@@ -131,13 +150,16 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Div {
         let subject = Subject::new(key, track);
-        let liked = self.track_like_action(key, track, known_liked);
+        let (liked, partial) = self
+            .track_like_state(key, track, known_liked)
+            .map_or((None, false), |(action, partial)| (Some(action), partial));
         let snapshot = self.library_action_token();
         like_button(
             id,
             order,
             "",
             liked,
+            partial,
             self.music_page() == Page::Playlist,
             cx as &App,
             cx.listener(move |view, gesture, window, cx| {
@@ -187,20 +209,23 @@ impl MainView {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(in crate::ui) fn like_button(
     id: impl Into<ElementId>,
     order: isize,
     subject_label: &str,
     liked: Option<LikeAction>,
+    partial: bool,
     playlist_presentation: bool,
     fluid: &App,
     action: impl Fn(&Gesture, &mut Window, &mut App) + 'static,
 ) -> Div {
     let enabled = liked.is_some();
-    let active = matches!(
+    let filled = matches!(
         liked,
         Some(LikeAction::Remove | LikeAction::Pending { marked: true })
     );
+    let active = filled || partial;
     let pending = matches!(liked, Some(LikeAction::Pending { .. }));
     let id = id.into();
     let label = match liked {
@@ -240,8 +265,8 @@ pub(in crate::ui) fn like_button(
                 .glyph_content(icons::animated_glyph(
                     id,
                     Glyph::Like,
-                    active,
-                    17.,
+                    filled,
+                    16.,
                     None,
                     fluid,
                 ))

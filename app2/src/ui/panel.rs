@@ -14,9 +14,8 @@ pub(super) use queue::queue_row;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, Div, FocusHandle, FontWeight, IntoElement,
-    ListAlignment, ListState, Role, ScrollHandle, Stateful, Task, Window, div, prelude::*, px,
-    relative, rgb,
+    Animation, AnimationExt, AnyElement, Context, Div, FocusHandle, IntoElement, ListAlignment,
+    ListState, Role, ScrollHandle, Stateful, Task, Window, div, prelude::*, px, rgb,
 };
 use guise::{Icon, IconName};
 
@@ -26,13 +25,13 @@ use crate::{
         MainView,
         components::{Activate, button},
         design_system::{
-            controls::{ControlState, ControlVariant, paint_page_tab, tab_selection_marker},
+            controls::{ControlState, ControlVariant},
             materials::Material,
             motion::{MOTION, out_quad},
         },
         fluid_glass::{
             Dock, DockSurface,
-            tokens::{self, size, space, text},
+            tokens::{self, size, space},
         },
         workspace::Page,
     },
@@ -46,32 +45,6 @@ const DOCK_MIN_CONTENT_WIDTH: f32 = 216.;
 const DOCK_CONTENT_REVEAL_WIDTH: f32 = 44.;
 const TAB_GROUP: isize = 590;
 const ACTION_GLYPH_SIZE: f32 = 18.;
-const FLUID_TAB_WIDTH: f32 = 72.;
-/// The tab row is split into equal slots, so the underline position is a
-/// fraction of the row and never depends on the label widths.
-const TABS: f32 = 3.;
-
-fn tab_slot(tab: PanelTab) -> f32 {
-    match tab {
-        PanelTab::Queue => 0.,
-        PanelTab::Track => 1.,
-        PanelTab::Lyrics => 2.,
-    }
-}
-
-#[derive(Clone, Copy)]
-struct PanelTabMotion {
-    from: f32,
-    started: Instant,
-}
-
-impl PanelTabMotion {
-    fn position(self, tab: PanelTab, now: Instant) -> f32 {
-        let elapsed = now.saturating_duration_since(self.started);
-        let progress = out_quad(elapsed.as_secs_f32() / MOTION.normal().as_secs_f32());
-        self.from + (tab_slot(tab) - self.from) * progress
-    }
-}
 
 pub(super) fn inline(window: &Window) -> bool {
     f32::from(window.viewport_size().width) >= INLINE_MIN_WIDTH
@@ -166,7 +139,6 @@ pub(super) struct RightPanel {
     compact_suspended: bool,
     inspected_track: Option<crate::playback::QueueEntry>,
     follow_playing_track: bool,
-    tab_motion: Option<PanelTabMotion>,
     queue_list: ListState,
     queue_focus: super::components::focus_rows::FocusRows<usize>,
     queue_motion: std::rc::Rc<std::cell::RefCell<queue_motion::QueueMotion>>,
@@ -193,7 +165,6 @@ impl RightPanel {
             compact_suspended: false,
             inspected_track: None,
             follow_playing_track: false,
-            tab_motion: None,
             queue_list: ListState::new(0, ListAlignment::Top, px(100.)),
             queue_focus: Default::default(),
             queue_motion: Default::default(),
@@ -485,12 +456,6 @@ impl MainView {
             if tab != PanelTab::Track {
                 self.panel.inspector = track::InspectorTransition::default();
             }
-            let now = Instant::now();
-            let from = self.panel.tab_motion.map_or_else(
-                || tab_slot(self.panel.tab),
-                |motion| motion.position(self.panel.tab, now),
-            );
-            self.panel.tab_motion = Some(PanelTabMotion { from, started: now });
             self.panel.tab = tab;
             self.persist_panel(
                 PanelChange {
@@ -510,7 +475,6 @@ impl MainView {
             }
             self.clear_inspector_subject();
             self.panel.follow_playing_track = false;
-            self.panel.tab_motion = None;
             self.lyrics
                 .update(cx, |lyrics, cx| lyrics.set_inspection(None, cx));
         }
@@ -602,22 +566,6 @@ impl MainView {
         let page_panel = self.panel_replaces_page(window);
         let on_playlist = self.music_page() == Page::Playlist;
         let animate = !self.reduced_motion && !cx.reduce_motion() && !self.fluid_high_contrast(cx);
-        let now = Instant::now();
-        let motion = self.panel.tab_motion.filter(|motion| {
-            animate && now.saturating_duration_since(motion.started) < MOTION.normal()
-        });
-        let tab_position = motion.map_or_else(
-            || tab_slot(self.panel.tab),
-            |motion| motion.position(self.panel.tab, now),
-        );
-        let body_opacity = motion.map_or(1., |motion| {
-            let progress = now.saturating_duration_since(motion.started).as_secs_f32()
-                / MOTION.fast().as_secs_f32();
-            0.90 + 0.10 * out_quad(progress)
-        });
-        if motion.is_some() && window.is_visible() && window.is_window_active() {
-            window.request_animation_frame();
-        }
         if !inline {
             self.reset_unavailable_panel_resize(window, cx);
         }
@@ -626,13 +574,20 @@ impl MainView {
             PanelTab::Track => self.track_section(window, cx),
             PanelTab::Lyrics => self.lyrics.clone().into_any_element(),
         };
-        // A short crossfade on the tab change; the shell itself does not move.
+        let (body_id, body_label) = match self.panel.tab {
+            PanelTab::Queue => ("right-panel-queue", crate::tr!("panel.queue")),
+            PanelTab::Track => ("right-panel-track", crate::tr!("panel.track")),
+            PanelTab::Lyrics => ("right-panel-lyrics", crate::tr!("panel.lyrics")),
+        };
         let body = div()
+            .id(body_id)
+            .accessibility_id(body_id)
+            .role(Role::Group)
+            .aria_label(body_label)
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .opacity(body_opacity)
             .child(body);
         let panel = div()
             .id("right-panel")
@@ -663,7 +618,7 @@ impl MainView {
                     .occlude()
                     .shadow_lg()
             })
-            .child(self.panel_header(tab_position, cx))
+            .child(self.panel_header(cx))
             .child(body)
             .when(inline, |panel| {
                 panel.relative().child(self.resize_handle(window, cx))
@@ -698,7 +653,7 @@ impl MainView {
         Some(panel)
     }
 
-    fn panel_header(&self, tab_position: f32, cx: &Context<Self>) -> Div {
+    fn panel_header(&self, cx: &Context<Self>) -> Div {
         let divider = if self.fluid_high_contrast(cx) {
             gpui::Hsla::from(rgb(tokens::contrast::RULE))
         } else {
@@ -709,68 +664,11 @@ impl MainView {
             .flex()
             .items_center()
             .h(px(size::LG + space::XS))
-            .gap(px(space::SM))
             .px(px(space::MD))
-            .justify_between()
+            .justify_end()
             .border_b_1()
             .border_color(divider)
-            .child(
-                div()
-                    .id("right-panel-tabs")
-                    .accessibility_id("right-panel-tabs")
-                    .role(Role::TabList)
-                    .aria_label(crate::tr!("panel.tabs"))
-                    .relative()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .h(px(size::SM))
-                    .max_w(px(FLUID_TAB_WIDTH * TABS))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .child(self.panel_tab(
-                                PanelTab::Queue,
-                                "right-panel-queue",
-                                crate::tr!("panel.queue"),
-                                591,
-                                cx,
-                            ))
-                            .child(self.panel_tab(
-                                PanelTab::Track,
-                                "right-panel-track",
-                                crate::tr!("panel.track"),
-                                592,
-                                cx,
-                            ))
-                            .child(self.panel_tab(
-                                PanelTab::Lyrics,
-                                "right-panel-lyrics",
-                                crate::tr!("panel.lyrics"),
-                                593,
-                                cx,
-                            )),
-                    )
-                    .child(self.panel_underline(tab_position, cx)),
-            )
             .child(self.panel_close(cx))
-    }
-
-    /// One underline for the whole tab row: it travels between the labels
-    /// instead of every tab carrying its own container or bar.
-    fn panel_underline(&self, tab_position: f32, cx: &Context<Self>) -> Div {
-        div()
-            .absolute()
-            .bottom(px(1.))
-            .left(relative(tab_position / TABS))
-            .w(relative(1. / TABS))
-            .flex()
-            .justify_center()
-            .child(tab_selection_marker(self.glass_controls(cx)))
     }
 
     fn panel_close(&self, cx: &Context<Self>) -> AnyElement {
@@ -788,42 +686,6 @@ impl MainView {
         .tooltip(guise::tooltip(crate::tr!("panel.close-shortcut")))
         .on_activate(close)
         .into_any_element()
-    }
-
-    fn panel_tab(
-        &self,
-        tab: PanelTab,
-        id: &'static str,
-        label: &'static str,
-        order: isize,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let selected = self.panel.tab == tab;
-        let tab_button = button(id, label, order)
-            .role(Role::Tab)
-            .aria_selected(selected)
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .justify_center()
-            .text_size(px(text::METADATA))
-            .font_weight(if selected {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::MEDIUM
-            });
-        paint_page_tab(tab_button, self.glass_controls(cx), selected)
-            .child(label)
-            .on_activate(cx.listener(move |view, _, _, cx| view.activate_panel_tab(tab, cx)))
-            .into_any_element()
-    }
-
-    fn activate_panel_tab(&mut self, tab: PanelTab, cx: &mut Context<Self>) {
-        if self.panel.tab != tab {
-            self.set_panel_tab(tab, cx);
-            self.sync_panel_buttons(cx);
-            cx.notify();
-        }
     }
 }
 

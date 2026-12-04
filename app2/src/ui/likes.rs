@@ -31,7 +31,7 @@ use crate::{
 use super::MainView;
 type Provider = Option<ProviderId>;
 const LIKE_RATE_LIMIT_RETRIES: usize = 2;
-const LIKE_RATE_LIMIT_WAIT: Duration = Duration::from_secs(60);
+const LIKE_RATE_LIMIT_WAIT: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::ui) enum LikeAction {

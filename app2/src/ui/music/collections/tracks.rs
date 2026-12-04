@@ -34,7 +34,7 @@ use crate::{
 
 use super::list::{BUTTON_BORDER, COLUMN_HEADER_HEIGHT, ROW_INSET, Table};
 
-pub(super) const TRACK_ACTION_WIDTH: f32 = 40.;
+pub(super) const TRACK_ACTION_WIDTH: f32 = 105.;
 
 const SORTS: [(LibrarySort, &str, &str); 4] = [
     (
@@ -564,6 +564,75 @@ impl gpui::Render for ColumnDrag {
     }
 }
 impl MainView {
+    pub(super) fn track_library_play_actions(&self, cx: &Context<Self>) -> Div {
+        use crate::{
+            playback::{Playback, Status},
+            ui::{
+                design_system::icons::{self, Glyph, GlyphState},
+                music::PlaybackAction,
+            },
+        };
+        let active = self
+            .music
+            .collections
+            .shows_library_queue(self.player.read(cx).queue_replacement_revision());
+        let playing = active && self.player_snapshot.status == Status::Playing;
+        let label = if playing {
+            crate::tr!("action.pause")
+        } else {
+            crate::tr!("action.listen")
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.))
+            .px(px(4.))
+            .child(
+                icons::hero_play_icon(
+                    "tracks-play-all",
+                    label,
+                    playing,
+                    40.,
+                    28,
+                    GlyphState::Rest,
+                    cx,
+                )
+                .on_activate(cx.listener(|view, _, _, cx| {
+                    let active = view
+                        .music
+                        .collections
+                        .shows_library_queue(view.player.read(cx).queue_replacement_revision());
+                    if active
+                        && matches!(
+                            view.player_snapshot.status,
+                            Status::Playing | Status::Paused
+                        )
+                    {
+                        view.player
+                            .update(cx, |bar, cx| bar.command(cx, Playback::toggle_pause));
+                    } else {
+                        view.play_library_all(PlaybackAction::Play, cx);
+                    }
+                })),
+            )
+            .child(
+                icons::ghost_icon_button(
+                    "tracks-play-all-shuffle",
+                    crate::tr!("playlist.shuffle-play"),
+                    Glyph::Shuffle,
+                    false,
+                    32.,
+                    29,
+                    true,
+                    cx,
+                )
+                .on_activate(cx.listener(|view, _, _, cx| {
+                    view.play_library_all(PlaybackAction::Shuffle, cx);
+                })),
+            )
+    }
+
     fn track_sort_menu(&self, width: f32, window: &Window, cx: &Context<Self>) -> Div {
         use crate::ui::{ShiftTab, Tab};
         let menu = &self.music.collection_menu;

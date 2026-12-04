@@ -36,6 +36,7 @@ const BORDER: f32 = 1.;
 const MENU_RADIUS: f32 = 12.;
 const MENU_PADDING: f32 = 6.;
 const MENU_OPACITY: f32 = 0.79;
+const MENU_GLOSS: f32 = 0.42;
 const MENU_BLUR: f32 = 28.;
 const MENU_ITEM_HEIGHT: f32 = 34.;
 const COMPACT_ITEM_HEIGHT: f32 = 32.;
@@ -323,6 +324,7 @@ pub(in crate::ui) struct MenuLayout {
     viewport: Size<Pixels>,
     padding: f32,
     width: f32,
+    max_height: Option<Pixels>,
 }
 
 impl MenuLayout {
@@ -337,7 +339,13 @@ impl MenuLayout {
             padding: MENU_PADDING,
             width: width.min(f32::from(viewport.width - px(2. * WINDOW_INSET)).max(1.)),
             viewport,
+            max_height: None,
         }
+    }
+
+    pub(in crate::ui) fn with_max_height(mut self, height: Pixels) -> Self {
+        self.max_height = Some(height);
+        self
     }
 
     pub(in crate::ui) fn frame(
@@ -352,7 +360,7 @@ impl MenuLayout {
             .role(Role::Menu)
             .aria_label(label)
             .w(px(self.width))
-            .max_h(self.viewport.height - px(2. * WINDOW_INSET))
+            .max_h(self.capped_height())
             .occlude()
             .p(px(self.padding))
             .border_1()
@@ -404,7 +412,12 @@ impl MenuLayout {
         px(self.item_height * items.max(1) as f32
             + MENU_RULE_HEIGHT * rules as f32
             + 2. * (self.padding + BORDER))
-        .min(self.viewport.height - px(2. * WINDOW_INSET))
+        .min(self.capped_height())
+    }
+
+    fn capped_height(self) -> Pixels {
+        let available = self.viewport.height - px(2. * WINDOW_INSET);
+        self.max_height.map_or(available, |cap| cap.min(available))
     }
 
     pub(in crate::ui) fn beside(
@@ -531,7 +544,7 @@ pub(in crate::ui) fn menu_surface(panel: Stateful<Div>, material: Material) -> S
         .text_color(ink)
         .rounded(px(MENU_RADIUS))
         .when(!material.contrast(), |panel| {
-            let light = Hsla::from(rgb(0x3b3841)).alpha(MENU_OPACITY);
+            let light = Hsla::from(rgb(0x3b3841)).alpha(MENU_GLOSS);
             panel.backdrop_blur(px(MENU_BLUR)).bg(linear_gradient(
                 180.,
                 linear_color_stop(light, 0.),
@@ -1147,6 +1160,7 @@ mod tests {
             viewport: size(px(800.), px(400.)),
             padding: MENU_PADDING,
             width: 235.,
+            max_height: None,
         };
         let high_trigger = Bounds::new(point(px(560.), px(330.)), size(px(168.), px(32.)));
         let above = layout.geometry(high_trigger, true, (4, 0));

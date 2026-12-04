@@ -325,11 +325,7 @@ impl ControlVariant {
             } else {
                 muted
             };
-            let edge = if menu_cursor {
-                neutral.alpha(0.19)
-            } else {
-                transparent_black()
-            };
+            let edge = transparent_black();
             (bg, fg, edge)
         };
         ControlStyle {

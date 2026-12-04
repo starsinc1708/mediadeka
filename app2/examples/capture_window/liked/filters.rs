@@ -359,10 +359,10 @@ pub(super) async fn check(
     activate(raw, "library-track-menu-0", cx)?;
     let actions = accessibility(raw, &directory.join("tracks-menu-a11y.json"), cx)?;
     require(
-        node(&actions, "library-like-0").is_none()
+        node(&actions, "library-like-0").is_some()
             && node(&actions, "library-track-like-destinations")
                 .is_some_and(|node| node["aria"]["label"] == "Куда сохранить лайк"),
-        "Лайк должен быть доступен в меню действий трека.",
+        "Лайк строки остаётся на месте, а меню действий сохраняет выбор площадок.",
     )?;
     for id in [
         "track-playlist-action",
