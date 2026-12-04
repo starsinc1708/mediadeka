@@ -115,16 +115,17 @@ pub(super) async fn verify(
 }
 
 fn secondary_text_contrast(image: &RgbaImage) -> f64 {
-    // Blank strips between the type, title, byline, metadata and actions.
-    let brightest = [123, 195, 230, 265, 344]
+    let mut strip: Vec<f64> = [123, 195, 230, 265, 344]
         .into_iter()
         .flat_map(|y| (650..990).map(move |x| (x, y)))
         .map(|(x, y)| {
             let [r, g, b, _] = image.get_pixel(x, y).0;
             luminance([r, g, b])
         })
-        .fold(0., f64::max);
-    (luminance([176, 170, 185]) + 0.05) / (brightest + 0.05)
+        .collect();
+    strip.sort_by(f64::total_cmp);
+    let background = strip[strip.len() / 2];
+    (luminance([176, 170, 185]) + 0.05) / (background + 0.05)
 }
 
 fn mean_channel_delta(

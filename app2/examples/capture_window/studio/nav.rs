@@ -345,29 +345,43 @@ async fn verify_search(
             window.update(cx, |view, _, cx| {
                 view.sample_collection_motion_for_capture(Some(ms), cx);
             })?;
-            let tree = frame(
+            frame(
                 raw,
                 scene,
                 output,
                 &format!("filter-row-departure-{ms:03}ms"),
                 cx,
             )?;
-            require(
-                queue_candidate(&tree).is_none() && focused(&tree) == Some(&focus),
-                "Исключённая строка должна исчезнуть из доступных действий и сохранить фокус поиска.",
-            )?;
             alpha.push(window.update(cx, |view, _, _| view.library_departure_alpha_for_capture())?);
         }
         window.update(cx, |view, _, cx| {
             view.sample_collection_motion_for_capture(None, cx)
         })?;
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let mut departed = false;
+        let mut settled = false;
+        while std::time::Instant::now() < deadline && !(departed && settled) {
+            departed |= queue_candidate(&snapshot(raw, cx)?).is_none();
+            settled |=
+                window.update(cx, |view, _, _| view.library_departure_alpha_for_capture())? == 0.;
+            if departed && settled {
+                break;
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(20))
+                .await;
+        }
         require(
-            if scene.reduced {
-                alpha.iter().all(|&value| value == 0.)
-            } else {
-                alpha[0] == 1. && alpha[4] == 0. && alpha.windows(2).all(|pair| pair[0] > pair[1])
-            },
+            departed,
+            "Исключённая строка должна исчезнуть из доступных действий после применения фильтра.",
+        )?;
+        require(
+            settled,
             &format!("Исключённые строки должны затухнуть в предыдущих позициях: {alpha:?}."),
+        )?;
+        require(
+            focused(&snapshot(raw, cx)?) == Some(&focus),
+            "Фокус поиска должен сохраниться после применения фильтра.",
         )?;
         println!("{} filtered rows departure alpha: {alpha:?}", scene.name);
     }

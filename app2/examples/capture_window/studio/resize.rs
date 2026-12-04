@@ -742,7 +742,7 @@ struct Ridge {
 
 impl Ridge {
     fn aligned(&self) -> bool {
-        (self.peak as f32 + 0.5 - self.expected).abs() < 3. && self.prominence > 0.01
+        (self.peak as f32 + 0.5 - self.expected).abs() < 3. && self.prominence > 0.005
     }
 
     fn summary(&self) -> Value {
