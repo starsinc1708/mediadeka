@@ -417,13 +417,9 @@ fn revoked_playlist_scope_rejects_stale_click_and_failed_replacement() {
         .unwrap();
     cx.run_until_parked();
     let span = cover_span(("library", &first));
-    let card = raw
-        .update(&mut cx, |_, window, cx| {
-            window.draw(cx).clear(cx);
-            window.rendered_span(span).unwrap().center()
-        })
-        .unwrap();
-    raw.update(&mut cx, |_, window, cx| {
+    raw.update(&mut cx, |root, window, cx| {
+        window.draw(cx).clear(cx);
+        let card = window.rendered_span(span).unwrap().center();
         window.dispatch_event(
             MouseDownEvent {
                 button: MouseButton::Left,
@@ -434,10 +430,7 @@ fn revoked_playlist_scope_rejects_stale_click_and_failed_replacement() {
             .to_platform_input(),
             cx,
         );
-    })
-    .unwrap();
-    window
-        .update(&mut cx, |view, _, cx| {
+        root.downcast::<MainView>().unwrap().update(cx, |view, cx| {
             let library = &mut view.music.collections;
             let actions = library.library_action_token();
             let distant = request(library, 256..280);
@@ -461,11 +454,11 @@ fn revoked_playlist_scope_rejects_stale_click_and_failed_replacement() {
             assert!(library.location.sources.is_empty());
             assert!(library.row_rank(&first).is_none());
             view.rebuild_active_library(cx);
-        })
-        .unwrap();
-
-    raw.update(&mut cx, |_, window, cx| {
-        assert!(window.rendered_span(span).is_some());
+        });
+        assert_eq!(
+            window.rendered_span(span).map(|bounds| bounds.center()),
+            Some(card)
+        );
         window.dispatch_event(
             MouseUpEvent {
                 button: MouseButton::Left,
