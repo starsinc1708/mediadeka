@@ -573,6 +573,7 @@ impl MainView {
         let child = matches!(level, PopupLevel::Side | PopupLevel::Inline);
         let likes = child && matches!(menu.submenu, Some(TrackSubmenu::Likes { .. }));
         let like_status = likes.then(|| self.track_like_status()).flatten();
+        let pinned = child && matches!(&menu.submenu, Some(TrackSubmenu::Playlists(_)));
         let focused = active && self.playlist.menu_focus.is_focused(window);
         let count = items.len();
         let cursor = if active {
@@ -587,6 +588,7 @@ impl MainView {
             None
         };
         let keyboard_actions = actions.clone();
+        let layout = if pinned { layout.pinned() } else { layout };
         layout
             .frame(
                 if likes {
@@ -606,10 +608,12 @@ impl MainView {
                 material,
             )
             .when(active, |panel| panel.track_focus(&self.playlist.menu_focus))
-            .track_scroll(if child {
-                &menu.submenu_scroll
-            } else {
-                &menu.scroll
+            .when(!pinned, |panel| {
+                panel.track_scroll(if child {
+                    &menu.submenu_scroll
+                } else {
+                    &menu.scroll
+                })
             })
             .when_some(
                 match (&menu.submenu, child) {
@@ -651,113 +655,150 @@ impl MainView {
                         .child(tr!("playlist.no-actions")),
                 )
             })
-            .children(items.into_iter().enumerate().map(|(index, item)| {
-                if let Command::LikeChoice { choice, .. } = item.command {
-                    return self.track_like_row(choice, layout, index == cursor && focused, cx);
-                }
-                let actions = actions.clone();
-                let id: ElementId = match (menu.kind, &item.command) {
-                    (_, Command::TrackRadio | Command::LibraryRadioMenu) => {
-                        "track-radio-action".into()
-                    }
-                    (_, Command::LibraryRadio(provider)) => {
-                        format!("track-radio-{}", provider.as_str()).into()
-                    }
-                    (_, Command::LibraryPlaylists) => "track-playlist-action".into(),
-                    (_, Command::SetLocalMembership { id, .. }) => {
-                        format!("track-playlist-local-{id}").into()
-                    }
-                    (_, Command::LibraryQueue { next: false }) => "library-track-enqueue".into(),
-                    (_, Command::LibraryQueue { next: true }) => "library-track-next".into(),
-                    (_, Command::LibraryLikeDestinations) => {
-                        "library-track-like-destinations".into()
-                    }
-                    (_, Command::Import(ImportPaths::Files)) => "playlist-import-files".into(),
-                    (_, Command::Import(ImportPaths::Folder)) => "playlist-import-folder".into(),
-                    (_, Command::Import(ImportPaths::M3u)) => "playlist-import-m3u".into(),
-                    (_, Command::ExportLocalPlaylist(_)) => "playlist-export-m3u8".into(),
-                    (_, Command::Density(density)) => {
-                        format!("playlist-density-{}", density.as_str()).into()
-                    }
-                    (MenuKind::LibraryTrack(row), Command::Navigate(_)) => {
-                        format!("library-open-track-{row}").into()
-                    }
-                    _ => ("playlist-menu-action", index).into(),
-                };
-                let pointed = index == cursor;
-                let submenu = item.command.opens_submenu();
-                let expanded = !active && pointed;
-                let enabled = item.command.enabled();
-                let membership = matches!(item.command, Command::SetLocalMembership { .. });
-                let checked = match item.command {
-                    Command::Density(density) => Some(self.track_density == density),
-                    Command::SetLocalMembership { present, .. } => Some(!present),
-                    _ => None,
-                };
-                let label = match item.command {
-                    Command::SetLocalMembership { present: true, .. } => {
-                        trf!("playlist.membership.add-track", title = item.title).into()
-                    }
-                    Command::SetLocalMembership { present: false, .. } => {
-                        trf!("playlist.membership.remove-track", title = item.title).into()
-                    }
-                    _ => item.title.clone(),
-                };
-                let row = button(id, label, 400 + index as isize)
-                    .tab_stop(false)
-                    .role(if membership {
-                        Role::MenuItemCheckBox
-                    } else {
-                        Role::MenuItem
-                    })
-                    .when(pointed && focused, |row| row.aria_active_descendant())
-                    .when_some(checked, |row, checked| {
-                        if membership {
-                            row.aria_toggled(Toggled::from(checked))
-                        } else {
-                            row.aria_selected(checked)
-                        }
-                    })
-                    .when(!enabled, |row| row.opacity(0.55).cursor_default());
-                let row =
-                    overlay::menu_item(row, layout, material, pointed && (focused || !active));
-                let row = row.when(checked.is_none(), |row| match &item.command {
-                    Command::LibraryRadio(provider) => {
-                        row.child(crate::ui::assets::provider_mark(*provider, 16.))
-                    }
-                    _ => row.child(overlay::menu_icon(item.glyph)),
-                });
-                let rule = overlay::menu_colors(material).1;
+            .child(
                 div()
-                    .when(item.separator, |group| group.child(layout.rule(rule)))
-                    .child(
-                        overlay::menu_value(row, item.title, checked == Some(true))
-                            .when(submenu, |row| {
-                                let glyph = if pointed
-                                    && matches!(level, PopupLevel::Parent { opens_left: true })
-                                {
-                                    IconName::ChevronLeft
-                                } else {
-                                    IconName::ChevronRight
-                                };
-                                row.child(overlay::menu_icon(glyph))
+                    .id(if likes {
+                        "like-destinations-body"
+                    } else if level == PopupLevel::Side {
+                        "playlist-submenu-body"
+                    } else {
+                        "playlist-menu-body"
+                    })
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .when(pinned, |body| {
+                        body.flex_1()
+                            .overflow_y_scroll()
+                            .track_scroll(&menu.submenu_scroll)
+                    })
+                    .children(items.into_iter().enumerate().map(|(index, item)| {
+                        if let Command::LikeChoice { choice, .. } = item.command {
+                            return self.track_like_row(
+                                choice,
+                                layout,
+                                index == cursor && focused,
+                                cx,
+                            );
+                        }
+                        let actions = actions.clone();
+                        let id: ElementId = match (menu.kind, &item.command) {
+                            (_, Command::TrackRadio | Command::LibraryRadioMenu) => {
+                                "track-radio-action".into()
+                            }
+                            (_, Command::LibraryRadio(provider)) => {
+                                format!("track-radio-{}", provider.as_str()).into()
+                            }
+                            (_, Command::LibraryPlaylists) => "track-playlist-action".into(),
+                            (_, Command::SetLocalMembership { id, .. }) => {
+                                format!("track-playlist-local-{id}").into()
+                            }
+                            (_, Command::LibraryQueue { next: false }) => {
+                                "library-track-enqueue".into()
+                            }
+                            (_, Command::LibraryQueue { next: true }) => {
+                                "library-track-next".into()
+                            }
+                            (_, Command::LibraryLikeDestinations) => {
+                                "library-track-like-destinations".into()
+                            }
+                            (_, Command::Import(ImportPaths::Files)) => {
+                                "playlist-import-files".into()
+                            }
+                            (_, Command::Import(ImportPaths::Folder)) => {
+                                "playlist-import-folder".into()
+                            }
+                            (_, Command::Import(ImportPaths::M3u)) => "playlist-import-m3u".into(),
+                            (_, Command::ExportLocalPlaylist(_)) => "playlist-export-m3u8".into(),
+                            (_, Command::Density(density)) => {
+                                format!("playlist-density-{}", density.as_str()).into()
+                            }
+                            (MenuKind::LibraryTrack(row), Command::Navigate(_)) => {
+                                format!("library-open-track-{row}").into()
+                            }
+                            _ => ("playlist-menu-action", index).into(),
+                        };
+                        let pointed = index == cursor;
+                        let submenu = item.command.opens_submenu();
+                        let expanded = !active && pointed;
+                        let enabled = item.command.enabled();
+                        let membership = matches!(item.command, Command::SetLocalMembership { .. });
+                        let checked = match item.command {
+                            Command::Density(density) => Some(self.track_density == density),
+                            Command::SetLocalMembership { present, .. } => Some(!present),
+                            _ => None,
+                        };
+                        let label = match item.command {
+                            Command::SetLocalMembership { present: true, .. } => {
+                                trf!("playlist.membership.add-track", title = item.title).into()
+                            }
+                            Command::SetLocalMembership { present: false, .. } => {
+                                trf!("playlist.membership.remove-track", title = item.title).into()
+                            }
+                            _ => item.title.clone(),
+                        };
+                        let row = button(id, label, 400 + index as isize)
+                            .tab_stop(false)
+                            .role(if membership {
+                                Role::MenuItemCheckBox
+                            } else {
+                                Role::MenuItem
                             })
-                            .when(enabled, |row| {
-                                let activate = cx.listener(move |view, _, window, cx| {
-                                    if view.accepts_library_action(actions.as_ref()) {
-                                        view.execute_menu(item.command.clone(), window, cx);
-                                    }
-                                });
-                                if submenu {
-                                    row.on_toggle(expanded, activate)
+                            .when(pointed && focused, |row| row.aria_active_descendant())
+                            .when_some(checked, |row, checked| {
+                                if membership {
+                                    row.aria_toggled(Toggled::from(checked))
                                 } else {
-                                    row.on_activate(activate)
+                                    row.aria_selected(checked)
                                 }
-                            }),
-                    )
-                    .into_any_element()
-            }))
-            .children(like_status)
+                            })
+                            .when(!enabled, |row| row.opacity(0.55).cursor_default());
+                        let row = overlay::menu_item(
+                            row,
+                            layout,
+                            material,
+                            pointed && (focused || !active),
+                        );
+                        let row = row.when(checked.is_none(), |row| match &item.command {
+                            Command::LibraryRadio(provider) => {
+                                row.child(crate::ui::assets::provider_mark(*provider, 16.))
+                            }
+                            _ => row.child(overlay::menu_icon(item.glyph)),
+                        });
+                        let rule = overlay::menu_colors(material).1;
+                        div()
+                            .when(item.separator, |group| group.child(layout.rule(rule)))
+                            .child(
+                                overlay::menu_value(row, item.title, checked == Some(true))
+                                    .when(submenu, |row| {
+                                        let glyph = if pointed
+                                            && matches!(
+                                                level,
+                                                PopupLevel::Parent { opens_left: true }
+                                            ) {
+                                            IconName::ChevronLeft
+                                        } else {
+                                            IconName::ChevronRight
+                                        };
+                                        row.child(overlay::menu_icon(glyph))
+                                    })
+                                    .when(enabled, |row| {
+                                        let activate = cx.listener(move |view, _, window, cx| {
+                                            if view.accepts_library_action(actions.as_ref()) {
+                                                view.execute_menu(item.command.clone(), window, cx);
+                                            }
+                                        });
+                                        if submenu {
+                                            row.on_toggle(expanded, activate)
+                                        } else {
+                                            row.on_activate(activate)
+                                        }
+                                    }),
+                            )
+                            .into_any_element()
+                    }))
+                    .children(like_status),
+            )
     }
 
     fn playlist_menu_key(

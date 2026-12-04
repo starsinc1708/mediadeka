@@ -325,6 +325,7 @@ pub(in crate::ui) struct MenuLayout {
     padding: f32,
     width: f32,
     max_height: Option<Pixels>,
+    scroll: bool,
 }
 
 impl MenuLayout {
@@ -340,11 +341,17 @@ impl MenuLayout {
             width: width.min(f32::from(viewport.width - px(2. * WINDOW_INSET)).max(1.)),
             viewport,
             max_height: None,
+            scroll: true,
         }
     }
 
     pub(in crate::ui) fn with_max_height(mut self, height: Pixels) -> Self {
         self.max_height = Some(height);
+        self
+    }
+
+    pub(in crate::ui) fn pinned(mut self) -> Self {
+        self.scroll = false;
         self
     }
 
@@ -368,7 +375,7 @@ impl MenuLayout {
             .shadow_lg()
             .flex()
             .flex_col()
-            .overflow_y_scroll();
+            .when(self.scroll, |panel| panel.overflow_y_scroll());
         menu_surface(panel, material)
     }
 
@@ -1161,6 +1168,7 @@ mod tests {
             padding: MENU_PADDING,
             width: 235.,
             max_height: None,
+            scroll: true,
         };
         let high_trigger = Bounds::new(point(px(560.), px(330.)), size(px(168.), px(32.)));
         let above = layout.geometry(high_trigger, true, (4, 0));
