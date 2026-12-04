@@ -28,6 +28,7 @@ pub(in crate::ui) struct IntegrationControls {
 
 type PreferenceToggle = fn(&mut Preferences) -> &mut bool;
 const LINK_TAB_ORDERS: [isize; Service::ALL.len()] = [750, 760];
+const LISTENBRAINZ_SETTINGS: &str = "https://listenbrainz.org/settings/";
 
 impl IntegrationControls {
     pub(in crate::ui) fn refresh_language(&self, cx: &mut Context<MainView>) {
@@ -301,6 +302,9 @@ impl MainView {
                     .flex()
                     .flex_wrap()
                     .gap(px(8.))
+                    .when(prompt && service == Service::ListenBrainz, |actions| {
+                        actions.child(listenbrainz_token_action(order + 1, interactive, glass))
+                    })
                     .when(!pending, |actions| {
                         actions.child(
                             action(
@@ -600,4 +604,61 @@ fn action(
         )
         .size(Size::Xs)
         .disabled(!interactive)
+}
+
+fn listenbrainz_token_action(order: isize, interactive: bool, glass: Material) -> Button {
+    action(
+        "settings-listenbrainz-get-token",
+        crate::tr!("settings.integration.listenbrainz-get-token"),
+        order,
+        interactive,
+        glass,
+        ControlVariant::TextAction,
+    )
+    .on_click(|_, _, cx| cx.open_url(LISTENBRAINZ_SETTINGS))
+}
+
+#[cfg(all(test, feature = "capture"))]
+mod tests {
+    use gpui::{Modifiers, Render, TestAppContext, VisualTestContext};
+
+    use super::*;
+
+    struct TokenAction;
+
+    impl Render for TokenAction {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .flex()
+                .justify_center()
+                .items_center()
+                .child(listenbrainz_token_action(
+                    761,
+                    true,
+                    crate::ui::design_system::controls::material(cx),
+                ))
+        }
+    }
+
+    #[test]
+    fn listenbrainz_get_token_opens_the_official_settings_on_click() {
+        let mut cx = TestAppContext::single();
+        let window = cx.add_window(|_, cx| {
+            crate::ui::theme::install(cx);
+            TokenAction
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.opened_url(), None);
+        let mut visual = VisualTestContext::from_window(window.into(), &cx);
+        let center = visual.update(|window, _| {
+            let viewport = window.viewport_size();
+            gpui::point(viewport.width * 0.5, viewport.height * 0.5)
+        });
+        visual.simulate_click(center, Modifiers::default());
+        assert_eq!(
+            cx.opened_url().as_deref(),
+            Some("https://listenbrainz.org/settings/")
+        );
+    }
 }

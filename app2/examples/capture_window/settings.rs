@@ -55,6 +55,7 @@ const DISCORD: &str = "settings-discord-enabled";
 const DISCORD_BUILT_IN_ID: &str = "1578340186385940491";
 const LASTFM: &str = "settings-lastfm-enabled";
 const LISTENBRAINZ: &str = "settings-listenbrainz-enabled";
+const LISTENBRAINZ_GET_TOKEN: &str = "settings-listenbrainz-get-token";
 const LYRICS_PROFILE: &str = "MEDIADEKA_SETTINGS_LYRICS_REOPEN_PROFILE";
 const LYRICS_FONTS: [&str; 3] = ["default", "system-sans", "serif"];
 const LYRICS_SIZES: [&str; 3] = ["small", "standard", "large"];
@@ -890,6 +891,16 @@ async fn capture_listening_settings(
             from_bottom,
             cx,
         )?;
+        if service == "listenbrainz" {
+            let aria = &require_node(&tree, LISTENBRAINZ_GET_TOKEN)?["aria"];
+            if aria["role"] != "Button" || aria["disabled"] == true {
+                return Err(io::Error::other("GPUI: кнопка получения токена недоступна.").into());
+            }
+        } else if node(&tree, LISTENBRAINZ_GET_TOKEN).is_some() {
+            return Err(
+                io::Error::other("GPUI: ссылка ListenBrainz видна в форме Last.fm.").into(),
+            );
+        }
         for field in fields {
             let id = format!("settings-{service}-{field}");
             let aria = &require_node(&tree, &id)?["aria"];
@@ -906,6 +917,11 @@ async fn capture_listening_settings(
             tree.as_deref()
                 .ok_or_else(|| io::Error::other("Дерево GPUI отсутствует."))?,
         )?;
+        if node(&tree, LISTENBRAINZ_GET_TOKEN).is_some() {
+            return Err(
+                io::Error::other("GPUI: ссылка ListenBrainz осталась после отмены.").into(),
+            );
+        }
         let focus = tree["gpui_focus"].as_str();
         let expected = format!("Name(\"settings-{service}-connect\")");
         if !focus.is_some_and(|id| tree["nodes"][id]["element_id"] == expected) {
