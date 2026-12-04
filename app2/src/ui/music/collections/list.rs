@@ -864,7 +864,7 @@ impl MainView {
             .then(|| {
                 self.music_queue_button(
                     format!("library-queue-{index}"),
-                    order + 2,
+                    order + 1,
                     &activation,
                     cx,
                 )
@@ -1123,7 +1123,7 @@ impl MainView {
                         .children(table_queue)
                         .child(self.like_control_with_mark(
                             SharedString::from(format!("library-like-{index}")),
-                            order + 1,
+                            order + 2,
                             key,
                             track,
                             liked.as_slice(),

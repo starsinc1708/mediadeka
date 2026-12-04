@@ -1487,6 +1487,7 @@ impl PlayerBar {
             true,
             self.queue_active,
         )
+        .toggled(self.queue_active)
         .track_focus(&self.queue_focus)
         .on_click(cx.listener(|_, _, _, cx| cx.emit(QueueRequested)));
         let lyrics = compact_control(
@@ -1497,6 +1498,7 @@ impl PlayerBar {
             true,
             self.lyrics_active,
         )
+        .toggled(self.lyrics_active)
         .on_click(cx.listener(|_, _, _, cx| cx.emit(LyricsRequested)));
         let inspector = (!self.listening_presentation).then(|| {
             compact_control(
@@ -1507,6 +1509,7 @@ impl PlayerBar {
                 self.current().is_some(),
                 self.inspector_active,
             )
+            .toggled(self.inspector_active)
             .when(self.current().is_some(), |button| {
                 button.on_click(cx.listener(|_, _, _, cx| cx.emit(TrackRequested)))
             })

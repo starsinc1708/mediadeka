@@ -495,7 +495,7 @@ impl LibraryGeneration {
 
     pub(crate) fn track_queue(
         &self,
-        selected: usize,
+        selected: Option<usize>,
         cancelled: &AtomicBool,
     ) -> Result<Option<(Vec<QueueEntry>, usize)>, StoreError> {
         let mut entries = Vec::new();
@@ -513,8 +513,8 @@ impl LibraryGeneration {
                 if !can_resolve(playlist, track) {
                     continue;
                 }
-                if rank == selected {
-                    current = Some(entries.len());
+                if selected.is_none_or(|selected| selected == rank) {
+                    current.get_or_insert(entries.len());
                 }
                 entries.push(QueueEntry {
                     playlist: playlist.clone(),

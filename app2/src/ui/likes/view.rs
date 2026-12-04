@@ -422,7 +422,7 @@ impl MainView {
             (_, State::Unmatched) => (tr!("likes.find-track"), None),
             (_, State::Error(_)) => (tr!("likes.source-unavailable"), None),
         };
-        let caption = match (pending, retry) {
+        let caption = match (pending, retry.as_deref()) {
             (Some(_), Some(retry)) => SharedString::from(retry),
             _ => SharedString::from(caption),
         };
@@ -493,7 +493,7 @@ impl MainView {
                     .gap(px(6.))
                     .text_size(px(if submenu.is_some() { 12. } else { 13. }))
                     .when(liked.is_some(), |side| side.child(like_mark(liked)))
-                    .when(liked.is_none(), |side| {
+                    .when(liked.is_none() || retry.is_some(), |side| {
                         side.child(div().text_color(secondary()).child(caption))
                     }),
             )

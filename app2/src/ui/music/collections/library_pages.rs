@@ -376,6 +376,7 @@ impl Library {
             pages.candidate = None;
             pages.actions = Arc::new(());
             pages.current = Some(request.generation.clone());
+            pages.library_queue = None;
             pages.restored_anchor = page.anchor;
             self.install_projected_results(
                 request.generation.results.clone(),
@@ -476,7 +477,7 @@ impl MainView {
         let task = cx.spawn_in(window, async move |view, cx| {
             let check = token.clone();
             let result = crate::runtime::database()
-                .spawn(move || generation.track_queue(rank, &check))
+                .spawn(move || generation.track_queue(Some(rank), &check))
                 .await;
             let _ = view.update_in(cx, |view, window, cx| {
                 let library = &mut view.music.collections;
@@ -598,15 +599,26 @@ impl MainView {
         let token = cancelled.clone();
         let task = cx.spawn(async move |view, cx| {
             let check = token.clone();
+            let expected = generation.clone();
             let result = crate::runtime::database()
-                .spawn(move || generation.track_queue(0, &check))
+                .spawn(move || generation.track_queue(None, &check))
                 .await;
             let _ = view.update(cx, |view, cx| {
+                let playback_revision = view.player.read(cx).queue_playback_revision();
                 let library = &mut view.music.collections;
+                let current = library.library_pages.as_ref().is_some_and(|pages| {
+                    pages
+                        .current
+                        .as_ref()
+                        .is_some_and(|current| Arc::ptr_eq(current, &expected))
+                });
+                if !current {
+                    return;
+                }
                 let Some(action) = library
                     .library_pages
                     .as_mut()
-                    .and_then(|pages| pages.finish_group_playback(&token, revision))
+                    .and_then(|pages| pages.finish_group_playback(&token, playback_revision))
                 else {
                     return;
                 };
