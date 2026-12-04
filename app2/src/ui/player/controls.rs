@@ -20,7 +20,7 @@ use crate::ui::{
 
 // Match the large play button in the transport row.
 pub(super) const LISTENING_COVER_ORDER: isize = 599;
-const LISTENING_TOOL_ORDER: isize = 612;
+const LISTENING_TOOL_ORDER: isize = 613;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::ui) enum ControlKind {

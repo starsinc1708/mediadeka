@@ -76,7 +76,10 @@ use workspace::Workspace;
 #[cfg(all(test, windows))]
 pub(crate) use autoplay::acceptance::check_automatic_queue;
 #[cfg(feature = "capture")]
-pub use playlist::acceptance::{seed_playlist_capture, seed_playlist_source_capture};
+pub use playlist::acceptance::{
+    seed_playlist_capture, seed_playlist_capture_silence, seed_playlist_source_capture,
+    write_capture_silence,
+};
 
 const TITLE: &str = "Mediadeka";
 const INITIAL_SIZE: (f32, f32) = (1100., 700.);

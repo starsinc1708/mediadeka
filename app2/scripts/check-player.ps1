@@ -1,13 +1,14 @@
 param(
     [string]$Executable = "$PSScriptRoot/../target/debug/mediadeka.exe",
     [string]$CaptureExecutable = "$PSScriptRoot/../target/debug/examples/capture-window.exe",
-    [string]$Media = "$PSScriptRoot/../target/acceptance/playlist-page/fixtures/Awake.wav",
+    [string]$Media,
     [string]$Evidence = "$PSScriptRoot/../target/acceptance/player/uia"
 )
 
 $ErrorActionPreference = 'Stop'
 $capture = (Resolve-Path -LiteralPath $CaptureExecutable).Path
-$mediaPath = (Resolve-Path -LiteralPath $Media).Path
+$mediaArguments = @()
+if ($Media) { $mediaArguments = @((Resolve-Path -LiteralPath $Media).Path) }
 $temp = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('mediadeka-player-' + [Guid]::NewGuid()))
 $processes = @()
 
@@ -60,7 +61,7 @@ public static class MediadekaPlayerProbe {
 }
 
 try {
-    & $capture --seed-playlist $temp.FullName $mediaPath
+    & $capture --seed-playlist $temp.FullName @mediaArguments
     if ($LASTEXITCODE -ne 0) { throw 'Не удалось создать локальный плейлист для проверки.' }
 
     # Reuse the same window discovery and UI Automation primitives as the music-page scenarios.

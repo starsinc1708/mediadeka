@@ -31,8 +31,12 @@ sources:
   - app2/src/providers/yandex/ai_credits.rs
   - app2/src/storage/antislop.rs
   - app2/scripts/check-native-e2e.ps1
+  - app2/scripts/check-player.ps1
   - app2/scripts/check-playlist-window.ps1
   - app2/scripts/check-sonora-controls.ps1
+  - app2/src/ui/playlist/acceptance.rs
+  - app2/examples/capture_window/playlist.rs
+  - app2/examples/capture_window/player.rs
   - app2/scripts/window-uia-search.ps1
   - app2/src/music/library/index/sql_projection_tests.rs
   - app2/src/music/library/index/smart/tests.rs
@@ -537,6 +541,27 @@ PCM-файл без вывода звука на аудиоустройство.
   отключение и offline-кэш. `-TestExecutable` позволяет использовать уже
   собранный тестовый бинарник; `-PlaylistRecovery` отдельно проверяет
   воспроизведение и восстановление снимка плейлиста.
+
+## Фикстуры сценариев захвата
+
+Каталог `target/acceptance/` не хранится в Git: файлы там — результат прошлых
+прогонов. Поэтому сценарии плеера, плейлиста и правой панели не принимают
+готовые звуковые файлы из этого каталога как обязательный вход.
+
+- `capture-window --seed-playlist <профиль> [<WAV> | <площадка>]` создаёт
+  временный профиль и локальный плейлист на 1 000 позиций. Без второго
+  аргумента сценарий сам пишет короткий моно PCM WAV `Awake.wav` в профиль
+  (`seed_playlist_capture_silence`, `write_capture_silence`). Явно переданный
+  отсутствующий файл отклоняется сообщением с путём, а не голым `os error 3`.
+- `--player <кадры> [<WAV> [<каталог кэша artwork>]]` без необязательных
+  аргументов берёт тот же сгенерированный WAV и кладёт яркую обложку в кэш
+  профиля через общий `seed_cover`, поэтому воспроизведение и ожидание
+  яркой обложки проходят на чистом профиле без ручной подготовки.
+- `check-player.ps1`, `check-playlist-window.ps1` и `check-sonora-controls.ps1`
+  передают `-Media`/`-Wave` только когда параметр задан явно; по умолчанию
+  плейлист сеется без входного файла.
+- Регрессия входит в библиотечные тесты:
+  `ui::playlist::acceptance::tests::silence_seed_creates_the_capture_playlist_without_an_input_file`.
 
 ## Google Cast на Android
 

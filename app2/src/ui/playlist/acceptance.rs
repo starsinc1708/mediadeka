@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{fs, io, path::Path};
 
 use gpui::{Bounds, Context, Pixels, Window, point, px};
 
@@ -21,6 +21,35 @@ pub fn seed_playlist_capture(profile: &Path, files: &[std::path::PathBuf]) -> gp
     Ok(store.create_local_playlist(CAPTURE_PLAYLIST_NAME, files)?)
 }
 
+pub fn seed_playlist_capture_silence(profile: &Path) -> gpui::Result<i64> {
+    let wav = profile.join(CAPTURE_SILENCE_FILE);
+    write_capture_silence(&wav)?;
+    seed_playlist_capture(profile, &vec![wav; CAPTURE_QUEUE_LENGTH])
+}
+
+pub fn write_capture_silence(path: &Path) -> io::Result<()> {
+    let samples = 80_000u32;
+    let data_len = samples * 2;
+    let mut bytes = Vec::with_capacity(44 + data_len as usize);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&8_000u32.to_le_bytes());
+    bytes.extend_from_slice(&16_000u32.to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_len.to_le_bytes());
+    bytes.resize(44 + data_len as usize, 0);
+    if let Some(directory) = path.parent() {
+        fs::create_dir_all(directory)?;
+    }
+    fs::write(path, bytes)
+}
+
 pub fn seed_playlist_source_capture(profile: &Path, provider: ProviderId) -> gpui::Result<()> {
     let store = Store::open(profile)?;
     let account = store
@@ -34,6 +63,8 @@ pub fn seed_playlist_source_capture(profile: &Path, provider: ProviderId) -> gpu
 
 const CAPTURE_PLAYLIST_NAME: &str =
     "Ночной кодинг и музыка для длинного маршрута домой по пустым улицам города";
+const CAPTURE_SILENCE_FILE: &str = "Awake.wav";
+const CAPTURE_QUEUE_LENGTH: usize = 1_000;
 
 impl MainView {
     pub fn open_local_playlist_for_capture(
@@ -307,5 +338,20 @@ impl MainView {
         let (track, thumb_y) =
             ScrollSurface::VirtualList(list.clone()).track_for_capture(chrome)?;
         Some((track, thumb_y, list.is_scrollbar_dragging()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn silence_seed_creates_the_capture_playlist_without_an_input_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = directory.path().join("profile");
+        let id = seed_playlist_capture_silence(&profile).unwrap();
+        assert!(id > 0);
+        assert!(profile.join(CAPTURE_SILENCE_FILE).is_file());
+        assert!(profile.join("mediadeka.sqlite3").is_file());
     }
 }

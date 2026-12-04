@@ -1,7 +1,7 @@
 ﻿param(
     [string]$Executable = "$PSScriptRoot/../target/debug/mediadeka.exe",
     [string]$Capture = "$PSScriptRoot/../target/debug/examples/capture-window.exe",
-    [string]$Wave = "$PSScriptRoot/../target/acceptance/playlist-page/fixtures/Awake.wav",
+    [string]$Wave,
     [string]$Evidence = "$PSScriptRoot/../target/acceptance/sonora-controls/uia"
 )
 
@@ -128,7 +128,9 @@ $previousProfile = $env:MEDIADEKA_PROFILE_DIR
 $process = $null
 $window = [IntPtr]::Zero
 try {
-    $fixtureId = & $Capture --seed-playlist $profile $Wave
+    $waveArguments = @()
+    if ($Wave) { $waveArguments = @($Wave) }
+    $fixtureId = & $Capture --seed-playlist $profile @waveArguments
     if ($LASTEXITCODE -ne 0 -or $fixtureId -notmatch '^\d+$') { throw 'Unable to seed isolated profile.' }
     $env:MEDIADEKA_PROFILE_DIR = $profile
     $process = Start-Process -FilePath $Executable -PassThru -WindowStyle Hidden

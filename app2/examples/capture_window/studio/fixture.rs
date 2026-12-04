@@ -98,7 +98,12 @@ pub(super) fn seed(profile: &Path, extended_playback: bool) -> gpui::Result<()> 
     )
 }
 
-fn seed_cover(profile: &Path, name: &str, url: &str, pixels: image::RgbImage) -> gpui::Result<()> {
+pub(crate) fn seed_cover(
+    profile: &Path,
+    name: &str,
+    url: &str,
+    pixels: image::RgbImage,
+) -> gpui::Result<()> {
     let cover = profile.join(format!("{name}.cover"));
     // The artwork cache wraps PNG bytes with the format tag 2.
     let mut encoded = Cursor::new(vec![2]);

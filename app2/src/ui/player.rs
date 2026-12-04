@@ -1494,7 +1494,7 @@ impl PlayerBar {
             "player-lyrics",
             crate::tr!("player.lyrics"),
             IconName::Captions,
-            611,
+            612,
             true,
             self.lyrics_active,
         )
@@ -1505,7 +1505,7 @@ impl PlayerBar {
                 "player-track-inspector",
                 crate::tr!("player.track-info"),
                 IconName::Info,
-                610,
+                611,
                 self.current().is_some(),
                 self.inspector_active,
             )

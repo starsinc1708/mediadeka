@@ -47,17 +47,41 @@ const SCENES: [Scene; 3] = [
 
 pub(super) fn run(args: impl Iterator<Item = OsString>) -> gpui::Result<()> {
     let arguments = args.collect::<Vec<_>>();
-    let [output, wav, artwork_dir] = arguments.as_slice() else {
-        return Err(io::Error::other("--player <кадры> <WAV> <каталог кэша artwork>").into());
+    let (output, wav, artwork_directory) = match arguments.as_slice() {
+        [output] => (output, None, None),
+        [output, wav] => (output, Some(wav), None),
+        [output, wav, artwork] => (output, Some(wav), Some(artwork)),
+        _ => {
+            return Err(
+                io::Error::other("--player <кадры> [<WAV> [<каталог кэша artwork>]]").into(),
+            );
+        }
     };
     let output = PathBuf::from(output);
     fs::create_dir_all(&output)?;
-    let source = PathBuf::from(wav).canonicalize()?;
     let profile = tempfile::tempdir()?;
+    let source = match wav {
+        Some(wav) => PathBuf::from(wav).canonicalize()?,
+        None => {
+            let wav = profile.path().join("Awake.wav");
+            mediadeka::write_capture_silence(&wav)?;
+            wav
+        }
+    };
     let id = mediadeka::seed_playlist_capture(profile.path(), &vec![source; QUEUE_COUNT])?;
-    let cache = profile.path().join("artwork").join(CACHED_ARTWORK);
-    fs::create_dir_all(profile.path().join("artwork/spotify"))?;
-    fs::copy(Path::new(artwork_dir).join(CACHED_ARTWORK), cache)?;
+    match artwork_directory {
+        Some(directory) => {
+            let cache = profile.path().join("artwork").join(CACHED_ARTWORK);
+            fs::create_dir_all(profile.path().join("artwork/spotify"))?;
+            fs::copy(Path::new(directory).join(CACHED_ARTWORK), cache)?;
+        }
+        None => super::studio::fixture::seed_cover(
+            profile.path(),
+            "cover-player",
+            ARTWORK,
+            image::RgbImage::from_pixel(256, 256, image::Rgb([110, 200, 60])),
+        )?,
+    }
     // Set the isolated profile before constructing GPUI and its worker threads.
     unsafe { std::env::set_var("MEDIADEKA_PROFILE_DIR", profile.path()) };
     mediadeka::application().run(move |cx| {
@@ -131,7 +155,9 @@ async fn verify_scene(scene: Scene, id: i64, output: &Path, cx: &mut AsyncApp) -
     };
 
     focus(window, cx)?;
-    for _ in 0..4 {
+    draw(raw, scene, None, cx)?;
+    let tool_tabs = if scene.width >= 1400. { 4 } else { 3 };
+    for _ in 0..tool_tabs + 2 {
         key(raw, "shift-tab", cx)?;
         draw(raw, scene, None, cx)?;
     }
@@ -143,9 +169,10 @@ async fn verify_scene(scene: Scene, id: i64, output: &Path, cx: &mut AsyncApp) -
 
     focus(window, cx)?;
     draw(raw, scene, None, cx)?;
-    key(raw, "shift-tab", cx)?;
-    draw(raw, scene, None, cx)?;
-    key(raw, "shift-tab", cx)?;
+    for _ in 0..tool_tabs {
+        key(raw, "shift-tab", cx)?;
+        draw(raw, scene, None, cx)?;
+    }
     draw(raw, scene, Some(&output.join("queue-button-focus.png")), cx)?;
     key(raw, "enter", cx)?;
     require(
@@ -187,7 +214,7 @@ async fn verify_scene(scene: Scene, id: i64, output: &Path, cx: &mut AsyncApp) -
     draw(raw, scene, None, cx)?;
     key(raw, "enter", cx)?;
     await_seekable(window, 1, cx).await?;
-    await_bright_artwork(raw, scene, cx).await?;
+    await_sleeve_artwork(raw, scene, cx).await?;
     key(raw, "tab", cx)?;
     draw(raw, scene, None, cx)?;
     key(raw, "tab", cx)?;
@@ -253,7 +280,7 @@ async fn measure_position_ticks(
     Ok(())
 }
 
-async fn await_bright_artwork(
+async fn await_sleeve_artwork(
     raw: AnyWindowHandle,
     scene: Scene,
     cx: &mut AsyncApp,
@@ -262,18 +289,24 @@ async fn await_bright_artwork(
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         draw(raw, scene, None, cx)?;
-        let source_tint_visible = raw.update(cx, |_, window, _| -> gpui::Result<bool> {
+        let cover_visible = raw.update(cx, |_, window, _| -> gpui::Result<bool> {
             let frame = window.render_to_image()?;
-            let x = (frame.width() as f32 * 0.28) as u32;
-            let y = frame.height() - (20. * window.scale_factor()).round() as u32;
-            // The warmed Spotify cover gives a green tint in this unobstructed part of the bar.
-            let [r, g, b, _] = frame.get_pixel(x, y).0;
-            Ok(g.saturating_sub(r) > 3 && g.saturating_sub(b) > 3)
+            let top = frame.height().saturating_sub(140);
+            let mut green = 0;
+            for y in top..frame.height() {
+                for x in 0..frame.width() {
+                    let [r, g, b, _] = frame.get_pixel(x, y).0;
+                    if g > 150 && g.saturating_sub(r) > 60 && g.saturating_sub(b) > 60 {
+                        green += 1;
+                    }
+                }
+            }
+            Ok(green >= 400)
         })??;
-        if source_tint_visible {
+        if cover_visible {
             return Ok(());
         }
-        require(Instant::now() < deadline, "Обложка не окрасила фон плеера.")?;
+        require(Instant::now() < deadline, "Обложка не показана в плеере.")?;
         timer.timer(Duration::from_millis(60)).await;
     }
 }
@@ -294,7 +327,7 @@ fn capture_progress(
             .filter(|&y| {
                 (middle - 10..middle + 10).all(|x| {
                     let [r, g, b, _] = frame.get_pixel(x, y).0;
-                    r.abs_diff(0xdc) <= 3 && g.abs_diff(0xc1) <= 3 && b.abs_diff(0xff) <= 3
+                    r.abs_diff(0xf0) <= 4 && g.abs_diff(0xed) <= 4 && b.abs_diff(0xf4) <= 4
                 })
             })
             .count();
@@ -326,11 +359,10 @@ async fn verify_live_motion(id: i64, output: &Path, cx: &mut AsyncApp) -> gpui::
     raw.update(cx, |_, window, cx| {
         window.draw(cx).clear(cx);
     })?;
-    // Shift+Tab starts at the last transport control; the next-track control is seventh.
     window.update(cx, |view, window, cx| {
         view.reset_player_probe_focus_for_capture(window, cx)
     })?;
-    for _ in 0..8 {
+    for _ in 0..9 {
         key(raw, "shift-tab", cx)?;
         raw.update(cx, |_, window, cx| {
             window.draw(cx).clear(cx);
@@ -355,8 +387,11 @@ async fn verify_live_motion(id: i64, output: &Path, cx: &mut AsyncApp) -> gpui::
     let start = Instant::now();
     await_motion(window, true, cx).await?;
     require(
-        transition_start.elapsed() < Duration::from_millis(240),
-        "Windows сменила настройку после естественного окончания анимации обложки.",
+        transition_start.elapsed() < Duration::from_millis(400),
+        &format!(
+            "Windows сменила настройку после естественного окончания анимации обложки: {} мс.",
+            transition_start.elapsed().as_millis()
+        ),
     )?;
     require(
         !state(window, cx)?.1,

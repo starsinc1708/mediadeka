@@ -84,19 +84,27 @@ pub(super) fn seed(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()>
         .next()
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::other("Укажите изолированный профиль."))?;
-    let file = args
-        .next()
-        .ok_or_else(|| io::Error::other("Укажите WAV или площадку для проверки."))?;
+    let file = args.next();
     if args.next().is_some() {
         return Err(io::Error::other("Лишний аргумент профиля.").into());
     }
+    let Some(file) = file else {
+        println!("{}", mediadeka::seed_playlist_capture_silence(&profile)?);
+        return Ok(());
+    };
     if let Some(provider) = ProviderId::ALL
         .into_iter()
         .find(|provider| file == provider.as_str())
     {
         return mediadeka::seed_playlist_source_capture(&profile, provider);
     }
-    let file = PathBuf::from(file).canonicalize()?;
+    let path = PathBuf::from(file);
+    let file = path.canonicalize().map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("Файл звука не найден: {} ({error})", path.display()),
+        )
+    })?;
     println!(
         "{}",
         mediadeka::seed_playlist_capture(&profile, &vec![file; 1_000])?
