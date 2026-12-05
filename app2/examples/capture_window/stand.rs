@@ -20,6 +20,7 @@ struct Log {
     allowed: AtomicUsize,
     base: AtomicUsize,
     appends: Mutex<Vec<(String, String)>>,
+    favorites: Mutex<Vec<(String, String)>>,
     playlist: Mutex<Vec<String>>,
     requests: Mutex<Vec<String>>,
 }
@@ -30,6 +31,7 @@ pub(super) struct Stand {
     stop: Arc<AtomicBool>,
     fail_items_user: Arc<Mutex<Option<String>>>,
     fail_append_track: Arc<Mutex<Option<String>>>,
+    fail_favorite_track: Arc<Mutex<Option<String>>>,
 }
 
 impl Stand {
@@ -41,18 +43,21 @@ impl Stand {
         let stop = Arc::new(AtomicBool::new(false));
         let fail_items_user = Arc::new(Mutex::new(None));
         let fail_append_track = Arc::new(Mutex::new(None));
+        let fail_favorite_track = Arc::new(Mutex::new(None));
         let stand = Self {
             address,
             log: Arc::clone(&log),
             stop: Arc::clone(&stop),
             fail_items_user: Arc::clone(&fail_items_user),
             fail_append_track: Arc::clone(&fail_append_track),
+            fail_favorite_track: Arc::clone(&fail_favorite_track),
         };
         let serve = Serve {
             log,
             stop,
             fail_items_user,
             fail_append_track,
+            fail_favorite_track,
             tracks: tracks.to_vec(),
         };
         thread::spawn(move || {
@@ -82,6 +87,10 @@ impl Stand {
 
     pub(super) fn appends(&self) -> Vec<(String, String)> {
         self.log.appends.lock().unwrap().clone()
+    }
+
+    pub(super) fn favorites(&self) -> Vec<(String, String)> {
+        self.log.favorites.lock().unwrap().clone()
     }
 
     pub(super) fn requests(&self) -> Vec<String> {
@@ -116,6 +125,10 @@ impl Stand {
     pub(super) fn fail_append_for(&self, track: &str) {
         *self.fail_append_track.lock().unwrap() = Some(track.to_owned());
     }
+
+    pub(super) fn fail_favorite_for(&self, track: &str) {
+        *self.fail_favorite_track.lock().unwrap() = Some(track.to_owned());
+    }
 }
 
 impl Drop for Stand {
@@ -130,6 +143,7 @@ struct Serve {
     stop: Arc<AtomicBool>,
     fail_items_user: Arc<Mutex<Option<String>>>,
     fail_append_track: Arc<Mutex<Option<String>>>,
+    fail_favorite_track: Arc<Mutex<Option<String>>>,
     tracks: Vec<&'static str>,
 }
 
@@ -253,10 +267,19 @@ impl Serve {
                 ),
             );
         }
-        if path.starts_with("/Items/") && method == "GET" {
+        if path == format!("/Items/{PLAYLIST}") && method == "GET" {
             return (
                 "200 OK",
                 format!(r#"{{"Id":"{PLAYLIST}","Name":"Стендовый плейлист","Type":"Playlist"}}"#),
+            );
+        }
+        if path.starts_with("/Items/") && method == "GET" {
+            let id = path.trim_start_matches("/Items/");
+            return (
+                "200 OK",
+                format!(
+                    r#"{{"Id":"{id}","Name":"Стендовая запись","Type":"Audio","MediaType":"Audio","UserData":{{"IsFavorite":false}},"RunTimeTicks":1200000000}}"#
+                ),
             );
         }
         if path.starts_with("/Playlists/") && path.ends_with(&format!("/Users/{user}")) {
@@ -304,8 +327,20 @@ impl Serve {
             }
             return ("200 OK", "{}".to_owned());
         }
-        if path.starts_with("/UserFavoriteItems/") {
-            return ("200 OK", "{}".to_owned());
+        if let Some(id) = path.strip_prefix("/UserFavoriteItems/") {
+            let id = id.to_owned();
+            self.log
+                .favorites
+                .lock()
+                .unwrap()
+                .push((user.to_owned(), id.clone()));
+            if method == "POST"
+                && self.fail_favorite_track.lock().unwrap().as_deref() == Some(id.as_str())
+            {
+                return ("500 Internal Server Error", "{}".to_owned());
+            }
+            let liked = method == "POST";
+            return ("200 OK", format!(r#"{{"IsFavorite":{liked}}}"#));
         }
         ("404 Not Found", "{}".to_owned())
     }
