@@ -19,14 +19,10 @@ use crate::{
     },
 };
 
-pub(super) const GROUP_TRACKS: usize = 12;
+pub(super) const GROUP_TRACKS: usize = 40;
 const GROUP_ALBUM: &str = "Кассета";
 const GROUP_ARTIST: &str = "Домашняя запись";
 const GROUP_PLAYLIST: &str = "Кассетная подборка";
-const STAND_TRACKS: [&str; 2] = [
-    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-];
 
 impl MainView {
     pub fn select_library_rows_for_capture(&mut self, ranks: &[usize], cx: &mut Context<Self>) {
@@ -399,6 +395,19 @@ impl MainView {
         })
     }
 
+    pub fn play_library_row_for_capture(&mut self, rank: usize, cx: &mut Context<Self>) {
+        let library = &self.music.collections;
+        let Some(row) = library.row_at(rank) else {
+            return;
+        };
+        let entry = row.entry(library.row_sources());
+        let crate::music::library::EntryAction::Track(key, track) = &entry.action else {
+            return;
+        };
+        let (key, track) = (key.clone(), track.clone());
+        self.play_library_track(&key, &track, cx);
+    }
+
     pub fn press_library_jump_for_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.library_jump_to_current(window, cx);
     }
@@ -422,6 +431,46 @@ impl MainView {
             "row_visible": row.is_some(),
             "row_top_dip": row.map(|row| f32::from(row.top() - viewport.top())),
         })
+    }
+
+    pub fn sample_selected_tracks_for_capture(
+        &mut self,
+        sound: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let titles = ["Первые шаги", "Тихий вечер"];
+        let store = crate::storage::Store::open_default().map_err(|error| error.to_string())?;
+        let cancelled = std::sync::atomic::AtomicBool::new(false);
+        let mut local = Vec::new();
+        for (index, title) in titles.iter().enumerate() {
+            let path = sound.with_file_name(format!("mass-{index}.wav"));
+            std::fs::copy(sound, &path).map_err(|error| error.to_string())?;
+            let id = path.to_string_lossy().into_owned();
+            let track = PlaylistTrack {
+                id,
+                title: (*title).into(),
+                artist: "Домашняя запись".into(),
+                artists: Vec::new(),
+                artist_credits: Vec::new(),
+                album_ref: None,
+                album: Some("Кассета".into()),
+                artwork: None,
+                added: Some(format!("2026-11-{}", 22 + index)),
+                duration: Some(230 + index as u32 * 17),
+                media: Some(Media::File(path)),
+            };
+            let identity =
+                crate::music::likes::LikeIdentity::from_track(&PlaylistKey::Local(0), &track)
+                .ok_or_else(|| "Локальная запись без опознания.".to_owned())?;
+            store
+                .set_local_like(&identity, &track, true, &cancelled)
+                .map_err(|error| error.to_string())?;
+            local.push(crate::music::library::Entry::sample_file_for_capture(track));
+        }
+        self.receive_library_update(LibraryTab::Tracks, CollectionUpdate::Local(local), cx);
+        self.rebuild_active_library(cx);
+        cx.notify();
+        Ok(())
     }
 
     pub fn sample_group_tracks_for_capture(
@@ -479,8 +528,18 @@ impl MainView {
         self.navigate(Route::SmartPlaylist(id), window, cx);
     }
 
+    pub fn smart_playlist_ready_for_capture(&self) -> bool {
+        self.smart_playlist().is_some() && self.music.collections.library_pages.is_some()
+    }
+
     pub fn open_albums_page_for_capture(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.show_music_page(Page::Albums, window, cx);
+    }
+
+    pub fn reset_library_location_for_capture(&mut self, cx: &mut Context<Self>) {
+        self.music.collections.location = crate::ui::workspace::LibraryLocation::default();
+        self.rebuild_active_library(cx);
+        cx.notify();
     }
 
     pub fn open_local_group_for_capture(&mut self, cx: &mut Context<Self>) {
@@ -629,6 +688,41 @@ impl MainView {
             .await
     }
 
+    pub async fn connect_opensubsonic_stand_for_capture(
+        server: String,
+        user: String,
+    ) -> Result<String, String> {
+        crate::runtime::database()
+            .spawn(move || {
+                use crate::providers::{Capabilities, Credentials, OpenSubsonicAuth, Profile, Session};
+                let store =
+                    crate::storage::Store::open_default().map_err(|error| error.to_string())?;
+                let profile_id = format!("{server}#{user}");
+                let session = Session {
+                    provider: ProviderId::OpenSubsonic,
+                    profile: Profile {
+                        id: profile_id.clone(),
+                        name: user.clone(),
+                    },
+                    credentials: Credentials::OpenSubsonic {
+                        server,
+                        username: user.clone(),
+                        auth: OpenSubsonicAuth::ApiKey { key: user },
+                    },
+                    capabilities: Capabilities {
+                        home: true,
+                        profile_selection: false,
+                        device_code: true,
+                    },
+                };
+                store
+                    .connect_account(&session, || Some(()), || {})
+                    .map_err(|error| error.to_string())?;
+                Ok(profile_id)
+            })
+            .await
+    }
+
     pub async fn set_jellyfin_like_defaults_for_capture() -> Result<(), String> {
         crate::runtime::database()
             .spawn(|| {
@@ -649,6 +743,10 @@ impl MainView {
 
     pub fn selection_add_to_local_playlist_for_capture(&mut self, id: i64, cx: &mut Context<Self>) {
         self.selection_add_to_playlist(id, cx);
+    }
+
+    pub fn remote_playlist_error_for_capture(&self) -> Option<String> {
+        self.music.collections.selection_remote.choices.as_ref()?.as_ref().err().cloned()
     }
 
     pub fn remote_playlist_choices_for_capture(&self) -> Option<usize> {
