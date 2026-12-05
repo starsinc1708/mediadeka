@@ -38,10 +38,12 @@ sources:
 
 Проверки:
 
-- [ ] `cargo test` на loopback Jellyfin: `500` на append даёт `Err`.
+- [x] `cargo test --locked --features capture --lib jellyfin_append_reports_a_server_error` — `500` на append даёт `Err`.
+- [x] `cargo xtask quality --docs`, `--comments`.
 - [ ] Стенд `--library-stage4 ... wide`: «1 из 2», два разных append.
 - [ ] Повторная операция не отправляет уже подтверждённые записи.
-- [ ] `cargo xtask quality --docs`, `--comments`.
+
+Следующий шаг: перенести `feat/64-accept` на `main` с исправлением, расширить стенд чтением состава плейлиста и повтором, прогнать `mass-remote`.
 
 ## Актуальные артефакты
 

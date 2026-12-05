@@ -523,6 +523,7 @@
   "library.selection-playlist-failed": "Не удалось добавить в плейлист. {error}",
   "library.selection-playlist-source": "«{title}» · {provider}",
   "library.selection-playlisted": "Добавлено в плейлист: {done} из {total}",
+  "library.selection-playlisted-partial": "Добавлено в плейлист: {done} из {total} · ошибка: {error}",
   "library.selection-playlists": "Выберите плейлист",
   "library.selection-playlists-empty": "Нет доступных плейлистов",
   "library.selection-queue": "Добавить в очередь",

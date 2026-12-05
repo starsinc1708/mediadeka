@@ -278,9 +278,17 @@ pub(crate) fn selection_choices(
 }
 
 pub(crate) fn append_selected(target: &BatchTarget) -> (usize, Option<String>) {
+    let present = present_tracks(target);
     let mut done = 0;
     let mut error = None;
     for track in &target.tracks {
+        if present
+            .as_ref()
+            .is_some_and(|tracks| tracks.contains(track))
+        {
+            done += 1;
+            continue;
+        }
         let one = Target {
             title: target.title.clone(),
             account: target.account.clone(),
@@ -295,6 +303,28 @@ pub(crate) fn append_selected(target: &BatchTarget) -> (usize, Option<String>) {
         }
     }
     (done, error)
+}
+
+fn present_tracks(target: &BatchTarget) -> Option<BTreeSet<String>> {
+    let store = Store::open_default().ok()?;
+    let cancelled = AtomicBool::new(false);
+    let (account, credentials) = access(
+        &store,
+        target.account.provider,
+        &target.account.profile.id,
+        &cancelled,
+    )
+    .ok()?;
+    if !account.same_binding(&target.account) {
+        return None;
+    }
+    playlist_edit::present(
+        target.account.provider,
+        &credentials,
+        &target.playlist,
+        &cancelled,
+    )
+    .ok()
 }
 
 fn access(

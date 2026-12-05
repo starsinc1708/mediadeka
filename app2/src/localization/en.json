@@ -523,6 +523,7 @@
   "library.selection-playlist-failed": "Couldn't add to the playlist. {error}",
   "library.selection-playlist-source": "“{title}” · {provider}",
   "library.selection-playlisted": "Added to playlist: {done} of {total}",
+  "library.selection-playlisted-partial": "Added to playlist: {done} of {total} · error: {error}",
   "library.selection-playlists": "Choose a playlist",
   "library.selection-playlists-empty": "No playlists available",
   "library.selection-queue": "Add to queue",
