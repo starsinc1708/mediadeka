@@ -1,0 +1,258 @@
+use std::{
+    fs, io,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+use gpui::{AnyWindowHandle, AsyncApp, WindowHandle, px};
+use mediadeka::MainView;
+use serde_json::json;
+
+use super::super::{
+    Scene, draw,
+    sound::{accessibility, node},
+    stand::{ALPHA, BETA, Stand},
+};
+use super::{ctrl_click, frame, wait_library_snapshot};
+
+const LOCAL_PLAYLIST: &str = "Стендовая копия";
+const STAND_TRACKS: [&str; 2] = [ALPHA, BETA];
+
+pub(super) async fn capture_local_playlist(
+    view: WindowHandle<MainView>,
+    scene: Scene,
+    output: &Path,
+    sound: &Path,
+    stand: &Stand,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let directory = output.join("mass-playlist");
+    fs::create_dir_all(&directory)?;
+    let id = MainView::create_track_playlist_for_capture(LOCAL_PLAYLIST.into(), Vec::new())
+        .await
+        .map_err(io::Error::other)?;
+    view.update(cx, |view, window, cx| {
+        view.sample_library_for_capture(sound, window, cx)
+    })?;
+    wait_library_snapshot(view, cx).await?;
+    let before_requests = stand.requests().len();
+    select_tracks(view, scene, &["Первые шаги", "Тихий вечер"], cx).await?;
+    view.update(cx, |view, _, cx| {
+        view.selection_playlists_open_for_capture(cx)
+    })?;
+    frame(view, scene, &directory, "panel", cx)?;
+    let count = view.update(cx, |view, _, cx| view.library_selection_for_capture(cx).0)?;
+    if count != 2 {
+        return Err(io::Error::other(format!("Выбрано {count} строк вместо двух.")).into());
+    }
+    view.update(cx, |view, _, cx| {
+        view.selection_add_to_local_playlist_for_capture(id, cx)
+    })?;
+    let first = await_notice(view, cx, "Добавлено в плейлист: 2 из 2").await?;
+    let added = MainView::track_destination_count_for_capture(id)
+        .await
+        .map_err(io::Error::other)?;
+    frame(view, scene, &directory, "added", cx)?;
+    if added != 2 {
+        return Err(
+            io::Error::other(format!("Первый массовый набор записал {added} записи.")).into(),
+        );
+    }
+    select_tracks(view, scene, &["Первые шаги", "Тихий вечер"], cx).await?;
+    view.update(cx, |view, _, cx| {
+        view.selection_playlists_open_for_capture(cx)
+    })?;
+    view.update(cx, |view, _, cx| {
+        view.selection_add_to_local_playlist_for_capture(id, cx)
+    })?;
+    let second = await_notice(view, cx, "Добавлено в плейлист: 2 из 2").await?;
+    let repeated = MainView::track_destination_count_for_capture(id)
+        .await
+        .map_err(io::Error::other)?;
+    frame(view, scene, &directory, "repeated", cx)?;
+    if repeated != 2 {
+        return Err(
+            io::Error::other(format!("Повторное нажатие добавило записи: {repeated}.")).into(),
+        );
+    }
+    let extra = stand.requests().len() - before_requests;
+    if extra != 0 {
+        return Err(io::Error::other(format!(
+            "Повторное добавление в ручной плейлист отправило {extra} запросов."
+        ))
+        .into());
+    }
+    fs::write(
+        directory.join("mass-playlist.json"),
+        serde_json::to_vec_pretty(&json!({
+            "selected": count,
+            "first_notice": first,
+            "first_count": added,
+            "repeat_notice": second,
+            "repeat_count": repeated,
+            "extra_requests": extra,
+        }))?,
+    )?;
+    println!("ручной плейлист: 2 из 2, повтор без дублей и без запросов");
+    Ok(())
+}
+
+pub(super) async fn capture_remote_partial(
+    view: WindowHandle<MainView>,
+    scene: Scene,
+    output: &Path,
+    sound: &Path,
+    stand: &Stand,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let directory = output.join("mass-remote");
+    fs::create_dir_all(&directory)?;
+    view.update(cx, |view, window, cx| {
+        view.sample_library_for_capture(sound, window, cx)
+    })?;
+    wait_library_snapshot(view, cx).await?;
+    let profile = MainView::connect_jellyfin_stand_for_capture(stand.server(), ALPHA.into())
+        .await
+        .map_err(io::Error::other)?;
+    view.update(cx, |view, _, cx| {
+        view.show_capture_accounts_for_capture(
+            vec![(mediadeka::providers::ProviderId::Jellyfin, profile.clone())],
+            cx,
+        )
+    })?;
+    view.update(cx, |view, _, cx| {
+        view.sample_jellyfin_for_capture(&profile, &STAND_TRACKS, cx)
+    })?;
+    wait_library_snapshot(view, cx).await?;
+    stand.fail_append_for(STAND_TRACKS[1]);
+    select_tracks(
+        view,
+        scene,
+        &["Стендовая запись 00", "Стендовая запись 01"],
+        cx,
+    )
+    .await?;
+    view.update(cx, |view, _, cx| {
+        view.selection_playlists_open_for_capture(cx)
+    })?;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let targets = loop {
+        let choices = view.update(cx, |view, _, _| view.remote_playlist_choices_for_capture())?;
+        if let Some(targets) = choices {
+            break targets;
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::other("Панель площадочных плейлистов не загрузилась.").into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+    };
+    frame(view, scene, &directory, "panel", cx)?;
+    if targets != 1 {
+        return Err(io::Error::other(format!(
+            "Ожидался один площадочный плейлист, получено {targets}."
+        ))
+        .into());
+    }
+    view.update(cx, |view, _, cx| {
+        view.selection_add_to_remote_playlist_for_capture(0, cx)
+    })?;
+    let notice = await_notice(view, cx, "Добавлено в плейлист: 1 из 2").await?;
+    let tree = accessibility(raw(view), &directory.join("partial-a11y.json"), cx)?;
+    let status = node(&tree, "player-message")
+        .and_then(|node| node["aria"]["label"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    frame(view, scene, &directory, "partial", cx)?;
+    let appends = stand.appends();
+    let unique: std::collections::BTreeSet<_> = appends.iter().cloned().collect();
+    if appends.len() != 2 || unique.len() != 2 {
+        return Err(io::Error::other(format!(
+            "Стенд получил {} добавлений ({}) вместо двух разных.",
+            appends.len(),
+            appends
+                .iter()
+                .map(|(_, track)| track.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+        .into());
+    }
+    if status != notice {
+        return Err(io::Error::other(format!(
+            "Статус плеера {status:?} не совпал с сообщением {notice:?}."
+        ))
+        .into());
+    }
+    fs::write(
+        directory.join("mass-remote.json"),
+        serde_json::to_vec_pretty(&json!({
+            "choices": targets,
+            "notice": notice,
+            "status_label": status,
+            "appends": appends,
+        }))?,
+    )?;
+    println!("площадочный плейлист: частичный успех 1 из 2, запросов 2");
+    Ok(())
+}
+
+async fn select_tracks(
+    view: WindowHandle<MainView>,
+    scene: Scene,
+    titles: &[&str],
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let raw = AnyWindowHandle::from(view);
+    let mut positions = Vec::new();
+    for title in titles {
+        let rank = view
+            .update(cx, |view, _, _| {
+                view.library_rank_of_title_for_capture(title)
+            })?
+            .ok_or_else(|| io::Error::other(format!("Нет строки «{title}» для выбора.")))?;
+        let (row, cover) = view
+            .update(cx, |view, window, _| {
+                view.library_track_geometry_for_capture(rank, window)
+            })?
+            .ok_or_else(|| io::Error::other(format!("Строка «{title}» вне окна.")))?;
+        positions.push(gpui::point(
+            cover.right() + px(17.),
+            row.center().y - px(5.),
+        ));
+    }
+    for position in positions {
+        ctrl_click(raw, position, cx)?;
+        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+    }
+    draw(raw, scene, None, cx)?;
+    Ok(())
+}
+
+async fn await_notice(
+    view: WindowHandle<MainView>,
+    cx: &mut AsyncApp,
+    expected: &str,
+) -> gpui::Result<String> {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let notice = view.update(cx, |view, _, cx| view.notice_for_capture(cx))?;
+        if notice.as_deref() == Some(expected) {
+            return Ok(expected.to_owned());
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::other(format!(
+                "Не дождались сообщения «{expected}»: {notice:?}"
+            ))
+            .into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+    }
+}
+
+fn raw(view: WindowHandle<MainView>) -> AnyWindowHandle {
+    AnyWindowHandle::from(view)
+}

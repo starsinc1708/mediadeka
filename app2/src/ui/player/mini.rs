@@ -86,6 +86,10 @@ impl MiniPlayerWindow {
     pub(in crate::ui) fn has_failed(&self) -> bool {
         self.failed
     }
+
+    pub(in crate::ui) fn restored_for_capture(&self) -> bool {
+        self.geometry.is_some()
+    }
 }
 
 impl MainView {
@@ -277,6 +281,10 @@ impl MiniPlayer {
         self.mode
     }
 
+    pub(in crate::ui) fn pinned_for_capture(&self) -> bool {
+        self.pinned
+    }
+
     pub(in crate::ui) fn cycle_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mode = self.mode.next();
         let (width, height) = self.mode.size();
@@ -285,7 +293,7 @@ impl MiniPlayer {
         cx.notify();
     }
 
-    fn toggle_pinned(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn toggle_pinned(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pinned = !self.pinned;
         native::topmost(window, self.pinned);
         self.checkpoint(window, false, cx);
