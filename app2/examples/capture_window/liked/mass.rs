@@ -144,37 +144,12 @@ pub(super) async fn capture_remote_partial(
         cx,
     )
     .await?;
-    view.update(cx, |view, _, cx| {
-        view.selection_playlists_open_for_capture(cx)
-    })?;
-    let deadline = Instant::now() + Duration::from_secs(15);
-    let targets = loop {
-        let choices = view.update(cx, |view, _, _| view.remote_playlist_choices_for_capture())?;
-        if let Some(targets) = choices {
-            break targets;
-        }
-        if Instant::now() >= deadline {
-            let error = view.update(cx, |view, _, _| view.remote_playlist_error_for_capture())?;
-            return Err(io::Error::other(format!(
-                "Панель площадочных плейлистов не загрузилась: {error:?}"
-            ))
-            .into());
-        }
-        cx.background_executor()
-            .timer(Duration::from_millis(25))
-            .await;
-    };
+    let targets = open_targets(view, cx, 1).await?;
     frame(view, scene, &directory, "panel", cx)?;
-    if targets != 1 {
-        return Err(io::Error::other(format!(
-            "Ожидался один площадочный плейлист, получено {targets}."
-        ))
-        .into());
-    }
     view.update(cx, |view, _, cx| {
         view.selection_add_to_remote_playlist_for_capture(0, cx)
     })?;
-    let notice = await_notice(view, cx, "Добавлено в плейлист: 1 из 2").await?;
+    let notice = await_notice_prefix(view, cx, "Добавлено в плейлист: 1 из 2").await?;
     let tree = accessibility(raw(view), &directory.join("partial-a11y.json"), cx)?;
     let status = node(&tree, "player-message")
         .and_then(|node| node["aria"]["label"].as_str())
@@ -201,6 +176,51 @@ pub(super) async fn capture_remote_partial(
         ))
         .into());
     }
+    if stand.playlist() != vec![STAND_TRACKS[0].to_owned()] {
+        return Err(io::Error::other(format!(
+            "Стенд сохранил {:?} вместо одной подтверждённой записи.",
+            stand.playlist()
+        ))
+        .into());
+    }
+    stand.clear_append_failure();
+    open_targets(view, cx, 1).await?;
+    view.update(cx, |view, _, cx| {
+        view.selection_add_to_remote_playlist_for_capture(0, cx)
+    })?;
+    let repeat = await_notice(view, cx, "Добавлено в плейлист: 2 из 2").await?;
+    let repeat_appends = stand.appends();
+    if repeat_appends.len() != 3 {
+        return Err(io::Error::other(format!(
+            "Повтор отправил {} добавлений вместо одного недостающего.",
+            repeat_appends.len()
+        ))
+        .into());
+    }
+    let playlist = stand.playlist();
+    if playlist.len() != 2
+        || !playlist.contains(&STAND_TRACKS[0].to_owned())
+        || !playlist.contains(&STAND_TRACKS[1].to_owned())
+    {
+        return Err(io::Error::other(format!(
+            "Повтор создал дубли или потерял запись: {playlist:?}."
+        ))
+        .into());
+    }
+    frame(view, scene, &directory, "repeated", cx)?;
+    open_targets(view, cx, 1).await?;
+    view.update(cx, |view, _, cx| {
+        view.selection_add_to_remote_playlist_for_capture(0, cx)
+    })?;
+    let idempotent = await_notice(view, cx, "Добавлено в плейлист: 2 из 2").await?;
+    if stand.appends().len() != 3 || stand.playlist().len() != 2 {
+        return Err(io::Error::other(format!(
+            "Полный повтор изменил плейлист: запросов {}, записей {}.",
+            stand.appends().len(),
+            stand.playlist().len()
+        ))
+        .into());
+    }
     fs::write(
         directory.join("mass-remote.json"),
         serde_json::to_vec_pretty(&json!({
@@ -208,10 +228,47 @@ pub(super) async fn capture_remote_partial(
             "notice": notice,
             "status_label": status,
             "appends": appends,
+            "repeat_notice": repeat,
+            "repeat_appends": repeat_appends,
+            "idempotent_notice": idempotent,
+            "playlist": playlist,
         }))?,
     )?;
-    println!("площадочный плейлист: частичный успех 1 из 2, запросов 2");
+    println!("площадочный плейлист: частичный успех 1 из 2, повтор без дублей");
     Ok(())
+}
+
+async fn open_targets(
+    view: WindowHandle<MainView>,
+    cx: &mut AsyncApp,
+    expected: usize,
+) -> gpui::Result<usize> {
+    view.update(cx, |view, _, cx| {
+        view.selection_playlists_open_for_capture(cx)
+    })?;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let choices = view.update(cx, |view, _, _| view.remote_playlist_choices_for_capture())?;
+        if let Some(targets) = choices {
+            if targets != expected {
+                return Err(io::Error::other(format!(
+                    "Ожидался {expected} площадочный плейлист, получено {targets}."
+                ))
+                .into());
+            }
+            return Ok(targets);
+        }
+        if Instant::now() >= deadline {
+            let error = view.update(cx, |view, _, _| view.remote_playlist_error_for_capture())?;
+            return Err(io::Error::other(format!(
+                "Панель площадочных плейлистов не загрузилась: {error:?}"
+            ))
+            .into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+    }
 }
 
 async fn select_tracks(
@@ -244,6 +301,28 @@ async fn select_tracks(
     }
     draw(raw, scene, None, cx)?;
     Ok(())
+}
+
+async fn await_notice_prefix(
+    view: WindowHandle<MainView>,
+    cx: &mut AsyncApp,
+    prefix: &str,
+) -> gpui::Result<String> {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let notice = view.update(cx, |view, _, cx| view.notice_for_capture(cx))?;
+        if let Some(notice) = notice {
+            if notice.starts_with(prefix) {
+                return Ok(notice);
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::other(format!("Не дождались сообщения «{prefix}».")).into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+    }
 }
 
 async fn await_notice(

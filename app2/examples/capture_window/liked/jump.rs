@@ -34,8 +34,8 @@ pub(super) async fn capture_smart(
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let ready = view.update(cx, |view, _, _| view.smart_playlist_ready_for_capture())?;
-        let pending = view.update(cx, |view, _, _| view.liked_audit_for_capture())?["pending"]
-            == true;
+        let pending =
+            view.update(cx, |view, _, _| view.liked_audit_for_capture())?["pending"] == true;
         if ready && !pending {
             break;
         }

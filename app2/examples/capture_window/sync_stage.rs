@@ -131,7 +131,10 @@ async fn check(
         view.show_capture_accounts_for_capture(
             vec![
                 (mediadeka::providers::ProviderId::Jellyfin, alpha.clone()),
-                (mediadeka::providers::ProviderId::OpenSubsonic, sonic.clone()),
+                (
+                    mediadeka::providers::ProviderId::OpenSubsonic,
+                    sonic.clone(),
+                ),
             ],
             cx,
         );
@@ -293,14 +296,11 @@ async fn await_error(
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         let state = snapshot(view, cx)?;
-        if state["errors"]
-            .as_array()
-            .is_some_and(|errors| {
-                errors
-                    .iter()
-                    .any(|error| error["provider"].as_str() == Some(provider))
-            })
-            && state["loading"] == false
+        if state["errors"].as_array().is_some_and(|errors| {
+            errors
+                .iter()
+                .any(|error| error["provider"].as_str() == Some(provider))
+        }) && state["loading"] == false
         {
             return Ok(state);
         }
