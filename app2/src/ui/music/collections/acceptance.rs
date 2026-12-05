@@ -747,6 +747,11 @@ impl MainView {
         self.selection_add_to_playlist(id, cx);
     }
 
+    pub fn selection_save_favorites_for_capture(&mut self, cx: &mut Context<Self>) {
+        self.set_like_defaults_for_capture(vec![Some(ProviderId::Jellyfin)]);
+        self.selection_save_favorites(cx);
+    }
+
     pub fn remote_playlist_error_for_capture(&self) -> Option<String> {
         self.music
             .collections

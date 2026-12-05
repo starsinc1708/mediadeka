@@ -137,6 +137,7 @@ pub(super) async fn capture_remote_partial(
     wait_library_snapshot(view, cx).await?;
     view.update(cx, |view, _, cx| view.scroll_library_home_for_capture(cx))?;
     draw(AnyWindowHandle::from(view), scene, None, cx)?;
+    capture_remote_favorites(view, scene, output, stand, cx).await?;
     stand.fail_append_for(STAND_TRACKS[1]);
     select_tracks(view, scene, &STAND_TITLES, cx).await?;
     let targets = open_targets(view, cx, 1).await?;
@@ -235,6 +236,57 @@ pub(super) async fn capture_remote_partial(
     Ok(())
 }
 
+pub(super) async fn capture_remote_favorites(
+    view: WindowHandle<MainView>,
+    scene: Scene,
+    output: &Path,
+    stand: &Stand,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let directory = output.join("mass-favorites");
+    fs::create_dir_all(&directory)?;
+    stand.fail_favorite_for(STAND_TRACKS[1]);
+    draw(AnyWindowHandle::from(view), scene, None, cx)?;
+    select_tracks(view, scene, &STAND_TITLES, cx).await?;
+    let selected = view.update(cx, |view, _, cx| view.library_selection_for_capture(cx).0)?;
+    if selected != STAND_TITLES.len() {
+        return Err(io::Error::other(format!(
+            "Для массовых лайков выбрано {selected} строк вместо двух."
+        ))
+        .into());
+    }
+    let before = stand.favorites().len();
+    view.update(cx, |view, _, cx| {
+        view.selection_save_favorites_for_capture(cx)
+    })?;
+    let notice = await_notice_prefix(view, cx, "Сохранено в избранное:").await?;
+    if !notice.contains("1 из 2") {
+        return Err(io::Error::other(format!(
+            "Массовые лайки сообщили {notice:?} вместо частичного успеха."
+        ))
+        .into());
+    }
+    frame(view, scene, &directory, "partial", cx)?;
+    let favorites = stand.favorites();
+    let made = &favorites[before..];
+    let ids: std::collections::BTreeSet<_> = made.iter().map(|(_, id)| id.as_str()).collect();
+    if !ids.contains(STAND_TRACKS[0]) || !ids.contains(STAND_TRACKS[1]) {
+        return Err(io::Error::other(format!(
+            "Массовые лайки обратились к {ids:?} вместо двух записей."
+        ))
+        .into());
+    }
+    fs::write(
+        directory.join("mass-favorites.json"),
+        serde_json::to_vec_pretty(&json!({
+            "notice": notice,
+            "favorites": made,
+        }))?,
+    )?;
+    println!("массовые лайки: 1 из 2, отказ площадки учтён");
+    Ok(())
+}
+
 async fn open_targets(
     view: WindowHandle<MainView>,
     cx: &mut AsyncApp,
@@ -306,15 +358,19 @@ async fn await_notice_prefix(
     prefix: &str,
 ) -> gpui::Result<String> {
     let deadline = Instant::now() + Duration::from_secs(15);
+    let mut last = None;
     loop {
         let notice = view.update(cx, |view, _, cx| view.notice_for_capture(cx))?;
         if let Some(notice) = notice {
             if notice.starts_with(prefix) {
                 return Ok(notice);
             }
+            last = Some(notice);
         }
         if Instant::now() >= deadline {
-            return Err(io::Error::other(format!("Не дождались сообщения «{prefix}».")).into());
+            return Err(
+                io::Error::other(format!("Не дождались сообщения «{prefix}»: {last:?}.")).into(),
+            );
         }
         cx.background_executor()
             .timer(Duration::from_millis(25))
