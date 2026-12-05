@@ -40,6 +40,7 @@ flowchart TD
     interaction[gui.interaction]
     desktopControls[gui.desktop-controls]
     gates[quality.quality-gates]
+    baseline[quality.performance-baseline]
     testing[quality.testing-strategy]
     visualMatrix[quality.visual-matrix]
     orchestration[quality.agent-orchestration]
@@ -157,6 +158,13 @@ flowchart TD
     recommendations --> provider
     recommendations --> database
     recommendations --> executors
+    baseline --> testing
+    baseline --> executors
+    baseline --> cache
+    baseline --> database
+    baseline --> library
+    baseline --> interaction
+    gates --> baseline
     gates --> testing
     gates --> interaction
     visualMatrix --> gates

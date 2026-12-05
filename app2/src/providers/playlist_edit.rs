@@ -3,7 +3,7 @@ use std::sync::atomic::AtomicBool;
 use serde_json::{Value, json};
 
 use crate::model::{
-    ObjectKind,
+    Media, ObjectKind,
     reference::{playlist_id, valid_id, valid_playlist_id},
 };
 
@@ -12,7 +12,8 @@ use super::{
     collections::{self, Collection, CollectionKind, MAX_PAGES},
     jellyfin, spotify,
     transport::{
-        Idempotency, agent, check_cancelled, fetch, fetch_once, invalid_response, request,
+        Idempotency, agent, check_cancelled, fetch, fetch_once, http_error, invalid_response,
+        request,
     },
     yandex, youtube,
 };
@@ -204,6 +205,26 @@ fn yandex_kind<'a>(user: &str, id: &'a str) -> Option<&'a str> {
     (owner == user && digits(owner) && digits(kind) && kind != "3").then_some(kind)
 }
 
+pub(crate) fn present(
+    provider: ProviderId,
+    credentials: &Credentials,
+    id: &str,
+    cancelled: &AtomicBool,
+) -> Result<std::collections::BTreeSet<String>, ProviderError> {
+    let playlist = super::playlists::read_playlist(provider, Some(credentials), id, cancelled)?;
+    Ok(playlist
+        .tracks
+        .into_iter()
+        .filter_map(|track| match track.media {
+            Some(Media::Provider {
+                provider: source,
+                id,
+            }) if source == provider => Some(id),
+            _ => None,
+        })
+        .collect())
+}
+
 pub(crate) fn append(
     provider: ProviderId,
     credentials: &Credentials,
@@ -305,7 +326,7 @@ pub(crate) fn append(
             let user = jellyfin::profile_user(&server, &profile.id)?;
             let auth = jellyfin::auth(device, Some(access_token))?;
             let url = jellyfin::at(&server, &format!("Playlists/{id}/Items"));
-            request(
+            let response = request(
                 provider,
                 Some(cancelled),
                 Idempotency::NonIdempotent,
@@ -318,6 +339,9 @@ pub(crate) fn append(
                         .send_empty()
                 },
             )?;
+            if !response.status().is_success() {
+                return Err(http_error(provider, &response));
+            }
         }
         _ => return Err(invalid_response(provider)),
     }
@@ -326,7 +350,76 @@ pub(crate) fn append(
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        thread,
+        time::Duration,
+    };
+
     use super::*;
+
+    #[test]
+    fn jellyfin_append_reports_a_server_error() {
+        const USER: &str = "0123456789abcdef0123456789abcdef";
+        const PLAYLIST: &str = "11111111111111111111111111111111";
+        const TRACK: &str = "22222222222222222222222222222222";
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = format!("http://{}/", listener.local_addr().unwrap());
+        let profile = Profile {
+            id: format!("{address}#{USER}"),
+            name: "Listener".into(),
+        };
+        let credentials = Credentials::Jellyfin {
+            server: address.clone(),
+            device: "fixture".into(),
+            access_token: "fixture".into(),
+        };
+        let script = thread::spawn(move || {
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let (status, body) = if request.starts_with("GET ") {
+                    ("200 OK", r#"{"CanEdit":true}"#)
+                } else {
+                    ("500 Internal Server Error", "{}")
+                };
+                let mut stream = stream;
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+
+        let error = append(
+            ProviderId::Jellyfin,
+            &credentials,
+            &profile,
+            PLAYLIST,
+            TRACK,
+            &AtomicBool::new(false),
+        )
+        .unwrap_err();
+
+        assert_eq!(error.kind, ErrorKind::Network);
+        assert!(error.message.contains("500"));
+        script.join().unwrap();
+    }
 
     #[test]
     fn soundcloud_is_read_only_for_playlists() {
