@@ -339,7 +339,12 @@ impl MainView {
                         view.player
                             .update(cx, |bar, cx| bar.show_notice(notice, cx));
                     }
-                    (done, _) => view.selection_notice(
+                    (done, Some(error)) => view.selection_notice(
+                        "library.selection-playlisted-partial",
+                        &[("done", &done), ("total", &total), ("error", &error)],
+                        cx,
+                    ),
+                    (done, None) => view.selection_notice(
                         "library.selection-playlisted",
                         &[("done", &done), ("total", &total)],
                         cx,

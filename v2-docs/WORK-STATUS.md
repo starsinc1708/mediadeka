@@ -23,8 +23,8 @@ sources:
 
 | Issue | Статус | Владелец | Следующий шаг |
 |---|---|---|---|
-| #68 массовое добавление | исправление | LEAD | подтвердить статус Jellyfin и отсутствие дублей |
-| #64 приёмка GUI | перенос ветки | QA-агенты | rebase `feat/64-accept` на свежий `main` |
+| #68 массовое добавление | исправлено, ждёт ревью | LEAD | независимое ревью и PR |
+| #64 приёмка GUI | mass-remote подтверждён | QA-агенты | compact-сценарий и мини-плеер |
 | #27 материалы | аудит | Design System | сверить существующую матрицу |
 | #28 визуальная матрица | аудит | Visual QA | обновить изменённые комбинации |
 | #30 производительность | подготовка | Perf | инструменты и сценарии |
@@ -38,16 +38,22 @@ sources:
 
 Проверки:
 
-- [ ] `cargo test` на loopback Jellyfin: `500` на append даёт `Err`.
-- [ ] Стенд `--library-stage4 ... wide`: «1 из 2», два разных append.
-- [ ] Повторная операция не отправляет уже подтверждённые записи.
-- [ ] `cargo xtask quality --docs`, `--comments`.
+- [x] `cargo test --locked --features capture --lib jellyfin_append_reports_a_server_error` — `500` на append даёт `Err`.
+- [x] `cargo xtask quality --docs`, `--comments`.
+- [x] Стенд `--library-stage4 ... wide`, сцена 1920×1080: «1 из 2 · ошибка: Jellyfin вернул HTTP 500», два разных append, статус плеера совпал с сообщением.
+- [x] Повтор добавляет только недостающую запись; полный повтор не отправляет запросов; в плейлисте две записи без дублей.
+
+Свидетельство: `C:\git\wt-64-accept\app2\target\acceptance\issue68-mass-remote-final\1920x1080\mass-remote\mass-remote.json`; коммит `36332fca`, бинарь `417F4562…B37CB`, дерево чистое.
+
+Известное ограничение: сцена 800×400 завершается ошибкой `filters::check` на шаге записи в локальный плейлист («Не загрузился локальный файл…», `tracks=3`). Причина относится к активации фильтра источника в компактной шапке, а не к #68; это остаток приёмки #64. Сцена 1920×1080 доходит до `mass-remote` и проходит все проверки.
 
 ## Актуальные артефакты
 
-- Приёмка #64: `C:\git\wt-64-accept` (`feat/64-accept`, WIP `cf31b2c6`), стенд `app2/examples/capture_window/stand.rs`.
+- Приёмка #64: `C:\git\wt-64-accept` (`feat/64-accept`, `36332fca`), стенд `app2/examples/capture_window/stand.rs`.
 - Главное дерево: `C:\git\mediadeka-open`, target `app2/target`.
-- Сборки worktrees: `C:\git\wt-29\app2\target`, `C:\git\wt-65\app2\target`, `C:\git\wt-66\app2\target`.
+- Сборки worktrees: `C:\git\wt-29\app2\target`, `C:\git\wt-64-accept\app2\target`, `C:\git\wt-65\app2\target`, `C:\git\wt-66\app2\target`.
+- Бинарь приёмки #68: `C:\git\wt-64-accept\app2\target\debug\examples\capture-window.exe`, SHA-256 `417F4562539101026C65B4C88FBF4787586CB33522CE1832FB7604C2A26B37CB`.
+- Runtime-зависимость: `libmpv-2.dll` скопирован в `target\debug\examples` этого worktree; без него локальное воспроизведение в сценарии не стартует.
 
 ## Не подтверждено
 
