@@ -374,6 +374,10 @@ if ($Cold) {
     $coldRoot = $null
 }
 
+if (-not $script:PlanOnly) {
+    Assert-NoCargoProcess
+}
+
 if ([string]::IsNullOrWhiteSpace($OutputDir)) {
     $outputRoot = Join-Path $targetRoot 'acceptance\build-measurement'
 } else {
@@ -398,8 +402,6 @@ if ($script:PlanOnly) {
         $list = ($busy | ForEach-Object { '{0}({1})' -f $_.ProcessName, $_.Id }) -join ', '
         Write-Log "WARNING: cargo or rustc is active; a real run would refuse: $list"
     }
-} else {
-    Assert-NoCargoProcess
 }
 
 $touchPath = Resolve-FullPath -PathValue $TouchFile -Base $script:AppRoot
