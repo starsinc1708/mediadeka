@@ -17,6 +17,7 @@ use super::{ctrl_click, frame, wait_library_snapshot};
 
 const LOCAL_PLAYLIST: &str = "Стендовая копия";
 const STAND_TRACKS: [&str; 2] = [ALPHA, BETA];
+const STAND_TITLES: [&str; 2] = ["Стендовая запись 00", "Стендовая запись 01"];
 
 pub(super) async fn capture_local_playlist(
     view: WindowHandle<MainView>,
@@ -137,25 +138,19 @@ pub(super) async fn capture_remote_partial(
     view.update(cx, |view, _, cx| view.scroll_library_home_for_capture(cx))?;
     draw(AnyWindowHandle::from(view), scene, None, cx)?;
     stand.fail_append_for(STAND_TRACKS[1]);
-    select_tracks(
-        view,
-        scene,
-        &["Стендовая запись 00", "Стендовая запись 01"],
-        cx,
-    )
-    .await?;
+    select_tracks(view, scene, &STAND_TITLES, cx).await?;
     let targets = open_targets(view, cx, 1).await?;
     frame(view, scene, &directory, "panel", cx)?;
     view.update(cx, |view, _, cx| {
         view.selection_add_to_remote_playlist_for_capture(0, cx)
     })?;
     let notice = await_notice_prefix(view, cx, "Добавлено в плейлист: 1 из 2").await?;
+    frame(view, scene, &directory, "partial", cx)?;
     let tree = accessibility(raw(view), &directory.join("partial-a11y.json"), cx)?;
     let status = node(&tree, "player-message")
         .and_then(|node| node["aria"]["label"].as_str())
         .unwrap_or_default()
         .to_owned();
-    frame(view, scene, &directory, "partial", cx)?;
     let appends = stand.appends();
     let unique: std::collections::BTreeSet<_> = appends.iter().cloned().collect();
     if appends.len() != 2 || unique.len() != 2 {
@@ -184,6 +179,7 @@ pub(super) async fn capture_remote_partial(
         .into());
     }
     stand.clear_append_failure();
+    select_tracks(view, scene, &STAND_TITLES, cx).await?;
     open_targets(view, cx, 1).await?;
     view.update(cx, |view, _, cx| {
         view.selection_add_to_remote_playlist_for_capture(0, cx)
@@ -208,6 +204,7 @@ pub(super) async fn capture_remote_partial(
         .into());
     }
     frame(view, scene, &directory, "repeated", cx)?;
+    select_tracks(view, scene, &STAND_TITLES, cx).await?;
     open_targets(view, cx, 1).await?;
     view.update(cx, |view, _, cx| {
         view.selection_add_to_remote_playlist_for_capture(0, cx)
