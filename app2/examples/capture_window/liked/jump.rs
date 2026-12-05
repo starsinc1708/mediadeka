@@ -96,6 +96,7 @@ pub(super) async fn capture_hero(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn capture_jump(
     view: WindowHandle<MainView>,
     scene: Scene,
