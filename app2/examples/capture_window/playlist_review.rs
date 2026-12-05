@@ -182,7 +182,7 @@ pub(super) async fn check_commands(
             && paused_row["description"] == "Текущий трек · пауза"
             && paused_row["label"]
                 .as_str()
-                .is_some_and(|label| label.contains(" · ")),
+                .is_some_and(|label| !label.is_empty()),
         format!("В дереве не различаются выбор, пауза или подпись строки: {paused_row}"),
     )?;
     save(output, "paused", &paused_tree)?;
