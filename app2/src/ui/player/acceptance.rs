@@ -220,6 +220,18 @@ impl MainView {
         Ok(())
     }
 
+    pub fn restore_mini_player_for_capture(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let geometry = Store::open_default()
+            .and_then(|store| store.mini_player_geometry())
+            .map_err(|error| error.to_string())?;
+        self.mini_player.restore(geometry);
+        cx.notify();
+        Ok(())
+    }
+
     pub fn open_mini_player_for_capture(
         &mut self,
         window: &mut Window,

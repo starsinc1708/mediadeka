@@ -484,6 +484,7 @@ async fn verify_mini_scene(
     let raw = AnyWindowHandle::from(window);
     raw.update(cx, |_, window, _| native_dpi_change(window, scene))??
         .apply();
+    let main_bounds = raw.update(cx, |_, window, _| window.window_bounds().get_bounds())?;
     window.update(cx, |view, window, cx| {
         view.open_local_playlist_for_capture(id, window, cx)
     })?;
@@ -628,6 +629,20 @@ async fn verify_mini_scene(
         )?;
         println!("мини-плеер: режим и закрепление пережили перезапуск");
     }
+    let final_bounds = raw.update(cx, |_, window, _| window.window_bounds().get_bounds())?;
+    require(
+        main_bounds == final_bounds,
+        "Мини-плеер изменил геометрию основного окна.",
+    )?;
+    std::fs::write(
+        output.join(format!("mini-main-window{suffix}.json")),
+        serde_json::to_vec_pretty(&json!({
+            "before": [f32::from(main_bounds.origin.x), f32::from(main_bounds.origin.y),
+                       f32::from(main_bounds.size.width), f32::from(main_bounds.size.height)],
+            "after": [f32::from(final_bounds.origin.x), f32::from(final_bounds.origin.y),
+                      f32::from(final_bounds.size.width), f32::from(final_bounds.size.height)],
+        }))?,
+    )?;
     mini.update(cx, |_, window, _| window.remove_window())?;
     raw.update(cx, |_, window, _| window.remove_window())?;
     Ok(())
@@ -679,6 +694,9 @@ pub(super) fn reopen_window(args: impl Iterator<Item = OsString>) -> gpui::Resul
         let window = new_window(SCENES[0], cx).unwrap_or_else(|error| fail(error));
         cx.spawn(async move |cx| {
             let result: gpui::Result<()> = async {
+                window
+                    .update(cx, |view, _, cx| view.restore_mini_player_for_capture(cx))?
+                    .map_err(io::Error::other)?;
                 let timer = cx.background_executor().clone();
                 let deadline = Instant::now() + Duration::from_secs(15);
                 while !window.update(cx, |view, _, _| view.mini_player_restored_for_capture())? {
@@ -688,8 +706,12 @@ pub(super) fn reopen_window(args: impl Iterator<Item = OsString>) -> gpui::Resul
                         )
                         .into());
                     }
+                    AnyWindowHandle::from(window)
+                        .update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
                     timer.timer(Duration::from_millis(30)).await;
                 }
+                AnyWindowHandle::from(window)
+                    .update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
                 timer.timer(Duration::from_millis(220)).await;
                 let mini = window
                     .update(cx, |view, window, cx| {
