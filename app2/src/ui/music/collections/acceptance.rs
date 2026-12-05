@@ -9,14 +9,24 @@ use crate::{
         library::{CollectionUpdate, MatchLinks, Scope, source_entries, spotify_album_snapshot},
     },
     playlist::{Media, PlaylistKey, PlaylistTrack},
-    providers::{ProviderId, collections::Collection},
-    storage::{CollectionKind, CollectionView},
+    providers::{Profile, ProviderId, collections::Collection},
+    state::{ActiveSession, HomeContent, HomeView, Intent, Screen},
+    storage::{AccountSummary, CollectionKind, CollectionView},
     ui::{
         MainView,
         music::detail::hero_motion::cover_span,
         workspace::{LibraryTab, Page, Route},
     },
 };
+
+pub(super) const GROUP_TRACKS: usize = 12;
+const GROUP_ALBUM: &str = "Кассета";
+const GROUP_ARTIST: &str = "Домашняя запись";
+const GROUP_PLAYLIST: &str = "Кассетная подборка";
+const STAND_TRACKS: [&str; 2] = [
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+];
 
 impl MainView {
     pub fn select_library_rows_for_capture(&mut self, ranks: &[usize], cx: &mut Context<Self>) {
@@ -412,5 +422,262 @@ impl MainView {
             "row_visible": row.is_some(),
             "row_top_dip": row.map(|row| f32::from(row.top() - viewport.top())),
         })
+    }
+
+    pub fn sample_group_tracks_for_capture(
+        &mut self,
+        sound: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) {
+        let local = (0..GROUP_TRACKS)
+            .map(|index| {
+                crate::music::library::Entry::sample_file_for_capture(PlaylistTrack {
+                    id: format!("file-s{index:02}"),
+                    title: format!("Кассетная запись {index:02}"),
+                    artist: GROUP_ARTIST.into(),
+                    artists: Vec::new(),
+                    artist_credits: Vec::new(),
+                    album_ref: None,
+                    album: Some(GROUP_ALBUM.into()),
+                    artwork: None,
+                    added: Some(format!("2026-11-{:02}", 1 + index)),
+                    duration: Some(180 + index as u32 * 7),
+                    media: Some(Media::File(sound.into())),
+                })
+            })
+            .collect();
+        self.receive_library_update(LibraryTab::Tracks, CollectionUpdate::Local(local), cx);
+        self.rebuild_active_library(cx);
+        cx.notify();
+    }
+
+    pub async fn create_local_smart_playlist_for_capture() -> Result<i64, String> {
+        crate::runtime::database()
+            .spawn(|| {
+                let store =
+                    crate::storage::Store::open_default().map_err(|error| error.to_string())?;
+                store
+                    .create_smart_playlist(
+                        GROUP_PLAYLIST,
+                        &crate::storage::SmartPlaylistRules {
+                            source: crate::storage::SmartSource::Local,
+                            ..Default::default()
+                        },
+                    )
+                    .map(|playlist| playlist.id)
+                    .map_err(|error| error.to_string())
+            })
+            .await
+    }
+
+    pub fn open_smart_playlist_for_capture(
+        &mut self,
+        id: i64,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigate(Route::SmartPlaylist(id), window, cx);
+    }
+
+    pub fn open_albums_page_for_capture(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.show_music_page(Page::Albums, window, cx);
+    }
+
+    pub fn open_local_group_for_capture(&mut self, cx: &mut Context<Self>) {
+        self.change_library_filters(
+            |location| {
+                location.group = Some(crate::music::library::LibraryGroup::Album {
+                    title: GROUP_ALBUM.into(),
+                    artist: GROUP_ARTIST.into(),
+                })
+            },
+            cx,
+        );
+    }
+
+    pub fn sync_audit_for_capture(&self) -> Value {
+        let library = &self.music.collections;
+        json!({
+            "request": self.music.request.is_some(),
+            "loading": self.music_request_pending(),
+            "rows": library.row_len(),
+            "caption": library.sync.caption(),
+            "loading_label": library.sync.loading_label(),
+            "refreshing_label": library.sync.refreshing_label(),
+            "updated": library.sync.updated,
+            "errors": library.errors.iter().map(|(provider, (message, _))| json!({
+                "provider": provider.as_str(),
+                "message": message,
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    pub fn show_capture_accounts_for_capture(
+        &mut self,
+        accounts: Vec<(ProviderId, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        let accounts = accounts
+            .into_iter()
+            .map(|(provider, id)| AccountSummary {
+                provider,
+                profile: Profile {
+                    id,
+                    name: "Стенд приёмки".into(),
+                },
+            })
+            .collect();
+        let request = self.state.begin(Intent::Startup);
+        self.state.finish(
+            &request,
+            Screen::Home(HomeView {
+                session: ActiveSession::Guest,
+                content: HomeContent::Loading,
+                accounts,
+                switch_issue: None,
+            }),
+        );
+        self.load_like_defaults(cx);
+        cx.notify();
+    }
+
+    pub fn refresh_sync_library_for_capture(&mut self, cx: &mut Context<Self>) {
+        self.refresh_library(cx);
+    }
+
+    pub fn sample_jellyfin_for_capture(
+        &mut self,
+        profile: &str,
+        ids: &[&str],
+        cx: &mut Context<Self>,
+    ) {
+        let provider = ProviderId::Jellyfin;
+        let tracks = ids
+            .iter()
+            .enumerate()
+            .map(|(index, id)| PlaylistTrack {
+                id: (*id).into(),
+                title: format!("Стендовая запись {index:02}"),
+                artist: "Стенд".into(),
+                artists: Vec::new(),
+                artist_credits: Vec::new(),
+                album_ref: None,
+                album: Some("Стенд".into()),
+                artwork: None,
+                added: None,
+                duration: Some(120),
+                media: Some(Media::Provider {
+                    provider,
+                    id: (*id).into(),
+                }),
+            })
+            .collect();
+        let entries = source_entries(provider, profile, Collection::Liked(tracks));
+        self.receive_library_update(
+            LibraryTab::Tracks,
+            CollectionUpdate::Data {
+                provider,
+                profile: profile.into(),
+                entries: entries.into(),
+            },
+            cx,
+        );
+        self.rebuild_active_library(cx);
+        cx.notify();
+    }
+
+    pub async fn connect_jellyfin_stand_for_capture(
+        server: String,
+        user: String,
+    ) -> Result<String, String> {
+        crate::runtime::database()
+            .spawn(move || {
+                use crate::providers::{Capabilities, Credentials, Profile, Session};
+                let store =
+                    crate::storage::Store::open_default().map_err(|error| error.to_string())?;
+                let profile_id = format!("{server}#{user}");
+                let token = user.clone();
+                let session = Session {
+                    provider: ProviderId::Jellyfin,
+                    profile: Profile {
+                        id: profile_id.clone(),
+                        name: user,
+                    },
+                    credentials: Credentials::Jellyfin {
+                        server,
+                        device: "capture-stand".into(),
+                        access_token: token,
+                    },
+                    capabilities: Capabilities {
+                        home: true,
+                        profile_selection: false,
+                        device_code: true,
+                    },
+                };
+                store
+                    .connect_account(&session, || Some(()), || {})
+                    .map_err(|error| error.to_string())?;
+                if let Ok(Some(account)) = store.account(ProviderId::Jellyfin, &profile_id) {
+                    eprintln!(
+                        "capture stand account {:?} credentials {:?}",
+                        account.profile.id,
+                        store.credentials(&account).ok().flatten().is_some()
+                    );
+                }
+                Ok(profile_id)
+            })
+            .await
+    }
+
+    pub async fn set_jellyfin_like_defaults_for_capture() -> Result<(), String> {
+        crate::runtime::database()
+            .spawn(|| {
+                let store =
+                    crate::storage::Store::open_default().map_err(|error| error.to_string())?;
+                store
+                    .set_like_defaults_for_capture(&[Some(ProviderId::Jellyfin)])
+                    .map_err(|error| error.to_string())
+            })
+            .await
+    }
+
+    pub fn selection_playlists_open_for_capture(&mut self, cx: &mut Context<Self>) {
+        if !self.music.collections.selection_playlists_open {
+            self.selection_playlists_toggle(cx);
+        }
+    }
+
+    pub fn selection_add_to_local_playlist_for_capture(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.selection_add_to_playlist(id, cx);
+    }
+
+    pub fn remote_playlist_choices_for_capture(&self) -> Option<usize> {
+        self.music
+            .collections
+            .selection_remote
+            .choices
+            .as_ref()?
+            .as_ref()
+            .ok()
+            .map(|choices| choices.targets.len())
+    }
+
+    pub fn selection_add_to_remote_playlist_for_capture(
+        &mut self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let target = self
+            .music
+            .collections
+            .selection_remote
+            .choices
+            .as_ref()
+            .and_then(|choices| choices.as_ref().ok())
+            .and_then(|choices| choices.targets.get(index))
+            .cloned();
+        if let Some(target) = target {
+            self.selection_add_to_remote_playlist(target, cx);
+        }
     }
 }

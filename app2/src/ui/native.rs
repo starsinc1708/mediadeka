@@ -70,6 +70,19 @@ mod win32 {
         };
     }
 
+    #[cfg(feature = "capture")]
+    pub(super) fn topmost_for_capture(window: &Window) -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GetWindowLongW, WS_EX_TOPMOST,
+        };
+        let Some(handle) = hwnd(window) else {
+            return false;
+        };
+        // The borrowed HWND is live for the duration of the style query.
+        let style = unsafe { GetWindowLongW(handle, GWL_EXSTYLE) };
+        style & WS_EX_TOPMOST as i32 != 0
+    }
+
     pub(super) fn reduced_motion() -> bool {
         let mut enabled = 1i32;
         // SPI_GETCLIENTAREAANIMATION writes a single BOOL to this local.
@@ -145,6 +158,11 @@ pub(super) fn topmost(window: &Window, enabled: bool) {
     {
         let _ = (window, enabled);
     }
+}
+
+#[cfg(all(feature = "capture", windows))]
+pub(super) fn topmost_for_capture(window: &Window) -> bool {
+    win32::topmost_for_capture(window)
 }
 
 pub(super) fn reduced_motion() -> bool {
