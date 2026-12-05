@@ -1,0 +1,353 @@
+---
+id: quality.performance-baseline
+status: implemented
+type: architecture
+sources:
+  - app2/scripts/measure-build.ps1
+  - .github/workflows/windows.yml
+  - docs/QUALITY.md
+  - app2/xtask/src/main.rs
+  - app2/examples/capture_window/startup_timing.rs
+  - app2/examples/capture_window/studio/visibility_power.rs
+  - app2/examples/capture_window/studio/visibility_power/soak.rs
+  - app2/examples/capture_window/studio/quality.rs
+  - app2/examples/capture_window/studio/entity_navigation.rs
+  - app2/examples/capture_window/studio/player_layout.rs
+  - app2/src/ui/workspace/startup.rs
+  - app2/src/storage/query_plan_tests.rs
+  - app2/src/ui/assets/tests/native.rs
+  - app2/src/ui/assets/tests/native/dxgi.rs
+depends_on:
+  - quality.testing-strategy
+  - runtime.executors
+  - cache.architecture
+  - persistence.database
+  - media.local-library
+  - gui.interaction
+used_by:
+  - quality.quality-gates
+related:
+  - quality.engineering-directive
+---
+
+# Базовые показатели производительности
+
+## Responsibility
+
+Задаёт воспроизводимые сценарии измерения времени сборки и проверок для
+Issue #31 и показ кадров, память и ресурсы D3D11 для Issue #30. Документ
+фиксирует команды, поля evidence, границы доказательств и текущий статус
+проверок. Числа публикуются только после фактического прогона на указанном
+окружении.
+
+## Measurement Environment
+
+Каждый прогон обязан зафиксировать следующие поля. Скрипт
+[measure-build.ps1](../../app2/scripts/measure-build.ps1) записывает их в
+`build-measurement.json`.
+
+| Поле | Источник | Обязательность |
+| --- | --- | --- |
+| ОС, версия и build | `Win32_OperatingSystem` | build и runtime |
+| Архитектура, CPU, logical processors | `Win32_Processor`, `Environment.ProcessorCount` | build и runtime |
+| Физическая память | `Win32_OperatingSystem.TotalVisibleMemorySize` | build и runtime |
+| Rust toolchain и cargo | `rustc --version --verbose`, `cargo --version` | build |
+| Активный rustup toolchain | `rustup show active-toolchain` | build |
+| `CARGO_BUILD_JOBS`, профиль, feature set | параметры запуска | build |
+| `CARGO_TARGET_DIR`, `CARGO_INCREMENTAL`, `RUSTC_WRAPPER`, sccache | process environment и `sccache --version` | build |
+| Git commit, branch, `git status --porcelain` | Git | build и runtime |
+| Видеоадаптер и версия драйвера | `Win32_VideoController` и `window.gpu_specs()` | runtime |
+| Разрешение клиентской области, DPI, размер окна | сценарий и `quality-profile.json` | runtime |
+| Частота обновления дисплея | `Win32_VideoController.CurrentRefreshRate` и PresentMon | runtime |
+| Схема питания Windows | `powercfg /getactivescheme` | runtime |
+
+### Конфигурации 60 и 120 Гц
+
+Частота обновления задаётся явно в параметрах дисплея Windows и проверяется
+до прогона. Это две отдельные конфигурации, а не предположение о мониторе.
+
+| Конфигурация | Бюджет кадра | Проверка |
+| --- | ---: | --- |
+| 60 Hz | 16.67 ms | `CurrentRefreshRate = 60` и `SyncInterval = 1` в PresentMon |
+| 120 Hz | 8.33 ms | `CurrentRefreshRate = 120` и `SyncInterval = 1` в PresentMon |
+
+Статус на ветке `feat/30-31-perf`: конфигурации 60 и 120 Гц не измерялись,
+фактическое предъявление кадров на дисплее — NOT VERIFIED.
+
+## Evidence Layers
+
+Разные счётчики доказывают разные свойства и не заменяют друг друга.
+
+| Слой | Источник | Доказывает | Не доказывает |
+| --- | --- | --- | --- |
+| CPU Draw | `FrameEvent::Draw.draw_duration()` в `visibility-power.json`, поле `draw_cpu_percentiles_ms` | время построения сцены на CPU для события GPUI | время GPU, предъявление дисплеем |
+| GPU execution | PIX GPU capture или WPA GPU timeline | длительность стадий GPU и GPU timestamps | время ожидания композитора и дисплея |
+| Offscreen wall time | `--performance [--extended]`, `forced_offscreen_frame_wall_ms` | принудительный offscreen draw, растеризацию и readback в память процесса | GPU timestamps, Present и дисплей |
+| Present cadence | интервалы `FrameEvent::Present.present_end` в `present_interval_percentiles_ms` | темп вызова Present из GPUI | фактическое предъявление дисплеем |
+| Display presentation | PresentMon `msUntilDisplayed`, `msBetweenDisplayed`, `Dropped` | фактическое предъявление и пропуски кадров | длительность шейдеров |
+| Hidden/minimized | `FrameEvent::Draw` и `FrameEvent::Present` счётчики фазы | отсутствие новых Draw/Present при скрытом или свёрнутом окне | отсутствие работы GPU по другим причинам |
+
+Одинаковые соседние PNG не являются доказательством отсутствия перерисовки:
+кадр может быть повторно нарисован и предъявлен с тем же содержимым. Для
+скрытого и свёрнутого окна доказательством служат нулевые счётчики
+`draws` и `presents` в `visibility-power.json`, а не сравнение изображений.
+
+`quality-performance-extended.json` содержит wall-clock время серии
+принудительных offscreen кадров с readback. Это не GPU timestamp и не
+Present cadence. Для GPU timestamps нужен отдельный PIX или WPA прогон.
+
+## Build and Check Budget (#31)
+
+### Скрипт
+
+`app2/scripts/measure-build.ps1` измеряет только время сборки, компиляции
+тестов и статических Quality Gates. Он не запускает приложение, не измеряет
+GPU и не удаляет target-каталоги. Перед реальным прогоном скрипт отказывается
+работать, если найден активный процесс `cargo`, `rustc`, `cargo-clippy`,
+`clippy-driver` или `rustdoc`.
+
+```powershell
+pwsh -File app2/scripts/measure-build.ps1 -Plan
+pwsh -File app2/scripts/measure-build.ps1 -WhatIf
+pwsh -File app2/scripts/measure-build.ps1 -OutputDir app2/target/acceptance/build-measurement/run-01
+pwsh -File app2/scripts/measure-build.ps1 -Cold -ColdTargetDir C:\mediadeka-cold\target-01 -OutputDir app2/target/acceptance/build-measurement/cold-01
+pwsh -File app2/scripts/measure-build.ps1 -IncludeFastGate -IncludeFullGate -IncludeE2E -OutputDir app2/target/acceptance/build-measurement/full-01
+```
+
+`-Plan` печатает команды и пишет `build-measurement-plan.json` и
+`measure-build.log`, не запуская сборку. `-WhatIf` печатает тот же план и не
+создаёт файлов. Холодная сборка включается только флагом `-Cold` вместе с
+явным `-ColdTargetDir`; каталог должен отсутствовать или быть пустым.
+Скрипт никогда не удаляет target-каталог и не переиспользует чужой
+`CARGO_TARGET_DIR`.
+
+### Сценарии и команды
+
+Скрипт запускает из `app2/` с `CARGO_INCREMENTAL=0` и явным `-j`.
+
+| Сценарий | Команда скрипта | Роль |
+| --- | --- | --- |
+| Холодная сборка | `cargo build --locked --features embedded-dxbc -j N` с пустым `CARGO_TARGET_DIR` | `cold-build` |
+| Прогрев инкрементального target | та же команда | `warmup-build` |
+| No-op инкрементальная сборка | та же команда сразу после прогрева | `noop-incremental-build` |
+| Сборка после touch файла | та же команда после изменения только `LastWriteTimeUtc` у `src/lib.rs`; SHA-256 до и после совпадает | `touched-file-incremental-build` |
+| Компиляция тестового EXE | `cargo test --no-run --locked --features capture,embedded-dxbc --lib -j N` | `test-binary-compile` |
+| Исполнение библиотечных тестов | `cargo test --locked --features capture,embedded-dxbc --lib -j N` | `library-tests` |
+| Статический гейт | `cargo xtask quality --docs --comments` | `static-quality-gate` |
+| Быстрый гейт | `cargo xtask quality --fast` | `fast-quality-gate` |
+| Полный гейт | `cargo xtask quality` | `full-quality-gate` |
+| Компактный E2E | `cargo xtask quality --e2e` | `compact-native-e2e` |
+
+`cargo xtask quality --full` и `cargo xtask quality` без флагов выполняют
+статические гейты, `fmt`, Clippy, библиотечные тесты и тесты xtask. Флаг
+`MEDIADEKA_SKIP_SLOW=1` оставляет только статические проверки и не должен
+сравниваться с полным прогоном как эквивалент.
+
+### Бюджеты
+
+Ориентиры взяты из Issue #31. Это целевые значения для прогретого окружения,
+а не результаты, полученные на этой ветке.
+
+| Проверка | Ориентир |
+| --- | ---: |
+| Быстрый гейт | до 30 s |
+| Интеграционный набор | 60–90 s |
+| Компактный E2E | 2–3 min |
+| Полный прогон без внешних сервисов | до 5 min по возможности |
+| Холодная и инкрементальная сборка | публикуются как есть; жёсткий бюджет не задан |
+
+Для холодной и инкрементальной сборки обязательны одинаковые toolchain,
+платформа, профиль, feature set и число потоков. Сравнение публикует
+`before`, `after`, `delta_seconds = after - before` и
+`delta_percent = 100 * (after - before) / before`. Для no-op и touch-сборки
+используется медиана не менее трёх прогонов с минимумом и максимумом. Для
+холодной сборки каждый прогон получает новый пустой каталог, поскольку
+скрипт не очищает target.
+
+Исторические числа для сравнения приведены в [docs/QUALITY.md](../../docs/QUALITY.md)
+и относятся к указанным там датам. Базовый ряд на `feat/30-31-perf` не
+собран: числа для этой ветки отсутствуют.
+
+### Manifest
+
+`build-measurement.json` содержит:
+
+- `git` — commit, branch, subject, dirty и `status_porcelain`;
+- `environment` — OS, CPU, память, видеоадаптеры, rustc, cargo, rustup и sccache;
+- `configuration` — профиль, jobs, feature set, target, touch file и команды;
+- `scenarios[]` — имя, роль, команда, target, environment, start, duration,
+  exit code, outcome, лог, метрики и SHA-256 артефактов;
+- `summary` — длительности по сценариям и признак отказа;
+- `policy` — запрет удаления target и границы измерений.
+
+## Runtime Scenarios (#30)
+
+Все команды выполняются из `app2/` на Windows с аппаратным D3D11. Для
+сравнения используется один адаптер, драйвер, DPI и размер клиентской области.
+
+### Запуск и первый кадр
+
+```powershell
+cargo build --locked --features capture --example capture-window
+.\target\debug\examples\capture-window.exe --startup-timing target\acceptance\startup-cold
+.\target\debug\examples\capture-window.exe --startup-timing target\acceptance\startup-warm
+```
+
+Новый каталог создаёт новый `startup-profile`; повторный запуск использует
+его. Evidence: `startup-<pid>.json` с `first_gpui_present_ms`,
+`local_data_ready_ms` и `first_local_screen_present_ms`. Поля описывают кадры
+GPUI до композитора Windows и не являются фактическим временем дисплея.
+
+### Idle, hidden, minimized и resize
+
+```powershell
+.\target\debug\examples\capture-window.exe --visibility-power target\acceptance\visibility-idle
+```
+
+Фазы `active`, `hidden`, `restored`, `minimized`, `restored-final` длятся по
+пять секунд. Evidence: `visibility-power.json`, PNG границ фаз,
+`active-begin.png` и `restored.png`. Активная фаза требует `draws > 2` и
+`presents > 2`; скрытая и свёрнутая — `draws == 0` и `presents == 0` при
+продолжающемся воспроизведении WAV.
+
+Смешанная нагрузка с resize, прокруткой 512 записей и историей:
+
+```powershell
+$env:MEDIADEKA_VISIBILITY_SOAK_SECONDS = '300'
+.\target\debug\examples\capture-window.exe --visibility-power target\acceptance\visibility-soak
+Remove-Item Env:MEDIADEKA_VISIBILITY_SOAK_SECONDS
+```
+
+Evidence: `soak.json` и `soak-samples.jsonl`. `soak.json` содержит
+`cycles`, `draws`, `presents`, `draw_cpu_percentiles_ms` и позиции WAV.
+Сценарий проверяет завершение цикла, продвижение звука и отсутствие движения
+позиции назад. Допустимая длительность — от 1 до 3600 секунд.
+
+### Открытие страницы cold и warm
+
+```powershell
+$env:MEDIADEKA_ENTITY_SOAK_SECONDS = '60'
+.\target\debug\examples\capture-window.exe --fluid-glass target\acceptance\entity-navigation --entity-navigation
+Remove-Item Env:MEDIADEKA_ENTITY_SOAK_SECONDS
+```
+
+Evidence: `entity-navigation.json`, поля
+`first_offline_open_ms_including_a11y_sampling`,
+`warm_open_ms_including_a11y_sampling` и `soak`. Время включает выборку
+дерева доступности; это не чистое время кадра. `soak` содержит число циклов
+перехода к исполнителю и назад за заданный интервал.
+
+### Большая библиотека, массовый выбор и фоновая синхронизация
+
+Отдельный SQL-сценарий на 10 000 локальных треках:
+
+```powershell
+cargo test --locked --features capture --lib local_library_ten_thousand_tracks -- --ignored --nocapture
+```
+
+Evidence: stdout с построением списка и поиском по двум словам. Исторические
+значения для этой проверки перечислены в [docs/QUALITY.md](../../docs/QUALITY.md);
+новые числа на этой ветке не снимались.
+
+UI-сценарий на 10 000 строк, массовый выбор, фоновая синхронизация и
+пользовательский сценарий кэша изображений не имеют отдельного hook.
+Статус — NOT INSTRUMENTED. Для них обязательны счётчики `FrameEvent::Draw`,
+`FrameEvent::Present`, размер рабочего набора, private bytes, dedicated GPU
+bytes и число дескрипторов до и после операции. Без такого hook результаты
+не считаются подтверждёнными.
+
+### Длительная нагрузка и медиа
+
+`MEDIADEKA_VISIBILITY_SOAK_SECONDS` покрывает длительное воспроизведение
+локального WAV, resize, прокрутку и историю в одном процессе. Для длительного
+видео, сетевого потока и смены медиа используется отдельный прогон
+соответствующего сценария; на этой ветке он NOT VERIFIED.
+
+### Ресурсы
+
+| Показатель | Источник |
+| --- | --- |
+| Working set, private bytes, dedicated GPU bytes | `soak-samples.jsonl`, `visibility-power.json`, `quality-profile.json` |
+| Число дескрипторов | `soak-samples.jsonl`, поле `handle_count` |
+| DXGI local/non-local память | `gpu_resources_retire_across_hidden_windows` |
+| Размер SQLite, WAL и SHM | файлы профиля `mediadeka.sqlite3`, `-wal`, `-shm` |
+| Занятость CPU и GPU | `Get-Counter '\Process(mediadeka)\% Processor Time'`, `'\GPU Engine(*)\Utilization Percentage'` |
+| Dedicated/shared GPU memory | `'\GPU Adapter Memory(*)\Dedicated Usage'`, `'\GPU Adapter Memory(*)\Shared Usage'` |
+
+Снимки берутся до и после каждой фазы и на протяжении всего прогона по
+`soak-samples.jsonl`.
+Тренд считается по первому и последнему отсчёту одинаковой длительности и
+одинаковой фикстуры. Счётчики аллокатора, очередей задач и внутренних кэшей
+приложения не экспортируются; они помечаются NOT INSTRUMENTED, а не нулём.
+
+### Фактическое предъявление кадров
+
+Метод: запустить измеряемый процесс, снять PresentMon и сопоставить его
+интервалы с `FrameEvent::Present` того же процесса.
+
+```powershell
+PresentMon.exe -process_name mediadeka.exe -output_file target\acceptance\display\presentmon-60hz.csv -stop_existing_session -terminate_on_proc_exit
+```
+
+Для PresentMon 2.x используются длинные опции установленной версии; версия
+PresentMon записывается в отчёт. Обязательные поля: `msBetweenPresents`,
+`msInPresentAPI`, `msUntilDisplayed`, `msBetweenDisplayed`, `PresentMode`,
+`SyncInterval` и `Dropped`.
+
+- `msUntilDisplayed` и `msBetweenDisplayed` доказывают фактическое
+  предъявление дисплеем.
+- `msBetweenPresents` сопоставляется с `present_interval_percentiles_ms` из
+  `visibility-power.json`.
+- Пропуск кадра для 60 Гц — `msBetweenDisplayed > 25 ms`, для 120 Гц —
+  `msBetweenDisplayed > 12.5 ms`; порог 1.5 бюджета фиксируется в отчёте.
+- `SyncInterval` и `CurrentRefreshRate` подтверждают конфигурацию 60 или
+  120 Гц.
+
+GPU timestamps снимаются отдельно в PIX или WPA. Запуск без PIX/WPA не
+доказывает длительность GPU-стадий. `quality-performance-extended.json`
+остаётся wall-clock измерением offscreen draw и readback.
+
+## D3D11 Device Loss
+
+Физический device loss, TDR и восстановление после
+`DXGI_ERROR_DEVICE_REMOVED` на этой ветке NOT VERIFIED. Синтетическая замена
+renderer, fallback на штатную компиляцию шейдера и успешный `--d3d11-fallback`
+не являются доказательством физического reset.
+
+Проверка допустима только на согласованном стенде с известным механизмом
+сброса, контролем пользовательской сессии и фиксацией `DeviceRemovedReason`.
+До такого прогона в отчётах указывается NOT VERIFIED, а не PASS.
+
+## Status Summary
+
+| Направление | Статус |
+| --- | --- |
+| Скрипт измерения сборки и статических гейтов | реализован, синтаксис проверен; реальные сборки на этой ветке не запускались |
+| Базовый ряд #31 | NOT VERIFIED, числа отсутствуют |
+| Startup, idle, hidden, minimized, resize, navigation, long playback hooks | доступны; прогоны на этой ветке не выполнялись |
+| 10k UI, массовый выбор, фоновая синхронизация, UI image cache | NOT INSTRUMENTED |
+| GPU timestamps | требуют PIX или WPA; NOT VERIFIED |
+| Фактическое предъявление 60/120 Гц | NOT VERIFIED |
+| Физический D3D11 device loss | NOT VERIFIED |
+
+## Dependencies
+
+- [Quality Gates](quality-gates.md)
+- [Стратегия тестирования](testing-strategy.md)
+- [Runtime executors](../runtime/executors.md)
+- [Кэши](../cache/architecture.md)
+- [База данных](../persistence/database.md)
+- [Локальная медиатека](../media/local-library.md)
+- [Взаимодействие](../gui/interaction.md)
+
+## Implementation
+
+- `app2/scripts/measure-build.ps1`
+- `app2/examples/capture_window/startup_timing.rs`
+- `app2/examples/capture_window/studio/visibility_power.rs`
+- `app2/examples/capture_window/studio/visibility_power/soak.rs`
+- `app2/examples/capture_window/studio/quality.rs`
+- `app2/examples/capture_window/studio/entity_navigation.rs`
+- `app2/src/storage/query_plan_tests.rs`
+- `app2/src/ui/assets/tests/native.rs`
+- `docs/QUALITY.md`
