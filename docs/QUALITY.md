@@ -145,18 +145,25 @@ Windows-сборки: `app2/target/acceptance/stage2-gpui/mpv-redirect-auth.txt`
 `app2/scripts/measure-build.ps1` фиксирует toolchain, ОС, CPU, число потоков,
 target, feature set и состояние Git, затем измеряет холодную сборку, no-op и
 touch-инкрементальную сборку, компиляцию и запуск библиотечных тестов,
-статический, быстрый и полный Quality Gates и при необходимости компактный
-E2E. Скрипт пишет `build-measurement.json`, `measure-build.log` и отдельный
-лог каждого сценария в `app2/target/acceptance/build-measurement/<run>`.
+гейт документации и комментариев, быстрый, интеграционный и полный Quality
+Gates и при необходимости компактный E2E. Скрипт пишет
+`build-measurement.json`, `measure-build.log` и отдельный лог каждого
+сценария в `app2/target/acceptance/build-measurement/<run>`.
 Холодная сборка включается только флагом `-Cold` с явным пустым
 `-ColdTargetDir`; скрипт не удаляет target и отказывается работать при
 активном `cargo` или `rustc`. `-Plan` и `-WhatIf` печатают команды без
-сборки.
+сборки и не создают файлов. Команды cargo выполняются в `app2/`;
+относительный `-OutputDir` разрешается от каталога запуска, а ambient
+`CARGO_TARGET_DIR` игнорируется. Явный `-TargetDir` обязан находиться внутри
+этого worktree.
+
+Из `app2/`:
 
 ```powershell
-pwsh -File app2/scripts/measure-build.ps1 -Plan
-pwsh -File app2/scripts/measure-build.ps1 -OutputDir app2/target/acceptance/build-measurement/run-01
-pwsh -File app2/scripts/measure-build.ps1 -Cold -ColdTargetDir C:\mediadeka-cold\target-01 -OutputDir app2/target/acceptance/build-measurement/cold-01
+pwsh -File scripts/measure-build.ps1 -Plan
+pwsh -File scripts/measure-build.ps1 -OutputDir target/acceptance/build-measurement/run-01
+pwsh -File scripts/measure-build.ps1 -IncludeFastGate -IncludeIntegration -IncludeFullGate -OutputDir target/acceptance/build-measurement/gates-01
+pwsh -File scripts/measure-build.ps1 -Cold -ColdTargetDir C:\mediadeka-cold\target-01 -OutputDir target/acceptance/build-measurement/cold-01
 ```
 
 Сценарии runtime-измерений, конфигурации 60/120 Гц, разделение CPU Draw,

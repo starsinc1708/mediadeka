@@ -56,6 +56,8 @@ Issue #31 и показ кадров, память и ресурсы D3D11 дл�
 | `CARGO_BUILD_JOBS`, профиль, feature set | параметры запуска | build |
 | `CARGO_TARGET_DIR`, `CARGO_INCREMENTAL`, `RUSTC_WRAPPER`, sccache | process environment и `sccache --version` | build |
 | Git commit, branch, `git status --porcelain` | Git | build и runtime |
+| Каталог запуска и рабочий каталог cargo | `caller_directory` и `app_root` в manifest | build |
+| Target | явный `-TargetDir` внутри этого worktree; ambient `CARGO_TARGET_DIR` игнорируется | build |
 | Видеоадаптер и версия драйвера | `Win32_VideoController` и `window.gpu_specs()` | runtime |
 | Разрешение клиентской области, DPI, размер окна | сценарий и `quality-profile.json` | runtime |
 | Частота обновления дисплея | `Win32_VideoController.CurrentRefreshRate` и PresentMon | runtime |
@@ -71,8 +73,8 @@ Issue #31 и показ кадров, память и ресурсы D3D11 дл�
 | 60 Hz | 16.67 ms | `CurrentRefreshRate = 60` и `SyncInterval = 1` в PresentMon |
 | 120 Hz | 8.33 ms | `CurrentRefreshRate = 120` и `SyncInterval = 1` в PresentMon |
 
-Статус на ветке `feat/30-31-perf`: конфигурации 60 и 120 Гц не измерялись,
-фактическое предъявление кадров на дисплее — NOT VERIFIED.
+На 2026-12-05 конфигурации 60 и 120 Гц не измерялись, фактическое
+предъявление кадров на дисплее — NOT VERIFIED.
 
 ## Evidence Layers
 
@@ -101,29 +103,35 @@ Present cadence. Для GPU timestamps нужен отдельный PIX или 
 ### Скрипт
 
 `app2/scripts/measure-build.ps1` измеряет только время сборки, компиляции
-тестов и статических Quality Gates. Он не запускает приложение, не измеряет
-GPU и не удаляет target-каталоги. Перед реальным прогоном скрипт отказывается
+тестов и Quality Gates. Он не запускает приложение, не измеряет GPU и не
+удаляет target-каталоги. Перед реальным прогоном скрипт отказывается
 работать, если найден активный процесс `cargo`, `rustc`, `cargo-clippy`,
 `clippy-driver` или `rustdoc`.
 
+Из `app2/`:
+
 ```powershell
-pwsh -File app2/scripts/measure-build.ps1 -Plan
-pwsh -File app2/scripts/measure-build.ps1 -WhatIf
-pwsh -File app2/scripts/measure-build.ps1 -OutputDir app2/target/acceptance/build-measurement/run-01
-pwsh -File app2/scripts/measure-build.ps1 -Cold -ColdTargetDir C:\mediadeka-cold\target-01 -OutputDir app2/target/acceptance/build-measurement/cold-01
-pwsh -File app2/scripts/measure-build.ps1 -IncludeFastGate -IncludeFullGate -IncludeE2E -OutputDir app2/target/acceptance/build-measurement/full-01
+pwsh -File scripts/measure-build.ps1 -Plan
+pwsh -File scripts/measure-build.ps1 -WhatIf
+pwsh -File scripts/measure-build.ps1 -OutputDir target/acceptance/build-measurement/run-01
+pwsh -File scripts/measure-build.ps1 -Cold -ColdTargetDir C:\mediadeka-cold\target-01 -OutputDir target/acceptance/build-measurement/cold-01
+pwsh -File scripts/measure-build.ps1 -IncludeFastGate -IncludeIntegration -IncludeFullGate -IncludeE2E -OutputDir target/acceptance/build-measurement/full-01
 ```
 
-`-Plan` печатает команды и пишет `build-measurement-plan.json` и
-`measure-build.log`, не запуская сборку. `-WhatIf` печатает тот же план и не
-создаёт файлов. Холодная сборка включается только флагом `-Cold` вместе с
-явным `-ColdTargetDir`; каталог должен отсутствовать или быть пустым.
-Скрипт никогда не удаляет target-каталог и не переиспользует чужой
-`CARGO_TARGET_DIR`.
+`-Plan` и `-WhatIf` печатают команды и не создают файлов. Команды cargo
+выполняются в `app2/` независимо от каталога запуска. Относительный
+`-OutputDir`, относительный `-TargetDir` и относительный `-ColdTargetDir`
+разрешаются от каталога, из которого запущен скрипт. По умолчанию target —
+`app2/target`.
+Ambient `CARGO_TARGET_DIR` не используется: явный `-TargetDir` обязан
+находиться внутри этого worktree, иначе скрипт завершается ошибкой.
+Холодная сборка включается только флагом `-Cold` вместе с явным
+`-ColdTargetDir`; каталог должен отсутствовать или быть пустым. Скрипт
+никогда не удаляет target-каталог.
 
 ### Сценарии и команды
 
-Скрипт запускает из `app2/` с `CARGO_INCREMENTAL=0` и явным `-j`.
+Скрипт выполняет cargo из `app2/` с `CARGO_INCREMENTAL=0` и явным `-j`.
 
 | Сценарий | Команда скрипта | Роль |
 | --- | --- | --- |
@@ -133,8 +141,9 @@ pwsh -File app2/scripts/measure-build.ps1 -IncludeFastGate -IncludeFullGate -Inc
 | Сборка после touch файла | та же команда после изменения только `LastWriteTimeUtc` у `src/lib.rs`; SHA-256 до и после совпадает | `touched-file-incremental-build` |
 | Компиляция тестового EXE | `cargo test --no-run --locked --features capture,embedded-dxbc --lib -j N` | `test-binary-compile` |
 | Исполнение библиотечных тестов | `cargo test --locked --features capture,embedded-dxbc --lib -j N` | `library-tests` |
-| Статический гейт | `cargo xtask quality --docs --comments` | `static-quality-gate` |
+| Гейт документации и комментариев | `cargo xtask quality --docs --comments` | `docs-comments-gate` |
 | Быстрый гейт | `cargo xtask quality --fast` | `fast-quality-gate` |
+| Интеграционный гейт | `cargo xtask quality --integration` | `integration-quality-gate` |
 | Полный гейт | `cargo xtask quality` | `full-quality-gate` |
 | Компактный E2E | `cargo xtask quality --e2e` | `compact-native-e2e` |
 
@@ -146,7 +155,7 @@ pwsh -File app2/scripts/measure-build.ps1 -IncludeFastGate -IncludeFullGate -Inc
 ### Бюджеты
 
 Ориентиры взяты из Issue #31. Это целевые значения для прогретого окружения,
-а не результаты, полученные на этой ветке.
+а не результаты измерений.
 
 | Проверка | Ориентир |
 | --- | ---: |
@@ -164,9 +173,10 @@ pwsh -File app2/scripts/measure-build.ps1 -IncludeFastGate -IncludeFullGate -Inc
 холодной сборки каждый прогон получает новый пустой каталог, поскольку
 скрипт не очищает target.
 
-Исторические числа для сравнения приведены в [docs/QUALITY.md](../../docs/QUALITY.md)
-и относятся к указанным там датам. Базовый ряд на `feat/30-31-perf` не
-собран: числа для этой ветки отсутствуют.
+Базовый ряд для этой ревизии не собран: числа отсутствуют. После прогона
+manifest фиксирует commit SHA, дату, окружение, команды и длительности, а
+отчёт публикует `before`, `after` и разницу. Числа не переносятся из
+исторических отчётов без указания ревизии, даты и окружения.
 
 ### Manifest
 
@@ -174,11 +184,13 @@ pwsh -File app2/scripts/measure-build.ps1 -IncludeFastGate -IncludeFullGate -Inc
 
 - `git` — commit, branch, subject, dirty и `status_porcelain`;
 - `environment` — OS, CPU, память, видеоадаптеры, rustc, cargo, rustup и sccache;
-- `configuration` — профиль, jobs, feature set, target, touch file и команды;
-- `scenarios[]` — имя, роль, команда, target, environment, start, duration,
-  exit code, outcome, лог, метрики и SHA-256 артефактов;
+- `configuration` — профиль, jobs, feature set, target, ambient
+  `CARGO_TARGET_DIR`, touch file и команды;
+- `scenarios[]` — имя, роль, команда, рабочий каталог, target, environment,
+  start, duration, exit code, outcome, лог, метрики и SHA-256 артефактов;
 - `summary` — длительности по сценариям и признак отказа;
-- `policy` — запрет удаления target и границы измерений.
+- `policy` — запрет удаления target, игнорирование ambient target и границы
+  измерений.
 
 ## Runtime Scenarios (#30)
 
@@ -245,9 +257,8 @@ Evidence: `entity-navigation.json`, поля
 cargo test --locked --features capture --lib local_library_ten_thousand_tracks -- --ignored --nocapture
 ```
 
-Evidence: stdout с построением списка и поиском по двум словам. Исторические
-значения для этой проверки перечислены в [docs/QUALITY.md](../../docs/QUALITY.md);
-новые числа на этой ветке не снимались.
+Evidence: stdout с построением списка и поиском по двум словам. Числа для
+этой проверки в рамках подготовки 2026-12-05 не снимались.
 
 UI-сценарий на 10 000 строк, массовый выбор, фоновая синхронизация и
 пользовательский сценарий кэша изображений не имеют отдельного hook.
@@ -261,7 +272,7 @@ bytes и число дескрипторов до и после операции
 `MEDIADEKA_VISIBILITY_SOAK_SECONDS` покрывает длительное воспроизведение
 локального WAV, resize, прокрутку и историю в одном процессе. Для длительного
 видео, сетевого потока и смены медиа используется отдельный прогон
-соответствующего сценария; на этой ветке он NOT VERIFIED.
+соответствующего сценария; на 2026-12-05 он NOT VERIFIED.
 
 ### Ресурсы
 
@@ -310,7 +321,7 @@ GPU timestamps снимаются отдельно в PIX или WPA. Запус
 ## D3D11 Device Loss
 
 Физический device loss, TDR и восстановление после
-`DXGI_ERROR_DEVICE_REMOVED` на этой ветке NOT VERIFIED. Синтетическая замена
+`DXGI_ERROR_DEVICE_REMOVED` на 2026-12-05 NOT VERIFIED. Синтетическая замена
 renderer, fallback на штатную компиляцию шейдера и успешный `--d3d11-fallback`
 не являются доказательством физического reset.
 
@@ -322,9 +333,9 @@ renderer, fallback на штатную компиляцию шейдера и у
 
 | Направление | Статус |
 | --- | --- |
-| Скрипт измерения сборки и статических гейтов | реализован, синтаксис проверен; реальные сборки на этой ветке не запускались |
+| Скрипт измерения сборки и Quality Gates | реализован, синтаксис проверен; реальные сборки в рамках подготовки 2026-12-05 не запускались |
 | Базовый ряд #31 | NOT VERIFIED, числа отсутствуют |
-| Startup, idle, hidden, minimized, resize, navigation, long playback hooks | доступны; прогоны на этой ветке не выполнялись |
+| Startup, idle, hidden, minimized, resize, navigation, long playback hooks | доступны; прогоны в рамках подготовки 2026-12-05 не выполнялись |
 | 10k UI, массовый выбор, фоновая синхронизация, UI image cache | NOT INSTRUMENTED |
 | GPU timestamps | требуют PIX или WPA; NOT VERIFIED |
 | Фактическое предъявление 60/120 Гц | NOT VERIFIED |
@@ -332,13 +343,16 @@ renderer, fallback на штатную компиляцию шейдера и у
 
 ## Dependencies
 
-- [Quality Gates](quality-gates.md)
 - [Стратегия тестирования](testing-strategy.md)
 - [Runtime executors](../runtime/executors.md)
 - [Кэши](../cache/architecture.md)
 - [База данных](../persistence/database.md)
 - [Локальная медиатека](../media/local-library.md)
 - [Взаимодействие](../gui/interaction.md)
+
+## Consumers
+
+- [Quality Gates](quality-gates.md)
 
 ## Implementation
 

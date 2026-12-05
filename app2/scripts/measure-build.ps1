@@ -17,8 +17,9 @@ param(
     [switch]$SkipIncremental,
     [switch]$SkipTests,
     [switch]$SkipTestCompile,
-    [switch]$SkipStaticGate,
+    [switch]$SkipDocsCommentsGate,
     [switch]$IncludeFastGate,
+    [switch]$IncludeIntegration,
     [switch]$IncludeFullGate,
     [switch]$IncludeE2E,
     [switch]$ContinueOnFailure,
@@ -30,8 +31,9 @@ $ErrorActionPreference = 'Stop'
 
 $script:AppRoot = Split-Path -Parent $PSScriptRoot
 $script:RepositoryRoot = Split-Path -Parent $script:AppRoot
+$script:CallerDirectory = (Get-Location).Path
 $script:PlanOnly = $Plan.IsPresent -or $WhatIfPreference
-$script:NoWrites = $WhatIfPreference
+$script:NoWrites = $script:PlanOnly
 $script:LogFile = $null
 $script:RunDirectory = $null
 $script:Failed = $false
@@ -281,7 +283,10 @@ function Invoke-Scenario {
     $started = [DateTime]::UtcNow
     $timer = [System.Diagnostics.Stopwatch]::StartNew()
     $exitCode = -1
+    $pushedLocation = $false
     try {
+        Push-Location -LiteralPath $script:AppRoot
+        $pushedLocation = $true
         Set-ProcessEnvironment -Name 'CARGO_TARGET_DIR' -Value $Target
         Set-ProcessEnvironment -Name 'CARGO_BUILD_JOBS' -Value ([string]$Jobs)
         Set-ProcessEnvironment -Name 'CARGO_INCREMENTAL' -Value ([string]$CargoIncremental)
@@ -290,7 +295,7 @@ function Invoke-Scenario {
                 Set-ProcessEnvironment -Name $key -Value ([string]$Environment[$key])
             }
         }
-        & $File @Arguments 2>&1 | Tee-Object -FilePath $LogPath -Append
+        & $File @Arguments 2>&1 | Tee-Object -FilePath $LogPath -Append | Out-Host
         $exitCode = $LASTEXITCODE
     } catch {
         $exitCode = 127
@@ -298,6 +303,9 @@ function Invoke-Scenario {
         Add-Content -LiteralPath $LogPath -Value ('[{0}] error: {1}' -f ([DateTime]::UtcNow.ToString('o')), $_.Exception.Message) -Encoding UTF8
     } finally {
         $timer.Stop()
+        if ($pushedLocation) {
+            Pop-Location
+        }
         Restore-ProcessEnvironment -Name 'CARGO_TARGET_DIR' -Value $savedTarget
         Restore-ProcessEnvironment -Name 'CARGO_BUILD_JOBS' -Value $savedJobs
         Restore-ProcessEnvironment -Name 'CARGO_INCREMENTAL' -Value $savedIncremental
@@ -342,22 +350,26 @@ if ($Jobs -le 0) {
     }
 }
 
+$ambientTarget = [Environment]::GetEnvironmentVariable('CARGO_TARGET_DIR', 'Process')
 $targetArgument = $TargetDir
 if ([string]::IsNullOrWhiteSpace($targetArgument)) {
-    $configuredTarget = [Environment]::GetEnvironmentVariable('CARGO_TARGET_DIR', 'Process')
-    if (-not [string]::IsNullOrWhiteSpace($configuredTarget)) {
-        $targetArgument = $configuredTarget
-    } else {
-        $targetArgument = 'target'
-    }
+    $targetArgument = Join-Path $script:AppRoot 'target'
 }
-$targetRoot = Resolve-FullPath -PathValue $targetArgument -Base $script:AppRoot
+$targetRoot = Resolve-FullPath -PathValue $targetArgument -Base $script:CallerDirectory
+$repositoryPrefix = $script:RepositoryRoot.TrimEnd('\') + '\'
+$targetWithSeparator = $targetRoot.TrimEnd('\') + '\'
+if ($targetRoot.TrimEnd('\') -ieq $script:RepositoryRoot.TrimEnd('\')) {
+    throw "TargetDir must not be the repository root: $targetRoot"
+}
+if (-not $targetWithSeparator.StartsWith($repositoryPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw "TargetDir must belong to this worktree: $targetRoot"
+}
 
 if ($Cold) {
     if ([string]::IsNullOrWhiteSpace($ColdTargetDir)) {
         throw 'Cold measurement is opt-in and requires -ColdTargetDir with an empty or absent directory.'
     }
-    $coldRoot = Resolve-FullPath -PathValue $ColdTargetDir -Base $script:AppRoot
+    $coldRoot = Resolve-FullPath -PathValue $ColdTargetDir -Base $script:CallerDirectory
     if ($coldRoot.TrimEnd('\') -eq $targetRoot.TrimEnd('\')) {
         throw 'ColdTargetDir must differ from TargetDir.'
     }
@@ -381,7 +393,7 @@ if (-not $script:PlanOnly) {
 if ([string]::IsNullOrWhiteSpace($OutputDir)) {
     $outputRoot = Join-Path $targetRoot 'acceptance\build-measurement'
 } else {
-    $outputRoot = Resolve-FullPath -PathValue $OutputDir -Base $script:AppRoot
+    $outputRoot = Resolve-FullPath -PathValue $OutputDir -Base $script:CallerDirectory
 }
 $runName = '{0}-{1}' -f ([DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')), ([guid]::NewGuid().ToString('N').Substring(0, 8))
 
@@ -390,9 +402,8 @@ if (-not $script:NoWrites) {
     New-Item -ItemType Directory -Path $script:RunDirectory -Force | Out-Null
     $script:LogFile = Join-Path $script:RunDirectory 'measure-build.log'
     Write-Log ("Mediadeka build measurement {0}" -f $runName)
-    Write-Log "Plan mode: $($script:PlanOnly)"
 } else {
-    Write-Log ("Mediadeka build measurement plan {0} (WhatIf, no files written)" -f $runName)
+    Write-Log ("Mediadeka build measurement plan {0} (no files written)" -f $runName)
     Write-Log "Plan mode: True"
 }
 
@@ -467,8 +478,9 @@ if (-not [string]::IsNullOrWhiteSpace($TestFeatures)) {
 }
 $testCompileArguments += @('--lib', '-j', [string]$Jobs)
 
-$staticArguments = @('xtask', 'quality', '--docs', '--comments')
+$docsCommentsArguments = @('xtask', 'quality', '--docs', '--comments')
 $fastArguments = @('xtask', 'quality', '--fast')
+$integrationArguments = @('xtask', 'quality', '--integration')
 $fullArguments = @('xtask', 'quality')
 $e2eArguments = @('xtask', 'quality', '--e2e')
 
@@ -541,14 +553,14 @@ if (-not $SkipTests) {
         touches_file = $false
     }
 }
-if (-not $SkipStaticGate) {
+if (-not $SkipDocsCommentsGate) {
     $scenarioPlan += [ordered]@{
-        name = 'static-quality-gate'
-        role = 'static-gate'
+        name = 'docs-comments-gate'
+        role = 'docs-comments-gate'
         file = 'cargo'
-        arguments = $staticArguments
+        arguments = $docsCommentsArguments
         target = $targetRoot
-        log_name = 'static-quality-gate.log'
+        log_name = 'docs-comments-gate.log'
         environment = @{}
         touches_file = $false
     }
@@ -561,6 +573,18 @@ if ($IncludeFastGate) {
         arguments = $fastArguments
         target = $targetRoot
         log_name = 'fast-quality-gate.log'
+        environment = @{}
+        touches_file = $false
+    }
+}
+if ($IncludeIntegration) {
+    $scenarioPlan += [ordered]@{
+        name = 'integration-quality-gate'
+        role = 'integration-gate'
+        file = 'cargo'
+        arguments = $integrationArguments
+        target = $targetRoot
+        log_name = 'integration-quality-gate.log'
         environment = @{}
         touches_file = $false
     }
@@ -684,9 +708,10 @@ $manifest = [ordered]@{
     schema = 'mediadeka.build-measurement.v1'
     run_id = $runName
     generated_at_utc = [DateTime]::UtcNow.ToString('o')
-    mode = 'plan'
+    mode = 'measure'
     repository = $script:RepositoryRoot
     app_root = $script:AppRoot
+    caller_directory = $script:CallerDirectory
     output_dir = $script:RunDirectory
     git = [ordered]@{
         branch = $gitBranch
@@ -719,11 +744,14 @@ $manifest = [ordered]@{
         cargo_incremental = $CargoIncremental
         target_dir = $targetRoot
         cold_target_dir = $coldRoot
+        ambient_cargo_target_dir = $ambientTarget
+        ambient_cargo_target_dir_ignored = $true
         build_features = $BuildFeatures
         test_features = $TestFeatures
         touch_file = $touchPath
-        static_gate_command = Format-Command -File 'cargo' -Arguments $staticArguments
+        docs_comments_gate_command = Format-Command -File 'cargo' -Arguments $docsCommentsArguments
         fast_gate_enabled = $IncludeFastGate.IsPresent
+        integration_gate_enabled = $IncludeIntegration.IsPresent
         full_gate_enabled = $IncludeFullGate.IsPresent
         e2e_enabled = $IncludeE2E.IsPresent
     }
@@ -736,8 +764,9 @@ $manifest = [ordered]@{
         touched_file_incremental_build_seconds = Get-ScenarioDuration -Name 'touched-file-incremental-build'
         test_binary_compile_seconds = Get-ScenarioDuration -Name 'test-binary-compile'
         library_tests_seconds = Get-ScenarioDuration -Name 'library-tests'
-        static_gate_seconds = Get-ScenarioDuration -Name 'static-quality-gate'
+        docs_comments_gate_seconds = Get-ScenarioDuration -Name 'docs-comments-gate'
         fast_gate_seconds = Get-ScenarioDuration -Name 'fast-quality-gate'
+        integration_gate_seconds = Get-ScenarioDuration -Name 'integration-quality-gate'
         full_gate_seconds = Get-ScenarioDuration -Name 'full-quality-gate'
         e2e_seconds = Get-ScenarioDuration -Name 'compact-native-e2e'
     }
@@ -745,6 +774,7 @@ $manifest = [ordered]@{
         deletes_target_directory = $false
         refuses_while_cargo_or_rustc_active = $true
         cold_requires_explicit_empty_target = $true
+        ambient_cargo_target_dir_ignored = $true
         actual_display_presentation_measured = $false
         physical_d3d11_device_loss_measured = $false
     }
@@ -753,7 +783,7 @@ $manifest = [ordered]@{
         manifest = $null
     }
     notes = @(
-        'This script measures build and static gate wall time only.',
+        'This script measures build, test and Quality Gate wall time only.',
         'It does not measure GPU timestamps, present cadence or actual display presentation.',
         'Physical D3D11 device loss and TDR recovery are NOT VERIFIED by this script.',
         'Cold builds require an explicit empty or absent target directory and never delete it.',
@@ -761,17 +791,8 @@ $manifest = [ordered]@{
     )
 }
 
-if ($script:PlanOnly) {
-    $manifest.mode = 'plan'
-} else {
-    $manifest.mode = 'measure'
-}
-
 if (-not $script:NoWrites) {
     $manifestPath = Join-Path $script:RunDirectory 'build-measurement.json'
-    if ($script:PlanOnly) {
-        $manifestPath = Join-Path $script:RunDirectory 'build-measurement-plan.json'
-    }
     $manifest.artifacts.manifest = $manifestPath
     $manifest | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
     Write-Log ("Manifest: {0}" -f $manifestPath)
@@ -781,8 +802,9 @@ if (-not $script:NoWrites) {
     Write-Log ("  touched-file incremental seconds: {0}" -f $manifest.summary.touched_file_incremental_build_seconds)
     Write-Log ("  test binary compile seconds: {0}" -f $manifest.summary.test_binary_compile_seconds)
     Write-Log ("  library tests seconds: {0}" -f $manifest.summary.library_tests_seconds)
-    Write-Log ("  static gate seconds: {0}" -f $manifest.summary.static_gate_seconds)
+    Write-Log ("  docs/comments gate seconds: {0}" -f $manifest.summary.docs_comments_gate_seconds)
     Write-Log ("  fast gate seconds: {0}" -f $manifest.summary.fast_gate_seconds)
+    Write-Log ("  integration gate seconds: {0}" -f $manifest.summary.integration_gate_seconds)
     Write-Log ("  full gate seconds: {0}" -f $manifest.summary.full_gate_seconds)
     Write-Log ("  compact E2E seconds: {0}" -f $manifest.summary.e2e_seconds)
 }
