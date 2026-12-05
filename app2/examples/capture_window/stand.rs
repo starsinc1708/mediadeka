@@ -16,6 +16,9 @@ pub(super) const PLAYLIST: &str = "cccccccccccccccccccccccccccccccc";
 #[derive(Default)]
 struct Log {
     items: AtomicUsize,
+    admitted: AtomicUsize,
+    allowed: AtomicUsize,
+    base: AtomicUsize,
     appends: Mutex<Vec<(String, String)>>,
     requests: Mutex<Vec<String>>,
 }
@@ -23,7 +26,6 @@ struct Log {
 pub(super) struct Stand {
     address: SocketAddr,
     log: Arc<Log>,
-    released: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
     fail_items_user: Arc<Mutex<Option<String>>>,
     fail_append_track: Arc<Mutex<Option<String>>>,
@@ -35,21 +37,18 @@ impl Stand {
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
         let log = Arc::new(Log::default());
-        let released = Arc::new(AtomicUsize::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         let fail_items_user = Arc::new(Mutex::new(None));
         let fail_append_track = Arc::new(Mutex::new(None));
         let stand = Self {
             address,
             log: Arc::clone(&log),
-            released: Arc::clone(&released),
             stop: Arc::clone(&stop),
             fail_items_user: Arc::clone(&fail_items_user),
             fail_append_track: Arc::clone(&fail_append_track),
         };
         let serve = Serve {
             log,
-            released,
             stop,
             fail_items_user,
             fail_append_track,
@@ -89,7 +88,16 @@ impl Stand {
     }
 
     pub(super) fn release(&self, count: usize) {
-        self.released.store(count, Ordering::Release);
+        if count == 0 {
+            let admitted = self.log.admitted.load(Ordering::Acquire);
+            self.log.base.store(admitted, Ordering::Release);
+            self.log.allowed.store(admitted, Ordering::Release);
+            return;
+        }
+        let base = self.log.base.load(Ordering::Acquire);
+        self.log
+            .allowed
+            .store(base.saturating_add(count), Ordering::Release);
     }
 
     pub(super) fn fail_items_for(&self, user: &str) {
@@ -110,7 +118,6 @@ impl Drop for Stand {
 #[derive(Clone)]
 struct Serve {
     log: Arc<Log>,
-    released: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
     fail_items_user: Arc<Mutex<Option<String>>>,
     fail_append_track: Arc<Mutex<Option<String>>>,
@@ -137,22 +144,40 @@ impl Serve {
             .unwrap()
             .push(format!("{method} {target}"));
         let mut authorization = String::new();
+        let mut length = 0_usize;
         loop {
             line.clear();
             match reader.read_line(&mut line) {
                 Ok(0) => break,
-                Ok(_) if line == "\r\n" => break,
+                Ok(_) if line.trim_end().is_empty() => break,
                 Ok(_) => {
-                    if let Some((name, value)) = line.split_once(':')
-                        && name.eq_ignore_ascii_case("authorization")
-                    {
-                        authorization = value.trim().to_owned();
+                    if let Some((name, value)) = line.split_once(':') {
+                        if name.eq_ignore_ascii_case("authorization") {
+                            authorization = value.trim().to_owned();
+                        } else if name.eq_ignore_ascii_case("content-length") {
+                            length = value.trim().parse().unwrap_or(0);
+                        }
                     }
                 }
                 Err(_) => return,
             }
         }
-        let user = token_user(&authorization);
+        let mut body = String::new();
+        if length > 0 {
+            let mut buffer = vec![0_u8; length];
+            if std::io::Read::read_exact(&mut reader, &mut buffer).is_err() {
+                return;
+            }
+            body = String::from_utf8_lossy(&buffer).into_owned();
+        }
+        let mut user = token_user(&authorization);
+        for pair in body.split('&') {
+            if let Some((key, value)) = pair.split_once('=')
+                && matches!(key, "apiKey" | "u")
+            {
+                user = value.to_owned();
+            }
+        }
         let (code, body) = self.route(&method, &target, &user);
         let _ = write!(
             stream,
@@ -161,9 +186,29 @@ impl Serve {
         );
     }
 
+    fn hold(&self) {
+        let ticket = self.log.admitted.fetch_add(1, Ordering::AcqRel) + 1;
+        while self.log.allowed.load(Ordering::Acquire) < ticket
+            && !self.stop.load(Ordering::Acquire)
+        {
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn route(&self, method: &str, target: &str, user: &str) -> (&'static str, String) {
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
-        eprintln!("stand {method} {path} user={user}");
+        eprintln!("stand {method} {target} user={user}");
+        if path == "/rest/getStarred2.view" && method == "POST" {
+            self.log.items.fetch_add(1, Ordering::AcqRel);
+            if self.fail_items_user.lock().unwrap().as_deref() == Some(user) {
+                return ("503 Service Unavailable", "{}".to_owned());
+            }
+            self.hold();
+            return (
+                "200 OK",
+                r#"{"subsonic-response":{"status":"ok","version":"1.16.1","starred2":{"album":[{"id":"sub-album","name":"Стендовый альбом","artist":"Стенд","songCount":0}]}}}"#.to_owned(),
+            );
+        }
         if path == "/Users/Me" {
             return ("200 OK", format!(r#"{{"Id":"{user}","Name":"{user}"}}"#));
         }
@@ -172,11 +217,7 @@ impl Serve {
             if self.fail_items_user.lock().unwrap().as_deref() == Some(user) {
                 return ("503 Service Unavailable", "{}".to_owned());
             }
-            let held = self.log.items.load(Ordering::Acquire);
-            while self.released.load(Ordering::Acquire) < held && !self.stop.load(Ordering::Acquire)
-            {
-                thread::sleep(Duration::from_millis(5));
-            }
+            self.hold();
             if query.contains("IncludeItemTypes=Playlist") {
                 return (
                     "200 OK",

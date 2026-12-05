@@ -32,9 +32,16 @@ pub(super) async fn capture_local_playlist(
         .await
         .map_err(io::Error::other)?;
     view.update(cx, |view, window, cx| {
+        view.reset_library_location_for_capture(cx);
         view.sample_library_for_capture(sound, window, cx)
     })?;
+    view.update(cx, |view, _, cx| {
+        view.sample_selected_tracks_for_capture(sound, cx)
+    })?
+    .map_err(io::Error::other)?;
     wait_library_snapshot(view, cx).await?;
+    view.update(cx, |view, _, cx| view.scroll_library_home_for_capture(cx))?;
+    draw(AnyWindowHandle::from(view), scene, None, cx)?;
     let before_requests = stand.requests().len();
     select_tracks(view, scene, &["Первые шаги", "Тихий вечер"], cx).await?;
     view.update(cx, |view, _, cx| {
@@ -108,9 +115,12 @@ pub(super) async fn capture_remote_partial(
     let directory = output.join("mass-remote");
     fs::create_dir_all(&directory)?;
     view.update(cx, |view, window, cx| {
+        view.reset_library_location_for_capture(cx);
         view.sample_library_for_capture(sound, window, cx)
     })?;
     wait_library_snapshot(view, cx).await?;
+    view.update(cx, |view, _, cx| view.scroll_library_home_for_capture(cx))?;
+    draw(AnyWindowHandle::from(view), scene, None, cx)?;
     let profile = MainView::connect_jellyfin_stand_for_capture(stand.server(), ALPHA.into())
         .await
         .map_err(io::Error::other)?;
@@ -124,6 +134,8 @@ pub(super) async fn capture_remote_partial(
         view.sample_jellyfin_for_capture(&profile, &STAND_TRACKS, cx)
     })?;
     wait_library_snapshot(view, cx).await?;
+    view.update(cx, |view, _, cx| view.scroll_library_home_for_capture(cx))?;
+    draw(AnyWindowHandle::from(view), scene, None, cx)?;
     stand.fail_append_for(STAND_TRACKS[1]);
     select_tracks(
         view,
@@ -142,7 +154,11 @@ pub(super) async fn capture_remote_partial(
             break targets;
         }
         if Instant::now() >= deadline {
-            return Err(io::Error::other("Панель площадочных плейлистов не загрузилась.").into());
+            let error = view.update(cx, |view, _, _| view.remote_playlist_error_for_capture())?;
+            return Err(io::Error::other(format!(
+                "Панель площадочных плейлистов не загрузилась: {error:?}"
+            ))
+            .into());
         }
         cx.background_executor()
             .timer(Duration::from_millis(25))

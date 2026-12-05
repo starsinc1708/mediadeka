@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::{Scene, draw};
 use super::{
     fail, native_dpi_change,
-    sound::{accessibility, node, node_label},
+    sound::{accessibility, activate_accessibility, node, node_label},
     stand::{ALPHA, BETA, Stand},
 };
 
@@ -117,18 +117,21 @@ async fn check(
         ))
         .into());
     }
-    stand.release(1);
+    stand.release(usize::MAX);
     await_rows(view, raw, cx, TRACKS.len()).await?;
     write(directory, "unknown", &unknown)?;
 
-    let beta = MainView::connect_jellyfin_stand_for_capture(server.into(), BETA.into())
+    stand.release(0);
+    let items_before = stand.items_requests();
+
+    let sonic = MainView::connect_opensubsonic_stand_for_capture(server.into(), "sonic".into())
         .await
         .map_err(io::Error::other)?;
     view.update(cx, |view, _, cx| {
         view.show_capture_accounts_for_capture(
             vec![
                 (mediadeka::providers::ProviderId::Jellyfin, alpha.clone()),
-                (mediadeka::providers::ProviderId::Jellyfin, beta.clone()),
+                (mediadeka::providers::ProviderId::OpenSubsonic, sonic.clone()),
             ],
             cx,
         );
@@ -137,18 +140,30 @@ async fn check(
     await_label_contains(view, raw, cx, "0 из 2").await?;
     let zero = snapshot(view, cx)?;
     draw_frame(raw, scene, &directory.join("progress-0.png"), cx)?;
-    stand.release(2);
+    stand.release(1);
     await_label_contains(view, raw, cx, "1 из 2").await?;
     let one = snapshot(view, cx)?;
     draw_frame(raw, scene, &directory.join("progress-1.png"), cx)?;
-    stand.release(3);
-    await_rows(view, raw, cx, TRACKS.len()).await?;
-    write(directory, "progress", &json!({ "zero": zero, "one": one }))?;
+    stand.release(usize::MAX);
+    await_rows(view, raw, cx, TRACKS.len() + 1).await?;
+    let parallel_items = stand.items_requests() - items_before;
+    if parallel_items < 2 {
+        return Err(io::Error::other(format!(
+            "Параллельное обновление отправило {parallel_items} запросов вместо двух."
+        ))
+        .into());
+    }
+    write(
+        directory,
+        "progress",
+        &json!({ "zero": zero, "one": one, "parallel_items": parallel_items }),
+    )?;
 
-    stand.fail_items_for(BETA);
+    stand.fail_items_for(ALPHA);
     view.update(cx, |view, _, cx| view.refresh_sync_library_for_capture(cx))?;
-    stand.release(4);
     let partial = await_error(view, raw, cx, "jellyfin").await?;
+    activate_accessibility(raw, cx)?;
+    draw(raw, scene, None, cx)?;
     let tree = accessibility(raw, &directory.join("partial-a11y.json"), cx)?;
     let retry = node_label(&tree, "collection-retry");
     if retry.is_none() {
@@ -157,10 +172,10 @@ async fn check(
     draw_frame(raw, scene, &directory.join("partial.png"), cx)?;
 
     stand.fail_items_for("absent");
-    stand.release(999);
     view.update(cx, |view, _, cx| view.refresh_sync_library_for_capture(cx))?;
     await_updated(view, raw, cx).await?;
     let complete = snapshot(view, cx)?;
+    draw(raw, scene, None, cx)?;
     let tree = accessibility(raw, &directory.join("complete-a11y.json"), cx)?;
     let synced = node_label(&tree, "collection-synced");
     if synced.is_none() {
@@ -183,6 +198,7 @@ async fn check(
             .timer(Duration::from_millis(100))
             .await;
     };
+    draw(raw, scene, None, cx)?;
     let tree = accessibility(raw, &directory.join("cleared-a11y.json"), cx)?;
     if node(&tree, "collection-synced").is_some() {
         return Err(io::Error::other("Индикатор синхронизации остался в шапке.").into());

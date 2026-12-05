@@ -80,6 +80,7 @@ pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> g
     let sound = profile.path().join("local.wav");
     super::shell::write_silence(&sound)?;
     let stand = Stand::start(&[super::stand::ALPHA, super::stand::BETA]);
+    stand.release(usize::MAX);
     // This capture process owns the temporary profile.
     unsafe {
         env::set_var("MEDIADEKA_PROFILE_DIR", profile.path());

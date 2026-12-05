@@ -11,9 +11,10 @@ use serde_json::{Value, json};
 use super::super::{Scene, draw, sound::accessibility, sound::node};
 use super::{
     JUMP, JUMP_LABEL, focus_element, frame, pointer_click, row_luminance, wait_library_snapshot,
+    wheel,
 };
 
-pub(super) const SMART_TRACK: &str = "Кассетная запись 09";
+pub(super) const SMART_TRACK: &str = "Кассетная запись 35";
 
 pub(super) async fn capture_smart(
     view: WindowHandle<MainView>,
@@ -30,7 +31,21 @@ pub(super) async fn capture_smart(
     view.update(cx, |view, window, cx| {
         view.open_smart_playlist_for_capture(id, window, cx)
     })?;
-    wait_library_snapshot(view, cx).await?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let ready = view.update(cx, |view, _, _| view.smart_playlist_ready_for_capture())?;
+        let pending = view.update(cx, |view, _, _| view.liked_audit_for_capture())?["pending"]
+            == true;
+        if ready && !pending {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::other("Умный плейлист не открылся.").into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(20))
+            .await;
+    }
     view.update(cx, |view, _, cx| {
         view.sample_group_tracks_for_capture(sound, cx)
     })?;
@@ -42,6 +57,7 @@ pub(super) async fn capture_smart(
         SMART_TRACK,
         "smart",
         "умном плейлисте",
+        true,
         cx,
     )
     .await
@@ -60,6 +76,8 @@ pub(super) async fn capture_hero(
         view.open_albums_page_for_capture(window, cx)
     })?;
     wait_library_snapshot(view, cx).await?;
+    view.update(cx, |view, _, cx| view.toggle_album_view_for_capture(cx))?;
+    AnyWindowHandle::from(view).update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
     view.update(cx, |view, _, cx| {
         view.sample_group_tracks_for_capture(sound, cx);
         view.open_local_group_for_capture(cx);
@@ -72,6 +90,7 @@ pub(super) async fn capture_hero(
         SMART_TRACK,
         "hero",
         "hero локального альбома",
+        false,
         cx,
     )
     .await
@@ -84,45 +103,87 @@ async fn capture_jump(
     title: &str,
     prefix: &str,
     where_: &str,
+    start: bool,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     let raw = AnyWindowHandle::from(view);
+    view.update(cx, |view, _, cx| view.scroll_library_home_for_capture(cx))?;
+    raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
     view.update(cx, |view, _, cx| view.sort_library_by_title_for_capture(cx))?;
     wait_library_snapshot(view, cx).await?;
+    raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
     let rank = view
         .update(cx, |view, _, _| {
             view.library_rank_of_title_for_capture(title)
         })?
         .ok_or_else(|| io_error(format!("{prefix}: нет строки «{title}»")))?;
-    let (row, cover) = view
-        .update(cx, |view, window, _| {
-            view.library_track_geometry_for_capture(rank, window)
-        })?
-        .ok_or_else(|| io_error(format!("{prefix}: строка не попала в окно")))?;
-    pointer_click(
-        raw,
-        gpui::point(cover.right() + px(17.), row.center().y - px(5.)),
-        Modifiers::default(),
-        cx,
-    )?;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
-        let (_, index, position) =
-            view.update(cx, |view, _, cx| view.library_selection_for_capture(cx))?;
-        if index.is_some() && position > 0.2 {
-            break;
+    if start {
+        let viewport = view.update(cx, |view, _, _| view.liked_viewport_for_capture())?;
+        let mut geometry = None;
+        for _ in 0..40 {
+            geometry = view.update(cx, |view, window, _| {
+                view.library_track_geometry_for_capture(rank, window)
+            })?;
+            if geometry.is_some() {
+                break;
+            }
+            wheel(raw, viewport.center(), -420., cx)?;
+            raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
         }
-        if Instant::now() >= deadline {
-            return fault(format!("{prefix}: строка не запустила воспроизведение"));
+        let (row, cover) = match geometry {
+            Some(geometry) => geometry,
+            None => {
+                let audit = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
+                return Err(io_error(format!(
+                    "{prefix}: строка не попала в окно: rank {rank}, {audit}"
+                ))
+                .into());
+            }
+        };
+        pointer_click(
+            raw,
+            gpui::point(cover.right() + px(17.), row.center().y - px(5.)),
+            Modifiers::default(),
+            cx,
+        )?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+            let (_, index, position) =
+                view.update(cx, |view, _, cx| view.library_selection_for_capture(cx))?;
+            if index.is_some() && position > 0.2 {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return fault(format!("{prefix}: строка не запустила воспроизведение"));
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(25))
+                .await;
         }
-        cx.background_executor()
-            .timer(Duration::from_millis(25))
-            .await;
+    } else {
+        view.update(cx, |view, _, cx| {
+            view.play_library_row_for_capture(rank, cx)
+        })?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+            let (_, index, position) =
+                view.update(cx, |view, _, cx| view.library_selection_for_capture(cx))?;
+            if index.is_some() && position > 0.2 {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return fault(format!("{prefix}: строка не запустила воспроизведение"));
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(25))
+                .await;
+        }
     }
     frame(view, scene, directory, &format!("{prefix}-playing"), cx)?;
     view.update(cx, |view, _, cx| view.scroll_library_home_for_capture(cx))?;
-    view.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+    raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
     cx.background_executor()
         .timer(Duration::from_millis(120))
         .await;
