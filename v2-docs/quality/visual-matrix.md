@@ -160,7 +160,7 @@ used_by: []
 | 45 | C07 | S3 | OPEN | `fix67-playlist2/{1920x1080,800x400,800x400-150}/filter-empty.json` (`playlist-empty` node, PNG отсутствует) | A11y содержит `playlist-empty`, но PNG пустого плейлиста отсутствует. |  |
 | 46 | C07 | S4 | OPEN | — | Ошибка загрузки плейлиста не снята. |  |
 | 47 | C07 | S5 | PASS | `fix67-playlist2/1920x1080/spotify-unavailable.png` + `report.json` (`spotify_guest_access_denied`) | Гостевой Spotify без доступа снят и подтверждён `spotify_guest_access_denied`; частичное состояние видно без подмены данными. | E05 |
-| 48 | C07 | S6 | PASS | `fix67-playlist2/800x400/playlist.png` + `report.json` | Страница снята в минимальном окне 800×400; `report.json` фиксирует геометрию без наложения. | E06 |
+| 48 | C07 | S6 | PASS | `fix67-playlist2/800x400/playlist.png` + `report.json`; `fix67-playlist2/800x400-150/playlist.png` + `report.json` | Страница снята в минимальном окне 800×400 при 96 и 150% DPI; `report.json` фиксирует геометрию без наложения. | E06 |
 | 49 | C07 | S7 | PASS | `fix67-playlist2/1920x1080/menu-keyboard.png` + `keyboard-report.json` | Клавиатурный отчёт подтверждает очередь, режимы транспорта, Escape, Tab и возврат фокуса после меню. | E07 |
 | 50 | C08 | S1 | PASS | `fix66/1920x1080/album-hero.png` + `album-hero-a11y.json` | Заполненный hero альбома снят после 5774bd83; A11y подтверждает заголовок и действия. | E08 |
 | 51 | C08 | S2 | OPEN | — | Нет кадра и дерева загрузки альбома. |  |
@@ -181,14 +181,14 @@ used_by: []
 | 66 | C10 | S3 | OPEN | — | Пустая очередь не снята с парным A11y. |  |
 | 67 | C10 | S4 | OPEN | — | Ошибка панели/очереди не снята. |  |
 | 68 | C10 | S5 | OPEN | — | Частичная очередь и индикатор синхронизации не сняты. |  |
-| 69 | C10 | S6 | PASS | `gate-controls3/800x400/queue.png` + `queue-a11y.json`; `gate-controls3/1920x1080/queue-resize.json` | Очередь снята в минимальном окне; отчёт об изменении ширины относится только к 1920×1080 и не приписывается 800×400. | E12 |
+| 69 | C10 | S6 | PASS | `gate-controls3/800x400/queue.png` + `queue-a11y.json`; `gate-controls3/800x400-150pct/queue.png` + `queue-a11y.json`; `gate-controls3/1920x1080/queue-resize.json` | Очередь снята в минимальном окне 800×400 при 96 и 150% DPI; `queue-resize.json` относится только к 1920×1080. | E12 |
 | 70 | C10 | S7 | PASS | `gate-controls3/1920x1080/queue-row-focus.png` + `queue-row-focus-a11y.json` | Фокус строки очереди подтверждён A11y; состояние не зависит от меню, изменённого в 1ba90581. | E13 |
 | 71 | C11 | S1 | PASS | `gate-controls3/1920x1080/playing.png` + `playing-a11y.json` | Заполненный нижний плеер снят после последнего изменения `player.rs`; A11y содержит транспорт, перемотку и громкость. | E14 |
 | 72 | C11 | S2 | OPEN | — | Нет кадра и дерева загрузки/буферизации плеера. |  |
 | 73 | C11 | S3 | OPEN | `issue64-player/wide-100/empty.png` | Кадр пустого плеера есть, но без A11y и до изменения сохранения настроек; нужен новый набор. |  |
 | 74 | C11 | S4 | OPEN | — | Ошибка воспроизведения в нижнем плеере не снята. |  |
 | 75 | C11 | S5 | OPEN | — | Недоступный источник/офлайн в нижнем плеере не снят. |  |
-| 76 | C11 | S6 | PASS | `gate-controls3/800x400/playing.png` + `playing-a11y.json` | Плеер снят в минимальном окне 800×400; контролы остаются доступны. | E15 |
+| 76 | C11 | S6 | PASS | `gate-controls3/800x400/playing.png` + `playing-a11y.json`; `gate-controls3/800x400-150pct/playing.png` + `playing-a11y.json` | Плеер снят в минимальном окне 800×400 при 96 и 150% DPI; контролы остаются доступны. | E15 |
 | 77 | C11 | S7 | PASS | `gate-controls3/1920x1080/slider-seek-focused.png` + `sliders.json` | Фокус перемотки снят; `sliders.json` подтверждает seek и изменение громкости. | E16 |
 | 78 | C12 | S1 | OPEN | `issue64-final/player/mini-{wide,compact,minimal}.png` + `mini-modes.json` (до 929680c3) | Три режима сняты до 929680c3, который изменил сохранение геометрии; нужен повторный кадр после изменения. |  |
 | 79 | C12 | S2 | OPEN | `app2/src/ui/player/mini.rs:625-628` | MiniPlayer::render показывает `player.loading-audio` и `LoaderCircle` при `Status::Loading`; это отдельное состояние, нужен кадр и A11y. |  |
@@ -202,7 +202,7 @@ used_by: []
 | 87 | C13 | S3 | OPEN | `fix67-appearance/1920x1080/settings-appearance-1920x1080.json` (`settings-accounts-empty`) | Пустые подключения видны, но это не пустая страница настроек; отдельное состояние не снято. |  |
 | 88 | C13 | S4 | OPEN | — | Статусы `settings-save-failed` и ошибки языка/интеграций не сняты после 929680c3. |  |
 | 89 | C13 | S5 | OPEN | — | Офлайн/частичные интеграции не сняты после изменения сохранения. |  |
-| 90 | C13 | S6 | PASS | `fix67-appearance/800x400/settings-appearance-800x400.png` + `settings-appearance-800x400.json` | Настройки сняты в минимальном окне 800×400; A11y подтверждает доступность контролов. | E18 |
+| 90 | C13 | S6 | PASS | `fix67-appearance/800x400/settings-appearance-800x400.png` + `settings-appearance-800x400.json`; `fix67-appearance/800x400-150pct/settings-appearance-800x400-150pct.png` + `settings-appearance-800x400-150pct.json` | Настройки сняты в минимальном окне 800×400 при 96 и 150% DPI; A11y подтверждает доступность контролов. | E18 |
 | 91 | C13 | S7 | PASS | `fix67-appearance/1920x1080/editorial-menu-open.png` + `editorial-menu-open-a11y.json` | Меню оформления проверено клавиатурой после 1ba90581; A11y фиксирует возврат фокуса. | E19 |
 | 92 | C14 | S1 | OPEN | `--login-ux` (сценарий есть, свежих артефактов в цитируемом наборе нет) | Форма входа и переключение способа входа не пересняты после 2026-12-03. |  |
 | 93 | C14 | S2 | OPEN | — | Состояние ожидания OpenSubsonic не снято. |  |
@@ -315,9 +315,17 @@ used_by: []
 `app2/target/acceptance/` и в Git не входят; SHA-256 фиксирует именно те
 файлы, на которые ссылаются PASS-строки.
 
-- `capture commit` — ближайший коммит main перед временем артефакта. Рабочее
-  дерево захвата могло содержать непринятые изменения capture-инструмента,
-  поэтому это не криптографическое доказательство бинаря.
+- `capture commit` — ближайший коммит `origin/main` по **author timestamp**
+  (`git log --format=%at`) не позже первого mtime артефакта в каталоге;
+  при равенстве выбирается более новый коммит в порядке `git log`. Это
+  объясняет `e37e589b` для `gate-controls3` (author 03:03:06 +0400,
+  первый артефакт 03:13:36), `1ba90581` для `fix67-playlist2`
+  (author 03:58:53), `d43a4703` для `fix67-appearance` (author 04:16:35,
+  первый артефакт 04:16:38), `5774bd83` для `fix66` и `e8c07f3a` для
+  `fix29`. Committer timestamp не используется.
+  Рабочее дерево захвата могло содержать непринятые изменения
+  capture-инструмента, поэтому это не криптографическое доказательство
+  бинаря.
 - `backend` — хост Windows-захвата (GPUI Direct3D 11). Поле не встроено в
   артефакт и помечено `*`.
 - `binary` — SHA-256 исполняемого файла capture-window не сохранён в
@@ -326,8 +334,8 @@ used_by: []
 
 | ID | Клетка | Путь | SHA-256 | capture commit | DPI | Backend | Окно | Binary |
 |---|---|---|---|---|---|---|---|---|
-| E01 | C01/S7 | `gate-controls3\1920x1080\home-search-focused.png` | `d767fa6273c3c7ef90e81fcd6e16e27285e474c50a0666a95f7da53849f248cf` | 64edbb9b | 96 | d3d11* | 1920x1080 | не сохранён |
-| E01 | C01/S7 | `gate-controls3\1920x1080\home-search-focused-a11y.json` | `f92293fd5901f2f3e07fb955f7f914d6090c8ee23388e59856b4290d6c151587` | 64edbb9b | 96 | d3d11* | 1920x1080 | не сохранён |
+| E01 | C01/S7 | `gate-controls3\1920x1080\home-search-focused.png` | `d767fa6273c3c7ef90e81fcd6e16e27285e474c50a0666a95f7da53849f248cf` | e37e589b | 96 | d3d11* | 1920x1080 | не сохранён |
+| E01 | C01/S7 | `gate-controls3\1920x1080\home-search-focused-a11y.json` | `f92293fd5901f2f3e07fb955f7f914d6090c8ee23388e59856b4290d6c151587` | e37e589b | 96 | d3d11* | 1920x1080 | не сохранён |
 | E02 | C03/S1 | `fix29\1500x850\tracks.png` | `778af3999dc912190feee0f9395c09e3983dd3db21a101165ff965d730292cee` | e8c07f3a | 96 | d3d11* | 1500x850 | не сохранён |
 | E02 | C03/S1 | `fix29\1500x850\tracks-a11y.json` | `469d5f7937ba6f11e6d9e894d490e6d1cbcdcaa79ea42d12975c8fd45d7d1dbe` | e8c07f3a | 96 | d3d11* | 1500x850 | не сохранён |
 | E03 | C03/S7 | `fix29\1500x850\tracks-sort-open.png` | `2994ed5129e8bd9433a0b01e3677bf044857e6abe330a8e25cde4c4e0af331ec` | e8c07f3a | 96 | d3d11* | 1500x850 | не сохранён |
@@ -338,6 +346,8 @@ used_by: []
 | E05 | C07/S5 | `fix67-playlist2\1920x1080\report.json` | `5343a4db4898e5b033171be98b3e78b2cad9d9d7f206e276b05d31d8c7616cb1` | 1ba90581 | 96 | d3d11* | 1920x1080 | не сохранён |
 | E06 | C07/S6 | `fix67-playlist2\800x400\playlist.png` | `5a604701699c5c3b3a9ad51a7be015a883af53bf300b586e0e11fb2a4a474a62` | 1ba90581 | 96 | d3d11* | 800x400 | не сохранён |
 | E06 | C07/S6 | `fix67-playlist2\800x400\report.json` | `528ade1c7371d331db6bba53a98acbb8c70f2a0fdaf2e9253056b24a6c24cc13` | 1ba90581 | 96 | d3d11* | 800x400 | не сохранён |
+| E06 | C07/S6 | `fix67-playlist2\800x400-150\playlist.png` | `12fea93d8fa30e4c1a4ca496dcc1739079e59c4d5135f7623031761f814a286f` | 1ba90581 | 144 | d3d11* | 800x400 | не сохранён |
+| E06 | C07/S6 | `fix67-playlist2\800x400-150\report.json` | `9aecad95c1ddadda2c4346e8420f2911d5970ef84adb4013acbd87505436d4f0` | 1ba90581 | 144 | d3d11* | 800x400 | не сохранён |
 | E07 | C07/S7 | `fix67-playlist2\1920x1080\menu-keyboard.png` | `a671a84093587a8d4c41f1e11463622a985ab86e0ec7cdb6e73069d0a33f7515` | 1ba90581 | 96 | d3d11* | 1920x1080 | не сохранён |
 | E07 | C07/S7 | `fix67-playlist2\1920x1080\keyboard-report.json` | `3bd0cd3363d26c71e72765c8d7a7405d3ea3123d61ecaa75c34589a8c084bab6` | 1ba90581 | 96 | d3d11* | 1920x1080 | не сохранён |
 | E08 | C08/S1 | `fix66\1920x1080\album-hero.png` | `348ed0ab32cc53ccaeb2ca04fd71a9b605f88dcda3d9facf2f967cd859ded196` | 5774bd83 | 96 | d3d11* | 1920x1080 | не сохранён |
@@ -346,22 +356,29 @@ used_by: []
 | E09 | C09/S1 | `fix66\1920x1080\artist-hero-large-a11y.json` | `848373bb2444092bb842d9746c2b62bea70e53f102efbcc128128c2e93586253` | 5774bd83 | 96 | d3d11* | 1920x1080 | не сохранён |
 | E10 | C09/S7 | `fix66\1920x1080\artist-hero-large-focus.png` | `295b0fabd9de3d01d2e1342df60af59abed0030ea135ae8a1c4598fb11e52956` | 5774bd83 | 96 | d3d11* | 1920x1080 | не сохранён |
 | E10 | C09/S7 | `fix66\1920x1080\artist-hero-large-focus-a11y.json` | `6e762c2c2493853ed7d08c221998c0f1dc2ef481505c190f13d2f622fc195ea3` | 5774bd83 | 96 | d3d11* | 1920x1080 | не сохранён |
-| E11 | C10/S1 | `gate-controls3\1920x1080\queue.png` | `43e85f25233121d48a172af1d51a6b155b008f7973017ebc343f9872de310662` | 64edbb9b | 96 | d3d11* | 1920x1080 | не сохранён |
-| E11 | C10/S1 | `gate-controls3\1920x1080\queue-a11y.json` | `d7ddcb36951b5104916080fc3e71e46de7a4702acf6642f10723a8528c00dd93` | 64edbb9b | 96 | d3d11* | 1920x1080 | не сохранён |
-| E12 | C10/S6 | `gate-controls3\800x400\queue.png` | `08be5320ae107b1f720da92818af0fa924e142e8d63bb8f42b30e7bb2f49dda5` | 64edbb9b | 96 | d3d11* | 800x400 | не сохранён |
-| E12 | C10/S6 | `gate-controls3\800x400\queue-a11y.json` | `ba9fc69fd94a9ab41f71177214566e381caf06662881a5e5023e267af1dba870` | 64edbb9b | 96 | d3d11* | 800x400 | не сохранён |
-| E13 | C10/S7 | `gate-controls3\1920x1080\queue-row-focus.png` | `f5fe9dd4dfe57dc67f85b068a5366abeb79fa6eec0b6f9fa456ea00d3cf6da91` | 64edbb9b | 96 | d3d11* | 1920x1080 | не сохранён |
-| E13 | C10/S7 | `gate-controls3\1920x1080\queue-row-focus-a11y.json` | `424acc56a2cd5b26994ea9b7cf514946d7054856ee0952334a56fca41f21ae48` | 64edbb9b | 96 | d3d11* | 1920x1080 | не сохранён |
-| E14 | C11/S1 | `gate-controls3\1920x1080\playing.png` | `121c9cb35bde63b8c45a51d2fc2a9e24d3c748f19da21b84bccc35d57cf76f78` | 64edbb9b | 96 | d3d11* | 1920x1080 | не сохранён |
-| E14 | C11/S1 | `gate-controls3\1920x1080\playing-a11y.json` | `21771731e06597f7810f7b1e07652c417a234c181bf824e726a1bd91098a867e` | 64edbb9b | 96 | d3d11* | 1920x1080 | не сохранён |
-| E15 | C11/S6 | `gate-controls3\800x400\playing.png` | `8c3f284ca376bfd14485bb571209251203f417f6b5eb475ef043cb5266ba17ff` | 64edbb9b | 96 | d3d11* | 800x400 | не сохранён |
-| E15 | C11/S6 | `gate-controls3\800x400\playing-a11y.json` | `76a6c94938e0855e54a07097cbbcc2086f2c07ae4509470073539ec44c06f6a7` | 64edbb9b | 96 | d3d11* | 800x400 | не сохранён |
-| E16 | C11/S7 | `gate-controls3\1920x1080\slider-seek-focused.png` | `3f680a973b8c1aaea7ab2e8c0419a5b859f32d6e5a0310234af63e587fc320e6` | 64edbb9b | 96 | d3d11* | 1920x1080 | не сохранён |
-| E16 | C11/S7 | `gate-controls3\1920x1080\sliders.json` | `9227a9014a89e70f2f4fdd6a2d444381c4a4b3e80b67de6918a515eaea42c089` | 64edbb9b | 96 | d3d11* | 1920x1080 | не сохранён |
+| E11 | C10/S1 | `gate-controls3\1920x1080\queue.png` | `43e85f25233121d48a172af1d51a6b155b008f7973017ebc343f9872de310662` | e37e589b | 96 | d3d11* | 1920x1080 | не сохранён |
+| E11 | C10/S1 | `gate-controls3\1920x1080\queue-a11y.json` | `d7ddcb36951b5104916080fc3e71e46de7a4702acf6642f10723a8528c00dd93` | e37e589b | 96 | d3d11* | 1920x1080 | не сохранён |
+| E12 | C10/S6 | `gate-controls3\800x400\queue.png` | `08be5320ae107b1f720da92818af0fa924e142e8d63bb8f42b30e7bb2f49dda5` | e37e589b | 96 | d3d11* | 800x400 | не сохранён |
+| E12 | C10/S6 | `gate-controls3\800x400\queue-a11y.json` | `ba9fc69fd94a9ab41f71177214566e381caf06662881a5e5023e267af1dba870` | e37e589b | 96 | d3d11* | 800x400 | не сохранён |
+| E12 | C10/S6 | `gate-controls3\800x400-150pct\queue.png` | `929bbe0dedcdc7a4a66fc8b8cfd64d7753da29654c6e4469b80d4179d8fc936d` | e37e589b | 144 | d3d11* | 800x400 | не сохранён |
+| E12 | C10/S6 | `gate-controls3\800x400-150pct\queue-a11y.json` | `992aa53b452e1e5fc037c3a6f3b805e80529d789ce875fb298cceedd49edd7e2` | e37e589b | 144 | d3d11* | 800x400 | не сохранён |
+| E12 | C10/S6 | `gate-controls3\1920x1080\queue-resize.json` | `3b06275cfaba812086b11eeda483b3b5dc8a923adf851019e0d7fe698d05bb95` | e37e589b | 96 | d3d11* | 1920x1080 | не сохранён |
+| E13 | C10/S7 | `gate-controls3\1920x1080\queue-row-focus.png` | `f5fe9dd4dfe57dc67f85b068a5366abeb79fa6eec0b6f9fa456ea00d3cf6da91` | e37e589b | 96 | d3d11* | 1920x1080 | не сохранён |
+| E13 | C10/S7 | `gate-controls3\1920x1080\queue-row-focus-a11y.json` | `424acc56a2cd5b26994ea9b7cf514946d7054856ee0952334a56fca41f21ae48` | e37e589b | 96 | d3d11* | 1920x1080 | не сохранён |
+| E14 | C11/S1 | `gate-controls3\1920x1080\playing.png` | `121c9cb35bde63b8c45a51d2fc2a9e24d3c748f19da21b84bccc35d57cf76f78` | e37e589b | 96 | d3d11* | 1920x1080 | не сохранён |
+| E14 | C11/S1 | `gate-controls3\1920x1080\playing-a11y.json` | `21771731e06597f7810f7b1e07652c417a234c181bf824e726a1bd91098a867e` | e37e589b | 96 | d3d11* | 1920x1080 | не сохранён |
+| E15 | C11/S6 | `gate-controls3\800x400\playing.png` | `8c3f284ca376bfd14485bb571209251203f417f6b5eb475ef043cb5266ba17ff` | e37e589b | 96 | d3d11* | 800x400 | не сохранён |
+| E15 | C11/S6 | `gate-controls3\800x400\playing-a11y.json` | `76a6c94938e0855e54a07097cbbcc2086f2c07ae4509470073539ec44c06f6a7` | e37e589b | 96 | d3d11* | 800x400 | не сохранён |
+| E15 | C11/S6 | `gate-controls3\800x400-150pct\playing.png` | `51298bea01bbf84790b278fadeb04391c1e70ecd792a5a29205ff9565511a188` | e37e589b | 144 | d3d11* | 800x400 | не сохранён |
+| E15 | C11/S6 | `gate-controls3\800x400-150pct\playing-a11y.json` | `cde648dfb8dec3d82631a7ed1893694cae806cf02814a6c2f83b2da8e3256d8e` | e37e589b | 144 | d3d11* | 800x400 | не сохранён |
+| E16 | C11/S7 | `gate-controls3\1920x1080\slider-seek-focused.png` | `3f680a973b8c1aaea7ab2e8c0419a5b859f32d6e5a0310234af63e587fc320e6` | e37e589b | 96 | d3d11* | 1920x1080 | не сохранён |
+| E16 | C11/S7 | `gate-controls3\1920x1080\sliders.json` | `9227a9014a89e70f2f4fdd6a2d444381c4a4b3e80b67de6918a515eaea42c089` | e37e589b | 96 | d3d11* | 1920x1080 | не сохранён |
 | E17 | C13/S1 | `fix67-appearance\1920x1080\settings-appearance-1920x1080.png` | `72e6f4da1ce2b1b10adfbfd0f4be67ef776437efc3b70b88d5f1231d5478c5bd` | d43a4703 | 96 | d3d11* | 1920x1080 | не сохранён |
 | E17 | C13/S1 | `fix67-appearance\1920x1080\settings-appearance-1920x1080.json` | `c8592c670047d0b99aed736ed07ba21342e36ffee94db3b6f38ad9b308c2a63a` | d43a4703 | 96 | d3d11* | 1920x1080 | не сохранён |
 | E18 | C13/S6 | `fix67-appearance\800x400\settings-appearance-800x400.png` | `9688dd6fcbcc3a2b1e33c0c1f948f64d1d685cebb430681194b20b124c99ad49` | d43a4703 | 96 | d3d11* | 800x400 | не сохранён |
 | E18 | C13/S6 | `fix67-appearance\800x400\settings-appearance-800x400.json` | `e73e01cb5e980b32ee1495794a55a2b0e97c52c4806e0a6fe6e683d4bc270d09` | d43a4703 | 96 | d3d11* | 800x400 | не сохранён |
+| E18 | C13/S6 | `fix67-appearance\800x400-150pct\settings-appearance-800x400-150pct.png` | `a3abdf676a7e201f8dbdd7a254687e32b9e2d70339b3810842d513e4697eaf49` | d43a4703 | 144 | d3d11* | 800x400 | не сохранён |
+| E18 | C13/S6 | `fix67-appearance\800x400-150pct\settings-appearance-800x400-150pct.json` | `66570976fa2e77240969dfc00b8c6d01d105f4f3ebc4fe839694adecc3d54e16` | d43a4703 | 144 | d3d11* | 800x400 | не сохранён |
 | E19 | C13/S7 | `fix67-appearance\1920x1080\editorial-menu-open.png` | `74acc04d458845dd5af66c6ce238fd4bc5f7e403511705eaf3d323efe80fdddd` | d43a4703 | 96 | d3d11* | 1920x1080 | не сохранён |
 | E19 | C13/S7 | `fix67-appearance\1920x1080\editorial-menu-open-a11y.json` | `94cdcf176df3295a4458050033681e51db7b1fec6d894ec6966df3a1bc428752` | d43a4703 | 96 | d3d11* | 1920x1080 | не сохранён |
 
