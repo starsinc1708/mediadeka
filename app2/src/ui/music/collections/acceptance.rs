@@ -461,7 +461,7 @@ impl MainView {
             };
             let identity =
                 crate::music::likes::LikeIdentity::from_track(&PlaylistKey::Local(0), &track)
-                .ok_or_else(|| "Локальная запись без опознания.".to_owned())?;
+                    .ok_or_else(|| "Локальная запись без опознания.".to_owned())?;
             store
                 .set_local_like(&identity, &track, true, &cancelled)
                 .map_err(|error| error.to_string())?;
@@ -694,7 +694,9 @@ impl MainView {
     ) -> Result<String, String> {
         crate::runtime::database()
             .spawn(move || {
-                use crate::providers::{Capabilities, Credentials, OpenSubsonicAuth, Profile, Session};
+                use crate::providers::{
+                    Capabilities, Credentials, OpenSubsonicAuth, Profile, Session,
+                };
                 let store =
                     crate::storage::Store::open_default().map_err(|error| error.to_string())?;
                 let profile_id = format!("{server}#{user}");
@@ -746,7 +748,14 @@ impl MainView {
     }
 
     pub fn remote_playlist_error_for_capture(&self) -> Option<String> {
-        self.music.collections.selection_remote.choices.as_ref()?.as_ref().err().cloned()
+        self.music
+            .collections
+            .selection_remote
+            .choices
+            .as_ref()?
+            .as_ref()
+            .err()
+            .cloned()
     }
 
     pub fn remote_playlist_choices_for_capture(&self) -> Option<usize> {

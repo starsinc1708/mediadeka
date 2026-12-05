@@ -20,6 +20,7 @@ struct Log {
     allowed: AtomicUsize,
     base: AtomicUsize,
     appends: Mutex<Vec<(String, String)>>,
+    playlist: Mutex<Vec<String>>,
     requests: Mutex<Vec<String>>,
 }
 
@@ -85,6 +86,14 @@ impl Stand {
 
     pub(super) fn requests(&self) -> Vec<String> {
         self.log.requests.lock().unwrap().clone()
+    }
+
+    pub(super) fn playlist(&self) -> Vec<String> {
+        self.log.playlist.lock().unwrap().clone()
+    }
+
+    pub(super) fn clear_append_failure(&self) {
+        *self.fail_append_track.lock().unwrap() = None;
     }
 
     pub(super) fn release(&self, count: usize) {
@@ -244,8 +253,36 @@ impl Serve {
                 ),
             );
         }
+        if path.starts_with("/Items/") && method == "GET" {
+            return (
+                "200 OK",
+                format!(r#"{{"Id":"{PLAYLIST}","Name":"Стендовый плейлист","Type":"Playlist"}}"#),
+            );
+        }
         if path.starts_with("/Playlists/") && path.ends_with(&format!("/Users/{user}")) {
             return ("200 OK", r#"{"CanEdit":true}"#.to_owned());
+        }
+        if path.starts_with("/Playlists/") && path.ends_with("/Items") && method == "GET" {
+            let start = query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("StartIndex="))
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or_default();
+            let items = self.log.playlist.lock().unwrap();
+            let rows = items
+                .iter()
+                .skip(start)
+                .map(|id| {
+                    format!(
+                        r#"{{"Id":"{id}","Name":"Стендовая запись","MediaType":"Audio","Type":"Audio","RunTimeTicks":1200000000}}"#
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            return (
+                "200 OK",
+                format!(r#"{{"Items":[{rows}],"TotalRecordCount":{}}}"#, items.len()),
+            );
         }
         if path.ends_with("/Items") && method == "POST" && path.starts_with("/Playlists/") {
             let appended = query
@@ -260,6 +297,10 @@ impl Serve {
                 .push((user.to_owned(), appended.clone()));
             if self.fail_append_track.lock().unwrap().as_deref() == Some(appended.as_str()) {
                 return ("500 Internal Server Error", "{}".to_owned());
+            }
+            let mut playlist = self.log.playlist.lock().unwrap();
+            if !playlist.iter().any(|id| id == &appended) {
+                playlist.push(appended);
             }
             return ("200 OK", "{}".to_owned());
         }
