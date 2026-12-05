@@ -21,6 +21,7 @@ sources:
   - docs/QUALITY.md
 depends_on:
   - quality.testing-strategy
+  - quality.performance-baseline
   - gui.interaction
 used_by: []
 ---
@@ -202,6 +203,7 @@ Windows release-сборка `capture-window` с `capture` поддержива�
 
 - `app2/xtask/src/main.rs`
 - `docs/QUALITY.md`
+- [Базовые показатели производительности](performance-baseline.md)
 
 ## RustSec
 

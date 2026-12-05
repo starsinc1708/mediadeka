@@ -48,6 +48,8 @@
 - [Мини-плеер и системный трей](gui/desktop-controls.md) — отдельное окно, геометрия и команды плеера.
 - [Quality Gates](quality/quality-gates.md)
 - [Стратегия тестирования](quality/testing-strategy.md)
+- [Базовые показатели производительности](quality/performance-baseline.md) — сценарии и бюджеты #30/#31, evidence и границы доказательств.
+- [Измерение времени сборки](quality/performance-baseline.md#build-and-check-budget-31) — `measure-build.ps1`, сценарии cold/no-op/touched и Quality Gates.
 
 ## Решения
 
