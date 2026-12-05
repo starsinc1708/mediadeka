@@ -1563,6 +1563,14 @@ impl MainView {
             .map(|bounds| bounds.center())
     }
 
+    pub fn scroll_library_home_for_capture(&mut self, cx: &mut Context<Self>) {
+        self.music.collections.list.state.scroll_to(ListOffset {
+            item_ix: 0,
+            offset_in_item: Pixels::ZERO,
+        });
+        cx.notify();
+    }
+
     pub fn reveal_album_rows_for_capture(&mut self, rows: bool, cx: &mut Context<Self>) {
         let library = &mut self.music.collections;
         library.reveal();
