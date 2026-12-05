@@ -4,6 +4,7 @@
 Историческая хронология: [PROGRESS.md](PROGRESS.md).
 Правила работы и документации: [DIRECTIVE.md](DIRECTIVE.md).
 Выполнение GitHub Issues, роли и приёмка: [руководство LEAD-агента](goal-prompt.md).
+Передача контекста между агентами: [WORK-STATUS.md](WORK-STATUS.md).
 Внешняя приёмка: [действия пользователя](USER-ACTIONS.md).
 
 ## Архитектура
