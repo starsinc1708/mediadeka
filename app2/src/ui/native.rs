@@ -78,7 +78,6 @@ mod win32 {
         let Some(handle) = hwnd(window) else {
             return false;
         };
-        // The borrowed HWND is live for the duration of the style query.
         let style = unsafe { GetWindowLongW(handle, GWL_EXSTYLE) };
         style & WS_EX_TOPMOST as i32 != 0
     }
@@ -163,6 +162,12 @@ pub(super) fn topmost(window: &Window, enabled: bool) {
 #[cfg(all(feature = "capture", windows))]
 pub(super) fn topmost_for_capture(window: &Window) -> bool {
     win32::topmost_for_capture(window)
+}
+
+#[cfg(all(feature = "capture", not(windows)))]
+pub(super) fn topmost_for_capture(window: &Window) -> bool {
+    let _ = window;
+    false
 }
 
 pub(super) fn reduced_motion() -> bool {
