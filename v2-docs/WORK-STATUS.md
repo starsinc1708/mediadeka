@@ -24,7 +24,7 @@ sources:
 | Issue | Статус | Владелец | Следующий шаг |
 |---|---|---|---|
 | #68 массовое добавление | исправлено, ждёт ревью | LEAD | независимое ревью и PR |
-| #64 приёмка GUI | mass-remote подтверждён | QA-агенты | compact-сценарий и мини-плеер |
+| #64 приёмка GUI | мини-плеер, sync и mass-remote подтверждены | QA-агенты | массовые лайки и compact-сценарий |
 | #27 материалы | аудит | Design System | сверить существующую матрицу |
 | #28 визуальная матрица | аудит | Visual QA | обновить изменённые комбинации |
 | #30 производительность | подготовка | Perf | инструменты и сценарии |
@@ -47,12 +47,29 @@ sources:
 
 Известное ограничение: сцена 800×400 завершается ошибкой `filters::check` на шаге записи в локальный плейлист («Не загрузился локальный файл…», `tracks=3`). Причина относится к активации фильтра источника в компактной шапке, а не к #68; это остаток приёмки #64. Сцена 1920×1080 доходит до `mass-remote` и проходит все проверки.
 
+## #64 — приёмка GUI
+
+Ветка `feat/64-accept` перенесена на исправление #68. Подтверждено на нативном стенде:
+
+- [x] Мини-плеер `--player`: три режима при 100 % и 150 % DPI, неизменный левый верхний угол, размеры 420×200, 320×144, 320×128 DIP; закрепление и `WS_EX_TOPMOST` переживают перезапуск (`--player-reopen`); геометрия основного окна не меняется. `issue64-player-final6`.
+- [x] Индикатор синхронизации `--sync-indicator`: неопределённый прогресс, «0 из 2», «1 из 2», частичная ошибка с повтором и очистка. `issue64-sync-final`.
+- [x] Массовый отказ и повтор площадочного плейлиста: см. #68. `issue68-mass-remote-final`.
+- [x] Переход к текущему треку и локальные массовые действия: `--library-stage4 wide`, сцена 1920×1080, а также `--player` для очереди.
+- [x] Hero исполнителя и альбома: результаты #66 (`app2/target/acceptance/fix66`, `artist-hero-report.json`, `artist-sections-report.json`) переиспользованы — код artist pages после #66 не менялся.
+- [x] Документация: `quality/testing-strategy.md`, `gui/desktop-controls.md`, `gui/interaction.md`, `integrations/provider-contract.md`.
+
+Осталось:
+
+- [ ] Массовые лайки на управляемых ответах: стенд умеет `/UserFavoriteItems/`, но сценарий массового сохранения ещё не написан.
+- [ ] Компактная сцена 800×400 в `--library-stage4`: шаг записи в локальный плейлист не активирует фильтр источника (`tracks=3`). Сцена 1920×1080 проходит полностью.
+- [ ] Spotify/Yandex/YouTube append на управляемых ответах: стенд покрывает Jellyfin.
+
 ## Актуальные артефакты
 
-- Приёмка #64: `C:\git\wt-64-accept` (`feat/64-accept`, `36332fca`), стенд `app2/examples/capture_window/stand.rs`.
+- Приёмка #64: `C:\git\wt-64-accept` (`feat/64-accept`, `b441bbb4`), стенд `app2/examples/capture_window/stand.rs`.
 - Главное дерево: `C:\git\mediadeka-open`, target `app2/target`.
 - Сборки worktrees: `C:\git\wt-29\app2\target`, `C:\git\wt-64-accept\app2\target`, `C:\git\wt-65\app2\target`, `C:\git\wt-66\app2\target`.
-- Бинарь приёмки #68: `C:\git\wt-64-accept\app2\target\debug\examples\capture-window.exe`, SHA-256 `417F4562539101026C65B4C88FBF4787586CB33522CE1832FB7604C2A26B37CB`.
+- Бинарь приёмки: `C:\git\wt-64-accept\app2\target\debug\examples\capture-window.exe`, SHA-256 `1069572AFDEBAB1D9F6A7FBF64B9F5FF41C82601EA34EB34169C94DB6D4DBF8D`, собран из `b441bbb4` (код `0c11590b`), дерево чистое.
 - Runtime-зависимость: `libmpv-2.dll` скопирован в `target\debug\examples` этого worktree; без него локальное воспроизведение в сценарии не стартует.
 
 ## Не подтверждено
