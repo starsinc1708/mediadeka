@@ -41,6 +41,7 @@ flowchart TD
     desktopControls[gui.desktop-controls]
     gates[quality.quality-gates]
     testing[quality.testing-strategy]
+    visualMatrix[quality.visual-matrix]
     orchestration[quality.agent-orchestration]
     userActions[quality.user-actions]
     directive[quality.engineering-directive]
@@ -158,6 +159,8 @@ flowchart TD
     recommendations --> executors
     gates --> testing
     gates --> interaction
+    visualMatrix --> gates
+    visualMatrix --> testing
     directive -.-> gates
     orchestration --> directive
     orchestration --> gates
