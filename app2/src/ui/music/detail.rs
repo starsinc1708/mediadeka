@@ -1196,22 +1196,50 @@ impl MainView {
                 cx,
             );
             if kind == ObjectKind::Artist {
+                let pending = self.music_request_pending();
+                let failed = detail.error.is_some();
+                let related_supported = data.page.artist_details.is_some();
+                let biography_supported = artist.map_or(related_supported, |profile| {
+                    profile
+                        .sources
+                        .iter()
+                        .any(|source| source.page.artist_details.is_some())
+                });
                 return content.child(artist_sections::ArtistSections {
-                    tracks: tracks.map(IntoElement::into_any_element),
-                    related: related.map(IntoElement::into_any_element),
-                    releases: self
-                        .artist_releases(detail, compact, content_width, clearance, cx)
-                        .or_else(|| self.object_releases(detail, data, compact, cx))
-                        .map(IntoElement::into_any_element),
-                    biography: artist.map_or_else(
-                        || {
-                            self.artist_biography(&data.page, cx)
-                                .map(IntoElement::into_any_element)
-                        },
-                        |profile| {
-                            self.artist_information(profile)
-                                .map(IntoElement::into_any_element)
-                        },
+                    tracks: artist_sections::SectionContent::resolve(
+                        tracks.map(IntoElement::into_any_element),
+                        true,
+                        pending,
+                        failed,
+                    ),
+                    related: artist_sections::SectionContent::resolve(
+                        related.map(IntoElement::into_any_element),
+                        related_supported,
+                        pending,
+                        failed,
+                    ),
+                    releases: artist_sections::SectionContent::resolve(
+                        self.artist_releases(detail, compact, content_width, clearance, cx)
+                            .or_else(|| self.object_releases(detail, data, compact, cx))
+                            .map(IntoElement::into_any_element),
+                        true,
+                        pending,
+                        failed,
+                    ),
+                    biography: artist_sections::SectionContent::resolve(
+                        artist.map_or_else(
+                            || {
+                                self.artist_biography(&data.page, cx)
+                                    .map(IntoElement::into_any_element)
+                            },
+                            |profile| {
+                                self.artist_information(profile)
+                                    .map(IntoElement::into_any_element)
+                            },
+                        ),
+                        biography_supported,
+                        pending,
+                        failed,
                     ),
                     notice: status.take(),
                     compact,

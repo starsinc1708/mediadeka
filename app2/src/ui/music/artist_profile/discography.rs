@@ -74,6 +74,9 @@ impl MainView {
         #[cfg(all(test, windows, feature = "capture"))]
         self.music.artist_release_focus_bounds.set(None);
         let profile = detail.artist.as_ref()?;
+        if profile.releases.is_empty() {
+            return None;
+        }
         let filters = &detail.release_filters;
         let mut providers = BTreeSet::new();
         providers.extend(

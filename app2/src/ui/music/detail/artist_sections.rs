@@ -121,12 +121,64 @@ impl Anchor {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SectionAvailability {
+    Loading,
+    Ready,
+    Empty,
+    Unsupported,
+    Failed,
+}
+
+impl SectionAvailability {
+    fn of(body: bool, supported: bool, pending: bool, failed: bool) -> Self {
+        if body {
+            Self::Ready
+        } else if pending {
+            Self::Loading
+        } else if failed {
+            Self::Failed
+        } else if !supported {
+            Self::Unsupported
+        } else {
+            Self::Empty
+        }
+    }
+}
+
+pub(super) struct SectionContent {
+    availability: SectionAvailability,
+    body: Option<AnyElement>,
+}
+
+impl SectionContent {
+    pub(super) fn resolve(
+        body: Option<AnyElement>,
+        supported: bool,
+        pending: bool,
+        failed: bool,
+    ) -> Self {
+        Self {
+            availability: SectionAvailability::of(body.is_some(), supported, pending, failed),
+            body,
+        }
+    }
+
+    fn ready(self) -> Option<AnyElement> {
+        if self.availability == SectionAvailability::Ready {
+            self.body
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(IntoElement)]
 pub(super) struct ArtistSections {
-    pub tracks: Option<AnyElement>,
-    pub related: Option<AnyElement>,
-    pub releases: Option<AnyElement>,
-    pub biography: Option<AnyElement>,
+    pub tracks: SectionContent,
+    pub related: SectionContent,
+    pub releases: SectionContent,
+    pub biography: SectionContent,
     pub notice: Option<Div>,
     pub compact: bool,
     pub section_gap: Pixels,
@@ -152,8 +204,8 @@ impl RenderOnce for ArtistSections {
             })
         });
         let mut links = Vec::new();
-        let mut section = |kind, body: Option<AnyElement>| {
-            body.map(|body| {
+        let mut section = |kind, section: SectionContent| {
+            section.ready().map(|body| {
                 let anchor = Anchor {
                     section: kind,
                     top: Rc::new(Cell::new(None)),
@@ -251,4 +303,33 @@ fn section_link(
         material,
         ControlState::default(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SectionAvailability;
+
+    #[test]
+    fn availability_orders_content_pending_failure_and_support() {
+        assert_eq!(
+            SectionAvailability::of(true, true, false, false),
+            SectionAvailability::Ready
+        );
+        assert_eq!(
+            SectionAvailability::of(false, true, true, false),
+            SectionAvailability::Loading
+        );
+        assert_eq!(
+            SectionAvailability::of(false, true, false, true),
+            SectionAvailability::Failed
+        );
+        assert_eq!(
+            SectionAvailability::of(false, false, false, false),
+            SectionAvailability::Unsupported
+        );
+        assert_eq!(
+            SectionAvailability::of(false, true, false, false),
+            SectionAvailability::Empty
+        );
+    }
 }
