@@ -19,6 +19,17 @@ use crate::{
 };
 
 impl MainView {
+    pub fn select_library_rows_for_capture(&mut self, ranks: &[usize], cx: &mut Context<Self>) {
+        for &rank in ranks {
+            self.music.collections.selection_toggle(rank);
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_selection_playlists_for_capture(&mut self, cx: &mut Context<Self>) {
+        self.selection_playlists_toggle(cx);
+    }
+
     pub fn library_selection_for_capture(&self, cx: &gpui::App) -> (usize, Option<usize>, f64) {
         let player = self.player.read(cx);
         (

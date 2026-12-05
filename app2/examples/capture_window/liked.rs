@@ -165,10 +165,8 @@ async fn capture_library(
     {
         return Err(io::Error::other(format!("Счётчики не согласованы: {all}")).into());
     }
-    if scene.width >= 1000. {
-        capture_selection(view, scene, &directory, cx).await?;
-        capture_current_track(view, scene, &directory, cx).await?;
-    }
+    capture_selection(view, scene, &directory, cx).await?;
+    capture_current_track(view, scene, &directory, cx).await?;
     let evidence = filters::check(view, scene, &directory, all, cx).await?;
     fs::write(
         directory.join("semantics.json"),
@@ -195,6 +193,15 @@ async fn capture_selection(
     fs::create_dir_all(&directory)?;
     let raw = AnyWindowHandle::from(view);
     let before = view.update(cx, |view, _, cx| view.library_selection_for_capture(cx))?;
+    let geometry = |view: &MainView, _window: &mut gpui::Window| {
+        let viewport = view.liked_viewport_for_capture();
+        [
+            f32::from(viewport.top()),
+            f32::from(viewport.size.height),
+            f32::from(viewport.left()),
+        ]
+    };
+    let idle = view.update(cx, |view, window, _| geometry(view, window))?;
     let rows = view.update(cx, |view, window, _| {
         [0, 2]
             .into_iter()
@@ -204,12 +211,20 @@ async fn capture_selection(
             })
             .collect::<Option<Vec<_>>>()
     })?;
-    let rows = rows.ok_or_else(|| io::Error::other("Не найдены строки треков для выбора."))?;
-    for position in rows {
-        ctrl_click(raw, position, cx)?;
+    if scene.width >= 1000. {
+        let rows = rows.ok_or_else(|| io::Error::other("Не найдены строки треков для выбора."))?;
+        for position in rows {
+            ctrl_click(raw, position, cx)?;
+            raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+        }
+    } else {
+        view.update(cx, |view, _, cx| {
+            view.select_library_rows_for_capture(&[0, 2], cx);
+        })?;
         raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
     }
     let selected = view.update(cx, |view, _, cx| view.library_selection_for_capture(cx))?;
+    let selected_geometry = view.update(cx, |view, window, _| geometry(view, window))?;
     frame(view, scene, &directory, "selected", cx)?;
     if selected.0 != 2 || selected.1 != before.1 || selected.2 != before.2 {
         return Err(io::Error::other(format!(
@@ -217,6 +232,27 @@ async fn capture_selection(
         ))
         .into());
     }
+    if selected_geometry != idle {
+        return Err(io::Error::other(format!(
+            "Панель выбора сдвинула таблицу: {idle:?} -> {selected_geometry:?}"
+        ))
+        .into());
+    }
+    view.update(cx, |view, _, cx| {
+        view.toggle_selection_playlists_for_capture(cx);
+    })?;
+    raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+    let panel_geometry = view.update(cx, |view, window, _| geometry(view, window))?;
+    frame(view, scene, &directory, "playlists", cx)?;
+    if panel_geometry != idle {
+        return Err(io::Error::other(format!(
+            "Панель плейлистов сдвинула таблицу: {idle:?} -> {panel_geometry:?}"
+        ))
+        .into());
+    }
+    view.update(cx, |view, _, cx| {
+        view.toggle_selection_playlists_for_capture(cx);
+    })?;
     let escape = Keystroke::parse("escape")?;
     raw.update(cx, |_, window, cx| {
         window.dispatch_keystroke(escape.clone(), cx);
@@ -259,12 +295,19 @@ async fn capture_current_track(
         })?
         .ok_or_else(|| io::Error::other("В проекции нет локальной строки для перехода."))?;
     let viewport = view.update(cx, |view, _, _| view.liked_viewport_for_capture())?;
-    wheel(raw, viewport.center(), -420., cx)?;
-    let (row, cover) = view
-        .update(cx, |view, window, _| {
+    let mut target = None;
+    for _ in 0..12 {
+        wheel(raw, viewport.center(), -420., cx)?;
+        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+        target = view.update(cx, |view, window, _| {
             view.library_track_geometry_for_capture(rank, window)
-        })?
-        .ok_or_else(|| io::Error::other("Строка для воспроизведения не попала в окно."))?;
+        })?;
+        if target.is_some() {
+            break;
+        }
+    }
+    let (row, cover) =
+        target.ok_or_else(|| io::Error::other("Строка для воспроизведения не попала в окно."))?;
     pointer_click(
         raw,
         point(cover.right() + px(17.), row.center().y - px(5.)),
@@ -374,7 +417,14 @@ async fn capture_current_track(
         .ok_or_else(|| io::Error::other("Текущая строка исчезла после перехода."))?;
     let flash = row_luminance(&directory.join("current-track-jump.png"), row)?;
     let base = row_luminance(&directory.join("current-track-jump-settled.png"), row)?;
-    if flash < base + 3. {
+    if scene.reduced {
+        if (flash - base).abs() > 1. {
+            return Err(io::Error::other(format!(
+                "Reduced motion должен сразу поставить подсветку: {flash} против {base}"
+            ))
+            .into());
+        }
+    } else if flash < base + 3. {
         return Err(io::Error::other(format!(
             "Подсветка строки не появилась: {flash} против {base}"
         ))

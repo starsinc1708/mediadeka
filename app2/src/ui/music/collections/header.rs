@@ -1,4 +1,6 @@
-use gpui::{App, Context, Div, Pixels, Role, Window, accesskit::Live, div, prelude::*, px};
+use gpui::{
+    App, Context, Div, Pixels, Role, Window, accesskit::Live, div, prelude::*, px, relative,
+};
 use guise::{Button, Icon, IconName, Size, Variant};
 
 use crate::ui::{
@@ -7,7 +9,7 @@ use crate::ui::{
     components::{
         Activate, button,
         content_state::{empty_state, error_state, loading_state, refresh_indicator},
-        section_tab,
+        overlay, section_tab,
     },
     design_system::controls::{ControlState, ControlVariant},
     fluid_glass::tokens::text,
@@ -108,6 +110,7 @@ impl MainView {
             .when(local_group.is_none(), |header| {
                 header.child(
                     div()
+                        .relative()
                         .flex()
                         .items_center()
                         .when(tab == LibraryTab::Playlists, |row| row.flex_wrap())
@@ -120,21 +123,31 @@ impl MainView {
                                 .flex()
                                 .flex_1()
                                 .min_w_0()
+                                .h(px(title_size * 1.25))
                                 .flex_wrap()
                                 .items_center()
                                 .gap(px(12.))
-                                .child(heading(heading_id, title).text_size(px(title_size)))
-                                .child(
-                                    status("library-counts", count_label)
-                                        .text_size(px(text::CAPTION)),
+                                .when(
+                                    self.is_tracks_table() && library.selection_len() > 0,
+                                    |group| group.child(self.selection_actions(cx)),
                                 )
-                                .when(self.is_tracks_table() && count > 0, |group| {
-                                    group
-                                        .child(self.track_library_play_actions(cx))
-                                        .when(library.selection_len() > 0, |group| {
-                                            group.child(self.selection_actions(cx))
-                                        })
-                                }),
+                                .when(
+                                    !(self.is_tracks_table() && library.selection_len() > 0),
+                                    |group| {
+                                        group
+                                            .child(
+                                                heading(heading_id, title)
+                                                    .text_size(px(title_size)),
+                                            )
+                                            .child(
+                                                status("library-counts", count_label)
+                                                    .text_size(px(text::CAPTION)),
+                                            )
+                                            .when(self.is_tracks_table() && count > 0, |group| {
+                                                group.child(self.track_library_play_actions(cx))
+                                            })
+                                    },
+                                ),
                         )
                         .child(
                             div()
@@ -147,9 +160,13 @@ impl MainView {
                                         .child(self.local_playlist_toolbar(cx))
                                         .child(self.smart_playlist_commands(cx))
                                 })
-                                .when(self.is_tracks_table(), |actions| {
-                                    actions.child(self.track_table_controls(width, window, cx))
-                                })
+                                .when(
+                                    self.is_tracks_table()
+                                        && (library.selection_len() == 0 || width >= 900.),
+                                    |actions| {
+                                        actions.child(self.track_table_controls(width, window, cx))
+                                    },
+                                )
                                 .when(filter_controls && !self.is_tracks_table(), |actions| {
                                     if let Some(kind) = collection {
                                         actions.child(self.collection_menu(kind, !wide, window, cx))
@@ -158,15 +175,29 @@ impl MainView {
                                     }
                                 }),
                         )
-                        .child(refresh_slot(refreshing, &library.sync, cx)),
+                        .child(refresh_slot(refreshing, &library.sync, cx))
+                        .when(
+                            self.is_tracks_table()
+                                && library.selection_len() > 0
+                                && library.selection_playlists_open,
+                            |row| {
+                                row.child(
+                                    overlay::menu_surface(
+                                        self.selection_playlist_panel(cx),
+                                        controls,
+                                    )
+                                    .absolute()
+                                    .top(relative(1.))
+                                    .left_0()
+                                    .right_0()
+                                    .border_1()
+                                    .p(px(8.))
+                                    .shadow_lg(),
+                                )
+                            },
+                        ),
                 )
             })
-            .when(
-                self.is_tracks_table()
-                    && library.selection_len() > 0
-                    && library.selection_playlists_open,
-                |header| header.child(self.selection_playlist_panel(cx)),
-            )
             .when(show_tabs && local_group.is_none(), |header| {
                 header.child(
                     div()
