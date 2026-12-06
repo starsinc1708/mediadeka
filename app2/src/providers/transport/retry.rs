@@ -33,6 +33,16 @@ pub(crate) fn retryable(status: u16) -> bool {
     matches!(status, 408 | 425 | 429 | 500 | 502 | 504)
 }
 
+fn transient(error: &ureq::Error) -> bool {
+    matches!(
+        error,
+        ureq::Error::Io(_)
+            | ureq::Error::Timeout(_)
+            | ureq::Error::ConnectionFailed
+            | ureq::Error::HostNotFound
+    )
+}
+
 pub(crate) fn backoff(attempt: u8) -> Duration {
     let factor = 1_u32 << attempt.saturating_sub(1).min(5);
     BASE_DELAY.saturating_mul(factor).min(MAX_BACKOFF)
@@ -111,6 +121,16 @@ pub(super) fn send_checked_until(
                         attempt += 1;
                         continue;
                     }
+                }
+                if idempotent && attempt < ATTEMPTS && transient(&error) {
+                    let delay = backoff(attempt) + jitter(BASE_DELAY.as_millis() as u64);
+                    if deadline.is_some_and(|deadline| Instant::now() + delay >= deadline) {
+                        return Err(network_named(label, error));
+                    }
+                    wait(cancelled, delay)?;
+                    telemetry::provider_retry(delay);
+                    attempt += 1;
+                    continue;
                 }
                 return Err(network_named(label, error));
             }
@@ -289,6 +309,72 @@ mod tests {
         assert_eq!(response.status().as_u16(), 429);
         assert_eq!(requests.get(), 1);
         first.join().unwrap();
+    }
+
+    #[test]
+    fn a_closed_connection_is_retried_for_an_idempotent_request() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let probe = listener.try_clone().unwrap();
+        let server = thread::spawn(move || {
+            let (first, _) = probe.accept().unwrap();
+            drop(first);
+            let (second, _) = probe.accept().unwrap();
+            second
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut connection = BufReader::new(second);
+            loop {
+                let mut line = String::new();
+                assert_ne!(connection.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            connection
+                .get_mut()
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+                .unwrap();
+        });
+        let requests = std::cell::Cell::new(0_u32);
+        let started = Instant::now();
+        let response = send(
+            ProviderId::YandexMusic,
+            None,
+            Idempotency::Idempotent,
+            || {
+                requests.set(requests.get() + 1);
+                client().get(url(&listener)).call()
+            },
+        )
+        .unwrap();
+        assert_eq!(response.status().as_u16(), 200);
+        assert_eq!(requests.get(), 2);
+        assert!(started.elapsed() >= BASE_DELAY);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_closed_connection_is_not_retried_for_a_non_idempotent_request() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let probe = listener.try_clone().unwrap();
+        let server = thread::spawn(move || {
+            let (stream, _) = probe.accept().unwrap();
+            drop(stream);
+        });
+        let requests = std::cell::Cell::new(0_u32);
+        let error = send(
+            ProviderId::YandexMusic,
+            None,
+            Idempotency::NonIdempotent,
+            || {
+                requests.set(requests.get() + 1);
+                client().get(url(&listener)).call()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Network);
+        assert_eq!(requests.get(), 1);
+        server.join().unwrap();
     }
 
     #[test]

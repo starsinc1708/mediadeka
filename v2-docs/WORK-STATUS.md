@@ -52,10 +52,9 @@ PR и GitHub Issues и здесь не дублируется.
 
 ## Текущее состояние репозитория
 
-- `main` совпадает с `origin/main`; рабочее дерево чистое.
-- Зарегистрирован только основной worktree `C:\git\mediadeka-open`; временные
-  worktrees и их target-каталоги удалены, `git worktree prune` выполнен.
-- Постоянный target — `app2/target`. Временный target интеграции удалён.
+- `main` совпадает с `origin/main` (`ba0c31f3`); рабочее дерево чистое.
+- Постоянный target — `app2/target`. Для активных направлений используются
+  отдельные worktrees и `CARGO_TARGET_DIR` по правилам изоляции.
 - Приёмка #64 на итоговом `main`: `app2/target/acceptance/final-main-library-stage4`,
   `final-main-sync` и `final-main-player`. `capture-window.exe` собран из
   `ecc3a1c9`, SHA-256
@@ -66,6 +65,25 @@ PR и GitHub Issues и здесь не дублируется.
   `cargo xtask quality` проходят; CI Windows, Linux и macOS зелёный на
   интеграционной ревизии.
 
+## Активные направления
+
+- TIM-67 «MusicScope и независимое состояние пространства». База `ba0c31f3`,
+  ветка `feat/TIM-67-space-state`, worktree `C:\git\wt-TIM-67`, target
+  `D:\wt-TIM-67-target`. Контракт — [musicscope](media/musicscope.md) и
+  [ADR-013](decisions/ADR-013-musicscope-scope.md). Результат и остаток
+  фиксируются после проверки.
+- Стабилизация транспорта: GitHub #93, PR #94, ветка
+  `fix/transient-network-retry`. Повтор транзиентных сетевых ошибок для
+  идемпотентных запросов; запись обнаружена при аудите stash@{3}.
+- Linear доступен: workspace `timofey-argus`, 11 проектов Mediadeka; TIM-28
+  обновлён результатами PR #91 без закрытия внешних критериев.
+
+## Резервные данные
+
+Аудит девяти stash-записей и `wip/backup-2026-12-04` выполнен без применения,
+восстановления и удаления: [аудит](quality/backup-audit-2026-12-07.md).
+Защищённая ветка и stash-записи сохраняются до решения владельца.
+
 ## Остаточные критерии и блокеры
 
 - #64: живые операции Spotify/Yandex/YouTube (append и лайки) не подтверждены;
@@ -75,8 +93,8 @@ PR и GitHub Issues и здесь не дублируется.
   физический D3D11 device loss.
 - `wip/backup-2026-12-04` — единственная защищённая резервная ветка с локальной
   аудио/UI-работой; удаление только по решению владельца.
-- Stash-записи от 2026-12-02…04 сохранены: принадлежность и полнота интеграции
-  не подтверждены, автоматически не удалялись.
+- Stash-записи от 2026-12-02…04 сохранены. Аудит и классификация:
+  [quality/backup-audit-2026-12-07.md](quality/backup-audit-2026-12-07.md).
 
 ## Следующие задачи
 
