@@ -39,6 +39,7 @@
 - [MusicScope: провайдеры и пространства](media/musicscope-providers.md) — матрица функций, пробелов и переиспользования по источникам.
 - [Madok.Media: анализаторы и волна](media/madok-wave.md) — исследование переносимых идей, SQLite-модель и ADR.
 - [Журнал и статистика прослушивания](media/listening-history.md) — измерения плеера, недели и рейтинги.
+- [Персонализация](media/personalization.md) — контракт отправки, чтений, согласия и durable outbox.
 - [Звук в настольном плеере](media/desktop-sound.md) — выбор источника, аудиоконтракт, выход, переходы, эквалайзер и таймер сна.
 - [Совместное прослушивание](media/shared-listening.md) — приглашения, общая очередь и синхронизация OpenSubsonic.
 - [Воспроизведение на Android](media/android-playback.md) — локальная медиатека, очередь и системная медиасессия.
@@ -70,3 +71,4 @@
 - [ADR-010](decisions/ADR-010-android-cast-relay.md) — временный HTTP relay для Google Cast.
 - [ADR-011](decisions/ADR-011-shared-listening-lan.md) — граница доверия LAN-комнаты и собственный доступ к каталогу.
 - [ADR-012](decisions/ADR-012-desktop-audio-input.md) — граница входа PCM, общий тракт libmpv и внешний вывод.
+- [ADR-015](decisions/ADR-015-personalization-consent.md) — источник истины, очередь, согласие и experimental-чтения.

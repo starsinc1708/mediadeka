@@ -27,6 +27,8 @@ flowchart TD
     musicScope[media.musicscope-providers]
     madokWave[media.madok-wave]
     listeningHistory[media.listening-history]
+    personalization[media.personalization]
+    personalizationConsent[decision.personalization-consent]
     statisticsScope[decision.listening-statistics-scope]
     sound[media.desktop-sound]
     soundInput[decision.desktop-audio-input]
@@ -97,6 +99,14 @@ flowchart TD
     listeningHistory --> sound
     listeningHistory --> database
     listeningHistory --> executors
+    personalization --> listenBrainz
+    personalization --> recommendations
+    personalization --> listeningHistory
+    personalization --> provider
+    personalization --> credentials
+    personalization --> database
+    personalizationConsent --> personalization
+    personalizationConsent --> listenBrainz
     statisticsScope --> listeningHistory
     statisticsScope --> cache
     shutdown --> listeningHistory
