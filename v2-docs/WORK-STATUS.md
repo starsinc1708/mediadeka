@@ -36,9 +36,9 @@ PR и GitHub Issues и здесь не дублируется.
 
 ## Текущее состояние репозитория
 
-- `main` совпадает с `origin/main` (`41062564`); рабочее дерево чистое.
-- Постоянный target — `app2/target`. Для активных направлений используются
-  отдельные worktrees и `CARGO_TARGET_DIR` по правилам изоляции.
+- `main` совпадает с `origin/main` (`4b3c50b2`); рабочее дерево чистое.
+- Постоянный target — `app2/target`. Временные worktrees и target-каталоги
+  завершённых направлений удалены; зарегистрирован только основной worktree.
 - Приёмка #64 на итоговом `main`: `app2/target/acceptance/final-main-library-stage4`,
   `final-main-sync` и `final-main-player`. `capture-window.exe` собран из
   `ecc3a1c9`, SHA-256
@@ -51,20 +51,18 @@ PR и GitHub Issues и здесь не дублируется.
 
 ## Активные направления
 
-- TIM-67 «MusicScope и независимое состояние пространства». База `ba0c31f3`,
-  ветка `feat/TIM-67-space-state`, worktree `C:\git\wt-TIM-67`, target
-  `D:\wt-TIM-67-target`, PR #96. Реализованы `SpaceSupport`, `SpaceCapabilities`,
-  `ActiveSession::scope`/`space_capabilities`, `SpaceKind`/`SpaceKey`,
-  таблица `space_view` (миграция 63), `LocalChange::SpaceView`, сохранение и
-  восстановление вида медиатеки по источнику и вкладке, отбрасывание
-  устаревшего асинхронного ответа, readiness в истории и очистка при
-  отключении профиля. Текущий трек, очередь и закрепления не сбрасываются.
-  Контракт — [musicscope](media/musicscope.md) и
-  [ADR-013](decisions/ADR-013-musicscope-scope.md).
-- Проверки TIM-67: fmt, clippy, lib-тесты (924 passed, 164 ignored), xtask
-  tests, docs/comments (66 документов), `git diff --check`, нативный
-  `--library-stage4 wide` (обе сцены, включая 800×400). Независимое ревью —
-  APPROVED на `2b535fae`. Остаток до Done: оконная приёмка переключения
+- TIM-67 «MusicScope и независимое состояние пространства» — PR #96 слит
+  (`4b3c50b2`), независимое ревью APPROVED. Реализованы `SpaceSupport`,
+  `SpaceCapabilities`, `ActiveSession::scope`/`space_capabilities`,
+  `SpaceKind`/`SpaceKey`, таблица `space_view` (миграция 63),
+  `LocalChange::SpaceView`, сохранение и восстановление вида медиатеки по
+  источнику и вкладке, отбрасывание устаревшего ответа, readiness в истории и
+  очистка при отключении профиля. Текущий трек, очередь и закрепления не
+  сбрасываются. Контракт — [musicscope](media/musicscope.md) и
+  [ADR-013](decisions/ADR-013-musicscope-scope.md). Проверки: fmt, clippy,
+  lib-тесты (924 passed, 164 ignored), xtask tests, docs/comments (66
+  документов), `git diff --check`, нативный `--library-stage4 wide` (обе
+  сцены). Карточка в `In Review`: остаются оконная приёмка переключения
   пространства, фильтр журнала по пространству и восстановление последнего
   выбранного источника после перезапуска.
 - Стабилизация транспорта: GitHub #93 и PR #94 слиты (`277f599b`). Повтор
@@ -93,6 +91,10 @@ PR и GitHub Issues и здесь не дублируется.
 
 ## Следующие задачи
 
+Приоритетные продуктовые направления: TIM-71/TIM-72 ListenBrainz,
+TIM-73 MusicBrainz, TIM-83 Taste Profile, TIM-142 рекомендации,
+TIM-44/TIM-133 аудиоанализ. Параллельно доступны TIM-45, TIM-46, TIM-47,
+TIM-48, TIM-49 и стабилизация TIM-29/TIM-30/TIM-31/TIM-32.
 По графу Linear после TIM-51 разблокированы TIM-63, TIM-64, TIM-107, TIM-125;
 TIM-56 — после TIM-44. Перед стартом сверить статусы, зависимости и критерии в
 Linear. Открытые направления #30/#31/#27/#28 сверять по их карточкам и не
