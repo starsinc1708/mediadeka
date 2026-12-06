@@ -51,6 +51,20 @@ PR и GitHub Issues и здесь не дублируется.
 
 ## Активные направления
 
+- TIM-83 Taste Profile / TIM-142 рекомендации — ветка
+  `task/TIM-83-142-recommendations` от `eb3cfe4f`, коммит движка `c7107a0e`.
+  Добавлен чистый локальный движок
+  `app2/src/music/recommendations/taste.rs`: `TasteEvent`, `TasteProfile`,
+  `Candidate`, `Shelf`, `Reason`; затухание 30 дней, веса лайков/пропусков/
+  скрытия, co-listening, полки similar artists/genre/repeat/discovery и
+  детерминированный cold start. 14 unit-тестов на фикстурах. Спецификация —
+  [Taste Profile](media/taste-profile.md): движок implemented, адаптер, UI и
+  `taste_skip` — proposed. Миграция 67 и `app2/src/storage.rs` не менялись.
+  Проверки: targeted `cargo test` (14 passed), `cargo fmt --check`,
+  `cargo clippy --lib -D warnings`, `cargo xtask quality --docs --comments`
+  (67 документов). Открыто: адаптер истории/лайков, UI, offline recall@20 и
+  замер времени, согласование durable пропусков с personalization/ListenBrainz.
+  Независимое ревью не проводилось.
 - TIM-67 «MusicScope и независимое состояние пространства» — PR #96 слит
   (`4b3c50b2`), независимое ревью APPROVED. Реализованы `SpaceSupport`,
   `SpaceCapabilities`, `ActiveSession::scope`/`space_capabilities`,
