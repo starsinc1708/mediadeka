@@ -1,0 +1,500 @@
+---
+id: media.personalization
+status: proposed
+type: architecture
+sources:
+  - app2/src/integrations.rs
+  - app2/src/integrations/playback.rs
+  - app2/src/integrations/scrobble.rs
+  - app2/src/integrations/scrobble/listenbrainz.rs
+  - app2/src/integrations/scrobble/audioscrobbler.rs
+  - app2/src/integrations/submission.rs
+  - app2/src/storage/listening_integrations.rs
+  - app2/src/storage/history.rs
+  - app2/src/storage/listening_stats.rs
+  - app2/src/storage/recommendations.rs
+  - app2/src/music/recommendations.rs
+  - app2/src/music/station/recommendations.rs
+  - app2/src/playback/worker/driver/listening.rs
+  - app2/src/providers/transport.rs
+  - app2/src/providers/transport/budget.rs
+  - app2/src/ui/settings/integrations.rs
+depends_on:
+  - integrations.listenbrainz
+  - media.recommendations
+  - media.listening-history
+  - integrations.provider-contract
+  - security.credentials
+  - persistence.database
+used_by: []
+---
+
+# Персонализация прослушивания
+
+## Ответственность
+
+Единая граница между воспроизведением, локальной историей и внешними
+персональными сервисами: отправка прослушиваний и now playing, явная обратная
+связь, чтение истории, статистики и метаданных записи. Граница не даёт доступа
+к аудио, не добавляет площадку в `ProviderId` и не меняет
+[контракт провайдеров](../integrations/provider-contract.md).
+
+`Personalization` — точка расширения для будущих MusicScope: пространства
+потребляют один типизированный контракт, а не модули
+`integrations::scrobble::*` и не код конкретной площадки. Состав пространств и
+их текущие пробелы описаны в [MusicScope](musicscope-providers.md); этот
+документ определяет только их источник персональных данных.
+
+## Границы
+
+| Возможность | Владелец | Не входит |
+|---|---|---|
+| Завершённое прослушивание, now playing | `media.personalization` | Аудиопоток, выбор источника |
+| Явная оценка рекомендации | `media.personalization` | Локальная отметка «нравится» |
+| Чтение истории, статистики, метаданных | `media.personalization` | Агрегация локальных измерений |
+| Журнал 1000 запусков, недельная статистика | [История](listening-history.md) | Отправка и удалённые снимки |
+| Подборки, волна, автопродолжение | [Рекомендации](recommendations.md) | Сеть площадок персональных данных |
+| Каталог, поток, обложки, тексты | Провайдер площадки | Персональная история |
+
+Инварианты границы:
+
+- Локальные `listening_history` и `listening_stats_*` остаются единственным
+  источником истины для журнала и статистики Mediadeka.
+- Удалённая история и статистика читаются как проекции и не записываются в
+  локальные таблицы истории.
+- Контракт возвращает MBID и метаданные, но не URL воспроизведения и не
+  аудиобайты.
+- Любой сетевой вызов идёт через `providers::request_external` и бюджеты
+  [HTTP-транспорта](../integrations/http-transport.md).
+
+## Текущее состояние
+
+| Факт | Путь и символ |
+|---|---|
+| Прослушивание для отправки | `app2/src/integrations/scrobble.rs`: `Play { artist, title, album, duration, at }`; MBID, `provider` и `play_id` отсутствуют |
+| Порог зачёта | `app2/src/integrations/scrobble.rs`: `Play::earned` — ≥30 с и (≥240 с или половина) |
+| Настройка | `app2/src/integrations.rs`: `Preferences.listenbrainz_enabled`, `lastfm_enabled` — один переключатель на now playing и scrobble |
+| Адресация сервиса | `app2/src/integrations.rs`: `Service::{LastFm, ListenBrainz}`, `Service::ALL` |
+| Диспетчеризация | `app2/src/integrations/playback.rs`: `Current::report` — now playing при первой возможности в `generation` (`Playing/Paused`), scrobble после `earned`; признак принятой отправки не допускает второй попытки в том же `generation` |
+| Очередь | `app2/src/integrations/submission.rs`: `Row`, `QUEUE_CAPACITY = 16`, `async_channel::bounded`, поток `mediadeka-<service>`, без сохранения и повтора |
+| Отправка ListenBrainz | `app2/src/integrations/scrobble/listenbrainz.rs`: `ListenBrainzAccount::submit` → `POST /1/submit-listens`, `Idempotency::NonIdempotent`; payload без `recording_mbid`, `music_service`, `origin_url` |
+| Отправка Last.fm | `app2/src/integrations/scrobble/audioscrobbler.rs`: `LastFmAccount::scrobble` → `track.scrobble`; ответ без идентификатора записи |
+| Учётная запись | `app2/src/storage/listening_integrations.rs`: `listening_connection(service, credential_ref)` + JSON аккаунта в vault; `set_listening_account` согласует ссылку и очистку |
+| Настройки на диске | `app2/src/storage/listening_integrations.rs`: `listening_preferences` — один JSON `Preferences` |
+| Локальная история | `app2/src/storage/history.rs`: `listening_history` — 1000 записей, `started` в секундах UTC, запись при первом звуке |
+| Локальная статистика | `app2/src/storage/listening_stats.rs`: `listening_stats_play.play_id`, `listening_stats_day`, `listening_stats_credit`; `app2/src/playback/worker/driver/listening.rs`: `play_id` = `{unix_nanos}-{pid}-{occurrence}` |
+| Локальные рекомендации | `app2/src/music/recommendations.rs`, `app2/src/music/station/recommendations.rs`: не используют персональные данные площадок |
+| Бюджет | `app2/src/providers/transport/budget.rs`: `Service::ListenBrainz` — 1 параллельно, 0 фоновых, 1 токен/с; `Service::LastFm` — 1/0/1 |
+| User-Agent | `app2/src/integrations/scrobble/listenbrainz.rs`: `CLIENT = "Mediadeka"` только в payload; `app2/src/providers/transport.rs`: `agent` заголовок `User-Agent` не задаёт |
+
+Чтения ListenBrainz, обратная связь, durable-очередь и единый контракт не
+реализованы. Ниже — `proposed`.
+
+## Контракт
+
+### Возможности
+
+| Возможность | Last.fm | ListenBrainz |
+|---|---|---|
+| `submit(Scrobble)` | Да | Да |
+| `submit(NowPlaying)` | Да | Да |
+| `feedback` | Нет | Да, только по явному действию |
+| `lookup` (история) | Нет | Да, публично |
+| `stats` | Нет | Да, beta |
+| `metadata` | Нет | Да |
+
+Неподдерживаемая возможность возвращает `Error::Unsupported`, а не пустой
+успех. Отсутствие возможности не скрывается нулём или пустым списком.
+
+### Типы
+
+```rust
+pub(crate) enum Report {
+    NowPlaying,
+    Scrobble,
+}
+
+pub(crate) struct ListenKey {
+    pub generation: u64,
+    pub started_at: i64,
+}
+
+pub(crate) struct Listen {
+    pub key: ListenKey,
+    pub artist: String,
+    pub title: String,
+    pub album: Option<String>,
+    pub duration: std::time::Duration,
+    pub listened_at: i64,
+    pub recording_mbid: Option<String>,
+    pub music_service: Option<ProviderId>,
+}
+
+pub(crate) enum Feedback {
+    Love,
+    Hate,
+    BadRecommendation,
+}
+
+pub(crate) enum Range {
+    Week,
+    Month,
+    Year,
+    AllTime,
+}
+
+pub(crate) struct RemoteListen {
+    pub recording_mbid: Option<String>,
+    pub listened_at: i64,
+    pub artist: String,
+    pub title: String,
+    pub release: Option<String>,
+}
+
+pub(crate) struct StatsSnapshot {
+    pub range: Range,
+    pub updated_at: Option<i64>,
+    pub rows: Vec<StatsRow>,
+}
+
+pub(crate) struct StatsRow {
+    pub mbid: Option<String>,
+    pub name: String,
+    pub count: u64,
+}
+
+pub(crate) struct RecordingMetadata {
+    pub mbid: String,
+    pub artist: String,
+    pub title: String,
+    pub release: Option<String>,
+    pub duration_ms: Option<u64>,
+}
+
+pub(crate) struct Capabilities {
+    pub scrobble: bool,
+    pub now_playing: bool,
+    pub feedback: bool,
+    pub lookup: bool,
+    pub stats: bool,
+    pub metadata: bool,
+}
+
+pub(crate) enum Error {
+    Network,
+    RateLimited { retry_at: Option<i64> },
+    Rejected,
+    Revoked,
+    InvalidResponse,
+    Unsupported,
+    ConsentRequired,
+    Full,
+    Cancelled,
+}
+
+pub(crate) trait Personalization: Send + Sync {
+    fn capabilities(&self) -> Capabilities;
+    fn submit(&self, report: Report, listen: &Listen) -> Result<(), Error>;
+    fn feedback(&self, recording_mbid: &str, value: Feedback) -> Result<(), Error>;
+    fn lookup(&self, user: &str, after: Option<i64>, count: u16)
+        -> Result<Vec<RemoteListen>, Error>;
+    fn stats(&self, user: &str, range: Range) -> Result<Option<StatsSnapshot>, Error>;
+    fn metadata(&self, recordings: &[String]) -> Result<Vec<RecordingMetadata>, Error>;
+}
+```
+
+`Capabilities` — структурная матрица из таблицы выше. Она публикуется
+адаптером; UI и MusicScope не проверяют имя площадки.
+
+### Вызовы и владельцы
+
+- `submit(Scrobble)` вызывается только исполнителем очереди: очередь передаёт
+  зафиксированный payload и `NonIdempotent`. UI и MusicScope не вызывают
+  `submit` напрямую.
+- `submit(NowPlaying)` вызывается только из воспроизведения после проверки
+  согласия; он не создаёт строку очереди.
+- `feedback` ставится в очередь только после явного действия пользователя; метод
+  trait вызывается исполнителем очереди. Локальная
+  реакция `Reaction::MoreLikeThis | Hide`
+  (`app2/src/music/recommendations/ranking.rs`,
+  `app2/src/storage/recommendations.rs`) не транслируется в `Feedback`
+  автоматически: семантика «больше похожего/скрыть» не равна
+  `love/hate/bad_recommendation`.
+- `lookup`, `stats`, `metadata` — чтения, `Idempotent`, допускают повтор
+  транспорта и кэш.
+- `now_playing` не сохраняется и не повторяется: он живёт в памяти до смены
+  записи или отключения сервиса.
+
+### Граница с MusicScope
+
+- MusicScope вызывает `Personalization`, а не `integrations::scrobble::*` и не
+  адаптеры площадок.
+- Новая площадка добавляет строку в `Capabilities`; новых таблиц истории не
+  появляется.
+- Отсутствующая возможность показывается как `Unsupported`, а не как пустой
+  список или ноль.
+
+### Реализация
+
+| Часть | Путь |
+|---|---|
+| Write-путь ListenBrainz | `app2/src/integrations/scrobble/listenbrainz.rs` (существует) |
+| Write-путь Last.fm | `app2/src/integrations/scrobble/audioscrobbler.rs` (существует) |
+| Read-клиент ListenBrainz | `app2/src/integrations/listenbrainz.rs` — proposed, по решению [ListenBrainz](../integrations/listenbrainz.md) |
+| Контракт и общая очередь | `app2/src/integrations/personalization/` — proposed |
+| Хранение очереди | `app2/src/storage/listening_outbox.rs` — proposed |
+
+## Durable outbox
+
+Очередь — часть профиля SQLite, а не vault и не память. Секреты остаются
+только в vault по [контракту учётных данных](../security/credentials.md).
+
+```sql
+CREATE TABLE listening_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    service TEXT NOT NULL CHECK (service IN ('lastfm', 'listenbrainz')),
+    kind TEXT NOT NULL CHECK (kind IN ('scrobble', 'feedback')),
+    dedupe_key TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'blocked', 'failed')),
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    next_at INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    UNIQUE (service, kind, dedupe_key)
+) STRICT;
+```
+
+- `dedupe_key` для scrobble — `{generation}-{started_at}`. Оба поля уже есть в
+  `SoundStarted::generation` и `Play::at` (`integrations/playback.rs`,
+  `integrations/scrobble.rs`). `play_id` статистики — отдельная идентичность
+  измерения и в очередь не копируется.
+- `dedupe_key` для feedback — `{recording_mbid}-{value}`; повторная та же
+  оценка не создаёт вторую строку, смена оценки создаёт новую.
+- `payload` — снимок допустимых полей `Listen`: исполнитель, название,
+  альбом, длительность, `listened_at`, доступные MBID и `music_service`.
+  Заполняются только реально известные поля; отсутствующие MBID и провайдер не
+  синтезируются. Пути, имена профилей, токены и заголовки запрещены.
+- Payload фиксируется при постановке и не перечитывается из каталога перед
+  повтором. Иначе изменившиеся метаданные дадут другой `recording_msid` и
+  дубль на сервере.
+- Уникальность `(service, kind, dedupe_key)` делает повторную постановку
+  того же прослушивания идемпотентной.
+
+### Состояния и повтор
+
+| Переход | Условие | Действие |
+|---|---|---|
+| `pending` → удаление | 2xx | Строка удалена |
+| `pending` → `pending` | сеть, 5xx, 429 | `attempts += 1`, `next_at` по backoff |
+| `pending` → `blocked` | 401/403 | Строка ждёт переподключения, не теряется |
+| `pending` → `failed` | 400 и невалидный payload | Строка удалена, ошибка показана |
+| `blocked` → `pending` | смена или повторная авторизация | Повтор с тем же payload |
+
+- Backoff: 30 с, 2 мин, 10 мин, 1 ч, далее 6 ч, с jitter. `429` использует
+  `Retry-After` и `X-RateLimit-Reset-In`; без заголовка действует пауза
+  транспорта 30 с.
+- Два уровня повтора недопустимы: адаптер всегда отправляет с
+  `Idempotency::NonIdempotent`, повтором владеет очередь.
+- После перезапуска выбираются `pending` с `next_at <= now` в порядке `id`.
+  At-least-once безопасен для ListenBrainz: сервер дедуплицирует
+  `(user_id, listened_at, recording_msid)` и выполняет `ON CONFLICT DO NOTHING`
+  ([дедупликация](../integrations/listenbrainz.md#дедупликация)).
+- В очереди одновременно работает один поток на сервис; параллельная отправка
+  запрещена бюджетом 1 rps.
+- Очередь ограничена 10 000 строк на профиль. При заполнении новая постановка
+  возвращает `Full`, а Settings показывает число и действие «очистить»;
+  молчаливое вытеснение недопустимо.
+- `now_playing` не попадает в таблицу: после перезапуска устаревший now playing
+  не отправляется.
+
+### Отключение и удаление
+
+- Отключение сервиса удаляет credential существующим путём
+  `listening_connection`/`credential_cleanup` и удаляет `pending`/`blocked`
+  строки этого сервиса.
+- Уже отправленные данные остаются у сервиса; Mediadeka не обещает их
+  удаление.
+- Удаление конкретного listen требует `recording_msid` и `listened_at`.
+  Текущий `submit` msid не сохраняет, поэтому массовое и точечное удаление не
+  входит в контракт до отдельного подтверждения формата ответа.
+
+## Согласие и приватность
+
+ListenBrainz публичен: история и now playing доступны без токена, приватного
+режима нет, удаление отложено ([приватность](../integrations/listenbrainz.md#приватность-и-согласие)).
+Поэтому согласие — отдельное состояние, а не следствие подключения токена.
+
+```rust
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Consent {
+    pub disclosure: u16,
+    pub scrobble: bool,
+    pub now_playing: bool,
+    pub remote_reads: bool,
+    pub experimental: bool,
+}
+```
+
+- `Consent` хранится в JSON `listening_preferences` для Last.fm и ListenBrainz
+  отдельно; `#[serde(default)]` сохраняет совместимость старых профилей.
+- `scrobble` и `now_playing` независимы. Подключение аккаунта не включает
+  отправку. Проверка токена не является согласием.
+- До первой постановки в очередь показывается раскрытие: данные публичны,
+  хранятся постоянно, доступны без токена и в дампах, удаление отложено.
+  Факт раскрытия фиксируется версией `disclosure`. Повышение версии
+  останавливает отправку до повторного подтверждения.
+- Legacy `Preferences.listenbrainz_enabled = true` (`app2/src/integrations.rs`)
+  переносится только в `scrobble`; `now_playing` требует нового согласия.
+  Обратное преобразование не выполняется.
+- Согласие проверяется при постановке в очередь. Нет согласия — нет строки;
+  ошибка `ConsentRequired` не создаёт отложенную запись.
+- `remote_reads` разрешает чтение истории и статистики собственного профиля;
+  без него доступны только локальные данные. Чтение чужого публичного профиля
+  допускается по явному запросу пользователя и не требует токена.
+- `experimental` разрешает CF-рекомендации и Labs.
+- Отзыв согласия останавливает очередь и удаляет неотправленные строки;
+  локальная история и статистика не затрагиваются.
+- В payload не попадают локальные пути, `profile_id`, токены и другие
+  секреты. Разрешён только музыкальный минимум из `Listen`.
+
+## Лимиты, кэш и experimental API
+
+### User-Agent
+
+Каждый запрос ListenBrainz обязан явно передавать
+`User-Agent: Mediadeka/<CARGO_PKG_VERSION> ( https://github.com/starsinc1708/mediadeka )`.
+Текущий `ureq/<version>` и `CLIENT = "Mediadeka"` в payload не заменяют
+заголовок; официальный инцидент показывает блокировку клиентов без контакта
+([ListenBrainz, дефект User-Agent](../integrations/listenbrainz.md#дефект-user-agent-в-текущей-реализации)).
+Заголовок задаётся в адаптере персональных запросов, а не в общем агенте:
+иначе он затронет остальные площадки. Запрос без заголовка считается
+программной ошибкой и не отправляется.
+
+### Бюджет и кэш
+
+- Write: `Service::ListenBrainz`/`Service::LastFm`, 1 параллельно, 1 токен/с.
+- Read: тот же бюджет; фоновая полоса отсутствует, prefetch запрещён.
+  Параллельные чтения коалесируются, устаревший ответ не публикуется.
+- Кэш живёт в памяти адаптера и не создаёт новую таблицу. Ключ включает
+  сервис, пользователя, endpoint и параметры.
+
+| Данные | TTL | Поведение |
+|---|---|---|
+| Метаданные записи | 7 дней | Ошибка не кэшируется |
+| Статистика пользователя | 1 час | `204` — отдельное состояние |
+| История, первая страница | 5 мин | Далее инкремент по `max_ts` |
+| CF-рекомендации | 1 час | Только при `experimental` |
+| Радио LB | 5 мин | Seed/tag, не персональная история |
+| `204`/`404` чтения | 15 мин | Negative cache, «недоступно», не «ноль» |
+| `429` | по заголовкам, минимум 30 с | Общий cooldown транспорта |
+
+- `429` без корректного `Retry-After` не превращается в немедленный повтор.
+- Ошибка чтения не стирает предыдущий успешный снимок; истёкший снимок
+  помечается устаревшим и не выдаётся за актуальный.
+
+### Experimental API
+
+- CF-рекомендации `/1/cf/recommendation/*`, Labs и `lb-radio/*` доступны только
+  при `Consent.experimental`.
+- Они не имеют SLA: схема и модель могут меняться, `204` означает «не
+  посчитано», а не пустой вкус. Ошибка experimental не влияет на отправку,
+  локальную историю и локальные рекомендации.
+- Experimental-чтения не участвуют в счётчиках и рейтингах Mediadeka и не
+  запускаются фоновой предзагрузкой.
+- Отключение флага прекращает новые чтения; уже показанный снимок живёт до
+  истечения TTL.
+
+## Cold start и offline
+
+| Сценарий | Поведение |
+|---|---|
+| Нет аккаунта | Только локальные рекомендации; очередь не создаётся |
+| Новый аккаунт, пустая история | `stats`/CF `204` → «ещё не посчитано»; локальная волна |
+| Нет сети | Очередь копит scrobble; чтения отдают кэш или локальный fallback |
+| `429` | Пауза по заголовкам; интерфейс не блокируется |
+| Токен отклонён | `blocked`, строка сохраняется, показано «переподключите» |
+| Отозванный профиль | Чтения и отправка остановлены; локальная история видима по правилам статистики |
+| Нет локальной истории | Локальный fallback не выдаётся за персональные данные сервиса |
+
+Cold start не должен показывать пустой экран как доказательство отсутствия
+вкуса. Источник fallback — [рекомендации](recommendations.md) и
+[станции](musicscope-providers.md); внешний сервис лишь дополняет их.
+
+## Отсутствие дублирования истории
+
+- `listening_history` и `listening_stats_*` — единственная история и
+  статистика Mediadeka. Адаптер не пишет в них.
+- Удалённые listens не импортируются в локальный журнал и не смешиваются с
+  измерениями плеера.
+- Outbox не является второй историей: строка живёт до подтверждения доставки и
+  удаляется; её payload не читается экранами истории.
+- Повторная отправка использует тот же `Listen`, `listened_at` и метаданные,
+  поэтому серверная дедупликация не создаёт вторую запись.
+- Отзыв аккаунта не удаляет локальные измерения автоматически; действуют
+  правила [статистики](listening-history.md) и ADR-009.
+- Явный импорт локальной истории в сервис, если появится, остаётся отдельной
+  командой и только ставит строки в очередь.
+
+## Проверки (proposed, loopback)
+
+- Постановка scrobble создаёт одну строку; повторный вызов с тем же
+  `dedupe_key` не создаёт вторую.
+- Перезапуск профиля сохраняет `pending`; отправка повторяется с тем же
+  `listened_at` и payload.
+- `401/403` переводит строку в `blocked` и не теряет её; повторная авторизация
+  возвращает в `pending`.
+- `429` с `X-RateLimit-Reset-In` задаёт `next_at`; без заголовка — 30 с.
+- 400 удаляет строку как `failed`; 5xx не удаляет.
+- `Consent.scrobble = false` не создаёт строку и не делает сетевой вызов;
+  `now_playing` при выключенном согласии не отправляется.
+- `submit` вызывается с `NonIdempotent`; второго HTTP-запроса при ошибке
+  транспорта нет.
+- Запрос без требуемого `User-Agent` отклоняется до сети.
+- `lookup`/`stats`/`metadata` не пишут в `listening_history` и
+  `listening_stats_*`.
+- `204` кэшируется как negative, а `200` заменяет снимок.
+- Experimental-вызов не выполняется при выключенном флаге; его ошибка не
+  меняет статус отправки.
+
+## NOT VERIFIED
+
+- Блокировка именно Mediadeka из-за `ureq` User-Agent; официальный риск
+  подтверждён, собственный отказ не воспроизводился.
+- Формат ответа `submit-listens` и наличие `recording_msid` для точечного
+  удаления.
+- Дедупликация повторного `track.scrobble` на Last.fm при at-least-once.
+- Стабильность статистики, CF и Labs; поведение `204` по диапазонам.
+- Требует ли `POST /1/player/` авторизации на практике (не используется).
+- Поведение ListenBrainz при нескольких pending-запросах одного клиента при
+  1 rps.
+- Влияние отзыва согласия на уже поставленные, но не отправленные строки в
+  текущей сборке: очередь ещё не реализована.
+
+## Риски
+
+- Публичная история: ошибка согласия необратима для уже отправленных данных.
+- 1 rps ограничивает интерактивные чтения; параллельный prefetch запрещён.
+- Неизменные метаданные в payload обязательны: их смена создаёт дубль.
+- Массовый `blocked` после отзыва токена раздувает очередь; нужен видимый
+  счётчик и очистка.
+- Обход очереди прямым вызовом `submit` вернёт потерю offline и дубли.
+- Experimental API может изменить схему без версии.
+- Блокировка по User-Agent или IP затрагивает и отправку, и чтения.
+- Отсутствие msid не позволяет обещать удаление конкретного listen.
+- Асимметрия Last.fm: очередь общая, но чтений и обратной связи нет.
+
+## Связи
+
+- [ListenBrainz](../integrations/listenbrainz.md) — API, лимиты, приватность,
+  дефект User-Agent.
+- [Рекомендации](recommendations.md) — локальный fallback и антислоп.
+- [История и статистика](listening-history.md) — источник истины.
+- [Контракт провайдеров](../integrations/provider-contract.md) — граница без
+  аудио.
+- [Учётные данные](../security/credentials.md) — vault и `credential_ref`.
+- [База данных](../persistence/database.md) — профиль SQLite и миграции.
+- [HTTP-транспорт](../integrations/http-transport.md) — бюджеты, cooldown,
+  повтор идемпотентных чтений.
+- [MusicScope](musicscope-providers.md) — потребитель контракта.
+- [ADR-015](../decisions/ADR-015-personalization-consent.md) — источник истины,
+  очередь, согласие и experimental-чтения.
