@@ -107,12 +107,12 @@ pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> g
                     fail(error);
                 }
                 if index + 1 < scenes.len() {
-                    if let Err(error) = MainView::seed_stale_local_state_for_capture(
+                    let seeded = MainView::seed_stale_local_state_for_capture(
                         stale_playlist.clone(),
                         stale_liked.clone(),
                     )
-                    .await
-                    {
+                    .await;
+                    if let Err(error) = seeded {
                         fail(error);
                     }
                 }
