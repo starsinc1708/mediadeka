@@ -28,6 +28,7 @@ mod smart_playlists;
 mod soloist;
 mod sound_cache;
 mod sound_preferences;
+mod space_view;
 mod vault;
 mod video_resume;
 mod workspace;
@@ -90,6 +91,7 @@ pub(crate) use smart_playlists::{
 };
 
 pub(crate) use sound_cache::staging::{AudioStaging, MAX_STAGED_AUDIO_BYTES};
+pub(crate) use space_view::SpaceKind;
 
 const DATABASE: &str = "mediadeka.sqlite3";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(3);
@@ -220,6 +222,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[interface_language::MIGRATION],
     &[antislop::MIGRATION],
     &[music::CATALOG_BUDGET_MIGRATION],
+    &[space_view::MIGRATION],
 ];
 
 #[derive(Clone, Debug)]

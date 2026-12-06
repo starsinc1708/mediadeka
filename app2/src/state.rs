@@ -17,7 +17,11 @@ use std::sync::{
 };
 
 use crate::{
-    providers::{Capabilities, ErrorKind, Profile, ProviderError, ProviderId, Session},
+    music::{library::Scope, likes, recommendations::radio},
+    providers::{
+        Capabilities, ErrorKind, Profile, ProviderError, ProviderId, Session, downloads,
+        playlist_edit,
+    },
     storage::{Account, AccountSummary, CacheScope, Snapshot, Startup, Store, StoreError},
 };
 
@@ -81,6 +85,24 @@ pub(crate) enum ActiveSession {
         profile: Profile,
         capabilities: Capabilities,
     },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SpaceSupport {
+    Yes,
+    No,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SpaceCapabilities {
+    pub home: SpaceSupport,
+    pub track_radio: SpaceSupport,
+    pub like_write: SpaceSupport,
+    pub playlist_append: SpaceSupport,
+    pub original_download: SpaceSupport,
+    pub profile_selection: bool,
+    pub device_code: bool,
 }
 
 #[derive(Debug)]
@@ -581,6 +603,53 @@ impl ActiveSession {
                 provider, profile, ..
             } => CacheScope::Account(*provider, &profile.id),
         }
+    }
+
+    pub(crate) fn scope(&self) -> Option<Scope> {
+        match self {
+            Self::Guest => None,
+            Self::Account {
+                provider, profile, ..
+            } => Some(Scope::Provider {
+                provider: *provider,
+                profile: profile.id.clone(),
+            }),
+        }
+    }
+
+    pub(crate) fn space_capabilities(&self) -> SpaceCapabilities {
+        match self {
+            Self::Guest => SpaceCapabilities {
+                home: SpaceSupport::Yes,
+                track_radio: SpaceSupport::Unknown,
+                like_write: SpaceSupport::Yes,
+                playlist_append: SpaceSupport::Yes,
+                original_download: SpaceSupport::No,
+                profile_selection: false,
+                device_code: false,
+            },
+            Self::Account {
+                provider,
+                capabilities,
+                ..
+            } => SpaceCapabilities {
+                home: support(capabilities.home),
+                track_radio: support(radio::has_track_radio(*provider)),
+                like_write: support(likes::supports_like_write(*provider)),
+                playlist_append: support(playlist_edit::supports_append(*provider)),
+                original_download: support(downloads::PROVIDERS.contains(provider)),
+                profile_selection: capabilities.profile_selection,
+                device_code: capabilities.device_code,
+            },
+        }
+    }
+}
+
+fn support(available: bool) -> SpaceSupport {
+    if available {
+        SpaceSupport::Yes
+    } else {
+        SpaceSupport::No
     }
 }
 

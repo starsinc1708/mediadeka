@@ -29,7 +29,7 @@ pub(super) use content_timing::ContentSample;
 use routes::Routes;
 pub(super) use routes::{
     CatalogPromotion, LibraryLocation, LibraryScroll, LibraryTab, LocalTrackTarget, MusicTarget,
-    Page, PageState, PlaylistLocation, Route, Target,
+    Page, PageState, PlaylistLocation, Route, SpaceKey, SpaceView, SpaceViewTicket, Target,
 };
 
 #[derive(Clone, Copy)]
@@ -425,7 +425,7 @@ impl MainView {
     }
 
     /// Record the state of the page being left in its history entry.
-    pub(in crate::ui) fn remember_page_state(&mut self, cx: &Context<Self>) {
+    pub(in crate::ui) fn remember_page_state(&mut self, cx: &mut Context<Self>) {
         let state = match self.workspace.routes.current().page() {
             Page::SmartPlaylist if self.smart_playlist().is_none() => return,
             Page::Tracks | Page::Albums | Page::Artists | Page::Playlists | Page::SmartPlaylist => {
@@ -449,6 +449,7 @@ impl MainView {
             Page::Settings => return,
         };
         self.workspace.routes.remember(state);
+        self.capture_space_view(cx);
     }
 
     pub(super) fn show_music_page(&mut self, page: Page, window: &Window, cx: &mut Context<Self>) {

@@ -150,6 +150,10 @@ pub(crate) fn timestamp_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
+pub(crate) fn supports_like_write(provider: ProviderId) -> bool {
+    provider != ProviderId::OpenSubsonic
+}
+
 pub(crate) fn destinations(store: &Store, subject: &Subject) -> Result<Vec<Destination>, String> {
     destinations_for_recordings(store, subject, &[])
 }
@@ -175,7 +179,7 @@ pub(crate) fn destinations_for_recordings(
     };
     for summary in store.accounts().map_err(message)? {
         let provider = summary.provider;
-        if provider == ProviderId::OpenSubsonic {
+        if !supports_like_write(provider) {
             continue;
         }
         let profile = summary.profile.id;
