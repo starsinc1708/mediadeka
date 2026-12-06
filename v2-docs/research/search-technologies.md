@@ -176,6 +176,9 @@ LIMIT ?;
 
 Прототип миграции `local_track_search` на тестовой базе 10 000 и
 100 000 путей, замер `EXPLAIN QUERY PLAN`, `bm25` и задержки на пуле БД.
-Резервировать номер миграции: следующий незарезервированный — 69
-(64–68 заняты `domain.canonical-identity`, `media.personalization`,
-`media.madok-wave`).
+Резервировать номер миграции: предлагается 71. Номера 64–68 заняты
+`domain.canonical-identity`, `media.personalization` и
+`media.madok-wave`; 69–70 зарезервированы за MusicScope
+(`space_selection` и индекс журнала). Конкретный номер подтверждает
+LEAD/координатор миграций; до подтверждения это proposal, а не
+изменение реестра.
