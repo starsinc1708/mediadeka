@@ -4,7 +4,6 @@ status: active
 type: policy
 sources:
   - AGENTS.md
-  - v2-docs/LEAD-PROTOCOL.md
   - .agents/skills/mediadeka-issue-workflow/SKILL.md
   - .agents/skills/mediadeka-docs-sync/SKILL.md
   - .agents/skills/mediadeka-quality-review/SKILL.md
@@ -68,7 +67,6 @@ Linear, источниками, ревизиями, лицензиями и ог
 | Performance Engineer | `mediadeka-profiling`, `mediadeka-rust`, `mediadeka-visual-acceptance` | #30, #31 |
 | Visual QA | `mediadeka-visual-acceptance`, `mediadeka-gpui` | #27, #28 |
 | Independent Reviewer | `mediadeka-quality-review`, `mediadeka-architecture-review` | существенные PR |
-| Android-задача | `mediadeka-visual-acceptance` в части мобильных проверок | только при явной Android-задаче |
 
 Навыки не создают новых карточек и не меняют приоритеты. Если подходящего
 навыка нет, достаточно минимального проектного `SKILL.md`; дублировать процесс
@@ -100,7 +98,7 @@ Linear, источниками, ревизиями, лицензиями и ог
 | --- | --- | --- | --- |
 | `obra/superpowers` | `22f0b463e7a5e579904dd6211a520321035526f7` | MIT | дисциплина воспроизведения, проверки гипотез и доказательств; hooks, SDD-каталог и brainstorming-сервер не импортированы |
 | `zed-industries/zed` | `344bcda06a42124147911e689684d48a8853ef6b` | `.agents/skills` без отдельной лицензии; считать GPL-3.0-or-later. Репозиторий также содержит Apache-2.0 компоненты | ориентиры GPUI API, тестов и bench; текст, код и ассеты не копировались |
-| `longbridge/gpui-kit` | `3a368a79644313f05572178b46472c47f97c0291` | навыки Apache-2.0; `references/coding-guides.md` и design guide — CC BY 4.0 | идеи компонентов, раскладки и тестов; без копирования и без `gpui_kit::*` |
+| `longbridge/gpui-kit` | `3a368a79644313f05572178b46472c47f97c0291` | навыки Apache-2.0; скопированные `website/docs/coding-guides.md` и `website/docs/design-guides.md` — CC BY 4.0 | идеи компонентов, раскладки и тестов; без копирования и без `gpui_kit::*` |
 | `mattpocock/skills` | `c31e1691f9d22911b0819d8bf8e4624fdf190a9f` | MIT | исследование по первоисточникам, agent brief, two-axis review; собственная настройка трекера не импортирована |
 | `trailofbits/skills` | `149d7b21f4067765b82e67029730b42d228ef4b4` | CC-BY-SA-4.0 | evidence ladder, независимая проверка, regression scope; clean-room |
 | `full-stack-skills/rust-skills` | `b8a6af74af28ee86b8cbbbc3075cde0b31a5155e` | Apache-2.0; часть OpenSpec-навыков MIT | Rust workspace, unsafe/FFI, performance, review; без OpenSpec |
@@ -111,6 +109,20 @@ Linear, источниками, ревизиями, лицензиями и ог
 | `android/skills` | `34c494c3338b336e14c8b7af7f64da7c119a7884` | Apache-2.0 | слои profiling evidence, ANR-подход, screenshot + UI tree; без SDK и `trace_processor` |
 | `huggingface/skills` | `b76dfd959d2b2efdd4ccd385df702a962b659cf2` | Apache-2.0 | эвристики «первая ошибка» и «байты + логи»; без MCP и облака |
 | `openai/plugins` | `981b02c0c44058b595f3b4180002c3ae3c806d40` | корневой лицензии нет; лицензии плагинов различаются, часть проприетарна | только структура навыков, плагинов и идей валидации; материалы не копировались |
+
+### Происхождение новых навыков
+
+Ревизии и лицензии источников — в таблице выше.
+
+| Навык | Основной источник | Что подтверждено |
+| --- | --- | --- |
+| `mediadeka-technology-research` | `mattpocock/skills`, `obra/superpowers` | исследование по первоисточникам и evidence gate; идеи, не текст; Codex-совместимый `name`/`description` |
+| `mediadeka-gpui` | `zed-industries/zed`, `longbridge/gpui-kit` | API сверен с pinned GPUI `af0cc281…`; `gpui_kit::*` отсутствует; Zed-текст не копировался |
+| `mediadeka-rust` | `full-stack-skills/rust-skills`, `microsoft/win-dev-skills` | Rust 1.100.0/edition 2024, `rusqlite` 0.43 и libmpv сверены с `app2`; OpenSpec и обязательный TDD не импортированы |
+| `mediadeka-defect-diagnosis` | `obra/superpowers`, `trailofbits/skills` | воспроизведение, гипотезы и evidence ladder; Trail of Bits текст не копировался из-за CC-BY-SA |
+| `mediadeka-architecture-review` | `mattpocock/skills`, `trailofbits/skills` | two-axis review и risk axes; дополняет `mediadeka-quality-review`, не дублирует его |
+| `mediadeka-profiling` | Zed, `android/skills`, `microsoft/win-dev-skills` | команды сверены с `quality-gates.md` и `performance-baseline.md`; внешние profiler-бинарники не обязательны |
+| `mediadeka-visual-acceptance` | `pbakaus/impeccable`, `github/awesome-copilot` | два прохода и evidence honesty; внешняя дизайн-система, hooks и Uizze не импортированы |
 
 ## Ограничения и совместимость
 
@@ -125,8 +137,11 @@ Linear, источниками, ревизиями, лицензиями и ог
 - Запрет комментариев в исходниках действует и для агентов, использующих
   навыки. SAFETY-обоснования `unsafe` допускаются только как обязательное
   исключение директивы.
-- Android-навыки не импортированы: мобильная часть ограничена visual-acceptance
-  и не требует Android SDK, `adb` или эмулятора.
+- Android-навыки не импортированы. Сборка, lint, unit-тесты и smoke-проверки
+  Android следуют [стратегии тестирования](testing-strategy.md) и
+  штатному Gradle; библиотека не добавляет Android SDK, `adb`, эмулятор или
+  отдельный мобильный процесс. `mediadeka-visual-acceptance` покрывает
+  настольные экраны GPUI, а не Android UI.
 - WinDbg, PIX, WPA, PresentMon и `winapp` не устанавливаются. Соответствующие
   факты используются как ориентиры; без инструмента проверка помечается
   `NOT VERIFIED`.
