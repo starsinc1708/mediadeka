@@ -61,6 +61,12 @@ flowchart TD
     agentSkills[quality.agent-skills]
     userActions[quality.user-actions]
     directive[quality.engineering-directive]
+    searchResearch[research.search-technologies]
+    audioDspResearch[research.audio-dsp]
+    videoCatalogsResearch[research.video-catalogs]
+    providerMatrixResearch[research.provider-matrix]
+    platformsResearch[research.platforms]
+    architectureAuditResearch[research.architecture-audit]
 
     overview --> boundaries
     overview --> model
@@ -255,6 +261,29 @@ flowchart TD
     userActions --> provider
     userActions --> lrcRed
     userActions --> soloist
+    searchResearch --> library
+    searchResearch --> provider
+    searchResearch --> database
+    audioDspResearch --> sound
+    audioDspResearch --> soundInput
+    audioDspResearch --> madokWave
+    audioDspResearch --> cache
+    videoCatalogsResearch --> video
+    videoCatalogsResearch --> database
+    videoCatalogsResearch --> provider
+    providerMatrixResearch --> provider
+    providerMatrixResearch --> auth
+    providerMatrixResearch --> http
+    platformsResearch --> androidTv
+    platformsResearch --> androidCast
+    platformsResearch --> dlna
+    platformsResearch --> spotifyConnect
+    platformsResearch --> executors
+    architectureAuditResearch --> boundaries
+    architectureAuditResearch --> overview
+    architectureAuditResearch --> directive
+    architectureAuditResearch --> gates
+    architectureAuditResearch --> orchestration
 ```
 
 Пунктирные обратные связи вычисляются из `depends_on` спецификаций; `used_by` в

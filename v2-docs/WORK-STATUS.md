@@ -51,6 +51,13 @@ PR и GitHub Issues и здесь не дублируется.
 
 ## Активные направления
 
+- TIM-45/TIM-46/TIM-47/TIM-48/TIM-49/TIM-63 — исследования. Ветка
+  `task/TIM-45-49-63-research`, база `eb3cfe4f`. Документы
+  `v2-docs/research/*.md`, ссылки в INDEX и GRAPH. Проверки:
+  `cargo xtask quality --docs --comments`. Результат — рекомендации,
+  не реализация. Следующий шаг: исправить watcher Linux/macOS
+  (TIM-49), зарезервировать миграцию 69 под поиск (TIM-45), затем
+  отдельные задачи на UI-долг и циклы (TIM-63).
 - TIM-67 «MusicScope и независимое состояние пространства» — PR #96 слит
   (`4b3c50b2`), независимое ревью APPROVED. Реализованы `SpaceSupport`,
   `SpaceCapabilities`, `ActiveSession::scope`/`space_capabilities`,
