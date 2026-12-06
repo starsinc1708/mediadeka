@@ -18,6 +18,15 @@
 - [База данных](persistence/database.md) — SQLite, миграции, транзакции.
 - [Кэши](cache/architecture.md) — область, пределы, вытеснение и проверки для производных данных, изображений и аудио.
 
+## Исследования
+
+- [Поиск](research/search-technologies.md) — локальный полнотекст, FTS5, ранжирование, кириллица и нечёткий поиск (TIM-45).
+- [Аудиодвижок и DSP](research/audio-dsp.md) — границы реального времени, libmpv-фильтры и визуализация (TIM-46).
+- [Видеокаталоги](research/video-catalogs.md) — локальная видеотека, метаданные и внешние каталоги (TIM-47).
+- [Провайдеры](research/provider-matrix.md) — матрица возможностей, авторизации и рисков площадок (TIM-48).
+- [Платформы и устройства](research/platforms.md) — desktop, Android, TV, DLNA, Cast и capability-флаги (TIM-49).
+- [Архитектурный аудит](research/architecture-audit.md) — границы модулей, долги и приоритеты (TIM-63).
+
 ## Интеграции и безопасность
 
 - [Контракт провайдеров](integrations/provider-contract.md) — DTO, восстановление, ошибки.
