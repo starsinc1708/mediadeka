@@ -237,6 +237,21 @@ journal_mode = WAL;
 | Звук | `sound_cache`, `sound_cache_garbage`, `sound_cache_origin` |
 | Оформление | `appearance` |
 
+## Резервирование миграций
+
+Текущая длина `MIGRATIONS` — 62. Номера резервируются до реализации, чтобы
+независимые контракты не занимали одну версию.
+
+| Версия | Владелец | Изменение | Статус |
+| --- | --- | --- | --- |
+| 63 | `media.madok-wave` | audio-дескрипторы, эмбеддинги, попытки анализа, события рекомендаций | proposed |
+| 64–66 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
+| 67 | `media.personalization` | `listening_outbox` | proposed |
+| 68 | `media.musicscope-scope` | `space_view` | proposed |
+
+Следующий свободный номер — 69. Изменение резервирования фиксируется здесь и в
+затронутой спецификации одним коммитом.
+
 ## Implementation
 
 - `app2/src/storage.rs`
