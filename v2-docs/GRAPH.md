@@ -30,6 +30,8 @@ flowchart TD
     musicScopeScope[media.musicscope-scope]
     musicScopeDecision[decision.musicscope-scope]
     madokWave[media.madok-wave]
+    audioAnalysis[media.audio-analysis]
+    audioAnalysisDecision[decision.audio-analysis]
     listeningHistory[media.listening-history]
     personalization[media.personalization]
     personalizationConsent[decision.personalization-consent]
@@ -230,6 +232,16 @@ flowchart TD
     madokWave --> recommendations
     madokWave --> library
     madokWave --> database
+    audioAnalysis --> library
+    audioAnalysis --> madokWave
+    audioAnalysis --> sound
+    audioAnalysis --> executors
+    audioAnalysis --> database
+    audioAnalysis --> licenseAudit
+    audioAnalysisDecision --> audioAnalysis
+    audioAnalysisDecision --> madokWave
+    audioAnalysisDecision --> sound
+    audioAnalysisDecision --> licenseAudit
     baseline --> testing
     baseline --> executors
     baseline --> cache
