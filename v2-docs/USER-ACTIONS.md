@@ -28,21 +28,24 @@ Linear и технический GitHub Issue при наличии, приор�
 
 ## Локальный доступ агентов к Linear
 
-`TIM-65` · P1 · WAITING_FOR_ACCESS.
+`TIM-65` · **RESOLVED** · P1.
 
-Подключённый Harness прочитал workspace, 11 проектов, задачи, зависимости,
-метки и статусы. Нативная связь по Linear ID появилась у [PR #76](https://github.com/starsinc1708/mediadeka/pull/76).
-Для прямого GraphQL из локального Harness без интеграции нужен локальный ключ.
+Ключ с минимальными правами хранится в Windows Credential Manager
+(`Mediadeka.Linear`) и читается локальным GraphQL-клиентом; в Git, Linear и чат
+ключ не передаётся. Проверены workspace `timofey-argus`, команда `my-projs`
+(`TIM`), 11 проектов Mediadeka, карточки, зависимости, метки и статусы.
 
-1. Для локального Harness без интеграции создать ключ с минимальными правами
-   и передать его процессу через защищённую среду как `LINEAR_API_KEY`.
-   [Настройка доступа к API](https://linear.app/developers/graphql#personal-api-keys).
-2. Из локального Harness проверить чтение workspace, границы Mediadeka,
-   зависимость `TIM-65` от `TIM-51` и обновление разрешённой карточки.
-3. На готовой рабочей задаче подтвердить назначение исполнителю, переходы
-   In Progress и In Review, продолжение из handoff и отсутствие преждевременного
-   закрытия. Сверить настройки привязки PR для репозитория при необходимости.
-   [Регламент LEAD](LEAD-PROTOCOL.md) · [Интеграция GitHub](https://linear.app/docs/github-integration).
+На TIM-51 пройден полный цикл: назначение исполнителя, `In Progress`,
+изолированный worktree и target, handoff, `In Review`, независимое ревью с
+двумя раундами исправлений, PR и `Done`. GitHub-интеграция автоматически
+привязала [PR #77](https://github.com/starsinc1708/mediadeka/pull/77) к TIM-51
+(`linkKind=links`, `hasConflicts=false`); карточка не закрывалась до ревью.
+Переходы статусов и запрет преждевременного `Done` подтверждены на реальной
+задаче. [Регламент LEAD](LEAD-PROTOCOL.md).
+
+Доступ воспроизводится чтением того же ключа из Credential Manager. При его
+отсутствии создаётся новый ключ с минимальными правами.
+[Настройка доступа к API](https://linear.app/developers/graphql#personal-api-keys).
 
 ## Трансляция музыки на телевизор
 

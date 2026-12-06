@@ -50,6 +50,7 @@ flowchart TD
     testing[quality.testing-strategy]
     provenance[quality.artifact-provenance]
     visualMatrix[quality.visual-matrix]
+    licenseAudit[quality.license-audit]
     orchestration[quality.agent-orchestration]
     agentSkills[quality.agent-skills]
     userActions[quality.user-actions]
@@ -200,6 +201,9 @@ flowchart TD
     gates --> interaction
     visualMatrix --> gates
     visualMatrix --> testing
+    licenseAudit --> gates
+    licenseAudit --> directive
+    licenseAudit --> provider
     directive -.-> gates
     provenance --> directive
     provenance --> gates
