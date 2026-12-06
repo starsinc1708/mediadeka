@@ -59,10 +59,10 @@ Issues и здесь не дублируется.
 | Направление | Linear | Worktree / ветка | Состояние |
 | --- | --- | --- | --- |
 | MusicScope | TIM-67 → TIM-68/69/70 | `wave-musicscope` · `task/TIM-67-space-completion` | В работе: восстановление источника, фильтр журнала, приёмка |
-| GUI | TIM-50 → TIM-62 | `wave-gui` · `task/TIM-50-space-ux-completion` | Отчёт готов: макеты, состояния, 800×400/150 % DPI, baseline-кадры, план приёмки; ждёт ревью |
+| GUI | TIM-50 → TIM-62 | `wave-gui` · `task/TIM-50-space-ux-completion` | Влито (`23cc1cca`); ждёт визуального ревью |
 | ListenBrainz | TIM-71, TIM-72 | `wave-listenbrainz` · `task/TIM-71-72-listenbrainz` | В работе: auth, скробблинг, рекомендации, feedback, статистика |
 | MusicBrainz | TIM-73 | `wave-musicbrainz` · `task/TIM-73-canonical-identity` | В работе: аудит идентичности, MBID/ISRC, матчинг |
-| Recommendation | TIM-83, TIM-142 | `wave-recommendation` · `task/TIM-83-142-recommendations` | В работе: Taste Profile, сравнение алгоритмов |
+| Recommendation | TIM-83, TIM-142 | `wave-recommendation` · `task/TIM-83-142-recommendations` | Готово: движок `c7107a0e`, 14 тестов; ждёт ревью |
 | Audio Research | TIM-44, TIM-133 | `wave-audio-research` · `task/TIM-44-133-audio-analysis` | TIM-44 влит (`222bf9da`), TIM-133 ждёт benchmark |
 | Stabilization | TIM-27, TIM-31, TIM-32, TIM-143 | `wave-stabilization` · `task/TIM-27-31-32-stabilization` | В работе: настройки, материалы, контраст, нативные сценарии |
 | Research | TIM-45–49, TIM-63 | `wave-research` · `task/TIM-45-49-63-research` | Влито (`229243ff`), `In Review`: поиск, DSP, видео, провайдеры, платформы, аудит |
@@ -71,8 +71,15 @@ CI-владелец: текущий исполнитель. Он ведёт `.gi
 `v2-docs/quality/ci-wave.md`, общие Quality Gates и интеграцию волны.
 Остальные направления не меняют эти файлы без согласования.
 
-### Предыдущая волна
+Детали TIM-83/142: локальный движок `app2/src/music/recommendations/taste.rs`
+(`TasteEvent`, `TasteProfile`, `Candidate`, `Shelf`, `Reason`; затухание
+30 дней, веса лайков/пропусков/скрытия, co-listening, полки similar
+artists/genre/repeat/discovery). Спецификация —
+[Taste Profile](media/taste-profile.md). Миграция 67 и `storage.rs` не
+менялись; `taste_skip` — proposal. Открыто: адаптер истории/лайков, UI,
+offline recall@20, согласование durable-пропусков с ListenBrainz.
 
+### Предыдущая волна
 - TIM-67 «MusicScope и независимое состояние пространства» — PR #96 слит
   (`4b3c50b2`), независимое ревью APPROVED. Реализованы `SpaceSupport`,
   `SpaceCapabilities`, `ActiveSession::scope`/`space_capabilities`,

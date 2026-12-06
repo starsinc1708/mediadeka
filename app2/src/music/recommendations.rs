@@ -22,6 +22,8 @@ pub(crate) mod acceptance;
 pub(in crate::music) mod antislop;
 pub(crate) mod radio;
 mod ranking;
+#[allow(dead_code)]
+pub(crate) mod taste;
 #[cfg(test)]
 mod tests;
 pub(crate) mod wave;
