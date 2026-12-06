@@ -9,6 +9,7 @@ use std::{
 };
 
 use chrono::{DateTime, NaiveDate};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     music::{ObjectKind, ObjectRef, likes::LikeIdentity, normalized},
@@ -53,7 +54,8 @@ impl Scope {
     }
 }
 
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum LibraryGroup {
     Album { title: String, artist: String },
     Artist(String),
@@ -275,7 +277,8 @@ pub(super) fn remote_liked_track(
     )
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum LibrarySort {
     #[default]
     Recent,

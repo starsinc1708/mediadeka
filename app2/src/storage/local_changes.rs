@@ -14,7 +14,7 @@ use crate::{
 
 use super::{
     CollectionDisplay, CollectionDisplayChange, CollectionKind, MiniPlayerGeometry, NewPin,
-    PanelChange, PinId, Result, Store, StoreError,
+    PanelChange, PinId, Result, SpaceKind, Store, StoreError,
 };
 
 pub(super) const MIGRATION: &str = "CREATE TABLE local_change (
@@ -56,6 +56,13 @@ pub(crate) enum LocalChange {
     ListeningPreferences(Preferences),
     SoundPreferences(SoundPreferences),
     MiniPlayerGeometry(MiniPlayerGeometry),
+    SpaceView {
+        kind: SpaceKind,
+        provider: String,
+        profile_id: String,
+        tab: String,
+        payload: String,
+    },
 }
 
 impl LocalChange {
@@ -91,6 +98,20 @@ impl LocalChange {
                 .clone()
                 .validate()
                 .map_err(|_| StoreError::InvalidData),
+            Self::SpaceView {
+                kind,
+                provider,
+                profile_id,
+                tab,
+                ..
+            } => {
+                if !super::space_view::valid_key(*kind, provider, profile_id)
+                    || !super::space_view::valid_tab(tab)
+                {
+                    return Err(StoreError::InvalidData);
+                }
+                Ok(())
+            }
             Self::Visual(visual, _)
                 if !visual.intensity.is_finite()
                     || !visual.speed.is_finite()
@@ -166,6 +187,15 @@ impl LocalChange {
             }
             Self::ListeningPreferences(preferences) => {
                 Store::set_listening_preferences_in(connection, &preferences)?
+            }
+            Self::SpaceView {
+                kind,
+                provider,
+                profile_id,
+                tab,
+                payload,
+            } => {
+                Store::save_space_view_in(connection, kind, &provider, &profile_id, &tab, &payload)?
             }
         }
         Ok(())

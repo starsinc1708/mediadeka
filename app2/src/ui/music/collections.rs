@@ -42,7 +42,9 @@ use crate::{
     ui::{
         MainView,
         fluid_glass::PageAtmosphere,
-        workspace::{LibraryLocation, LibraryTab, Page, PageState},
+        workspace::{
+            LibraryLocation, LibraryTab, Page, PageState, SpaceKey, SpaceView, SpaceViewTicket,
+        },
     },
 };
 
@@ -76,6 +78,9 @@ pub(super) struct Library {
     selection_remote: selection::Remote,
     sync: sync::Sync,
     sync_clear: Option<Task<()>>,
+    space_generation: u64,
+    space_ready: bool,
+    space_restore: Option<Task<()>>,
 }
 
 impl LibraryTab {
@@ -200,6 +205,7 @@ impl MainView {
                 self.music.filter.read(cx).text()
             },
             scroll: library.scroll(),
+            ready: library.space_ready,
             ..library.location.clone()
         }
     }
@@ -209,27 +215,84 @@ impl MainView {
             PageState::Library(location) => location.clone(),
             _ => LibraryLocation::default(),
         };
-        let count = location.sources.len();
-        location.sources.retain(|scope| match scope {
+        location.retain_current_sources(|scope| match scope {
             Scope::Local => true,
             Scope::Provider { provider, profile } => {
                 self.library_profile_is_current(*provider, profile)
             }
         });
-        if location.sources.len() != count {
-            location.scroll = Default::default();
-        }
         self.music.filter.update(cx, |field, cx| {
             field.set_text(&location.query, cx);
             field.set_placeholder(crate::tr!("library.search"), cx);
         });
         self.music.collections.init(location, cx);
+        self.music.collections.space_ready = self.music.collections.location.ready;
         self.music.collections.library_pages = Some(Default::default());
         if let Some(kind) = tab.collection_kind() {
             self.music.collection_views.load(kind, cx);
         }
         self.load_music_collections(tab, cx);
         self.sync_library_local_playlists(cx);
+        if !self.music.collections.space_ready {
+            self.request_space_view_restore(tab, cx);
+        }
+    }
+
+    pub(in crate::ui) fn space_view_ready(&self) -> bool {
+        self.music.collections.space_ready
+    }
+
+    pub(in crate::ui) fn request_space_view_restore(
+        &mut self,
+        tab: LibraryTab,
+        cx: &mut Context<Self>,
+    ) {
+        let key = SpaceKey::from_sources(&self.music.collections.location.sources);
+        let generation = self.music.collections.space_generation.wrapping_add(1);
+        self.music.collections.space_generation = generation;
+        let ticket = SpaceViewTicket {
+            generation,
+            tab,
+            key: key.clone(),
+        };
+        let tab_id = tab.id();
+        self.music.collections.space_restore = Some(cx.spawn(async move |view, cx| {
+            let result = crate::runtime::database()
+                .spawn(move || {
+                    let store = Store::open_default()?;
+                    store.space_view(key.kind, &key.provider, &key.profile_id, tab_id)
+                })
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                let key = SpaceKey::from_sources(&view.music.collections.location.sources);
+                let Some(tab) = view.music_page().library_tab() else {
+                    return;
+                };
+                if !ticket.is_current(view.music.collections.space_generation, tab, &key) {
+                    return;
+                }
+                let Ok(saved) = result else {
+                    return;
+                };
+                view.music.collections.space_ready = true;
+                let Some(saved) = SpaceView::decode(saved) else {
+                    return;
+                };
+                view.apply_space_view(saved, cx);
+            });
+        }));
+    }
+
+    fn apply_space_view(&mut self, saved: SpaceView, cx: &mut Context<Self>) {
+        let query = saved.query.clone();
+        saved.apply(&mut self.music.collections.location);
+        self.music.collections.space_ready = true;
+        self.music
+            .filter
+            .update(cx, |field, cx| field.set_text(&query, cx));
+        self.rebuild_active_library(cx);
+        self.reset_list_prefetch(cx);
+        cx.notify();
     }
 
     pub(in crate::ui) fn open_smart_collection(&mut self, cx: &mut Context<Self>) {
@@ -238,6 +301,7 @@ impl MainView {
             _ => Default::default(),
         };
         self.music.collections.init(location, cx);
+        self.music.collections.space_ready = self.music.collections.location.ready;
         self.music.collections.library_pages = Some(Default::default());
         self.load_music_collections(LibraryTab::Tracks, cx);
         self.rebuild_active_library(cx);
@@ -608,9 +672,16 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.show_music_page(Page::Tracks, window, cx);
-        let library = &mut self.music.collections;
-        library.location.group = Some(group);
-        library.location.sources = vec![Scope::Local];
+        self.change_library_filters(
+            |location| {
+                location.group = Some(group);
+                location.sources = vec![Scope::Local];
+            },
+            cx,
+        );
+        self.music.collections.space_generation =
+            self.music.collections.space_generation.wrapping_add(1);
+        self.music.collections.space_ready = true;
         self.rebuild_active_library(cx);
         self.reset_list_prefetch(cx);
         cx.notify();

@@ -10,10 +10,21 @@ use crate::{
 };
 
 use super::super::connections::ConnectionWorker;
-use super::{LibraryTab, MainView, Route};
+use super::{LibraryTab, MainView, Route, SpaceKey, SpaceView};
 
 #[cfg(all(test, windows, feature = "capture"))]
 mod tests;
+
+struct PendingSpaceView {
+    key: SpaceKey,
+    tab: LibraryTab,
+    payload: String,
+}
+
+enum WorkspaceWrite {
+    Route(String),
+    SpaceView(PendingSpaceView),
+}
 
 #[derive(Default)]
 pub(super) struct Startup {
@@ -22,6 +33,7 @@ pub(super) struct Startup {
     waiting_for_frame: bool,
     last_route: Option<Route>,
     pending_route: Option<String>,
+    pending_space_views: Vec<PendingSpaceView>,
     writer: Option<Task<()>>,
     first_action: Option<Duration>,
     #[cfg(feature = "capture")]
@@ -33,6 +45,23 @@ pub(super) struct Startup {
 
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 const SHUTDOWN_LOCAL_GRACE: Duration = Duration::from_secs(7);
+
+impl Startup {
+    #[cfg(test)]
+    pub(in crate::ui) fn pending_space_view_count(&self) -> usize {
+        self.pending_space_views.len()
+    }
+
+    fn pending_write(&mut self) -> Option<WorkspaceWrite> {
+        self.pending_route
+            .take()
+            .map(WorkspaceWrite::Route)
+            .or_else(|| {
+                (!self.pending_space_views.is_empty())
+                    .then(|| WorkspaceWrite::SpaceView(self.pending_space_views.remove(0)))
+            })
+    }
+}
 
 impl MainView {
     pub(in crate::ui) fn start_desktop(
@@ -179,6 +208,42 @@ impl MainView {
         }
     }
 
+    #[cfg(test)]
+    pub(in crate::ui) fn pending_space_view_count(&self) -> usize {
+        self.workspace.startup.pending_space_view_count()
+    }
+
+    pub(in crate::ui) fn persist_space_view(
+        &mut self,
+        key: SpaceKey,
+        tab: LibraryTab,
+        view: SpaceView,
+    ) {
+        let Ok(payload) = serde_json::to_string(&view) else {
+            return;
+        };
+        self.workspace
+            .startup
+            .pending_space_views
+            .retain(|pending| pending.key != key || pending.tab != tab);
+        self.workspace
+            .startup
+            .pending_space_views
+            .push(PendingSpaceView { key, tab, payload });
+    }
+
+    pub(in crate::ui) fn capture_space_view(&mut self, cx: &Context<Self>) {
+        if !self.space_view_ready() {
+            return;
+        }
+        let Some(tab) = self.music_page().library_tab() else {
+            return;
+        };
+        let location = self.library_location(cx);
+        let key = SpaceKey::from_sources(&location.sources);
+        self.persist_space_view(key, tab, SpaceView::from_location(&location));
+    }
+
     pub(in crate::ui) fn persist_workspace_route(&mut self, cx: &mut Context<Self>) {
         let startup = &mut self.workspace.startup;
         if (startup.began.is_none() && startup.first_action.is_none())
@@ -187,34 +252,53 @@ impl MainView {
             return;
         }
         let route = self.workspace.routes.current();
-        if startup.last_route.as_ref() == Some(route) {
+        let route_changed = startup.last_route.as_ref() != Some(route);
+        if route_changed {
+            let Ok(payload) = serde_json::to_string(route) else {
+                return;
+            };
+            startup.last_route = Some(route.clone());
+            startup.pending_route = Some(payload);
+        }
+        if !route_changed && startup.pending_space_views.is_empty() {
             return;
         }
-        let Ok(payload) = serde_json::to_string(route) else {
-            return;
-        };
-        startup.last_route = Some(route.clone());
-        startup.pending_route = Some(payload);
         if startup.writer.is_some() {
             return;
         }
         startup.writer = Some(cx.spawn(async move |view, cx| {
-            while let Ok(Some(payload)) =
-                view.update(cx, |view, _| view.workspace.startup.pending_route.take())
+            while let Ok(Some(work)) =
+                view.update(cx, |view, _| view.workspace.startup.pending_write())
             {
+                let route_write = matches!(work, WorkspaceWrite::Route(_));
                 let result = crate::runtime::database()
                     .spawn(move || {
-                        Store::open_default()?
-                            .write_local_change(LocalChange::WorkspaceRoute(payload))
+                        let store = Store::open_default()?;
+                        match work {
+                            WorkspaceWrite::Route(payload) => {
+                                store.write_local_change(LocalChange::WorkspaceRoute(payload))
+                            }
+                            WorkspaceWrite::SpaceView(view) => {
+                                store.write_local_change(LocalChange::SpaceView {
+                                    kind: view.key.kind,
+                                    provider: view.key.provider,
+                                    profile_id: view.key.profile_id,
+                                    tab: view.tab.id().to_owned(),
+                                    payload: view.payload,
+                                })
+                            }
+                        }
                     })
                     .await;
                 if let Err(error) = result {
-                    eprintln!("Не удалось сохранить страницу Mediadeka: {error}");
-                    let _ = view.update(cx, |view, _| {
-                        if view.workspace.startup.pending_route.is_none() {
-                            view.workspace.startup.last_route = None;
-                        }
-                    });
+                    eprintln!("Не удалось сохранить состояние Mediadeka: {error}");
+                    if route_write {
+                        let _ = view.update(cx, |view, _| {
+                            if view.workspace.startup.pending_route.is_none() {
+                                view.workspace.startup.last_route = None;
+                            }
+                        });
+                    }
                 }
             }
             let _ = view.update(cx, |view, cx| {
@@ -243,6 +327,8 @@ impl MainView {
         }
         self.finish_panel_drag(cx);
         self.start_pin_writer(cx);
+        self.capture_space_view(cx);
+        self.persist_workspace_route(cx);
         let saving = self.shutdown_pending(cx);
         if !saving && self.media_session_stopped(cx) {
             self.close_mini_player(cx);

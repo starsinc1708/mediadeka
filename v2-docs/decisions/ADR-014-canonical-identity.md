@@ -50,7 +50,7 @@ recording MBID; `PlaylistTrack` не имеет выделенных ISRC и MBI
 
 Ограничения:
 
-- `MIGRATIONS` в `app2/src/storage.rs` содержит 62 записи; следующая версия —
+- `MIGRATIONS` в `app2/src/storage.rs` содержит 63 записи; следующая версия —
   64. Схема append-only, более новая БД даёт `StoreError::NewerVersion`.
 - Миграции выполняются одной транзакцией `Immediate` при открытии профиля
   (`Store::open`), `foreign_keys = ON`.

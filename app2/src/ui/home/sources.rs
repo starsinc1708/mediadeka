@@ -8,7 +8,7 @@ use guise::{Button, Size, Variant};
 
 use crate::{
     providers::ProviderId,
-    state::{ActiveSession, HomeView},
+    state::{HomeView, SpaceSupport},
     ui::{
         assets::provider_mark,
         components::{Activate, button, paint_section_tab, section_tab},
@@ -265,9 +265,7 @@ impl MainView {
         let provider = source.provider;
         let status = if source.profile.is_none() {
             crate::tr!("home.guest-feed")
-        } else if source == active
-            && matches!(&home.session, ActiveSession::Account { capabilities, .. } if !capabilities.home)
-        {
+        } else if source == active && home.session.space_capabilities().home != SpaceSupport::Yes {
             crate::tr!("home.feed-unavailable")
         } else {
             self.home

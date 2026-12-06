@@ -994,6 +994,103 @@ mod tests {
             .unwrap();
     }
 
+    #[test]
+    fn an_unsettled_space_view_is_not_captured() {
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut cx, |view, _, cx| {
+                show_guest_workspace(view, cx);
+                view.workspace
+                    .routes
+                    .push(Route::Library(LibraryTab::Tracks));
+                view.open_music_route(cx);
+                view.music.request.take();
+
+                view.music.collections.space_ready = false;
+                view.capture_space_view(cx);
+                assert_eq!(view.pending_space_view_count(), 0);
+
+                view.music.collections.space_ready = true;
+                view.capture_space_view(cx);
+                assert_eq!(view.pending_space_view_count(), 1);
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn switching_library_space_keeps_current_track_and_queue() {
+        use crate::{
+            playback::{CollectionKey, CollectionPlan, QueueEntry},
+            playlist::Media,
+        };
+
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut cx, |view, _, cx| {
+                show_guest_workspace(view, cx);
+                view.workspace
+                    .routes
+                    .push(Route::Library(LibraryTab::Tracks));
+                view.open_music_route(cx);
+                view.music.request.take();
+                let mut entries = fixture_tracks();
+                let queued: Vec<QueueEntry> = entries
+                    .iter_mut()
+                    .filter_map(|entry| {
+                        let EntryAction::Track(key, track) = &mut entry.action else {
+                            return None;
+                        };
+                        track.media = Some(Media::File(track.id.clone().into()));
+                        Some(QueueEntry {
+                            playlist: key.clone(),
+                            playlist_revision: None,
+                            recommendations: Vec::new(),
+                            index: 0,
+                            track: track.clone(),
+                        })
+                    })
+                    .take(3)
+                    .collect();
+                assert!(view.receive_library_update(
+                    LibraryTab::Tracks,
+                    CollectionUpdate::Local(entries),
+                    cx,
+                ));
+                let plan = CollectionPlan::from_entries(
+                    CollectionKey::Playlist(queued[0].playlist.clone()),
+                    "fixture".into(),
+                    None,
+                    queued.clone(),
+                );
+                view.player.update(cx, |bar, cx| {
+                    bar.command(cx, |playback| {
+                        playback.play_collection(queued.clone(), 0, Arc::new(plan))
+                    });
+                });
+                let before = view.player.read(cx);
+                let revision = before.queue_revision();
+                let track = before.current_entry().map(|entry| entry.track.id.clone());
+                assert!(track.is_some());
+                view.change_library_filters(|location| location.sources = vec![Scope::Local], cx);
+                let after = view.player.read(cx);
+                assert_eq!(after.queue_revision(), revision);
+                assert_eq!(
+                    after.current_entry().map(|entry| entry.track.id.clone()),
+                    track
+                );
+                assert_eq!(after.queue_len(), 3);
+            })
+            .unwrap();
+    }
+
     fn fixture_tracks() -> Vec<Entry> {
         let tracks = (0..800)
             .map(|id| PlaylistTrack {

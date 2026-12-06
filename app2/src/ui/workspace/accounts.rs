@@ -32,7 +32,7 @@ impl MainView {
             return div();
         };
         let accounts = home.accounts.as_slice();
-        let guest = matches!(home.session, ActiveSession::Guest);
+        let guest = home.session.scope().is_none();
         let full_text = if guest {
             crate::tr!("account.guest").to_owned()
         } else {

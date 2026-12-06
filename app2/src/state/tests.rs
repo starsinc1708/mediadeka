@@ -802,3 +802,80 @@ fn guest_startup_uses_saved_snapshot_on_real_network_failure() {
     assert!(cold_store.cache(CacheScope::Guest).unwrap().is_none());
     assert!(state.finish(&request, result));
 }
+
+#[test]
+fn guest_session_has_no_content_scope_and_local_capabilities() {
+    let capabilities = ActiveSession::Guest.space_capabilities();
+    assert_eq!(ActiveSession::Guest.scope(), None);
+    assert_eq!(capabilities.home, SpaceSupport::Yes);
+    assert_eq!(capabilities.track_radio, SpaceSupport::Unknown);
+    assert_eq!(capabilities.like_write, SpaceSupport::Yes);
+    assert_eq!(capabilities.playlist_append, SpaceSupport::Yes);
+    assert_eq!(capabilities.original_download, SpaceSupport::No);
+    assert!(!capabilities.profile_selection);
+    assert!(!capabilities.device_code);
+}
+
+#[test]
+fn account_scope_and_capabilities_follow_the_provider_gates() {
+    for provider in ProviderId::ALL {
+        let profile = Profile {
+            id: format!("{}-profile", provider.as_str()),
+            name: "Listener".into(),
+        };
+        let session = ActiveSession::Account {
+            provider,
+            profile: profile.clone(),
+            capabilities: Capabilities {
+                home: true,
+                profile_selection: provider == ProviderId::YouTubeMusic,
+                device_code: matches!(provider, ProviderId::YandexMusic | ProviderId::Jellyfin),
+            },
+        };
+        assert_eq!(
+            session.scope(),
+            Some(Scope::Provider {
+                provider,
+                profile: profile.id.clone(),
+            })
+        );
+        let capabilities = session.space_capabilities();
+        assert_eq!(capabilities.home, SpaceSupport::Yes);
+        assert_eq!(
+            capabilities.track_radio,
+            support(matches!(
+                provider,
+                ProviderId::Spotify | ProviderId::YandexMusic | ProviderId::SoundCloud
+            ))
+        );
+        assert_eq!(
+            capabilities.like_write,
+            support(provider != ProviderId::OpenSubsonic)
+        );
+        assert_eq!(
+            capabilities.playlist_append,
+            support(matches!(
+                provider,
+                ProviderId::Spotify
+                    | ProviderId::YandexMusic
+                    | ProviderId::YouTubeMusic
+                    | ProviderId::Jellyfin
+            ))
+        );
+        assert_eq!(
+            capabilities.original_download,
+            support(matches!(
+                provider,
+                ProviderId::Jellyfin | ProviderId::SoundCloud
+            ))
+        );
+        assert_eq!(
+            capabilities.profile_selection,
+            provider == ProviderId::YouTubeMusic
+        );
+        assert_eq!(
+            capabilities.device_code,
+            matches!(provider, ProviderId::YandexMusic | ProviderId::Jellyfin)
+        );
+    }
+}

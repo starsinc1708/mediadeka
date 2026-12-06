@@ -7,6 +7,7 @@ use crate::{
     },
     playlist::{PlaylistKey, PlaylistTrack},
     providers::{HomeItem, ProviderId},
+    storage::SpaceKind,
 };
 use gpui::{ListOffset, Pixels};
 use serde::{Deserialize, Serialize};
@@ -30,7 +31,7 @@ pub(in crate::ui) enum Page {
     Settings,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(in crate::ui) enum LibraryTab {
     Tracks,
     Albums,
@@ -214,6 +215,100 @@ pub(in crate::ui) struct LibraryLocation {
     pub(in crate::ui) sort: LibrarySort,
     pub(in crate::ui) downloaded: bool,
     pub(in crate::ui) group: Option<LibraryGroup>,
+    pub(in crate::ui) ready: bool,
+}
+
+impl LibraryLocation {
+    pub(in crate::ui) fn retain_current_sources(&mut self, keep: impl FnMut(&Scope) -> bool) {
+        let count = self.sources.len();
+        self.sources.retain(keep);
+        if self.sources.len() != count {
+            self.scroll = Default::default();
+            self.ready = false;
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::ui) struct SpaceKey {
+    pub(in crate::ui) kind: SpaceKind,
+    pub(in crate::ui) provider: String,
+    pub(in crate::ui) profile_id: String,
+}
+
+impl SpaceKey {
+    pub(in crate::ui) fn all() -> Self {
+        Self {
+            kind: SpaceKind::All,
+            provider: String::new(),
+            profile_id: String::new(),
+        }
+    }
+
+    pub(in crate::ui) fn from_sources(sources: &[Scope]) -> Self {
+        match sources {
+            [Scope::Local] => Self {
+                kind: SpaceKind::Local,
+                provider: String::new(),
+                profile_id: String::new(),
+            },
+            [Scope::Provider { provider, profile }] => Self {
+                kind: SpaceKind::Profile,
+                provider: provider.as_str().to_owned(),
+                profile_id: profile.clone(),
+            },
+            _ => Self::all(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(in crate::ui) struct SpaceView {
+    pub(in crate::ui) query: String,
+    pub(in crate::ui) sort: LibrarySort,
+    pub(in crate::ui) downloaded: bool,
+    pub(in crate::ui) group: Option<LibraryGroup>,
+}
+
+impl SpaceView {
+    pub(in crate::ui) fn from_location(location: &LibraryLocation) -> Self {
+        Self {
+            query: location.query.clone(),
+            sort: location.sort,
+            downloaded: location.downloaded,
+            group: location.group.clone(),
+        }
+    }
+
+    pub(in crate::ui) fn apply(self, location: &mut LibraryLocation) {
+        location.query = self.query;
+        location.sort = self.sort;
+        location.downloaded = self.downloaded;
+        location.group = self.group;
+    }
+
+    pub(in crate::ui) fn decode(payload: Option<String>) -> Option<Self> {
+        serde_json::from_str(payload?.as_str()).ok()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::ui) struct SpaceViewTicket {
+    pub(in crate::ui) generation: u64,
+    pub(in crate::ui) tab: LibraryTab,
+    pub(in crate::ui) key: SpaceKey,
+}
+
+impl SpaceViewTicket {
+    pub(in crate::ui) fn is_current(
+        &self,
+        generation: u64,
+        tab: LibraryTab,
+        key: &SpaceKey,
+    ) -> bool {
+        self.generation == generation && self.tab == tab && &self.key == key
+    }
 }
 
 #[derive(Clone, Default)]
@@ -795,6 +890,150 @@ mod tests {
         routes.step(true);
         assert!(routes.current() == &library);
         assert!(!routes.can_step(true));
+    }
+
+    #[test]
+    fn space_keys_follow_the_single_selected_source() {
+        assert_eq!(SpaceKey::from_sources(&[]), SpaceKey::all());
+        assert_eq!(
+            SpaceKey::from_sources(&[Scope::Local]),
+            SpaceKey {
+                kind: SpaceKind::Local,
+                provider: String::new(),
+                profile_id: String::new(),
+            }
+        );
+        assert_eq!(
+            SpaceKey::from_sources(&[Scope::Provider {
+                provider: ProviderId::Jellyfin,
+                profile: "profile-1".into(),
+            }]),
+            SpaceKey {
+                kind: SpaceKind::Profile,
+                provider: "jellyfin".into(),
+                profile_id: "profile-1".into(),
+            }
+        );
+        assert_eq!(
+            SpaceKey::from_sources(&[
+                Scope::Local,
+                Scope::Provider {
+                    provider: ProviderId::Spotify,
+                    profile: "profile-1".into(),
+                }
+            ]),
+            SpaceKey::all()
+        );
+        assert_eq!(
+            SpaceKey::from_sources(&[
+                Scope::Provider {
+                    provider: ProviderId::Spotify,
+                    profile: "first".into(),
+                },
+                Scope::Provider {
+                    provider: ProviderId::Spotify,
+                    profile: "second".into(),
+                }
+            ]),
+            SpaceKey::all()
+        );
+    }
+
+    #[test]
+    fn stripping_a_source_invalidates_readiness_and_scroll() {
+        let mut location = LibraryLocation {
+            sources: vec![Scope::Provider {
+                provider: ProviderId::Jellyfin,
+                profile: "revoked".into(),
+            }],
+            scroll: LibraryScroll {
+                offset: ListOffset {
+                    item_ix: 7,
+                    offset_in_item: gpui::px(2.),
+                },
+                row: None,
+            },
+            ready: true,
+            ..LibraryLocation::default()
+        };
+        location.retain_current_sources(|scope| !matches!(scope, Scope::Provider { .. }));
+        assert!(location.sources.is_empty());
+        assert!(!location.ready);
+        assert_eq!(location.scroll.offset.item_ix, 0);
+    }
+
+    #[test]
+    fn a_restore_ticket_is_discarded_after_a_new_space_or_tab() {
+        let ticket = SpaceViewTicket {
+            generation: 4,
+            tab: LibraryTab::Tracks,
+            key: SpaceKey::from_sources(&[Scope::Local]),
+        };
+        assert!(ticket.is_current(
+            4,
+            LibraryTab::Tracks,
+            &SpaceKey::from_sources(&[Scope::Local])
+        ));
+        assert!(!ticket.is_current(
+            5,
+            LibraryTab::Tracks,
+            &SpaceKey::from_sources(&[Scope::Local])
+        ));
+        assert!(!ticket.is_current(
+            4,
+            LibraryTab::Albums,
+            &SpaceKey::from_sources(&[Scope::Local])
+        ));
+        assert!(!ticket.is_current(
+            4,
+            LibraryTab::Tracks,
+            &SpaceKey::from_sources(&[Scope::Provider {
+                provider: ProviderId::Spotify,
+                profile: "profile-1".into(),
+            }])
+        ));
+    }
+
+    #[test]
+    fn a_space_view_round_trips_without_sources_or_scroll() {
+        let location = LibraryLocation {
+            query: "найденное".into(),
+            sources: vec![Scope::Local],
+            sort: LibrarySort::Album,
+            downloaded: true,
+            group: Some(LibraryGroup::Album {
+                title: "Альбом".into(),
+                artist: "Артист".into(),
+            }),
+            scroll: LibraryScroll {
+                offset: ListOffset {
+                    item_ix: 12,
+                    offset_in_item: gpui::px(3.),
+                },
+                row: None,
+            },
+            ready: true,
+        };
+        let saved = SpaceView::from_location(&location);
+        let payload = serde_json::to_string(&saved).unwrap();
+        let restored = SpaceView::decode(Some(payload)).unwrap();
+        assert_eq!(restored, saved);
+        let mut target = LibraryLocation::default();
+        restored.apply(&mut target);
+        assert_eq!(target.query, "найденное");
+        assert_eq!(target.sort, LibrarySort::Album);
+        assert!(target.downloaded);
+        assert_eq!(
+            target.group,
+            Some(LibraryGroup::Album {
+                title: "Альбом".into(),
+                artist: "Артист".into(),
+            })
+        );
+        assert!(target.sources.is_empty());
+        assert_eq!(target.scroll.offset.item_ix, 0);
+        assert_eq!(SpaceView::decode(Some("{not json".into())), None);
+        assert_eq!(SpaceView::decode(None), None);
     }
 
     #[test]

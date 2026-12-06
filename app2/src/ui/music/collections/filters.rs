@@ -17,7 +17,7 @@ use crate::{
         design_system::controls::{ControlState, ControlVariant},
         fluid_glass::tokens::{size, space, text},
         theme::secondary,
-        workspace::LibraryLocation,
+        workspace::{LibraryLocation, SpaceKey, SpaceView},
     },
 };
 
@@ -229,10 +229,38 @@ impl MainView {
         change: impl FnOnce(&mut LibraryLocation),
         cx: &mut Context<Self>,
     ) {
+        let tab = self.music_page().library_tab();
+        let was_ready = self.music.collections.space_ready;
+        let before = tab.map(|tab| {
+            (
+                tab,
+                SpaceKey::from_sources(&self.music.collections.location.sources),
+                SpaceView::from_location(&self.music.collections.location),
+            )
+        });
         let library = &mut self.music.collections;
         library.change_filters(change);
+        let key_changed = before
+            .as_ref()
+            .is_some_and(|(_, key, _)| key != &SpaceKey::from_sources(&library.location.sources));
+        self.music.collections.space_generation =
+            self.music.collections.space_generation.wrapping_add(1);
+        if key_changed {
+            if was_ready && let Some((tab, key, view)) = before {
+                self.persist_space_view(key, tab, view);
+            }
+            let library = &mut self.music.collections;
+            library.location.scroll = Default::default();
+            library.space_ready = false;
+            self.persist_workspace_route(cx);
+        } else {
+            self.music.collections.space_ready = true;
+        }
         self.rebuild_active_library(cx);
         self.reset_list_prefetch(cx);
+        if key_changed && let Some(tab) = tab {
+            self.request_space_view_restore(tab, cx);
+        }
         cx.notify();
     }
 
