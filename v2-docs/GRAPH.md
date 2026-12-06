@@ -31,6 +31,8 @@ flowchart TD
     musicScopeDecision[decision.musicscope-scope]
     madokWave[media.madok-wave]
     listeningHistory[media.listening-history]
+    personalization[media.personalization]
+    personalizationConsent[decision.personalization-consent]
     statisticsScope[decision.listening-statistics-scope]
     sound[media.desktop-sound]
     soundInput[decision.desktop-audio-input]
@@ -52,7 +54,9 @@ flowchart TD
     testing[quality.testing-strategy]
     provenance[quality.artifact-provenance]
     visualMatrix[quality.visual-matrix]
+    licenseAudit[quality.license-audit]
     orchestration[quality.agent-orchestration]
+    agentSkills[quality.agent-skills]
     userActions[quality.user-actions]
     directive[quality.engineering-directive]
 
@@ -108,6 +112,14 @@ flowchart TD
     listeningHistory --> sound
     listeningHistory --> database
     listeningHistory --> executors
+    personalization --> listenBrainz
+    personalization --> recommendations
+    personalization --> listeningHistory
+    personalization --> provider
+    personalization --> credentials
+    personalization --> database
+    personalizationConsent --> personalization
+    personalizationConsent --> listenBrainz
     statisticsScope --> listeningHistory
     statisticsScope --> cache
     shutdown --> listeningHistory
@@ -214,11 +226,17 @@ flowchart TD
     gates --> interaction
     visualMatrix --> gates
     visualMatrix --> testing
+    licenseAudit --> gates
+    licenseAudit --> directive
+    licenseAudit --> provider
     directive -.-> gates
     provenance --> directive
     provenance --> gates
     orchestration --> directive
     orchestration --> gates
+    orchestration --> agentSkills
+    agentSkills --> directive
+    agentSkills --> gates
     orchestration --> provenance
     userActions --> orchestration
     userActions --> dlna

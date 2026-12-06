@@ -41,6 +41,7 @@
 - [MusicScope: пространство и аккаунт](media/musicscope.md) — All/Provider/Profile/Local, назначения записи, capabilities, правила смены и ключи хранения.
 - [Madok.Media: анализаторы и волна](media/madok-wave.md) — исследование переносимых идей, SQLite-модель и ADR.
 - [Журнал и статистика прослушивания](media/listening-history.md) — измерения плеера, недели и рейтинги.
+- [Персонализация](media/personalization.md) — контракт отправки, чтений, согласия и durable outbox.
 - [Звук в настольном плеере](media/desktop-sound.md) — выбор источника, аудиоконтракт, выход, переходы, эквалайзер и таймер сна.
 - [Совместное прослушивание](media/shared-listening.md) — приглашения, общая очередь и синхронизация OpenSubsonic.
 - [Воспроизведение на Android](media/android-playback.md) — локальная медиатека, очередь и системная медиасессия.
@@ -53,8 +54,10 @@
 - [Взаимодействие](gui/interaction.md) — autoscroll, кадры скрытого окна, громкость, оформление текстов.
 - [Мини-плеер и системный трей](gui/desktop-controls.md) — отдельное окно, геометрия и команды плеера.
 - [Quality Gates](quality/quality-gates.md)
+- [Проектные Agent Skills](quality/agent-skills.md) — роли, активация в Codex, источники, ревизии и лицензии.
 - [Происхождение бинаря и handoff](quality/artifact-provenance.md) — target worktree, SHA-256, свежесть и продолжение без истории чата.
 - [Стратегия тестирования](quality/testing-strategy.md)
+- [Аудит лицензий](quality/license-audit.md) — анализаторы, модели, FFmpeg/libmpv и Madok.Media: go/no-go и допустимая упаковка.
 - [Матрица нативных экранов](quality/visual-matrix.md) — 17 классов × 7 состояний, доказательства и инвалидация после 2026-12-03.
 - [Базовые показатели производительности](quality/performance-baseline.md) — сценарии и бюджеты #30/#31, evidence и границы доказательств.
 - [Измерение времени сборки](quality/performance-baseline.md#build-and-check-budget-31) — `measure-build.ps1`, сценарии cold/no-op/touched и Quality Gates.
@@ -75,3 +78,4 @@
 - [ADR-012](decisions/ADR-012-desktop-audio-input.md) — граница входа PCM, общий тракт libmpv и внешний вывод.
 - [ADR-013](decisions/ADR-013-musicscope-scope.md) — пространства MusicScope, транзакционная смена и ключи хранения.
 - [ADR-014](decisions/ADR-014-canonical-identity.md) — единый слой идентичности, миграции 64–66 и границы fingerprint.
+- [ADR-015](decisions/ADR-015-personalization-consent.md) — источник истины, очередь, согласие и experimental-чтения.

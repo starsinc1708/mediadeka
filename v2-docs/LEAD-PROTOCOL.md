@@ -7,9 +7,11 @@ sources:
   - .agents/skills/mediadeka-issue-workflow/SKILL.md
   - .agents/skills/mediadeka-docs-sync/SKILL.md
   - .agents/skills/mediadeka-quality-review/SKILL.md
+  - v2-docs/quality/agent-skills.md
 depends_on:
   - quality.engineering-directive
   - quality.quality-gates
+  - quality.agent-skills
   - quality.artifact-provenance
 ---
 
@@ -72,8 +74,10 @@ PR, коммиты, CI, доказательства реализации и р�
   Используй [workflow задачи](../.agents/skills/mediadeka-issue-workflow/SKILL.md),
   [согласование спецификаций](../.agents/skills/mediadeka-docs-sync/SKILL.md) и
   [независимое ревью](../.agents/skills/mediadeka-quality-review/SKILL.md).
-  Переиспользуй существующие навыки. Для повторяющегося процесса без подходящего
-  навыка достаточно минимального проектного Skill.
+  Роли, типы задач, источники и ограничения профильных навыков сведены в
+  [каталоге Skills](quality/agent-skills.md). Переиспользуй существующие навыки.
+  Для повторяющегося процесса без подходящего навыка достаточно минимального
+  проектного Skill.
 - Для каждой передачи укажи Linear ID, цель, роль, критерии, базовый SHA, ветку,
   worktree, разрешённые пути и модули, спецификации, Skills, зависимости, план
   проверки и ожидаемые артефакты. Дай агенту релевантный контекст задачи.
