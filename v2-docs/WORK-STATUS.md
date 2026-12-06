@@ -31,28 +31,9 @@ PR и GitHub Issues и здесь не дублируется.
 - Устаревшие локальные и удалённые ветки завершённых работ удалены после
   проверки эквивалентности. PR #73 закрыт как заменённый PR #91.
 
-## Текущее направление TIM-67
-
-- Ветка `feat/TIM-67-space-state`, worktree `C:\git\wt-TIM-67`, база
-  `ba0c31f3`. Реализованы `SpaceSupport`, `SpaceCapabilities`,
-  `ActiveSession::scope`/`space_capabilities`, ключ `SpaceKind`/`SpaceKey`,
-  таблица `space_view` (миграция 63), `LocalChange::SpaceView`, сохранение и
-  восстановление вида медиатеки по источнику и вкладке, отбрасывание
-  устаревшего асинхронного ответа.
-- Проверки: `cargo fmt --all -- --check`, clippy с
-  `capture,embedded-dxbc`, `cargo test --locked --features
-  capture,embedded-dxbc --lib` (919 passed, 164 ignored), `cargo test
-  --locked -p xtask` (4 passed), `cargo xtask quality --docs --comments`,
-  `git diff --check`.
-- Остаток: нативная приёмка переключения пространства в окне, очистка
-  `space_view` при отключении профиля, фильтр журнала по пространству и
-  восстановление последнего выбранного источника после перезапуска.
-- Target `D:\wt-TIM-67-target`; основное дерево `C:\git\mediadeka-open` не
-  изменялось.
-
 ## Текущее состояние репозитория
 
-- `main` совпадает с `origin/main` (`ba0c31f3`); рабочее дерево чистое.
+- `main` совпадает с `origin/main` (`dceab981`); рабочее дерево чистое.
 - Постоянный target — `app2/target`. Для активных направлений используются
   отдельные worktrees и `CARGO_TARGET_DIR` по правилам изоляции.
 - Приёмка #64 на итоговом `main`: `app2/target/acceptance/final-main-library-stage4`,
@@ -69,12 +50,21 @@ PR и GitHub Issues и здесь не дублируется.
 
 - TIM-67 «MusicScope и независимое состояние пространства». База `ba0c31f3`,
   ветка `feat/TIM-67-space-state`, worktree `C:\git\wt-TIM-67`, target
-  `D:\wt-TIM-67-target`. Контракт — [musicscope](media/musicscope.md) и
-  [ADR-013](decisions/ADR-013-musicscope-scope.md). Результат и остаток
-  фиксируются после проверки.
-- Стабилизация транспорта: GitHub #93, PR #94, ветка
-  `fix/transient-network-retry`. Повтор транзиентных сетевых ошибок для
-  идемпотентных запросов; запись обнаружена при аудите stash@{3}.
+  `D:\wt-TIM-67-target`. Реализованы `SpaceSupport`, `SpaceCapabilities`,
+  `ActiveSession::scope`/`space_capabilities`, `SpaceKind`/`SpaceKey`,
+  таблица `space_view` (миграция 63), `LocalChange::SpaceView`, сохранение и
+  восстановление вида медиатеки по источнику и вкладке, отбрасывание
+  устаревшего асинхронного ответа. Текущий трек, очередь и закрепления не
+  сбрасываются. Контракт — [musicscope](media/musicscope.md) и
+  [ADR-013](decisions/ADR-013-musicscope-scope.md).
+- Проверки TIM-67: fmt, clippy, lib-тесты (919 passed, 164 ignored), xtask
+  tests, docs/comments, `git diff --check`. Остаток: нативная приёмка
+  переключения пространства в окне, очистка `space_view` при отключении
+  профиля, фильтр журнала по пространству и восстановление последнего
+  выбранного источника после перезапуска.
+- Стабилизация транспорта: GitHub #93 и PR #94 слиты (`277f599b`). Повтор
+  транзиентных сетевых ошибок для идемпотентных запросов; запись обнаружена
+  при аудите stash@{3}.
 - Linear доступен: workspace `timofey-argus`, 11 проектов Mediadeka; TIM-28
   обновлён результатами PR #91 без закрытия внешних критериев.
 
