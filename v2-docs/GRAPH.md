@@ -15,6 +15,8 @@ flowchart TD
     http[integrations.http-transport]
     openSubsonic[integrations.opensubsonic]
     spotifyConnect[integrations.spotify-connect]
+    listenBrainz[integrations.listenbrainz]
+    musicbrainz[integrations.musicbrainz]
     lrcRed[integrations.lrc-red]
     updates[integrations.release-updates]
     soloist[integrations.soloist]
@@ -23,6 +25,7 @@ flowchart TD
     smartPlaylists[media.smart-playlists]
     recommendations[media.recommendations]
     musicScope[media.musicscope-providers]
+    madokWave[media.madok-wave]
     listeningHistory[media.listening-history]
     statisticsScope[decision.listening-statistics-scope]
     sound[media.desktop-sound]
@@ -43,6 +46,7 @@ flowchart TD
     gates[quality.quality-gates]
     baseline[quality.performance-baseline]
     testing[quality.testing-strategy]
+    visualMatrix[quality.visual-matrix]
     orchestration[quality.agent-orchestration]
     userActions[quality.user-actions]
     directive[quality.engineering-directive]
@@ -72,9 +76,15 @@ flowchart TD
     spotifyConnect --> auth
     spotifyConnect --> http
     spotifyConnect --> executors
+    listenBrainz --> provider
+    listenBrainz --> http
+    listenBrainz --> credentials
     lrcRed --> model
     lrcRed --> cache
     lrcRed --> http
+    musicbrainz --> provider
+    musicbrainz --> http
+    musicbrainz --> model
     updates --> http
     updates --> executors
     soloist --> credentials
@@ -166,6 +176,9 @@ flowchart TD
     musicScope --> listeningHistory
     musicScope --> interaction
     musicScope --> database
+    madokWave --> recommendations
+    madokWave --> library
+    madokWave --> database
     baseline --> testing
     baseline --> executors
     baseline --> cache
@@ -175,6 +188,8 @@ flowchart TD
     gates --> baseline
     gates --> testing
     gates --> interaction
+    visualMatrix --> gates
+    visualMatrix --> testing
     directive -.-> gates
     orchestration --> directive
     orchestration --> gates
