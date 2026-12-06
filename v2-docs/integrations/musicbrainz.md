@@ -42,6 +42,7 @@ related:
   - persistence.database
   - media.desktop-sound
   - media.local-library
+  - domain.canonical-identity
 ---
 
 # MusicBrainz: идентичность записей и обогащение
@@ -273,34 +274,17 @@ release track MBID. Источник: [Picard Tag Mapping](https://picard-docs.m
 Источники: [AcoustID Web Service](https://acoustid.org/webservice),
 [Chromaprint](https://acoustid.org/chromaprint), проверено 2026-12-06.
 
-## Proposed contracts
+## Canonical identity
 
-```rust
-pub(crate) struct RecordingIdentity {
-    pub recording_mbid: Option<String>,
-    pub isrc: Vec<String>,
-}
+Типы идентичности и правила совпадений определены в
+[канонической идентичности](../domain/canonical-identity.md). Этот документ
+фиксирует внешние сигналы MusicBrainz и не дублирует типы.
 
-pub(crate) struct ReleaseIdentity {
-    pub release_mbid: Option<String>,
-    pub release_group_mbid: Option<String>,
-}
-
-pub(crate) enum EnrichmentEvidence {
-    RecordingMbid,
-    Isrc,
-    ReleaseMbid,
-    ReleaseGroupMbid,
-    BarcodeAndTracklist,
-    ArtistMbid,
-}
-```
-
-`RecordingIdentity` добавляется к треку, `ReleaseIdentity` — к изданию.
-`RecordingIdentity` не участвует в выборе издания, `ReleaseIdentity` не
-участвует в идентичности записи. Существующие `ConfirmedLink { platform, id,
-url, evidence, checked_at }` и `CatalogBinding` остаются каноническими
-связями Mediadeka.
+- Recording MBID и ISRC относятся к записи.
+- Release MBID и release group MBID относятся к изданию и группировке.
+- Fingerprint подтверждает только кандидата записи.
+- Существующие `ConfirmedLink { platform, id, url, evidence, checked_at }` и
+  `CatalogBinding` остаются каноническими связями Mediadeka.
 
 ## Data Flow
 
