@@ -354,25 +354,34 @@ pub(crate) struct Consent {
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
-pub(crate) struct ListeningPreferences {
+pub(crate) struct Preferences {
+    pub discord_enabled: bool,
+    pub discord_paused: bool,
+    pub discord_private: bool,
+    pub discord_application_id: Option<String>,
+    pub lastfm_enabled: bool,
+    pub listenbrainz_enabled: bool,
     pub lastfm: Consent,
     pub listenbrainz: Consent,
 }
 ```
 
-- `ListeningPreferences` сериализуется в существующий JSON
-  `listening_preferences` (`app2/src/storage/listening_integrations.rs`).
-  Отсутствующие поля читаются как `false`/`0`, поэтому старые профили
-  совместимы; `disclosure` хранится отдельно для каждого сервиса.
+- Поля `lastfm`/`listenbrainz` добавляются в существующую структуру
+  `Preferences` (`app2/src/integrations.rs`); Discord и legacy-флаги не
+  удаляются, поэтому JSON `listening_preferences`
+  (`app2/src/storage/listening_integrations.rs`) остаётся совместимым.
+  Отсутствующие поля читаются как `false`/`0`; `disclosure` хранится отдельно
+  для каждого сервиса.
+- Одноразовая миграция при чтении: legacy `listenbrainz_enabled = true`
+  переносится в `listenbrainz.scrobble = true`, `disclosure = 0`;
+  `now_playing` остаётся `false` и требует нового согласия. До подтверждения
+  раскрытия отправка не начинается. Обратное преобразование не выполняется.
 - `scrobble` и `now_playing` независимы. Подключение аккаунта не включает
   отправку. Проверка токена не является согласием.
 - До первой постановки в очередь показывается раскрытие: данные публичны,
   хранятся постоянно, доступны без токена и в дампах, удаление отложено.
   Факт раскрытия фиксируется версией `disclosure`. Повышение версии
   останавливает отправку до повторного подтверждения.
-- Legacy `Preferences.listenbrainz_enabled = true` (`app2/src/integrations.rs`)
-  переносится только в `scrobble`; `now_playing` требует нового согласия.
-  Обратное преобразование не выполняется.
 - Согласие проверяется при постановке в очередь. Нет согласия — нет строки;
   ошибка `ConsentRequired` не создаёт отложенную запись.
 - `remote_reads` разрешает чтение истории и статистики собственного профиля;
@@ -471,7 +480,7 @@ Cold start не должен показывать пустой экран как
 - `401/403` переводит строку в `blocked` и не теряет её; повторная авторизация
   возвращает в `pending`.
 - `429` с `X-RateLimit-Reset-In` задаёт `next_at`; без заголовка — 30 с.
-- 400 удаляет строку как `failed`; 5xx не удаляет.
+- 400 удаляет строку; 5xx не удаляет.
 - `Consent.scrobble = false` не создаёт строку и не делает сетевой вызов;
   `now_playing` при выключенном согласии не отправляется.
 - `submit` вызывается с `NonIdempotent`; второго HTTP-запроса при ошибке
