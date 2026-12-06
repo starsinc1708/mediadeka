@@ -12,6 +12,7 @@
 - [Обзор](architecture/overview.md) — слои и направление зависимостей.
 - [Границы модулей](architecture/module-boundaries.md) — домен, провайдеры, хранилище, UI; устранённый цикл `music ↔ providers` и оставшийся долг.
 - [Доменная модель](architecture/model.md) — общий словарь ниже провайдеров и единственные правила идентификаторов.
+- [Каноническая идентичность](domain/canonical-identity.md) — recording/release/release group, MBID/ISRC, provenance, confidence, ambiguity.
 - [Исполнители](runtime/executors.md) — GPUI, пулы ввода-вывода и фазы восстановления.
 - [Завершение приложения](runtime/graceful-shutdown.md) — ожидание пользовательских записей.
 - [База данных](persistence/database.md) — SQLite, миграции, транзакции.
@@ -52,6 +53,7 @@
 - [Взаимодействие](gui/interaction.md) — autoscroll, кадры скрытого окна, громкость, оформление текстов.
 - [Мини-плеер и системный трей](gui/desktop-controls.md) — отдельное окно, геометрия и команды плеера.
 - [Quality Gates](quality/quality-gates.md)
+- [Происхождение бинаря и handoff](quality/artifact-provenance.md) — target worktree, SHA-256, свежесть и продолжение без истории чата.
 - [Стратегия тестирования](quality/testing-strategy.md)
 - [Матрица нативных экранов](quality/visual-matrix.md) — 17 классов × 7 состояний, доказательства и инвалидация после 2026-12-03.
 - [Базовые показатели производительности](quality/performance-baseline.md) — сценарии и бюджеты #30/#31, evidence и границы доказательств.
@@ -71,4 +73,5 @@
 - [ADR-010](decisions/ADR-010-android-cast-relay.md) — временный HTTP relay для Google Cast.
 - [ADR-011](decisions/ADR-011-shared-listening-lan.md) — граница доверия LAN-комнаты и собственный доступ к каталогу.
 - [ADR-012](decisions/ADR-012-desktop-audio-input.md) — граница входа PCM, общий тракт libmpv и внешний вывод.
+- [ADR-014](decisions/ADR-014-canonical-identity.md) — единый слой идентичности, миграции 64–66 и границы fingerprint.
 - [ADR-015](decisions/ADR-015-personalization-consent.md) — источник истины, очередь, согласие и experimental-чтения.
