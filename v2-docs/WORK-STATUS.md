@@ -18,24 +18,24 @@ sources:
 - Дата 2026-12-06. Владелец — LEAD (Timofey Vasiliev), роль Lead. Linear
   [TIM-51](https://linear.app/timofey-argus/issue/TIM-51/standartizirovat-izolyaciyu-worktree-target-i-peredachu-konteksta),
   отдельного GitHub Issue нет, технический результат —
-  [PR #77](https://github.com/starsinc1708/mediadeka/pull/77). Статус In Review;
-  `blockedBy` нет; карточка блокирует TIM-65, TIM-63, TIM-64, TIM-107, TIM-125.
+  [PR #77](https://github.com/starsinc1708/mediadeka/pull/77). Статус Done;
+  merge `16ca94da40555bc7148ff7cea01dd093e862fe1c`. `blockedBy` нет; после
+  Done разблокированы TIM-65, TIM-63, TIM-64, TIM-107, TIM-125.
 - База `1276123f22e48bb101a27d1e1ef4d2c2e212ff1b`, затем `origin/main`
   `842d9c52` слит в ветку. Ветка `infra/TIM-51-provenance`, worktree
   `C:\git\wt-TIM-51`, target `C:\git\wt-TIM-51\app2\target`, профиль `dev`,
   feature flags не задавались.
-- Текущий SHA — HEAD ветки PR #77. Ревизия исправлений второго ревью —
-  `3e9a37e20f59e294cbf687c050057d631c7d26e8`; предыдущие проверяемые ревизии —
-  `daa8710c6233f203fb075e7359d4e725bb9c7ab0` (скрипт и документ) и
-  `de08cdf2c2ee1de7858cb0d15e85bd370b13cde1` (handoff). Ревью
-  `CHANGES_REQUESTED` относилось к `6d48d3438ea6d0a205e926bdf872c5a6e6c96162`.
+- Итоговая ревизия перед merge — `6328581459d30d203ba9f7f12de27147905101d2`.
+  Ревизия исправлений второго ревью — `3e9a37e2`; предыдущие проверяемые
+  ревизии — `daa8710c` (скрипт и документ) и `de08cdf2` (handoff). Ревью
+  `CHANGES_REQUESTED` относилось к `6d48d343`.
 - Добавлены `scripts/Get-BinaryProvenance.ps1` и
   `v2-docs/quality/artifact-provenance.md`; ссылки в INDEX, GRAPH и AGENTS,
   `quality.agent-orchestration` зависит от нового документа. Применимые Skills:
   mediadeka-issue-workflow, mediadeka-docs-sync, mediadeka-quality-review.
-- Проверки на `daa8710c`: `cargo xtask quality --docs` — 52 документа, граф
-  согласован; `--comments` — новых комментариев нет. CI на `6d48d343`:
-  `check`, `linux-x64`, `macos-arm64` — pass; после исправлений перепроверить.
+- Проверки: `cargo xtask quality --docs` — 52 документа на ветке и 56 после
+  слияния main; `--comments` — без новых комментариев. CI на `63285814`:
+  `check`, `linux-x64`, `macos-arm64` — pass.
 - Provenance, две сборки одного исходника:
   A — `app2\target\acceptance\xtask-build-a.exe`, 1 931 776 байт,
   `2026-12-06T13:28:13.4411289Z`, SHA-256
@@ -57,42 +57,87 @@ sources:
   JSON записаны на дереве с одним изменённым файлом). Исправлено в `3e9a37e2`:
   JSON перегенерированы на чистом `de08cdf2`, таблица дополнена, формулировка
   Evidence уточнена.
-- Остаток: повторное независимое ревью `daa8710c`/HEAD, интеграция PR #77,
-  перевод в Done и разблокировка TIM-65. Следующий шаг — новый вердикт
-  ревьюера и merge.
+- Финальное ревью `63285814`: `APPROVED`; два предыдущих раунда
+  `CHANGES_REQUESTED` закрыты. PR #77 слит, карточка переведена в Done.
+- Следующий шаг — TIM-65: зафиксировать workflow и снять блокер USER-ACTIONS.
+
+## Расширение библиотеки Agent Skills
+
+- Дата 2026-12-06. База `a35f5f5b0dc6f0305bed950b025ad8c82f74312e` (`origin/main`).
+  Ветка `docs/agent-skills`, worktree `C:\git\wt-agent-skills`, target проверок
+  `C:\git\wt-agent-skills\app2\target`. Изменение docs-only: бинарь и
+  feature flags неприменимы, SHA-256 бинаря N/A. Проверенный ревью SHA —
+  `70cce8986a4422684629cac16ac73a78fe3c86ef`; коммит содержательных
+  исправлений — `1904a5b1d2872ad058842e231e8d7ce036f0d5dc`. Итоговый HEAD
+  ветки после слияния `main` — `git rev-parse HEAD`.
+- Изучены 13 внешних репозиториев на закреплённых ревизиях через независимые
+  исследовательские контексты: `obra/superpowers`, Zed, `longbridge/gpui-kit`,
+  `mattpocock/skills`, Trail of Bits, `rust-skills`, `win-dev-skills`,
+  `winappCli`, `impeccable`, `awesome-copilot`, `android/skills`,
+  `huggingface/skills`, `openai/plugins`. Проверены фактические `SKILL.md`,
+  references, scripts, hooks, лицензии и внешние зависимости. Материалы с
+  GPL/ShareAlike/без лицензии не копировались.
+- Сохранены `mediadeka-issue-workflow`, `mediadeka-docs-sync`,
+  `mediadeka-quality-review`. Добавлены `mediadeka-technology-research`,
+  `mediadeka-gpui`, `mediadeka-rust`, `mediadeka-defect-diagnosis`,
+  `mediadeka-architecture-review`, `mediadeka-profiling`,
+  `mediadeka-visual-acceptance` и каталог
+  [agent-skills](quality/agent-skills.md). Нет обязательных MCP, платных API,
+  hooks и исполняемых скриптов.
+- Карточка Linear для этой работы в предоставленном контексте не указана.
+  Практическая применимость сверена с существующими направлениями TIM-40,
+  TIM-47, #30, #31, #27, #28, #64, #74 и #75; альтернативный трекер не
+  создавался.
+- Независимое ревью `bdec70e7` — `CHANGES_REQUESTED`: provenance по каждому
+  навыку, handoff, Android scope, `P0–P3`, circular source и формулировки
+  лицензии. Исправления внесены в `1904a5b1`; требуется повторное ревью
+  итогового HEAD.
+- На итоговом HEAD после слияния `main` пройдены
+  `cargo xtask quality --docs` (60 документов) и `--comments`. Живая проверка
+  `codex exec -C C:\git\wt-agent-skills -s read-only` на Codex CLI 0.167.0
+  вернула все 10 навыков `mediadeka-*`; список совпал с каталогом.
+  Относительные ссылки навыков разрешаются, `git diff --check` чист. Рабочее
+  дерево на проверяемом коммите чистое.
+- Остаток: повторное независимое ревью итогового HEAD, push ветки, PR,
+  проверка CI и синхронизация результата. После интеграции обновить этот
+  раздел и сверить `origin/main`.
 
 ## TIM-65 — регламент и проверка очереди Linear
 
-- Дата 2026-12-06. База `8e9b9851677932a83ddedb8a36714867f01e8092`.
-- Ветка `docs/TIM-65-linear-workflow`, worktree
-  `C:\git\wt-TIM-65-linear-workflow`, текущий SHA — `git rev-parse HEAD`
-  в этой ветке. Target проверок — `app2/target` этого worktree.
-- Изучены AGENTS, прежний регламент из базы, INDEX, GRAPH, DIRECTIVE,
-  SPEC, Quality Gates и проектные Skills. Перенесены правила координации
-  и сохранён узел `quality.agent-orchestration`. Приложение не собирается
-  для этой правки. Флаги и бинарь пользовательской приёмки неприменимы.
-- На подготовленном diff прошли `cargo xtask quality --docs` (50 документов)
-  и `cargo xtask quality --comments`. Проверки выполнены в target этого worktree.
-- Harness подтвердил workspace, 11 проектов, 147 карточек, статусы и метки.
-  У 21 свободной карточки `Todo` с `ready-for-agent` прочитаны роли,
-  этапы и связи. У TIM-65 сохраняется зависимость от TIM-51.
-- Для проверки распределения выбраны два независимых исследования без
-  `blockedBy`. TIM-40 — Technology Researcher по навигации и возможностям
-  музыкальных источников, результат — матрица провайдеров и решение о
-  переиспользовании. TIM-47 — отдельный Technology Researcher по видеокаталогу,
-  источникам и границе с аудио-видеотрактом, результат — матрица и модели
-  каталога. Для обоих применим mediadeka-docs-sync. При назначении выдать
-  каждому свой worktree от подтверждённого `main`, ограничить запись
-  спецификациями его подсистемы и передать выводы независимому ревьюеру.
-  Это проверка выбора и планирования. Карточки не назначались.
-- [PR #76](https://github.com/starsinc1708/mediadeka/pull/76) появился в
-  связанных ресурсах TIM-65. Статус Backlog сохранился после создания PR.
-  Прямой GraphQL из локального Harness и проверка переходов на готовой задаче
-  указаны в [USER-ACTIONS](USER-ACTIONS.md#локальный-доступ-агентов-к-linear).
-- Для возобновления сверь SHA ветки или PR по TIM-65, результаты docs/comments,
-  независимое ревью и CI. После интеграции сверь ссылки на регламент в трёх
-  управляющих документах Linear и затронутых карточках, затем проверь
-  фактическое состояние `origin/main`.
+- Дата 2026-12-06. Регламент интегрирован ранее коммитом
+  `1276123f` ([PR #76](https://github.com/starsinc1708/mediadeka/pull/76)).
+  Текущая проверка workflow — ветка `docs/TIM-65-workflow-evidence`, worktree
+  `C:\git\wt-TIM-65-workflow`, target `app2\target` этого worktree. База —
+  `a35f5f5b` (после TIM-51 и TIM-55).
+- Локальный GraphQL подтверждён: workspace `timofey-argus`, команда `my-projs`
+  (`TIM`), 11 проектов Mediadeka, чтение задач, зависимостей, меток, статусов и
+  обновление разрешённых карточек. Ключ хранится в Windows Credential Manager
+  (`Mediadeka.Linear`); в Git, Linear и чат не передаётся. Блокер в
+  [USER-ACTIONS](USER-ACTIONS.md#локальный-доступ-агентов-к-linear) переведён в
+  `RESOLVED`.
+- Полный цикл проверен на TIM-51: назначение и `In Progress`, изолированный
+  worktree/target, handoff, `In Review`, два раунда `CHANGES_REQUESTED` с
+  исправлениями, `APPROVED`, зелёный CI, merge `16ca94da`, `Done`.
+  [PR #77](https://github.com/starsinc1708/mediadeka/pull/77) автоматически
+  привязался к карточке (`linkKind=links`, `hasConflicts=false`); карточка не
+  закрывалась до ревью.
+- Параллельные исследования завершены и интегрированы: TIM-40, TIM-41, TIM-42,
+  TIM-43 — независимое ревью `APPROVED`, PR #78–#81, карточки в `Done`.
+  TIM-132 (аудит лицензий) — PR #82, `APPROVED`, ожидает CI/merge.
+- Архитектурная волна: TIM-53, TIM-54, TIM-55 — контракты и ADR, PR #83–#85.
+  TIM-55 интегрирован (`a35f5f5b`), введён единый реестр миграций
+  (63 madok-wave, 64–66 identity, 67 personalization, 68 musicscope).
+  Номера зарезервированы документами, но не применены; статус в реестре —
+  `proposed`.
+  TIM-53 и TIM-54 проходят финальное ревью после слияния main.
+- Проверки этой правки: `cargo xtask quality --docs` — 58 документов, граф
+  согласован; `--comments` — новых комментариев нет. Независимое ревью правки
+  TIM-65 запрошено отдельно.
+- Остаток: только действия владельца — при необходимости ограничить GitHub
+  integration репозиторием `starsinc1708/mediadeka`, отдельная команда/Initiative
+  и нативные views. Текущий workflow работает без них. Проверка не переводит
+  чужие задачи и не меняет общекомандные настройки.
+
 
 ## Параллельные работы на момент снимка
 
