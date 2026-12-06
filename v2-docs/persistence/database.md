@@ -255,10 +255,16 @@ journal_mode = WAL;
 | 64–66 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
 | 67 | `media.personalization` | `listening_outbox` | proposed |
 | 68 | `media.madok-wave` | audio-дескрипторы, эмбеддинги, попытки анализа, события рекомендаций | proposed |
+| 69 | `media.musicscope-scope` | `space_selection` (последний источник медиатеки) | proposed |
+| 70 | `media.musicscope-scope` | индекс `listening_history(provider, profile_id, started DESC)` | proposed |
+| 71 | `media.audio-analysis` | `track_audio`, `track_analysis_attempt` | proposed |
+| 72 | `media.search` | FTS5 `local_track_search` | proposed |
+| 73 | `media.local-video` | `video_probe`, `video_resume` | proposed |
 
-Следующий незарезервированный номер — 69; номера 64–68 зарезервированы за
+Следующий незарезервированный номер — 74; номера 64–73 зарезервированы за
 указанными контрактами. Конкретная раскладка внутри 64–66 фиксируется ADR-014
-при реализации.
+при реализации. 69–70 реализуются в TIM-67; 71–73 — proposals, которые
+подтверждает LEAD/координатор миграций.
 Изменение резервирования фиксируется здесь и в затронутой спецификации одним
 коммитом.
 
