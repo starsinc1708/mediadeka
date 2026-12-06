@@ -24,6 +24,7 @@
 - [HTTP-транспорт](integrations/http-transport.md) — таймауты, rate limiting.
 - [OpenSubsonic](integrations/opensubsonic.md) — подключение к Navidrome, каталог и настольное воспроизведение.
 - [Spotify Connect](integrations/spotify-connect.md) — список устройств, перенос воспроизведения и громкость.
+- [MusicBrainz](integrations/musicbrainz.md) — идентичность записей, ISRC, доказательства и кэш.
 - [lrc.red](integrations/lrc-red.md) — ручной источник текстов, синхронизация TTML и LRC.
 - [Настольные обновления](integrations/release-updates.md) — версии, заметки и граница проверки установщика.
 - [Soloist](integrations/soloist.md) — сопряжение, управление Spotify Connect и граница аудиовыхода.
