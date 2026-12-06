@@ -37,6 +37,7 @@
 - [Локальная медиатека](media/local-library.md) — наблюдатель, инкрементальная индексация.
 - [Умные плейлисты](media/smart-playlists.md) — правила и обновляемая выборка медиатеки.
 - [Рекомендации и автопродолжение](media/recommendations.md) — подборки, очереди и фильтр «Антислоп».
+- [Taste Profile](media/taste-profile.md) — локальный профиль вкуса, детерминированные полки и объяснения.
 - [MusicScope: провайдеры и пространства](media/musicscope-providers.md) — матрица функций, пробелов и переиспользования по источникам.
 - [MusicScope: пространство и аккаунт](media/musicscope.md) — All/Provider/Profile/Local, назначения записи, capabilities, правила смены и ключи хранения.
 - [Madok.Media: анализаторы и волна](media/madok-wave.md) — исследование переносимых идей, SQLite-модель и ADR.

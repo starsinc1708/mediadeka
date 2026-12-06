@@ -6,6 +6,7 @@ sources:
   - app2/src/music/recommendations.rs
   - app2/src/music/recommendations/antislop.rs
   - app2/src/music/recommendations/ranking.rs
+  - app2/src/music/recommendations/taste.rs
   - app2/src/music/recommendations/wave.rs
   - app2/src/music/recommendations/radio.rs
   - app2/src/music/station.rs
@@ -14,6 +15,7 @@ sources:
   - app2/src/ui/station.rs
 depends_on:
   - integrations.provider-contract
+  - media.taste-profile
   - persistence.database
   - runtime.executors
 used_by:
@@ -36,6 +38,12 @@ used_by:
 учитывает уже существующие записи и проверяет ревизию очереди перед
 применением результата. Явная замена очереди имеет приоритет над ответом
 фонового запроса.
+
+Локальный [Taste Profile](taste-profile.md) не ждёт ML, внешних рекомендаций и
+аудиоанализа TIM-44/TIM-133. Он строит профиль из истории, лайков, реакций и
+переданных пропусков, а базовые полки similar artists, genre, repeat и
+discovery возвращает с причинами. Движок не пишет в SQLite и не выполняет
+сетевых вызовов; подключение к миксу и волне остаётся отдельным шагом.
 
 ## Антислоп
 
