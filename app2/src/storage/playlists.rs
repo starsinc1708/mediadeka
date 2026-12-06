@@ -436,6 +436,24 @@ impl Store {
         Ok(changed != 0)
     }
 
+    #[cfg(any(test, feature = "capture"))]
+    pub(crate) fn clear_local_capture_state(&self) -> Result<()> {
+        let ids = self
+            .local_playlists()?
+            .into_iter()
+            .map(|playlist| playlist.id)
+            .collect::<Vec<_>>();
+        for id in ids {
+            self.delete_local_playlist(id)?;
+        }
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute("DELETE FROM liked_local_record", [])?;
+        transaction.execute("DELETE FROM favorite_track WHERE kind = 'local'", [])?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     pub(crate) fn remove_local_playlist_track(
         &self,
         id: i64,

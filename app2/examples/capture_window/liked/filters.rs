@@ -558,7 +558,9 @@ pub(super) async fn check(
     let local_for_write = frame(view, scene, directory, "tracks-local-for-write", cx)?;
     require(
         local_for_write["tracks"] == 1 && local_for_write["sources"] == json!(["Mediadeka"]),
-        "Не загрузился локальный файл из временного плейлиста-источника.",
+        &format!(
+            "Не загрузился локальный файл из временного плейлиста-источника: {local_for_write}"
+        ),
     )?;
     wait_representative_playlist(view, Some(source_playlist), cx).await?;
     activate(raw, "library-track-menu-0", cx)?;
