@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::atomic::AtomicBool};
 
 use gpui::{Bounds, Context, Pixels, Window};
 use serde_json::{Value, json};
@@ -118,6 +118,52 @@ impl MainView {
                     .find(|playlist| playlist.id == id)
                     .map(|playlist| playlist.track_count)
                     .ok_or_else(|| "Проверочный плейлист недоступен.".to_owned())
+            })
+            .await
+    }
+
+    pub async fn reset_local_library_for_capture() -> Result<(), String> {
+        crate::runtime::database()
+            .spawn(move || {
+                crate::storage::Store::open_default()
+                    .and_then(|store| store.clear_local_capture_state())
+                    .map_err(|error| error.to_string())
+            })
+            .await
+    }
+
+    pub async fn seed_stale_local_state_for_capture(
+        playlist_file: PathBuf,
+        liked_file: PathBuf,
+    ) -> Result<(), String> {
+        crate::runtime::database()
+            .spawn(move || {
+                let store =
+                    crate::storage::Store::open_default().map_err(|error| error.to_string())?;
+                store
+                    .create_local_playlist("Устаревшая сцена", &[playlist_file])
+                    .map_err(|error| error.to_string())?;
+                let identity = crate::music::likes::LikeIdentity {
+                    provider: None,
+                    profile: None,
+                    id: liked_file.to_string_lossy().into_owned(),
+                };
+                let track = crate::playlist::PlaylistTrack {
+                    id: identity.id.clone(),
+                    title: "Устаревшая запись".into(),
+                    artist: "Домашняя запись".into(),
+                    artists: Vec::new(),
+                    artist_credits: Vec::new(),
+                    album: Some("Кассета".into()),
+                    album_ref: None,
+                    artwork: None,
+                    added: Some("2026-12-06T00:00:00Z".into()),
+                    duration: Some(1),
+                    media: Some(crate::playlist::Media::File(liked_file)),
+                };
+                store
+                    .set_local_like(&identity, &track, true, &AtomicBool::new(false))
+                    .map_err(|error| error.to_string())
             })
             .await
     }

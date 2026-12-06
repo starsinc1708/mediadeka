@@ -73,7 +73,11 @@ pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> g
     fs::create_dir_all(&output)?;
     let profile = tempfile::tempdir()?;
     let sound = profile.path().join("local.wav");
+    let stale_playlist = profile.path().join("stale-playlist.wav");
+    let stale_liked = profile.path().join("stale-liked.wav");
     super::shell::write_silence(&sound)?;
+    super::shell::write_silence(&stale_playlist)?;
+    super::shell::write_silence(&stale_liked)?;
     // This capture process owns the temporary profile.
     unsafe {
         env::set_var("MEDIADEKA_PROFILE_DIR", profile.path());
@@ -96,11 +100,21 @@ pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> g
                     ..SCENES[0]
                 },
             ];
-            for scene in scenes {
+            for (index, scene) in scenes.into_iter().enumerate() {
                 if let Err(error) =
                     capture_library(scene, &output, &sound, spotify_profile.as_deref(), cx).await
                 {
                     fail(error);
+                }
+                if index + 1 < scenes.len() {
+                    let seeded = MainView::seed_stale_local_state_for_capture(
+                        stale_playlist.clone(),
+                        stale_liked.clone(),
+                    )
+                    .await;
+                    if let Err(error) = seeded {
+                        fail(error);
+                    }
                 }
             }
             let _ = anchor.update(cx, |_, window, _| window.remove_window());
@@ -119,6 +133,9 @@ async fn capture_library(
 ) -> gpui::Result<()> {
     let directory = output.join(scene.name);
     fs::create_dir_all(&directory)?;
+    MainView::reset_local_library_for_capture()
+        .await
+        .map_err(io::Error::other)?;
     let view = cx.update(|cx| mediadeka::open_capture_window(cx, layout(scene)))?;
     let raw = AnyWindowHandle::from(view);
     raw.update(cx, |_, window, _| native_dpi_change(window, scene))??

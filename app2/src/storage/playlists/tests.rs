@@ -352,6 +352,52 @@ fn large_local_playlist_survives_restart_with_order_and_duplicate_occurrences() 
 }
 
 #[test]
+fn clearing_capture_state_removes_local_playlists_and_saved_likes() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let playlist_file = directory.path().join("playlist.wav");
+    write_wave(&playlist_file);
+    store
+        .create_local_playlist("Устаревшая сцена", &[playlist_file])
+        .unwrap();
+    let liked_file = directory.path().join("liked.wav");
+    write_wave(&liked_file);
+    let identity = LikeIdentity {
+        provider: None,
+        profile: None,
+        id: liked_file.to_string_lossy().into_owned(),
+    };
+    let track = PlaylistTrack {
+        id: identity.id.clone(),
+        title: "Устаревшая запись".into(),
+        artist: "Домашняя запись".into(),
+        artists: Vec::new(),
+        artist_credits: Vec::new(),
+        album: None,
+        album_ref: None,
+        artwork: None,
+        added: Some("2026-12-06T00:00:00Z".into()),
+        duration: Some(1),
+        media: Some(Media::File(liked_file)),
+    };
+    store
+        .set_local_like(&identity, &track, true, &AtomicBool::new(false))
+        .unwrap();
+    assert_eq!(store.local_library_tracks().unwrap().len(), 1);
+    assert_eq!(store.local_liked_tracks().unwrap().len(), 1);
+    store.clear_local_capture_state().unwrap();
+    assert!(store.local_playlists().unwrap().is_empty());
+    assert!(store.local_library_tracks().unwrap().is_empty());
+    assert!(store.local_liked_tracks().unwrap().is_empty());
+    assert!(
+        !store
+            .favorite_tracks(crate::storage::FavoriteScope::Local)
+            .unwrap()
+            .contains(&identity.id)
+    );
+}
+
+#[test]
 fn removing_a_manual_track_prunes_its_orphaned_tag_cache() {
     let directory = tempfile::tempdir().unwrap();
     let track = directory.path().join("tagged.wav");
