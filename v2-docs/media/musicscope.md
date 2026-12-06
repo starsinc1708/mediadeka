@@ -361,6 +361,11 @@ Pending(target) --failure/cancel--> Idle(space) + issue
 
 Добавляется:
 
+`space_view` занимает версию 68 по
+[реестру миграций](../persistence/database.md#резервирование-миграций): 63 —
+audio analysis, 64–66 — каноническая идентичность, 67 — очередь персонализации.
+Миграция аддитивная, backfill не нужен, откат — удалить таблицу.
+
 ```sql
 CREATE TABLE space_view (
     scope_kind TEXT NOT NULL CHECK (scope_kind IN ('all', 'local', 'profile')),
@@ -385,8 +390,11 @@ CREATE TABLE space_view (
   `app2/src/ui/workspace/routes.rs`; `LibrarySort` и `LibraryGroup` получают
   стабильные serde-имена. `Scope` в payload не входит, поэтому serde для него не
   обязателен.
-- Запись идёт через существующий `LocalChange`, чтобы закрытие приложения
-  дожидалось пользовательской записи. Добавляется вариант
+- Запись идёт через единый журнал
+  `app2/src/storage/local_changes.rs::LocalChange`, чтобы закрытие приложения
+  дожидалось пользовательской записи; одноимённый тип
+  `app2/src/playlist/library.rs` к пространству не относится. Добавляется
+  вариант
   `LocalChange::SpaceView { kind: SpaceKind, provider, profile_id, tab, payload }`;
   чтение — через
   `Store::space_view(kind, provider, profile_id, tab) -> Option<String>`
