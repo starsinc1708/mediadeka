@@ -31,6 +31,7 @@ sources:
   - app2/src/storage/smart_playlists.rs
   - app2/src/storage/sound_cache.rs
   - app2/src/storage/sound_preferences.rs
+  - app2/src/storage/space_view.rs
   - app2/src/storage/video_resume.rs
 depends_on: []
 used_by:
@@ -205,8 +206,14 @@ journal_mode = WAL;
   участников. Очередь строится в том же порядке и при фильтре скачанных
   использует скачанную версию объединённого трека.
 - `local_change` хранит намерения для маршрута, закреплений, панели, вида
-  коллекции и локальных настроек без секретов. Применение и удаление намерения
-  составляют одну транзакцию.
+  коллекции, вида пространства медиатеки и локальных настроек без секретов.
+  Применение и удаление намерения составляют одну транзакцию.
+- `space_view` хранит JSON вида медиатеки по ключу
+  `(scope_kind, provider, profile_id, tab)`. `all` и `local` требуют пустую
+  пару `provider`/`profile_id`, `profile` — непустую. `tab` ограничен
+  `tracks`, `albums`, `artists`, `playlists`. Payload не содержит `sources`,
+  прокрутку и очередь; повреждённый JSON при чтении заменяется значениями по
+  умолчанию на стороне интерфейса.
 - Запись настроек асинхронна: намерение попадает в журнал и применяется на
   исполнителе БД, а интерфейс сразу показывает выбранное значение из памяти.
   Поэтому один обработчик на подсистему пишет намерения строго в порядке
@@ -225,7 +232,7 @@ journal_mode = WAL;
 | Аккаунты | `account`, `startup`, `account_source`, `credential_staging`, `credential_cleanup`, `music_revoked` |
 | Избранное | `liked_local_record`, `liked_remote_change`, `confirmed_track_link`, `like_destinations` |
 | Каталог | `home_cache`, `music_snapshot`, `music_match`, `music_public_alias`, `catalog_entity`, `catalog_binding`, `catalog_address`, `catalog_preference` |
-| Медиатека | `local_playlist`, `local_playlist_folder`, `local_playlist_track`, `favorite_track`, `local_tag_cache`, `local_tag_cache_budget`, `smart_playlist` |
+| Медиатека | `local_playlist`, `local_playlist_folder`, `local_playlist_track`, `favorite_track`, `local_tag_cache`, `local_tag_cache_budget`, `smart_playlist`, `space_view` |
 | История | `listening_history`, `collection_listening`, `queue_resume`, `local_video_resume` |
 | Статистика | `listening_stats_play`, `listening_stats_day`, `listening_stats_credit`, представления `visible_listening_stats_day` и `listening_stats_active_profile` |
 | Рекомендации | `antislop_setting`, `antislop_track`, `recommendation_reaction`, представление `visible_hidden_recommendation` |
@@ -239,18 +246,19 @@ journal_mode = WAL;
 
 ## Резервирование миграций
 
-Текущая длина `MIGRATIONS` — 62. Номера резервируются до реализации, чтобы
+Текущая длина `MIGRATIONS` — 63. Номера резервируются до реализации, чтобы
 независимые контракты не занимали одну версию.
 
 | Версия | Владелец | Изменение | Статус |
 | --- | --- | --- | --- |
-| 63 | `media.madok-wave` | audio-дескрипторы, эмбеддинги, попытки анализа, события рекомендаций | proposed |
-| 64–66 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
-| 67 | `media.personalization` | `listening_outbox` | proposed |
-| 68 | `media.musicscope-scope` | `space_view` | proposed |
+| 63 | `media.musicscope-scope` | `space_view` | implemented |
+| следующий | `media.madok-wave` | audio-дескрипторы, эмбеддинги, попытки анализа, события рекомендаций | proposed |
+| далее | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
+| далее | `media.personalization` | `listening_outbox` | proposed |
 
-Следующий свободный номер — 69. Изменение резервирования фиксируется здесь и в
-затронутой спецификации одним коммитом.
+Следующий свободный номер — 64; конкретные номера закрепляются при реализации.
+Изменение резервирования фиксируется здесь и в затронутой спецификации одним
+коммитом.
 
 ## Implementation
 
@@ -259,6 +267,7 @@ journal_mode = WAL;
 - `app2/src/storage/playlists.rs`
 - `app2/src/storage/playlists/folders.rs`
 - `app2/src/storage/sound_cache.rs`
+- `app2/src/storage/space_view.rs`
 
 ## Constraints
 

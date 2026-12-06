@@ -20,6 +20,9 @@ sources:
   - app2/src/playback/worker/driver/resolve/download/transfer/slots.rs
   - app2/src/storage/sound_cache/publish.rs
   - app2/src/storage/sound_cache/publish/staging_tests.rs
+  - app2/src/storage/space_view.rs
+  - app2/src/ui/workspace/routes.rs
+  - app2/src/state.rs
   - app2/src/ui/playlist/loading/tests/visibility.rs
   - app2/examples/capture_window/silent_player.rs
   - app2/examples/capture_window/silent_player/porcelain.rs
@@ -407,6 +410,15 @@ PCM-файл без вывода звука на аудиоустройство.
   Тест использует скрытое верхнеуровневое окно и собственную запись GSMTC.
   Он проверяет приостановленный статус, позицию, метаданные, команду Next,
   замену и очистку снимка без создания плеера и аудиоустройства.
+- `storage::space_view::tests` проверяет round-trip вида медиатеки, изоляцию по
+  `scope_kind`, `provider`, `profile_id` и вкладке, отказ недопустимых ключей и
+  запись через `LocalChange::SpaceView`. `ui::workspace::routes::tests`
+  проверяет отображение `Vec<Scope>` в ключ пространства, сериализацию
+  `SpaceView` без источников и прокрутки и отбрасывание устаревшего билета
+  восстановления. `state::tests` проверяет `ActiveSession::scope` и производные
+  возможности гостя и каждого провайдера.
+  `switching_library_space_keeps_current_track_and_queue` подтверждает, что
+  смена источника медиатеки не меняет текущую запись и очередь.
 - `storage::query_plan_tests` проверяет `EXPLAIN QUERY PLAN` горячих запросов,
   а также `foreign_keys=ON` и WAL. Репрезентативный сценарий на 10 000
   локальных треках запускается отдельно:

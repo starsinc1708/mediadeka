@@ -31,6 +31,25 @@ PR и GitHub Issues и здесь не дублируется.
 - Устаревшие локальные и удалённые ветки завершённых работ удалены после
   проверки эквивалентности. PR #73 закрыт как заменённый PR #91.
 
+## Текущее направление TIM-67
+
+- Ветка `feat/TIM-67-space-state`, worktree `C:\git\wt-TIM-67`, база
+  `ba0c31f3`. Реализованы `SpaceSupport`, `SpaceCapabilities`,
+  `ActiveSession::scope`/`space_capabilities`, ключ `SpaceKind`/`SpaceKey`,
+  таблица `space_view` (миграция 63), `LocalChange::SpaceView`, сохранение и
+  восстановление вида медиатеки по источнику и вкладке, отбрасывание
+  устаревшего асинхронного ответа.
+- Проверки: `cargo fmt --all -- --check`, clippy с
+  `capture,embedded-dxbc`, `cargo test --locked --features
+  capture,embedded-dxbc --lib` (919 passed, 164 ignored), `cargo test
+  --locked -p xtask` (4 passed), `cargo xtask quality --docs --comments`,
+  `git diff --check`.
+- Остаток: нативная приёмка переключения пространства в окне, очистка
+  `space_view` при отключении профиля, фильтр журнала по пространству и
+  восстановление последнего выбранного источника после перезапуска.
+- Target `D:\wt-TIM-67-target`; основное дерево `C:\git\mediadeka-open` не
+  изменялось.
+
 ## Текущее состояние репозитория
 
 - `main` совпадает с `origin/main`; рабочее дерево чистое.
