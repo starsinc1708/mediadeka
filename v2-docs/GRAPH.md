@@ -52,6 +52,7 @@ flowchart TD
     visualMatrix[quality.visual-matrix]
     licenseAudit[quality.license-audit]
     orchestration[quality.agent-orchestration]
+    agentSkills[quality.agent-skills]
     userActions[quality.user-actions]
     directive[quality.engineering-directive]
 
@@ -208,6 +209,9 @@ flowchart TD
     provenance --> gates
     orchestration --> directive
     orchestration --> gates
+    orchestration --> agentSkills
+    agentSkills --> directive
+    agentSkills --> gates
     orchestration --> provenance
     userActions --> orchestration
     userActions --> dlna

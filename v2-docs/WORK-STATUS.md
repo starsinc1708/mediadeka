@@ -61,6 +61,47 @@ sources:
   `CHANGES_REQUESTED` закрыты. PR #77 слит, карточка переведена в Done.
 - Следующий шаг — TIM-65: зафиксировать workflow и снять блокер USER-ACTIONS.
 
+## Расширение библиотеки Agent Skills
+
+- Дата 2026-12-06. База `a35f5f5b0dc6f0305bed950b025ad8c82f74312e` (`origin/main`).
+  Ветка `docs/agent-skills`, worktree `C:\git\wt-agent-skills`, target проверок
+  `C:\git\wt-agent-skills\app2\target`. Изменение docs-only: бинарь и
+  feature flags неприменимы, SHA-256 бинаря N/A. Проверенный ревью SHA —
+  `70cce8986a4422684629cac16ac73a78fe3c86ef`; коммит содержательных
+  исправлений — `1904a5b1d2872ad058842e231e8d7ce036f0d5dc`. Итоговый HEAD
+  ветки после слияния `main` — `git rev-parse HEAD`.
+- Изучены 13 внешних репозиториев на закреплённых ревизиях через независимые
+  исследовательские контексты: `obra/superpowers`, Zed, `longbridge/gpui-kit`,
+  `mattpocock/skills`, Trail of Bits, `rust-skills`, `win-dev-skills`,
+  `winappCli`, `impeccable`, `awesome-copilot`, `android/skills`,
+  `huggingface/skills`, `openai/plugins`. Проверены фактические `SKILL.md`,
+  references, scripts, hooks, лицензии и внешние зависимости. Материалы с
+  GPL/ShareAlike/без лицензии не копировались.
+- Сохранены `mediadeka-issue-workflow`, `mediadeka-docs-sync`,
+  `mediadeka-quality-review`. Добавлены `mediadeka-technology-research`,
+  `mediadeka-gpui`, `mediadeka-rust`, `mediadeka-defect-diagnosis`,
+  `mediadeka-architecture-review`, `mediadeka-profiling`,
+  `mediadeka-visual-acceptance` и каталог
+  [agent-skills](quality/agent-skills.md). Нет обязательных MCP, платных API,
+  hooks и исполняемых скриптов.
+- Карточка Linear для этой работы в предоставленном контексте не указана.
+  Практическая применимость сверена с существующими направлениями TIM-40,
+  TIM-47, #30, #31, #27, #28, #64, #74 и #75; альтернативный трекер не
+  создавался.
+- Независимое ревью `bdec70e7` — `CHANGES_REQUESTED`: provenance по каждому
+  навыку, handoff, Android scope, `P0–P3`, circular source и формулировки
+  лицензии. Исправления внесены в `1904a5b1`; требуется повторное ревью
+  итогового HEAD.
+- На итоговом HEAD после слияния `main` пройдены
+  `cargo xtask quality --docs` (60 документов) и `--comments`. Живая проверка
+  `codex exec -C C:\git\wt-agent-skills -s read-only` на Codex CLI 0.167.0
+  вернула все 10 навыков `mediadeka-*`; список совпал с каталогом.
+  Относительные ссылки навыков разрешаются, `git diff --check` чист. Рабочее
+  дерево на проверяемом коммите чистое.
+- Остаток: повторное независимое ревью итогового HEAD, push ветки, PR,
+  проверка CI и синхронизация результата. После интеграции обновить этот
+  раздел и сверить `origin/main`.
+
 ## TIM-65 — регламент и проверка очереди Linear
 
 - Дата 2026-12-06. Регламент интегрирован ранее коммитом

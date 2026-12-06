@@ -52,6 +52,7 @@
 - [Взаимодействие](gui/interaction.md) — autoscroll, кадры скрытого окна, громкость, оформление текстов.
 - [Мини-плеер и системный трей](gui/desktop-controls.md) — отдельное окно, геометрия и команды плеера.
 - [Quality Gates](quality/quality-gates.md)
+- [Проектные Agent Skills](quality/agent-skills.md) — роли, активация в Codex, источники, ревизии и лицензии.
 - [Происхождение бинаря и handoff](quality/artifact-provenance.md) — target worktree, SHA-256, свежесть и продолжение без истории чата.
 - [Стратегия тестирования](quality/testing-strategy.md)
 - [Аудит лицензий](quality/license-audit.md) — анализаторы, модели, FFmpeg/libmpv и Madok.Media: go/no-go и допустимая упаковка.
