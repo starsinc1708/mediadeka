@@ -61,6 +61,36 @@ sources:
   перевод в Done и разблокировка TIM-65. Следующий шаг — новый вердикт
   ревьюера и merge.
 
+## Расширение библиотеки Agent Skills
+
+- Дата 2026-12-06. База `a35f5f5b0dc6f0305bed950b025ad8c82f74312e` (`origin/main`).
+  Ветка `docs/agent-skills`, worktree `C:\git\wt-agent-skills`, target проверок
+  `C:\git\wt-agent-skills\app2\target`.
+- Изучены 13 внешних репозиториев на закреплённых ревизиях через независимые
+  исследовательские контексты: `obra/superpowers`, Zed, `longbridge/gpui-kit`,
+  `mattpocock/skills`, Trail of Bits, `rust-skills`, `win-dev-skills`,
+  `winappCli`, `impeccable`, `awesome-copilot`, `android/skills`,
+  `huggingface/skills`, `openai/plugins`. Проверены фактические `SKILL.md`,
+  references, scripts, hooks, лицензии и внешние зависимости. Материалы с
+  GPL/ShareAlike/без лицензии не копировались.
+- Сохранены `mediadeka-issue-workflow`, `mediadeka-docs-sync`,
+  `mediadeka-quality-review`. Добавлены `mediadeka-technology-research`,
+  `mediadeka-gpui`, `mediadeka-rust`, `mediadeka-defect-diagnosis`,
+  `mediadeka-architecture-review`, `mediadeka-profiling`,
+  `mediadeka-visual-acceptance` и каталог
+  [agent-skills](quality/agent-skills.md). Нет обязательных MCP, платных API,
+  hooks и исполняемых скриптов.
+- Карточка Linear для этой работы в предоставленном контексте не указана.
+  Практическая применимость сверена с существующими направлениями TIM-40,
+  TIM-47, #30, #31, #27, #28, #64, #74 и #75; альтернативный трекер не
+  создавался.
+- Пройдены `cargo xtask quality --docs` (59 документов) и `--comments`.
+  Живая проверка Codex CLI 0.167.0 вернула все 10 навыков `mediadeka-*`.
+  Относительные ссылки навыков разрешаются, `git diff --check` чист.
+- Остаток: независимое ревью зафиксированного SHA, устранение замечаний,
+  push ветки, PR и проверка CI. После интеграции обновить этот раздел и
+  сверить `origin/main`.
+
 ## TIM-65 — регламент и проверка очереди Linear
 
 - Дата 2026-12-06. База `8e9b9851677932a83ddedb8a36714867f01e8092`.
