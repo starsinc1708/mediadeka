@@ -74,11 +74,17 @@ mod soloist;
 #[path = "capture_window/sound.rs"]
 mod sound;
 #[cfg(windows)]
+#[path = "capture_window/stand.rs"]
+mod stand;
+#[cfg(windows)]
 #[path = "capture_window/startup_timing.rs"]
 mod startup_timing;
 #[cfg(windows)]
 #[path = "capture_window/studio.rs"]
 mod studio;
+#[cfg(windows)]
+#[path = "capture_window/sync_stage.rs"]
+mod sync_stage;
 
 #[derive(Clone, Copy)]
 struct Scene {
@@ -172,6 +178,10 @@ fn main() -> gpui::Result<()> {
         return player::run(arguments);
     }
     #[cfg(windows)]
+    if output.as_os_str() == "--player-reopen" {
+        return player::reopen_window(arguments);
+    }
+    #[cfg(windows)]
     if output.as_os_str() == "--sound-stage5" {
         return sound::run(arguments);
     }
@@ -206,6 +216,10 @@ fn main() -> gpui::Result<()> {
     #[cfg(windows)]
     if output.as_os_str() == "--library-stage4" {
         return liked::run_stage_four(arguments);
+    }
+    #[cfg(windows)]
+    if output.as_os_str() == "--sync-indicator" {
+        return sync_stage::run(arguments);
     }
     #[cfg(windows)]
     if output.as_os_str() == "--catalog-ux" {

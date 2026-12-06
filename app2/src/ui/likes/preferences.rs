@@ -35,6 +35,14 @@ impl MainView {
         self.likes.settings_task = Some(task);
     }
 
+    #[cfg(feature = "capture")]
+    pub(in crate::ui) fn set_like_defaults_for_capture(
+        &mut self,
+        defaults: Vec<Option<ProviderId>>,
+    ) {
+        self.likes.defaults = defaults;
+    }
+
     pub(in crate::ui) fn like_settings(
         &self,
         home: &HomeView,

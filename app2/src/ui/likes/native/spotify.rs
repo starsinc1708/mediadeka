@@ -86,6 +86,16 @@ fn check_spotify_unlike(test: &str, retry_after: u64, retry_expected: bool) {
         }),
     };
     let spotify_member = Subject::new(&key, &track).unwrap();
+    let mut snapshot = crate::providers::collections::Collection::Liked(vec![track.clone()]);
+    store
+        .save_liked_snapshot(
+            &account,
+            &crate::music::region(),
+            "liked",
+            crate::music::likes::timestamp_ms(),
+            &mut snapshot,
+        )
+        .unwrap();
     let local_track = PlaylistTrack {
         id: "local-track".into(),
         media: Some(Media::File("local.wav".into())),
