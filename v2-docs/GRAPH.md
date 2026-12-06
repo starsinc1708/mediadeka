@@ -43,6 +43,7 @@ flowchart TD
     baseline[quality.performance-baseline]
     testing[quality.testing-strategy]
     visualMatrix[quality.visual-matrix]
+    licenseAudit[quality.license-audit]
     orchestration[quality.agent-orchestration]
     userActions[quality.user-actions]
     directive[quality.engineering-directive]
@@ -169,6 +170,9 @@ flowchart TD
     gates --> interaction
     visualMatrix --> gates
     visualMatrix --> testing
+    licenseAudit --> gates
+    licenseAudit --> directive
+    licenseAudit --> provider
     directive -.-> gates
     orchestration --> directive
     orchestration --> gates
