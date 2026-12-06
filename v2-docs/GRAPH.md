@@ -42,6 +42,7 @@ flowchart TD
     gates[quality.quality-gates]
     baseline[quality.performance-baseline]
     testing[quality.testing-strategy]
+    provenance[quality.artifact-provenance]
     orchestration[quality.agent-orchestration]
     userActions[quality.user-actions]
     directive[quality.engineering-directive]
@@ -167,8 +168,11 @@ flowchart TD
     gates --> testing
     gates --> interaction
     directive -.-> gates
+    provenance --> directive
+    provenance --> gates
     orchestration --> directive
     orchestration --> gates
+    orchestration --> provenance
     userActions --> orchestration
     userActions --> dlna
     userActions --> androidCast
