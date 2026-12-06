@@ -194,14 +194,22 @@ pub(crate) enum Error {
 
 pub(crate) trait Personalization: Send + Sync {
     fn capabilities(&self) -> Capabilities;
-    fn submit(&self, report: Report, listen: &Listen) -> Result<(), Error>;
-    fn feedback(&self, recording_mbid: &str, value: Feedback) -> Result<(), Error>;
-    fn lookup(&self, user: &str, after: Option<i64>, count: u16)
+    fn submit(&self, report: Report, listen: &Listen, cancelled: &AtomicBool)
+        -> Result<(), Error>;
+    fn feedback(&self, recording_mbid: &str, value: Feedback, cancelled: &AtomicBool)
+        -> Result<(), Error>;
+    fn lookup(&self, user: &str, after: Option<i64>, count: u16, cancelled: &AtomicBool)
         -> Result<Vec<RemoteListen>, Error>;
-    fn stats(&self, user: &str, range: Range) -> Result<Option<StatsSnapshot>, Error>;
-    fn metadata(&self, recordings: &[String]) -> Result<Vec<RecordingMetadata>, Error>;
+    fn stats(&self, user: &str, range: Range, cancelled: &AtomicBool)
+        -> Result<Option<StatsSnapshot>, Error>;
+    fn metadata(&self, recordings: &[String], cancelled: &AtomicBool)
+        -> Result<Vec<RecordingMetadata>, Error>;
 }
 ```
+
+`cancelled` проверяется до сетевого шага и после него; отмена возвращает
+`Error::Cancelled` и не меняет состояние очереди, кроме возврата строки в
+`pending` по текущему `next_at`.
 
 `Capabilities` — структурная матрица из таблицы выше. Она публикуется
 адаптером; UI и MusicScope не проверяют имя площадки.
@@ -256,7 +264,7 @@ CREATE TABLE listening_outbox (
     kind TEXT NOT NULL CHECK (kind IN ('scrobble', 'feedback')),
     dedupe_key TEXT NOT NULL,
     payload TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('pending', 'blocked', 'failed')),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'blocked')),
     attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     next_at INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
@@ -280,6 +288,15 @@ CREATE TABLE listening_outbox (
 - Уникальность `(service, kind, dedupe_key)` делает повторную постановку
   того же прослушивания идемпотентной.
 
+### Миграция
+
+Очередь добавляется версией 67 по
+[реестру миграций](../persistence/database.md#резервирование-миграций):
+63 занята audio analysis, 64–66 — канонической идентичностью. Миграция создаёт
+только `listening_outbox`; backfill не нужен, потому что очередь начинается
+пустой. Откат — удалить таблицу; приложение старой версии на БД 67 получает
+`NewerVersion`. Порядок и флаг включения фиксируются в одном коммите с DDL.
+
 ### Состояния и повтор
 
 | Переход | Условие | Действие |
@@ -287,7 +304,7 @@ CREATE TABLE listening_outbox (
 | `pending` → удаление | 2xx | Строка удалена |
 | `pending` → `pending` | сеть, 5xx, 429 | `attempts += 1`, `next_at` по backoff |
 | `pending` → `blocked` | 401/403 | Строка ждёт переподключения, не теряется |
-| `pending` → `failed` | 400 и невалидный payload | Строка удалена, ошибка показана |
+| `pending` → удаление | 400 и невалидный payload | Строка удалена, ошибка показана |
 | `blocked` → `pending` | смена или повторная авторизация | Повтор с тем же payload |
 
 - Backoff: 30 с, 2 мин, 10 мин, 1 ч, далее 6 ч, с jitter. `429` использует
@@ -325,7 +342,8 @@ ListenBrainz публичен: история и now playing доступны б
 Поэтому согласие — отдельное состояние, а не следствие подключения токена.
 
 ```rust
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub(crate) struct Consent {
     pub disclosure: u16,
     pub scrobble: bool,
@@ -333,10 +351,19 @@ pub(crate) struct Consent {
     pub remote_reads: bool,
     pub experimental: bool,
 }
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct ListeningPreferences {
+    pub lastfm: Consent,
+    pub listenbrainz: Consent,
+}
 ```
 
-- `Consent` хранится в JSON `listening_preferences` для Last.fm и ListenBrainz
-  отдельно; `#[serde(default)]` сохраняет совместимость старых профилей.
+- `ListeningPreferences` сериализуется в существующий JSON
+  `listening_preferences` (`app2/src/storage/listening_integrations.rs`).
+  Отсутствующие поля читаются как `false`/`0`, поэтому старые профили
+  совместимы; `disclosure` хранится отдельно для каждого сервиса.
 - `scrobble` и `now_playing` независимы. Подключение аккаунта не включает
   отправку. Проверка токена не является согласием.
 - До первой постановки в очередь показывается раскрытие: данные публичны,
