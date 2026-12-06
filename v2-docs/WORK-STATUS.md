@@ -51,6 +51,15 @@ PR и GitHub Issues и здесь не дублируется.
 
 ## Активные направления
 
+- TIM-50 «Завершение UX MusicScope» — ветка
+  `task/TIM-50-space-ux-completion`, база `eb3cfe4f`. Дополнены
+  [MusicScope UX](gui/musicscope-ux.md) и
+  [план визуальной приёмки](gui/musicscope-visual-acceptance.md): макеты All /
+  Spotify / Яндекс Музыка / Local, режимы `Обзор` / `Главная сервиса` /
+  `Для вас`, компактный переключатель Quiet Glass, матрица состояний и
+  размеры 800×400 / 150 %. Baseline-кадры текущей реализации сняты в
+  `app2/target/acceptance/TIM-50/`; новый UX не реализован, визуальная
+  приёмка и независимое ревью остаются открытыми.
 - TIM-67 «MusicScope и независимое состояние пространства» — PR #96 слит
   (`4b3c50b2`), независимое ревью APPROVED. Реализованы `SpaceSupport`,
   `SpaceCapabilities`, `ActiveSession::scope`/`space_capabilities`,
