@@ -24,9 +24,9 @@ sources:
   `842d9c52` слит в ветку. Ветка `infra/TIM-51-provenance`, worktree
   `C:\git\wt-TIM-51`, target `C:\git\wt-TIM-51\app2\target`, профиль `dev`,
   feature flags не задавались.
-- Текущий SHA — HEAD ветки PR #77. Последняя проверяемая ревизия после
-  исправлений ревью — `daa8710c6233f203fb075e7359d4e725bb9c7ab0`. Ревью
-  `CHANGES_REQUESTED` относилось к `6d48d3438ea6d0a205e926bdf872c5a6e6c96162`.
+- Текущий SHA — HEAD ветки PR #77. Проверяемые ревизии: `daa8710c6233f203fb075e7359d4e725bb9c7ab0`
+  (скрипт и документ), `de08cdf2c2ee1de7858cb0d15e85bd370b13cde1` (handoff).
+  Ревью `CHANGES_REQUESTED` относилось к `6d48d3438ea6d0a205e926bdf872c5a6e6c96162`.
 - Добавлены `scripts/Get-BinaryProvenance.ps1` и
   `v2-docs/quality/artifact-provenance.md`; ссылки в INDEX, GRAPH и AGENTS,
   `quality.agent-orchestration` зависит от нового документа. Применимые Skills:
@@ -41,14 +41,20 @@ sources:
   B после `cargo clean -p xtask` — `xtask-build-b.exe`,
   `2026-12-06T14:07:32Z`, SHA-256
   `BF6BF309C291E2D3F0A25B54B109C451E48D2CE585349854A4FF816CD70AB601`.
-  JSON: `artifact-provenance-a.json` и `artifact-provenance-b.json`, в обоих
-  `sha256MatchesRecorded = true`. Полные SHA различаются: бинарь не
-  бит-воспроизводим между сборками.
+  JSON: `artifact-provenance-a.json` и `artifact-provenance-b.json`, записаны на
+  чистом дереве `de08cdf2`, в обоих `sha256MatchesRecorded = true` и
+  `cleanTree = true`. Полные SHA различаются: бинарь не бит-воспроизводим
+  между сборками.
 - Независимое ревью `6d48d343`: `CHANGES_REQUESTED` (handoff не содержал
   текущий SHA/владельца/CI; JSON не объяснял `sha256MatchesRecorded`; сборка
   `F6F0…` не имела артефакта; скрипт падал в Windows PowerShell 5.1).
   Исправлено в `daa8710c`: поля `expectedSha256` и `targetExists`, ASCII-сообщение,
   две сохранённые сборки A/B, контракт handoff дополнен.
+- Повторное ревью `de08cdf2`: `CHANGES_REQUESTED` (Evidence неверно описывал
+  `binaryNotOlderThanCommit` для B; в таблице Contracts не было новых полей;
+  JSON записаны на дереве с одним изменённым файлом). Исправлено: JSON
+  перегенерированы на чистом `de08cdf2`, таблица дополнена, формулировка
+  Evidence уточнена.
 - Остаток: повторное независимое ревью `daa8710c`/HEAD, интеграция PR #77,
   перевод в Done и разблокировка TIM-65. Следующий шаг — новый вердикт
   ревьюера и merge.

@@ -37,8 +37,10 @@ related:
 | `git.dirtyCount`, `git.dirtyEntries` | `git status --porcelain=v1` | незакоммиченные правки на момент записи |
 | `build.features`, `build.cargoProfile` | параметры запуска | включённые feature flags и профиль |
 | `binary.path` | явный путь | проверяемый исполняемый файл |
+| `binary.expectedSha256` | параметр `-ExpectedSha256` | эталон для сравнения; `null`, если не задан |
 | `binary.length`, `binary.lastWriteTimeUtc` | файловая система | размер и время записи |
 | `binary.sha256` | `Get-FileHash` | содержимое файла |
+| `checks.targetExists` | файловая система | каталог target существует |
 | `checks.binaryInsideTarget` | сравнение путей | бинарь лежит в target этого worktree |
 | `checks.targetInsideWorktree` | сравнение путей | target не общий с другой копией |
 | `checks.sha256MatchesRecorded` | сравнение с эталоном | содержимое совпало с записанным ранее |
@@ -123,16 +125,18 @@ pwsh -NoProfile -File (Join-Path $worktree 'scripts\Get-BinaryProvenance.ps1') `
 | B | `app2\target\acceptance\xtask-build-b.exe` | `BF6BF309C291E2D3F0A25B54B109C451E48D2CE585349854A4FF816CD70AB601` | `2026-12-06T14:07:32Z` |
 
 - JSON: `app2\target\acceptance\artifact-provenance-a.json` и
-  `artifact-provenance-b.json`. В обоих `binary.expectedSha256` совпадает с
-  `binary.sha256`, `checks.sha256MatchesRecorded = true`.
+  `artifact-provenance-b.json`. Оба записаны на чистом дереве ревизии
+  `de08cdf2c2ee1de7858cb0d15e85bd370b13cde1`; в обоих
+  `binary.expectedSha256` совпадает с `binary.sha256`,
+  `checks.sha256MatchesRecorded = true`, `checks.cleanTree = true`.
 - Сборка B выполнена после `cargo clean -p xtask` из той же ревизии, что и A.
   Полные SHA-256 различаются: содержимое бинаря не бит-воспроизводимо между
   сборками. Значение идентифицирует конкретный файл, а не повторяемую сборку.
 - Копии бинарей сохранены рядом с JSON, поэтому оба хеша проверяемы после
   пересборки. Каталог `app2\target` не входит в Git.
-- На ревизии `6d48d343` (позже A и B) `checks.binaryNotOlderThanCommit = false`
-  для обоих файлов: они собраны до коммита handoff. Это ожидаемо и не
-  подтверждает включение более поздних изменений.
+- Обе сборки записаны раньше коммита `de08cdf2`, поэтому для обеих
+  `checks.binaryNotOlderThanCommit = false`. Это ожидаемо: запись handoff
+  позже артефактов и не подтверждает включение более поздних изменений.
 
 SHA, время записи и статус CI также продублированы в
 [WORK-STATUS](../WORK-STATUS.md) вместе со ссылкой на коммит и путями к JSON.
