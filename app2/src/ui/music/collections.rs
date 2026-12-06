@@ -205,6 +205,7 @@ impl MainView {
                 self.music.filter.read(cx).text()
             },
             scroll: library.scroll(),
+            ready: library.space_ready,
             ..library.location.clone()
         }
     }
@@ -229,7 +230,7 @@ impl MainView {
             field.set_placeholder(crate::tr!("library.search"), cx);
         });
         self.music.collections.init(location, cx);
-        self.music.collections.space_ready = self.music.collections.location.has_view();
+        self.music.collections.space_ready = self.music.collections.location.ready;
         self.music.collections.library_pages = Some(Default::default());
         if let Some(kind) = tab.collection_kind() {
             self.music.collection_views.load(kind, cx);
@@ -274,8 +275,11 @@ impl MainView {
                 if !ticket.is_current(view.music.collections.space_generation, tab, &key) {
                     return;
                 }
+                let Ok(saved) = result else {
+                    return;
+                };
                 view.music.collections.space_ready = true;
-                let Some(saved) = SpaceView::decode(result.ok().flatten()) else {
+                let Some(saved) = SpaceView::decode(saved) else {
                     return;
                 };
                 view.apply_space_view(saved, cx);

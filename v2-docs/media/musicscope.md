@@ -544,8 +544,10 @@ flowchart LR
 ## Verification boundary
 
 Типы, ключи, таблица и журнал проверены модульными тестами:
-`storage::space_view::tests`, `state::tests`, `ui::workspace::routes::tests` и
-`ui::music::collections::views::tests::switching_library_space_keeps_current_track_and_queue`.
-Нативное переключение пространства в запущенном окне не проверялось. Очистка
-`space_view` при отключении профиля и фильтр журнала по пространству не
-реализованы.
+`storage::space_view::tests`, `state::tests`, `ui::workspace::routes::tests`,
+`ui::music::collections::views::tests::switching_library_space_keeps_current_track_and_queue`
+и `ui::music::collections::views::tests::an_unsettled_space_view_is_not_captured`.
+Очистка `space_view` при отключении профиля реализована и покрыта
+`storage::space_view::tests::disconnecting_a_profile_removes_only_its_space_views`.
+Нативное переключение пространства в запущенном окне не проверялось. Фильтр
+журнала по пространству не реализован.

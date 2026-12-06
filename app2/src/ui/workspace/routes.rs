@@ -215,16 +215,7 @@ pub(in crate::ui) struct LibraryLocation {
     pub(in crate::ui) sort: LibrarySort,
     pub(in crate::ui) downloaded: bool,
     pub(in crate::ui) group: Option<LibraryGroup>,
-}
-
-impl LibraryLocation {
-    pub(in crate::ui) fn has_view(&self) -> bool {
-        !self.query.is_empty()
-            || !self.sources.is_empty()
-            || self.sort != LibrarySort::default()
-            || self.downloaded
-            || self.group.is_some()
-    }
+    pub(in crate::ui) ready: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -987,6 +978,7 @@ mod tests {
                 },
                 row: None,
             },
+            ready: true,
         };
         let saved = SpaceView::from_location(&location);
         let payload = serde_json::to_string(&saved).unwrap();
