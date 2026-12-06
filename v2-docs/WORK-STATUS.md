@@ -66,9 +66,10 @@ sources:
 - Дата 2026-12-06. База `a35f5f5b0dc6f0305bed950b025ad8c82f74312e` (`origin/main`).
   Ветка `docs/agent-skills`, worktree `C:\git\wt-agent-skills`, target проверок
   `C:\git\wt-agent-skills\app2\target`. Изменение docs-only: бинарь и
-  feature flags неприменимы, SHA-256 бинаря N/A. Итоговый HEAD ветки —
-  `git rev-parse HEAD`; коммит содержательных исправлений —
-  `1904a5b1d2872ad058842e231e8d7ce036f0d5dc`.
+  feature flags неприменимы, SHA-256 бинаря N/A. Проверенный ревью SHA —
+  `70cce8986a4422684629cac16ac73a78fe3c86ef`; коммит содержательных
+  исправлений — `1904a5b1d2872ad058842e231e8d7ce036f0d5dc`. Итоговый HEAD
+  ветки после слияния `main` — `git rev-parse HEAD`.
 - Изучены 13 внешних репозиториев на закреплённых ревизиях через независимые
   исследовательские контексты: `obra/superpowers`, Zed, `longbridge/gpui-kit`,
   `mattpocock/skills`, Trail of Bits, `rust-skills`, `win-dev-skills`,
@@ -94,9 +95,9 @@ sources:
 - На `1904a5b1` пройдены `cargo xtask quality --docs` (59 документов) и
   `--comments`. Живая проверка
   `codex exec -C C:\git\wt-agent-skills -s read-only` на Codex CLI 0.167.0
-  вернула все 10 навыков `mediadeka-*`. Относительные ссылки навыков
-  разрешаются, `git diff --check` чист. Рабочее дерево на проверяемом коммите
-  чистое.
+  вернула все 10 навыков `mediadeka-*`; список совпал с каталогом.
+  Относительные ссылки навыков разрешаются, `git diff --check` чист. Рабочее
+  дерево на проверяемом коммите чистое.
 - Остаток: повторное независимое ревью итогового HEAD, push ветки, PR,
   проверка CI и синхронизация результата. После интеграции обновить этот
   раздел и сверить `origin/main`.
