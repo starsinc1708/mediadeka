@@ -13,6 +13,28 @@ sources:
 зависимости выбираются в Linear. При возобновлении сверь записи с Git и
 связанными карточками, PR и CI.
 
+## TIM-51 — изоляция worktree, target и provenance
+
+- Дата 2026-12-06. База `1276123f22e48bb101a27d1e1ef4d2c2e212ff1b`.
+  Ветка `infra/TIM-51-provenance`, worktree `C:\git\wt-TIM-51`, target
+  `C:\git\wt-TIM-51\app2\target`. Linear: назначена, In Progress. `blockedBy`
+  нет; карточка блокирует TIM-65, TIM-63, TIM-64, TIM-107, TIM-125.
+- Добавлены воспроизводимый сценарий `scripts/Get-BinaryProvenance.ps1` и
+  контракт `v2-docs/quality/artifact-provenance.md`; ссылки в INDEX, GRAPH и
+  AGENTS, `quality.agent-orchestration` зависит от нового документа.
+- Проверки на коммите `5116d5c2`: `cargo xtask quality --docs` — 51 документ,
+  граф согласован; `--comments` — новых комментариев нет; `cargo clean -p
+  xtask` и повторная сборка прошли.
+- Факты provenance: бинарь `app2\target\debug\xtask.exe`, 1 931 776 байт,
+  записан `2026-12-06T13:28:13.4411289Z`, SHA-256
+  `7020C39DAB6AF2CABFB15570472722529D3FF78E8E51CE5F1FA83617EF5932C7`, дерево
+  чистое. JSON: `app2\target\acceptance\artifact-provenance.json`.
+- Пересборка из того же исходника дала другой SHA-256: бинарь не
+  бит-воспроизводим между сборками. Значение идентифицирует файл, а не
+  повторяемую сборку.
+- Остаток: независимое ревью итогового diff, PR по TIM-51, повторные гейты на
+  финальной ревизии. Следующий шаг — передать diff ревьюеру и открыть PR.
+
 ## TIM-65 — регламент и проверка очереди Linear
 
 - Дата 2026-12-06. База `8e9b9851677932a83ddedb8a36714867f01e8092`.
