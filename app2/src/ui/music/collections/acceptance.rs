@@ -771,18 +771,6 @@ impl MainView {
             .await
     }
 
-    pub async fn set_jellyfin_like_defaults_for_capture() -> Result<(), String> {
-        crate::runtime::database()
-            .spawn(|| {
-                let store =
-                    crate::storage::Store::open_default().map_err(|error| error.to_string())?;
-                store
-                    .set_like_defaults_for_capture(&[Some(ProviderId::Jellyfin)])
-                    .map_err(|error| error.to_string())
-            })
-            .await
-    }
-
     pub fn selection_playlists_open_for_capture(&mut self, cx: &mut Context<Self>) {
         if !self.music.collections.selection_playlists_open {
             self.selection_playlists_toggle(cx);

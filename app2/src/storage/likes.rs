@@ -75,14 +75,6 @@ impl Store {
         Self::set_like_defaults_in(&self.connect()?, defaults)
     }
 
-    #[cfg(feature = "capture")]
-    pub(crate) fn set_like_defaults_for_capture(
-        &self,
-        defaults: &[Option<ProviderId>],
-    ) -> Result<()> {
-        Self::set_like_defaults_in(&self.connect()?, defaults)
-    }
-
     pub(super) fn set_like_defaults_in(
         connection: &Connection,
         defaults: &[Option<ProviderId>],

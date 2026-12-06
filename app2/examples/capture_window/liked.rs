@@ -85,7 +85,6 @@ pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> g
     super::shell::write_silence(&stale_liked)?;
     let stand = Stand::start(&[super::stand::ALPHA, super::stand::BETA]);
     stand.release(usize::MAX);
-    // This capture process owns the temporary profile.
     unsafe {
         env::set_var("MEDIADEKA_PROFILE_DIR", profile.path());
         env::set_var("NO_PROXY", "127.0.0.1,localhost");

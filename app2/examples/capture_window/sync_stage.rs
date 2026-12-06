@@ -30,7 +30,6 @@ pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result
     let profile = tempfile::tempdir()?;
     let stand = Stand::start(&TRACKS);
     let server = stand.server();
-    // This process owns the profile; the library adapter reads the loopback stand.
     unsafe {
         std::env::set_var("MEDIADEKA_PROFILE_DIR", profile.path());
         std::env::set_var("HTTPS_PROXY", "http://127.0.0.1:9");
