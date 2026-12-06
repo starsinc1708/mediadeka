@@ -5,6 +5,8 @@ flowchart TD
     overview[architecture.overview]
     boundaries[architecture.module-boundaries]
     model[architecture.model]
+    identity[domain.canonical-identity]
+    identityDecision[decision.canonical-identity]
     executors[runtime.executors]
     shutdown[runtime.graceful-shutdown]
     database[persistence.database]
@@ -48,6 +50,7 @@ flowchart TD
     gates[quality.quality-gates]
     baseline[quality.performance-baseline]
     testing[quality.testing-strategy]
+    provenance[quality.artifact-provenance]
     visualMatrix[quality.visual-matrix]
     orchestration[quality.agent-orchestration]
     userActions[quality.user-actions]
@@ -55,6 +58,12 @@ flowchart TD
 
     overview --> boundaries
     overview --> model
+    identity --> model
+    identity --> provider
+    identity --> musicbrainz
+    identity --> database
+    identityDecision --> identity
+    identityDecision --> database
     boundaries --> model
     overview --> executors
     shutdown --> executors
@@ -206,8 +215,11 @@ flowchart TD
     visualMatrix --> gates
     visualMatrix --> testing
     directive -.-> gates
+    provenance --> directive
+    provenance --> gates
     orchestration --> directive
     orchestration --> gates
+    orchestration --> provenance
     userActions --> orchestration
     userActions --> dlna
     userActions --> androidCast

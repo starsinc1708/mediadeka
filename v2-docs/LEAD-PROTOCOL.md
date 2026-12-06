@@ -10,6 +10,7 @@ sources:
 depends_on:
   - quality.engineering-directive
   - quality.quality-gates
+  - quality.artifact-provenance
 ---
 
 # Регламент LEAD Mediadeka
