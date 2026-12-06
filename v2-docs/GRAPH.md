@@ -49,6 +49,7 @@ flowchart TD
     localization[gui.localization]
     interaction[gui.interaction]
     desktopControls[gui.desktop-controls]
+    musicscopeUx[gui.musicscope-ux]
     gates[quality.quality-gates]
     baseline[quality.performance-baseline]
     testing[quality.testing-strategy]
@@ -173,6 +174,12 @@ flowchart TD
     desktopControls --> executors
     desktopControls --> shutdown
     desktopControls --> listeningRoom
+    musicscopeUx --> navigation
+    musicscopeUx --> interaction
+    musicscopeUx --> desktopControls
+    musicscopeUx --> musicScope
+    musicscopeUx --> musicScopeScope
+    musicscopeUx --> visualMatrix
     provider --> boundaries
     testing --> executors
     testing --> cache
