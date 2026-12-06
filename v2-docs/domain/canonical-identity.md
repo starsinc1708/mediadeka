@@ -63,7 +63,7 @@ related:
 | Уровень | Канонический носитель | Внешний ID | Что подтверждает | Что не подтверждает |
 | --- | --- | --- | --- | --- |
 | Artist | `CatalogEntity` kind `artist` | artist MBID | исполнителя | запись, издание, кредит под другим именем |
-| Recording | `CatalogEntity` kind `track` (proposed, миграция 64) | recording MBID; ISRC | конкретную звукозапись (один микс/версию) | издание, позицию, страну, треклист |
+| Recording | `CatalogEntity` kind `track` (proposed, миграция 65) | recording MBID; ISRC | конкретную звукозапись (один микс/версию) | издание, позицию, страну, треклист |
 | Release track | строка `identity_release_track` | track MBID | позицию записи на конкретном носителе издания | идентичность записи между изданиями |
 | Release | `CatalogEntity` kind `album` | release MBID; UPC/EAN + треклист | конкретное издание и его треклист | запись вне издания, другие издания, группу |
 | Release group | claim на release-сущности | release-group MBID | группу изданий (album/single/EP) | конкретное издание и запись; издания внутри группы остаются раздельными |
@@ -107,7 +107,7 @@ Release track MBID — не recording MBID. Текущий клиент MusicBra
 ## Contracts
 
 Существующие типы не меняются. Ниже — proposed-контракт; он реализуется
-миграциями 63–65 ([ADR-014](../decisions/ADR-014-canonical-identity.md)).
+миграциями 64–66 ([ADR-014](../decisions/ADR-014-canonical-identity.md)).
 
 ```rust
 pub(crate) enum IdentityScheme {
@@ -193,7 +193,7 @@ pub(crate) enum IdentityVerdict {
 - `ReleaseIdentity` не участвует в идентичности записи.
 - `release_group_mbid` хранится как claim на release-сущности; отдельной
   сущности release group нет.
-- Recording становится `CatalogEntity` kind `track` только после миграции 64.
+- Recording становится `CatalogEntity` kind `track` только после миграции 65.
   До неё ISRC и recording MBID не создают новых сущностей.
 
 ## Provenance и confidence
@@ -421,7 +421,7 @@ Fingerprint и similarity — отдельные механизмы, а не и�
 | Временная ошибка | — | не кэшируется | применяется `Retry-After`/cooldown |
 | Страница каталога | профиль, регион, `ObjectRef` | Track 1 сутки, Album 3 суток, Artist 1 час, Collection 15 мин, Playlist 5 мин, Station 3 мин | `music_snapshot` (`app2/src/music/page_cache.rs`) |
 | Сопоставление объектов | `region, provider, kind, object_id` | 5 мин lease, 1 ч повтор, 24 ч пусто, завершено — `i64::MAX` | `music_match` (`app2/src/music/service.rs`) |
-| Ошибка страницы | scope и поколение | 15 с сеть, 60 с отказ площадки, 64 записи | `app2/src/music/negative_cache.rs` |
+| Ошибка страницы | scope и поколение | 15 с сеть, 60 с отказ площадки, 65 записи | `app2/src/music/negative_cache.rs` |
 
 - Отрицательный результат одной площадки не отменяет проверку другой.
 - `Conflict` не кэшируется как `not_found`; он пересматривается при новом
@@ -476,15 +476,18 @@ Fingerprint и similarity — отдельные механизмы, а не и�
 ## Миграция
 
 Схема версионируется в `MIGRATIONS` (`app2/src/storage.rs`); текущая длина —
-62, следующая версия — 63. Порядок без big-bang:
+62. Версия 63 зарезервирована исследованием audio analysis
+(`media.madok-wave`) под `track_audio`; этот контракт занимает 64–66.
+Единый реестр резервирований — [база данных](../persistence/database.md#резервирование-миграций).
+Порядок без big-bang:
 
-1. Версия 63: аддитивные таблицы claim/alias/release track/lookup/merge/backfill;
+1. Версия 64: аддитивные таблицы claim/alias/release track/lookup/merge/backfill;
    shadow-запись claims артиста и издания, запись позиций издания, чтение
-   старым путём. Track/ISRC claims начинаются с версии 64, когда появляется
+   старым путём. Track/ISRC claims начинаются с версии 65, когда появляется
    сущность записи.
-2. Версия 64: расширение `catalog_entity` до kind `track` и ленивое создание
+2. Версия 65: расширение `catalog_entity` до kind `track` и ленивое создание
    recording-сущностей; переключение чтения.
-3. Версия 65: удаление теневых копий v64 и включение backfill по умолчанию.
+3. Версия 66: удаление теневых копий v65 и включение backfill по умолчанию.
 
 Детали таблиц, порядка перестройки, backfill, флагов и rollback —
 [ADR-014](../decisions/ADR-014-canonical-identity.md).
@@ -540,7 +543,7 @@ Fingerprint и similarity — отдельные механизмы, а не и�
 - Уникальность ISRC в живых данных площадок (один ISRC на несколько записей).
 - Поведение Jellyfin `ProviderIds.MusicBrainzReleaseGroup` на разных серверах.
 - Реальный размер `catalog_entity`/`catalog_binding` у пользовательских
-  профилей и длительность перестройки в миграции 64.
+  профилей и длительность перестройки в миграции 65.
 - Порог и калибровка AcoustID score.
 - Фактическая блокировка текущего User-Agent без контакта.
 - `cargo xtask quality --docs`/`--comments` и любые сборки не запускались по
@@ -562,7 +565,7 @@ Fingerprint и similarity — отдельные механизмы, а не и�
   запроса страницы на каждый трек и упрётся в бюджет.
 - Spotify relink хранит исходный и играемый ID (`app2/src/music/recording.rs`);
   без учёта `original` одна запись распадётся на две.
-- Перестройка `catalog_entity` в миграции 64 затрагивает таблицы маршрутов;
+- Перестройка `catalog_entity` в миграции 65 затрагивает таблицы маршрутов;
   ошибка порядка DROP/RENAME ломает существующие привязки.
 - Глобальное объединение записей может скрыть легитимно разные версии, если
   маркеры версии неполны.
