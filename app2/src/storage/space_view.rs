@@ -85,6 +85,19 @@ impl Store {
         )?;
         Ok(())
     }
+
+    pub(super) fn delete_account_space_views_in(
+        connection: &Connection,
+        provider: &str,
+        profile_id: &str,
+    ) -> Result<()> {
+        connection.execute(
+            "DELETE FROM space_view
+             WHERE scope_kind = 'profile' AND provider = ?1 AND profile_id = ?2",
+            params![provider, profile_id],
+        )?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -167,6 +180,52 @@ mod tests {
                 .unwrap()
                 .as_deref(),
             Some(r#"{"query":"saved"}"#)
+        );
+    }
+
+    #[test]
+    fn disconnecting_a_profile_removes_only_its_space_views() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let connection = store.connect().unwrap();
+        for (kind, provider, profile_id) in [
+            (SpaceKind::Profile, "jellyfin", "first"),
+            (SpaceKind::Profile, "jellyfin", "second"),
+            (SpaceKind::Local, "", ""),
+            (SpaceKind::All, "", ""),
+        ] {
+            Store::save_space_view_in(&connection, kind, provider, profile_id, "tracks", "{}")
+                .unwrap();
+        }
+        Store::delete_account_space_views_in(&connection, "jellyfin", "first").unwrap();
+        drop(connection);
+
+        assert_eq!(
+            store
+                .space_view(SpaceKind::Profile, "jellyfin", "first", "tracks")
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            store
+                .space_view(SpaceKind::Profile, "jellyfin", "second", "tracks")
+                .unwrap()
+                .as_deref(),
+            Some("{}")
+        );
+        assert_eq!(
+            store
+                .space_view(SpaceKind::Local, "", "", "tracks")
+                .unwrap()
+                .as_deref(),
+            Some("{}")
+        );
+        assert_eq!(
+            store
+                .space_view(SpaceKind::All, "", "", "tracks")
+                .unwrap()
+                .as_deref(),
+            Some("{}")
         );
     }
 

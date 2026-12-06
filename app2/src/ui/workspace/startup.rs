@@ -33,7 +33,7 @@ pub(super) struct Startup {
     waiting_for_frame: bool,
     last_route: Option<Route>,
     pending_route: Option<String>,
-    pending_space_view: Option<PendingSpaceView>,
+    pending_space_views: Vec<PendingSpaceView>,
     writer: Option<Task<()>>,
     first_action: Option<Duration>,
     #[cfg(feature = "capture")]
@@ -47,14 +47,18 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 const SHUTDOWN_LOCAL_GRACE: Duration = Duration::from_secs(7);
 
 impl Startup {
+    #[cfg(test)]
+    pub(in crate::ui) fn pending_space_view_count(&self) -> usize {
+        self.pending_space_views.len()
+    }
+
     fn pending_write(&mut self) -> Option<WorkspaceWrite> {
         self.pending_route
             .take()
             .map(WorkspaceWrite::Route)
             .or_else(|| {
-                self.pending_space_view
-                    .take()
-                    .map(WorkspaceWrite::SpaceView)
+                (!self.pending_space_views.is_empty())
+                    .then(|| WorkspaceWrite::SpaceView(self.pending_space_views.remove(0)))
             })
     }
 }
@@ -204,6 +208,11 @@ impl MainView {
         }
     }
 
+    #[cfg(test)]
+    pub(in crate::ui) fn pending_space_view_count(&self) -> usize {
+        self.workspace.startup.pending_space_view_count()
+    }
+
     pub(in crate::ui) fn persist_space_view(
         &mut self,
         key: SpaceKey,
@@ -213,10 +222,20 @@ impl MainView {
         let Ok(payload) = serde_json::to_string(&view) else {
             return;
         };
-        self.workspace.startup.pending_space_view = Some(PendingSpaceView { key, tab, payload });
+        self.workspace
+            .startup
+            .pending_space_views
+            .retain(|pending| pending.key != key || pending.tab != tab);
+        self.workspace
+            .startup
+            .pending_space_views
+            .push(PendingSpaceView { key, tab, payload });
     }
 
     pub(in crate::ui) fn capture_space_view(&mut self, cx: &Context<Self>) {
+        if !self.space_view_ready() {
+            return;
+        }
         let Some(tab) = self.music_page().library_tab() else {
             return;
         };
@@ -241,7 +260,7 @@ impl MainView {
             startup.last_route = Some(route.clone());
             startup.pending_route = Some(payload);
         }
-        if !route_changed && startup.pending_space_view.is_none() {
+        if !route_changed && startup.pending_space_views.is_empty() {
             return;
         }
         if startup.writer.is_some() {

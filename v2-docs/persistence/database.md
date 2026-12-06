@@ -252,11 +252,13 @@ journal_mode = WAL;
 | Версия | Владелец | Изменение | Статус |
 | --- | --- | --- | --- |
 | 63 | `media.musicscope-scope` | `space_view` | implemented |
-| следующий | `media.madok-wave` | audio-дескрипторы, эмбеддинги, попытки анализа, события рекомендаций | proposed |
-| далее | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
-| далее | `media.personalization` | `listening_outbox` | proposed |
+| 64–66 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
+| 67 | `media.personalization` | `listening_outbox` | proposed |
+| 68 | `media.madok-wave` | audio-дескрипторы, эмбеддинги, попытки анализа, события рекомендаций | proposed |
 
-Следующий свободный номер — 64; конкретные номера закрепляются при реализации.
+Следующий свободный номер — 64; номера 64–68 зарезервированы за указанными
+контрактами. Конкретная раскладка внутри 64–66 фиксируется ADR-014 при
+реализации.
 Изменение резервирования фиксируется здесь и в затронутой спецификации одним
 коммитом.
 

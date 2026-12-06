@@ -995,6 +995,7 @@ impl Store {
         playlists::delete_account_favorites(&transaction, provider, id)?;
         likes::delete_account_like_links(&transaction, provider, id)?;
         music::delete_account_snapshots(&transaction, provider, id)?;
+        Store::delete_account_space_views_in(&transaction, provider.as_str(), id)?;
         transaction.execute(
             "DELETE FROM collection_listening WHERE provider = ?1 AND profile_id = ?2",
             params![provider.as_str(), id],

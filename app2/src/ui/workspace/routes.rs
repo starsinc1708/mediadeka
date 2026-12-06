@@ -261,6 +261,7 @@ impl SpaceKey {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub(in crate::ui) struct SpaceView {
     pub(in crate::ui) query: String,
     pub(in crate::ui) sort: LibrarySort,

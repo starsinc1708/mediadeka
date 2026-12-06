@@ -995,6 +995,33 @@ mod tests {
     }
 
     #[test]
+    fn an_unsettled_space_view_is_not_captured() {
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut cx, |view, _, cx| {
+                show_guest_workspace(view, cx);
+                view.workspace
+                    .routes
+                    .push(Route::Library(LibraryTab::Tracks));
+                view.open_music_route(cx);
+                view.music.request.take();
+
+                view.music.collections.space_ready = false;
+                view.capture_space_view(cx);
+                assert_eq!(view.pending_space_view_count(), 0);
+
+                view.music.collections.space_ready = true;
+                view.capture_space_view(cx);
+                assert_eq!(view.pending_space_view_count(), 1);
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn switching_library_space_keeps_current_track_and_queue() {
         use crate::{
             playback::{CollectionKey, CollectionPlan, QueueEntry},

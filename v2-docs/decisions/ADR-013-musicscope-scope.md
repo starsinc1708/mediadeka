@@ -6,8 +6,11 @@ sources:
   - app2/src/music/library/index.rs
   - app2/src/state.rs
   - app2/src/storage.rs
+  - app2/src/storage/space_view.rs
+  - app2/src/storage/local_changes.rs
   - app2/src/ui/home/feeds.rs
   - app2/src/ui/workspace/routes.rs
+  - app2/src/ui/workspace/startup.rs
   - app2/src/playback.rs
   - app2/src/music/likes.rs
 depends_on:

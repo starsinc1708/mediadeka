@@ -230,6 +230,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         let tab = self.music_page().library_tab();
+        let was_ready = self.music.collections.space_ready;
         let before = tab.map(|tab| {
             (
                 tab,
@@ -245,18 +246,15 @@ impl MainView {
         self.music.collections.space_generation =
             self.music.collections.space_generation.wrapping_add(1);
         if key_changed {
+            if was_ready && let Some((tab, key, view)) = before {
+                self.persist_space_view(key, tab, view);
+            }
             let library = &mut self.music.collections;
-            library.location.query.clear();
-            library.location.sort = LibrarySort::default();
-            library.location.downloaded = false;
-            library.location.group = None;
-            self.music
-                .filter
-                .update(cx, |field, cx| field.set_text("", cx));
-        }
-        if key_changed && let Some((tab, key, view)) = before {
-            self.persist_space_view(key, tab, view);
+            library.location.scroll = Default::default();
+            library.space_ready = false;
             self.persist_workspace_route(cx);
+        } else {
+            self.music.collections.space_ready = true;
         }
         self.rebuild_active_library(cx);
         self.reset_list_prefetch(cx);

@@ -475,9 +475,9 @@ Fingerprint и similarity — отдельные механизмы, а не и�
 
 ## Миграция
 
-Схема версионируется в `MIGRATIONS` (`app2/src/storage.rs`); текущая длина —
-62. Версия 63 зарезервирована исследованием audio analysis
-(`media.madok-wave`) под `track_audio`; этот контракт занимает 64–66.
+Схема версионируется в `MIGRATIONS` (`app2/src/storage.rs`); версия 63 занята
+`space_view` (`media.musicscope-scope`). Этот контракт занимает 64–66;
+audio analysis (`media.madok-wave`) перенесён на 68.
 Единый реестр резервирований — [база данных](../persistence/database.md#резервирование-миграций).
 Порядок без big-bang:
 
