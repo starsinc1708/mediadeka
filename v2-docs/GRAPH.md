@@ -27,6 +27,8 @@ flowchart TD
     smartPlaylists[media.smart-playlists]
     recommendations[media.recommendations]
     musicScope[media.musicscope-providers]
+    musicScopeScope[media.musicscope-scope]
+    musicScopeDecision[decision.musicscope-scope]
     madokWave[media.madok-wave]
     listeningHistory[media.listening-history]
     personalization[media.personalization]
@@ -197,6 +199,19 @@ flowchart TD
     musicScope --> listeningHistory
     musicScope --> interaction
     musicScope --> database
+    musicScopeScope --> musicScope
+    musicScopeScope --> provider
+    musicScopeScope --> navigation
+    musicScopeScope --> model
+    musicScopeScope --> recommendations
+    musicScopeScope --> database
+    musicScopeDecision --> musicScopeScope
+    musicScopeDecision --> musicScope
+    musicScopeDecision --> provider
+    musicScopeDecision --> navigation
+    musicScopeDecision --> model
+    musicScopeDecision --> recommendations
+    musicScopeDecision --> database
     madokWave --> recommendations
     madokWave --> library
     madokWave --> database

@@ -1,0 +1,524 @@
+---
+id: media.musicscope-scope
+status: proposed
+type: architecture
+sources:
+  - app2/src/model/provider.rs
+  - app2/src/model/playlist.rs
+  - app2/src/providers.rs
+  - app2/src/providers/playlist_edit.rs
+  - app2/src/providers/downloads.rs
+  - app2/src/music/library.rs
+  - app2/src/music/library/index.rs
+  - app2/src/music/likes.rs
+  - app2/src/music/recommendations/radio.rs
+  - app2/src/music/page_cache.rs
+  - app2/src/state.rs
+  - app2/src/state/transitions.rs
+  - app2/src/state/recovery.rs
+  - app2/src/ui/login.rs
+  - app2/src/ui/home/feeds.rs
+  - app2/src/ui/home/sources.rs
+  - app2/src/ui/workspace/routes.rs
+  - app2/src/ui/workspace/startup.rs
+  - app2/src/ui/music.rs
+  - app2/src/ui/music/collections/filters.rs
+  - app2/src/storage.rs
+  - app2/src/storage/history.rs
+  - app2/src/storage/home_cache.rs
+  - app2/src/storage/workspace.rs
+  - app2/src/storage/collection_layout.rs
+  - app2/src/storage/collection_listening.rs
+  - app2/src/storage/pins.rs
+  - app2/src/storage/catalog_identity.rs
+  - app2/src/storage/likes.rs
+  - app2/src/storage/local_changes.rs
+  - app2/src/storage/smart_playlists.rs
+  - app2/src/playback.rs
+  - app2/src/playback/queue_resume.rs
+  - app2/src/playback/capabilities.rs
+depends_on:
+  - media.musicscope-providers
+  - integrations.provider-contract
+  - gui.navigation
+  - architecture.model
+  - media.recommendations
+  - persistence.database
+used_by: []
+related:
+  - decision.musicscope-scope
+  - media.listening-history
+  - media.smart-playlists
+  - media.desktop-sound
+  - media.local-library
+---
+
+# MusicScope: пространство, аккаунт и навигация
+
+## Responsibility
+
+Единый контракт пространства MusicScope: какие пространства существуют, что
+является их долговечным ключом, чем пространство владеет и как оно меняется.
+Документ не добавляет экраны и не описывает новые API площадок.
+
+Разделяются четыре независимых понятия: пространство аккаунта (что показывает
+главная), пространство контента (что выбрано в медиатеке), назначения записи
+(метаданные, аудио, вывод, действие) и владелец фоновой задачи.
+
+## Пространства
+
+**Пространство аккаунта** — одно на окно: `ActiveSession` в `app2/src/state.rs`.
+Это либо гостевая главная YouTube Music, либо один профиль площадки.
+
+**Пространство контента** — долговечный ключ `Scope` в
+`app2/src/music/library/index.rs`: `Local` или `Provider { provider, profile }`.
+Он не равен пространству аккаунта: медиатека может показывать другой профиль
+или локальные файлы, пока главная показывает выбранный аккаунт.
+
+| Форма | Смысл | Представление в коде | Активное пространство | Назначение записи |
+| --- | --- | --- | --- | --- |
+| All | Объединение локальных файлов и всех профилей | пустой `Vec<Scope>` (`sources.is_empty()`) в `LibraryLocation`; отсутствие фильтра на главной | Нет | Нет |
+| Provider | Все профили одной площадки как один вид | `Option<ProviderId>` чипа главной в `app2/src/ui/home/sources.rs`; `SmartSource::Provider` в `app2/src/storage/smart_playlists.rs` | Нет, разрешается в конкретный профиль или остаётся видом | Нет |
+| Profile | Один профиль площадки | `Scope::Provider { provider, profile }`; `ActiveSession::Account`; `FeedSource` | Да | Да, только этот профиль |
+| Local | Локальные файлы и локальные плейлисты | `Scope::Local`; `PlaylistKey::Local` | Да | Только локальное хранилище |
+| Custom | Именованный набор источников | не вводится | — | — |
+
+Правила:
+
+- `All` — вид для чтения. Пустой список `Scope` означает все источники
+  (`LibraryRow::entry` и SQL-проекция в `app2/src/music/library/index.rs`).
+  `All` не может быть целью записи, лайка, потока или очереди.
+- `Provider` — вид, а не ключ. Чип главной фильтрует полки по площадке и
+  скрывает профили внутри одной площадки; это допустимо для отображения, но
+  идентичность объектов остаётся профильной. `ProviderId::is_profile_scoped`
+  в `app2/src/model/provider.rs` и правило `ObjectRef` из
+  [доменной модели](../architecture/model.md) запрещают объединять объекты
+  Jellyfin и OpenSubsonic между профилями.
+- `Profile` — единственная форма, которая одновременно является пространством
+  аккаунта и пространством контента.
+- `Local` не является `ProviderId`: у него нет credentials, сети, площадочных
+  лайков и назначений плейлистов.
+- `Custom` не вводится. Произвольный набор уже выражается `Vec<Scope>` в
+  пределах сеанса, а сохраняемые наборы — правилами умных плейлистов
+  (`SmartSource::{Any, Local, Provider}`). Именованный ручной набор не имеет
+  потребителя и добавил бы сущность хранения без сценария. Если он понадобится,
+  расширение делается вариантом `Scope::Custom(id)` и отдельными таблицами
+  набора; сейчас это не проектируется.
+
+## Contracts
+
+Существующие типы:
+
+```rust
+pub(crate) enum ActiveSession {
+    Guest,
+    Account {
+        provider: ProviderId,
+        profile: Profile,
+        capabilities: Capabilities,
+    },
+}
+
+pub(crate) enum Scope {
+    Local,
+    Provider { provider: ProviderId, profile: String },
+}
+
+pub(crate) struct FeedSource {
+    pub provider: ProviderId,
+    pub profile: Option<String>,
+}
+
+pub(crate) struct Capabilities {
+    pub home: bool,
+    pub profile_selection: bool,
+    pub device_code: bool,
+}
+```
+
+Предлагаемые добавления (proposed, без хранения):
+
+```rust
+impl ActiveSession {
+    pub(crate) fn scope(&self) -> Option<Scope>;
+    pub(crate) fn space_capabilities(&self) -> SpaceCapabilities;
+}
+
+pub(crate) enum SpaceSupport {
+    Yes,
+    No,
+    Unknown,
+}
+
+pub(crate) struct SpaceCapabilities {
+    pub home: SpaceSupport,
+    pub track_radio: SpaceSupport,
+    pub like_write: SpaceSupport,
+    pub playlist_append: SpaceSupport,
+    pub original_download: SpaceSupport,
+    pub profile_selection: bool,
+    pub device_code: bool,
+}
+
+pub(crate) enum SpaceKind {
+    All,
+    Local,
+    Profile,
+}
+```
+
+`SpaceKind` принадлежит слою хранения и отличает вид `All` от `Local` на
+уровне ключа `space_view`; в UI выбор источника остаётся `Option<Scope>`.
+
+`ActiveSession::scope` возвращает `None` для гостя: у гостевой главной нет
+профиля и нет долговечного `Scope`. Гость не становится `Scope::Local`.
+
+`SpaceCapabilities` вычисляется из действующих гейтов и не сохраняется:
+сохранённые `Capabilities` в `account` описывают только вход и профиль.
+
+## Capabilities
+
+| Поле | Источник истины | Текущее значение |
+| --- | --- | --- |
+| `home` | `Capabilities.home` (`app2/src/providers.rs`) | `true` для всех сессий |
+| `track_radio` | `music::recommendations::radio::has_track_radio` | Spotify, Яндекс Музыка, SoundCloud |
+| `like_write` | `music::likes::destinations_for_recordings` | все профили, кроме OpenSubsonic |
+| `playlist_append` | `providers::playlist_edit::supports_append` | Spotify, Яндекс Музыка, YouTube Music, Jellyfin |
+| `original_download` | `providers::downloads::PROVIDERS` | Jellyfin, SoundCloud |
+| `profile_selection` | `Capabilities.profile_selection` | YouTube Music |
+| `device_code` | `Capabilities.device_code` | Яндекс Музыка, Jellyfin |
+
+Правила:
+
+- `SpaceSupport::Yes` ставится только при наличии проверяющего гейта в коде.
+  Возможность, не подтверждённая кодом, остаётся `Unknown`, а не `Yes`.
+- Фактическая доступность уточняется в момент действия: `writable` проверяет
+  владельца и права плейлиста, `StreamOffer` — конкретный трек. Эти проверки не
+  заменяются флагом пространства.
+- Умный плейлист и рекомендации используют свои гейты
+  ([рекомендации](recommendations.md), [умные плейлисты](smart-playlists.md)),
+  а не `SpaceCapabilities`.
+- Серверная история, радио и рекомендации Jellyfin/OpenSubsonic отсутствуют в
+  коде и не объявляются возможными. Границы — в
+  [матрице провайдеров](musicscope-providers.md).
+
+## Назначения записи
+
+Четыре привязки независимы и не выводятся одна из другой.
+
+| Назначение | Ключ | Где в коде |
+| --- | --- | --- |
+| Метаданные | `PlaylistKey::{Source, Station}` и `LikeIdentity { provider, profile, id }` | `app2/src/model/playlist.rs`, `app2/src/music/likes.rs` |
+| Аудио | `SoundSource`, `SoundStarted`, `CachedAudio.owner` | `app2/src/playback.rs`, `app2/src/storage/sound_cache.rs` |
+| Вывод | `PlaybackMode::{Internal, External}`, `PlaybackCapabilities` | `app2/src/playback/capabilities.rs`, `app2/src/playback.rs` |
+| Действие | `likes::Destination { provider, profile, state }`, `playlist_edit::writable` | `app2/src/music/likes.rs`, `app2/src/providers/playlist_edit.rs` |
+
+- Метаданные очереди сохраняют исходную запись и профиль. Аудио может прийти из
+  другого профиля или из кэша; `ListeningCheckpoint` хранит `account` и
+  `metadata_account` раздельно (`app2/src/playback.rs`). Правило — ADR-009.
+- Назначение действия всегда конкретно: локальное хранилище либо один профиль
+  площадки. `All` и `Provider` не попадают в `Destination` и в `writable`.
+- Вывод принадлежит плееру, а не пространству: смена пространства не меняет
+  устройство, громкость, эквалайзер и режим Soloist/DLNA.
+
+## Ключи хранения
+
+Долговечный ключ пространства — `(provider, profile_id)`. Локальное
+пространство кодируется пустой парой `('', '')`, как уже принято в
+`listening_history`, `pinned_object` и `collection_listening`.
+
+| Данные | Ключ | Таблица |
+| --- | --- | --- |
+| Привязка профиля | `(provider, profile_id)` | `account` |
+| Активный профиль площадки | `provider` | `account_source` |
+| Активное пространство аккаунта | одна строка | `startup` |
+| Снимок главной | `(kind, provider, profile_id)` | `home_cache` |
+| Журнал прослушивания | `(provider, profile_id)` | `listening_history` |
+| Прогресс коллекции | `(kind, provider, profile_id, collection_id)` | `collection_listening` |
+| Закреплённые объекты | `(kind, provider, profile_id, object_id)` | `pinned_object` |
+| Снимки каталога | `(provider, profile_id, region, slot)` | `music_snapshot` |
+| Идентичность каталога | `provider` + `profile_scope` + `identity_scope` | `catalog_binding` |
+| Владелец аудиокэша | `(provider, profile_id)` | `sound_cache_origin` |
+| Последний маршрут | одна строка, без пространства | `workspace_route` |
+
+Правила:
+
+- Фильтры медиатеки (`query`, `sources`, `sort`, `downloaded`, `group`) входят
+  в `LibraryLocation` и `PageState` записи истории навигации
+  (`app2/src/ui/workspace/routes.rs`). Они восстанавливаются при «Назад/Вперёд»
+  в пределах сеанса. После перезапуска сохраняется только `Route`
+  (`persist_workspace_route` в `app2/src/ui/workspace/startup.rs`,
+  `routes.restore` создаёт новое состояние по умолчанию). Межсеансовое
+  хранение фильтров по ключу пространства — шаг миграции, а не текущее
+  поведение.
+- История навигации (`Routes`) не привязана к пространству: смена пространства
+  не очищает стек «Назад/Вперёд» и не подменяет записи.
+- Журнал прослушивания уже привязан к профилю строкой. Фильтр журнала по
+  пространству — запрос по существующим колонкам, а не второй журнал.
+- Глобальными остаются настройки, не описывающие контент пространства:
+  оформление (`appearance`), язык (`interface_language`), плотность и колонки
+  (`track_density`), вид коллекций (`collection_layout`), звук
+  (`sound_preferences`), правая панель (`right_panel`), значения лайка по
+  умолчанию (`like_destinations`) и «Антислоп». Запрет загрузки звука
+  (`sound_download_disabled`) задан по площадке, а не по профилю. Их не нужно
+  переводить на ключ пространства без отдельного сценария.
+- `LibraryLocation.sources` — список, но текущий выбор источника в интерфейсе
+  одиночный (`sources.first()` в
+  `app2/src/ui/music/collections/filters.rs`). Несколько `Scope` остаются
+  допустимыми для проекции и будущего явного набора.
+
+## Смена пространства
+
+Состояния:
+
+```text
+Idle(space) --switch(target)--> Pending(target)   // space остаётся активным
+Pending(target) --session ok + binding ok + commit--> Idle(target)
+Pending(target) --failure/cancel--> Idle(space) + issue
+```
+
+Правила:
+
+1. Новое пространство не устанавливается до успешной смены. При
+   `Intent::SwitchAccount` показывается предварительное состояние прежней
+   главной, а строка `startup` меняется только внутри финальной транзакции.
+   Проверки: `State::home_view`/`set_home_preview` в `app2/src/state.rs`,
+   `select_account_binding` и `commit_if_current` в `app2/src/storage.rs`.
+2. Смена сначала восстанавливает сессию и проверяет привязку, затем активирует
+   профиль. Ошибка, отмена или исчезнувший профиль оставляют прежнее
+   пространство и показывают проблему (`switch_issue`).
+3. Подключение нового аккаунта тоже может менять пространство. При
+   `Startup::Welcome` или отсутствующей строке `startup` новый профиль
+   активируется; при активном аккаунте сохраняется текущий, при госте остаётся
+   гость (`save_account`, `AccountWrite::Connect`, `app2/src/storage.rs`).
+   Отключение активного профиля в той же транзакции выбирает первый оставшийся
+   аккаунт или гостя.
+4. Смена пространства не меняет очередь и текущую запись. Очередь
+   восстанавливается отдельно (`queue_resume` в
+   `app2/src/storage/queue_resume.rs`), а удаление записей профиля выполняется
+   только явным отключением (`Store::delete_queue_account`).
+5. Смена не добавляет новый источник в фильтры медиатеки и не сбрасывает
+   фильтры другого пространства. Фильтры, ссылающиеся на отозванный профиль,
+   снимаются по правилам [навигации](../gui/navigation.md).
+6. Во время ожидания нельзя писать настройки, кэш и историю от имени целевого
+   пространства: у него ещё нет подтверждённой привязки.
+7. Смена выбранного источника в медиатеке — локальное изменение вида. Она не
+   трогает `startup`, credentials и очередь; перестраивается только проекция.
+
+## Владение асинхронными задачами
+
+| Поверхность | Владелец | Ключ | Смена пространства | Удаление или отзыв профиля |
+| --- | --- | --- | --- | --- |
+| Лента главной | `Feeds` | `FeedSource { provider, profile }` | Снимок и задача прежнего активного источника сохраняются; новый активный источник перезагружается | `Feeds::retain` удаляет источник и отменяет его задачу (`Drop for Job`) |
+| Страница каталога | `PageQuery` | `Account` + `ObjectRef` + регион | Кэш страницы переиспользуется по ключу | Снимок и привязка профиля инвалидируются |
+| Медиатека | `run_job` (`app2/src/ui/music.rs`) | одно задание над всеми аккаунтами и локальными файлами | Не отменяется: это агрегат, а не пространство | Отозванные строки снимаются после нового снимка |
+| Поиск | `search_cache` | запрос и поколение | Не зависит от активного пространства | Инвалидация по аккаунту |
+| Проигрывание | воркер плеера | очередь и поколение | Не отменяется | Отключение удаляет записи профиля; воспроизведение из отозванного источника завершается ошибкой |
+
+Правила:
+
+- Результат применяется, только если владелец задачи всё ещё актуален:
+  совпадают источник, поколение или ключ отмены. Это уже действует для лент,
+  страниц и поиска.
+- Для ещё не подтверждённого целевого пространства задача не запускается.
+- Отмена и устаревший результат не меняют состояние другого пространства.
+- Пределы параллелизма остаются у пулов
+  [исполнителей](../runtime/executors.md); пространство не создаёт свой пул.
+
+## Сценарии
+
+| Сценарий | Ожидаемое поведение | Основание в коде |
+| --- | --- | --- |
+| Переключение Spotify A → Яндекс Музыка | Показывается превью прежней главной; после восстановления и проверки привязки активируется Яндекс; до коммита `startup` не меняется | `State::begin_account`, `select_account_binding`, `select_existing_account` |
+| Переключение на отсутствующий профиль | Прежняя главная остаётся, выставляется `switch_issue`; активное пространство не меняется | `app2/src/state/tests.rs` (сценарий отказа переключения) |
+| Повторный вход в тот же профиль | Ротация гранта и повторная сверка привязки; смена пространства не нужна | [Авторизация](../integrations/authentication.md) |
+| Гость → аккаунт YouTube Music | Гостевой снимок остаётся до коммита; ключ кэша меняется с `guest` на `account` | `CacheScope` в `app2/src/storage/home_cache.rs` |
+| Аккаунт → гость | Активный профиль снимается в транзакции; очередь не очищается | `use_guest`, `home_after_account_change` |
+| Отключение активного профиля | В той же транзакции выбирается первый оставшийся аккаунт или гость; записи очереди этого профиля удаляются | `disconnect_account`, `delete_queue_account` |
+| Отзыв профиля во время работы | Строки, счётчики и ожидающие чтения прежнего снимка снимаются; профиль исключается из выбранных источников; позиция ждёт безопасной замены | [Навигация](../gui/navigation.md), `replace_connection_feed` |
+| Переключение на `Local` в медиатеке | Сеть не вызывается; локальные строки доступны сразу; при выборе не-`Local` группировка сбрасывается | `app2/src/music/library/index.rs`, `filters.rs` |
+| Изменение фильтра источника | Перестраивается локальная проекция без сетевой задачи; старые окна отбрасываются | `change_library_filters`, `LibraryGeneration` |
+
+Восстановление:
+
+| Ситуация | Поведение |
+| --- | --- |
+| Запуск приложения | `startup` задаёт пространство аккаунта, `workspace_route` — маршрут; очередь восстанавливается отдельно |
+| Активный профиль отсутствует или отозван | `prepare_route` и `home_after_account_change` переводят на оставшийся аккаунт, гостя или приветствие |
+| Фильтры после перезапуска | Сейчас сбрасываются вместе с `PageState`; после шага миграции читаются по ключу выбранного источника, при отсутствии строки — значения по умолчанию. Последний выбранный источник пока не восстанавливается |
+| Смена пространства при играющем треке | Трек и очередь не меняются; новый источник влияет только на последующие запуски |
+
+## Migration plan
+
+Переиспользуется без изменения схемы:
+
+- `account`, `account_source`, `startup` — идентичность и активное пространство.
+- `home_cache`, `listening_history`, `collection_listening`, `pinned_object`,
+  `music_snapshot`, `catalog_binding`, `sound_cache_origin` — уже содержат
+  `provider` и `profile_id` в нужной форме.
+- `workspace_route` остаётся маршрутом без фильтров.
+- Глобальные таблицы настроек не переводятся на ключ пространства.
+
+Добавляется:
+
+`space_view` занимает версию 68 по
+[реестру миграций](../persistence/database.md#резервирование-миграций): 63 —
+audio analysis, 64–66 — каноническая идентичность, 67 — очередь персонализации.
+Миграция аддитивная, backfill не нужен, откат — удалить таблицу.
+
+```sql
+CREATE TABLE space_view (
+    scope_kind TEXT NOT NULL CHECK (scope_kind IN ('all', 'local', 'profile')),
+    provider TEXT NOT NULL,
+    profile_id TEXT NOT NULL,
+    tab TEXT NOT NULL CHECK (tab IN ('tracks', 'albums', 'artists', 'playlists')),
+    payload TEXT NOT NULL,
+    CHECK ((scope_kind IN ('all', 'local') AND provider = '' AND profile_id = '') OR
+           (scope_kind = 'profile' AND provider <> '' AND profile_id <> '')),
+    PRIMARY KEY (scope_kind, provider, profile_id, tab)
+) STRICT;
+```
+
+- Ключ строки — текущий выбор источника медиатеки: `All` (`scope_kind = 'all'`),
+  `Local` (`'local'`) или один профиль (`'profile'`). `All` и `Local` различаются
+  `scope_kind`, а не пустой парой. В UI выбор уже выражается `Option<Scope>`:
+  `None` — `All`, `Some(Local)`, `Some(Provider)`.
+- `payload` — JSON `SpaceView`: `query`, `sort`, `downloaded`, `group`.
+  `sources` не входит в payload: выбранный источник сам является ключом.
+  Позиция строки (`LibraryScroll.row`) остаётся в памяти истории навигации.
+- `SpaceView` объявляется рядом с `LibraryLocation` в
+  `app2/src/ui/workspace/routes.rs`; `LibrarySort` и `LibraryGroup` получают
+  стабильные serde-имена. `Scope` в payload не входит, поэтому serde для него не
+  обязателен.
+- Запись идёт через единый журнал
+  `app2/src/storage/local_changes.rs::LocalChange`, чтобы закрытие приложения
+  дожидалось пользовательской записи; одноимённый тип
+  `app2/src/playlist/library.rs` к пространству не относится. Добавляется
+  вариант
+  `LocalChange::SpaceView { kind: SpaceKind, provider, profile_id, tab, payload }`;
+  чтение — через
+  `Store::space_view(kind, provider, profile_id, tab) -> Option<String>`
+  без UI-типов в `storage`.
+- Запись выполняется при уходе со страницы, смене источника и с задержкой после
+  изменения фильтра, а не на каждый символ поиска.
+- Индекс `listening_history(provider, profile_id, started DESC)` добавляется
+  только вместе с фильтром журнала по пространству.
+
+Порядок без big-bang:
+
+1. Контракт и ADR (этот документ).
+2. Читающие помощники: `ActiveSession::scope` и `SpaceCapabilities`; перевод
+   существующих гейтов интерфейса на них без изменения схемы и поведения.
+3. Явные ключи владельцев задач: лента — `FeedSource`, страница — `Account` и
+   объект, агрегат — `All`; проверки устаревшего результата.
+4. Таблица `space_view`, `LocalChange::SpaceView`, чтение с fallback на
+   значения по умолчанию при выборе источника. Существующая установка получает
+   прежнее поведение: строк нет — фильтры сбрасываются, как сейчас. Последний
+   выбранный источник после перезапуска пока не восстанавливается: это отдельное
+   решение, не входящее в шаг.
+5. Очистка `space_view` и связанных строк при явном отключении профиля; при
+   отзыве строки сохраняются для повторного входа того же профиля.
+6. Необязательный фильтр журнала по пространству с новым индексом.
+7. `Provider`-агрегат медиатеки и `Custom` не входят в эту миграцию.
+
+Обратная совместимость:
+
+- Миграция только добавляет таблицу и вариант `LocalChange`; существующие
+  колонки и ключи не меняются.
+- `Scope` не входит в `SpaceView` и не сериализуется: ключ уже хранится парой
+  `provider` и `profile_id`.
+- Старые снимки, история и кэш читаются по прежним правилам.
+- Откат ограничен удалением новых строк и таблицы; данные аккаунтов не
+  затрагиваются.
+
+## Invariants
+
+- Активное пространство аккаунта — ровно один `ActiveSession`; активное
+  пространство контента — `Local` или один `Scope::Provider`.
+- `All`, `Provider` и `Custom` не являются целью записи, аудио, лайка или
+  плейлиста.
+- Смена пространства не меняет играющий трек и очередь. Очередь меняют только
+  действия пользователя и явное отключение профиля.
+- Новое пространство не устанавливается до успешного восстановления и коммита;
+  при ошибке остаётся прежнее.
+- Контентные кэши, снимки каталога, история и проекции принадлежат ключу
+  `(provider, profile_id)`; локальные — пустой паре. Снимок главной использует
+  `CacheScope` и для гостя хранит `kind = 'guest'`.
+- Метаданные, аудио, вывод и действие имеют независимые привязки.
+- `SpaceSupport::Yes` не обещает возможность без гейта в коде; `Unknown` не
+  показывается как доступное.
+- Задача применяет результат только к своему владельцу и поколению.
+- `Provider`-вид не объединяет профильные идентичности Jellyfin и OpenSubsonic.
+
+## Data Flow
+
+```mermaid
+flowchart LR
+    Startup[startup] --> Active[ActiveSession]
+    Account[account / account_source] --> Active
+    Active --> Home[Главная]
+    Accounts[accounts] --> FeedJob[Feeds по FeedSource]
+    Filters[LibraryLocation · Vec Scope] --> Projection[SQL-проекция]
+    Accounts[accounts] --> Projection
+    Local[(Локальные файлы)] --> Projection
+    Queue[Очередь] --> Resolve[Выбор аудио]
+    Resolve --> Output[Вывод]
+    Projection --> Queue
+    History[(listening_history)] --> HistoryView[Журнал]
+```
+
+## Dependencies
+
+- Провайдеры и профили — [контракт провайдеров](../integrations/provider-contract.md)
+- Матрица источников — [провайдеры MusicScope](musicscope-providers.md)
+- Маршруты и история — [навигация](../gui/navigation.md)
+- Идентификаторы и `ObjectRef` — [доменная модель](../architecture/model.md)
+- Хранение — [база данных](../persistence/database.md)
+- Рекомендации — [рекомендации](recommendations.md)
+
+## Consumers
+
+Потребители контракта появятся при реализации шагов миграции: главная,
+медиатека, поиск, настройки источников, журнал и задачи. Сейчас `used_by`
+пуст, спецификация не подключена к графу как зависимость.
+
+## Implementation
+
+- `app2/src/music/library/index.rs` — `Scope`, проекция и `EntryKey`.
+- `app2/src/state.rs` — `ActiveSession`, `HomeView`, `CacheScope`.
+- `app2/src/storage.rs` — `startup`, `account_source`, транзакции смены.
+- `app2/src/ui/workspace/routes.rs` — `Route`, `LibraryLocation`, `PageState`.
+- `app2/src/ui/home/feeds.rs` — владение лентами и отмена.
+- `app2/src/music/likes.rs`, `app2/src/providers/playlist_edit.rs` — назначения.
+- `app2/src/playback.rs` — очередь и независимые привязки.
+
+## Constraints
+
+- Пространство не вводит отдельный экран или отдельный пул.
+- Ключ пространства не включает пользовательское имя профиля: только
+  `provider` и `profile_id`.
+- `Provider`-вид не используется для записи, идентичности и аудио.
+- Глобальные настройки не переименовываются в пространственные без сценария.
+- `space_view` не хранит позицию прокрутки и содержимое очереди.
+
+## Open Questions / Not verified
+
+- Переключение на второй профиль той же площадки, отсутствующий в
+  `account_source`, по коду завершается отказом `select_account_binding`;
+  доступность такого выбора в интерфейсе — NOT VERIFIED.
+- Метки источников медиатеки показывают только название площадки
+  (`scope_label`), поэтому два профиля Jellyfin неразличимы в списке;
+  необходимость подписи профиля — NOT VERIFIED.
+- Чтение каталога и плейлистов гостевым YouTube Music без аккаунта —
+  NOT VERIFIED; подтверждена только гостевая главная.
+- Восстановление позиции строки и последнего выбранного источника после
+  перезапуска — проектное требование, не текущее поведение; шаг 4 хранит только
+  вид источника.
+- Серверная история и серверные рекомендации у Jellyfin, OpenSubsonic и
+  Яндекс Музыки — NOT VERIFIED; в коде вызовов нет.
+
+## Verification boundary
+
+Проверен только код `origin/main` `0352601b` и существующие спецификации.
+Сборки и тесты не запускались: утверждения о поведении следуют из чтения кода
+и существующих тестовых сценариев, а не из прогона.
