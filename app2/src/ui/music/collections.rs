@@ -215,16 +215,12 @@ impl MainView {
             PageState::Library(location) => location.clone(),
             _ => LibraryLocation::default(),
         };
-        let count = location.sources.len();
-        location.sources.retain(|scope| match scope {
+        location.retain_current_sources(|scope| match scope {
             Scope::Local => true,
             Scope::Provider { provider, profile } => {
                 self.library_profile_is_current(*provider, profile)
             }
         });
-        if location.sources.len() != count {
-            location.scroll = Default::default();
-        }
         self.music.filter.update(cx, |field, cx| {
             field.set_text(&location.query, cx);
             field.set_placeholder(crate::tr!("library.search"), cx);
@@ -305,6 +301,7 @@ impl MainView {
             _ => Default::default(),
         };
         self.music.collections.init(location, cx);
+        self.music.collections.space_ready = self.music.collections.location.ready;
         self.music.collections.library_pages = Some(Default::default());
         self.load_music_collections(LibraryTab::Tracks, cx);
         self.rebuild_active_library(cx);

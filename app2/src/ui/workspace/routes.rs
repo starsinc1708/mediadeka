@@ -218,6 +218,17 @@ pub(in crate::ui) struct LibraryLocation {
     pub(in crate::ui) ready: bool,
 }
 
+impl LibraryLocation {
+    pub(in crate::ui) fn retain_current_sources(&mut self, keep: impl FnMut(&Scope) -> bool) {
+        let count = self.sources.len();
+        self.sources.retain(keep);
+        if self.sources.len() != count {
+            self.scroll = Default::default();
+            self.ready = false;
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::ui) struct SpaceKey {
     pub(in crate::ui) kind: SpaceKind,
@@ -926,6 +937,29 @@ mod tests {
             ]),
             SpaceKey::all()
         );
+    }
+
+    #[test]
+    fn stripping_a_source_invalidates_readiness_and_scroll() {
+        let mut location = LibraryLocation {
+            sources: vec![Scope::Provider {
+                provider: ProviderId::Jellyfin,
+                profile: "revoked".into(),
+            }],
+            scroll: LibraryScroll {
+                offset: ListOffset {
+                    item_ix: 7,
+                    offset_in_item: gpui::px(2.),
+                },
+                row: None,
+            },
+            ready: true,
+            ..LibraryLocation::default()
+        };
+        location.retain_current_sources(|scope| !matches!(scope, Scope::Provider { .. }));
+        assert!(location.sources.is_empty());
+        assert!(!location.ready);
+        assert_eq!(location.scroll.offset.item_ix, 0);
     }
 
     #[test]
