@@ -47,6 +47,10 @@ Linear и технический GitHub Issue при наличии, приор�
 отсутствии создаётся новый ключ с минимальными правами.
 [Настройка доступа к API](https://linear.app/developers/graphql#personal-api-keys).
 
+2026-12-07 доступ повторно подтверждён: credential `Mediadeka.Linear` прочитан
+локально, workspace и 11 проектов Mediadeka доступны, TIM-28 обновлён
+результатами PR #91 без закрытия внешних критериев.
+
 ## Трансляция музыки на телевизор
 
 [Issue #2](https://github.com/starsinc1708/mediadeka/issues/2) · Ближайшая функция дорожной карты.
