@@ -43,6 +43,7 @@ flowchart TD
     baseline[quality.performance-baseline]
     testing[quality.testing-strategy]
     provenance[quality.artifact-provenance]
+    visualMatrix[quality.visual-matrix]
     orchestration[quality.agent-orchestration]
     userActions[quality.user-actions]
     directive[quality.engineering-directive]
@@ -167,6 +168,8 @@ flowchart TD
     gates --> baseline
     gates --> testing
     gates --> interaction
+    visualMatrix --> gates
+    visualMatrix --> testing
     directive -.-> gates
     provenance --> directive
     provenance --> gates
