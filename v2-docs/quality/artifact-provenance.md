@@ -70,12 +70,20 @@ Set-Location (Join-Path $worktree 'app2')
 cargo xtask quality --docs
 
 $binary = Join-Path $env:CARGO_TARGET_DIR 'debug\xtask.exe'
-& (Join-Path $worktree 'scripts\Get-BinaryProvenance.ps1') `
+pwsh -NoProfile -File (Join-Path $worktree 'scripts\Get-BinaryProvenance.ps1') `
     -Binary $binary `
+    -TargetDir $env:CARGO_TARGET_DIR `
     -Features '' `
     -CargoProfile 'dev' `
+    -ExpectedSha256 '<ранее записанный SHA-256>' `
     -OutputFile (Join-Path $env:CARGO_TARGET_DIR 'acceptance\artifact-provenance.json')
 ```
+
+Скрипт совместим с PowerShell 7 (`pwsh`) и Windows PowerShell 5.1; сообщения
+скрипта ASCII, вывод — UTF-8 без BOM. Переданный `-ExpectedSha256` сохраняется
+в `binary.expectedSha256`, поэтому JSON объясняет результат
+`checks.sha256MatchesRecorded` без внешнего контекста. Без параметра поле
+равно `null`.
 
 Проверка воспроизводима в смысле повторного чтения: повторный запуск скрипта
 на том же неизменённом файле даёт тот же `binary.sha256`. Пересборка создаёт
@@ -107,21 +115,27 @@ $binary = Join-Path $env:CARGO_TARGET_DIR 'debug\xtask.exe'
 
 ## Evidence
 
-Фактический прогон 2026-12-06 в `C:\git\wt-TIM-51`:
+Две сборки одного и того же исходника в `C:\git\wt-TIM-51`:
 
-- Коммит: `5116d5c209dfb6a98d0e64897d2a61ead21416c6`, дерево чистое.
-- Target: `C:\git\wt-TIM-51\app2\target`.
-- Бинарь: `app2\target\debug\xtask.exe`, 1 931 776 байт,
-  записан `2026-12-06T13:28:13.4411289Z`.
-- SHA-256: `7020C39DAB6AF2CABFB15570472722529D3FF78E8E51CE5F1FA83617EF5932C7`.
-- JSON: `app2\target\acceptance\artifact-provenance.json`.
-- Пересборка после `cargo clean -p xtask` из того же исходника дала другой
-  SHA-256, чем предыдущая сборка (`F6F0D722…E2615D`): содержимое бинаря не
-  бит-воспроизводимо между сборками.
+| Сборка | Артефакт | SHA-256 | Записан |
+| --- | --- | --- | --- |
+| A | `app2\target\acceptance\xtask-build-a.exe` | `7020C39DAB6AF2CABFB15570472722529D3FF78E8E51CE5F1FA83617EF5932C7` | `2026-12-06T13:28:13.4411289Z` |
+| B | `app2\target\acceptance\xtask-build-b.exe` | `BF6BF309C291E2D3F0A25B54B109C451E48D2CE585349854A4FF816CD70AB601` | `2026-12-06T14:07:32Z` |
 
-SHA и время записи также продублированы в [WORK-STATUS](../WORK-STATUS.md)
-вместе со ссылкой на коммит и путём к JSON. Документ не дублирует изменяемые
-числа для других прогонов.
+- JSON: `app2\target\acceptance\artifact-provenance-a.json` и
+  `artifact-provenance-b.json`. В обоих `binary.expectedSha256` совпадает с
+  `binary.sha256`, `checks.sha256MatchesRecorded = true`.
+- Сборка B выполнена после `cargo clean -p xtask` из той же ревизии, что и A.
+  Полные SHA-256 различаются: содержимое бинаря не бит-воспроизводимо между
+  сборками. Значение идентифицирует конкретный файл, а не повторяемую сборку.
+- Копии бинарей сохранены рядом с JSON, поэтому оба хеша проверяемы после
+  пересборки. Каталог `app2\target` не входит в Git.
+- На ревизии `6d48d343` (позже A и B) `checks.binaryNotOlderThanCommit = false`
+  для обоих файлов: они собраны до коммита handoff. Это ожидаемо и не
+  подтверждает включение более поздних изменений.
+
+SHA, время записи и статус CI также продублированы в
+[WORK-STATUS](../WORK-STATUS.md) вместе со ссылкой на коммит и путями к JSON.
 
 ## Constraints
 

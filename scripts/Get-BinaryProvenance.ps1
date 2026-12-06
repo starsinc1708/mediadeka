@@ -18,9 +18,10 @@ if ([string]::IsNullOrWhiteSpace($TargetDir)) {
     $TargetDir = $env:CARGO_TARGET_DIR
 }
 if ([string]::IsNullOrWhiteSpace($TargetDir)) {
-    throw 'Укажите -TargetDir или CARGO_TARGET_DIR этого worktree.'
+    throw 'Specify -TargetDir or CARGO_TARGET_DIR for this worktree.'
 }
 $targetPath = [System.IO.Path]::GetFullPath($TargetDir)
+$targetExists = Test-Path -LiteralPath $targetPath -PathType Container
 $binaryExists = Test-Path -LiteralPath $binaryPath -PathType Leaf
 $binaryInsideTarget = $binaryPath.StartsWith($targetPath.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase)
 $targetInsideWorktree = $targetPath.StartsWith($repositoryRoot.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase)
@@ -66,8 +67,10 @@ $record = [ordered]@{
         length = $binaryLength
         lastWriteTimeUtc = if ($null -ne $binaryLastWriteUtc) { $binaryLastWriteUtc.ToString('o') } else { $null }
         sha256 = $sha256
+        expectedSha256 = if ([string]::IsNullOrWhiteSpace($ExpectedSha256)) { $null } else { $ExpectedSha256 }
     }
     checks = [ordered]@{
+        targetExists = $targetExists
         binaryInsideTarget = $binaryInsideTarget
         targetInsideWorktree = $targetInsideWorktree
         sha256MatchesRecorded = $sha256Matches
