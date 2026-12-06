@@ -45,7 +45,7 @@ Issues и здесь не дублируется.
   worktree и временные worktrees волны.
 - Введён [волновой CI](quality/ci-wave.md): полный Windows/Linux/macOS
   прогон — только на PR ветки волны в `main` или явный `workflow_dispatch`;
-  задачнные ветки и PR в ветку волны проходят локальные целевые проверки.
+  ветки задач и PR в ветку волны проходят локальные целевые проверки.
   Пост-merge `Main merge verification` сверяет дерево `main` с головой PR.
   Локальные проверки предыдущей волны остаются в силе; итоговый CI текущей
   волны ещё не запускался.
@@ -59,13 +59,13 @@ Issues и здесь не дублируется.
 | Направление | Linear | Worktree / ветка | Состояние |
 | --- | --- | --- | --- |
 | MusicScope | TIM-67 → TIM-68/69/70 | `wave-musicscope` · `task/TIM-67-space-completion` | В работе: восстановление источника, фильтр журнала, приёмка |
-| GUI | TIM-50 → TIM-62 | `wave-gui` · `task/TIM-50-space-ux-completion` | В работе: макеты, состояния, 800×400/150 % DPI, ревью-пакет |
+| GUI | TIM-50 → TIM-62 | `wave-gui` · `task/TIM-50-space-ux-completion` | Отчёт готов: макеты, состояния, 800×400/150 % DPI, baseline-кадры, план приёмки; ждёт ревью |
 | ListenBrainz | TIM-71, TIM-72 | `wave-listenbrainz` · `task/TIM-71-72-listenbrainz` | В работе: auth, скробблинг, рекомендации, feedback, статистика |
 | MusicBrainz | TIM-73 | `wave-musicbrainz` · `task/TIM-73-canonical-identity` | В работе: аудит идентичности, MBID/ISRC, матчинг |
 | Recommendation | TIM-83, TIM-142 | `wave-recommendation` · `task/TIM-83-142-recommendations` | В работе: Taste Profile, сравнение алгоритмов |
-| Audio Research | TIM-44, TIM-133 | `wave-audio-research` · `task/TIM-44-133-audio-analysis` | Завершён отчёт: Stage 0, ADR-016 proposed, benchmark-план |
+| Audio Research | TIM-44, TIM-133 | `wave-audio-research` · `task/TIM-44-133-audio-analysis` | TIM-44 влит (`222bf9da`), TIM-133 ждёт benchmark |
 | Stabilization | TIM-27, TIM-31, TIM-32, TIM-143 | `wave-stabilization` · `task/TIM-27-31-32-stabilization` | В работе: настройки, материалы, контраст, нативные сценарии |
-| Research | TIM-45–49, TIM-63 | `wave-research` · `task/TIM-45-49-63-research` | Завершён отчёт: поиск, DSP, видео, провайдеры, платформы, аудит |
+| Research | TIM-45–49, TIM-63 | `wave-research` · `task/TIM-45-49-63-research` | Влито (`229243ff`), `In Review`: поиск, DSP, видео, провайдеры, платформы, аудит |
 
 CI-владелец: текущий исполнитель. Он ведёт `.github/workflows/`,
 `v2-docs/quality/ci-wave.md`, общие Quality Gates и интеграцию волны.

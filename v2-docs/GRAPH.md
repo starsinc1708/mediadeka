@@ -52,6 +52,7 @@ flowchart TD
     interaction[gui.interaction]
     desktopControls[gui.desktop-controls]
     musicscopeUx[gui.musicscope-ux]
+    musicscopeAcceptance[gui.musicscope-visual-acceptance]
     gates[quality.quality-gates]
     ciWave[quality.ci-wave]
     baseline[quality.performance-baseline]
@@ -189,6 +190,9 @@ flowchart TD
     musicscopeUx --> musicScope
     musicscopeUx --> musicScopeScope
     musicscopeUx --> visualMatrix
+    musicscopeAcceptance --> musicscopeUx
+    musicscopeAcceptance --> visualMatrix
+    musicscopeAcceptance --> provenance
     provider --> boundaries
     testing --> executors
     testing --> cache
