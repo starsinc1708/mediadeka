@@ -22,6 +22,7 @@ flowchart TD
     library[media.local-library]
     smartPlaylists[media.smart-playlists]
     recommendations[media.recommendations]
+    musicScope[media.musicscope-providers]
     listeningHistory[media.listening-history]
     statisticsScope[decision.listening-statistics-scope]
     sound[media.desktop-sound]
@@ -157,6 +158,14 @@ flowchart TD
     recommendations --> provider
     recommendations --> database
     recommendations --> executors
+    musicScope --> model
+    musicScope --> provider
+    musicScope --> navigation
+    musicScope --> library
+    musicScope --> recommendations
+    musicScope --> listeningHistory
+    musicScope --> interaction
+    musicScope --> database
     baseline --> testing
     baseline --> executors
     baseline --> cache
