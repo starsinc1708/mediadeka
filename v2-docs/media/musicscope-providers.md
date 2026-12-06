@@ -1,0 +1,336 @@
+---
+id: media.musicscope-providers
+status: proposed
+type: architecture
+sources:
+  - app2/src/providers.rs
+  - app2/src/providers/catalog.rs
+  - app2/src/providers/collections.rs
+  - app2/src/providers/likes.rs
+  - app2/src/providers/playlists.rs
+  - app2/src/providers/playlist_edit.rs
+  - app2/src/providers/spotify.rs
+  - app2/src/providers/spotify/catalog.rs
+  - app2/src/providers/spotify/collection.rs
+  - app2/src/providers/spotify/likes.rs
+  - app2/src/providers/spotify/radio.rs
+  - app2/src/providers/spotify/pathfinder.rs
+  - app2/src/providers/yandex.rs
+  - app2/src/providers/yandex/catalog.rs
+  - app2/src/providers/yandex/collection.rs
+  - app2/src/providers/yandex/likes.rs
+  - app2/src/providers/yandex/station.rs
+  - app2/src/providers/yandex/landing.rs
+  - app2/src/providers/youtube.rs
+  - app2/src/providers/youtube/catalog.rs
+  - app2/src/providers/youtube/collection.rs
+  - app2/src/providers/youtube/feed.rs
+  - app2/src/providers/youtube/likes.rs
+  - app2/src/providers/soundcloud.rs
+  - app2/src/providers/soundcloud/catalog.rs
+  - app2/src/providers/soundcloud/collection.rs
+  - app2/src/providers/soundcloud/home.rs
+  - app2/src/providers/soundcloud/likes.rs
+  - app2/src/providers/jellyfin.rs
+  - app2/src/providers/jellyfin/catalog.rs
+  - app2/src/providers/jellyfin/collection.rs
+  - app2/src/providers/jellyfin/likes.rs
+  - app2/src/providers/opensubsonic.rs
+  - app2/src/providers/opensubsonic/catalog.rs
+  - app2/src/music/library.rs
+  - app2/src/music/library/local.rs
+  - app2/src/music/library/index.rs
+  - app2/src/music/search_cache.rs
+  - app2/src/music/station.rs
+  - app2/src/music/station/recommendations.rs
+  - app2/src/music/recommendations.rs
+  - app2/src/music/recommendations/radio.rs
+  - app2/src/ui/home.rs
+  - app2/src/ui/home/feeds.rs
+  - app2/src/ui/home/for_you.rs
+  - app2/src/ui/autoplay.rs
+  - app2/src/ui/music/search.rs
+  - app2/src/ui/music/collections.rs
+  - app2/src/ui/music/collections/filters.rs
+  - app2/src/ui/workspace/routes.rs
+  - app2/src/ui/workspace/navigation/layout.rs
+  - app2/src/ui/workspace/search.rs
+  - app2/src/ui/history.rs
+  - app2/src/ui/likes.rs
+  - app2/src/storage/history.rs
+depends_on:
+  - architecture.model
+  - integrations.provider-contract
+  - gui.navigation
+  - media.local-library
+  - media.recommendations
+  - media.listening-history
+  - gui.interaction
+  - persistence.database
+used_by: []
+---
+
+# MusicScope: провайдеры и пространства
+
+## Responsibility
+
+Инвентаризация фактических возможностей навигации, медиатеки, радио,
+рекомендаций, лайков и истории по подключённым источникам. Документ фиксирует,
+что MusicScope может переиспользовать без новых экранов, где текущий адаптер
+даёт только чтение, а где функции нет. Он не проектирует новые API и не
+обещает функции, которых нет в коде.
+
+Границы: настольный клиент Windows, снимок `origin/main` `1276123f`. Живые
+запросы к площадкам не выполнялись; проверены код, существующие спецификации
+и официальная документация API.
+
+## Пространства и статусы
+
+- **Главная** — `Page::Home`: полки площадок, «Продолжить», «Для вас», волна.
+- **Поиск** — `Page::Search { kind, query }`: глобальный поиск и разбор ссылок.
+- **Медиатека** — `Page::Tracks | Albums | Artists | Playlists` с маршрутными фильтрами.
+- **Радио** — `Page::Station`, радиокоманда трека/исполнителя и автопродолжение.
+- **Рекомендации** — «Для вас», общая волна, персональный микс.
+- **Лайки** — `LikeIdentity`, локальная отметка и площадочные назначения.
+- **История площадки** — чтение серверной истории. Локальный журнал
+  прослушивания общий для всех источников и описан отдельно в
+  [истории](../media/listening-history.md).
+
+Статусы: **Реализовано** — рабочий путь в коде; **Частично** — только часть
+сценария или только полка; **Только чтение** — чтение без записи; **Нет** —
+адаптера или вызова нет.
+
+## Сводная матрица
+
+| Источник | Главная | Поиск | Медиатека | Радио | Рекомендации | Лайки | История площадки |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Spotify | Реализовано | Реализовано | Реализовано | Реализовано | Реализовано | Реализовано | Нет |
+| Яндекс Музыка | Реализовано | Реализовано | Реализовано | Реализовано | Реализовано | Реализовано | Нет |
+| YouTube Music | Реализовано | Реализовано | Реализовано | Нет | Реализовано | Реализовано | Частично |
+| SoundCloud | Реализовано | Реализовано | Реализовано | Реализовано | Реализовано | Реализовано | Частично |
+| Jellyfin | Реализовано | Реализовано | Реализовано | Нет | Нет | Реализовано | Нет |
+| OpenSubsonic | Реализовано | Реализовано | Реализовано | Нет | Нет | Только чтение | Нет |
+| Локальные файлы | Нет | Реализовано | Реализовано | Нет | Нет | Реализовано | Реализовано |
+
+Локальные файлы не являются `ProviderId`: они представлены `Scope::Local` в
+`app2/src/music/library/index.rs`. Поэтому они участвуют в медиатеке и поиске,
+но не в списке площадок главной и не в площадочных назначениях лайка.
+
+## Аккаунты, профили и маршрутные фильтры
+
+- `Credentials` в `app2/src/providers.rs` содержит шесть вариантов: Spotify,
+  YouTube Music, Яндекс Музыка, SoundCloud, Jellyfin, OpenSubsonic. Вход
+  возвращает `Session` с `Profile`, `Capabilities` и credentials.
+- Профили Jellyfin и OpenSubsonic ограничены сервером: ID включает адрес
+  сервера и пользователя. Это же правило действует для доменных ссылок.
+- Аккаунтов может быть несколько. Главная строит источники как все аккаунты
+  плюс гостевой YouTube Music (`app2/src/ui/home/feeds.rs`). Чип площадки
+  фильтрует полки, а не переключает оболочку.
+- `Capabilities { home, profile_selection, device_code }` в
+  `app2/src/providers.rs` описывает только вход и профиль, но не функции
+  каталога. Возможности функций определяются отдельно:
+  `playlist_edit::supports_append`, `recommendations::radio::has_track_radio`,
+  `providers::personal_mix`.
+- Маршрутные фильтры хранятся в `LibraryLocation` (`app2/src/ui/workspace/routes.rs`):
+  `query`, `sources: Vec<Scope>`, `sort`, `downloaded`, `group`. `Scope` — это
+  `Local` либо `Provider { provider, profile }`. Состояние входит в `PageState`
+  записи истории, поэтому «Назад/Вперёд» восстанавливают фильтры и прокрутку.
+- `PlaylistLocation` хранит запрос, сортировку, позицию и выбранную строку.
+  `Route::Search` хранит тип и запрос. Фильтры локальны для маршрута и не
+  запускают каталог заново (`app2/src/ui/music/collections/filters.rs`).
+- UI-фильтр медиатеки: независимые значки площадок, «Только скачанные»,
+  сортировка, группировка. Пустой выбор площадок означает все источники.
+  Общий трек показывается один раз; вкладка «Треки» объединяет подтверждённые
+  соответствия.
+
+## Фактическая матрица по провайдерам
+
+### Spotify
+
+| Пространство | Статус | Источник | Ограничение |
+| --- | --- | --- | --- |
+| Главная | Реализовано | `providers/spotify.rs::home`, `providers/spotify/pathfinder.rs` | Нужен librespot-сеанс в `Credentials::Spotify.librespot`; иначе `Expired`. Главная идёт через Pathfinder, не через публичный Web API. |
+| Поиск | Реализовано | `providers/spotify/catalog.rs::search` | Pathfinder `searchDesktop`; обязателен librespot. Типы: трек, альбом, исполнитель, плейлист. |
+| Медиатека | Реализовано | `providers/spotify/collection.rs::read_collection` | spclient `/collection/v2/paging`; избранное, альбомы, исполнители, плейлисты. Нужен librespot. |
+| Радио | Реализовано | `providers/spotify/radio.rs`, `music/recommendations/radio.rs` | spclient `get_radio_for_track` для трека и исполнителя; подключение проверяется через `has_track_radio`. |
+| Рекомендации | Реализовано | `providers/spotify/pathfinder/feed.rs`, `providers.rs::personal_mix` | Только персональные полки главной и «Made for you»; без librespot рекомендации недоступны. |
+| Лайки | Реализовано | `providers/spotify/likes.rs` | Внутренний `/v1/me/library`, не публичный [Save Tracks for Current User](https://developer.spotify.com/documentation/web-api/reference/save-tracks-user); намерение лайка переживает сбой сети. |
+| История площадки | Нет | — | Официальный [Get Recently Played Tracks](https://developer.spotify.com/documentation/web-api/reference/get-recently-played) существует, но не вызывается. Воспроизведение попадает только в локальный журнал. |
+
+### Яндекс Музыка
+
+| Пространство | Статус | Источник | Ограничение |
+| --- | --- | --- | --- |
+| Главная | Реализовано | `providers/yandex.rs::home`, `providers/yandex/landing.rs`, `providers/yandex/editorial.rs` | OAuth-токен; плейлисты пользователя, `/wheel/new`, редакционные полки. |
+| Поиск | Реализовано | `providers/yandex/catalog.rs::search` | Неофициальный `api.music.yandex.net`; типы: трек, альбом, исполнитель, плейлист. |
+| Медиатека | Реализовано | `providers/yandex/collection.rs::read_collection` | Избранное, альбомы, исполнители, плейлисты. |
+| Радио | Реализовано | `providers/yandex/station.rs`, `music/station.rs` | «Моя волна», настроенческие станции, партии ротора и обратная связь. |
+| Рекомендации | Реализовано | `providers.rs::personal_mix`, `providers/yandex/ai_credits.rs` | «Плейлист дня», «Дежавю», «Премьера», «Тайник»; «Антислоп» работает только по подтверждённой отметке ИИ. |
+| Лайки | Реализовано | `providers/yandex/likes.rs` | Треки и исполнители; отдельные списки скрытий. |
+| История площадки | Нет | — | Серверная история не читается; журнал локальный. |
+
+### YouTube Music
+
+| Пространство | Статус | Источник | Ограничение |
+| --- | --- | --- | --- |
+| Главная | Реализовано | `providers/youtube/feed.rs::home` | Работает и гостем, и с аккаунтом. Внутренний `music.youtube.com/youtubei/v1` с `WEB_REMIX`; официального YouTube Music API для этих данных не подтверждено. |
+| Поиск | Реализовано | `providers/youtube/catalog.rs::search` | Только при подключённом аккаунте: поиск идёт по списку аккаунтов. Гостевой поиск не предусмотрен. |
+| Медиатека | Реализовано | `providers/youtube/collection.rs::read_collection` | Избранное — плейлист `LM`; альбомы, исполнители и плейлисты читаются через browse. Нужен восстановленный аккаунт. |
+| Радио | Нет | — | `has_track_radio` не включает YouTube Music; трек-радио и станции отсутствуют. |
+| Рекомендации | Реализовано | `providers/youtube/feed.rs::is_mix_shelf`, `providers.rs::personal_mix` | Только миксы и персональные полки главной; отдельного рекомендательного API нет. |
+| Лайки | Реализовано | `providers/youtube/likes.rs` | Внутренние `like/like` и `like/removelike`; возможен ответ, требующий подтверждения. |
+| История площадки | Частично | `providers/youtube/feed.rs` | Полки «Послушать ещё раз» и «Быстрый выбор» на главной; отдельного маршрута истории нет. |
+
+### SoundCloud
+
+| Пространство | Статус | Источник | Ограничение |
+| --- | --- | --- | --- |
+| Главная | Реализовано | `providers/soundcloud.rs::home`, `providers/soundcloud/home.rs` | `mixed-selections`, trending, buzzing, activity, недавние контексты, история, лайки, подписки. Официальный [SoundCloud API Guide](https://developers.soundcloud.com/docs/api/guide) описывает `/me`, поиск, лайки и плейлисты. |
+| Поиск | Реализовано | `providers/soundcloud/catalog.rs::search` | Отдельного альбома нет: альбом — плейлист с `is_album`. Поиск tracks/users/playlists. |
+| Медиатека | Реализовано | `providers/soundcloud/collection.rs::read_collection` | Лайки, плейлисты, альбомы из `playlist-like`, исполнители из followings. |
+| Радио | Реализовано | `providers/soundcloud.rs::track_radio`, `music/recommendations/radio.rs`, `music/station.rs` | Трек-радио и артист-станция; станция читает плейлист SoundCloud. |
+| Рекомендации | Реализовано | `providers.rs::personal_mix`, `providers/soundcloud/home/snapshot.rs` | Персональные миксы из главной. |
+| Лайки | Реализовано | `providers/soundcloud/likes.rs` | Трек-лайк; лайк плейлиста не входит в текущий сценарий. |
+| История площадки | Частично | `providers/soundcloud/home.rs` | `/me/play-history/*` на `api-v2.soundcloud.com`; отдельного маршрута нет, официальный API Guide этот путь не описывает. |
+
+### Jellyfin
+
+| Пространство | Статус | Источник | Ограничение |
+| --- | --- | --- | --- |
+| Главная | Реализовано | `providers/jellyfin.rs::home` | Недавние `Audio` и плейлисты; для плейлистов запрашивается `MediaType=Audio`. Официальная точка входа — [Jellyfin API](https://api.jellyfin.org/). |
+| Поиск | Реализовано | `providers/jellyfin/catalog.rs::search` | `Items` с `IncludeItemTypes`; плейлисты дополнительно фильтруются по Audio. |
+| Медиатека | Реализовано | `providers/jellyfin/collection.rs::read_collection` | Избранное (`IsFavorite`), альбомы, исполнители, плейлисты. Запись в плейлист — при `CanEdit`. |
+| Радио | Нет | — | Адаптера станции и трек-радио нет. |
+| Рекомендации | Нет | `providers.rs::personal_mix` | Для Jellyfin персональный микс всегда `false`. |
+| Лайки | Реализовано | `providers/jellyfin/likes.rs` | Серверное избранное. |
+| История площадки | Нет | — | Не читается. Наличие подходящих серверных методов не проверялось: NOT VERIFIED. |
+
+### OpenSubsonic
+
+| Пространство | Статус | Источник | Ограничение |
+| --- | --- | --- | --- |
+| Главная | Реализовано | `providers/opensubsonic/catalog.rs::home` | [getAlbumList2](https://opensubsonic.netlify.app/docs/endpoints/getalbumlist2/) с `type=newest` и список плейлистов. |
+| Поиск | Реализовано | `providers/opensubsonic/catalog.rs::search` | [search3](https://opensubsonic.netlify.app/docs/endpoints/search3/) для песен, альбомов и исполнителей. Плейлисты ищутся фильтрацией `getPlaylists` по названию. |
+| Медиатека | Реализовано | `providers/opensubsonic/catalog.rs::read_collection` | [getStarred2](https://opensubsonic.netlify.app/docs/endpoints/getstarred2/) для избранного, альбомов и исполнителей; плейлисты только для чтения. |
+| Радио | Нет | — | [getSimilarSongs2](https://opensubsonic.netlify.app/docs/endpoints/getsimilarsongs2/) и [getRandomSongs](https://opensubsonic.netlify.app/docs/endpoints/getrandomsongs/) есть в API, но не подключены. |
+| Рекомендации | Нет | `providers.rs::personal_mix` | Персональных полок и микса нет. |
+| Лайки | Только чтение | `providers/likes.rs::set`, `music/likes.rs` | Чтение starred работает; запись возвращает `Unavailable`, OpenSubsonic исключён из назначений лайка, хотя API предлагает [star](https://opensubsonic.netlify.app/docs/endpoints/star/) и [unstar](https://opensubsonic.netlify.app/docs/endpoints/unstar/). |
+| История площадки | Нет | — | [scrobble](https://opensubsonic.netlify.app/docs/endpoints/scrobble/) и `playCount` не используются; журнал локальный. |
+
+### Локальные файлы
+
+| Пространство | Статус | Источник | Ограничение |
+| --- | --- | --- | --- |
+| Главная | Нет | `app2/src/ui/home/fluid.rs` | Полок нет; на главной только кнопка «Открыть медиатеку». |
+| Поиск | Реализовано | `music/library.rs::search_saved`, `music/library/local.rs` | До 30 локальных совпадений на тип; нормализация и слова выполняются в SQLite. |
+| Медиатека | Реализовано | `music/library/local.rs::read` | Вкладки «Треки», «Альбомы», «Исполнители», «Плейлисты»; локальные лайки и плейлисты. |
+| Радио | Нет | — | Станции и трек-радио для локальной записи нет. |
+| Рекомендации | Нет | `music/recommendations.rs` | Микс читает только плейлисты подключённых провайдеров. |
+| Лайки | Реализовано | `music/library/local.rs::like_change`, `app2/src/storage/likes.rs` | Локальная отметка в SQLite, без сети и без площадочного назначения. |
+| История площадки | Реализовано | `storage/history.rs`, `ui/history.rs` | Локальный журнал и статистика; это и есть история для локальных файлов. |
+
+## Решение о переиспользовании
+
+1. **Маршруты и оболочка.** Переиспользовать `Route`, `Page`, `LibraryTab`,
+   `MusicTarget`, `PlaylistKey` и `LibraryLocation`. Не создавать отдельные
+   экраны «Музыка Spotify» или «Музыка Jellyfin»: площадка — фильтр и источник,
+   а не раздел оболочки. Основание: `app2/src/ui/workspace/routes.rs`,
+   `app2/src/ui/workspace/navigation/layout.rs`.
+2. **Каталог и поиск.** Переиспользовать `providers::catalog::search`,
+   `providers::catalog::read`, `providers::playlists::read_playlist` и
+   `music::search_cache`. Новый провайдер подключается адаптером, без правок
+   экранов; внешние DTO остаются внутри адаптера.
+3. **Медиатека.** Переиспользовать `providers::collections::{read, Collection,
+   CollectionKind}` и проекцию `music::library::index`. Вкладки, сортировка,
+   фильтр источников, «Только скачанные», группировка и восстановление позиции
+   уже общие.
+4. **Радио и рекомендации.** Переиспользовать `music::recommendations`,
+   `music::station`, `music::recommendations::radio` и гейты
+   `has_track_radio` / `personal_mix`. Не показывать «Радио Mediadeka», если
+   адаптер его не умеет; кнопка скрывается или блокируется.
+5. **Лайки.** Переиспользовать `LikeIdentity`, `likes::{contains, set}`,
+   очередь намерений и подтверждённые соответствия. Площадка без записи
+   (OpenSubsonic) остаётся только для чтения и не попадает в destinations.
+6. **Плейлисты.** Переиспользовать `playlist_edit::supports_append` и
+   `playlist_edit::writable`: запись уже разрешена Spotify, Яндекс Музыке,
+   YouTube Music и Jellyfin; SoundCloud и OpenSubsonic — только чтение.
+7. **История.** Единый источник — локальный журнал и статистика. Серверную
+   историю подключать только как дополнительный адаптер, не создавая второй
+   экран истории и не подменяя локальные измерения.
+
+## Критерии пространств MusicScope
+
+| Пространство | Критерий приёмки | Опорный код |
+| --- | --- | --- |
+| Главная | Подключённый аккаунт даёт чип и полки; гость видит YouTube Music. Ошибка одной площадки не скрывает остальные. Пустая полка не рисуется. Чип фильтрует, а не переключает оболочку. | `ui/home.rs`, `ui/home/feeds.rs`, `ui/home/for_you.rs` |
+| Поиск | Глобальный поиск идёт по всем подключённым каталогам и локальным сохранённым записям; тип переключается; ссылка резолвится; устаревший ответ отбрасывается; фильтр списка не ходит в сеть. | `ui/music/search.rs`, `music/search_cache.rs`, `music/library.rs` |
+| Медиатека | Четыре вкладки; источник — `Scope` (локальный или профиль площадки); «Только скачанные» только для треков; сортировка, группировка и позиция восстанавливаются; отозванный профиль исчезает. | `ui/music/collections.rs`, `ui/music/collections/filters.rs`, `music/library/index.rs` |
+| Радио | Команда доступна, только если запись играбельна и `has_track_radio` истинно для подключённого профиля. Источник радио выбирается из доступных. Станция отменяема до первой партии. Автопродолжение не запускает несуществующее радио. | `ui/home/mix/radio.rs`, `ui/autoplay.rs`, `music/recommendations/radio.rs` |
+| Рекомендации | В микс попадают только персональные плейлисты и станции подтверждённых источников. Недоступная площадка не ломает микс. «Антислоп» применяется только к подтверждённым отметкам Яндекс Музыки. | `music/recommendations.rs`, `music/station/recommendations.rs`, `providers/yandex/ai_credits.rs` |
+| Лайки | Локальная отметка и площадочные назначения разделены. Площадочная запись требует подтверждённого трека и разрешения площадки. Ошибка откатывается, намерение повторяется. OpenSubsonic — только чтение. | `music/likes.rs`, `ui/likes.rs`, `providers/likes.rs` |
+| История | Журнал хранит 1000 запусков и пишется при первом звуке; пауза и перемотка не создают запись. Статистика считает 4/12/52 недели. Источник звука и метаданные различаются. | `v2-docs/media/listening-history.md`, `app2/src/storage/history.rs`, `app2/src/ui/history.rs` |
+
+## Пробелы
+
+1. **Зависимость Spotify от внутренних интерфейсов.** Главная, поиск,
+   медиатека, радио и лайки используют Pathfinder, spclient и
+   `/v1/me/library`. Публичный Web API покрывает часть операций, но текущий
+   код на него не опирается. Риск — изменение внутреннего контракта.
+2. **YouTube Music без официального API.** Главная, поиск, медиатека и лайки
+   работают через недокументированный `WEB_REMIX`. Нет трек-радио; история
+   площадки существует только полками главной.
+3. **Яндекс Музыка без подтверждённого официального API.** Код использует
+   `api.music.yandex.net`. Нет чтения серверной истории.
+4. **SoundCloud.** Альбом — это плейлист с флагом; запись в плейлисты не
+   поддерживается; история читается только полками и через недокументированный
+   `/me/play-history`.
+5. **Jellyfin.** Нет радио, рекомендаций и чтения истории. Наличие серверных
+   методов для этих сценариев не проверено.
+6. **OpenSubsonic.** Лайки и плейлисты только для чтения; нет радио,
+   рекомендаций и истории. `getSimilarSongs2`, `getRandomSongs`, `star`,
+   `unstar`, `scrobble` в API есть, но не подключены.
+7. **Локальные файлы.** Нет главной, радио и рекомендаций; поиск ограничен
+   30 совпадениями на тип. Локальные лайки не синхронизируются.
+8. **Серверная история не унифицирована.** Локальный журнал пишет все
+   источники, но история площадки отдельно не читается ни у одного
+   подключённого провайдера, кроме полок SoundCloud и YouTube Music.
+9. **Расхождение SPEC и кода по радио.** `SPEC.md` называет источником радио
+   Spotify и Яндекс Музыку, а `has_track_radio` допускает ещё SoundCloud.
+   Формулировку продукта нужно согласовать с фактическим поведением.
+10. **Поиск не гостевой.** YouTube Music даёт гостевую главную, но поиск,
+    медиатека и лайки требуют подключённого аккаунта.
+
+## Open Questions / Not verified
+
+- Стабильность и допустимость внутренних интерфейсов Spotify (Pathfinder,
+  spclient, `/v1/me/library`) вне публичного Web API — NOT VERIFIED.
+- Долговечность cookies и внутреннего `WEB_REMIX` для YouTube Music —
+  NOT VERIFIED.
+- Наличие официального публичного API Яндекс Музыки для главной, поиска,
+  лайков и истории — NOT VERIFIED; используется неофициальный хост.
+- Серверные методы Jellyfin для истории, радио и рекомендаций — NOT VERIFIED.
+- Поддержка `getSimilarSongs2`, `getRandomSongs`, `star`, `unstar` и
+  `scrobble` конкретными серверами OpenSubsonic/Navidrome — NOT VERIFIED;
+  спецификация OpenSubsonic их описывает.
+- Наличие истории прослушивания в официальном SoundCloud API — NOT VERIFIED;
+  Guide описывает `/me`, поиск, лайки и плейлисты, но не `/me/play-history`.
+- Нужно ли импортировать серверную историю в локальный журнал или оставить
+  локальные измерения единственным источником статистики.
+
+## Verification boundary
+
+- Проверен только код на базе `1276123f` и существующие спецификации.
+- Живые запросы, OAuth-входы, rate limits и региональная доступность не
+  проверялись. Отсутствие вызова в коде не доказывает отсутствие возможности
+  у API; такие случаи помечены NOT VERIFIED.
+- Внешние ссылки ведут на официальную документацию, прочитанную при
+  подготовке: [Spotify Web API](https://developer.spotify.com/documentation/web-api),
+  [SoundCloud API Guide](https://developers.soundcloud.com/docs/api/guide) и
+  [OpenAPI](https://github.com/soundcloud/api/blob/master/openapi/api.yaml),
+  [Jellyfin API](https://api.jellyfin.org/) и
+  [музыкальную документацию](https://jellyfin.org/docs/general/server/media/music/),
+  OpenSubsonic [search3](https://opensubsonic.netlify.app/docs/endpoints/search3/),
+  [getStarred2](https://opensubsonic.netlify.app/docs/endpoints/getstarred2/),
+  [getSimilarSongs2](https://opensubsonic.netlify.app/docs/endpoints/getsimilarsongs2/).
+- Проверки `cargo xtask quality --docs` и `--comments` выполняет LEAD
+  централизованно; в этом исследовании сборки не запускались.
