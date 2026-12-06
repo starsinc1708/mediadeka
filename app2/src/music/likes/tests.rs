@@ -109,7 +109,10 @@ fn selection_save_keeps_the_other_platforms_when_one_rejects() {
         )
         .unwrap()
     };
-    let selected = vec![(subject(FIRST), Vec::new()), (subject(SECOND), Vec::new())];
+    let selected = vec![
+        (subject(FIRST), vec![subject(FIRST)]),
+        (subject(SECOND), vec![subject(SECOND)]),
+    ];
     let worker = thread::spawn(move || {
         let respond = |expected: &str, status: &str, body: &str| {
             let deadline = std::time::Instant::now() + Duration::from_secs(8);

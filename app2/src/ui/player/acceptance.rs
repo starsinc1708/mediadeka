@@ -220,6 +220,18 @@ impl MainView {
         Ok(())
     }
 
+    pub fn restore_mini_player_for_capture(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let geometry = Store::open_default()
+            .and_then(|store| store.mini_player_geometry())
+            .map_err(|error| error.to_string())?;
+        self.mini_player.restore(geometry);
+        cx.notify();
+        Ok(())
+    }
+
     pub fn open_mini_player_for_capture(
         &mut self,
         window: &mut Window,
@@ -250,6 +262,36 @@ impl MainView {
         cx.defer(move |cx| {
             let _ = mini.update(cx, |mini, window, cx| mini.cycle_mode(window, cx));
         });
+    }
+
+    pub fn toggle_mini_player_pin_for_capture(&self, cx: &mut Context<Self>) {
+        let Some(mini) = self.mini_player_window() else {
+            return;
+        };
+        cx.defer(move |cx| {
+            let _ = mini.update(cx, |mini, window, cx| mini.toggle_pinned(window, cx));
+        });
+    }
+
+    pub fn mini_player_pin_for_capture(&self, cx: &mut gpui::App) -> Option<(bool, bool)> {
+        self.mini_player_window()?
+            .update(cx, |mini, window, _| {
+                let pinned = mini.pinned_for_capture();
+                (pinned, crate::ui::native::topmost_for_capture(window))
+            })
+            .ok()
+    }
+
+    pub fn mini_player_saved_for_capture(&self) -> bool {
+        !self.mini_player.is_saving()
+    }
+
+    pub fn mini_player_restored_for_capture(&self) -> bool {
+        self.mini_player.restored_for_capture()
+    }
+
+    pub fn notice_for_capture(&self, cx: &gpui::App) -> Option<String> {
+        self.player.read(cx).notice.clone()
     }
 
     pub fn player_state_for_capture(

@@ -96,13 +96,14 @@ pub(super) fn run(args: impl Iterator<Item = OsString>) -> gpui::Result<()> {
     mediadeka::application().run(move |cx| {
         let anchor = new_window(SCENES[0], cx).unwrap_or_else(|error| fail(error));
         cx.spawn(async move |cx| {
+            let profile_path = profile.path().to_path_buf();
             let _profile = profile;
             let result: gpui::Result<()> = async {
                 for scene in SCENES {
                     verify_scene(scene, id, &output, cx).await?;
                 }
                 verify_live_motion(id, &output.join("live-motion"), cx).await?;
-                verify_mini_player(id, &output, cx).await?;
+                verify_mini_player(id, &output, &profile_path, cx).await?;
                 capture_queue_jump(id, &output, cx).await?;
                 anchor.update(cx, |_, window, _| window.remove_window())?;
                 Ok(())
@@ -445,9 +446,45 @@ async fn await_motion(
     Ok(())
 }
 
-async fn verify_mini_player(id: i64, output: &Path, cx: &mut AsyncApp) -> gpui::Result<()> {
-    let window = cx.update(|cx| new_window(SCENES[0], cx))?;
+async fn verify_mini_player(
+    id: i64,
+    output: &Path,
+    profile: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    for (suffix, scene, restart) in [
+        ("", SCENES[0], false),
+        (
+            "-150",
+            Scene {
+                name: "minimum-150",
+                width: 800.,
+                height: 400.,
+                dpi: 144,
+                reduced: true,
+            },
+            true,
+        ),
+    ] {
+        verify_mini_scene(id, output, profile, scene, suffix, restart, cx).await?;
+    }
+    Ok(())
+}
+
+async fn verify_mini_scene(
+    id: i64,
+    output: &Path,
+    profile: &Path,
+    scene: Scene,
+    suffix: &str,
+    restart: bool,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let window = cx.update(|cx| new_window(scene, cx))?;
     let raw = AnyWindowHandle::from(window);
+    raw.update(cx, |_, window, _| native_dpi_change(window, scene))??
+        .apply();
+    let main_bounds = raw.update(cx, |_, window, _| window.window_bounds().get_bounds())?;
     window.update(cx, |view, window, cx| {
         view.open_local_playlist_for_capture(id, window, cx)
     })?;
@@ -475,13 +512,28 @@ async fn verify_mini_player(id: i64, output: &Path, cx: &mut AsyncApp) -> gpui::
         .ok_or_else(|| io::Error::other("Мини-плеер не открылся."))?;
     let timer = cx.background_executor().clone();
     timer.timer(Duration::from_millis(400)).await;
+    if scene.dpi != 96 {
+        let change = mini.update(cx, |_, window, _| {
+            native_dpi_change(
+                window,
+                Scene {
+                    width: 420.,
+                    height: 200.,
+                    dpi: scene.dpi,
+                    ..scene
+                },
+            )
+        })??;
+        change.apply();
+        timer.timer(Duration::from_millis(160)).await;
+    }
     mini.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
     let mut frames = Vec::new();
     for index in 0..3 {
         let (mode, bounds) = window
             .update(cx, |view, _, cx| view.mini_player_state_for_capture(cx))?
             .ok_or_else(|| io::Error::other("Мини-плеер закрылся до кадра."))?;
-        save_frame(mini, &output.join(format!("mini-{mode}.png")), cx)?;
+        save_frame(mini, &output.join(format!("mini-{mode}{suffix}.png")), cx)?;
         frames.push((mode, bounds));
         if index < 2 {
             let previous = mode;
@@ -538,12 +590,162 @@ async fn verify_mini_player(id: i64, output: &Path, cx: &mut AsyncApp) -> gpui::
         })
         .collect();
     std::fs::write(
-        output.join("mini-modes.json"),
+        output.join(format!("mini-modes{suffix}.json")),
         serde_json::to_vec_pretty(&evidence)?,
     )?;
-    println!("мини-плеер: режимы {modes:?}");
+    println!("мини-плеер{suffix}: режимы {modes:?}");
+    if restart {
+        window.update(cx, |view, _, cx| {
+            view.toggle_mini_player_pin_for_capture(cx)
+        })?;
+        let deadline = Instant::now() + Duration::from_secs(6);
+        let pin = loop {
+            let state = window.update(cx, |view, _, cx| view.mini_player_pin_for_capture(cx))?;
+            let saved = window.update(cx, |view, _, _| view.mini_player_saved_for_capture())?;
+            if state == Some((true, true)) && saved {
+                break state;
+            }
+            require(
+                Instant::now() < deadline,
+                "Закрепление мини-плеера не применилось или не сохранилось.",
+            )?;
+            timer.timer(Duration::from_millis(20)).await;
+        };
+        save_frame(mini, &output.join("mini-pinned-150.png"), cx)?;
+        let reopened = reopen(output, profile, cx).await?;
+        require(
+            reopened["mode"] == "minimal"
+                && reopened["pinned"] == true
+                && reopened["topmost"] == true
+                && reopened["size"] == json!([320., 128.]),
+            &format!("Перезапуск не восстановил режим и закрепление: {reopened}"),
+        )?;
+        std::fs::write(
+            output.join("mini-restart.json"),
+            serde_json::to_vec_pretty(&json!({
+                "pin_before_restart": pin,
+                "restored": reopened,
+            }))?,
+        )?;
+        println!("мини-плеер: режим и закрепление пережили перезапуск");
+    }
+    let final_bounds = raw.update(cx, |_, window, _| window.window_bounds().get_bounds())?;
+    require(
+        main_bounds == final_bounds,
+        "Мини-плеер изменил геометрию основного окна.",
+    )?;
+    std::fs::write(
+        output.join(format!("mini-main-window{suffix}.json")),
+        serde_json::to_vec_pretty(&json!({
+            "before": [f32::from(main_bounds.origin.x), f32::from(main_bounds.origin.y),
+                       f32::from(main_bounds.size.width), f32::from(main_bounds.size.height)],
+            "after": [f32::from(final_bounds.origin.x), f32::from(final_bounds.origin.y),
+                      f32::from(final_bounds.size.width), f32::from(final_bounds.size.height)],
+        }))?,
+    )?;
     mini.update(cx, |_, window, _| window.remove_window())?;
     raw.update(cx, |_, window, _| window.remove_window())?;
+    Ok(())
+}
+
+async fn reopen(
+    output: &Path,
+    profile: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<serde_json::Value> {
+    let executable = std::env::current_exe()?;
+    let directory = output.join("restart");
+    fs::create_dir_all(&directory)?;
+    let mut command = std::process::Command::new(executable);
+    command.arg("--player-reopen").arg(profile).arg(&directory);
+    for name in ["MEDIADEKA_PROFILE_DIR", "HTTPS_PROXY", "HTTP_PROXY"] {
+        command.env_remove(name);
+    }
+    let result = command.output()?;
+    fs::write(directory.join("stdout.txt"), &result.stdout)?;
+    fs::write(directory.join("stderr.txt"), &result.stderr)?;
+    require(
+        result.status.success(),
+        &format!(
+            "Перезапуск мини-плеера завершился с {}: {}",
+            result.status,
+            String::from_utf8_lossy(&result.stderr)
+        ),
+    )?;
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(directory.join("reopen.json"))?)?;
+    cx.background_executor()
+        .timer(Duration::from_millis(10))
+        .await;
+    Ok(report)
+}
+
+pub(super) fn reopen_window(args: impl Iterator<Item = OsString>) -> gpui::Result<()> {
+    let mut args = args;
+    let usage = || io::Error::other("--player-reopen <профиль> <каталог>");
+    let profile = args.next().map(PathBuf::from).ok_or_else(usage)?;
+    let output = args.next().map(PathBuf::from).ok_or_else(usage)?;
+    if args.next().is_some() {
+        return Err(usage().into());
+    }
+    fs::create_dir_all(&output)?;
+    unsafe { std::env::set_var("MEDIADEKA_PROFILE_DIR", &profile) };
+    mediadeka::application().run(move |cx| {
+        let window = new_window(SCENES[0], cx).unwrap_or_else(|error| fail(error));
+        cx.spawn(async move |cx| {
+            let result: gpui::Result<()> = async {
+                window
+                    .update(cx, |view, _, cx| view.restore_mini_player_for_capture(cx))?
+                    .map_err(io::Error::other)?;
+                let timer = cx.background_executor().clone();
+                let deadline = Instant::now() + Duration::from_secs(15);
+                while !window.update(cx, |view, _, _| view.mini_player_restored_for_capture())? {
+                    if Instant::now() >= deadline {
+                        return Err(io::Error::other(
+                            "Перезапуск не восстановил сохранённый мини-плеер.",
+                        )
+                        .into());
+                    }
+                    AnyWindowHandle::from(window)
+                        .update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+                    timer.timer(Duration::from_millis(30)).await;
+                }
+                AnyWindowHandle::from(window)
+                    .update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+                timer.timer(Duration::from_millis(220)).await;
+                let mini = window
+                    .update(cx, |view, window, cx| {
+                        view.open_mini_player_for_capture(window, cx)
+                    })?
+                    .ok_or_else(|| io::Error::other("Перезапуск не открыл мини-плеер."))?;
+                timer.timer(Duration::from_millis(420)).await;
+                let (mode, bounds) = window
+                    .update(cx, |view, _, cx| view.mini_player_state_for_capture(cx))?
+                    .ok_or_else(|| io::Error::other("Мини-плеер закрылся при перезапуске."))?;
+                let (pinned, topmost) = window
+                    .update(cx, |view, _, cx| view.mini_player_pin_for_capture(cx))?
+                    .ok_or_else(|| io::Error::other("Нет состояния закрепления мини-плеера."))?;
+                fs::write(
+                    output.join("reopen.json"),
+                    serde_json::to_vec_pretty(&json!({
+                        "mode": mode,
+                        "pinned": pinned,
+                        "topmost": topmost,
+                        "size": [f32::from(bounds.size.width), f32::from(bounds.size.height)],
+                        "origin": [f32::from(bounds.origin.x), f32::from(bounds.origin.y)],
+                    }))?,
+                )?;
+                mini.update(cx, |_, window, _| window.remove_window())?;
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+                Ok(())
+            }
+            .await;
+            if let Err(error) = result {
+                fail(error);
+            }
+        })
+        .detach();
+    });
     Ok(())
 }
 

@@ -230,7 +230,6 @@ pub(crate) fn destinations_for_recordings(
             let liked = store
                 .remote_like_override(&account, &reference.id)
                 .map_err(message)?
-                .or_else(|| member.map(|_| true))
                 .or_else(|| snapshot.as_ref().map(|_| native_saved.is_some()));
             let recording = Arc::new(Match {
                 track: native_saved.unwrap_or_else(|| {

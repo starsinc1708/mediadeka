@@ -1,5 +1,9 @@
 #[path = "liked/filters.rs"]
 mod filters;
+#[path = "liked/jump.rs"]
+mod jump;
+#[path = "liked/mass.rs"]
+mod mass;
 
 use std::{
     env,
@@ -21,6 +25,7 @@ use serde_json::{Value, json};
 use super::{
     Scene, draw, fail, native_dpi_change,
     sound::{accessibility, activate_accessibility, node},
+    stand::Stand,
 };
 
 const LOCAL_TRACK: &str = "Тихий вечер";
@@ -78,9 +83,12 @@ pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> g
     super::shell::write_silence(&sound)?;
     super::shell::write_silence(&stale_playlist)?;
     super::shell::write_silence(&stale_liked)?;
+    let stand = Stand::start(&[super::stand::ALPHA, super::stand::BETA]);
+    stand.release(usize::MAX);
     // This capture process owns the temporary profile.
     unsafe {
         env::set_var("MEDIADEKA_PROFILE_DIR", profile.path());
+        env::set_var("NO_PROXY", "127.0.0.1,localhost");
     }
     mediadeka::application().run(move |cx| {
         let anchor = mediadeka::open_capture_window(cx, layout(SCENES[0]))
@@ -101,8 +109,15 @@ pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> g
                 },
             ];
             for (index, scene) in scenes.into_iter().enumerate() {
-                if let Err(error) =
-                    capture_library(scene, &output, &sound, spotify_profile.as_deref(), cx).await
+                if let Err(error) = capture_library(
+                    scene,
+                    &output,
+                    &sound,
+                    spotify_profile.as_deref(),
+                    &stand,
+                    cx,
+                )
+                .await
                 {
                     fail(error);
                 }
@@ -129,6 +144,7 @@ async fn capture_library(
     output: &Path,
     sound: &Path,
     spotify_profile: Option<&Path>,
+    stand: &Stand,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     let directory = output.join(scene.name);
@@ -195,6 +211,12 @@ async fn capture_library(
     );
     if let Some(profile) = spotify_profile {
         capture_spotify_albums(view, scene, &directory, profile, cx).await?;
+    }
+    if scene.width >= 1000. {
+        jump::capture_smart(view, scene, &directory, sound, cx).await?;
+        jump::capture_hero(view, scene, &directory, sound, cx).await?;
+        mass::capture_local_playlist(view, scene, &directory, sound, stand, cx).await?;
+        mass::capture_remote_partial(view, scene, &directory, sound, stand, cx).await?;
     }
     view.update(cx, |_, window, _| window.remove_window())?;
     Ok(())
@@ -643,11 +665,12 @@ pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result
     let snapshot = Connection::open_with_flags(&source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     snapshot.execute("VACUUM INTO ?1", [database.to_string_lossy().as_ref()])?;
     drop(snapshot);
-    // This process owns the isolated profile and routes real requests to a closed local proxy.
+    // This capture process owns the isolated profile and routes real requests to a closed local proxy.
     unsafe {
         env::set_var("MEDIADEKA_PROFILE_DIR", profile.path());
         env::set_var("HTTPS_PROXY", "http://127.0.0.1:9");
         env::set_var("HTTP_PROXY", "http://127.0.0.1:9");
+        env::set_var("NO_PROXY", "127.0.0.1,localhost");
     }
     mediadeka::application().run(move |cx| {
         let anchor = mediadeka::open_capture_window(cx, layout(SCENES[0]))
