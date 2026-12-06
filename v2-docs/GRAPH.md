@@ -46,6 +46,7 @@ flowchart TD
     gates[quality.quality-gates]
     baseline[quality.performance-baseline]
     testing[quality.testing-strategy]
+    provenance[quality.artifact-provenance]
     visualMatrix[quality.visual-matrix]
     orchestration[quality.agent-orchestration]
     userActions[quality.user-actions]
@@ -191,8 +192,11 @@ flowchart TD
     visualMatrix --> gates
     visualMatrix --> testing
     directive -.-> gates
+    provenance --> directive
+    provenance --> gates
     orchestration --> directive
     orchestration --> gates
+    orchestration --> provenance
     userActions --> orchestration
     userActions --> dlna
     userActions --> androidCast

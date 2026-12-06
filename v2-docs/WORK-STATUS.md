@@ -13,6 +13,54 @@ sources:
 зависимости выбираются в Linear. При возобновлении сверь записи с Git и
 связанными карточками, PR и CI.
 
+## TIM-51 — изоляция worktree, target и provenance
+
+- Дата 2026-12-06. Владелец — LEAD (Timofey Vasiliev), роль Lead. Linear
+  [TIM-51](https://linear.app/timofey-argus/issue/TIM-51/standartizirovat-izolyaciyu-worktree-target-i-peredachu-konteksta),
+  отдельного GitHub Issue нет, технический результат —
+  [PR #77](https://github.com/starsinc1708/mediadeka/pull/77). Статус In Review;
+  `blockedBy` нет; карточка блокирует TIM-65, TIM-63, TIM-64, TIM-107, TIM-125.
+- База `1276123f22e48bb101a27d1e1ef4d2c2e212ff1b`, затем `origin/main`
+  `842d9c52` слит в ветку. Ветка `infra/TIM-51-provenance`, worktree
+  `C:\git\wt-TIM-51`, target `C:\git\wt-TIM-51\app2\target`, профиль `dev`,
+  feature flags не задавались.
+- Текущий SHA — HEAD ветки PR #77. Ревизия исправлений второго ревью —
+  `3e9a37e20f59e294cbf687c050057d631c7d26e8`; предыдущие проверяемые ревизии —
+  `daa8710c6233f203fb075e7359d4e725bb9c7ab0` (скрипт и документ) и
+  `de08cdf2c2ee1de7858cb0d15e85bd370b13cde1` (handoff). Ревью
+  `CHANGES_REQUESTED` относилось к `6d48d3438ea6d0a205e926bdf872c5a6e6c96162`.
+- Добавлены `scripts/Get-BinaryProvenance.ps1` и
+  `v2-docs/quality/artifact-provenance.md`; ссылки в INDEX, GRAPH и AGENTS,
+  `quality.agent-orchestration` зависит от нового документа. Применимые Skills:
+  mediadeka-issue-workflow, mediadeka-docs-sync, mediadeka-quality-review.
+- Проверки на `daa8710c`: `cargo xtask quality --docs` — 52 документа, граф
+  согласован; `--comments` — новых комментариев нет. CI на `6d48d343`:
+  `check`, `linux-x64`, `macos-arm64` — pass; после исправлений перепроверить.
+- Provenance, две сборки одного исходника:
+  A — `app2\target\acceptance\xtask-build-a.exe`, 1 931 776 байт,
+  `2026-12-06T13:28:13.4411289Z`, SHA-256
+  `7020C39DAB6AF2CABFB15570472722529D3FF78E8E51CE5F1FA83617EF5932C7`;
+  B после `cargo clean -p xtask` — `xtask-build-b.exe`,
+  `2026-12-06T14:07:32Z`, SHA-256
+  `BF6BF309C291E2D3F0A25B54B109C451E48D2CE585349854A4FF816CD70AB601`.
+  JSON: `artifact-provenance-a.json` и `artifact-provenance-b.json`, записаны на
+  чистом дереве `de08cdf2`, в обоих `sha256MatchesRecorded = true` и
+  `cleanTree = true`. Полные SHA различаются: бинарь не бит-воспроизводим
+  между сборками.
+- Независимое ревью `6d48d343`: `CHANGES_REQUESTED` (handoff не содержал
+  текущий SHA/владельца/CI; JSON не объяснял `sha256MatchesRecorded`; сборка
+  `F6F0…` не имела артефакта; скрипт падал в Windows PowerShell 5.1).
+  Исправлено в `daa8710c`: поля `expectedSha256` и `targetExists`, ASCII-сообщение,
+  две сохранённые сборки A/B, контракт handoff дополнен.
+- Повторное ревью `de08cdf2`: `CHANGES_REQUESTED` (Evidence неверно описывал
+  `binaryNotOlderThanCommit` для B; в таблице Contracts не было новых полей;
+  JSON записаны на дереве с одним изменённым файлом). Исправлено в `3e9a37e2`:
+  JSON перегенерированы на чистом `de08cdf2`, таблица дополнена, формулировка
+  Evidence уточнена.
+- Остаток: повторное независимое ревью `daa8710c`/HEAD, интеграция PR #77,
+  перевод в Done и разблокировка TIM-65. Следующий шаг — новый вердикт
+  ревьюера и merge.
+
 ## TIM-65 — регламент и проверка очереди Linear
 
 - Дата 2026-12-06. База `8e9b9851677932a83ddedb8a36714867f01e8092`.
