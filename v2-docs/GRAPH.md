@@ -15,6 +15,8 @@ flowchart TD
     http[integrations.http-transport]
     openSubsonic[integrations.opensubsonic]
     spotifyConnect[integrations.spotify-connect]
+    listenBrainz[integrations.listenbrainz]
+    musicbrainz[integrations.musicbrainz]
     lrcRed[integrations.lrc-red]
     updates[integrations.release-updates]
     soloist[integrations.soloist]
@@ -22,6 +24,8 @@ flowchart TD
     library[media.local-library]
     smartPlaylists[media.smart-playlists]
     recommendations[media.recommendations]
+    musicScope[media.musicscope-providers]
+    madokWave[media.madok-wave]
     listeningHistory[media.listening-history]
     statisticsScope[decision.listening-statistics-scope]
     sound[media.desktop-sound]
@@ -73,9 +77,15 @@ flowchart TD
     spotifyConnect --> auth
     spotifyConnect --> http
     spotifyConnect --> executors
+    listenBrainz --> provider
+    listenBrainz --> http
+    listenBrainz --> credentials
     lrcRed --> model
     lrcRed --> cache
     lrcRed --> http
+    musicbrainz --> provider
+    musicbrainz --> http
+    musicbrainz --> model
     updates --> http
     updates --> executors
     soloist --> credentials
@@ -159,6 +169,17 @@ flowchart TD
     recommendations --> provider
     recommendations --> database
     recommendations --> executors
+    musicScope --> model
+    musicScope --> provider
+    musicScope --> navigation
+    musicScope --> library
+    musicScope --> recommendations
+    musicScope --> listeningHistory
+    musicScope --> interaction
+    musicScope --> database
+    madokWave --> recommendations
+    madokWave --> library
+    madokWave --> database
     baseline --> testing
     baseline --> executors
     baseline --> cache

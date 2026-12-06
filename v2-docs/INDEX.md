@@ -24,7 +24,9 @@
 - [HTTP-транспорт](integrations/http-transport.md) — таймауты, rate limiting.
 - [OpenSubsonic](integrations/opensubsonic.md) — подключение к Navidrome, каталог и настольное воспроизведение.
 - [Spotify Connect](integrations/spotify-connect.md) — список устройств, перенос воспроизведения и громкость.
+- [MusicBrainz](integrations/musicbrainz.md) — идентичность записей, ISRC, доказательства и кэш.
 - [lrc.red](integrations/lrc-red.md) — ручной источник текстов, синхронизация TTML и LRC.
+- [ListenBrainz](integrations/listenbrainz.md) — скробблинг, публичная история, статистика, CF/радио и граница аудио.
 - [Настольные обновления](integrations/release-updates.md) — версии, заметки и граница проверки установщика.
 - [Soloist](integrations/soloist.md) — сопряжение, управление Spotify Connect и граница аудиовыхода.
 - [Учётные данные](security/credentials.md) — vault, DLL/URL-границы.
@@ -34,6 +36,8 @@
 - [Локальная медиатека](media/local-library.md) — наблюдатель, инкрементальная индексация.
 - [Умные плейлисты](media/smart-playlists.md) — правила и обновляемая выборка медиатеки.
 - [Рекомендации и автопродолжение](media/recommendations.md) — подборки, очереди и фильтр «Антислоп».
+- [MusicScope: провайдеры и пространства](media/musicscope-providers.md) — матрица функций, пробелов и переиспользования по источникам.
+- [Madok.Media: анализаторы и волна](media/madok-wave.md) — исследование переносимых идей, SQLite-модель и ADR.
 - [Журнал и статистика прослушивания](media/listening-history.md) — измерения плеера, недели и рейтинги.
 - [Звук в настольном плеере](media/desktop-sound.md) — выбор источника, аудиоконтракт, выход, переходы, эквалайзер и таймер сна.
 - [Совместное прослушивание](media/shared-listening.md) — приглашения, общая очередь и синхронизация OpenSubsonic.
