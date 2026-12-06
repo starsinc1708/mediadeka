@@ -63,13 +63,14 @@ sources:
 
 ## Расширение библиотеки Agent Skills
 
-- Дата 2026-12-06. База `a35f5f5b0dc6f0305bed950b025ad8c82f74312e` (`origin/main`).
-  Ветка `docs/agent-skills`, worktree `C:\git\wt-agent-skills`, target проверок
-  `C:\git\wt-agent-skills\app2\target`. Изменение docs-only: бинарь и
-  feature flags неприменимы, SHA-256 бинаря N/A. Проверенный ревью SHA —
-  `70cce8986a4422684629cac16ac73a78fe3c86ef`; коммит содержательных
-  исправлений — `1904a5b1d2872ad058842e231e8d7ce036f0d5dc`. Итоговый HEAD
-  ветки после слияния `main` — `git rev-parse HEAD`.
+- Дата 2026-12-06. Исходная база `a35f5f5b0dc6f0305bed950b025ad8c82f74312e`.
+  Ветка `docs/agent-skills` слита через
+  [PR #88](https://github.com/starsinc1708/mediadeka/pull/88), merge commit
+  `2cfbd8defbf71dc34edb4841950c46e6c3c42ae1`. Проверенный ревью SHA —
+  `c3586919027d2d49a14ecd29577bc2c93f680646`; исправления после
+  `CHANGES_REQUESTED` — `1904a5b1` и `829ee0c8`. Worktree
+  `C:\git\wt-agent-skills` удалён. Изменение docs-only: бинарь, feature flags
+  и SHA-256 бинаря N/A.
 - Изучены 13 внешних репозиториев на закреплённых ревизиях через независимые
   исследовательские контексты: `obra/superpowers`, Zed, `longbridge/gpui-kit`,
   `mattpocock/skills`, Trail of Bits, `rust-skills`, `win-dev-skills`,
@@ -84,23 +85,21 @@ sources:
   `mediadeka-visual-acceptance` и каталог
   [agent-skills](quality/agent-skills.md). Нет обязательных MCP, платных API,
   hooks и исполняемых скриптов.
-- Карточка Linear для этой работы в предоставленном контексте не указана.
-  Практическая применимость сверена с существующими направлениями TIM-40,
-  TIM-47, #30, #31, #27, #28, #64, #74 и #75; альтернативный трекер не
-  создавался.
-- Независимое ревью `bdec70e7` — `CHANGES_REQUESTED`: provenance по каждому
-  навыку, handoff, Android scope, `P0–P3`, circular source и формулировки
-  лицензии. Исправления внесены в `1904a5b1`; требуется повторное ревью
-  итогового HEAD.
-- На итоговом HEAD после слияния `main` пройдены
-  `cargo xtask quality --docs` (60 документов) и `--comments`. Живая проверка
-  `codex exec -C C:\git\wt-agent-skills -s read-only` на Codex CLI 0.167.0
-  вернула все 10 навыков `mediadeka-*`; список совпал с каталогом.
-  Относительные ссылки навыков разрешаются, `git diff --check` чист. Рабочее
-  дерево на проверяемом коммите чистое.
-- Остаток: повторное независимое ревью итогового HEAD, push ветки, PR,
-  проверка CI и синхронизация результата. После интеграции обновить этот
-  раздел и сверить `origin/main`.
+- Инфраструктурная работа зафиксирована в
+  [TIM-173](https://linear.app/timofey-argus/issue/TIM-173/agent-skills-rasshirit-biblioteku-proektnyh-navykov-i-zafiksirovat)
+  со статусом Done, проектом Engineering & Agent Infrastructure и вложением
+  PR #88. Отдельное задание на повторную реализацию не создавалось.
+- С завершённых карточек снят `ready-for-agent` (21 карточка), с TIM-65 снят
+  `ready-for-human`. Открытые карточки и приоритеты не менялись.
+- Независимое ревью: `bdec70e7` и `70cce898` — `CHANGES_REQUESTED`;
+  `c3586919` — `APPROVED`, блокирующих замечаний нет.
+- Проверки: на момент PR #88 `cargo xtask quality --docs` — 60 документов,
+  граф согласован; `--comments` — новых комментариев нет. Codex CLI 0.167.0 в
+  read-only режиме обнаружил все 10 навыков `mediadeka-*`. CI PR #88: Windows
+  `check`, Linux `linux-x64`, macOS `macos-arm64` — pass. `git diff --check`
+  чист, дерево чистое.
+- Направление закрыто. Handoff актуализирован в `docs/TIM-173-handoff`;
+  следующих шагов по расширению Skills нет.
 
 ## TIM-65 — регламент и проверка очереди Linear
 
