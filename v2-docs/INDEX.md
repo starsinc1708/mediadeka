@@ -55,6 +55,7 @@
 - [Мини-плеер и системный трей](gui/desktop-controls.md) — отдельное окно, геометрия и команды плеера.
 - [MusicScope UX](gui/musicscope-ux.md) — пространства All/Provider/Profile/Local, состояния, keyboard/focus и адаптивность.
 - [Quality Gates](quality/quality-gates.md)
+- [CI волны](quality/ci-wave.md) — один полный кроссплатформенный прогон на волну, локальные проверки задач и защита `main`.
 - [Проектные Agent Skills](quality/agent-skills.md) — роли, активация в Codex, источники, ревизии и лицензии.
 - [Происхождение бинаря и handoff](quality/artifact-provenance.md) — target worktree, SHA-256, свежесть и продолжение без истории чата.
 - [Аудит резервных stash и ветки wip](quality/backup-audit-2026-12-07.md) — классификация уникальных и устаревших изменений без восстановления.

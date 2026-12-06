@@ -51,6 +51,7 @@ flowchart TD
     desktopControls[gui.desktop-controls]
     musicscopeUx[gui.musicscope-ux]
     gates[quality.quality-gates]
+    ciWave[quality.ci-wave]
     baseline[quality.performance-baseline]
     testing[quality.testing-strategy]
     provenance[quality.artifact-provenance]
@@ -242,6 +243,9 @@ flowchart TD
     provenance --> gates
     backupAudit --> gates
     backupAudit --> provenance
+    ciWave --> gates
+    ciWave --> orchestration
+    ciWave --> provenance
     orchestration --> directive
     orchestration --> gates
     orchestration --> agentSkills

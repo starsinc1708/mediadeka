@@ -62,7 +62,7 @@ jobs:
         run: cargo build --locked --features embedded-dxbc
 
   candidate:
-    if: github.event_name == 'workflow_dispatch' && inputs.full
+    if: github.event_name == 'workflow_dispatch' && inputs.full == true
     needs: check
     runs-on: windows-2025
     timeout-minutes: 55

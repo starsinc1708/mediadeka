@@ -393,3 +393,25 @@ Last.fm Pro. Пользователи Mediadeka могут подтвержда�
 
 Разблокирует: закрытие критериев приёмки #64 по площадочным операциям.
 Спецификация: [взаимодействие](gui/interaction.md), [контракт площадок](integrations/provider-contract.md).
+
+## Защита ветки `main`
+
+Волновой CI · **ACTION_REQUIRED** · P1.
+
+На 2026-12-07 серверная защита `main` не настроена: `gh api
+repos/starsinc1708/mediadeka/branches/main/protection` отвечает 404, список
+rulesets пуст. Политика [CI волны](quality/ci-wave.md) сохраняет один полный
+прогон на волну и добавляет дешёвый пост-merge `Main merge verification`, но
+required checks и запрет bypass на сервере должен включить владелец
+репозитория.
+
+1. Включить branch protection или ruleset для `main`: обязательный PR,
+   required checks `check`, `linux-x64`, `macos-arm64`, «Require branches to be
+   up to date before merging», запрет force push и bypass.
+2. Подтвердить, что итоговый PR волны запускает эти проверки, а
+   `Main merge verification` остаётся зелёным после merge.
+3. Сообщить владельцу CI о результате, чтобы обновить
+   [CI волны](quality/ci-wave.md) и снять это действие.
+
+Разблокирует: серверную гарантию того, что в `main` попадает только проверенное
+дерево. До выполнения пост-merge проверка остаётся обязательным гейтом.
