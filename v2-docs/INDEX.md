@@ -37,6 +37,7 @@
 - [Умные плейлисты](media/smart-playlists.md) — правила и обновляемая выборка медиатеки.
 - [Рекомендации и автопродолжение](media/recommendations.md) — подборки, очереди и фильтр «Антислоп».
 - [MusicScope: провайдеры и пространства](media/musicscope-providers.md) — матрица функций, пробелов и переиспользования по источникам.
+- [MusicScope: пространство и аккаунт](media/musicscope.md) — All/Provider/Profile/Local, назначения записи, capabilities, правила смены и ключи хранения.
 - [Madok.Media: анализаторы и волна](media/madok-wave.md) — исследование переносимых идей, SQLite-модель и ADR.
 - [Журнал и статистика прослушивания](media/listening-history.md) — измерения плеера, недели и рейтинги.
 - [Звук в настольном плеере](media/desktop-sound.md) — выбор источника, аудиоконтракт, выход, переходы, эквалайзер и таймер сна.
@@ -70,3 +71,4 @@
 - [ADR-010](decisions/ADR-010-android-cast-relay.md) — временный HTTP relay для Google Cast.
 - [ADR-011](decisions/ADR-011-shared-listening-lan.md) — граница доверия LAN-комнаты и собственный доступ к каталогу.
 - [ADR-012](decisions/ADR-012-desktop-audio-input.md) — граница входа PCM, общий тракт libmpv и внешний вывод.
+- [ADR-013](decisions/ADR-013-musicscope-scope.md) — пространства MusicScope, транзакционная смена и ключи хранения.
