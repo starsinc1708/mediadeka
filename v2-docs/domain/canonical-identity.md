@@ -421,7 +421,7 @@ Fingerprint и similarity — отдельные механизмы, а не и�
 | Временная ошибка | — | не кэшируется | применяется `Retry-After`/cooldown |
 | Страница каталога | профиль, регион, `ObjectRef` | Track 1 сутки, Album 3 суток, Artist 1 час, Collection 15 мин, Playlist 5 мин, Station 3 мин | `music_snapshot` (`app2/src/music/page_cache.rs`) |
 | Сопоставление объектов | `region, provider, kind, object_id` | 5 мин lease, 1 ч повтор, 24 ч пусто, завершено — `i64::MAX` | `music_match` (`app2/src/music/service.rs`) |
-| Ошибка страницы | scope и поколение | 15 с сеть, 60 с отказ площадки, 65 записи | `app2/src/music/negative_cache.rs` |
+| Ошибка страницы | scope и поколение | 15 с сеть, 60 с отказ площадки, 64 записи | `app2/src/music/negative_cache.rs` |
 
 - Отрицательный результат одной площадки не отменяет проверку другой.
 - `Conflict` не кэшируется как `not_found`; он пересматривается при новом
@@ -487,7 +487,7 @@ Fingerprint и similarity — отдельные механизмы, а не и�
    сущность записи.
 2. Версия 65: расширение `catalog_entity` до kind `track` и ленивое создание
    recording-сущностей; переключение чтения.
-3. Версия 66: удаление теневых копий v65 и включение backfill по умолчанию.
+3. Версия 66: удаление теневых копий `*_v62` и включение backfill по умолчанию.
 
 Детали таблиц, порядка перестройки, backfill, флагов и rollback —
 [ADR-014](../decisions/ADR-014-canonical-identity.md).
