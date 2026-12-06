@@ -12,6 +12,7 @@
 - [Обзор](architecture/overview.md) — слои и направление зависимостей.
 - [Границы модулей](architecture/module-boundaries.md) — домен, провайдеры, хранилище, UI; устранённый цикл `music ↔ providers` и оставшийся долг.
 - [Доменная модель](architecture/model.md) — общий словарь ниже провайдеров и единственные правила идентификаторов.
+- [Каноническая идентичность](domain/canonical-identity.md) — recording/release/release group, MBID/ISRC, provenance, confidence, ambiguity.
 - [Исполнители](runtime/executors.md) — GPUI, пулы ввода-вывода и фазы восстановления.
 - [Завершение приложения](runtime/graceful-shutdown.md) — ожидание пользовательских записей.
 - [База данных](persistence/database.md) — SQLite, миграции, транзакции.
@@ -70,3 +71,4 @@
 - [ADR-010](decisions/ADR-010-android-cast-relay.md) — временный HTTP relay для Google Cast.
 - [ADR-011](decisions/ADR-011-shared-listening-lan.md) — граница доверия LAN-комнаты и собственный доступ к каталогу.
 - [ADR-012](decisions/ADR-012-desktop-audio-input.md) — граница входа PCM, общий тракт libmpv и внешний вывод.
+- [ADR-014](decisions/ADR-014-canonical-identity.md) — единый слой идентичности, миграции 63–65 и границы fingerprint.
