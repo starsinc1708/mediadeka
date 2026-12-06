@@ -352,13 +352,13 @@ pub(crate) struct Consent {
     pub experimental: bool,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 pub(crate) struct Preferences {
     pub discord_enabled: bool,
     pub discord_paused: bool,
     pub discord_private: bool,
-    pub discord_application_id: Option<String>,
+    pub discord_application_id: String,
     pub lastfm_enabled: bool,
     pub listenbrainz_enabled: bool,
     pub lastfm: Consent,
