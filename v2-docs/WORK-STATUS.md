@@ -92,8 +92,8 @@ sources:
   навыку, handoff, Android scope, `P0–P3`, circular source и формулировки
   лицензии. Исправления внесены в `1904a5b1`; требуется повторное ревью
   итогового HEAD.
-- На `1904a5b1` пройдены `cargo xtask quality --docs` (59 документов) и
-  `--comments`. Живая проверка
+- На итоговом HEAD после слияния `main` пройдены
+  `cargo xtask quality --docs` (60 документов) и `--comments`. Живая проверка
   `codex exec -C C:\git\wt-agent-skills -s read-only` на Codex CLI 0.167.0
   вернула все 10 навыков `mediadeka-*`; список совпал с каталогом.
   Относительные ссылки навыков разрешаются, `git diff --check` чист. Рабочее
