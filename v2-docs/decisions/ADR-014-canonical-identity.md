@@ -1,0 +1,432 @@
+---
+id: decision.canonical-identity
+status: proposed
+type: decision
+sources:
+  - app2/src/storage.rs
+  - app2/src/storage/catalog_identity.rs
+  - app2/src/storage/music.rs
+  - app2/src/model/page.rs
+  - app2/src/model/playlist.rs
+  - app2/src/music/catalog_identity.rs
+  - app2/src/music/service/release/evidence.rs
+depends_on:
+  - domain.canonical-identity
+  - persistence.database
+related:
+  - architecture.model
+  - integrations.musicbrainz
+  - integrations.provider-contract
+---
+
+# ADR-014: Каноническая идентичность MBID/ISRC
+
+Status: Proposed
+
+## Context
+
+Сейчас Mediadeka знает один уровень канонической сущности: `CatalogEntity`
+kind `artist` или `album` (`app2/src/storage/catalog_identity.rs`). Запись
+(recording) не имеет канонического ID: `MusicPage` хранит `isrc`, но не
+recording MBID; `PlaylistTrack` не имеет выделенных ISRC и MBID
+(`app2/src/model/page.rs`, `app2/src/model/playlist.rs`). Проверки совпадения
+опираются на ISRC, название, исполнителей, версию и длительность
+(`app2/src/music.rs`, `app2/src/music/service/release/evidence.rs`).
+
+Следствия текущего состояния:
+
+- ISRC негде хранить с происхождением и уверенностью; повторная проверка
+  начинается с нуля.
+- `edition_qualifiers` различает только deluxe/live/remaster
+  (`app2/src/music/artist.rs`); clean, remix, instrumental, acoustic и radio
+  edit не отделяются.
+- Клиент MusicBrainz получает `tracks[].recording.id`, но отбрасывает его
+  (`app2/src/music/links/musicbrainz.rs`).
+- Неоднозначность неотличима от отрицательного ответа и не кэшируется
+  отдельно.
+- Recording MBID и release-group MBID не входят в модель, поэтому «та же
+  запись в другом издании» и «другое издание той же группы» нельзя выразить
+  без слияния того, что сливать нельзя.
+
+Ограничения:
+
+- `MIGRATIONS` в `app2/src/storage.rs` содержит 62 записи; следующая версия —
+  63. Схема append-only, более новая БД даёт `StoreError::NewerVersion`.
+- Миграции выполняются одной транзакцией `Immediate` при открытии профиля
+  (`Store::open`), `foreign_keys = ON`.
+- `CatalogId`, `catalog_binding`, `catalog_preference` уже используются
+  маршрутом, предпочтением и проекцией медиатеки. Ломать их нельзя.
+- MusicBrainz ограничивает IP одним запросом в секунду в среднем и требует
+  контакт в User-Agent
+  ([Rate Limiting](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting),
+  проверено 2026-12-06).
+
+## Decision
+
+Ввести один слой идентичности поверх существующей канонической модели.
+
+1. `CatalogId` остаётся ключом. MBID, ISRC и UPC — claims, а не ключи.
+2. Уровни: artist, recording, release track, release, release group.
+   Recording становится `CatalogEntity` kind `track`; release group остаётся
+   claim на release-сущности и не получает отдельной сущности.
+3. Для каждого claim хранятся `scheme`, нормализованное значение, `source`,
+   `provenance`, `confidence`, `state`, `profile_scope`, `observed_at`.
+4. Псевдонимы хранятся отдельно и никогда не являются доказательством.
+5. `Ambiguous` и `Conflict` — самостоятельные состояния. Они не создают
+   связь и не кэшируются как `not_found`. Неоднозначность запроса истекает в
+   `identity_lookup`, история claims сохраняется.
+6. Версии сравниваются набором маркеров; разные наборы не сливаются.
+7. Fingerprint и similarity остаются кандидатами и не входят в обязательный
+   путь.
+8. Миграция staged: 63 — аддитивные таблицы и shadow-запись; 64 — kind
+   `track` и чтение claims; 65 — удаление теневых копий и backfill по
+   умолчанию.
+
+Полные правила — в [канонической идентичности](../domain/canonical-identity.md).
+
+## Migration
+
+### Версия 63: аддитивные таблицы
+
+Ни одна существующая таблица не перестраивается. Миграция только создаёт
+новые объекты и индексы.
+
+```sql
+CREATE TABLE identity_claim (
+    claim_id INTEGER PRIMARY KEY,
+    subject_kind TEXT NOT NULL CHECK (subject_kind IN ('artist','album','track')),
+    subject_id TEXT NOT NULL,
+    scheme TEXT NOT NULL CHECK (scheme IN (
+        'musicbrainz_artist','musicbrainz_recording','musicbrainz_release',
+        'musicbrainz_release_group','musicbrainz_track','isrc','upc')),
+    value TEXT NOT NULL,
+    normalized TEXT NOT NULL,
+    source TEXT NOT NULL,
+    provenance TEXT NOT NULL CHECK (provenance IN (
+        'provider_field','provider_link','musicbrainz','file_tag','user','fingerprint')),
+    confidence TEXT NOT NULL CHECK (confidence IN (
+        'decisive','strong','supporting','candidate')),
+    state TEXT NOT NULL CHECK (state IN (
+        'candidate','confirmed','rejected','conflict','ambiguous')),
+    profile_scope TEXT NOT NULL DEFAULT '',
+    observed_at_ms INTEGER NOT NULL CHECK (observed_at_ms >= 0),
+    CHECK (length(subject_id) = 32 AND subject_id NOT GLOB '*[^0-9a-f]*'),
+    CHECK (length(normalized) BETWEEN 1 AND 128),
+    CHECK (profile_scope = '' OR length(profile_scope) <= 2048)
+) STRICT;
+
+CREATE UNIQUE INDEX identity_claim_unique
+    ON identity_claim (subject_kind, subject_id, scheme, normalized, source, profile_scope);
+CREATE INDEX identity_claim_value ON identity_claim (scheme, normalized, state);
+CREATE INDEX identity_claim_subject ON identity_claim (subject_kind, subject_id, scheme);
+
+CREATE TABLE identity_alias (
+    alias_id INTEGER PRIMARY KEY,
+    subject_kind TEXT NOT NULL CHECK (subject_kind IN ('artist','album','track')),
+    subject_id TEXT NOT NULL,
+    namespace TEXT NOT NULL CHECK (namespace IN (
+        'title','artist_credit','release_title','provider_title','mbid_redirect')),
+    value TEXT NOT NULL,
+    normalized TEXT NOT NULL,
+    locale TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL,
+    created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0),
+    CHECK (length(subject_id) = 32 AND subject_id NOT GLOB '*[^0-9a-f]*'),
+    CHECK (length(normalized) BETWEEN 1 AND 512)
+) STRICT;
+
+CREATE UNIQUE INDEX identity_alias_unique
+    ON identity_alias (subject_kind, subject_id, namespace, normalized, locale, source);
+CREATE INDEX identity_alias_lookup ON identity_alias (namespace, normalized);
+
+CREATE TABLE identity_release_track (
+    release_mbid TEXT NOT NULL,
+    medium INTEGER NOT NULL CHECK (medium > 0),
+    position INTEGER NOT NULL CHECK (position > 0),
+    track_mbid TEXT NOT NULL,
+    recording_mbid TEXT,
+    release_id TEXT,
+    recording_id TEXT,
+    CHECK (length(release_mbid) = 36 AND release_mbid = lower(release_mbid)),
+    CHECK (length(track_mbid) = 36 AND track_mbid = lower(track_mbid)),
+    CHECK (recording_mbid IS NULL OR
+        (length(recording_mbid) = 36 AND recording_mbid = lower(recording_mbid))),
+    CHECK (release_id IS NULL OR
+        (length(release_id) = 32 AND release_id NOT GLOB '*[^0-9a-f]*')),
+    CHECK (recording_id IS NULL OR
+        (length(recording_id) = 32 AND recording_id NOT GLOB '*[^0-9a-f]*')),
+    PRIMARY KEY (release_mbid, medium, position),
+    UNIQUE (release_mbid, track_mbid)
+) STRICT;
+
+CREATE INDEX identity_release_track_recording
+    ON identity_release_track (recording_mbid) WHERE recording_mbid IS NOT NULL;
+CREATE INDEX identity_release_track_entity
+    ON identity_release_track (release_id, recording_id) WHERE release_id IS NOT NULL;
+
+CREATE TABLE identity_merge (
+    merge_id INTEGER PRIMARY KEY,
+    from_id TEXT NOT NULL,
+    into_id TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0),
+    reverted_at_ms INTEGER,
+    CHECK (length(from_id) = 32 AND from_id NOT GLOB '*[^0-9a-f]*'),
+    CHECK (length(into_id) = 32 AND into_id NOT GLOB '*[^0-9a-f]*'),
+    CHECK (from_id <> into_id),
+    CHECK (reverted_at_ms IS NULL OR reverted_at_ms >= created_at_ms),
+    UNIQUE (from_id, into_id)
+) STRICT;
+
+CREATE INDEX identity_merge_target ON identity_merge (into_id);
+
+CREATE TABLE identity_lookup (
+    lookup_kind TEXT NOT NULL CHECK (lookup_kind IN (
+        'musicbrainz_entity','musicbrainz_search','isrc_recordings','release_by_region')),
+    query TEXT NOT NULL,
+    outcome TEXT NOT NULL CHECK (outcome IN ('found','not_found','ambiguous')),
+    payload TEXT CHECK (payload IS NULL OR length(payload) <= 65536),
+    checked_at_ms INTEGER NOT NULL CHECK (checked_at_ms >= 0),
+    expires_at_ms INTEGER NOT NULL CHECK (expires_at_ms >= checked_at_ms),
+    CHECK (length(query) BETWEEN 1 AND 512),
+    PRIMARY KEY (lookup_kind, query)
+) STRICT;
+
+CREATE INDEX identity_lookup_expiry ON identity_lookup (expires_at_ms);
+
+CREATE TABLE identity_backfill (
+    scope TEXT PRIMARY KEY,
+    cursor TEXT,
+    updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms >= 0)
+) STRICT;
+```
+
+`identity_lookup.payload` хранит только производные идентификаторы
+(claim-набор), а не тело ответа MusicBrainz: большой треклист не раздувает
+кэш. `identity_merge.evidence` — JSON со ссылками на `claim_id` и схемы,
+которые обосновали объединение.
+
+Почему нет внешнего ключа `identity_claim.subject_id → catalog_entity.id`:
+subject полиморфен, а миграция 64 перестраивает `catalog_entity`. Внешний
+ключ вынудил бы перестраивать и claim-таблицу в той же транзакции. Целостность
+проверяет слой `Store`; чтение разрешает `redirect_to`. Осиротевшие claims
+возможны только при удалении сущности, которое сегодня не выполняется.
+
+Запись в версии 63 — shadow: claims пишутся, решения о связях принимаются
+старым путём. Автоматический backfill выключен.
+
+### Версия 64: recording-сущности
+
+Расширяется CHECK `catalog_entity.kind` до `('artist','album','track')`.
+SQLite не меняет CHECK на месте, поэтому выполняется перестройка по образцу
+`catalog_identity::SCOPED_PROVIDER_MIGRATION`.
+
+Порядок в одной транзакции:
+
+```sql
+PRAGMA defer_foreign_keys = ON;
+
+CREATE TABLE catalog_entity_v62 AS SELECT * FROM catalog_entity;
+CREATE TABLE catalog_binding_v62 AS SELECT * FROM catalog_binding;
+CREATE TABLE catalog_address_v62 AS SELECT * FROM catalog_address;
+CREATE TABLE catalog_preference_v62 AS SELECT * FROM catalog_preference;
+
+CREATE TABLE catalog_entity_v2 (
+    ordinal INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
+    kind TEXT NOT NULL CHECK (kind IN ('artist','album','track')),
+    redirect_to TEXT,
+    CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
+    CHECK (redirect_to IS NULL OR redirect_to <> id),
+    UNIQUE (id, kind),
+    FOREIGN KEY (redirect_to, kind) REFERENCES catalog_entity_v2 (id, kind)
+) STRICT;
+INSERT INTO catalog_entity_v2 (ordinal, id, kind, redirect_to)
+    SELECT ordinal, id, kind, redirect_to FROM catalog_entity;
+
+CREATE TABLE catalog_binding_v2 (
+    binding_id INTEGER PRIMARY KEY,
+    entity_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    object_id TEXT NOT NULL,
+    native_key TEXT NOT NULL,
+    identity_scope TEXT NOT NULL,
+    profile_scope TEXT NOT NULL,
+    address TEXT,
+    CHECK ((provider IN ('jellyfin','opensubsonic') AND profile_scope <> ''
+                AND identity_scope = profile_scope)
+        OR (provider NOT IN ('jellyfin','opensubsonic') AND identity_scope = '')),
+    UNIQUE (kind, provider, native_key, identity_scope, profile_scope),
+    FOREIGN KEY (entity_id, kind) REFERENCES catalog_entity_v2 (id, kind)
+) STRICT;
+INSERT INTO catalog_binding_v2 SELECT * FROM catalog_binding;
+
+CREATE TABLE catalog_address_v2 (
+    address TEXT NOT NULL,
+    binding_id INTEGER NOT NULL REFERENCES catalog_binding_v2 (binding_id) ON DELETE CASCADE,
+    PRIMARY KEY (address, binding_id)
+) STRICT;
+INSERT INTO catalog_address_v2 SELECT * FROM catalog_address;
+
+CREATE TABLE catalog_preference_v2 (
+    entity_id TEXT PRIMARY KEY NOT NULL REFERENCES catalog_entity_v2 (id),
+    binding_id INTEGER NOT NULL REFERENCES catalog_binding_v2 (binding_id)
+) STRICT;
+INSERT INTO catalog_preference_v2 SELECT * FROM catalog_preference;
+
+DROP TABLE catalog_preference;
+DROP TABLE catalog_address;
+DROP TABLE catalog_binding;
+DROP TABLE catalog_entity;
+
+ALTER TABLE catalog_entity_v2 RENAME TO catalog_entity;
+ALTER TABLE catalog_binding_v2 RENAME TO catalog_binding;
+ALTER TABLE catalog_address_v2 RENAME TO catalog_address;
+ALTER TABLE catalog_preference_v2 RENAME TO catalog_preference;
+
+CREATE INDEX catalog_entity_redirect ON catalog_entity (redirect_to);
+CREATE INDEX catalog_binding_entity ON catalog_binding (entity_id);
+
+PRAGMA foreign_key_check;
+```
+
+Требования к исполнению:
+
+- `PRAGMA legacy_alter_table` остаётся выключенным: при переименовании
+  родителя SQLite обновляет ссылки дочерних таблиц.
+- После переименования `sqlite_sequence` должен указывать на
+  `catalog_entity`; следующий `INSERT` не переиспользует ordinal.
+- До commit проверяются: число строк и множество `id` до/после,
+  `PRAGMA foreign_key_check`, отсутствие дублей в `catalog_binding`.
+  `execute_batch` не возвращает строки PRAGMA, поэтому проверку выполняет
+  Rust-хук после миграции, как `install_catalog_budget` в `Store::open`.
+- Теневые таблицы `*_v62` остаются до версии 65.
+
+Создание recording-сущности:
+
+- только лениво, при наличии подтверждённого claim и привязки провайдера;
+- порог создания — `Decisive` или `Strong` с единственным кандидатом;
+  `Candidate` и `Ambiguous` сущность не создают;
+- `CatalogBinding::new` расширяется до `ObjectKind::Track`;
+- `read_entity` разбирает `track`;
+- `confirm_catalog_bindings` используется как есть: generation, redirect и
+  предпочтение сохраняют прежнюю семантику;
+- массовое создание сущностей для всех треков запрещено.
+
+### Версия 65: завершение
+
+- Удаляются `catalog_entity_v62`, `catalog_binding_v62`,
+  `catalog_address_v62`, `catalog_preference_v62`.
+- Backfill по умолчанию включён; локальные теги добавляются отдельным
+  решением.
+
+### Backfill существующих записей
+
+Версия 63:
+
+- `identity_backfill.scope = 'snapshot'`.
+- Курсор идёт по `music_snapshot` со слотами `artist:*` и `album:*`.
+- Payload разбирается в Rust как `MusicPage`; SQL не извлекает JSON-поля.
+- Claim создаётся только если для `ObjectRef` уже есть `catalog_binding`.
+  Новые сущности backfill не создаёт.
+- Источники: `release_details.musicbrainz_release_id`, `barcode`,
+  `artist_details.identity_ids`.
+- Партия: 500 строк или 2 с, затем cursor и commit. Прерванный проход
+  продолжается с курсора.
+- Ошибка разбора строки пропускается и считается; она не откатывает партию.
+
+Версия 64:
+
+- track-claims появляются при первом открытии страницы трека.
+- ISRC и recording MBID пишутся одной транзакцией с привязкой трека.
+- `identity_release_track` заполняется из ответа MusicBrainz release, где уже
+  есть `media[].tracks[].id` и `recording.id`; дополнительный запрос не нужен.
+
+### Обратная совместимость
+
+- Версия 63 не меняет форму существующих таблиц: текущая логика продолжает
+  читать их как раньше.
+- Новые поля `MusicPage`/`PlaylistTrack` используют `serde(default)`, поэтому
+  снимки без полей читаются.
+- Приложение старой версии на БД 63+ получает `NewerVersion`; откат
+  приложения возможен только с восстановлением копии профиля.
+- Версия 64 сохраняет все `CatalogId`, `binding_id`, адреса и предпочтения.
+  Redirect-цепочки и `ordinal` не меняются.
+- `identity_claim` не влияет на маршрут, кэш страниц и проекцию медиатеки,
+  пока режим не `on`.
+
+### Rollback и флаги
+
+| Флаг | Значения | Действие |
+| --- | --- | --- |
+| `MEDIADEKA_IDENTITY_MODE` | `off`, `shadow`, `on` | `off` — не читать и не писать claims; `shadow` — писать, читать старым путём; `on` — использовать claims |
+| `MEDIADEKA_IDENTITY_BACKFILL` | `0`, `1` | включает ограниченный проход backfill |
+
+- Версия 63: безопасный откат — `off`; таблицы остаются пустыми или
+  игнорируются.
+- Версия 64: режим по умолчанию `on`; `off` остаётся аварийным выключателем
+  чтения claims. Откат схемы — восстановление `*_v62` (offline, при
+  выключенных внешних ключах) или копии профиля. Пока версия 65 не удалила
+  копии, восстановление не требует резервной копии файла.
+- Версия 65: копии удалены; откат только из резервной копии профиля.
+- `catalog_entity.redirect_to`, созданный объединением, обратим через журнал
+  `identity_merge`: unmerge возвращает привязки и предпочтение, если ни одна
+  дочерняя запись не зависит от объединённой сущности. Операция выполняется
+  отдельным инструментом, не автоматически.
+- Каждое объединение записывается в `identity_merge` с доказательством и
+  временем; без записи объединение не выполняется.
+- Понижение версии БД не поддерживается (`StoreError::NewerVersion`).
+
+## Alternatives
+
+- **MBID как первичный ключ.** MusicBrainz объединяет и перенаправляет MBID;
+  локальные объекты без MBID потеряли бы маршрут и предпочтение. Отклонено.
+- **Отдельный граф MBID рядом с `CatalogId`.** Две канонические модели,
+  расходящиеся при merge. Отклонено.
+- **Recording MBID как строка на треке без сущности.** Нельзя хранить
+  псевдонимы, неоднозначность и объединение записей между изданиями.
+  Отклонено.
+- **Только кэш страниц, без таблиц claims.** Повторный запрос при каждом
+  решении, лишний трафик к MusicBrainz и потеря происхождения. Отклонено.
+- **Перестроить все канонические таблицы в версии 63.** Один большой шаг без
+  безопасного отката. Отклонено в пользу 63 → 64 → 65.
+- **Кластеризация по fingerprint.** Отпечаток не подтверждает версию и
+  издание; высокая цена ошибки. Отклонено как источник идентичности.
+- **Сливать по названию, исполнителю и длительности.** Немаркированный
+  remaster/live неотличим; это уже известно как ограничение
+  `app2/src/music/artist.rs`. Отклонено.
+
+## Consequences
+
+- Появляется единый слой идентичности с историей, уверенностью и
+  неоднозначностью; MBID перестаёт быть строкой без происхождения.
+- Recording получает канонический ID и может объединяться между изданиями,
+  не сливая издания и версии.
+- Release group выражается без новой сущности и без слияния deluxe/live.
+- Запись claims добавляет транзакцию на страницу; она выполняется на
+  исполнителе БД, не в UI-потоке.
+- Версия 64 перестраивает четыре небольшие таблицы каталога; теневые копии
+  дают откат, но занимают место до версии 65.
+- Ленивое создание track-сущностей ограничивает рост БД, но не даёт
+  глобальной карты записей без обогащения.
+- MusicBrainz остаётся источником проверки: бюджет не превышается, polling
+  запрещён, User-Agent требует контакта. Отсутствие контакта остаётся
+  риском.
+- `Ambiguous` и `Conflict` видны в данных, но не в готовом интерфейсе; UI
+  появится отдельной задачей.
+- Старые версии приложения не открывают новую БД; это осознанная цена
+  append-only схемы.
+- Fingerprint не входит в это решение и требует отдельного ADR.
+
+## Related
+
+- [Каноническая идентичность](../domain/canonical-identity.md)
+- [Доменная модель](../architecture/model.md)
+- [MusicBrainz](../integrations/musicbrainz.md)
+- [База данных](../persistence/database.md)
+- [Контракт провайдеров](../integrations/provider-contract.md)
+- `app2/src/storage.rs`
+- `app2/src/storage/catalog_identity.rs`
+- `app2/src/model/page.rs`
+- `app2/src/music/catalog_identity.rs`
