@@ -53,6 +53,7 @@ flowchart TD
     baseline[quality.performance-baseline]
     testing[quality.testing-strategy]
     provenance[quality.artifact-provenance]
+    backupAudit[quality.backup-audit]
     visualMatrix[quality.visual-matrix]
     licenseAudit[quality.license-audit]
     orchestration[quality.agent-orchestration]
@@ -232,6 +233,8 @@ flowchart TD
     directive -.-> gates
     provenance --> directive
     provenance --> gates
+    backupAudit --> gates
+    backupAudit --> provenance
     orchestration --> directive
     orchestration --> gates
     orchestration --> agentSkills
