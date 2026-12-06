@@ -25,6 +25,7 @@
 - [OpenSubsonic](integrations/opensubsonic.md) — подключение к Navidrome, каталог и настольное воспроизведение.
 - [Spotify Connect](integrations/spotify-connect.md) — список устройств, перенос воспроизведения и громкость.
 - [lrc.red](integrations/lrc-red.md) — ручной источник текстов, синхронизация TTML и LRC.
+- [ListenBrainz](integrations/listenbrainz.md) — скробблинг, публичная история, статистика, CF/радио и граница аудио.
 - [Настольные обновления](integrations/release-updates.md) — версии, заметки и граница проверки установщика.
 - [Soloist](integrations/soloist.md) — сопряжение, управление Spotify Connect и граница аудиовыхода.
 - [Учётные данные](security/credentials.md) — vault, DLL/URL-границы.

@@ -15,6 +15,7 @@ flowchart TD
     http[integrations.http-transport]
     openSubsonic[integrations.opensubsonic]
     spotifyConnect[integrations.spotify-connect]
+    listenBrainz[integrations.listenbrainz]
     lrcRed[integrations.lrc-red]
     updates[integrations.release-updates]
     soloist[integrations.soloist]
@@ -71,6 +72,9 @@ flowchart TD
     spotifyConnect --> auth
     spotifyConnect --> http
     spotifyConnect --> executors
+    listenBrainz --> provider
+    listenBrainz --> http
+    listenBrainz --> credentials
     lrcRed --> model
     lrcRed --> cache
     lrcRed --> http
