@@ -18,24 +18,24 @@ sources:
 - Дата 2026-12-06. Владелец — LEAD (Timofey Vasiliev), роль Lead. Linear
   [TIM-51](https://linear.app/timofey-argus/issue/TIM-51/standartizirovat-izolyaciyu-worktree-target-i-peredachu-konteksta),
   отдельного GitHub Issue нет, технический результат —
-  [PR #77](https://github.com/starsinc1708/mediadeka/pull/77). Статус In Review;
-  `blockedBy` нет; карточка блокирует TIM-65, TIM-63, TIM-64, TIM-107, TIM-125.
+  [PR #77](https://github.com/starsinc1708/mediadeka/pull/77). Статус Done;
+  merge `16ca94da40555bc7148ff7cea01dd093e862fe1c`. `blockedBy` нет; после
+  Done разблокированы TIM-65, TIM-63, TIM-64, TIM-107, TIM-125.
 - База `1276123f22e48bb101a27d1e1ef4d2c2e212ff1b`, затем `origin/main`
   `842d9c52` слит в ветку. Ветка `infra/TIM-51-provenance`, worktree
   `C:\git\wt-TIM-51`, target `C:\git\wt-TIM-51\app2\target`, профиль `dev`,
   feature flags не задавались.
-- Текущий SHA — HEAD ветки PR #77. Ревизия исправлений второго ревью —
-  `3e9a37e20f59e294cbf687c050057d631c7d26e8`; предыдущие проверяемые ревизии —
-  `daa8710c6233f203fb075e7359d4e725bb9c7ab0` (скрипт и документ) и
-  `de08cdf2c2ee1de7858cb0d15e85bd370b13cde1` (handoff). Ревью
-  `CHANGES_REQUESTED` относилось к `6d48d3438ea6d0a205e926bdf872c5a6e6c96162`.
+- Итоговая ревизия перед merge — `6328581459d30d203ba9f7f12de27147905101d2`.
+  Ревизия исправлений второго ревью — `3e9a37e2`; предыдущие проверяемые
+  ревизии — `daa8710c` (скрипт и документ) и `de08cdf2` (handoff). Ревью
+  `CHANGES_REQUESTED` относилось к `6d48d343`.
 - Добавлены `scripts/Get-BinaryProvenance.ps1` и
   `v2-docs/quality/artifact-provenance.md`; ссылки в INDEX, GRAPH и AGENTS,
   `quality.agent-orchestration` зависит от нового документа. Применимые Skills:
   mediadeka-issue-workflow, mediadeka-docs-sync, mediadeka-quality-review.
-- Проверки на `daa8710c`: `cargo xtask quality --docs` — 52 документа, граф
-  согласован; `--comments` — новых комментариев нет. CI на `6d48d343`:
-  `check`, `linux-x64`, `macos-arm64` — pass; после исправлений перепроверить.
+- Проверки: `cargo xtask quality --docs` — 52 документа на ветке и 56 после
+  слияния main; `--comments` — без новых комментариев. CI на `63285814`:
+  `check`, `linux-x64`, `macos-arm64` — pass.
 - Provenance, две сборки одного исходника:
   A — `app2\target\acceptance\xtask-build-a.exe`, 1 931 776 байт,
   `2026-12-06T13:28:13.4411289Z`, SHA-256
@@ -57,9 +57,9 @@ sources:
   JSON записаны на дереве с одним изменённым файлом). Исправлено в `3e9a37e2`:
   JSON перегенерированы на чистом `de08cdf2`, таблица дополнена, формулировка
   Evidence уточнена.
-- Остаток: повторное независимое ревью `daa8710c`/HEAD, интеграция PR #77,
-  перевод в Done и разблокировка TIM-65. Следующий шаг — новый вердикт
-  ревьюера и merge.
+- Финальное ревью `63285814`: `APPROVED`; два предыдущих раунда
+  `CHANGES_REQUESTED` закрыты. PR #77 слит, карточка переведена в Done.
+- Следующий шаг — TIM-65: зафиксировать workflow и снять блокер USER-ACTIONS.
 
 ## TIM-65 — регламент и проверка очереди Linear
 
@@ -86,6 +86,8 @@ sources:
 - Архитектурная волна: TIM-53, TIM-54, TIM-55 — контракты и ADR, PR #83–#85.
   TIM-55 интегрирован (`a35f5f5b`), введён единый реестр миграций
   (63 madok-wave, 64–66 identity, 67 personalization, 68 musicscope).
+  Номера зарезервированы документами, но не применены; статус в реестре —
+  `proposed`.
   TIM-53 и TIM-54 проходят финальное ревью после слияния main.
 - Проверки этой правки: `cargo xtask quality --docs` — 58 документов, граф
   согласован; `--comments` — новых комментариев нет. Независимое ревью правки
