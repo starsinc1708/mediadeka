@@ -1,8 +1,13 @@
 # Дорожная карта Mediadeka
 
-[Дорожная карта в GitHub Issues](https://github.com/starsinc1708/mediadeka/issues/1) · [Чекпойнты для разработки и ревью](docs/ROADMAP-CHECKPOINTS.md)
+[Обсуждение дорожной карты](https://github.com/starsinc1708/mediadeka/issues/1) · [Выпуски](https://github.com/starsinc1708/mediadeka/releases)
 
-Ход работы виден в GitHub Issues. Откройте задачу, чтобы обсудить реализацию или выбрать сценарий для вклада.
+В GitHub Issues можно обсудить реализацию отдельных функций и посмотреть результаты проверок.
+
+## Выполнено в 0.2.1 Preview
+
+- [x] Интеграция ListenBrainz со скробблингом и отдельным переключателем.
+- [x] Интеграция Discord Rich Presence в Windows со встроенным ID приложения и поддержкой собственного ID.
 
 ## Выполнено в 0.1.3 Preview
 
@@ -26,7 +31,7 @@
 
 ## Выпуски на других платформах
 
-Предварительные сборки для Windows, Linux и macOS доступны в [Releases](https://github.com/starsinc1708/mediadeka/releases/tag/v0.1.3-preview). В плане дальше идут Android и отдельное приложение для Android TV. Доступность музыкальных сервисов может различаться.
+Предварительные сборки для Windows, Linux и macOS доступны в [0.2.1 Preview](https://github.com/starsinc1708/mediadeka/releases/tag/v0.2.1-preview). В плане дальше идут Android и отдельное приложение для Android TV. Доступность музыкальных сервисов может различаться.
 
 | Платформа | Первый выпуск | Issue |
 | --- | --- | --- |
@@ -57,4 +62,4 @@
 | Языки интерфейса | Английский перевод, выбор языка и ресурсы для новых переводов. | [#14](https://github.com/starsinc1708/mediadeka/issues/14) |
 | Воспроизведение без цензуры | Версии без запикивания в Яндекс Музыке по сопоставлениям FckCensor. | [#16](https://github.com/starsinc1708/mediadeka/issues/16) |
 | Антислоп | Фильтр ИИ-треков в рекомендациях и автоматической очереди. | [#17](https://github.com/starsinc1708/mediadeka/issues/17) |
-| Скачивание треков в исходном FLAC | Разобрать исходники Flacora и выполнить статический анализ бинарника SpotBye 3.0.7 с помощью REA. Проверить, разрешают ли TIDAL, Qobuz, Amazon Music и Deezer скачивать полные треки в исходном FLAC без аккаунта. | [#60](https://github.com/starsinc1708/mediadeka/issues/60) |
+| Скачивание треков в исходном FLAC | Сохранение файлов в исходном FLAC там, где площадка разрешает загрузку. | [#60](https://github.com/starsinc1708/mediadeka/issues/60) |
