@@ -109,7 +109,7 @@ UI согласия и подключение чтений к MusicScope ост�
 | `feedback` | Нет | Да, только по явному действию |
 | `lookup` (история) | Нет | Да, публично |
 | `stats` | Нет | Да, beta |
-| `metadata` | Нет | Да |
+| `metadata` | Нет | Endpoint есть; локальный разбор `Unsupported` до фиксации схемы |
 
 Неподдерживаемая возможность возвращает `Error::Unsupported`, а не пустой
 успех. Отсутствие возможности не скрывается нулём или пустым списком.
@@ -142,6 +142,12 @@ pub(crate) enum Feedback {
     Love,
     Hate,
     BadRecommendation,
+}
+
+pub(crate) enum ArtistType {
+    Top,
+    Similar,
+    Raw,
 }
 
 pub(crate) enum Range {
@@ -198,6 +204,7 @@ pub(crate) enum Error {
     ConsentRequired,
     Full,
     Cancelled,
+    Status(u16),
 }
 
 pub(crate) trait Personalization: Send + Sync {
@@ -215,9 +222,11 @@ pub(crate) trait Personalization: Send + Sync {
 }
 ```
 
-`cancelled` проверяется до сетевого шага и после него; отмена возвращает
-`Error::Cancelled` и не меняет состояние очереди, кроме возврата строки в
-`pending` по текущему `next_at`.
+`Status(u16)` сохраняет HTTP-код для диагностики и решения очереди; 5xx
+повторяются, 4xx кроме 401/403/429 удаляются или показываются. `cancelled`
+проверяется до сетевого шага и после него; отмена возвращает `Error::Cancelled`
+и не меняет состояние очереди, кроме возврата строки в `pending` по текущему
+`next_at`.
 
 `Capabilities` — структурная матрица из таблицы выше. Она публикуется
 адаптером; UI и MusicScope не проверяют имя площадки.
