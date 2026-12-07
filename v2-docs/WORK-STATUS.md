@@ -52,7 +52,7 @@ MAIN LEAD. Владельцы направлений присылают пров
 | Источник | Ревизия | Что принято | Граница |
 | --- | --- | --- | --- |
 | Предыдущая волна | `425141a2` | MusicScope 64/65, ListenBrainz, canonical identity, taste profile, стабилизация, research/UX-документы, Beta-аудит | нативная приёмка и визуальная приёмка оставались открытыми |
-| TIM-62 (эта волна) | незакоммиченный diff | `SpaceSwitcher` в шапке медиатеки, `HomeSpace`/`HomeMode` на главной, ключи `space.*`, `HomeHeader`, обновлённый capture-сценарий | Pending, provider-агрегат, `--musicscope-ux` и полная матрица A01–A20 не закрыты |
+| TIM-62 (эта волна) | `e691713e`, `cdd3d2a1`, `6b6ba27f` | `SpaceSwitcher` в шапке медиатеки, `HomeSpace`/`HomeMode` на главной, ключи `space.*`, `HomeHeader`, обновлённый capture-сценарий, dependency fix | Pending, provider-агрегат, `--musicscope-ux` и полная матрица A01–A20 не закрыты; ревью ожидается |
 
 ## Реестр миграций
 
@@ -92,12 +92,22 @@ Windows x64.
 | --- | --- | --- |
 | Форматирование | `cargo fmt --all --check` | pass |
 | Clippy | `cargo clippy --all-targets --locked --features capture -- -D warnings` | pass |
-| Home | `cargo test --locked --features capture --lib ui::home` | 4 passed |
+| Home | `cargo test --locked --features capture --lib ui::home` | 9 passed |
 | Collections | `cargo test --locked --features capture --lib ui::music::collections` | 32 passed, 1 ignored |
-| Библиотечные тесты | `cargo test --locked --features capture --lib` | см. запись ниже |
+| Workspace | `cargo test --locked --features capture --lib ui::workspace` | 22 passed, 5 ignored |
+| Библиотечные тесты | `cargo test --locked --features capture --lib` | **1004 passed, 164 ignored** |
+| Xtask | `cargo test --locked -p xtask` | 4 passed |
 | Capture-бинарник | `cargo build --locked --features capture --example capture-window` | pass |
 | Нативный сценарий | `capture-window --home ... combined-1920` | PASS: 1920×1080, 800×400, 800×400@150% |
-| Docs/comments | `cargo xtask quality --docs --comments` | см. запись ниже |
+| Нативный сценарий | `capture-window --library-stage4 ... wide` | PASS: 1920×1080 и 800×400, 5 источников |
+| Docs/comments | `cargo xtask quality --docs --comments` | 86 документов, новых комментариев нет |
+| Architecture/GUI | `cargo xtask quality --architecture --legacy --gui` | pass |
+| Security | `cargo xtask quality --security` | pass; serde_json обновлён до 1.0.157 (RUSTSEC-2026-0649) |
+| Diff hygiene | `git diff --check` | pass |
+
+Коммиты волны: `e691713e` (переключатель и режимы), `cdd3d2a1` (тесты
+режимов), `6b6ba27f` (serde_json). Независимое ревью на `e691713e` запрошено;
+до вердикта критерии не объявляются принятыми.
 
 Нативные кадры: `app2\target\acceptance\wave-2026-12-07b\combined\`. Сценарий
 подтверждает закрытый и открытый переключатель, выбор профиля Jellyfin,
