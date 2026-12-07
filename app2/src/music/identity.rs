@@ -747,7 +747,7 @@ fn release_match(
     if left_claims.release_mbids.len() > 1 || right_claims.release_mbids.len() > 1 {
         return (IdentityMatch::Ambiguous, false);
     }
-    let result = match (
+    match (
         left_claims.release_mbids.iter().next(),
         right_claims.release_mbids.iter().next(),
     ) {
@@ -776,23 +776,20 @@ fn release_match(
             }
         }
         (None, None) => {
-            if left_claims.upcs.is_empty() || right_claims.upcs.is_empty() {
-                if release_group == IdentityMatch::Same
-                    && matches!(
-                        relation,
-                        VersionRelation::Different | VersionRelation::Partial
-                    )
-                {
-                    (IdentityMatch::Different, false)
-                } else {
-                    (IdentityMatch::NotChecked, false)
-                }
-            } else {
+            if !left_claims.upcs.is_empty() && !right_claims.upcs.is_empty() {
                 (upc_evidence(left, right, &left_claims), false)
+            } else if release_group == IdentityMatch::Same
+                && matches!(
+                    relation,
+                    VersionRelation::Different | VersionRelation::Partial
+                )
+            {
+                (IdentityMatch::Different, false)
+            } else {
+                (IdentityMatch::NotChecked, false)
             }
         }
-    };
-    result
+    }
 }
 
 fn release_group_match(left: &IdentitySubject, right: &IdentitySubject) -> IdentityMatch {
@@ -981,22 +978,19 @@ pub(crate) fn recording_identity(claims: &[IdentityClaim]) -> RecordingIdentity 
         .filter(|claim| claim.state != IdentityState::Rejected)
     {
         match claim.scheme {
-            IdentityScheme::RecordingMbid => {
-                if identity.recording_mbid.is_none() {
-                    identity.recording_mbid = Some(claim.normalized.clone());
-                } else if identity.recording_mbid.as_deref() != Some(&claim.normalized) {
-                    identity.ambiguous = true;
-                }
+            IdentityScheme::RecordingMbid if identity.recording_mbid.is_none() => {
+                identity.recording_mbid = Some(claim.normalized.clone());
             }
-            IdentityScheme::ReleaseTrackMbid => {
-                if identity.release_track_mbid.is_none() {
-                    identity.release_track_mbid = Some(claim.normalized.clone());
-                }
+            IdentityScheme::RecordingMbid
+                if identity.recording_mbid.as_deref() != Some(&claim.normalized) =>
+            {
+                identity.ambiguous = true;
             }
-            IdentityScheme::Isrc => {
-                if !identity.isrc.contains(&claim.normalized) {
-                    identity.isrc.push(claim.normalized.clone());
-                }
+            IdentityScheme::ReleaseTrackMbid if identity.release_track_mbid.is_none() => {
+                identity.release_track_mbid = Some(claim.normalized.clone());
+            }
+            IdentityScheme::Isrc if !identity.isrc.contains(&claim.normalized) => {
+                identity.isrc.push(claim.normalized.clone());
             }
             _ => {}
         }
@@ -1019,10 +1013,8 @@ pub(crate) fn release_identity(claims: &[IdentityClaim]) -> ReleaseIdentity {
             IdentityScheme::ReleaseMbid => {
                 releases.insert(claim.normalized.clone());
             }
-            IdentityScheme::ReleaseGroupMbid => {
-                if identity.release_group_mbid.is_none() {
-                    identity.release_group_mbid = Some(claim.normalized.clone());
-                }
+            IdentityScheme::ReleaseGroupMbid if identity.release_group_mbid.is_none() => {
+                identity.release_group_mbid = Some(claim.normalized.clone());
             }
             _ => {}
         }

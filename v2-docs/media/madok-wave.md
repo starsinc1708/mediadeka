@@ -62,7 +62,8 @@ Madok использует PostgreSQL, UUID, партиционирование 
 
 База: `origin/main` `1276123f`. Схема — append-only `MIGRATIONS` в
 `app2/src/storage.rs`, версия в `PRAGMA user_version`; после `space_view` (63)
-следующая свободная миграция для этого контракта — 68. SQLite `rusqlite`
+идут 64–65 MusicScope, 66–68 canonical identity, 69 personalization, а
+миграция этого контракта — **70**. SQLite `rusqlite`
 bundled, WAL, `STRICT`-таблицы,
 транзакции `Immediate`, без ORM и без `sqlite-vec`.
 
@@ -338,7 +339,7 @@ PostgreSQL, Go и AGPL/NC-анализаторы.
 2. Первый этап работает на метаданных, истории, избранном и реакциях; жанр,
    BPM и эмбеддинги опциональны.
 3. Хранить дескрипторы в `track_audio`, эмбеддинги — в `track_embedding`;
-   KNN строить в памяти. Миграция 68, SQLite `STRICT`.
+   KNN строить в памяти. Миграция 70, SQLite `STRICT`.
 4. Анализ — отдельный bounded-поток с singleton-проходом и отменой.
 5. Эмбеддинги и любые AGPL/NC-компоненты не входят в поставку без отдельного
    юридического решения и явного opt-in.

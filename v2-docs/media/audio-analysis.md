@@ -502,8 +502,8 @@ track_key TEXT PRIMARY KEY COLLATE NOCASE
 
 Это относится к `track_audio`, `track_embedding` и
 `track_analysis_attempt`. Альтернатива — явная нормализация пути до
-вставки и чтения. В текущем черновике `media.madok-wave` стоит
-`TEXT PRIMARY KEY` без collation; исправление принадлежит владельцу 70.
+вставки и чтения. Владелец 70 уже объявил `TEXT PRIMARY KEY COLLATE NOCASE`
+для всех трёх таблиц; контракт это фиксирует.
 `track_embedding` остаётся опциональной и не входит в Stage 0;
 `track_analysis_attempt` ограничивает повторы.
 
