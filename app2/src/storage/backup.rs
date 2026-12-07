@@ -25,7 +25,8 @@ use super::{
 };
 
 pub(crate) const FORMAT: &str = "mediadeka-profile-backup";
-pub(crate) const FORMAT_VERSION: u32 = 1;
+pub(crate) const FORMAT_VERSION: u32 = 2;
+const VIDEO_LIMIT: i64 = 512;
 
 const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
 
@@ -441,14 +442,10 @@ impl Store {
         let existing = read_sections(&transaction)?;
         let current = schema_version(&transaction)? as i64;
         let accounts = active_account_pairs(&transaction)?;
+        let account_count = accounts.len() as u64;
         transaction.commit()?;
-        let mut sections = parsed.file.sections.compare(&existing, policy);
-        let skips = preview_skips(&parsed.file.sections, &existing, policy, &accounts);
-        for section in &mut sections {
-            if let Some(skipped) = skips.get(section.name) {
-                section.skipped = *skipped;
-            }
-        }
+        let maps = preview_maps(&parsed.file.sections, &existing, policy, accounts);
+        let sections = parsed.file.sections.compare(&existing, policy, &maps);
         let mut warnings = Vec::new();
         if parsed.file.schema_version < current {
             warnings.push(BackupWarning::SchemaBehind {
@@ -456,10 +453,8 @@ impl Store {
                 current,
             });
         }
-        if policy == ImportPolicy::Replace && !accounts.is_empty() {
-            warnings.push(BackupWarning::ConnectedAccountsAffected(
-                accounts.len() as u64
-            ));
+        if policy == ImportPolicy::Replace && account_count > 0 {
+            warnings.push(BackupWarning::ConnectedAccountsAffected(account_count));
         }
         let (missing, unverified) = missing_local_files(&parsed.file.sections.playlists);
         if missing > 0 {
@@ -608,7 +603,7 @@ fn parse_backup(bytes: &[u8]) -> Result<ParsedBackup> {
     if file.format != FORMAT {
         return Err(StoreError::BackupUnsupported);
     }
-    if file.format_version == 0 || file.format_version > FORMAT_VERSION {
+    if file.format_version != FORMAT_VERSION {
         return Err(StoreError::BackupUnsupported);
     }
     let current = MIGRATIONS.len() as i64;
@@ -629,17 +624,7 @@ fn parse_backup(bytes: &[u8]) -> Result<ParsedBackup> {
         "omitted": file.omitted.clone(),
         "sections": root.get("sections").cloned().unwrap_or(Value::Null),
     });
-    let legacy_header = json!({
-        "format": file.format,
-        "format_version": file.format_version,
-        "schema_version": file.schema_version,
-        "created_at_ms": file.created_at_ms,
-        "sections": root.get("sections").cloned().unwrap_or(Value::Null),
-    });
-    let legacy_form = file.format_version == 1 && root.get("omitted").is_none();
-    if digest(&header) != file.integrity.digest
-        && !(legacy_form && digest(&legacy_header) == file.integrity.digest)
-    {
+    if digest(&header) != file.integrity.digest {
         return Err(StoreError::BackupInvalid);
     }
     file.sections.validate()?;
@@ -1173,12 +1158,18 @@ fn active_account_pairs(connection: &Connection) -> Result<HashSet<(String, Stri
     Ok(rows.collect::<rusqlite::Result<HashSet<_>>>()?)
 }
 
-fn preview_skips(
+struct PreviewMaps {
+    playlists: HashMap<i64, i64>,
+    smart: HashMap<i64, i64>,
+    accounts: HashSet<(String, String)>,
+}
+
+fn preview_maps(
     incoming: &Sections,
     existing: &Sections,
     policy: ImportPolicy,
-    accounts: &HashSet<(String, String)>,
-) -> HashMap<&'static str, u64> {
+    accounts: HashSet<(String, String)>,
+) -> PreviewMaps {
     let mut playlists = HashMap::new();
     if policy == ImportPolicy::Replace {
         for item in &incoming.playlists.playlists {
@@ -1250,38 +1241,11 @@ fn preview_skips(
             }
         }
     }
-    let mut skips: HashMap<&'static str, u64> = HashMap::new();
-    for pin in &incoming.pins.pins {
-        if let Some(source) = pin.local_playlist_id
-            && !playlists.contains_key(&source)
-        {
-            *skips.entry("pins").or_default() += 1;
-        }
+    PreviewMaps {
+        playlists,
+        smart,
+        accounts,
     }
-    for row in &incoming.listening_history {
-        if row.playlist_kind == "local" {
-            let mapped = row
-                .playlist_id
-                .parse::<i64>()
-                .ok()
-                .is_some_and(|source| playlists.contains_key(&source));
-            if !mapped {
-                *skips.entry("listening-history").or_default() += 1;
-            }
-        }
-    }
-    if let Some(route) = &incoming.settings.workspace_route
-        && remap_route(route, &playlists, &smart).is_none()
-    {
-        *skips.entry("settings").or_default() += 1;
-    }
-    if let Some(selection) = &incoming.space.selection
-        && selection.scope_kind == "profile"
-        && !accounts.contains(&(selection.provider.clone(), selection.profile_id.clone()))
-    {
-        *skips.entry("space").or_default() += 1;
-    }
-    skips
 }
 
 fn import_playlists(
@@ -2097,9 +2061,9 @@ fn trim_imported_sections(
     let video = transaction.execute(
         "DELETE FROM local_video_resume WHERE file_key NOT IN (
              SELECT file_key FROM local_video_resume
-             ORDER BY saved_at_ms DESC, rowid DESC LIMIT 512
+             ORDER BY saved_at_ms DESC, rowid DESC LIMIT ?1
          )",
-        [],
+        [VIDEO_LIMIT],
     )? as u64;
     for section in report {
         match section.name {
@@ -2371,7 +2335,7 @@ impl Sections {
             ..Default::default()
         };
         if probe.validate().is_err() {
-            omitted.push("listening_history".to_owned());
+            omitted.push("listening-history".to_owned());
             self.listening_history.clear();
         }
         let probe = Sections {
@@ -2379,7 +2343,7 @@ impl Sections {
             ..Default::default()
         };
         if probe.validate().is_err() {
-            omitted.push("video_history".to_owned());
+            omitted.push("video-history".to_owned());
             self.video_history.clear();
         }
         let probe = Sections {
@@ -2387,7 +2351,7 @@ impl Sections {
             ..Default::default()
         };
         if probe.validate().is_err() {
-            omitted.push("smart_playlists".to_owned());
+            omitted.push("smart-playlists".to_owned());
             self.smart_playlists.clear();
         }
         let probe = Sections {
@@ -2403,22 +2367,27 @@ impl Sections {
             ..Default::default()
         };
         if probe.validate().is_err() {
-            omitted.push("recommendation_reactions".to_owned());
+            omitted.push("recommendations".to_owned());
             self.recommendation_reactions.clear();
         }
         omitted
     }
 
-    fn compare(&self, existing: &Self, policy: ImportPolicy) -> Vec<BackupSectionPreview> {
+    fn compare(
+        &self,
+        existing: &Self,
+        policy: ImportPolicy,
+        maps: &PreviewMaps,
+    ) -> Vec<BackupSectionPreview> {
         let mut sections = vec![
-            compare_settings(&self.settings, &existing.settings),
+            compare_settings(&self.settings, &existing.settings, maps),
             compare_playlists(&self.playlists, &existing.playlists),
             compare_likes(&self.likes, &existing.likes),
-            compare_pins(&self.pins, &existing.pins),
-            compare_history(&self.listening_history, &existing.listening_history),
+            compare_pins(&self.pins, &existing.pins, maps),
+            compare_history(&self.listening_history, &existing.listening_history, maps),
             compare_video(&self.video_history, &existing.video_history),
             compare_smart(&self.smart_playlists, &existing.smart_playlists),
-            compare_space(&self.space, &existing.space),
+            compare_space(&self.space, &existing.space, policy, maps),
             compare_recommendations(
                 &self.recommendation_reactions,
                 &existing.recommendation_reactions,
@@ -2438,7 +2407,7 @@ impl Sections {
         self.playlists.validate()?;
         self.likes.validate()?;
         self.pins.validate()?;
-        if self.listening_history.len() > 1_000 {
+        if self.listening_history.len() > super::HISTORY_LIMIT {
             return Err(StoreError::BackupInvalid);
         }
         for row in &self.listening_history {
@@ -2479,7 +2448,7 @@ impl Sections {
                     .map_err(|_| StoreError::BackupInvalid)?;
             }
         }
-        if self.video_history.len() > 512 {
+        if self.video_history.len() > VIDEO_LIMIT as usize {
             return Err(StoreError::BackupInvalid);
         }
         let mut video_keys = HashSet::new();
@@ -2803,10 +2772,12 @@ impl SpaceSection {
 fn compare_settings(
     incoming: &SettingsSection,
     existing: &SettingsSection,
+    maps: &PreviewMaps,
 ) -> BackupSectionPreview {
     let mut total = 0u64;
     let mut duplicates = 0u64;
     let mut conflicts = 0u64;
+    let mut skipped = 0u64;
     let mut compare = |present: bool, same: bool, current: bool| {
         if !present {
             return;
@@ -2827,11 +2798,6 @@ fn compare_settings(
         incoming.interface_language.is_some(),
         incoming.interface_language == existing.interface_language,
         existing.interface_language.is_some(),
-    );
-    compare(
-        incoming.workspace_route.is_some(),
-        incoming.workspace_route == existing.workspace_route,
-        existing.workspace_route.is_some(),
     );
     compare(
         incoming.panel.is_some(),
@@ -2898,7 +2864,22 @@ fn compare_settings(
             }
         }
     }
-    BackupSectionPreview::fresh("settings", total, duplicates, conflicts)
+    if let Some(route) = &incoming.workspace_route {
+        total += 1;
+        match remap_route(route, &maps.playlists, &maps.smart) {
+            None => skipped += 1,
+            Some(route) => {
+                if existing.workspace_route.as_deref() == Some(route.as_str()) {
+                    duplicates += 1;
+                } else if existing.workspace_route.is_some() {
+                    conflicts += 1;
+                }
+            }
+        }
+    }
+    let mut preview = BackupSectionPreview::fresh("settings", total, duplicates, conflicts);
+    preview.skipped = skipped;
+    preview
 }
 
 fn compare_playlists(
@@ -2984,43 +2965,96 @@ fn compare_likes(incoming: &LikesSection, existing: &LikesSection) -> BackupSect
     )
 }
 
-fn compare_pins(incoming: &PinsSection, existing: &PinsSection) -> BackupSectionPreview {
+fn compare_pins(
+    incoming: &PinsSection,
+    existing: &PinsSection,
+    maps: &PreviewMaps,
+) -> BackupSectionPreview {
     let mut duplicates = 0u64;
     let mut conflicts = 0u64;
-    let current: HashMap<(&str, &str, &str, &str), &PinRow> = existing
+    let mut skipped = 0u64;
+    let mut known: HashMap<(String, String, String, String), PinRow> = existing
         .pins
         .iter()
         .map(|row| {
             (
                 (
-                    row.kind.as_str(),
-                    row.provider.as_str(),
-                    row.profile_id.as_str(),
-                    row.object_id.as_str(),
+                    row.kind.clone(),
+                    row.provider.clone(),
+                    row.profile_id.clone(),
+                    row.object_id.clone(),
                 ),
-                row,
+                row.clone(),
             )
         })
         .collect();
     for row in &incoming.pins {
-        match current.get(&(
-            row.kind.as_str(),
-            row.provider.as_str(),
-            row.profile_id.as_str(),
-            row.object_id.as_str(),
-        )) {
-            Some(current) if same_pin(current, row) => duplicates += 1,
+        let (local_id, object_id) = match row.local_playlist_id {
+            Some(source) => match maps.playlists.get(&source).copied() {
+                Some(id) => (Some(id), id.to_string()),
+                None => {
+                    skipped += 1;
+                    continue;
+                }
+            },
+            None => (None, row.object_id.clone()),
+        };
+        let remapped = PinRow {
+            local_playlist_id: local_id,
+            object_id: object_id.clone(),
+            ..row.clone()
+        };
+        let key = (
+            row.kind.clone(),
+            row.provider.clone(),
+            row.profile_id.clone(),
+            object_id,
+        );
+        match known.get(&key) {
+            Some(current) if same_pin(current, &remapped) => duplicates += 1,
             Some(_) => conflicts += 1,
-            None => {}
+            None => {
+                known.insert(key, remapped);
+            }
         }
     }
-    BackupSectionPreview::fresh("pins", incoming.pins.len() as u64, duplicates, conflicts)
+    let mut preview =
+        BackupSectionPreview::fresh("pins", incoming.pins.len() as u64, duplicates, conflicts);
+    preview.skipped = skipped;
+    preview
 }
 
-fn compare_history(incoming: &[HistoryRow], existing: &[HistoryRow]) -> BackupSectionPreview {
-    let current: HashSet<&HistoryRow> = existing.iter().collect();
-    let duplicates = incoming.iter().filter(|row| current.contains(row)).count() as u64;
-    BackupSectionPreview::fresh("listening-history", incoming.len() as u64, duplicates, 0)
+fn compare_history(
+    incoming: &[HistoryRow],
+    existing: &[HistoryRow],
+    maps: &PreviewMaps,
+) -> BackupSectionPreview {
+    let mut current: HashSet<HistoryRow> = existing.iter().cloned().collect();
+    let mut duplicates = 0u64;
+    let mut skipped = 0u64;
+    for row in incoming {
+        let mut entry = row.clone();
+        if entry.playlist_kind == "local" {
+            let Some(source) = entry.playlist_id.parse::<i64>().ok() else {
+                skipped += 1;
+                continue;
+            };
+            let Some(mapped) = maps.playlists.get(&source) else {
+                skipped += 1;
+                continue;
+            };
+            entry.playlist_id = mapped.to_string();
+        }
+        if current.contains(&entry) {
+            duplicates += 1;
+        } else {
+            current.insert(entry);
+        }
+    }
+    let mut preview =
+        BackupSectionPreview::fresh("listening-history", incoming.len() as u64, duplicates, 0);
+    preview.skipped = skipped;
+    preview
 }
 
 fn compare_video(incoming: &[VideoRow], existing: &[VideoRow]) -> BackupSectionPreview {
@@ -3074,9 +3108,15 @@ fn compare_smart(
     )
 }
 
-fn compare_space(incoming: &SpaceSection, existing: &SpaceSection) -> BackupSectionPreview {
+fn compare_space(
+    incoming: &SpaceSection,
+    existing: &SpaceSection,
+    policy: ImportPolicy,
+    maps: &PreviewMaps,
+) -> BackupSectionPreview {
     let mut duplicates = 0u64;
     let mut conflicts = 0u64;
+    let mut skipped = 0u64;
     let current: HashMap<(&str, &str, &str, &str), &str> = existing
         .views
         .iter()
@@ -3105,20 +3145,42 @@ fn compare_space(incoming: &SpaceSection, existing: &SpaceSection) -> BackupSect
         }
     }
     if let Some(selection) = &incoming.selection {
-        match &existing.selection {
-            Some(current)
-                if current.scope_kind == selection.scope_kind
-                    && current.provider == selection.provider
-                    && current.profile_id == selection.profile_id =>
-            {
-                duplicates += 1
+        if policy == ImportPolicy::Merge && existing.selection.is_some() {
+            match &existing.selection {
+                Some(current)
+                    if current.scope_kind == selection.scope_kind
+                        && current.provider == selection.provider
+                        && current.profile_id == selection.profile_id =>
+                {
+                    duplicates += 1
+                }
+                Some(_) => conflicts += 1,
+                None => {}
             }
-            Some(_) => conflicts += 1,
-            None => {}
+        } else if selection.scope_kind == "profile"
+            && !maps
+                .accounts
+                .contains(&(selection.provider.clone(), selection.profile_id.clone()))
+        {
+            skipped += 1;
+        } else {
+            match &existing.selection {
+                Some(current)
+                    if current.scope_kind == selection.scope_kind
+                        && current.provider == selection.provider
+                        && current.profile_id == selection.profile_id =>
+                {
+                    duplicates += 1
+                }
+                Some(_) => conflicts += 1,
+                None => {}
+            }
         }
     }
     let incoming_total = incoming.views.len() as u64 + u64::from(incoming.selection.is_some());
-    BackupSectionPreview::fresh("space", incoming_total, duplicates, conflicts)
+    let mut preview = BackupSectionPreview::fresh("space", incoming_total, duplicates, conflicts);
+    preview.skipped = skipped;
+    preview
 }
 
 fn compare_recommendations(
@@ -3694,6 +3756,21 @@ mod tests {
     }
 
     #[test]
+    fn a_pre_release_format_version_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = Store::open(directory.path().join("source")).unwrap();
+        let bytes = source.export_profile_backup().unwrap();
+        let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+        value["format_version"] = json!(1);
+        let sealed = reseal(value);
+        let target = Store::open(directory.path().join("target")).unwrap();
+        assert!(matches!(
+            target.preview_profile_backup(&sealed),
+            Err(StoreError::BackupUnsupported)
+        ));
+    }
+
+    #[test]
     fn a_backup_from_a_newer_schema_is_refused() {
         let directory = tempfile::tempdir().unwrap();
         let source = Store::open(directory.path().join("source")).unwrap();
@@ -3800,46 +3877,6 @@ mod tests {
             )
             .unwrap();
         assert_eq!(palette, "abyss");
-    }
-
-    #[test]
-    fn a_backup_without_the_omitted_field_keeps_the_legacy_digest() {
-        let directory = tempfile::tempdir().unwrap();
-        let source = Store::open(directory.path().join("source")).unwrap();
-        source
-            .connect()
-            .unwrap()
-            .execute(
-                "INSERT INTO appearance (id, glass_palette) VALUES (1, 'solar')",
-                [],
-            )
-            .unwrap();
-        let bytes = source.export_profile_backup().unwrap();
-        let mut value: Value = serde_json::from_slice(&bytes).unwrap();
-        value.as_object_mut().unwrap().remove("omitted");
-        let sealed = reseal_legacy(value);
-        let target = Store::open(directory.path().join("target")).unwrap();
-        assert!(target.preview_profile_backup(&sealed).is_ok());
-    }
-
-    #[test]
-    fn a_backup_with_omitted_cannot_use_the_legacy_digest() {
-        let directory = tempfile::tempdir().unwrap();
-        let source = Store::open(directory.path().join("source")).unwrap();
-        source
-            .connect()
-            .unwrap()
-            .execute(
-                "INSERT INTO appearance (id, glass_palette) VALUES (1, 'solar')",
-                [],
-            )
-            .unwrap();
-        let bytes = source.export_profile_backup().unwrap();
-        let mut value: Value = serde_json::from_slice(&bytes).unwrap();
-        value["omitted"] = json!(["playlists"]);
-        let sealed = reseal_legacy(value);
-        let target = Store::open(directory.path().join("target")).unwrap();
-        assert!(target.preview_profile_backup(&sealed).is_err());
     }
 
     #[test]
@@ -4213,6 +4250,22 @@ mod tests {
         let target = Store::open(directory.path().join("target")).unwrap();
         let target_connection = target.connect().unwrap();
         let shared = insert_playlist(&target_connection, "Shared", &track, "One", None);
+        let preview = target.preview_profile_backup(&bytes).unwrap();
+        let pins = preview
+            .sections
+            .iter()
+            .find(|section| section.name == "pins")
+            .unwrap();
+        assert_eq!(pins.incoming, 2);
+        assert_eq!(pins.conflicts, 1);
+        assert_eq!(pins.skipped, 0);
+        let history = preview
+            .sections
+            .iter()
+            .find(|section| section.name == "listening-history")
+            .unwrap();
+        assert_eq!(history.incoming, 2);
+        assert_eq!(history.duplicates, 1);
         let report = target
             .import_profile_backup(&bytes, ImportPolicy::Merge)
             .unwrap();
@@ -4296,7 +4349,7 @@ mod tests {
         assert!(preview.warnings.iter().any(|warning| matches!(
             warning,
             BackupWarning::OmittedSections { sections }
-                if sections == &vec!["listening_history".to_owned()]
+                if sections == &vec!["listening-history".to_owned()]
         )));
         assert_eq!(
             preview
@@ -4316,6 +4369,50 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM local_playlist", [], |row| row.get(0))
             .unwrap();
         assert_eq!(total, 1);
+    }
+
+    #[test]
+    fn preview_merge_existing_selection_is_a_conflict_not_skipped() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = Store::open(directory.path().join("source")).unwrap();
+        source
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO space_selection (id, scope_kind, provider, profile_id)
+                 VALUES (1, 'profile', 'spotify', 'listener')",
+                [],
+            )
+            .unwrap();
+        let bytes = source.export_profile_backup().unwrap();
+        let target = Store::open(directory.path().join("target")).unwrap();
+        target
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO space_selection (id, scope_kind, provider, profile_id)
+                 VALUES (1, 'local', '', '')",
+                [],
+            )
+            .unwrap();
+        let preview = target.preview_profile_backup(&bytes).unwrap();
+        let space = preview
+            .sections
+            .iter()
+            .find(|section| section.name == "space")
+            .unwrap();
+        assert_eq!(space.conflicts, 1);
+        assert_eq!(space.skipped, 0);
+        let report = target
+            .import_profile_backup(&bytes, ImportPolicy::Merge)
+            .unwrap();
+        let space = report
+            .sections
+            .iter()
+            .find(|section| section.name == "space")
+            .unwrap();
+        assert_eq!(space.conflicts, 1);
+        assert_eq!(space.skipped, 0);
     }
 
     #[test]
@@ -4359,18 +4456,6 @@ mod tests {
             "schema_version": value["schema_version"].clone(),
             "created_at_ms": value["created_at_ms"].clone(),
             "omitted": value["omitted"].clone(),
-            "sections": value["sections"].clone(),
-        });
-        value["integrity"]["digest"] = json!(digest(&header));
-        serde_json::to_vec(&value).unwrap()
-    }
-
-    fn reseal_legacy(mut value: Value) -> Vec<u8> {
-        let header = json!({
-            "format": value["format"].clone(),
-            "format_version": value["format_version"].clone(),
-            "schema_version": value["schema_version"].clone(),
-            "created_at_ms": value["created_at_ms"].clone(),
             "sections": value["sections"].clone(),
         });
         value["integrity"]["digest"] = json!(digest(&header));
