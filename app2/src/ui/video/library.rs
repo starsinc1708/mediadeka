@@ -44,6 +44,7 @@ pub(in crate::ui) struct VideoLibrary {
     detail: Option<VideoDetail>,
     scroll: ScrollHandle,
     loading: bool,
+    reload: bool,
     busy: bool,
     error: Option<String>,
 }
@@ -113,11 +114,13 @@ impl MainView {
 
     pub(in crate::ui) fn load_video_library(&mut self, cx: &mut Context<Self>) {
         if self.video_library.loading {
+            self.video_library.reload = true;
             return;
         }
         let (provider, profile) = self.video_scope();
         let detail = self.video_library.title.as_ref().map(|(id, _)| id.clone());
         self.video_library.loading = true;
+        self.video_library.reload = false;
         cx.notify();
         cx.spawn(async move |view, cx| {
             let result = crate::runtime::database()
@@ -162,6 +165,9 @@ impl MainView {
                     Err(error) => view.video_library.error = Some(error),
                 }
                 cx.notify();
+                if std::mem::take(&mut view.video_library.reload) {
+                    view.load_video_library(cx);
+                }
             });
         })
         .detach();
@@ -244,20 +250,30 @@ impl MainView {
         self.video_library.error = None;
         cx.notify();
         cx.spawn_in(window, async move |view, cx| {
-            let result = crate::runtime::database()
-                .spawn(move || -> Result<(), String> {
-                    let store = Store::open_default().map_err(|error| error.to_string())?;
-                    let id = store
-                        .upsert_video_source(&source)
-                        .map_err(|error| error.to_string())?;
-                    let scan = scan_folder(&id, &PathBuf::from(&source.location))
-                        .map_err(|error| error.to_string())?;
-                    store
-                        .apply_video_scan(&id, &scan)
-                        .map_err(|error| error.to_string())?;
-                    Ok(())
+            let scan_source = source.clone();
+            let scan_root = PathBuf::from(&source.location);
+            let scanned = crate::runtime::disk()
+                .spawn(move || {
+                    scan_folder(&scan_source.id, &scan_root).map_err(|error| error.to_string())
                 })
                 .await;
+            let result = match scanned {
+                Err(error) => Err(error),
+                Ok(scan) => {
+                    crate::runtime::database()
+                        .spawn(move || -> Result<(), String> {
+                            let store = Store::open_default().map_err(|error| error.to_string())?;
+                            let id = store
+                                .upsert_video_source(&source)
+                                .map_err(|error| error.to_string())?;
+                            store
+                                .apply_video_scan(&id, &scan)
+                                .map_err(|error| error.to_string())?;
+                            Ok(())
+                        })
+                        .await
+                }
+            };
             let _ = view.update_in(cx, |view, _, cx| {
                 view.video_library.busy = false;
                 match result {
@@ -403,7 +419,7 @@ impl MainView {
             .when_some(library.error.as_deref(), |header, error| {
                 header.child(
                     div()
-                        .id("video-library-status")
+                        .id("video-library-error")
                         .role(Role::Status)
                         .text_size(px(text::CAPTION))
                         .text_color(rgb(tokens::ERROR))

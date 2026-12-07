@@ -371,6 +371,7 @@ impl SearchBar {
     pub(super) fn suggestions<'a>(&'a self, window: &Window, cx: &App) -> Vec<&'a str> {
         if self.torrserver_input
             || self.palette.pending
+            || self.palette.error.is_some()
             || !self.palette.rows.is_empty()
             || !(self.is_focused(window, cx) || self.suggestions_focus.contains_focused(window, cx))
         {

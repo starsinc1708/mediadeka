@@ -9,12 +9,12 @@ sources:
 
 # Состояние работы
 
-`main` — `f04bb043` (PR #103 влит; PR #102 — `655071d9`). Windows/Linux/macOS CI
-и main merge verification на `f04bb043` — PASS.
-Интеграционная ветка следующей волны — `wave/integration-2026-12-07e` от
-`f04bb043`, worktree `C:\git\mediadeka-integration-c`. Первый результат волны —
-активированные миграции 66 (FTS5) и 67 (видеокаталог) и перераспределение
-резервов 68–79. Итоговый merge SHA и PR фиксируются в Linear после merge.
+`main` — `2d734562` (PR #105, docs; до него PR #104 — `69e6c3b2`).
+Волна `e` влита и проверена: миграции 66/67 активны, поиск на FTS5, палитра
+Ctrl+K, раздел «Видео». Снапшот — `dist/snapshot-69e6c3b2`.
+Волна `f` — `wave/integration-2026-12-07f`: GUI резервного копирования
+(TIM-107) и графический EQ (TIM-158); визуальная приёмка идёт веткой
+`task/TIM-158-107-visual-acceptance`. Worktree волны — `C:\git\mediadeka-wave-f`.
 Перед возобновлением сверь `git log -1`, `git status --porcelain`, worktrees и
 карточки Linear.
 
@@ -60,7 +60,7 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
 а `af`, `volume` и ReplayGain применяются своими свойствами. ADR-017 и
 `audio-pipeline.md` приведены в соответствие.
 
-## Волна 2026-12-07e (в работе)
+## Волна 2026-12-07e (влита в main)
 
 - База `f04bb043`; ветка `wave/integration-2026-12-07e`, worktree
   `C:\git\mediadeka-integration-c`. Первый коммит `f63671c0`: активация миграций
@@ -92,15 +92,41 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
   (TIM-107 остаток) и графический EQ (TIM-158).
 - Snapshot базы волны: `dist/snapshot-f04bb043`
   (`Mediadeka-0.2.1-preview-windows-x64.zip`, smoke: окно 571 мс, exit 0).
-- Проверки ветки волны (`CARGO_TARGET_DIR=D:\target\wave-c`, Rust 1.100.0,
-  feature `capture`, Windows x64) на `ca8e26ed`: `cargo fmt --all -- --check`
-  pass; `cargo clippy --all-targets -D warnings` pass;
-  `cargo test --lib` — **1086 passed, 0 failed, 165 ignored** (43 с);
-  `cargo xtask quality --docs --comments` — 93 документа, комментариев нет.
+- Проверки на объединённом дереве волны (`CARGO_TARGET_DIR=D:\target\wave-c`,
+  Rust 1.100.0, feature `capture`, Windows x64): `cargo fmt --all -- --check`
+  pass; `cargo clippy --all-targets -D warnings` pass; `cargo test --lib` —
+  **1091 passed, 0 failed, 165 ignored**; `xtask quality --docs --comments`
+  pass. Те же проверки прошли в CI PR #104 на Windows, Linux и macOS.
+- Приёмка кадров: `capture-window --video-library … seeded|empty` и
+  `--search-palette …` на 1440×900 и 800×400; постеры 148×222 (ratio 0,667),
+  палитра 8 строк в 4 группах, строка 36 DIP, Esc возвращает фокус. Кадры —
+  `app2/target/acceptance/wave-e-check/` и `wave-e-visual/`.
+- Snapshot волны: `dist/snapshot-69e6c3b2`
+  (`Mediadeka-0.2.1-preview-windows-x64.zip`, SHA-256
+  `813ffe8e…e641`, smoke: окно 825 мс, exit 0).
 - Индекс поиска адресуется rowid через `local_track_search_doc`:
   `large_local_playlist_survives_restart...` (10 000 строк, 9 998 дублей одного
-  пути) укладывается в доли секунды вместо прежних >60 с из-за пересчёта
-  совпадений на каждой вставке.
+  пути) укладывается в доли секунды вместо прежних >60 с.
+
+## Волна 2026-12-07f (в работе)
+
+- База `2d734562`; ветка `wave/integration-2026-12-07f`, worktree
+  `C:\git\mediadeka-wave-f`. Влиты обе ветки: `task/TIM-107-backup-ui`
+  (страница настроек «Резервная копия») и `task/TIM-158-eq-editor`
+  (графический параметрический EQ).
+- Объединённое дерево: fmt pass, clippy `--all-targets -D warnings` pass,
+  lib-тесты **1098 passed, 0 failed, 165 ignored**, `xtask --docs --comments`
+  pass.
+- Back-up GUI: `app2/src/ui/settings/backup.rs` — экспорт через
+  `prompt_for_new_path`, предпросмотр архива с разделами/дубликатами/
+  конфликтами/пропущенными разделами и предупреждениями, Merge/Replace с
+  подтверждением, сообщение о перезапуске, ошибки и индикатор, всё вне UI-потока.
+- EQ: `app2/src/playback/eq_response.rs` + `ui/settings/sound/equalizer*` —
+  вычисляемая АЧХ (RBJ peaking biquad), узлы 1–12 полос на лог-оси 20 Гц–20 кГц
+  и ±12 дБ, drag и клавиатура, preamp с предупреждением о клиппинге, пресеты и
+  импорт AutoEQ/REW, read-only при bit-perfect.
+- Не проверено до кадров: отрисовка обеих поверхностей, мышиный drag в живом
+  окне, системные диалоги файла, аппаратный exclusive.
 
 ## Реестр миграций
 
