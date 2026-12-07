@@ -26,6 +26,7 @@ depends_on:
   - cache.architecture
   - media.local-video
   - media.video-library
+  - media.local-search
   - media.dlna-output
 used_by: []
 related:

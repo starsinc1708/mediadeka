@@ -5,6 +5,7 @@ mod page;
 mod playlist;
 mod provider;
 pub(crate) mod reference;
+mod search;
 
 pub use home::{
     Home, HomeItem, HomeSection, HomeSectionPage, HomeSectionStyle, HomeTab, SoundCloudShelf,
@@ -26,6 +27,7 @@ pub use provider::ProviderId;
 pub(crate) use provider::provider_index;
 pub use reference::{ObjectKind, ObjectRef};
 pub(crate) use reference::{SearchInput, parse_scoped_key, playlist_id, scoped_key, search_url};
+pub(crate) use search::{SearchQuery, index_text, normalized_search};
 
 pub(crate) fn normalized(value: &str) -> String {
     value

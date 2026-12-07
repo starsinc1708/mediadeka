@@ -172,6 +172,48 @@ PR — [#100](https://github.com/starsinc1708/mediadeka/pull/100). Извест�
 - TIM-67: нативная приёмка переключения источника и рестарта остаётся
   `NOT VERIFIED` до отдельного прогона.
 
+## Search & Cache
+
+| Поле | Значение |
+| --- | --- |
+| Linear | TIM-57, TIM-92; далее TIM-78, TIM-79, TIM-156, TIM-141 |
+| Ветка | `task/TIM-57-92-search-cache` |
+| Worktree | `C:\git\mediadeka-search` |
+| База | `425141a2` |
+| Спецификации | [поиск](media/local-search.md), [кэши](cache/architecture.md), [база](persistence/database.md) |
+| Skills | `mediadeka-issue-workflow`, `mediadeka-docs-sync`, `mediadeka-rust`, `mediadeka-quality-review` |
+
+Сделано: единый `SearchScope`/`SearchQuery` с NFKC, диакритикой,
+`ё → е`, транслитерацией, префиксами и каноническим ключом кэша; локальный
+поиск использует варианты запроса, подготовленный FTS5 и ограниченный
+fuzzy-fallback; поиск каталога получил негативный кэш; `storage::cache`
+считает категории диска и различает оригинал, загрузку, аудиокэш и метаданные.
+
+Миграция 71 подготовлена в `storage/local_search.rs`, но **не добавлена** в
+`MIGRATIONS`: сначала 66–70 должны занять свои позиции append-only массива.
+После их появления достаточно добавить одну запись в конец. Основной LEAD
+должен подтвердить владельца 71 (`media.local-search`) и порядок 66–70.
+
+Коммиты: `7745db80` (контракт, код, документы), `daf89b7d` (fuzzy-тест и
+замер 100 000 путей), `449b28aa` (исправления ревью). Проверки:
+`cargo fmt --all --check`, clippy
+`--all-targets --features capture -D warnings`, `cargo xtask quality --docs
+--comments` (87 документов), целевые тесты `model::search`,
+`storage::local_search`, `storage::cache`, `music::search_cache`,
+`music::library`, `storage::playlists`. Полный `--lib`: 1013 passed,
+165 ignored. Синтетическая медиатека 100 000 путей в debug: листинг 305 мс,
+поиск двух слов через `instr` 902 мс; release/FTS5 — NOT VERIFIED.
+Независимое ревью: `7745db80` — CHANGES_REQUESTED, `449b28aa` — APPROVED;
+последующие неблокирующие уточнения внесены отдельным коммитом.
+
+Linear синхронизирован: TIM-57 и TIM-92 переведены в `In Review`, назначены
+Timofey Vasiliev, комментарии содержат коммиты, проверки, ревью и блокер
+миграции 71. TIM-78, TIM-79, TIM-156 и TIM-141 получили контекст о готовом
+контракте, storage-API и baseline 100 000 путей.
+
+Остаток: живой поиск площадок, замер 100 000 путей, `Ctrl+K` (TIM-79),
+экран хранения и офлайн-фильтр (TIM-156), benchmark TIM-141.
+
 ## Следующие задачи
 
 1. Создать `--musicscope-ux` и закрыть матрицу A01–A20.

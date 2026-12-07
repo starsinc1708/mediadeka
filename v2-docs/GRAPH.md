@@ -26,6 +26,7 @@ flowchart TD
     soloist[integrations.soloist]
     credentials[security.credentials]
     library[media.local-library]
+    localSearch[media.local-search]
     smartPlaylists[media.smart-playlists]
     recommendations[media.recommendations]
     tasteProfile[media.taste-profile]
@@ -354,6 +355,12 @@ flowchart TD
     searchResearch --> library
     searchResearch --> provider
     searchResearch --> database
+    searchResearch --> localSearch
+    localSearch --> library
+    localSearch --> provider
+    localSearch --> database
+    localSearch --> cache
+    futureSurfaces --> localSearch
     audioDspResearch --> sound
     audioDspResearch --> soundInput
     audioDspResearch --> audioPipeline

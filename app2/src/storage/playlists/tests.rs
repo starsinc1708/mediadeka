@@ -875,30 +875,31 @@ fn local_library_matches_apply_sql_normalization_order_and_limit() {
     assert_eq!(all.len(), 3);
     assert_eq!(all[0].1.title, "Тихая гавань");
     assert_eq!(all[0].1.id, "a.wav");
-    let matched = store.local_library_matches(&["гавань"], 10).unwrap();
+    let search = |query: &str| SearchQuery::parse(query).unwrap();
+    let matched = store.local_library_matches(&search("гавань"), 10).unwrap();
     assert_eq!(matched.len(), 1);
     assert_eq!(matched[0].1.title, "Тихая гавань");
-    let folded = store.local_library_matches(&["елка"], 10).unwrap();
+    let folded = store.local_library_matches(&search("елка"), 10).unwrap();
     assert_eq!(folded.len(), 1);
     assert_eq!(folded[0].1.title, "Ёлка");
     assert_eq!(
         store
-            .local_library_matches(&["северный", "ветер"], 10)
+            .local_library_matches(&search("северный ветер"), 10)
             .unwrap()
             .len(),
         1
     );
     assert!(
         store
-            .local_library_matches(&["нет"], 10)
+            .local_library_matches(&search("нет"), 10)
             .unwrap()
             .is_empty()
     );
     assert!(
         store
-            .local_library_matches(&["гавань"], 0)
+            .local_library_matches(&search("гавань"), 0)
             .unwrap()
             .is_empty()
     );
-    assert_eq!(store.local_library_matches(&[], 2).unwrap().len(), 2);
+    assert!(SearchQuery::parse("").is_none());
 }
