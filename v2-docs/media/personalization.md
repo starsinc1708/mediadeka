@@ -542,8 +542,9 @@ Cold start не должен показывать пустой экран как
   модель ограничена 10 000 строк и возвращает `Full`.
 - `OUTBOX_MIGRATION` на in-memory SQLite запрещает дубли
   `(service, kind, dedupe_key)`, неизвестный сервис и `state = 'sent'`.
-- `Preferences::consent` переносит только legacy `scrobble`, сохраняет
-  `now_playing = false` и уважает явный `disclosure`; `consent_slot` фиксирует
+- `Preferences::consent` переносит legacy по сервисам: ListenBrainz — только
+  `scrobble` с `now_playing = false`; Last.fm сохраняет прежние `scrobble` и
+  `now_playing`. Явный `disclosure` уважается; `consent_slot` фиксирует
   `disclosure = 1` при явном переключении.
 - `submission::Row` хранит `Consent`: `allows(NowPlaying)` и `allows(Scrobble)`
   независимы; `dispatch` не отправляет без флага. Scrobble не зависит от
