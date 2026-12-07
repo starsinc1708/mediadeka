@@ -13,6 +13,8 @@ sources:
   - app2/examples/capture_window/liked.rs
   - app2/examples/capture_window/music.rs
   - app2/src/ui/home/sources.rs
+  - app2/src/state.rs
+  - app2/src/state/home.rs
   - app2/src/ui/music/collections/header.rs
   - app2/src/ui/music/collections/filters.rs
   - app2/src/ui/design_system/controls.rs
@@ -42,6 +44,9 @@ DPI, состояния, кадры и деревья доступности н�
 - Приёмка относится к нативному Windows-клиенту, GPUI Direct3D 11.
 - Новый интерфейс `SpaceSwitcher` / `HomeMode` ещё не реализован. Для него
   сценарий `--musicscope-ux` **NOT IMPLEMENTED**, а все клетки — `NOT VERIFIED`.
+- Финальная визуальная приёмка нового UX (PNG + A11y + `report.json` +
+  provenance) перенесена в TIM-62; TIM-50 фиксирует только дизайн-контракт и
+  baseline текущей реализации.
 - Существующие сценарии `--home`, `--shell`, `--library-stage4`,
   `--music-pages` подтверждают только текущую реализацию и опорную геометрию.
   Они не превращают предлагаемый макет в `PASS`.
@@ -107,8 +112,8 @@ pwsh -NoProfile -File (Join-Path $wt 'scripts\Get-BinaryProvenance.ps1') `
 | --- | --- | --- | --- | --- |
 | B01 | Гостевая оболочка, 1920 × 1080 | `--shell ... --guest-routes-only` | PASS | Текущая главная, загрузка, пусто, ошибка, пустые альбомы/исполнители/плейлисты; парные A11y. |
 | B02 | Гостевая оболочка, 800 × 400 | `--shell ... --guest-routes-only` | PASS | Текущая компактная шапка, пустые состояния и нижний плеер; парные A11y. |
-| B03 | Полка и клавиатура, 800 × 400 | `--home ... shelf-motion` | PASS | Текущие карточки, 5 колонок, клавиатурный переход, reduced motion. |
-| B04 | Полка и клавиатура, 800 × 400 @ 150 % | `--home ... shelf-motion` | PASS | Физический кадр 1200 × 600, DIP-геометрия не дробится, текст не обрезан. |
+| B03 | Полка и клавиатура, 800 × 400 | `--home ... shelf-motion` | PARTIAL | Есть PNG и `shelf-motion.json`, но нет парного A11y; подтверждены карточки, 5 колонок и клавиатурный переход, семантика — нет. |
+| B04 | Полка и клавиатура, 800 × 400 @ 150 % | `--home ... shelf-motion` | PARTIAL | Есть PNG 1200 × 600 и `shelf-motion.json`, A11y нет. Заголовки карточек обрезаны многоточием; вертикального обрезания нет. |
 | B05 | Главная, 1920 × 1080 | `--home ... workspace` | FAIL | Кадр `home-desktop-fresh.png` снят; сценарий остановился на проверке клавиатурного перехода сайдбара, поэтому 800 × 400 и 150 % не получены. |
 | B06 | Медиатека, 1920 × 1080 | `--library-stage4 ... wide` | FAIL | Кадры `tracks.png` и выбора сняты; сценарий остановился на запуске строки без `libmpv-2.dll`. Второй сцены и A11y нет. |
 | B07 | Пустая главная, 1500/800 | `--home ... empty` | FAIL | Временный профиль получил `fresh` вместо `empty`; кадров нет. |
@@ -152,9 +157,11 @@ pwsh -NoProfile -File (Join-Path $wt 'scripts\Get-BinaryProvenance.ps1') `
 - `minimum-150/00-rest.png` — физический кадр 1200 × 600 при 800 × 400 DIP и
   150 %; карточки и нижний плеер не обрезаны, но переключатель пространства
   отсутствует.
-- `guest-source-menu-a11y.json` фиксирует текущую семантику: триггер `Button`
-  с `expanded`, панель `TabList`, строки `Tab` с `selected`. Новый переключатель
-  должен переиспользовать эту семантику.
+- `guest-source-menu-a11y.json` фиксирует текущую семантику чипов: триггер
+  `Button` с `expanded`, панель `TabList`, строки `Tab` с `selected`. Это
+  baseline ряда чипов, а не целевая семантика dropdown: новый `SpaceSwitcher`
+  использует существующий `MenuLayout` — `Role::Menu`/`Role::MenuItem` с
+  `aria_selected`, как `overlay::Select`.
 
 ## Матрица приёмки нового UX
 
@@ -163,24 +170,61 @@ pwsh -NoProfile -File (Join-Path $wt 'scripts\Get-BinaryProvenance.ps1') `
 
 | ID | Сценарий | Окно / DPI | Обязательные файлы | Проверка |
 | --- | --- | --- | --- | --- |
-| A01 | All, `Обзор` | 1920×1080, 800×400, 800×400@150 | `all-overview-<size>.png` + `-a11y.json` | Заголовок, `Пространство · Все`, tabs, карточки, отсутствие My Wave |
+| A01 | All, `Обзор` (`Page::Home`) | 1920×1080, 800×400, 800×400@150 | `all-overview-<size>.png` + `-a11y.json` | Заголовок, `Пространство · Все`, tabs, карточки; My Wave нет |
 | A02 | All, `Треки` / `Альбомы` | те же | `all-tracks-<size>.png`, `all-albums-<size>.png` + A11y | Сетка 8/4, строки 42/36, колонки не наложены |
-| A03 | Spotify, `Обзор` | те же | `spotify-overview-<size>.png` + A11y | Знак, профиль в переключателе, счётчик, My Wave disabled/нет |
-| A04 | Spotify, `Моя волна` | 1920, 800 | `spotify-wave-<size>.png` + A11y | Вкладка, кнопка запуска, отсутствие автозапуска |
-| A05 | Яндекс Музыка, `Обзор` и `Моя волна` | те же | `yandex-overview-<size>.png`, `yandex-wave-<size>.png` + A11y | Профиль, волна, «Антислоп» не меняет чужие источники |
-| A06 | Local, `Обзор` и `Треки` | те же | `local-overview-<size>.png`, `local-tracks-<size>.png` + A11y | Нет credentials/My Wave; локальные действия |
-| A07 | Переключатель closed/open/focus | 1920, 800, 800@150 | `switcher-closed.png`, `switcher-open.png`, `switcher-focus.png` + A11y | Размеры 32/224/34, `expanded`, `selected`, фокус, возврат Esc |
-| A08 | Переключатель disabled | 800, 800@150 | `switcher-disabled.png` + A11y | opacity, отсутствие Tab-остановки, причина в описании |
+| A03 | Spotify, `Обзор` | те же | `spotify-overview-<size>.png` + A11y | Площадка только в переключателе, счётчик, карточка My Wave отсутствует или неактивна |
+| A04 | Spotify Profile, `Обзор` + radio/station card | 1920, 800 | `spotify-overview-<size>.png`, `spotify-radio-<size>.png` + A11y | Карточка — CTA, не вкладка; запуск только по действию |
+| A05 | Яндекс Музыка Profile, `Обзор` + My Wave | те же | `yandex-overview-<size>.png`, `yandex-wave-<size>.png` + A11y | Профиль, карточка волны, «Антислоп» не меняет чужие источники |
+| A06 | Local, `Обзор` и `Треки` | те же | `local-overview-<size>.png`, `local-tracks-<size>.png` + A11y | Нет credentials/My Wave; Local доступен и гостю |
+| A07 | Переключатель closed/open/focus | 1920, 800, 800@150 | `switcher-closed.png`, `switcher-open.png`, `switcher-focus.png` + A11y | Trigger 32/px10/gap6, menu radius 12/padding 6/rows 34 (32 при высоте <500), `Menu`/`MenuItem`, `expanded`, `selected`, возврат Esc |
+| A08 | Переключатель disabled/static/pending | 800, 800@150 | `switcher-disabled.png`, `switcher-static.png`, `switcher-pending.png` + A11y | Disabled opacity 0.55/нет Tab/`aria-disabled`; Pending — Tab, `aria-busy`, фокус; ошибка возвращает Closed |
 | A09 | Режим `Обзор` → `Главная сервиса` | 1920, 800 | `mode-overview.png`, `mode-service.png` + JSON | Смена контента, фокус на триггере, плеер не пересоздан |
 | A10 | `Для вас` доступен / disabled | 1920, 800 | `mode-for-you.png`, `mode-for-you-disabled.png` + A11y | Персональные карточки, причина disabled, отсутствие ложного микса |
 | A11 | Loading / Partial / Unavailable | 1920, 800 | `state-loading.png`, `state-partial.png`, `state-unavailable.png` + A11y | Тексты, действия, live-регион, loaded rows не исчезают |
 | A12 | Empty / Error / Stale | 1920, 800 | `state-empty.png`, `state-error.png`, `state-stale.png` + A11y | Разные роли/иконки, Retry, время, отсутствие сдвига строк |
-| A13 | 800 × 400 overflow | 800 | `compact-selection.png`, `compact-filters.png`, `compact-playlists.png` + JSON | Не более 2 строк действий, меню поверх, нет наложения на плеер |
-| A14 | 150 % DPI | 800×400@150 | `compact-150.png`, `switcher-150.png` + A11y | DIP не дробятся, 36 DIP строки = 54 px, текст не обрезан |
+| A13 | 800 × 400 overflow | 800 | `compact-selection.png`, `compact-filters.png`, `compact-playlists.png` + JSON | Не более 2 строк действий, меню поверх, нет наложения на плеер; страница без горизонтального скролла |
+| A14 | 150 % DPI | 800×400@150 | `compact-150.png`, `switcher-150.png` + A11y | DIP не дробятся, 36 DIP строки = 54 px, 34 DIP меню = 51 px; многоточие допустимо, вертикального обрезания нет |
 | A15 | High contrast / reduced motion | 1920, 800@150 | `contrast.png`, `reduced.png` + A11y | Непрозрачные токены, статичный skeleton, фокус видим |
+| A16 | Provider, `Обзор` | 1920, 800, 800@150 | `provider-overview-<size>.png` + A11y | Provider без `Главной сервиса`, профиль не подставляется |
+| A17 | Profile, `Главная сервиса` | 1920, 800, 800@150 | `profile-service-<size>.png` + A11y | Один `FeedSource`, профиль в переключателе, вкладки не новые |
+| A18 | Guest, витрина | 1920, 800, 800@150 | `guest-showcase-<size>.png` + A11y | Переключателя режима нет; Local доступен; витрина не Profile |
+| A19 | Stale / Error на 800@150 | 800@150 | `state-stale-150.png`, `state-error-150.png` + A11y | Метка/ошибка читаемы, строки не сдвинуты, фокус сохранён |
+| A20 | Static и Pending на 800@150 | 800@150 | `switcher-static-150.png`, `switcher-pending-150.png` + A11y | Static не в Tab, Pending в Tab и `aria-busy`; фокус не теряется |
 
 `800×400@150` означает окно 800 × 400 DIP с `dpi = 144`; физический кадр —
 1200 × 600. Для 1920 × 1080 физический кадр совпадает с DIP при 96 DPI.
+
+## Маппинг данных и отчёты
+
+| Данные | Ожидаемое состояние | Что проверяет сценарий |
+| --- | --- | --- |
+| `HomeContent::Loading` | `S-Load` | skeleton/индикатор, фокус, `aria-busy` |
+| `HomeContent::Fresh` (непустой) | populated | заполненная сетка/список |
+| `HomeContent::Fresh` (пустой) | `S-Empty` | нейтральное пусто, не `Alert` |
+| `HomeContent::Partial { .. }` | `S-Partial` | загруженные строки + счётчик источников |
+| `HomeContent::Cached { .. }` | `S-Stale` (+ `S-Unavail`) | время, фон, сохранённые строки |
+| `HomeContent::Empty(Issue::Provider(auth/network/revoked))` | `S-Unavail` | причина и действия входа/повтора |
+| `HomeContent::Empty(Issue::Provider(other))` | `S-Error` | `Alert`, Retry, остальной экран |
+| `HomeContent::Empty(Issue::Storage(_))` | `S-Error` | сообщение хранилища, Retry |
+| `Screen::Failed(Failure { .. })` | страничный `S-Error` | Retry/отмена по intent |
+
+`report.json` обязателен для интерактивных клеток и содержит:
+
+- окно в DIP, DPI и физический размер кадра;
+- геометрию titlebar, rail, content margin, player;
+- верх/высоту шапки, tabs, первой строки/карточки;
+- границы меню, его ширину/высоту, число видимых строк и сторону открытия;
+- фокус (`gpui_focus`), `expanded`, `selected`, `aria_busy`, `aria_disabled`;
+- для 800 × 400 — `page_horizontal_scroll = false`,
+  `tabs_horizontal_scroll` и `menu_internal_scroll`;
+- для 150 % — DIP и px для строки, триггера, меню и вкладки.
+
+`artifact-provenance.json` создаётся
+`scripts/Get-BinaryProvenance.ps1` и фиксирует worktree, target, commit,
+branch, dirty entries, features/profile, путь и SHA-256 бинаря, checks
+`binaryInsideTarget`, `targetInsideWorktree`, `sha256MatchesRecorded`,
+`binaryNotOlderThanCommit`, `cleanTree`. Без него клетка интерактивной
+приёмки не `PASS`.
 
 ## Предлагаемый сценарий `--musicscope-ux`
 
@@ -203,9 +247,12 @@ pwsh -NoProfile -File (Join-Path $wt 'scripts\Get-BinaryProvenance.ps1') `
    сохранённый снимок; проверить, что загруженные строки не исчезают.
 5. Для `Empty` не подменять пустоту ошибкой; для `Error` оставить работающий
    остальной экран.
-6. На 800 × 400 проверить отсутствие горизонтального скролла, наложения меню
-   на плеер и скрытых действий; на 150 % — целостность DIB-текста.
-7. Сохранить `report.json` с окном, DPI, геометрией шапки, меню и строк.
+6. На 800 × 400 проверить отсутствие горизонтального скролла страницы,
+   наложения меню на плеер и скрытых действий; отдельно допустить прокрутку
+   строки вкладок и внутреннюю прокрутку меню. На 150 % — отсутствие
+   вертикального обрезания и многоточие только по горизонтали.
+7. Сохранить `report.json` с окном, DPI, геометрией шапки, меню, строк и
+   флагами прокрутки.
 
 Ожидаемые артефакты: `*.png`, `*-a11y.json`, `report.json`,
 `artifact-provenance.json`. Без `report.json` интерактивная клетка не `PASS`.
@@ -224,8 +271,10 @@ pwsh -NoProfile -File (Join-Path $wt 'scripts\Get-BinaryProvenance.ps1') `
 - Все обязательные файлы существуют и относятся к одному прогону.
 - В A11y есть ожидаемые роли, `expanded`, `selected`, фокус и live-регион.
 - В отчёте нет пересечения панели действий с строками и плеером.
-- На 800 × 400 нет горизонтального скролла и скрытых без замены команд.
-- На 150 % DPI текст не обрезан, а размеры в DIP совпадают с 96 DPI.
+- На 800 × 400 у страницы нет горизонтального скролла и скрытых без замены
+  команд; прокрутка строки вкладок и меню допускается и записана в отчёте.
+- На 150 % DPI размеры в DIP совпадают с 96 DPI; вертикального обрезания нет,
+  горизонтальное многоточие допустимо.
 - Состояния различаются визуально и семантически: Empty не `Alert`,
   Unavailable не `Empty`, Stale не `Error`.
 - Скриншот и дерево сняты после последнего изменения визуального кода класса.
