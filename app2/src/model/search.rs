@@ -99,13 +99,24 @@ impl SearchQuery {
                 return None;
             }
             let limit = if length < 7 { 1 } else { 2 };
+            let latin = transliterate(&term.normalized);
             let best = tokens
                 .iter()
                 .map(|token| {
-                    if token.starts_with(&term.normalized) {
+                    let direct = if token.starts_with(&term.normalized) {
                         0
                     } else {
                         damerau_levenshtein(&term.normalized, token)
+                    };
+                    if latin == term.normalized {
+                        direct
+                    } else {
+                        let cross = if token.starts_with(&latin) {
+                            0
+                        } else {
+                            damerau_levenshtein(&latin, token)
+                        };
+                        direct.min(cross)
                     }
                 })
                 .min()?;
@@ -342,5 +353,7 @@ mod tests {
     fn fuzzy_matching_accepts_latin_transliteration_of_cyrillic_text() {
         let query = SearchQuery::parse("elkaa").unwrap();
         assert_eq!(query.fuzzy_score("Ёлка"), Some(1));
+        let query = SearchQuery::parse("елкаа").unwrap();
+        assert_eq!(query.fuzzy_score("elka"), Some(1));
     }
 }

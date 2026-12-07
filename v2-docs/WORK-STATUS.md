@@ -208,13 +208,16 @@ fuzzy-fallback; поиск каталога получил негативный 
 должен подтвердить владельца 71 (`media.local-search`) и порядок 66–70.
 
 Коммиты: `7745db80` (контракт, код, документы), `daf89b7d` (fuzzy-тест и
-замер 100 000 путей). Проверки: `cargo fmt --all --check`, clippy
+замер 100 000 путей), `449b28aa` (исправления ревью). Проверки:
+`cargo fmt --all --check`, clippy
 `--all-targets --features capture -D warnings`, `cargo xtask quality --docs
 --comments` (87 документов), целевые тесты `model::search`,
 `storage::local_search`, `storage::cache`, `music::search_cache`,
-`music::library`, `storage::playlists`. Полный `--lib`: 1010 passed,
-164 ignored. Синтетическая медиатека 100 000 путей в debug: листинг 305 мс,
+`music::library`, `storage::playlists`. Полный `--lib`: 1013 passed,
+165 ignored. Синтетическая медиатека 100 000 путей в debug: листинг 305 мс,
 поиск двух слов через `instr` 902 мс; release/FTS5 — NOT VERIFIED.
+Независимое ревью: `7745db80` — CHANGES_REQUESTED, `449b28aa` — APPROVED;
+последующие неблокирующие уточнения внесены отдельным коммитом.
 
 Остаток: живой поиск площадок, замер 100 000 путей, `Ctrl+K` (TIM-79),
 экран хранения и офлайн-фильтр (TIM-156), benchmark TIM-141.

@@ -84,9 +84,9 @@ visual: localization
   [Контракт локализации](../gui/localization.md).
 - `storage` не зависит от GPUI. Поиск локальной медиатеки использует
   детерминированную SQL-функцию `mediadeka_search_normalize`; она вызывает
-  `model::normalized_search`, а идентичность по-прежнему использует
-  `mediadeka_normalize` и `model::normalized`; доменный словарь остаётся
-  листом графа.
+  `model::normalized_search`. `mediadeka_normalize` используется для
+  сортировки имён плейлистов, идентичность остаётся за `model::normalized`;
+  доменный словарь остаётся листом графа.
 - Один владелец общего механизма: HTTP — `providers::transport`,
   соединение — `storage::connection_lock`, материалы — `ui::fluid_glass`,
   идентификаторы и публичные адреса объектов — `model::reference`.

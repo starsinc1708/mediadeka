@@ -288,7 +288,7 @@ mod tests {
 
     #[test]
     fn short_terms_do_not_build_a_trigram_expression() {
-        assert!(fuzzy_expression(&SearchQuery::parse("ab").unwrap()).is_empty());
+        assert!(fuzzy_expression(&SearchQuery::parse("abc").unwrap()).is_empty());
     }
 
     #[test]
