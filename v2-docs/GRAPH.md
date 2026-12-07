@@ -56,6 +56,8 @@ flowchart TD
     musicscopeAcceptance[gui.musicscope-visual-acceptance]
     gates[quality.quality-gates]
     ciWave[quality.ci-wave]
+    betaReadiness[quality.beta-release-readiness]
+    externalAcceptance[quality.external-acceptance]
     baseline[quality.performance-baseline]
     testing[quality.testing-strategy]
     provenance[quality.artifact-provenance]
@@ -270,6 +272,21 @@ flowchart TD
     ciWave --> gates
     ciWave --> orchestration
     ciWave --> provenance
+    betaReadiness --> gates
+    betaReadiness --> ciWave
+    betaReadiness --> licenseAudit
+    betaReadiness --> testing
+    betaReadiness --> updates
+    betaReadiness --> userActions
+    externalAcceptance --> betaReadiness
+    externalAcceptance --> provenance
+    externalAcceptance --> testing
+    externalAcceptance --> auth
+    externalAcceptance --> spotifyConnect
+    externalAcceptance --> soloist
+    externalAcceptance --> updates
+    externalAcceptance --> dlna
+    externalAcceptance --> androidCast
     orchestration --> directive
     orchestration --> gates
     orchestration --> agentSkills

@@ -80,6 +80,24 @@ artists/genre/repeat/discovery). Спецификация —
 менялись; `taste_skip` — proposal. Открыто: адаптер истории/лайков, UI,
 offline recall@20, согласование durable-пропусков с ListenBrainz.
 
+### TIM-52 — аудит готовности Beta
+
+- База `eb3cfe4f`, ветка `task/TIM-52-beta-release-audit`, worktree
+  `wave-release`, target `app2/target`.
+- Добавлены [готовность Beta](quality/beta-release-readiness.md) и
+  [сценарии внешней приёмки](quality/external-acceptance.md); обновлены
+  `USER-ACTIONS.md`, `INDEX.md` и `GRAPH.md`.
+- Проверки: `cargo +1.100.0 xtask quality --docs` (79 документов) и
+  `--comments` — успешно.
+- Обязательные блокеры: лицензионная упаковка libmpv/FFmpeg на Windows и
+  Linux, защита `main`, кандидат с чистым CI и smoke на трёх ОС,
+  обновление/откат профиля, release notes и независимая приёмка TIM-126.
+- Внешние: Spotify Development Mode — 5 пользователей; DLNA и физический DPI —
+  `WAITING_FOR_HARDWARE`; Cast вне desktop Beta; Apple/TIDAL/Deezer/Last.fm —
+  после Beta или условно.
+- Следующий шаг: LEAD утверждает границы Beta и решения по Spotify и
+  установщику, затем TIM-66 и TIM-126.
+
 ### Предыдущая волна
 - TIM-67 «MusicScope и независимое состояние пространства» — PR #96 слит
   (`4b3c50b2`), независимое ревью APPROVED. Реализованы `SpaceSupport`,

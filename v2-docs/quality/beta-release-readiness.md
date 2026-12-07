@@ -1,0 +1,212 @@
+---
+id: quality.beta-release-readiness
+status: active
+type: audit
+sources:
+  - v2-docs/USER-ACTIONS.md
+  - v2-docs/quality/license-audit.md
+  - v2-docs/quality/ci-wave.md
+  - v2-docs/quality/testing-strategy.md
+  - v2-docs/integrations/release-updates.md
+  - scripts/Build-Release.ps1
+  - scripts/Check-Desktop-Release.sh
+depends_on:
+  - quality.quality-gates
+  - quality.ci-wave
+  - quality.license-audit
+  - quality.testing-strategy
+  - quality.user-actions
+  - integrations.release-updates
+used_by: []
+related:
+  - quality.external-acceptance
+  - quality.visual-matrix
+  - quality.performance-baseline
+---
+
+# Готовность пользовательского Beta
+
+Аудит TIM-52 на 2026-12-07. База — `main` `eb3cfe4f`; проверяемая
+интеграционная ветка — `wave/integration-2026-12-07` `038f580e`. Рабочее
+дерево аудита — `task/TIM-52-beta-release-audit` в отдельном worktree.
+Аудит не публикует релиз, не меняет CI и не снимает внешние критерии.
+
+## Решение о границах Beta
+
+Предлагается считать Beta настольным релизом Windows x64, Ubuntu 24.04 x64 и
+macOS 15 arm64. Обязательное ядро — запуск, локальная медиатека, поиск,
+очередь, история, настройки, миграции профиля и работа с источниками, которые
+подтверждены без платной подписки. Внешние интеграции с закрытым доступом,
+платным членством, конкретным оборудованием или партнёрским соглашением
+остаются в Beta явно помеченными как экспериментальные либо переносятся на
+после Beta. Решение утверждает LEAD до сборки релиз-кандидата; отдельные
+интеграции не блокируют независимые функции.
+
+Текущее состояние не позволяет объявить публичный Beta без решений и
+исправлений ниже: лицензионная упаковка пакетов не закрыта, защита `main` не
+включена, а Spotify в Development Mode не масштабируется на произвольных
+пользователей.
+
+## Матрица обязательных критериев
+
+| ID | Критерий | Класс | Состояние | Доказательство или действие | Владелец |
+| --- | --- | --- | --- | --- | --- |
+| R1 | Зафиксированы версия, тег, объём релиза и release notes | Обязательный | NOT VERIFIED | TIM-66; заметки и известные ограничения ещё не собраны для кандидата | Release Coordinator |
+| R2 | Пакет собран из чистого коммита, есть `build-info.json` и SHA-256 | Обязательный | PARTIAL | `v0.2.1-preview`: `build-info.json` содержит `6d14c070`, версию `0.2.1`, feature `embedded-dxbc`; SHA-256 совпал с `SHA256SUMS.txt`. Для нового кандидата прогон повторить | Release Coordinator |
+| R3 | Обязательные проверки CI зелёные на проверяемом дереве | Обязательный | PARTIAL | На `eb3cfe4f` checks `check`, `linux-x64`, `macos-arm64` — `success`. Кандидат волны ещё не собран | CI-владелец |
+| R4 | Серверная защита `main` включена | Обязательный | FAIL | `branches/main/protection` — HTTP 404; список rulesets пуст | Владелец репозитория |
+| R5 | Чистая установка проверена на Windows, Linux и macOS | Обязательный | PARTIAL | Артефакты и `Check-Desktop-Release.sh` существуют; для кандидата нужен новый прогон с записью SHA и хешей | QA Engineer |
+| R6 | Обновление с предыдущей версии сохраняет профиль, откат определён | Обязательный | NOT VERIFIED | Нет автоматической резервной копии профиля перед миграцией; старая версия отвергает более новую схему `NewerVersion`. Нужен сценарий «копия профиля → обновление → откат» | QA Engineer |
+| R7 | Лицензии и исходники сторонних компонентов упакованы корректно | Обязательный | FAIL | Windows ZIP не содержит лицензию и исходники libmpv/FFmpeg; Linux DEB содержит LGPL-текст и исходники mpv, но использует FFmpeg Ubuntu с `--enable-gpl`. См. [аудит лицензий](license-audit.md) | Rust Developer |
+| R8 | Подлинность установщика соответствует фактическому сценарию обновления | Условный | FAIL | Windows EXE `NotSigned`, у релиза нет аттестации, `immutable=false`. Если приложение не запускает установщик, достаточно честно указать ручную установку; запуск установщика требует доказательства | Release Coordinator |
+| R9 | Нет обязательной платной зависимости для ядра Beta | Обязательный | PARTIAL | Локальная медиатека и бесплатные источники не требуют покупки. Полное воспроизведение Spotify требует Premium, ключ Soloist и Development Mode | LEAD |
+| R10 | Основные сценарии не регрессировали | Обязательный | PARTIAL | Волновые тесты и прошлые нативные прогоны есть; нужен повтор на кандидате: чистый профиль, локальный трек, поиск, очередь, история, настройки | QA Engineer |
+| R11 | Данные и приватность защищены при обновлении и сбоях | Обязательный | PARTIAL | TIM-172 не выполнен; нужен компактный сценарий целостности SQLite, offline и перезапуска | QA Engineer |
+| R12 | Пользовательская документация и известные ограничения актуальны | Обязательный | PARTIAL | README описывает установку и ad hoc macOS, но во введении называет только Windows x64; `SPEC.md` всё ещё указывает пакет `0.1.3`. Нужны Beta-заметки и матрица платформ | Release Coordinator |
+| R13 | Независимая финальная приёмка релиз-кандидата | Обязательный | NOT STARTED | TIM-126 | Code Reviewer |
+
+## Условные и внешние критерии
+
+| ID | Критерий | Класс | Состояние | Что разблокирует | Владелец |
+| --- | --- | --- | --- | --- | --- |
+| E1 | Spotify OAuth для произвольных пользователей Beta | Условный | BLOCKED | Development Mode допускает 5 пользователей и требует Premium у владельца приложения; extended quota доступен организациям. Нужен закрытый Beta, собственный client ID пользователя или одобрение Spotify | Владелец Spotify-приложения |
+| E2 | Spotify Connect на живом устройстве | Экспериментальный | WAITING_FOR_CREDENTIALS | Premium-профиль, OAuth с `user-read-playback-state` и `user-modify-playback-state`, управляемое устройство | Владелец профиля |
+| E3 | Полное воспроизведение Spotify через Soloist | Экспериментальный | WAITING_FOR_ACCESS | Ключ Soloist, Premium, изолированный выход и живой трек на трёх ОС | Владелец профиля |
+| E4 | Apple Music | После Beta | WAITING_FOR_ACCESS | Членство Apple Developer, Media ID и ключ MusicKit, подписка Apple Music | Владелец Apple Developer |
+| E5 | TIDAL | После Beta | WAITING_FOR_ACCESS | Регистрация клиента с доступом `THIRD_PARTY`, OAuth, поддерживаемая страна | Владелец TIDAL-клиента |
+| E6 | Deezer | После Beta | WAITING_FOR_ACCESS | Регистрация приложений Deezer закрыта; нужно одобрение после открытия | Владелец Deezer-приложения |
+| E7 | Общий вход Last.fm | Условный | WAITING_FOR_CREDENTIALS | API-ключ Mediadeka; с 2026-12-01 регистрация нового ключа требует Last.fm Pro. Индивидуальный ключ пользователя работает | Владелец Last.fm |
+| E8 | DLNA на реальном рендерере | Экспериментальный | WAITING_FOR_HARDWARE | UPnP MediaRenderer в той же сети; пассивный замер 2026-12-04 дал 0 объявлений | Владелец оборудования |
+| E9 | Google Cast | Вне Beta для desktop | OUT OF SCOPE | Android-клиент не входит в настольные пакеты Beta; Mi Box возвращает `2281` до запуска приёмника | Android QA |
+| E10 | Версия без цензуры Яндекс Музыки | Экспериментальный | ACTION_REQUIRED | Исходная запись FckCensor и подтверждённая альтернатива Яндекс Музыки | Владелец профиля |
+| E11 | Массовые операции площадок | Экспериментальный | WAITING_FOR_CREDENTIALS | Тестовый аккаунт с правом записи плейлистов и лайков | Владелец профиля |
+| E12 | Перенос окна между мониторами с разным DPI | Условный | WAITING_FOR_HARDWARE | Физические мониторы 100% и 150% или воспроизводимый эквивалент | Владелец стенда |
+| E13 | Полный прогон PowerShell UI Automation | Условный | PARTIAL | Интерактивный Windows-профиль; часть сценариев зависит от Soloist и живого аккаунта | QA Engineer |
+| E14 | Физический D3D11 device loss | Условный | NOT VERIFIED | Согласованный стенд и сценарий сброса драйвера; synthetic test не заменяет | Performance Engineer |
+
+## Проверенные факты на 2026-12-07
+
+### Релизные артефакты
+
+- Последний релиз — [v0.2.1-preview](https://github.com/starsinc1708/mediadeka/releases/tag/v0.2.1-preview),
+  опубликован 2026-12-04, `isPrerelease=true`, `isImmutable=false`.
+- Windows ZIP: SHA-256 `1ab4ed1efef908a8d3018ecaec6d1e1184d1a684436fe42457da61130fd3f4f7`;
+  `mediadeka.exe` — `ae33abd106b01cd3b8af5a51ec7e4fa593351d151a398374736b2698c58bd674`.
+  Authenticode: `NotSigned`.
+- В ZIP есть `LICENSE`, `licenses/GPUI-LICENSE.txt`, `licenses/GPUI-NOTICE.txt`,
+  `build-info.json`, `libmpv-2.dll` (102 764 544 байта). Лицензии и исходников
+  libmpv/FFmpeg нет.
+- Linux DEB: SHA-256 `87ee66bda83ec875ee90f1ba720f3590c311c828f7dcf5948ece7cd6403f9dc6`.
+  Внутри `/usr/share/doc/mediadeka/`: MIT `copyright`, GPUI-тексты,
+  `libmpv-LICENSE.LGPL` (26 410 байт) и `libmpv-source.tar.gz` (3 561 474 байта).
+  Текста GPL для FFmpeg Ubuntu и его исходников нет.
+- `gh release verify v0.2.1-preview` не нашёл аттестаций.
+
+### Ветка и CI
+
+- `main` = `eb3cfe4f`; на нём `check`, `linux-x64`, `macos-arm64` завершились
+  `success`.
+- `branches/main/protection` — 404, `rulesets` — `[]`. Пост-merge
+  `Main merge verification` есть только в волновой ветке и не является
+  блокирующим pre-merge гейтом.
+- Открытых PR нет. Локальная волна опережает `main` на 19 коммитов и содержит
+  политику [CI волны](ci-wave.md).
+
+### Внешние API без учётных данных
+
+Проверка только чтением; секреты не использовались.
+
+| Сервис | Запрос | Ответ |
+| --- | --- | --- |
+| Spotify | `GET /v1/me` | 401, нужен access token |
+| Spotify | `GET /v1/me/player/devices` | 401 |
+| Apple Music | `GET /v1/catalog/us/search` | 401, нужен developer token MusicKit |
+| TIDAL | `GET /v2/searchResults` | 401, нужен Authorization |
+| Deezer | `GET /api/search` | 200; публичный поиск работает, регистрация приложений закрыта |
+| Last.fm | `auth.getToken` с тестовым ключом | 403, `error=11` |
+| MusicBrainz | `GET /ws/2/recording` | 503 «busy» (временное состояние, не блокер) |
+| lrc.red | `GET /api` | 200 |
+| ListenBrainz | `GET /1/stats/sitewide/artists` | 200 |
+
+### Spotify Development Mode
+
+Официальная страница [Quota modes](https://developer.spotify.com/documentation/web-api/concepts/quota-modes)
+на 2026-12-07 подтверждает: владелец Development Mode приложения обязан иметь
+Premium; приложение допускает до 5 авторизованных пользователей, каждый должен
+быть в allowlist; extended quota доступен только организациям (с мая 2025) и
+требует действующий сервис и не менее 250 тыс. MAU. Встроенный client ID
+`65b708073fc0480ea92a077233ca87bd` в `app2/src/providers/spotify.rs` означает,
+что все пользователи Beta попадают в это ограничение, пока не задан собственный
+`MEDIADEKA_SPOTIFY_CLIENT_ID`. Обходной путь для закрытого Beta — allowlist;
+для публичного Beta нужен собственный client ID у пользователя или одобрение
+Spotify.
+
+### Оборудование
+
+Последний пассивный замер 2026-12-04 на активном интерфейсе: 0 объявлений
+DLNA MediaRenderer и 0 объявлений Google Cast. Mi Box возвращал код сокета
+`2281` до запуска приёмника. Новых данных на 2026-12-07 нет; статус
+`WAITING_FOR_HARDWARE` сохраняется.
+
+## Обязательные исправления до релиз-кандидата
+
+1. Закрыть лицензионную упаковку: добавить в Windows ZIP LGPL-текст libmpv,
+   информацию о FFmpeg и предложение исходников; для Linux либо собрать
+   LGPL FFmpeg, либо выполнить GPL-условия с текстом и исходниками.
+2. Включить защиту `main`: обязательный PR, checks `check`, `linux-x64`,
+   `macos-arm64`, up-to-date и запрет bypass.
+3. Зафиксировать кандидата, собрать пакеты и повторить `Check-Desktop-Release.sh`
+   на трёх ОС с записью SHA, хешей и `build-info.json`.
+4. Пройти сценарий обновления и отката: копия профиля, обновление с `v0.2.1`,
+   проверка данных; при откате — восстановление копии, поскольку схема
+   forward-only.
+5. Обновить README/Beta-заметки: поддерживаемые платформы, ручная установка,
+   известные ограничения, экспериментальные интеграции, отсутствие
+   автоматического запуска установщика.
+6. Передать кандидата на независимую приёмку TIM-126.
+
+## Предлагаемые решения LEAD
+
+1. **Формат Beta.** Закрытый Beta для allowlist Spotify либо публичный Beta с
+   Spotify как «подключите собственное приложение». Публичный Beta с встроенным
+   client ID без одобрения Spotify невозможен.
+2. **Spotify в ядре.** Не считать полное воспроизведение Spotify обязательным
+   для Beta: оно требует Premium, Soloist-ключа и живой приёмки на трёх ОС.
+3. **Установщик.** Оставить ручную установку и проверку контрольных сумм;
+   подпись/аттестацию включить только при появлении запуска установщика из
+   приложения. Иначе R8 переходит в обязательные.
+4. **DLNA и Cast.** DLNA — экспериментальный вывод с честной пометкой; Cast
+   исключить из desktop Beta, так как Android-пакеты не входят в релиз.
+5. **Провайдеры после Beta.** Apple Music, TIDAL, Deezer и общий Last.fm не
+   блокируют Beta; их карточки остаются в дорожной карте.
+6. **Живые операции площадок.** Массовые лайки и плейлисты считать
+   экспериментальными до появления тестового аккаунта с правом записи.
+
+## Передача в Linear
+
+Предлагаемый комментарий в TIM-52 (не применён этим аудитом):
+
+> Аудит готовности Beta завершён на `eb3cfe4f` / волне `038f580e`.
+> Обязательные блокеры: лицензионная упаковка libmpv/FFmpeg (Windows и Linux),
+> защита `main`, кандидат с чистым CI и smoke на трёх ОС, сценарий
+> обновления/отката, release notes и независимая приёмка TIM-126. Внешние
+> интеграции (DLNA, Cast, Spotify Connect, Soloist, Apple, TIDAL, Deezer,
+> Last.fm, оборудование) вынесены в условные или экспериментальные.
+> Spotify Development Mode ограничен 5 пользователями, поэтому публичный Beta
+> требует решения о формате. Результаты: `v2-docs/quality/beta-release-readiness.md`
+> и `v2-docs/quality/external-acceptance.md`.
+
+Предлагаемые карточки: TIM-66 — решения по границам Beta и release notes;
+TIM-126 — приёмка после исправлений R4–R7; TIM-99/127/128/129/98/34 — остаются
+внешними и не блокируют Beta; TIM-39 — DLNA экспериментальный, Cast вне
+desktop Beta; TIM-143/144/145 — условные критерии качества, не заменяют
+обязательные R1–R13.
+
+## Evidence
+
+Команды и источники: `gh release view`, `gh release verify`, `gh api
+repos/starsinc1708/mediadeka/branches/main/protection`, `gh api
+repos/starsinc1708/mediadeka/rulesets`, `gh run list`, `gh issue view`,
+`Get-FileHash`, `Get-AuthenticodeSignature`, `ar`/`zstd` для DEB, официальные
+страницы Spotify, Apple, TIDAL, Deezer, Last.fm и GitHub. Секреты не
+передавались; пользовательские данные не изменялись.
