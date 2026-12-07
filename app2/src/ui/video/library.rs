@@ -103,7 +103,11 @@ impl MainView {
     }
 
     pub(in crate::ui) fn show_video_page(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let already_here = self.music_page() == super::super::workspace::Page::Video;
         self.navigate(super::super::workspace::Route::Video, window, cx);
+        if already_here {
+            self.video_library.back(cx);
+        }
         self.load_video_library(cx);
     }
 
