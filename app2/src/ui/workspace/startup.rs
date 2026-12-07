@@ -23,6 +23,7 @@ struct PendingSpaceView {
 
 enum WorkspaceWrite {
     Route(String),
+    Selection(SpaceKey),
     SpaceView(PendingSpaceView),
 }
 
@@ -33,6 +34,9 @@ pub(super) struct Startup {
     waiting_for_frame: bool,
     last_route: Option<Route>,
     pending_route: Option<String>,
+    restored_space_selection: Option<SpaceKey>,
+    last_space_selection: Option<SpaceKey>,
+    pending_space_selection: Option<SpaceKey>,
     pending_space_views: Vec<PendingSpaceView>,
     writer: Option<Task<()>>,
     first_action: Option<Duration>,
@@ -57,9 +61,33 @@ impl Startup {
             .take()
             .map(WorkspaceWrite::Route)
             .or_else(|| {
+                self.pending_space_selection
+                    .take()
+                    .map(WorkspaceWrite::Selection)
+            })
+            .or_else(|| {
                 (!self.pending_space_views.is_empty())
                     .then(|| WorkspaceWrite::SpaceView(self.pending_space_views.remove(0)))
             })
+    }
+
+    pub(in crate::ui) fn restore_space_selection(
+        &mut self,
+        selection: Option<(crate::storage::SpaceKind, String, String)>,
+    ) {
+        let key = selection
+            .map(|(kind, provider, profile_id)| SpaceKey {
+                kind,
+                provider,
+                profile_id,
+            })
+            .filter(|key| {
+                key.kind != crate::storage::SpaceKind::Profile || !key.to_sources().is_empty()
+            });
+        if key.is_some() {
+            self.last_space_selection = key.clone();
+        }
+        self.restored_space_selection = key;
     }
 }
 
@@ -111,28 +139,37 @@ impl MainView {
                             eprintln!("Не удалось восстановить геометрию мини-плеера: {error}");
                             None
                         });
+                    let space_selection = store.space_selection().unwrap_or_else(|error| {
+                        eprintln!("Не удалось восстановить источник медиатеки: {error}");
+                        None
+                    });
                     Ok::<_, crate::storage::StoreError>((
                         store,
                         preview,
                         route,
                         queue,
                         mini_player_geometry,
+                        space_selection,
                     ))
                 })
                 .await;
             let _ = view.update_in(cx, |view, window, cx| {
                 view.workspace.startup.loading = false;
-                let (store, preview, route, queue, mini_player_geometry) = match local {
-                    Ok(value) => value,
-                    Err(error) => {
-                        view.workspace.startup.waiting_for_frame = false;
-                        view.player
-                            .update(cx, |bar, cx| bar.finish_queue_restore(None, cx));
-                        view.finish(&request, request.store_failure(error), cx);
-                        return;
-                    }
-                };
+                let (store, preview, route, queue, mini_player_geometry, space_selection) =
+                    match local {
+                        Ok(value) => value,
+                        Err(error) => {
+                            view.workspace.startup.waiting_for_frame = false;
+                            view.player
+                                .update(cx, |bar, cx| bar.finish_queue_restore(None, cx));
+                            view.finish(&request, request.store_failure(error), cx);
+                            return;
+                        }
+                    };
                 view.mini_player.restore(mini_player_geometry);
+                view.workspace
+                    .startup
+                    .restore_space_selection(space_selection);
                 view.player
                     .update(cx, |bar, cx| bar.finish_queue_restore(queue, cx));
                 if let Some(preview) = preview
@@ -232,6 +269,34 @@ impl MainView {
             .push(PendingSpaceView { key, tab, payload });
     }
 
+    #[cfg(test)]
+    pub(in crate::ui) fn restore_space_selection(
+        &mut self,
+        selection: Option<(crate::storage::SpaceKind, String, String)>,
+    ) {
+        self.workspace.startup.restore_space_selection(selection);
+    }
+
+    pub(in crate::ui) fn take_restored_space_selection(&mut self) -> Option<SpaceKey> {
+        self.workspace.startup.restored_space_selection.take()
+    }
+
+    pub(in crate::ui) fn persist_space_selection(&mut self, key: SpaceKey) {
+        let connected = key.kind != crate::storage::SpaceKind::Profile
+            || self.state.home_view().is_some_and(|(home, _)| {
+                home.accounts.iter().any(|account| {
+                    account.provider.as_str() == key.provider
+                        && account.profile.id == key.profile_id
+                })
+            });
+        let key = if connected { key } else { SpaceKey::all() };
+        if self.workspace.startup.last_space_selection.as_ref() == Some(&key) {
+            return;
+        }
+        self.workspace.startup.last_space_selection = Some(key.clone());
+        self.workspace.startup.pending_space_selection = Some(key);
+    }
+
     pub(in crate::ui) fn capture_space_view(&mut self, cx: &Context<Self>) {
         if !self.space_view_ready() {
             return;
@@ -241,6 +306,7 @@ impl MainView {
         };
         let location = self.library_location(cx);
         let key = SpaceKey::from_sources(&location.sources);
+        self.persist_space_selection(key.clone());
         self.persist_space_view(key, tab, SpaceView::from_location(&location));
     }
 
@@ -260,7 +326,10 @@ impl MainView {
             startup.last_route = Some(route.clone());
             startup.pending_route = Some(payload);
         }
-        if !route_changed && startup.pending_space_views.is_empty() {
+        if !route_changed
+            && startup.pending_space_selection.is_none()
+            && startup.pending_space_views.is_empty()
+        {
             return;
         }
         if startup.writer.is_some() {
@@ -275,18 +344,21 @@ impl MainView {
                     .spawn(move || {
                         let store = Store::open_default()?;
                         match work {
-                            WorkspaceWrite::Route(payload) => {
-                                store.write_local_change(LocalChange::WorkspaceRoute(payload))
+                            WorkspaceWrite::Route(payload) => store
+                                .write_local_change(LocalChange::WorkspaceRoute(payload))
+                                .map(|_| ()),
+                            WorkspaceWrite::Selection(key) => {
+                                store.save_space_selection(key.kind, &key.provider, &key.profile_id)
                             }
-                            WorkspaceWrite::SpaceView(view) => {
-                                store.write_local_change(LocalChange::SpaceView {
+                            WorkspaceWrite::SpaceView(view) => store
+                                .write_local_change(LocalChange::SpaceView {
                                     kind: view.key.kind,
                                     provider: view.key.provider,
                                     profile_id: view.key.profile_id,
                                     tab: view.tab.id().to_owned(),
                                     payload: view.payload,
                                 })
-                            }
+                                .map(|_| ()),
                         }
                     })
                     .await;

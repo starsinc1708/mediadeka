@@ -1022,6 +1022,66 @@ mod tests {
     }
 
     #[test]
+    fn a_restored_space_selection_opens_the_last_library_source_once() {
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut cx, |view, _, cx| {
+                show_guest_workspace(view, cx);
+                view.restore_space_selection(Some((
+                    crate::storage::SpaceKind::Local,
+                    String::new(),
+                    String::new(),
+                )));
+                view.workspace
+                    .routes
+                    .push(Route::Library(LibraryTab::Tracks));
+                view.open_music_route(cx);
+                view.music.request.take();
+                assert_eq!(view.music.collections.location.sources, vec![Scope::Local]);
+                assert!(!view.music.collections.space_ready);
+
+                view.open_music_route(cx);
+                view.music.request.take();
+                assert!(view.music.collections.location.sources.is_empty());
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn library_updates_from_an_unknown_profile_are_ignored() {
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut cx, |view, _, cx| {
+                show_guest_workspace(view, cx);
+                view.workspace
+                    .routes
+                    .push(Route::Library(LibraryTab::Tracks));
+                view.open_music_route(cx);
+                view.music.request.take();
+                let changed = view.receive_library_update(
+                    LibraryTab::Tracks,
+                    CollectionUpdate::Data {
+                        provider: ProviderId::Spotify,
+                        profile: "revoked".into(),
+                        entries: fixture_tracks().into(),
+                    },
+                    cx,
+                );
+                assert!(!changed);
+                assert!(view.music.collections.sources.is_empty());
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn switching_library_space_keeps_current_track_and_queue() {
         use crate::{
             playback::{CollectionKey, CollectionPlan, QueueEntry},

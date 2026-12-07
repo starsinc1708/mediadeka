@@ -214,6 +214,13 @@ journal_mode = WAL;
   `tracks`, `albums`, `artists`, `playlists`. Payload не содержит `sources`,
   прокрутку и очередь; повреждённый JSON при чтении заменяется значениями по
   умолчанию на стороне интерфейса.
+- `space_selection` хранит одну строку `id = 1` с последним выбранным
+  источником медиатеки и теми же CHECK-правилами, что `space_view`. Строка
+  читается при запуске до `space_view`; отключение профиля, на который указывает
+  выбор, сбрасывает её на `all` в транзакции отключения.
+- `listening_history_space` индексирует `provider`, `profile_id`, `started DESC`
+  для фильтра журнала по пространству. Фильтр использует существующие колонки,
+  второй журнал не создаётся.
 - Запись настроек асинхронна: намерение попадает в журнал и применяется на
   исполнителе БД, а интерфейс сразу показывает выбранное значение из памяти.
   Поэтому один обработчик на подсистему пишет намерения строго в порядке
@@ -232,7 +239,7 @@ journal_mode = WAL;
 | Аккаунты | `account`, `startup`, `account_source`, `credential_staging`, `credential_cleanup`, `music_revoked` |
 | Избранное | `liked_local_record`, `liked_remote_change`, `confirmed_track_link`, `like_destinations` |
 | Каталог | `home_cache`, `music_snapshot`, `music_match`, `music_public_alias`, `catalog_entity`, `catalog_binding`, `catalog_address`, `catalog_preference` |
-| Медиатека | `local_playlist`, `local_playlist_folder`, `local_playlist_track`, `favorite_track`, `local_tag_cache`, `local_tag_cache_budget`, `smart_playlist`, `space_view` |
+| Медиатека | `local_playlist`, `local_playlist_folder`, `local_playlist_track`, `favorite_track`, `local_tag_cache`, `local_tag_cache_budget`, `smart_playlist`, `space_view`, `space_selection` |
 | История | `listening_history`, `collection_listening`, `queue_resume`, `local_video_resume` |
 | Статистика | `listening_stats_play`, `listening_stats_day`, `listening_stats_credit`, представления `visible_listening_stats_day` и `listening_stats_active_profile` |
 | Рекомендации | `antislop_setting`, `antislop_track`, `recommendation_reaction`, представление `visible_hidden_recommendation` |
@@ -246,23 +253,23 @@ journal_mode = WAL;
 
 ## Резервирование миграций
 
-Текущая длина `MIGRATIONS` — 63. Номера резервируются до реализации, чтобы
+Текущая длина `MIGRATIONS` — 65. Номера резервируются до реализации, чтобы
 независимые контракты не занимали одну версию.
 
 | Версия | Владелец | Изменение | Статус |
 | --- | --- | --- | --- |
 | 63 | `media.musicscope-scope` | `space_view` | implemented |
-| 64 | `media.musicscope-scope` | `space_selection` (последний источник медиатеки) | proposed (TIM-67) |
-| 65 | `media.musicscope-scope` | индекс `listening_history(provider, profile_id, started DESC)` | proposed (TIM-67) |
+| 64 | `media.musicscope-scope` | `space_selection` (последний источник медиатеки) | implemented (TIM-67) |
+| 65 | `media.musicscope-scope` | индекс `listening_history(provider, profile_id, started DESC)` | implemented (TIM-67) |
 | 66–68 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
 | 69 | `media.personalization` | `listening_outbox` | proposed |
 | 70 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
 | 71 | `research.search-technologies` | FTS5 `local_track_search` | proposed |
 | 72 | `media.local-video` | `video_library`, `video_item`, `video_probe`, расширение `local_video_resume` | proposed |
 
-Следующий незарезервированный номер — 73; номера 64–72 зарезервированы за
-указанными контрактами. Версия миграции — позиция в `MIGRATIONS`, поэтому
-реализованные 64–65 занимают следующие слоты после 63, а не 69–70.
+Следующий незарезервированный номер — 73; номера 66–72 зарезервированы за
+указанными контрактами. Версия миграции — позиция в append-only реестре
+`MIGRATIONS`; реализованные 64–65 занимают следующие слоты после 63.
 Аудиоанализ TIM-56 использует таблицы `media.madok-wave` (70) и не вводит
 отдельную миграцию; дополнительные поля согласуются с владельцем 70.
 Конкретная раскладка внутри 66–68 фиксируется ADR-014 при реализации.

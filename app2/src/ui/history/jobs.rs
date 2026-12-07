@@ -149,19 +149,33 @@ impl MainView {
             self.history.error = None;
         }
         let latest = self.history.latest_id();
+        let generation = self.history.generation;
+        self.history.read = self.history.read.wrapping_add(1);
+        let read = self.history.read;
+        let space = self.history.space_key();
         self.history.task = Some(cx.spawn(async move |view, cx| {
             let result = crate::runtime::database()
                 .spawn(move || {
                     let store = Store::open_default()?;
                     Ok::<_, crate::storage::StoreError>((
                         tracks
-                            .then(|| store.listening_history_after(latest))
+                            .then(|| {
+                                store.listening_history_in(
+                                    space.kind,
+                                    &space.provider,
+                                    &space.profile_id,
+                                    latest,
+                                )
+                            })
                             .transpose()?,
                         store.collection_records(),
                     ))
                 })
                 .await;
             let _ = view.update(cx, |view, cx| {
+                if view.history.generation != generation || view.history.read != read {
+                    return;
+                }
                 view.history.loading = false;
                 view.history.task = None;
                 match result {

@@ -8,7 +8,7 @@ use crate::{
     providers::ProviderId,
 };
 
-use super::{Result, Store, StoreError, provider_id};
+use super::{Result, SpaceKind, Store, StoreError, provider_id};
 
 /// The profile keeps the newest entries only, so the journal never grows without a bound.
 pub(crate) const LIMIT: usize = 1_000;
@@ -81,6 +81,9 @@ pub(super) const SOUND_MIGRATION: &str = "DROP INDEX listening_history_started;
            platform, source_kind, source_provider, track FROM listening_history_v15;
     DROP TABLE listening_history_v15;
     CREATE INDEX listening_history_started ON listening_history (started DESC, id DESC);";
+
+pub(super) const SPACE_INDEX_MIGRATION: &str = "CREATE INDEX listening_history_space
+    ON listening_history (provider, profile_id, started DESC);";
 
 /// The local calendar fields of an entry, computed by SQLite.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -178,15 +181,37 @@ impl Store {
     }
 
     pub(crate) fn listening_history_after(&self, id: i64) -> Result<Vec<HistoryRecord>> {
-        Self::read_listening_history(&self.connect()?, id)
+        self.listening_history_in(SpaceKind::All, "", "", id)
+    }
+
+    pub(crate) fn listening_history_in(
+        &self,
+        kind: SpaceKind,
+        provider: &str,
+        profile_id: &str,
+        id: i64,
+    ) -> Result<Vec<HistoryRecord>> {
+        Self::read_listening_history_in(&self.connect()?, kind, provider, profile_id, id)
     }
 
     pub(super) fn read_listening_history(
         connection: &rusqlite::Connection,
         id: i64,
     ) -> Result<Vec<HistoryRecord>> {
-        let mut statement = connection.prepare(
-            "SELECT playlist_kind, provider, profile_id, playlist_id, platform,
+        Self::read_listening_history_in(connection, SpaceKind::All, "", "", id)
+    }
+
+    pub(super) fn read_listening_history_in(
+        connection: &rusqlite::Connection,
+        kind: SpaceKind,
+        provider: &str,
+        profile_id: &str,
+        id: i64,
+    ) -> Result<Vec<HistoryRecord>> {
+        if !super::space_view::valid_key(kind, provider, profile_id) {
+            return Err(StoreError::InvalidData);
+        }
+        let columns = "SELECT playlist_kind, provider, profile_id, playlist_id, platform,
                     source_kind, source_provider, track,
                     CAST(strftime('%Y', started, 'unixepoch', 'localtime') AS INTEGER),
                     CAST(strftime('%m', started, 'unixepoch', 'localtime') AS INTEGER),
@@ -194,77 +219,106 @@ impl Store {
                     CAST(strftime('%H', started, 'unixepoch', 'localtime') AS INTEGER),
                     CAST(strftime('%M', started, 'unixepoch', 'localtime') AS INTEGER),
                     sound_details, id, started
-             FROM listening_history
-             WHERE id > ?2
-             ORDER BY started DESC, id DESC
-             LIMIT ?1",
-        )?;
-        let rows = statement
-            .query_map(params![LIMIT as i64, id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, String>(5)?,
-                    row.get::<_, String>(6)?,
-                    row.get::<_, String>(7)?,
-                    LocalTimestamp {
-                        year: row.get(8)?,
-                        month: row.get(9)?,
-                        day: row.get(10)?,
-                        hour: row.get(11)?,
-                        minute: row.get(12)?,
-                    },
-                    row.get::<_, Option<String>>(13)?,
-                    row.get::<_, i64>(14)?,
-                    row.get::<_, i64>(15)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows.into_iter()
-            .map(
-                |(
-                    kind,
-                    provider,
-                    profile,
-                    playlist_id,
-                    platform,
-                    source_kind,
-                    source_provider,
-                    track,
-                    time,
-                    details,
-                    id,
-                    started,
-                )| {
-                    let key = key_from_columns(&kind, &provider, &profile, &playlist_id)?;
-                    let platform = if platform.is_empty() {
-                        None
-                    } else {
-                        Some(provider_id(&platform)?)
-                    };
-                    let source = source_from_columns(&source_kind, &source_provider)?;
-                    let track = serde_json::from_str(&track)?;
-                    Ok(HistoryRecord {
-                        id,
-                        started,
-                        key,
-                        track,
-                        platform,
-                        source,
-                        details: details
-                            .as_deref()
-                            .map(serde_json::from_str)
-                            .transpose()?
-                            .unwrap_or_default(),
-                        time,
-                    })
-                },
-            )
-            .collect()
+             FROM listening_history";
+        let order = "ORDER BY started DESC, id DESC LIMIT ?1";
+        let sql = match kind {
+            SpaceKind::All => format!("{columns} WHERE id > ?2 {order}"),
+            SpaceKind::Local => {
+                format!("{columns} WHERE id > ?2 AND provider = '' AND profile_id = '' {order}")
+            }
+            SpaceKind::Profile => {
+                format!("{columns} WHERE id > ?2 AND provider = ?3 AND profile_id = ?4 {order}")
+            }
+        };
+        let mut statement = connection.prepare(&sql)?;
+        let rows = match kind {
+            SpaceKind::All | SpaceKind::Local => statement
+                .query_map(params![LIMIT as i64, id], history_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?,
+            SpaceKind::Profile => statement
+                .query_map(params![LIMIT as i64, id, provider, profile_id], history_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?,
+        };
+        rows.into_iter().map(history_record).collect()
     }
+}
+
+type HistoryColumns = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    LocalTimestamp,
+    Option<String>,
+    i64,
+    i64,
+);
+
+fn history_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryColumns> {
+    Ok((
+        row.get::<_, String>(0)?,
+        row.get::<_, String>(1)?,
+        row.get::<_, String>(2)?,
+        row.get::<_, String>(3)?,
+        row.get::<_, String>(4)?,
+        row.get::<_, String>(5)?,
+        row.get::<_, String>(6)?,
+        row.get::<_, String>(7)?,
+        LocalTimestamp {
+            year: row.get(8)?,
+            month: row.get(9)?,
+            day: row.get(10)?,
+            hour: row.get(11)?,
+            minute: row.get(12)?,
+        },
+        row.get::<_, Option<String>>(13)?,
+        row.get::<_, i64>(14)?,
+        row.get::<_, i64>(15)?,
+    ))
+}
+
+fn history_record(
+    (
+        kind,
+        provider,
+        profile,
+        playlist_id,
+        platform,
+        source_kind,
+        source_provider,
+        track,
+        time,
+        details,
+        id,
+        started,
+    ): HistoryColumns,
+) -> Result<HistoryRecord> {
+    let key = key_from_columns(&kind, &provider, &profile, &playlist_id)?;
+    let platform = if platform.is_empty() {
+        None
+    } else {
+        Some(provider_id(&platform)?)
+    };
+    let source = source_from_columns(&source_kind, &source_provider)?;
+    let track = serde_json::from_str(&track)?;
+    Ok(HistoryRecord {
+        id,
+        started,
+        key,
+        track,
+        platform,
+        source,
+        details: details
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?
+            .unwrap_or_default(),
+        time,
+    })
 }
 
 pub(super) fn key_columns(
@@ -501,5 +555,70 @@ mod tests {
         let rows = store.listening_history().unwrap();
         assert_eq!(rows[0].track, track);
         assert_eq!(rows[1].track, legacy);
+    }
+
+    #[test]
+    fn history_reads_can_be_filtered_by_space_without_a_second_journal() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let local = PlaylistKey::Local(1);
+        let first = PlaylistKey::Source {
+            provider: ProviderId::Spotify,
+            profile: Some("first".into()),
+            id: "first-playlist".into(),
+        };
+        let second = PlaylistKey::Source {
+            provider: ProviderId::Spotify,
+            profile: Some("second".into()),
+            id: "second-playlist".into(),
+        };
+        let jellyfin = PlaylistKey::Source {
+            provider: ProviderId::Jellyfin,
+            profile: Some("first".into()),
+            id: "jellyfin-playlist".into(),
+        };
+        for (key, title) in [
+            (&local, "Local"),
+            (&first, "First"),
+            (&second, "Second"),
+            (&jellyfin, "Jellyfin"),
+        ] {
+            store
+                .record_history(key, &entry(title), SoundSource::Soloist)
+                .unwrap();
+        }
+
+        let all = store.listening_history().unwrap();
+        assert_eq!(all.len(), 4);
+
+        let local_rows = store
+            .listening_history_in(SpaceKind::Local, "", "", 0)
+            .unwrap();
+        assert_eq!(local_rows.len(), 1);
+        assert_eq!(local_rows[0].key, local);
+
+        let first_rows = store
+            .listening_history_in(SpaceKind::Profile, "spotify", "first", 0)
+            .unwrap();
+        assert_eq!(first_rows.len(), 1);
+        assert_eq!(first_rows[0].key, first);
+
+        let jellyfin_rows = store
+            .listening_history_in(SpaceKind::Profile, "jellyfin", "first", 0)
+            .unwrap();
+        assert_eq!(jellyfin_rows.len(), 1);
+        assert_eq!(jellyfin_rows[0].key, jellyfin);
+
+        let after = first_rows[0].id;
+        assert!(
+            store
+                .listening_history_in(SpaceKind::Profile, "spotify", "first", after)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(matches!(
+            store.listening_history_in(SpaceKind::Profile, "", "first", 0),
+            Err(StoreError::InvalidData)
+        ));
     }
 }

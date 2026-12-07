@@ -10,6 +10,7 @@ mod jobs;
 mod statistics;
 
 use crate::{
+    music::library::Scope,
     playback::{QueueEntry, SoundDetails, SoundSource, can_resolve},
     playlist::{PlaylistKey, PlaylistTrack},
     providers::ProviderId,
@@ -29,7 +30,7 @@ use crate::{
         labels::readable_date_time,
         playlist::navigation::{artists, track_destination},
         theme::{ELEVATED, PRIMARY, SECONDARY, secondary},
-        workspace::{Page, PageState},
+        workspace::{Page, PageState, SpaceKey},
     },
 };
 use gpui::{
@@ -51,6 +52,64 @@ fn history_key_target(key: &str, index: usize, count: usize) -> Option<usize> {
         "home" => (index > 0).then_some(0),
         "end" => count.checked_sub(1).filter(|target| *target != index),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod space_filter_tests {
+    use super::*;
+
+    fn record(id: i64) -> HistoryRecord {
+        HistoryRecord {
+            id,
+            started: id,
+            key: PlaylistKey::Local(1),
+            track: PlaylistTrack {
+                id: id.to_string(),
+                title: id.to_string(),
+                artist: String::new(),
+                artists: Vec::new(),
+                artist_credits: Vec::new(),
+                album_ref: None,
+                album: None,
+                artwork: None,
+                added: None,
+                duration: None,
+                media: None,
+            },
+            platform: None,
+            source: SoundSource::LocalFile,
+            details: SoundDetails::default(),
+            time: LocalTimestamp {
+                year: 2026,
+                month: 1,
+                day: 1,
+                hour: 0,
+                minute: 0,
+            },
+        }
+    }
+
+    #[test]
+    fn changing_the_history_space_drops_rows_and_stale_reads() {
+        let cx = gpui::TestAppContext::single();
+        cx.update(|cx| {
+            let mut history = HistoryUi::default();
+            history.apply(vec![record(2), record(1)], cx);
+            assert!(history.loaded);
+            assert_eq!(history.latest_id(), 2);
+            assert_eq!(history.list.item_count(), HEADER_ITEMS + 2);
+            let generation = history.generation;
+
+            history.change_space(Some(Scope::Local), cx);
+            assert_eq!(history.space, Some(Scope::Local));
+            assert_eq!(history.space_key(), SpaceKey::from_sources(&[Scope::Local]));
+            assert_ne!(history.generation, generation);
+            assert!(!history.loaded);
+            assert!(history.rows.is_empty());
+            assert_eq!(history.latest_id(), 0);
+            assert_eq!(history.list.item_count(), HEADER_ITEMS);
+        });
     }
 }
 
@@ -653,6 +712,9 @@ pub(super) struct HistoryUi {
     loaded: bool,
     /// A restored position waits here until the rows have data.
     pending: Option<ListOffset>,
+    space: Option<Scope>,
+    generation: u64,
+    read: u64,
     pub(super) collections: Vec<CollectionRecord>,
     journal: jobs::Journal,
     statistics: statistics::StatisticsUi,
@@ -675,6 +737,9 @@ impl Default for HistoryUi {
             task: None,
             loaded: false,
             pending: None,
+            space: None,
+            generation: 0,
+            read: 0,
             collections: Vec::new(),
             journal: jobs::Journal::default(),
             statistics: statistics::StatisticsUi::default(),
@@ -689,6 +754,29 @@ impl HistoryUi {
 
     pub(super) fn needs_load(&self) -> bool {
         !self.loaded && !self.loading
+    }
+
+    pub(super) fn space(&self) -> Option<&Scope> {
+        self.space.as_ref()
+    }
+
+    pub(super) fn space_key(&self) -> SpaceKey {
+        let sources: Vec<Scope> = self.space.iter().cloned().collect();
+        SpaceKey::from_sources(&sources)
+    }
+
+    pub(super) fn change_space(&mut self, space: Option<Scope>, cx: &gpui::App) {
+        if self.space == space {
+            return;
+        }
+        self.space = space;
+        self.generation = self.generation.wrapping_add(1);
+        self.loaded = false;
+        self.rows.clear();
+        self.pending = None;
+        self.error = None;
+        self.sync_focus(cx);
+        self.list.scroll_to(ListOffset::default());
     }
 
     pub(super) fn position(&self) -> ListOffset {
@@ -818,12 +906,41 @@ impl MainView {
             PageState::History(offset) => Some(*offset),
             _ => None,
         };
+        if !self.history_space_is_current() {
+            self.history.change_space(None, cx);
+        }
         self.history.loading = false;
         self.history.error = None;
         self.history.pending =
             offset.filter(|offset| offset.item_ix > 0 || offset.offset_in_item > px(0.));
         self.load_history(cx);
         self.refresh_listening_stats(cx);
+    }
+
+    fn history_space_is_current(&self) -> bool {
+        match self.history.space.as_ref() {
+            None | Some(Scope::Local) => true,
+            Some(Scope::Provider { provider, profile }) => {
+                self.state.home_view().is_some_and(|(home, _)| {
+                    home.accounts.iter().any(|account| {
+                        account.provider == *provider && account.profile.id == *profile
+                    })
+                })
+            }
+        }
+    }
+
+    pub(in crate::ui) fn change_history_space(
+        &mut self,
+        space: Option<Scope>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.history.space == space {
+            return;
+        }
+        self.history.change_space(space, cx);
+        self.load_history(cx);
+        cx.notify();
     }
 
     pub(super) fn history_position(&self) -> ListOffset {

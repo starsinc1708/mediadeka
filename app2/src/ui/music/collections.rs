@@ -215,6 +215,12 @@ impl MainView {
             PageState::Library(location) => location.clone(),
             _ => LibraryLocation::default(),
         };
+        if location.sources.is_empty()
+            && let Some(selection) = self.take_restored_space_selection()
+        {
+            location.sources = selection.to_sources();
+            location.ready = false;
+        }
         location.retain_current_sources(|scope| match scope {
             Scope::Local => true,
             Scope::Provider { provider, profile } => {
