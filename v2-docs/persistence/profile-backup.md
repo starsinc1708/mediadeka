@@ -27,7 +27,7 @@ related:
 
 ```text
 format          = "mediadeka-profile-backup"
-format_version  = 1
+format_version  = 2
 schema_version  = длина MIGRATIONS на момент экспорта
 created_at_ms   = время экспорта, миллисекунды UNIX
 app_version     = CARGO_PKG_VERSION
@@ -176,8 +176,10 @@ verbatim-префиксы и относительные пути не опраш
 
 ## Совместимость версий
 
-- `format_version` больше поддерживаемой — `BackupUnsupported`.
-- `format_version` равен нулю или имя формата не совпадает — отказ.
+- `format_version` не равен 2 — `BackupUnsupported`. Pre-release копии версии 1
+  без поля `omitted` не поддерживаются: формат не выпускался, теги релизов их
+  не содержат. Это осознанное исключение, а не аддитивное расширение.
+- Имя формата не совпадает — отказ.
 - `schema_version` больше текущей длины `MIGRATIONS` — `BackupNewer`; такая
   копия не применяется.
 - `schema_version` меньше текущей — импорт разрешён. Гарантия отсутствия

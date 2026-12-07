@@ -25,7 +25,8 @@ use super::{
 };
 
 pub(crate) const FORMAT: &str = "mediadeka-profile-backup";
-pub(crate) const FORMAT_VERSION: u32 = 1;
+pub(crate) const FORMAT_VERSION: u32 = 2;
+const VIDEO_LIMIT: i64 = 512;
 
 const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
 
@@ -602,7 +603,7 @@ fn parse_backup(bytes: &[u8]) -> Result<ParsedBackup> {
     if file.format != FORMAT {
         return Err(StoreError::BackupUnsupported);
     }
-    if file.format_version == 0 || file.format_version > FORMAT_VERSION {
+    if file.format_version != FORMAT_VERSION {
         return Err(StoreError::BackupUnsupported);
     }
     let current = MIGRATIONS.len() as i64;
@@ -2060,9 +2061,9 @@ fn trim_imported_sections(
     let video = transaction.execute(
         "DELETE FROM local_video_resume WHERE file_key NOT IN (
              SELECT file_key FROM local_video_resume
-             ORDER BY saved_at_ms DESC, rowid DESC LIMIT 512
+             ORDER BY saved_at_ms DESC, rowid DESC LIMIT ?1
          )",
-        [],
+        [VIDEO_LIMIT],
     )? as u64;
     for section in report {
         match section.name {
@@ -2406,7 +2407,7 @@ impl Sections {
         self.playlists.validate()?;
         self.likes.validate()?;
         self.pins.validate()?;
-        if self.listening_history.len() > 1_000 {
+        if self.listening_history.len() > super::HISTORY_LIMIT {
             return Err(StoreError::BackupInvalid);
         }
         for row in &self.listening_history {
@@ -2447,7 +2448,7 @@ impl Sections {
                     .map_err(|_| StoreError::BackupInvalid)?;
             }
         }
-        if self.video_history.len() > 512 {
+        if self.video_history.len() > VIDEO_LIMIT as usize {
             return Err(StoreError::BackupInvalid);
         }
         let mut video_keys = HashSet::new();
@@ -2972,18 +2973,18 @@ fn compare_pins(
     let mut duplicates = 0u64;
     let mut conflicts = 0u64;
     let mut skipped = 0u64;
-    let current: HashMap<(&str, &str, &str, &str), &PinRow> = existing
+    let mut known: HashMap<(String, String, String, String), PinRow> = existing
         .pins
         .iter()
         .map(|row| {
             (
                 (
-                    row.kind.as_str(),
-                    row.provider.as_str(),
-                    row.profile_id.as_str(),
-                    row.object_id.as_str(),
+                    row.kind.clone(),
+                    row.provider.clone(),
+                    row.profile_id.clone(),
+                    row.object_id.clone(),
                 ),
-                row,
+                row.clone(),
             )
         })
         .collect();
@@ -2998,23 +2999,23 @@ fn compare_pins(
             },
             None => (None, row.object_id.clone()),
         };
-        match current.get(&(
-            row.kind.as_str(),
-            row.provider.as_str(),
-            row.profile_id.as_str(),
-            object_id.as_str(),
-        )) {
-            Some(current)
-                if current.title == row.title
-                    && current.artwork == row.artwork
-                    && current.link == row.link
-                    && current.position == row.position
-                    && current.local_playlist_id == local_id =>
-            {
-                duplicates += 1;
-            }
+        let remapped = PinRow {
+            local_playlist_id: local_id,
+            object_id: object_id.clone(),
+            ..row.clone()
+        };
+        let key = (
+            row.kind.clone(),
+            row.provider.clone(),
+            row.profile_id.clone(),
+            object_id,
+        );
+        match known.get(&key) {
+            Some(current) if same_pin(current, &remapped) => duplicates += 1,
             Some(_) => conflicts += 1,
-            None => {}
+            None => {
+                known.insert(key, remapped);
+            }
         }
     }
     let mut preview =
@@ -3028,7 +3029,7 @@ fn compare_history(
     existing: &[HistoryRow],
     maps: &PreviewMaps,
 ) -> BackupSectionPreview {
-    let current: HashSet<&HistoryRow> = existing.iter().collect();
+    let mut current: HashSet<HistoryRow> = existing.iter().cloned().collect();
     let mut duplicates = 0u64;
     let mut skipped = 0u64;
     for row in incoming {
@@ -3046,6 +3047,8 @@ fn compare_history(
         }
         if current.contains(&entry) {
             duplicates += 1;
+        } else {
+            current.insert(entry);
         }
     }
     let mut preview =
@@ -3753,6 +3756,21 @@ mod tests {
     }
 
     #[test]
+    fn a_pre_release_format_version_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = Store::open(directory.path().join("source")).unwrap();
+        let bytes = source.export_profile_backup().unwrap();
+        let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+        value["format_version"] = json!(1);
+        let sealed = reseal(value);
+        let target = Store::open(directory.path().join("target")).unwrap();
+        assert!(matches!(
+            target.preview_profile_backup(&sealed),
+            Err(StoreError::BackupUnsupported)
+        ));
+    }
+
+    #[test]
     fn a_backup_from_a_newer_schema_is_refused() {
         let directory = tempfile::tempdir().unwrap();
         let source = Store::open(directory.path().join("source")).unwrap();
@@ -4232,6 +4250,22 @@ mod tests {
         let target = Store::open(directory.path().join("target")).unwrap();
         let target_connection = target.connect().unwrap();
         let shared = insert_playlist(&target_connection, "Shared", &track, "One", None);
+        let preview = target.preview_profile_backup(&bytes).unwrap();
+        let pins = preview
+            .sections
+            .iter()
+            .find(|section| section.name == "pins")
+            .unwrap();
+        assert_eq!(pins.incoming, 2);
+        assert_eq!(pins.conflicts, 1);
+        assert_eq!(pins.skipped, 0);
+        let history = preview
+            .sections
+            .iter()
+            .find(|section| section.name == "listening-history")
+            .unwrap();
+        assert_eq!(history.incoming, 2);
+        assert_eq!(history.duplicates, 1);
         let report = target
             .import_profile_backup(&bytes, ImportPolicy::Merge)
             .unwrap();
