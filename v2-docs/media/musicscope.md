@@ -381,9 +381,9 @@ Pending(target) --failure/cancel--> Idle(space) + issue
 
 `space_view` добавлена следующей записью реестра
 [миграций](../persistence/database.md#резервирование-миграций): при 62
-действующих миграциях это версия 63. Ранее зарезервированные номера
-сдвигаются: 64–66 — canonical identity, 67 — personalization, 68 —
-madok-wave. Миграция аддитивная, backfill не нужен; откат — удалить таблицу и
+действующих миграциях это версия 63. TIM-67 продолжает 64–65; canonical
+identity занимает 66–68, personalization — 69, madok-wave — 70, search — 71,
+video — 72. Миграция аддитивная, backfill не нужен; откат — удалить таблицу и
 вернуть `PRAGMA user_version` на 62.
 
 ```sql
