@@ -11,6 +11,8 @@ sources:
   - app2/src/music/library/index.rs
   - app2/src/storage/local_search.rs
   - app2/src/storage/playlists.rs
+  - app2/src/ui/workspace/search.rs
+  - app2/src/ui/workspace/toolbar.rs
 depends_on:
   - media.local-library
   - integrations.provider-contract
@@ -82,8 +84,8 @@ related:
 - Предзагрузка следующих экранов использует существующий планировщик
   `ui::music::prefetch`: видимые строки, намерение, связанные артисты, релизы и
   очередь. Поиск не создаёт второй планировщик.
-- `Ctrl+F` остаётся локальным поиском страницы; глобальный `Ctrl+K` появится в
-  TIM-79 поверх этого контракта.
+- `Ctrl+F` остаётся локальным поиском страницы. `Ctrl+K` открывает глобальное
+  поле с палитрой результатов под ним.
 
 ## Local index
 
@@ -106,6 +108,20 @@ related:
 таблицы нет (тестовые соединения и старые профили до миграции). Fuzzy-fallback
 ограничен 20 000 путей.
 
+## Command palette
+
+`Ctrl+K` фокусирует глобальное поле и показывает под ним панель Fluid Glass;
+отдельный модальный поиск не создаётся. Ввод обновляет палитру с задержкой
+180 мс, запрос выполняет тот же `music::library::search_saved` в фоновом
+исполнителе, поэтому SQLite не блокирует GUI. Палитра оставляет только
+`Scope::Local`: до пяти локальных треков, альбомов, артистов и плейлистов в
+одноимённых группах; строки другого профиля или площадки в неё не попадают.
+Поколение запроса отбрасывает ответ предыдущего ввода. `↑↓` двигают выбор,
+`Enter` при выделенной строке открывает маршрут через
+`activate_library_entry`, `Esc` закрывает палитру и возвращает фокус. Без
+выделения `Enter` сохраняет прежнее поведение и открывает страницу поиска.
+Недавние запросы остаются подсказками поля.
+
 ## Verification
 
 | Класс | Проверка |
@@ -113,6 +129,7 @@ related:
 | Нормализация и ключ | `cargo test --locked --features capture --lib model::search` |
 | Подготовленная FTS-миграция | `cargo test --locked --features capture --lib storage::local_search` |
 | Локальный поиск | `cargo test --locked --features capture --lib storage::playlists::tests::local_library_matches` |
+| Палитра | `cargo test --locked --features capture --lib ui::workspace::search::tests::palette_caps` |
 | Кэш и отмена поиска | `cargo test --locked --features capture --lib music::search_cache` |
 | Медиатека | `cargo test --locked --features capture --lib music::library` |
 
@@ -123,8 +140,8 @@ related:
   902 мс; release и FTS5 остаются NOT VERIFIED.
 - Живое ранжирование площадок и совпадение с их собственными подсказками не
   проверялось.
-- Миграция 66 применяется к профилям начиная с версии 65; release-замер FTS5 и
-  переключение пользовательских сценариев поиска остаются открытыми (TIM-78,
-  TIM-141).
-- Палитра `Ctrl+K`, группы действий и офлайн-метка интерфейса относятся к
-  TIM-79 и TIM-156.
+- Миграция 66 применяется к профилям начиная с версии 65; release-замер FTS5
+  остаётся открытым (TIM-141).
+- Визуальная приёмка палитры в capture-сценарии, `aria-activedescendant` и
+  прокрутка выбранной строки за пределы пяти видимых на группу не проверялись.
+- Группы действий и офлайн-метка интерфейса относятся к TIM-156.
