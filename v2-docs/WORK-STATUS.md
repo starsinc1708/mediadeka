@@ -202,17 +202,17 @@ TIM-143, TIM-27, TIM-31 и TIM-73 сначала закрой нативные/U
 ## Backup & Sync (TIM-107, TIM-61)
 
 - Ветка `task/TIM-107-profile-backup`, worktree `C:\git\mediadeka-tim107`,
-  база `425141a2`, итоговый SHA после второго круга ревью — `fd14dcf7`;
-  кодовые коммиты `91a45812`, `28f90b14`, `ddfadced`, `fd14dcf7`, ADR —
-  `829bc19c`.
+  база `425141a2`, итоговый SHA после второго круга ревью — `ff2d2c7c`;
+  кодовые коммиты `91a45812`, `28f90b14`, `ddfadced`, `fd14dcf7`,
+  `f31c2cbb`, `ff2d2c7c`, ADR — `829bc19c`.
 - TIM-107: `app2/src/storage/backup.rs`, спецификация
   `persistence/profile-backup.md`; экспорт, preview, merge/replace,
   переназначение id плейлистов в закреплениях/истории/маршруте, typed
   validation, безопасные пути, canonical digest, атомарная запись, CLI.
 - TIM-61/140: `decisions/ADR-017-device-sync.md` (proposed); нужны
   подтверждение MAIN LEAD, диапазон миграций 73–79 и решения по target/LAN.
-- Проверки: `cargo test --features capture --lib` — 1024 passed, 164 ignored;
-  backup-модуль — 22 passed; `cargo clippy --all-targets --locked --features
+- Проверки: `cargo test --features capture --lib` — 1025 passed, 164 ignored;
+  backup-модуль — 23 passed; `cargo clippy --all-targets --locked --features
   capture -- -D warnings`; `cargo xtask quality --docs --comments
   --architecture`; CLI E2E merge на изолированных профилях
   (pins/history/route переназначены).
@@ -225,3 +225,4 @@ TIM-143, TIM-27, TIM-31 и TIM-73 сначала закрой нативные/U
 после подтверждённого merge и проверки удалённого `main`. Сохранить
 `wip/backup-2026-12-04`, stash-записи, `refs/backup/stash-0…8`, `flac/` и
 пользовательские данные. Beta автоматически не публиковать.
+
