@@ -52,6 +52,8 @@ flowchart TD
     androidSession[decision.android-media-session]
     dlna[media.dlna-output]
     video["media.local-video · файлы и TorrServer"]
+    videoLibrary[media.video-library]
+    videoLibraryDecision[decision.video-library]
     navigation[gui.navigation]
     localization[gui.localization]
     interaction[gui.interaction]
@@ -188,6 +190,15 @@ flowchart TD
     video --> executors
     video --> database
     video --> interaction
+    videoLibrary --> model
+    videoLibrary --> database
+    videoLibrary --> video
+    videoLibrary --> videoCatalogsResearch
+    videoLibraryDecision --> videoLibrary
+    videoLibraryDecision --> database
+    videoLibraryDecision --> video
+    videoLibraryDecision --> model
+    videoLibraryDecision --> videoCatalogsResearch
     navigation --> executors
     navigation --> database
     navigation --> boundaries
@@ -227,6 +238,7 @@ flowchart TD
     futureSurfaces --> smartPlaylists
     futureSurfaces --> cache
     futureSurfaces --> video
+    futureSurfaces --> videoLibrary
     futureSurfaces --> dlna
     futureSurfaces --> listeningRoom
     futureSurfaces --> localization

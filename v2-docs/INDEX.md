@@ -67,6 +67,7 @@
 - [Android TV](media/android-tv.md) — самостоятельный клиент Jellyfin с навигацией пультом.
 - [Вывод на UPnP/DLNA](media/dlna-output.md) — локальные файлы, управление рендерером, возврат к системному выводу.
 - [Видео](media/local-video.md) — локальные файлы, TorrServer и восстановление позиции.
+- [Видеомедиатека](media/video-library.md) — фильмы, сериалы, сезоны, эпизоды, файлы, коллекции, источники, идентичность, история и продолжение просмотра.
 - [Навигация](gui/navigation.md) — маршруты и фоновая каноникализация.
 - [Язык настольного интерфейса](gui/localization.md) — выбор языка, ресурсы и добавление переводов.
 - [Взаимодействие](gui/interaction.md) — autoscroll, кадры скрытого окна, громкость, оформление текстов.
@@ -109,3 +110,4 @@
 - [ADR-016](decisions/ADR-016-audio-analysis.md) — собственный DSP над PCM libmpv, границы анализа и отложенный ML.
 - [ADR-017](decisions/ADR-017-device-sync.md) — user-owned target, E2EE, идентичность устройства, change log и конфликты Mediadeka Sync.
 - [ADR-017](decisions/ADR-017-audio-output-modes.md) — режимы вывода, подтверждение bit-perfect и отказ от второго движка.
+- [ADR-017](decisions/ADR-017-video-library.md) — модель видеомедиатеки, один медиадвижок libmpv и резерв миграции 72.

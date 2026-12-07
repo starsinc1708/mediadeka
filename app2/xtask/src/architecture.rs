@@ -23,6 +23,7 @@ const DOMAIN: &[&str] = &[
     "state",
     "storage",
     "telemetry",
+    "video",
     "visual",
 ];
 

@@ -16,6 +16,7 @@ mod storage;
 mod telemetry;
 mod ui;
 mod updates;
+pub mod video;
 mod visual;
 
 #[cfg(all(windows, feature = "capture"))]

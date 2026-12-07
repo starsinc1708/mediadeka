@@ -6,7 +6,6 @@ use std::{
 };
 
 use async_channel::{Receiver, Sender, TryRecvError};
-use sha2::{Digest, Sha256};
 
 use crate::storage::{Store, StoreError};
 
@@ -413,16 +412,13 @@ fn local_file(path: &Path) -> Result<(PathBuf, [u8; 32]), PlaybackError> {
     if !metadata.is_file() {
         return Err(PlaybackError::FileRequired);
     }
-    let mut digest = Sha256::new();
-    digest.update(metadata.len().to_le_bytes());
     let modified = metadata
         .modified()
         .ok()
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .unwrap_or_default();
-    digest.update(modified.as_nanos().to_le_bytes());
-    digest.update(path.as_os_str().as_encoded_bytes());
-    Ok((path, digest.finalize().into()))
+    let key = crate::video::file_resume_key(&path, metadata.len(), modified.as_nanos());
+    Ok((path, *key.as_bytes()))
 }
 
 fn surface_size(aspect: Option<f64>) -> (u32, u32) {
