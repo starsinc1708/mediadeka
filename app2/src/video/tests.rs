@@ -753,6 +753,7 @@ fn video_schema_enforces_identity_and_state_invariants() {
     let item = "1".repeat(32);
     let other_item = "2".repeat(32);
     let third_item = "3".repeat(32);
+    let fourth_item = "6".repeat(32);
     let collection = "4".repeat(32);
 
     connection
@@ -954,12 +955,19 @@ fn video_schema_enforces_identity_and_state_invariants() {
             params![third_item, movie],
         )
         .unwrap();
+    connection
+        .execute(
+            "INSERT INTO video_item(id,source_id,title_id,locator,resume_key,probe,availability)
+             VALUES(?1,?2,?3,'file4',?4,'pending','available')",
+            params![fourth_item, source, movie, [0u8; 32].as_slice()],
+        )
+        .unwrap();
     assert!(
         connection
             .execute(
                 "INSERT INTO video_playback_state(video_id,title_id,position_ms,duration_ms,completed,updated_at_ms,audio_track)
                  VALUES(?1,?2,100,1000,0,1,'')",
-                params![other_item, movie],
+                params![fourth_item, movie],
             )
             .is_err()
     );
