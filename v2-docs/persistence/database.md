@@ -252,19 +252,20 @@ journal_mode = WAL;
 | Версия | Владелец | Изменение | Статус |
 | --- | --- | --- | --- |
 | 63 | `media.musicscope-scope` | `space_view` | implemented |
-| 64–66 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
-| 67 | `media.personalization` | `listening_outbox` | proposed |
-| 68 | `media.madok-wave` | audio-дескрипторы, эмбеддинги, попытки анализа, события рекомендаций | proposed |
-| 69 | `media.musicscope-scope` | `space_selection` (последний источник медиатеки) | proposed |
-| 70 | `media.musicscope-scope` | индекс `listening_history(provider, profile_id, started DESC)` | proposed |
-| 71 | `media.audio-analysis` | `track_audio`, `track_analysis_attempt` | proposed |
-| 72 | `media.search` | FTS5 `local_track_search` | proposed |
-| 73 | `media.local-video` | `video_probe`, `video_resume` | proposed |
+| 64 | `media.musicscope-scope` | `space_selection` (последний источник медиатеки) | proposed (TIM-67) |
+| 65 | `media.musicscope-scope` | индекс `listening_history(provider, profile_id, started DESC)` | proposed (TIM-67) |
+| 66–68 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
+| 69 | `media.personalization` | `listening_outbox` | proposed |
+| 70 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
+| 71 | `research.search-technologies` | FTS5 `local_track_search` | proposed |
+| 72 | `media.local-video` | `video_library`, `video_item`, `video_probe`, расширение `local_video_resume` | proposed |
 
-Следующий незарезервированный номер — 74; номера 64–73 зарезервированы за
-указанными контрактами. Конкретная раскладка внутри 64–66 фиксируется ADR-014
-при реализации. 69–70 реализуются в TIM-67; 71–73 — proposals, которые
-подтверждает LEAD/координатор миграций.
+Следующий незарезервированный номер — 73; номера 64–72 зарезервированы за
+указанными контрактами. Версия миграции — позиция в `MIGRATIONS`, поэтому
+реализованные 64–65 занимают следующие слоты после 63, а не 69–70.
+Аудиоанализ TIM-56 использует таблицы `media.madok-wave` (70) и не вводит
+отдельную миграцию; дополнительные поля согласуются с владельцем 70.
+Конкретная раскладка внутри 66–68 фиксируется ADR-014 при реализации.
 Изменение резервирования фиксируется здесь и в затронутой спецификации одним
 коммитом.
 
