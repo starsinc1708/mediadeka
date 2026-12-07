@@ -719,23 +719,13 @@ pub(in crate::ui) fn select_trigger(
     cx: &App,
 ) -> Stateful<Div> {
     let value = value.into();
-    select_trigger_with_display(
-        id,
-        name,
-        value.clone(),
-        value,
-        order,
-        expanded,
-        material,
-        cx,
-    )
+    select_trigger_with_display(id, name, value, order, expanded, material, cx)
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(in crate::ui) fn select_trigger_with_display(
     id: &'static str,
     name: impl Into<SharedString>,
-    _value: impl Into<SharedString>,
     display: impl Into<SharedString>,
     order: isize,
     expanded: bool,
@@ -976,7 +966,6 @@ impl Select {
         let trigger = select_trigger_with_display(
             label.trigger,
             name,
-            label.value,
             display,
             self.order,
             opened,

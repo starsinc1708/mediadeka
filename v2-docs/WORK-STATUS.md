@@ -92,8 +92,8 @@ Windows x64.
 | --- | --- | --- |
 | Форматирование | `cargo fmt --all --check` | pass |
 | Clippy | `cargo clippy --all-targets --locked --features capture -- -D warnings` | pass |
-| Home | `cargo test --locked --features capture --lib ui::home` | 9 passed |
-| Collections | `cargo test --locked --features capture --lib ui::music::collections` | 32 passed, 1 ignored |
+| Home | `cargo test --locked --features capture --lib ui::home` | 8 passed |
+| Collections | `cargo test --locked --features capture --lib ui::music::collections` | 33 passed, 1 ignored |
 | Workspace | `cargo test --locked --features capture --lib ui::workspace` | 22 passed, 5 ignored |
 | Библиотечные тесты | `cargo test --locked --features capture --lib` | **1004 passed, 164 ignored** |
 | Xtask | `cargo test --locked -p xtask` | 4 passed |
@@ -127,12 +127,12 @@ Windows x64.
   `space.open-settings`, `space.empty.spotify`, `space.empty.yandex`,
   `space.unavailable.provider`, `space.service-unknown` добавлены, но ещё не
   используются в UI.
-- `home-*` source chip ряд заменён dropdown; PowerShell-проверки
-  `check-welcome.ps1`, `shell/guest.rs`, `catalog_ux.rs` ещё ссылаются на
-  старые `home-source-*` идентификаторы и требуют обновления при следующем
-  нативном прогоне.
-- Единственный проверенный capture-сценарий — `--home combined`; отдельный
-  `--musicscope-ux` не создан.
+- `home-*` source chip ряд заменён dropdown; `check-welcome.ps1`,
+  `shell/guest.rs`, `catalog_ux.rs` и `check-gui-audit-routes.ps1` переведены на
+  `home-space-*`, но нативный прогон `check-welcome.ps1` с реальными аккаунтами
+  не выполнялся — результат остаётся `NOT VERIFIED`.
+- Единственный проверенный capture-сценарий — `--home combined` и
+  `--library-stage4`; отдельный `--musicscope-ux` не создан.
 
 ## Linear
 

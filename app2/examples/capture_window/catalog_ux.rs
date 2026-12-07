@@ -96,14 +96,14 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     .await?;
     wait_node(raw, "home-page", cx).await?;
     activate(raw, "home-page", cx)?;
-    if let Err(error) = wait_node(raw, "home-source-toggle", cx).await {
+    if let Err(error) = wait_node(raw, "home-space-select", cx).await {
         frame(raw, scene, output, "guest-start-failure", cx)?;
         return Err(error);
     }
 
-    activate(raw, "home-source-toggle", cx)?;
+    activate(raw, "home-space-select", cx)?;
     let sources = frame(raw, scene, output, "guest-sources", cx)?;
-    require_label(&sources, "home-source-guest", "Гостевая витрина")?;
+    require_label(&sources, "home-space-guest", "Гостевая витрина")?;
     if node(&sources, "home-liked").is_some() {
         require_label(&sources, "workspace-search-scope", "Медиатека и ссылки")?;
     }

@@ -86,7 +86,7 @@ impl MainView {
                             }),
                     ),
             )
-            .child(self.home_actions(home, sources, refreshing, cx))
+            .child(self.home_actions(home, sources, visible, refreshing, cx))
     }
 
     fn home_space_switch(
@@ -327,11 +327,12 @@ impl MainView {
         &self,
         home: &HomeView,
         sources: &[FeedSource],
+        visible: &[&FeedSource],
         refreshing: bool,
         cx: &Context<Self>,
     ) -> Div {
         let glass = self.glass_controls(cx);
-        let can_refresh = sources.iter().any(|source| {
+        let can_refresh = visible.iter().any(|source| {
             !self
                 .home
                 .feeds
@@ -348,7 +349,8 @@ impl MainView {
                 ProviderId::ALL
                     .into_iter()
                     .filter(|provider| !sources.iter().any(|source| source.provider == *provider))
-                    .map(|provider| {
+                    .enumerate()
+                    .map(|(index, provider)| {
                         let id = SharedString::from(format!("home-connect-{}", provider.as_str()));
                         let label = crate::trf!(
                             "home.provider-sign-in",
@@ -359,7 +361,8 @@ impl MainView {
                                 Button::new(id, label)
                                     .variant(Variant::Subtle)
                                     .left_section(provider_mark(provider, 16.).into_any_element())
-                                    .size(Size::Xs),
+                                    .size(Size::Xs)
+                                    .tab_order(22 + index as isize),
                                 glass,
                             )
                             .on_click(cx.listener(move |view, _, window, cx| {
@@ -373,6 +376,7 @@ impl MainView {
                         Button::new("refresh", crate::tr!("home.refresh"))
                             .variant(Variant::Subtle)
                             .size(Size::Xs)
+                            .tab_order(27)
                             .disabled(!can_refresh),
                         glass,
                     )
@@ -383,7 +387,8 @@ impl MainView {
                     .text_button(
                         Button::new("home-add-account", crate::tr!("navigation.connections"))
                             .variant(Variant::Subtle)
-                            .size(Size::Xs),
+                            .size(Size::Xs)
+                            .tab_order(28),
                         glass,
                     )
                     .on_click(cx.listener(|view, _, window, cx| {

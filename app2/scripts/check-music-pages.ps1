@@ -137,7 +137,7 @@ try {
         if ((Element $candidate 'home-navigation') -and (Element $candidate 'home-accounts')) { $candidate }
     } 'Startup did not show the workspace.'
     if (Element $root 'home-source') { throw 'The retired sidebar profile is still accessible.' }
-    $report = [ordered]@{ sidebarProfileRemoved = $true; platformChips = Semantic (Element $root 'home-sources') }
+    $report = [ordered]@{ sidebarProfileRemoved = $true; platformChips = Semantic (Element $root 'home-space-header') }
 
     Set-Field $root 'home-search' 'ПЕРВЫЙ РАЗ GATASKI'
     Invoke-Element (Await { Element $root 'home-catalog-search' } 'Catalog entry missing.')

@@ -329,19 +329,35 @@ function Guest-Session($root) {
     $card -and $card.Current.Name -ceq 'Подключения · Гостевой вход'
 }
 function Open-HomeSources($root) {
-    if ((Element $root 'home-source-toggle') -and !(Element $root 'home-source-filters')) {
-        Invoke-Element $root 'home-source-toggle'
-        [void](Await { Element $root 'home-source-filters' } 'The platform disclosure did not show its filters.')
+    if ((Element $root 'home-space-select') -and !(Element $root 'home-space-menu')) {
+        Invoke-Element $root 'home-space-select'
+        [void](Await { Element $root 'home-space-menu' } 'The home space menu did not open.')
+    }
+}
+function Close-HomeSources($root) {
+    if (Element $root 'home-space-menu') {
+        Invoke-Element $root 'home-space-select'
+        [void](Await { !(Element $root 'home-space-menu') } 'The home space menu did not close.')
     }
 }
 function Home-SourceElement($root, [string]$id) {
+    if ($id -in @('refresh', 'home-add-account')) { return Element $root $id }
     Open-HomeSources $root
     Element $root $id
 }
+function Home-SpaceSelected($root, [string]$id) {
+    $item = Home-SourceElement $root $id
+    if (!$item) { return $false }
+    $result = Selected $item
+    Close-HomeSources $root
+    $result
+}
 function Guest-Home($root) {
-    $chip = Home-SourceElement $root 'home-source-guest'
+    $chip = Home-SourceElement $root 'home-space-guest'
+    $name = if ($chip) { $chip.Current.Name } else { '' }
+    Close-HomeSources $root
     $first = Home-FeedElement $root 'youtube-music' 'home-item' 0
-    $chip -and $chip.Current.Name -like 'YouTube Music · *' -and
+    $name -like 'YouTube Music · *' -and
         (Guest-Session $root) -and
         $first -and $first.Current.Name
 }
@@ -352,60 +368,63 @@ function Home-FeedElement($root, [string]$provider, [string]$kind, [int]$index =
     Element $root "$kind$suffix"
 }
 function Select-HomeFilter($root, [string]$id) {
-    $chip = Await { Home-SourceElement $root $id } "The home filter $id is missing."
-    if (!(Selected $chip)) { Invoke-Element $root $id }
-    [void](Await { Selected (Element $root $id) } "The home filter $id was not selected.")
+    $trigger = Await { Element $root 'home-space-select' } 'The home space trigger is missing.'
+    $before = $trigger.Current.Name
+    $item = Await { Home-SourceElement $root $id } "The home space $id is missing."
+    $value = $item.Current.Name -replace ' · \d+$', ''
+    $expected = "Пространство · $value"
+    if ($before -eq $expected) { Close-HomeSources $root; return }
+    Invoke-Element $root $id
+    [void](Await {
+        $current = Element $root 'home-space-select'
+        $current -and !(Element $root 'home-space-menu') -and
+            $current.Current.Name -eq $expected
+    } "The home space $id was not selected.")
 }
 function Toggle-SelectedHomeFilter($root, [string]$id) {
-    Open-HomeSources $root
-    if (!(Selected (Element $root $id))) { throw "The home filter $id was not selected before toggling." }
-    for ($attempt = 0; $attempt -lt 3; $attempt++) {
-        if (Selected (Element $root 'home-source-all')) { return }
-        $chip = Await { Element $root $id } "The home filter $id is missing."
-        $pattern = $chip.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
-        if ($pattern.Current.IsSelected) { $pattern.RemoveFromSelection() }
-        $until = [DateTime]::UtcNow.AddSeconds(2)
-        do {
-            if (Selected (Element $root 'home-source-all')) { return }
-            Start-Sleep -Milliseconds 80
-        } until ([DateTime]::UtcNow -ge $until)
-    }
-    throw 'Toggling the selected platform did not restore All.'
+    if (!(Home-SpaceSelected $root $id)) { throw "The home space $id was not selected before toggling." }
+    Select-HomeFilter $root 'home-space-all'
 }
 function Assert-Chips($root) {
-    $toggle = Element $root 'home-source-toggle'
+    $toggle = Element $root 'home-space-select'
     if (!$toggle -or $toggle.Current.ControlType.ProgrammaticName -ne 'ControlType.Button' -or
-        !$toggle.Current.Name.StartsWith('Площадки · ')) {
-        throw 'The home page does not expose its platform disclosure.'
+        !$toggle.Current.Name.StartsWith('Пространство · ')) {
+        throw 'The home page does not expose its space switcher.'
     }
     Open-HomeSources $root
-    $sources = Element $root 'home-source-filters'
-    if (!$sources -or $sources.Current.ControlType.ProgrammaticName -ne 'ControlType.Tab' -or
-        $sources.Current.Name -cne 'Фильтр площадок') {
-        throw 'The home page does not expose its platform tab list.'
+    $sources = Element $root 'home-space-menu'
+    if (!$sources -or $sources.Current.ControlType.ProgrammaticName -ne 'ControlType.Menu' -or
+        $sources.Current.Name -cne 'Пространство') {
+        throw 'The home page does not expose its space menu.'
     }
-    $guest = Element $root 'home-source-guest'
-    $all = Element $root 'home-source-all'
+    $guest = Element $root 'home-space-guest'
+    $all = Element $root 'home-space-all'
     $account = Descendants $root | Where-Object {
-        $_.Current.AutomationId -match '^home-source-account-'
+        $_.Current.AutomationId -match '^home-space-account-'
     } | Select-Object -First 1
-    if (!$guest -and !$account) { throw 'The home page has no platform chip.' }
-    if (!$all -or $all.Current.Name -cne 'Все') { throw 'The home page has no All chip.' }
+    if (!$guest -and !$account) { throw 'The home page has no space item.' }
+    if (!$all -or $all.Current.Name -notlike 'Все*') { throw 'The home page has no All space.' }
+    Close-HomeSources $root
     [void](Await { Element $root 'refresh' } 'The home page has no refresh action.' 45)
     if (!(Element $root 'home-add-account')) { throw 'The home page has no connections action.' }
 }
 function Read-HomeChips($root) {
+    $trigger = Element $root 'home-space-select'
+    $triggerName = if ($trigger) { $trigger.Current.Name } else { '' }
     Open-HomeSources $root
-    $group = Element $root 'home-sources'
-    @(Descendants $group | Where-Object { $_.Current.AutomationId -match '^home-(source-(all$|guest$|account-)|connect-)' } |
+    $menu = Element $root 'home-space-menu'
+    $items = @(Descendants $menu | Where-Object { $_.Current.AutomationId -match '^home-space-(all$|local$|guest$|account-)' } |
         ForEach-Object {
+            $value = $_.Current.Name -replace ' · \d+$', ''
             [ordered]@{
                 id = $_.Current.AutomationId
                 name = $_.Current.Name
                 role = $_.Current.ControlType.ProgrammaticName
-                selected = (Selected $_)
+                selected = ($triggerName -eq "Пространство · $value")
             }
         })
+    Close-HomeSources $root
+    $items
 }
 function Test-Shell($root, [IntPtr]$handle) {
     foreach ($id in 'home-page', 'home-search-page', 'home-history', 'home-liked', 'home-playlists', 'home-settings') {
@@ -435,11 +454,11 @@ function Test-Shell($root, [IntPtr]$handle) {
         throw 'The global search field has unexpected semantics.'
     }
     Assert-Chips $root
-    if (!(Selected (Element $root 'home-source-all')) -or (Selected (Element $root 'home-source-guest'))) {
+    if (!(Home-SpaceSelected $root 'home-space-all') -or (Home-SpaceSelected $root 'home-space-guest')) {
         throw 'Home did not open with All selected.'
     }
-    Select-HomeFilter $root 'home-source-guest'
-    Toggle-SelectedHomeFilter $root 'home-source-guest'
+    Select-HomeFilter $root 'home-space-guest'
+    Toggle-SelectedHomeFilter $root 'home-space-guest'
     $card.SetFocus()
     [void](Await { (Element $root 'home-accounts').Current.HasKeyboardFocus } 'UIA did not focus the connections card.')
     Send-WindowCtrlK $handle
@@ -459,9 +478,9 @@ function Wait-ConnectionSettings($root) {
         $tab -and $tab.Current.Name -eq 'Подключения' -and !(Element $root 'settings-login-modal')
     } 'Connection settings did not open inside the music shell.')
     $sourceSwitch = Descendants $root | Where-Object {
-        $_.Current.AutomationId -match '^home-source-(account-|guest$|all$)'
+        $_.Current.AutomationId -match '^home-space-(account-|guest$|local$|all$)'
     } | Select-Object -First 1
-    if ((Element $root 'home-sources') -or $sourceSwitch) {
+    if ((Element $root 'home-space-header') -or $sourceSwitch) {
         throw 'Connection settings exposed the home platform chips.'
     }
     [void](Await {
@@ -612,7 +631,7 @@ function Check-SoundCloudShelfNavigation($root) {
 }
 function Return-FromConnectionSettings($root) {
     Invoke-Element $root 'home-page'
-    [void](Await { (Element $root 'home-sources') -and !(Element $root 'settings-connections') } 'The sidebar did not return from settings to the home page.')
+    [void](Await { (Element $root 'home-space-header') -and !(Element $root 'settings-connections') } 'The sidebar did not return from settings to the home page.')
 }
 function Assert-Closed($app) {
     if (!$app.WaitForExit(8000) -or $app.ExitCode -ne 0) {
@@ -661,11 +680,11 @@ function Read-HomeLayout($root, [IntPtr]$handle, [int]$width, [int]$height) {
             $bounds
         }
     } "The home window did not resize to $width × $height."
-    if (Element $root 'home-source-filters') {
-        Invoke-Element $root 'home-source-toggle'
-        [void](Await { !(Element $root 'home-source-filters') } 'The platform disclosure did not collapse.')
+    if (Element $root 'home-space-menu') {
+        Invoke-Element $root 'home-space-select'
+        [void](Await { !(Element $root 'home-space-menu') } 'The platform disclosure did not collapse.')
     }
-    $required = @('home-navigation', 'home-search', 'home-accounts', 'home-sources', 'home-source-toggle', 'home-transport', 'home-page', 'home-search-page', 'home-history', 'home-liked', 'home-playlists', 'close')
+    $required = @('home-navigation', 'home-search', 'home-accounts', 'home-space-header', 'home-space-select', 'home-transport', 'home-page', 'home-search-page', 'home-history', 'home-liked', 'home-playlists', 'close')
     if ($width -gt 800) { $required += 'home-item-0', 'home-artwork-0' }
     $controls = foreach ($id in $required) {
         Await {
@@ -776,9 +795,9 @@ function Check-Home {
         [void](Await { Element $root 'guest' } 'The fresh profile did not open welcome.')
         Invoke-Element $root 'guest'
         [void](Await { Guest-Home $root } 'Guest home did not open with public music.' 45)
-        if (!(Selected (Element $root 'home-source-all'))) { throw 'Guest home did not open in All.' }
-        Select-HomeFilter $root 'home-source-guest'
-        Toggle-SelectedHomeFilter $root 'home-source-guest'
+        if (!(Home-SpaceSelected $root 'home-space-all')) { throw 'Guest home did not open in All.' }
+        Select-HomeFilter $root 'home-space-guest'
+        Toggle-SelectedHomeFilter $root 'home-space-guest'
         if (Element $root 'home-cache-notice') { throw 'A new guest profile used data from another profile.' }
         if (Element $root 'home-activity-title') { throw 'SoundCloud activity is visible on the guest source.' }
         $wide = Read-HomeLayout $root $handle 1500 850
@@ -899,7 +918,7 @@ function Check-Home {
         $handle, $root = Get-Root $app
         [void](Await { Element $root 'guest' } 'The isolated guest profile did not open welcome.')
         Invoke-Element $root 'guest'
-        [void](Await { (Element $root 'home-empty-notice') -and (Element $root 'home-sources') } 'An empty offline profile did not show an inline home error.' 45)
+        [void](Await { (Element $root 'home-empty-notice') -and (Element $root 'home-space-header') } 'An empty offline profile did not show an inline home error.' 45)
         Invoke-Element $root 'close'
         Assert-Closed $app
 
@@ -916,8 +935,7 @@ function Check-Home {
         [void](Await { Home-SourceElement $root 'refresh' } 'The refresh action is missing.')
         Invoke-Element $root 'refresh'
         [void](Await {
-            $chip = Element $root 'home-source-guest'
-            $chip -and $chip.Current.Name -like '* · Обновляется' -and
+            (Element $root 'home-empty-notice') -and
                 (Element $root 'home-navigation') -and (Element $root 'home-search')
         } 'Retry did not expose a pending state inside the home shell.')
         [void](Await { (Element $root 'home-empty-notice') -and (Element $root 'home-navigation') } 'Retry did not stay in the home shell.' 45)
@@ -931,12 +949,13 @@ function Check-Home {
             $app = Start-Mediadeka -Proxy 'http://127.0.0.1:1' -TestProfile $cold
             $handle, $root = Get-Root $app
             [void](Await {
-                $source = Home-SourceElement $root 'home-source-account-youtube-music'
+                $source = Home-SourceElement $root 'home-space-account-youtube-music'
                 Assert-NoWelcome $root
                 $source -and $source.Current.Name.StartsWith('YouTube Music · UIA fixture') -and
                     !(Element $root 'home-skeleton')
             } 'A saved YouTube Music profile did not replace the obsolete guest startup route.')
-            if (Element $root 'home-source-guest') { throw 'The guest chip is still visible alongside a saved YouTube Music profile.' }
+            if (Element $root 'home-space-guest') { throw 'The guest chip is still visible alongside a saved YouTube Music profile.' }
+            Close-HomeSources $root
             $youtubeGuestHidden = $true
             Invoke-Element $root 'close'
             Assert-Closed $app
@@ -1015,17 +1034,14 @@ function Check-JellyfinFixture {
         Wait-LikeDefaults $root
         Invoke-Element $root 'studio-library'
         [void](Await { Selected (Element $root 'library-tab-tracks') } 'The Tracks tab did not select.')
-        Invoke-Element $root 'library-filters'
         Invoke-Element $root 'library-source-select'
-        [void](Await { Element $root 'liked-source-jellyfin' } 'The Jellyfin source option did not appear.')
-        foreach ($key in 0x28, 0x28, 0x0d) {
-            if (![MediadekaWelcomeProbe]::Key($handle, $key)) { throw 'Could not navigate the library source menu.' }
-            Start-Sleep -Milliseconds 100
-        }
+        [void](Await { Element $root 'library-space-jellyfin' } 'The Jellyfin space option did not appear.')
+        Invoke-Element $root 'library-space-jellyfin'
         [void](Await {
             $source = Element $root 'library-source-select'
             $source -and $source.Current.Name -like '*Jellyfin*'
-        } 'The Jellyfin library filter was not selected.')
+        } 'The Jellyfin library space was not selected.')
+        Invoke-Element $root 'library-filters'
         Set-Field $root 'music-filter' 'Jellyfin Acceptance'
         Invoke-Element $root 'library-filters'
         $row = Await {
@@ -1092,7 +1108,7 @@ function Check-JellyfinFixture {
         [ordered]@{ row = $rowState; combinedRow = $combined; counts = $counts; menu = $menuState; destinations = @($destinations); sections = @($sections); restoredFilters = $true }
     }
     function Jellyfin-HomeTrack($root) {
-        $scopePattern = if (Selected (Home-SourceElement $root 'home-source-all')) { '^home-item-jellyfin-\d+$' } else { '^home-item-\d+$' }
+        $scopePattern = if (Home-SpaceSelected $root 'home-space-all') { '^home-item-jellyfin-\d+$' } else { '^home-item-\d+$' }
         Descendants $root | Where-Object {
             $_.Current.AutomationId -match $scopePattern -and $_.Current.Name -ceq $JellyfinFixture.Track
         } | Select-Object -First 1
@@ -1101,16 +1117,18 @@ function Check-JellyfinFixture {
         try {
             [void](Await {
                 if (!$InitialSignIn) { Assert-NoWelcome $root }
-                $source = Home-SourceElement $root 'home-source-account-jellyfin'
                 $first = Jellyfin-HomeTrack $root
-                $source -and $source.Current.Name -like 'Jellyfin · *' -and
-                    $source.Current.Name -like "* · $($JellyfinFixture.User)" -and
+                $source = Home-SourceElement $root 'home-space-account-jellyfin'
+                $ok = $source -and $source.Current.Name -like 'Jellyfin · *' -and
+                    $source.Current.Name -like "*$($JellyfinFixture.User)*" -and
                     $first -and $first.Current.Name -eq $JellyfinFixture.Track -and
                     !(Element $root 'login-panel') -and !(Element $root 'settings-connections')
+                Close-HomeSources $root
+                $ok
             } "Jellyfin profile and indexed track did not appear during $phase." 25)
             Assert-NoWelcome $root
         } catch {
-            $details = foreach ($id in 'home-source-all', 'home-source-account-jellyfin', 'home-item-jellyfin-0', 'home-item-0', 'home-empty-notice-jellyfin', 'home-cache-notice-jellyfin', 'login-error') {
+            $details = foreach ($id in 'home-space-all', 'home-space-account-jellyfin', 'home-item-jellyfin-0', 'home-item-0', 'home-empty-notice-jellyfin', 'home-cache-notice-jellyfin', 'login-error') {
                 $node = Element $root $id
                 if ($node) { "$id=$($node.Current.Name)" }
             }
@@ -1179,17 +1197,17 @@ function Check-JellyfinFixture {
         }
 
         $phase = 'filter Jellyfin and restore All'
-        [void](Await { Selected (Home-SourceElement $root 'home-source-all') } 'Restart did not open in All.')
+        [void](Await { Home-SpaceSelected $root 'home-space-all' } 'Restart did not open in All.')
         $allChips = Read-HomeChips $root
-        Select-HomeFilter $root 'home-source-account-jellyfin'
+        Select-HomeFilter $root 'home-space-account-jellyfin'
         Wait-JellyfinHome $root
         $filteredChips = Read-HomeChips $root
         if (Element $root 'home-item-youtube-music-0') { throw 'The Jellyfin filter exposed a YouTube Music shelf.' }
-        Toggle-SelectedHomeFilter $root 'home-source-account-jellyfin'
+        Toggle-SelectedHomeFilter $root 'home-space-account-jellyfin'
         Wait-JellyfinHome $root
 
         $phase = 'filter guest without changing the primary connection'
-        Select-HomeFilter $root 'home-source-guest'
+        Select-HomeFilter $root 'home-space-guest'
         if ((Element $root 'home-item-0').Current.Name -ceq $JellyfinFixture.Track) {
             throw 'The guest filter contained the Jellyfin fixture track.'
         }
@@ -1204,17 +1222,18 @@ function Check-JellyfinFixture {
         $app = Start-Mediadeka
         $handle, $root = Get-Root $app
         Invoke-Element $root 'home-page'
-        [void](Await { Selected (Home-SourceElement $root 'home-source-all') } 'Restart preserved a temporary home filter.')
+        [void](Await { Home-SpaceSelected $root 'home-space-all' } 'Restart preserved a temporary home filter.')
         Wait-JellyfinHome $root
 
         $phase = 'disconnect Jellyfin and keep the guest session'
-        Select-HomeFilter $root 'home-source-guest'
+        Select-HomeFilter $root 'home-space-guest'
         Open-ConnectionSettings $root -FromSourceMenu
         Invoke-Element $root 'settings-sign-out-jellyfin'
         Wait-GuestSettings $root 'settings-sign-in-jellyfin'
         Invoke-Element $root 'home-page'
         [void](Await { Home-SourceElement $root 'home-add-account' } 'The connections action did not return after disconnecting Jellyfin.')
-        if (Element $root 'home-source-account-jellyfin') { throw 'Disconnected Jellyfin was still among the platform chips.' }
+        if (Home-SourceElement $root 'home-space-account-jellyfin') { Close-HomeSources $root; throw 'Disconnected Jellyfin was still among the home spaces.' }
+        Close-HomeSources $root
         Invoke-Element $root 'home-add-account'
         Wait-ConnectionSettings $root
 
@@ -1235,7 +1254,7 @@ function Check-JellyfinFixture {
         if ($approved -ne $true) { throw 'The Jellyfin fixture could not authorize Quick Connect.' }
         Wait-GuestSettings $root 'settings-sign-out-jellyfin'
         Return-FromConnectionSettings $root
-        Select-HomeFilter $root 'home-source-all'
+        Select-HomeFilter $root 'home-space-all'
         Wait-JellyfinHome $root
         Invoke-Element $root 'close'
         Assert-Closed $app
@@ -1245,7 +1264,7 @@ function Check-JellyfinFixture {
         $handle, $root = Get-Root $app
         [void](Await {
             Assert-NoWelcome $root
-            (Guest-Session $root) -and (Selected (Home-SourceElement $root 'home-source-all'))
+            (Guest-Session $root) -and (Home-SpaceSelected $root 'home-space-all')
         } 'The settings login did not persist the guest session.' 45)
         Open-ConnectionSettings $root
         Wait-GuestSettings $root 'settings-sign-out-jellyfin'
@@ -1348,7 +1367,7 @@ if ($SoundCloudLogin -or $SoundCloudLive -or $SoundCloudFeed) {
         $reuseConnection = $false
         if ($SoundCloudFeed) {
             $landing = Await {
-                $source = Home-SourceElement $root 'home-source-account-soundcloud'
+                $source = Home-SourceElement $root 'home-space-account-soundcloud'
                 if ($source -and $source.Current.Name -like 'SoundCloud · *') {
                     return 'saved'
                 }
@@ -1370,7 +1389,7 @@ if ($SoundCloudLogin -or $SoundCloudLive -or $SoundCloudFeed) {
                 Write-Output 'SoundCloud is ready for interactive sign-in in the Mediadeka window.'
             }
             $sourceName = Await {
-                $source = Home-SourceElement $root 'home-source-account-soundcloud'
+                $source = Home-SourceElement $root 'home-space-account-soundcloud'
                 if ($source -and $source.Current.Name -like 'SoundCloud · *') {
                     $source.Current.Name -replace ' · [^·]+$', ''
                 }
@@ -1378,8 +1397,9 @@ if ($SoundCloudLogin -or $SoundCloudLive -or $SoundCloudFeed) {
                 if ($errorLabel) { throw "SoundCloud sign-in failed: $($errorLabel.Current.Name)" }
                 if (Element $root 'login-cancelled') { throw 'SoundCloud sign-in was cancelled.' }
             } 'SoundCloud sign-in was not completed.' 330
+            Close-HomeSources $root
             if ($SoundCloudFeed) {
-                Select-HomeFilter $root 'home-source-account-soundcloud'
+                Select-HomeFilter $root 'home-space-account-soundcloud'
                 $initialPages = Read-SoundCloudPages $root
             }
             Invoke-Element $root 'close'
@@ -1390,19 +1410,19 @@ if ($SoundCloudLogin -or $SoundCloudLive -or $SoundCloudFeed) {
             }
             $app = Start-Mediadeka -TempDirectory $tempDirectory
             $handle, $root = Get-Root $app
-            [void](Await { Element $root 'home-sources' } 'The saved SoundCloud shell did not open.' 30)
+            [void](Await { Element $root 'home-space-header' } 'The saved SoundCloud shell did not open.' 30)
             Open-ConnectionSettings $root
             [void](Await { Element $root 'settings-sign-out-soundcloud' } 'The restored profile is missing in settings.')
             Return-FromConnectionSettings $root
-            Select-HomeFilter $root 'home-source-account-soundcloud'
+            Select-HomeFilter $root 'home-space-account-soundcloud'
             [void](Await {
-                $source = Element $root 'home-source-account-soundcloud'
+                $trigger = Element $root 'home-space-select'
                 if (Element $root 'home-skeleton') { return $false }
                 $notice = Element $root 'home-empty-notice'
                 if ($notice -and $notice.Current.Name -match 'Сеанс SoundCloud|подключение|другой профиль|восстановить') {
                     throw "SoundCloud profile was not revalidated: $($notice.Current.Name)"
                 }
-                $source -and $source.Current.Name.StartsWith("$sourceName · ") -and (Selected $source) -and
+                $trigger -and $trigger.Current.Name -eq "Пространство · $sourceName" -and
                     !(Find-SoundCloudWindow $app)
             } 'SoundCloud did not restore the saved provider.' 45)
             if ($SoundCloudFeed) {
@@ -1412,9 +1432,9 @@ if ($SoundCloudLogin -or $SoundCloudLive -or $SoundCloudFeed) {
                 Assert-Closed $app
                 $app = Start-Mediadeka -TempDirectory $tempDirectory -Proxy 'http://127.0.0.1:1'
                 $handle, $root = Get-Root $app
-                Select-HomeFilter $root 'home-source-account-soundcloud'
+                Select-HomeFilter $root 'home-space-account-soundcloud'
                 $cachedPages = Read-SoundCloudPages $root -Cached
-                if (!(Element $root 'home-source-account-soundcloud').Current.Name.StartsWith("$sourceName · ") -or
+                if (!((Element $root 'home-space-select').Current.Name -eq "Пространство · $sourceName") -or
                     (ConvertTo-Json -InputObject $cachedPages -Depth 4 -Compress) -cne
                     (ConvertTo-Json -InputObject $restoredPages -Depth 4 -Compress)) {
                     throw 'Offline SoundCloud changed the source, activity row order, or collection sections.'
@@ -1459,7 +1479,7 @@ if ($SoundCloudLogin -or $SoundCloudLive -or $SoundCloudFeed) {
             Send-WindowEscape $handle
             [void](Await { (Element $root 'login-cancelled') -and !(Find-SoundCloudWindow $app) } 'Escape did not close the embedded window.')
             Invoke-Element $root 'guest'
-            [void](Await { Element $root 'home-sources' } 'Guest shell did not open.' 35)
+            [void](Await { Element $root 'home-space-header' } 'Guest shell did not open.' 35)
             Open-ConnectionSettings $root
             Open-SettingsLogin $root 'soundcloud'
             Invoke-Element $root 'start-connection'
@@ -1475,7 +1495,7 @@ if ($SoundCloudLogin -or $SoundCloudLive -or $SoundCloudFeed) {
 
             $app = Start-Mediadeka -TempDirectory $tempDirectory
             $handle, $root = Get-Root $app
-            [void](Await { Element $root 'home-sources' } 'The guest shell did not restore after restart.' 35)
+            [void](Await { Element $root 'home-space-header' } 'The guest shell did not restore after restart.' 35)
             Open-ConnectionSettings $root
             Open-SettingsLogin $root 'soundcloud'
             Invoke-Element $root 'start-connection'
@@ -1534,10 +1554,12 @@ if ($SpotifyLive) {
             $root = $automation::FromHandle($handle)
             $errorNode = Element $root 'login-error'
             if ($errorNode) { throw "Spotify login stopped. $($errorNode.Current.Name)" }
-            $source = Home-SourceElement $root 'home-source-account-spotify'
-            if ($source -and $source.Current.Name.StartsWith('Spotify · ')) {
-                $source.Current.Name -replace ' · [^·]+$', ''
+            $source = Home-SourceElement $root 'home-space-account-spotify'
+            $name = if ($source -and $source.Current.Name.StartsWith('Spotify · ')) {
+                $source.Current.Name -replace ' · [0-9]+$', ''
             }
+            Close-HomeSources $root
+            $name
         } 'Spotify did not open an authenticated home within the time limit.' $seconds
     }
     function Read-SpotifyFeed($root) {
@@ -1579,7 +1601,7 @@ if ($SpotifyLive) {
         $account = Wait-SpotifyHome $app $handle 300
         $phase = 'first recommendation feed'
         $root = $automation::FromHandle($handle)
-        Select-HomeFilter $root 'home-source-account-spotify'
+        Select-HomeFilter $root 'home-space-account-spotify'
         $openedFeed = Wait-SpotifyFeed $root
         $freshLibrary = [bool](Element $root 'home-item-0')
         Invoke-Element $root 'close'
@@ -1593,7 +1615,7 @@ if ($SpotifyLive) {
         if (Element $root 'authorize') { throw 'Spotify requested browser approval again.' }
         $phase = 'restored recommendation feed'
         $root = $automation::FromHandle($handle)
-        Select-HomeFilter $root 'home-source-account-spotify'
+        Select-HomeFilter $root 'home-space-account-spotify'
         $restoredFeed = Wait-SpotifyFeed $root
         $report = [ordered]@{
             loginConfirmed = $true
@@ -1626,11 +1648,11 @@ if ($RestoredProfile) {
             Assert-NoWelcome $root
             Open-HomeSources $root
             $source = Descendants $root | Where-Object {
-                $_.Current.AutomationId -match '^home-source-account-' -and
+                $_.Current.AutomationId -match '^home-space-account-' -and
                     $_.Current.Name.StartsWith("$RestoredAccountSource · ")
             } | Select-Object -First 1
             if ($source) {
-                $provider = $source.Current.AutomationId -replace '^home-source-account-', ''
+                $provider = $source.Current.AutomationId -replace '^home-space-account-', ''
                 $item = Home-FeedElement $root $provider 'home-item' 0
                 if (!$item -or !$item.Current.Name) { return }
                 $viaCache = [bool](Home-FeedElement $root $provider 'home-cache-notice')

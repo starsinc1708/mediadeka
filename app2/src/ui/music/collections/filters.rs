@@ -282,12 +282,12 @@ impl MainView {
             (
                 None,
                 crate::tr!("action.all").to_owned(),
-                "liked-source-all".to_owned(),
+                "library-space-all".to_owned(),
             ),
             (
                 Some(Scope::Local),
                 crate::tr!("library.on-computer").to_owned(),
-                "liked-source-local".to_owned(),
+                "library-space-local".to_owned(),
             ),
         ];
         let mut provider_totals: std::collections::BTreeMap<ProviderId, usize> =
@@ -299,9 +299,9 @@ impl MainView {
             let provider = account.provider;
             let label = format!("{} · {}", provider.display_name(), account.profile.name);
             let id = if provider_totals.get(&provider).copied().unwrap_or_default() > 1 {
-                format!("liked-source-{}-{}", provider.as_str(), account.profile.id)
+                format!("library-space-{}-{}", provider.as_str(), account.profile.id)
             } else {
-                format!("liked-source-{}", provider.as_str())
+                format!("library-space-{}", provider.as_str())
             };
             spaces.push((
                 Some(Scope::Provider {
@@ -320,18 +320,10 @@ impl MainView {
                     .map(|(_, label, _)| label.clone())
             })
             .unwrap_or_else(|| crate::tr!("action.all").to_owned());
-        let enabled = spaces.len() > 1;
         let choices = spaces
             .iter()
             .map(|(scope, label, id)| {
-                let provider = scope.as_ref().and_then(Scope::provider);
-                let count = provider
-                    .map_or_else(
-                        || library.results.counts.get(&None),
-                        |provider| library.results.counts.get(&Some(provider)),
-                    )
-                    .copied()
-                    .unwrap_or_default();
+                let count = space_count(scope.as_ref(), &library.results);
                 SelectChoice::new(
                     id.clone(),
                     format!("{label} · {count}"),
@@ -343,26 +335,6 @@ impl MainView {
             .into_iter()
             .map(|(scope, _, _)| scope)
             .collect::<Vec<_>>();
-        if !enabled {
-            let material = self.glass_controls(cx);
-            let trigger = div()
-                .id("library-source-select")
-                .accessibility_id("library-source-select")
-                .role(Role::Button)
-                .aria_label(format!("{} · {value}", crate::tr!("space.label")))
-                .aria_description(crate::tr!("space.static-description"))
-                .flex_none()
-                .h(px(32.))
-                .px(px(10.))
-                .gap(px(6.))
-                .rounded(px(8.))
-                .text_size(px(13.))
-                .opacity(0.55)
-                .child(div().flex_1().min_w_0().truncate().child(value));
-            return ControlVariant::SelectTrigger
-                .paint(trigger, material, ControlState::default())
-                .into_any_element();
-        }
         let display = format!("{} · {value}", crate::tr!("space.label"));
         self.music
             .library_source_select
@@ -373,7 +345,7 @@ impl MainView {
                     label: crate::tr!("space.label"),
                     value: value.into(),
                     display: Some(display.into()),
-                    enabled,
+                    enabled: true,
                 },
                 choices,
                 |view| &mut view.music.library_source_select,
@@ -513,5 +485,41 @@ fn scope_label(scope: &Scope) -> &'static str {
     match scope {
         Scope::Local => crate::tr!("library.on-computer"),
         Scope::Provider { provider, .. } => provider.display_name(),
+    }
+}
+
+fn space_count(scope: Option<&Scope>, results: &crate::music::library::LibraryResults) -> usize {
+    if scope.is_none() {
+        results.unfiltered
+    } else {
+        let provider = scope.and_then(Scope::provider);
+        results.counts.get(&provider).copied().unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_all_space_uses_the_total_not_the_local_count() {
+        let mut results = crate::music::library::LibraryResults {
+            unfiltered: 40,
+            ..Default::default()
+        };
+        results.counts.insert(None, 7);
+        results.counts.insert(Some(ProviderId::Spotify), 33);
+        assert_eq!(space_count(None, &results), 40);
+        assert_eq!(space_count(Some(&Scope::Local), &results), 7);
+        assert_eq!(
+            space_count(
+                Some(&Scope::Provider {
+                    provider: ProviderId::Spotify,
+                    profile: "main".into(),
+                }),
+                &results
+            ),
+            33
+        );
     }
 }

@@ -64,7 +64,7 @@ DPI, состояния, кадры и деревья доступности н�
 | Бинарь | `app2\target\debug\examples\capture-window.exe` |
 | Команда | `capture-window --home app2\target\acceptance\wave-2026-12-07b\combined combined-1920` |
 | Окна | 1920×1080, 800×400, 800×400 @ 150% (1200×600 px) |
-| Результат | PASS для сценария; `home-*-all.png`, `home-*-sources.png`, `home-*-jellyfin.png`, `home-*-connections.png` и парные A11y JSON |
+| Результат | PARTIAL: PNG и парные A11y JSON сняты; `report.json` и `artifact-provenance.json` не созданы, поэтому клетка не `PASS` |
 
 Сценарий проверяет: закрытый триггер `Пространство · Все`, открытое меню
 `Role::Menu` с пунктами `Role::MenuItem`, выбор профиля Jellyfin, сохранение

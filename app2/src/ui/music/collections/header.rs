@@ -9,7 +9,7 @@ use crate::ui::{
     components::{
         Activate, button,
         content_state::{empty_state, error_state, loading_state, refresh_indicator},
-        overlay, section_tab,
+        overlay, paint_section_tab, section_tab,
     },
     design_system::controls::{ControlState, ControlVariant},
     fluid_glass::tokens::text,
@@ -90,6 +90,12 @@ impl MainView {
         } else {
             text::PAGE_TITLE_COMPACT
         };
+        let title_element = heading(heading_id, title).text_size(px(title_size));
+        let title_element = if width >= 700. {
+            title_element
+        } else {
+            title_element.aria_label(format!("{title} · {count_label}"))
+        };
         div()
             .flex()
             .flex_col()
@@ -135,10 +141,7 @@ impl MainView {
                                     !(self.is_tracks_table() && library.selection_len() > 0),
                                     |group| {
                                         group
-                                            .child(
-                                                heading(heading_id, title)
-                                                    .text_size(px(title_size)),
-                                            )
+                                            .child(title_element)
                                             .when(width >= 700., |group| {
                                                 group.child(
                                                     status("library-counts", count_label)
@@ -208,13 +211,18 @@ impl MainView {
                         .items_center()
                         .gap(px(8.))
                         .child(
-                            section_tab(
-                                "library-tab-overview",
-                                crate::tr!("catalog.overview"),
-                                false,
-                                19,
+                            paint_section_tab(
+                                button("library-tab-overview", crate::tr!("catalog.overview"), 19)
+                                    .relative()
+                                    .h(px(31.))
+                                    .px(px(8.))
+                                    .rounded(px(4.)),
                                 controls,
+                                false,
                             )
+                            .h(px(32.))
+                            .text_size(px(text::BODY))
+                            .child(crate::tr!("catalog.overview"))
                             .on_activate(cx.listener(
                                 |view, _, window, cx| {
                                     view.show_music_page(Page::Home, window, cx);
