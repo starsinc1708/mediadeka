@@ -75,7 +75,7 @@ used_by: []
 |---|---|
 | Прослушивание для отправки | `app2/src/integrations/scrobble.rs`: `Play { artist, title, album, duration, at }`; MBID, `provider` и `play_id` отсутствуют |
 | Порог зачёта | `app2/src/integrations/scrobble.rs`: `Play::earned` — ≥30 с и (≥240 с или половина) |
-| Настройка | `app2/src/integrations.rs`: `Preferences.listenbrainz`/`lastfm: Consent`; legacy-флаг мигрирует только в `scrobble`; UI — два переключателя на сервис |
+| Настройка | `app2/src/integrations.rs`: `Preferences.listenbrainz`/`lastfm: Consent`; legacy ListenBrainz → только `scrobble`, legacy Last.fm → `scrobble` и `now_playing`; UI — два переключателя на сервис |
 | Адресация сервиса | `app2/src/integrations.rs`: `Service::{LastFm, ListenBrainz}`, `Service::ALL` |
 | Диспетчеризация | `app2/src/integrations/playback.rs`: `Current::report` — now playing при первой возможности в `generation` (`Playing/Paused`), scrobble после `earned` независимо от now playing; `Row::allows` проверяет согласие, признак отправки не допускает второй попытки |
 | Очередь | `app2/src/integrations/submission.rs`: `Row`, `QUEUE_CAPACITY = 16`, `async_channel::bounded`, поток `mediadeka-<service>`, без сохранения и повтора |
@@ -88,7 +88,7 @@ used_by: []
 | Локальные рекомендации | `app2/src/music/recommendations.rs`, `app2/src/music/station/recommendations.rs`: не используют персональные данные площадок |
 | Бюджет | `app2/src/providers/transport/budget.rs`: `Service::ListenBrainz` — 1 параллельно, 0 фоновых, 1 токен/с; `Service::LastFm` — 1/0/1 |
 | User-Agent | `app2/src/integrations/listenbrainz.rs`: `USER_AGENT = Mediadeka/<version> ( contact )` на каждом запросе |
-| Согласие на диске | `app2/src/integrations.rs`: `Preferences.lastfm`/`listenbrainz: Consent`; `Preferences::consent` переносит legacy-флаг только в `scrobble` |
+| Согласие на диске | `app2/src/integrations.rs`: `Preferences.lastfm`/`listenbrainz: Consent`; legacy ListenBrainz → только `scrobble`, legacy Last.fm → `scrobble` и `now_playing` |
 | Единый контракт | `app2/src/integrations/personalization.rs`: `Listen`, `Feedback`, `Range`, `RemoteListen`, `StatsSnapshot`, `Capabilities`, `Error`, `Personalization` |
 | Чтения и импорт | `app2/src/integrations/listenbrainz.rs`: `Client::{lookup, stats, cf_recommendations, radio_by_artist, radio_by_tag, feedback, import, latest_import}` |
 | Модель очереди | `app2/src/integrations/personalization.rs`: `Outbox`, `OutboxEntry`, `backoff`; проект SQL `OUTBOX_MIGRATION` проверен на in-memory SQLite |
@@ -209,6 +209,7 @@ pub(crate) enum Error {
     InvalidResponse,
     Unsupported,
     ConsentRequired,
+    NotConnected,
     Full,
     Cancelled,
     Status(u16),
@@ -232,7 +233,8 @@ pub(crate) trait Personalization: Send + Sync {
 `Status(u16)` сохраняет HTTP-код для диагностики и решения очереди; 5xx
 повторяются, 4xx кроме 401/403/429 удаляются или показываются.
 `Error::NotConnected` означает отсутствие подключения/токена и не выдаётся за
-`Revoked`. `cancelled` проверяется до сетевого шага и после него; отмена
+`Revoked`. `cancelled` проверяется бюджетом до попытки и в ожиданиях
+retry/backoff; после ответа отмена не отменяет уже выполненный запрос. Отмена
 возвращает `Error::Cancelled` и не меняет состояние очереди, кроме возврата
 строки в `pending` по текущему `next_at`.
 
@@ -420,6 +422,9 @@ pub(crate) struct Preferences {
   нового согласия. Явный `disclosure > 0` отменяет legacy-перенос. До
   подтверждения раскрытия отправка не начинается. Обратное преобразование не
   выполняется.
+- Legacy `lastfm_enabled` сохраняет прежнее поведение Last.fm: при
+  `disclosure = 0` даёт `lastfm.scrobble = true` и `lastfm.now_playing = true`.
+  Для ListenBrainz legacy-флаг даёт только `scrobble`, `now_playing = false`.
 - `scrobble` и `now_playing` независимы. В рантайме `submission::Row` хранит
   `Consent`; `Row::allows(NowPlaying | Scrobble)` и `Row::dispatch` не
   отправляют без соответствующего флага. Scrobble больше не зависит от
@@ -556,7 +561,12 @@ Cold start не должен показывать пустой экран как
   `204 → None`, `200` пустая страница — валидные данные, MBID и `listened_at`
   не синтезируются.
 - `playing_now` возвращает `PlayingNow` без `listened_at`; `submit` принимает
-  ровно один listen для now playing.
+  ровно один listen и для `playing_now`, и для `single`; пустой/множественный
+  список — `Rejected`.
+- `Row` использует ревизию согласия: снятие `scrobble` или `now_playing`
+  инвалидирует уже поставленные в очередь `Submission`, и рабочий поток их не
+  отправляет.
+- `Debug` клиента печатает `[redacted]` вместо токена.
 - `stats` покрывает только recordings; `artist_name` не подменяет
   `recording_name`.
 - Запрос без `User-Agent` невозможно построить: заголовок задаёт каждый метод
