@@ -9,11 +9,11 @@ sources:
 
 # Состояние работы
 
-`main` — база `f600c20b` (PR #101). Интеграционная ветка следующей волны —
-`wave/integration-2026-12-07c`, собственный worktree
-`C:\git\mediadeka-integration-c`. Итоговый merge SHA и PR фиксируются в Linear
-после merge. Перед возобновлением сверь `git log -1`, `git status --porcelain`,
-worktrees и карточки Linear.
+`main` — база `655071d9` (PR #102); follow-up TIM-107 идёт в PR #103.
+Интеграционная ветка следующей волны — `wave/integration-2026-12-07d`,
+собственный worktree `C:\git\mediadeka-integration-c`. Итоговый merge SHA и PR
+фиксируются в Linear после merge. Перед возобновлением сверь `git log -1`,
+`git status --porcelain`, worktrees и карточки Linear.
 
 ## Распределение направлений
 
@@ -37,7 +37,7 @@ MAIN LEAD — единственный владелец интеграционн
 | Предыдущая волна | `425141a2` | MusicScope 64/65, ListenBrainz, canonical identity, taste profile, стабилизация, research/UX, Beta-аудит | нативная/визуальная приёмка оставалась открытой |
 | Волна 2026-12-07b | `d45f7e1c`, PR #100 | `SpaceSwitcher`, `HomeSpace`/`HomeMode`, `space.*`, capture-сценарии | полная матрица A01–A20 и `--musicscope-ux` не закрыты |
 | Postmerge handoff | `6d1bd518`, PR #101 | состояние main, CI, snapshot `dist/snapshot-d45f7e1c` | документы и handoff |
-| Backup & Sync | `048d1b6b`, код `11c021f2` | `storage/backup.rs`, CLI export/preview/import, partial export, remapped pins/history, preview=import, `format_version = 2`, `profile-backup.md`, ADR-019 | GUI-страница и TIM-102/103/123/163 открыты |
+| Backup & Sync | `66e7023e` (merge), ветка `048d1b6b` | `storage/backup.rs`, CLI export/preview/import, partial export, remapped pins/history, preview=import, `format_version = 2`, `profile-backup.md`, ADR-019 | GUI-страница и TIM-102/103/123/163 открыты |
 | Audio Engine | `0a18a70d` + `9c21d391` | `playback/output.rs`, режимы вывода, `EqPreset`, AutoEQ, `loudnorm`, ADR-017, `audio-pipeline.md` | аппаратный exclusive/bit-perfect — NOT VERIFIED |
 | Video Ecosystem | `3843b316` | `app2/src/video`, модель, идентичность, прогресс, маршруты, ADR-018, `video-library.md` | экраны, провайдеры, плеерные функции и миграция 72 — следующие задачи |
 | Search & Cache | `0c5841ef` | `SearchQuery`/normalization, FTS5-заготовка, fuzzy fallback, `storage/cache`, `local-search.md` | живой поиск, release/100k, Ctrl+K и benchmark TIM-141 открыты |
@@ -74,10 +74,10 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
 | --- | --- | --- | --- |
 | MusicScope UI | TIM-62, TIM-68 | влито в main, PR #100 | полная матрица A01–A20, `--musicscope-ux`, Pending/static A11y |
 | MusicScope core | TIM-67 | In Review; код 64/65 влит | нативная оконная приёмка |
-| Backup & Sync | TIM-107, TIM-61, TIM-140 | In Review; код и ADR-019 в `c` | GUI-страница, ревью исправленного diff, target/LAN |
-| Audio Engine | TIM-58, TIM-93, TIM-94 | In Review; код и ADR-017 в `c` | аппаратный exclusive/bit-perfect, UX профилей, визуализация |
-| Video | TIM-59 → TIM-80/81/110 | In Review; модель и ADR-018 в `c` | миграция 72, экраны, провайдеры, плеерные функции |
-| Search & Cache | TIM-57, TIM-92 | In Review; код в `c` | живой поиск, release/FTS5 100k, Ctrl+K, хранение/офлайн, TIM-141 |
+| Backup & Sync | TIM-107, TIM-61, TIM-140 | In Review; PR #103 (`wave/integration-2026-12-07d`) | GUI-страница, target/LAN |
+| Audio Engine | TIM-58, TIM-93, TIM-94 | In Review; PR #102 влит в main | аппаратный exclusive/bit-perfect, UX профилей, визуализация |
+| Video | TIM-59 → TIM-80/81/110 | In Review; модель и ADR-018 слиты в PR #102 | миграция 72, экраны, провайдеры, плеерные функции |
+| Search & Cache | TIM-57, TIM-92 | In Review; код слит в PR #102 | живой поиск, release/FTS5 100k, Ctrl+K, хранение/офлайн, TIM-141 |
 | Beta | TIM-52, TIM-66, TIM-126 | TIM-52 Done; TIM-66 Backlog | TIM-176/TIM-180, release notes, кандидат, TIM-126 |
 | Остальные | TIM-71/73/133/143/27/31/50/142 | In Review/In Progress | см. карточки; без новых Done |
 
@@ -86,8 +86,9 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
 - `TIM-107` WIP, найденный незакоммиченным в worktree, сохранён в
   `stash@{0}` как резервная копия. Ветка затем получила `fd14dcf7`
   (partial export и dedupe remapped pins/history), `f31c2cbb` и позднее
-  `ff2d2c7c`/`11c021f2` (preview=import, `format_version = 2`); версия
-  `048d1b6b` интегрирована и проходит тесты. Stash не применяется.
+  `ff2d2c7c`/`11c021f2` (preview=import, `format_version = 2`); интегрирован
+  merge `66e7023e`, который добавляет `file.omitted.clone()` — без этой
+  однострочной правки ветка не собирается. Stash не применяется.
 - Аппаратные проверки Audio Engine, нативные видео-сценарии, живой поиск
   площадок и release/FTS5 100k остаются `NOT VERIFIED`.
 - Backend-контракты canonical identity, taste profile, durable outbox и
@@ -111,7 +112,7 @@ Beta не публикуется автоматически.
 
 ## Выполненные проверки
 
-Ревизия — `wave/integration-2026-12-07d` (main `655071d9` + TIM-107 `048d1b6b`).
+Ревизия — `wave/integration-2026-12-07d` (main `655071d9` + merge `66e7023e`).
 `CARGO_TARGET_DIR=D:\target\wave-c`, Rust 1.100.0, feature `capture`,
 Windows x64.
 
@@ -156,7 +157,10 @@ Windows x64.
   код `11c021f2`, tip `048d1b6b`. Backup-формат поднят до `format_version = 2`;
   pre-release `format_version = 1` явно отклоняется, preview совпадает с import
   по duplicates/conflicts, `omitted` использует kebab-case имена разделов.
-- Ревью: **APPROVED** для `11c021f2`; остаются minor замечания по документации.
+  Интеграционный merge `66e7023e` добавляет `file.omitted.clone()`: tip ветки
+  без этой правки не собирается.
+- Ревью: **APPROVED** для `11c021f2`; merge-разрешение `66e7023e` проверяется
+  отдельно.
 - TIM-61/140: `decisions/ADR-019-device-sync.md` (proposed); нужны
   подтверждение MAIN LEAD, диапазон миграций 73–79 и решения по target/LAN.
 - Остаток: GUI-страница настроек поверх готового API; TIM-102/103/123/163 не
