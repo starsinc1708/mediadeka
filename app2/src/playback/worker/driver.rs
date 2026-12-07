@@ -917,16 +917,16 @@ impl Driver {
     }
 
     fn set_output_mode(&mut self, mode: OutputMode) -> Result<(), String> {
-        let changed = self.output_mode != mode;
-        self.output_mode = mode;
         self.frame.output_mode = mode;
+        if self.output_mode == mode {
+            return Ok(());
+        }
+        self.output_mode = mode;
         self.frame.exclusive = AudioSupport::Unknown;
         self.frame.bit_perfect = AudioSupport::Unknown;
-        if changed {
-            self.cancel_transition();
-            if self.file.is_some() {
-                self.skip_audio_change = true;
-            }
+        self.cancel_transition();
+        if self.file.is_some() {
+            self.skip_audio_change = true;
         }
         if let Some(mpv) = &self.mpv {
             self.apply_output_mode(mpv)?;
@@ -944,11 +944,7 @@ impl Driver {
             mpv.set(c"volume", &Self::percent(self.frame.volume).to_string())?;
         }
         self.apply_equalizer(mpv)?;
-        self.apply_loudness(mpv)?;
-        if self.file.is_some() {
-            mpv.command(&["audio-reload"])?;
-        }
-        Ok(())
+        self.apply_loudness(mpv)
     }
 
     fn replaygain_option(&self) -> &'static std::ffi::CStr {
@@ -1063,6 +1059,21 @@ fn output_mode_updates_state_without_starting_the_engine() {
     driver.set_output_mode(OutputMode::Shared).unwrap();
     assert_eq!(driver.frame.output_mode, OutputMode::Shared);
     assert!(driver.mpv.is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn repeating_the_same_output_mode_does_not_reset_confirmation() {
+    let mut driver = Driver::default();
+    driver.set_output_mode(OutputMode::BitPerfect).unwrap();
+    driver.frame.exclusive = AudioSupport::Available;
+    driver.frame.bit_perfect = AudioSupport::Available;
+    driver.skip_audio_change = false;
+    driver.set_output_mode(OutputMode::BitPerfect).unwrap();
+    assert_eq!(driver.frame.output_mode, OutputMode::BitPerfect);
+    assert_eq!(driver.frame.exclusive, AudioSupport::Available);
+    assert_eq!(driver.frame.bit_perfect, AudioSupport::Available);
+    assert!(!driver.skip_audio_change);
 }
 
 #[cfg(test)]
