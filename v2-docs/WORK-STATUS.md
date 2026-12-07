@@ -37,7 +37,7 @@ MAIN LEAD — единственный владелец интеграционн
 | Предыдущая волна | `425141a2` | MusicScope 64/65, ListenBrainz, canonical identity, taste profile, стабилизация, research/UX, Beta-аудит | нативная/визуальная приёмка оставалась открытой |
 | Волна 2026-12-07b | `d45f7e1c`, PR #100 | `SpaceSwitcher`, `HomeSpace`/`HomeMode`, `space.*`, capture-сценарии | полная матрица A01–A20 и `--musicscope-ux` не закрыты |
 | Postmerge handoff | `6d1bd518`, PR #101 | состояние main, CI, snapshot `dist/snapshot-d45f7e1c` | документы и handoff |
-| Backup & Sync | `f31c2cbb` + `dabe0be9` | `storage/backup.rs`, CLI export/preview/import, partial export, dedupe remapped pins/history, legacy digest fallback, `profile-backup.md`, ADR-019 | GUI-страница и независимое ревью финального diff открыты |
+| Backup & Sync | `f31c2cbb` + `dabe0be9` + `2adf87ad` | `storage/backup.rs`, CLI export/preview/import, partial export, dedupe remapped pins/history, strict legacy digest fallback, `profile-backup.md`, ADR-019 | GUI-страница и независимое ревью финального diff открыты |
 | Audio Engine | `0a18a70d` | `playback/output.rs`, режимы вывода, `EqPreset`, AutoEQ, `loudnorm`, ADR-017, `audio-pipeline.md` | аппаратный exclusive/bit-perfect — NOT VERIFIED |
 | Video Ecosystem | `3843b316` | `app2/src/video`, модель, идентичность, прогресс, маршруты, ADR-018, `video-library.md` | экраны, провайдеры, плеерные функции и миграция 72 — следующие задачи |
 | Search & Cache | `0c5841ef` | `SearchQuery`/normalization, FTS5-заготовка, fuzzy fallback, `storage/cache`, `local-search.md` | живой поиск, release/100k, Ctrl+K и benchmark TIM-141 открыты |
@@ -46,8 +46,9 @@ MAIN LEAD — единственный владелец интеграционн
 ADR перенумерованы: **017 — audio output modes**, **018 — video library**,
 **019 — device sync**.
 
-LEAD-исправление `dabe0be9` сохраняет чтение старых backup-файлов без поля
-`omitted` через проверку прежнего digest; `profile-backup.md` обновлён.
+LEAD-исправление `dabe0be9` и `2adf87ad` сохраняет чтение старых backup-файлов
+без поля `omitted` через строго ограниченную проверку прежнего digest;
+`profile-backup.md` обновлён.
 
 ## Реестр миграций
 
@@ -110,8 +111,8 @@ Windows x64.
 | --- | --- | --- |
 | Форматирование | `cargo fmt --all --check` | pass |
 | Clippy | `cargo clippy --all-targets --locked --features capture -- -D warnings` | pass |
-| Библиотечные тесты | `cargo test --locked --features capture --lib` | **1084 passed, 165 ignored** |
-| Backup | `cargo test --locked --features capture --lib storage::backup` | 23 passed |
+| Библиотечные тесты | `cargo test --locked --features capture --lib` | **1085 passed, 165 ignored** |
+| Backup | `cargo test --locked --features capture --lib storage::backup` | 24 passed |
 | Search | `cargo test --locked --features capture --lib model::search`, `storage::local_search`, `storage::cache`, `music::search` | 7/2/2/4 passed, 1 ignored |
 | Video | `cargo test --locked --features capture --lib video::` | 31 passed, 6 ignored |
 | Audio | `cargo test --locked --features capture --lib playback::` | 116 passed, 31 ignored |
