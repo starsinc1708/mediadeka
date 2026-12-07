@@ -482,8 +482,10 @@ impl PlayerBar {
         preferences: &SoundPreferences,
         cx: &mut Context<Self>,
     ) {
+        self.playback.apply_output_mode(preferences.output_mode);
         self.playback
             .apply_equalizer_settings(preferences.equalizer.clone());
+        self.playback.apply_normalization(preferences.normalization);
         self.playback
             .apply_transition_preferences(preferences.transitions);
         self.playback

@@ -25,6 +25,8 @@ depends_on:
   - media.smart-playlists
   - cache.architecture
   - media.local-video
+  - media.video-library
+  - media.local-search
   - media.dlna-output
 used_by: []
 related:
@@ -917,6 +919,8 @@ Reduced motion применяет конечное состояние сразу
   экраны — `TIM-95`; карточка — `TIM-160`; плеер — `TIM-96`.
 - Метаданные и списки — `TIM-110`; персональные подборки — `TIM-148`;
   приёмка — `TIM-121`.
+- Модель, идентичность и ключи маршрутов — TIM-59
+  ([видеомедиатека](../media/video-library.md)).
 - Использовать существующий libmpv и окно видео; не запускать музыку и видео
   одновременно без явного выбора.
 - `Poster` 2:3 и `Backdrop` 16:9 добавляются в `TIM-62`, а не как новый стиль.

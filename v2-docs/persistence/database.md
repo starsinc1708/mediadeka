@@ -6,6 +6,7 @@ sources:
   - app2/src/storage.rs
   - app2/src/storage/antislop.rs
   - app2/src/storage/appearance.rs
+  - app2/src/storage/backup.rs
   - app2/src/storage/local_changes.rs
   - app2/src/storage/catalog_identity.rs
   - app2/src/music/catalog_identity.rs
@@ -43,12 +44,14 @@ used_by:
   - media.listening-history
   - media.desktop-sound
   - media.local-video
+  - media.video-library
   - gui.navigation
   - gui.interaction
   - gui.localization
   - cache.architecture
   - security.credentials
   - integrations.opensubsonic
+  - persistence.profile-backup
 ---
 
 # База данных
@@ -218,6 +221,15 @@ journal_mode = WAL;
   источником медиатеки и теми же CHECK-правилами, что `space_view`. Строка
   читается при запуске до `space_view`; отключение профиля, на который указывает
   выбор, сбрасывает её на `all` в транзакции отключения.
+- [Резервная копия профиля](profile-backup.md) не читает credentials, vault и
+  аккаунтные секреты; `account`/`account_source` используются только в
+  `EXISTS` для проверки действующей привязки. `startup`, `credential_*`,
+  площадочные намерения лайков, производные кэши, очередь и журнал
+  `local_change` не входят в копию. Импорт выполняется одной транзакцией
+  `Immediate`, проверяет формат и SHA-256 до записи и откатывается целиком при
+  ошибке; копия более новой схемы не применяется. Режим замены очищает
+  пользовательские таблицы, `local_change` и `listening_stats_play`, не
+  затрагивая привязки аккаунтов и credentials.
 - `listening_history_space` индексирует `provider`, `profile_id`, `started DESC`
   для фильтра журнала по пространству. Фильтр использует существующие колонки,
   второй журнал не создаётся.
@@ -241,6 +253,7 @@ journal_mode = WAL;
 | Каталог | `home_cache`, `music_snapshot`, `music_match`, `music_public_alias`, `catalog_entity`, `catalog_binding`, `catalog_address`, `catalog_preference` |
 | Медиатека | `local_playlist`, `local_playlist_folder`, `local_playlist_track`, `favorite_track`, `local_tag_cache`, `local_tag_cache_budget`, `smart_playlist`, `space_view`, `space_selection` |
 | История | `listening_history`, `collection_listening`, `queue_resume`, `local_video_resume` |
+| Видео (проект, TIM-80) | `video_source`, `video_title`, `video_external_id`, `video_season`, `video_episode`, `video_item`, `video_match`, `video_merge`, `video_playback_state`, `video_watch_event`, `video_collection`, `video_collection_item` |
 | Статистика | `listening_stats_play`, `listening_stats_day`, `listening_stats_credit`, представления `visible_listening_stats_day` и `listening_stats_active_profile` |
 | Рекомендации | `antislop_setting`, `antislop_track`, `recommendation_reaction`, представление `visible_hidden_recommendation` |
 | Панель | `pinned_object`, `right_panel` |
@@ -264,8 +277,8 @@ journal_mode = WAL;
 | 66–68 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
 | 69 | `media.personalization` | `listening_outbox` | proposed |
 | 70 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
-| 71 | `research.search-technologies` | FTS5 `local_track_search` | proposed |
-| 72 | `media.local-video` | `video_library`, `video_item`, `video_probe`, расширение `local_video_resume` | proposed |
+| 71 | `media.local-search` | FTS5 `local_track_search`, `local_track_search_fuzzy` и триггеры | prepared, не добавлена в `MIGRATIONS` |
+| 72 | `media.video-library` | `video_source`, `video_title`, `video_external_id`, `video_season`, `video_episode`, `video_item`, `video_match`, `video_merge`, `video_playback_state`, `video_watch_event`, `video_collection`, `video_collection_item` | specified (TIM-59), not added |
 
 Следующий незарезервированный номер — 73; номера 66–72 зарезервированы за
 указанными контрактами. Версия миграции — позиция в append-only реестре
@@ -273,11 +286,24 @@ journal_mode = WAL;
 Аудиоанализ TIM-56 использует таблицы `media.madok-wave` (70) и не вводит
 отдельную миграцию; дополнительные поля согласуются с владельцем 70.
 Расхождение 70/71 закрыто в интеграционной ревизии 2026-12-07: 70 остаётся
-за `media.madok-wave`, 71 — за `research.search-technologies`; ни одна из
-версий 66–72 не добавлена в `MIGRATIONS`. Конкретная раскладка внутри 66–68
+за `media.madok-wave`, 71 — за `media.local-search`; ни одна из
+версий 66–72 не добавлена в `MIGRATIONS`. Текст миграции 71 подготовлен в
+`app2/src/storage/local_search.rs`, но не регистрируется, пока 66–70 не заняли
+свои позиции append-only массива. При появлении таблиц поиск переключается на
+FTS5 без изменения вызовов; до этого работает нормализованный fallback.
+Конкретная раскладка внутри 66–68
 фиксируется ADR-014 при реализации.
 Изменение резервирования фиксируется здесь и в затронутой спецификации одним
 коммитом.
+
+Модель видео реализована в `app2/src/video` (TIM-59); её таблицы и инварианты
+описаны в [видеомедиатеке](../media/video-library.md). Версия 72 остаётся
+`specified` и не добавлена в `MIGRATIONS`: append-only позиция не позволяет
+занять её раньше 66–71, поэтому
+`MIGRATIONS` содержит 65 записей, `PRAGMA user_version` равен 65, а
+видео-пути не вызывают хранилище. TIM-80 добавляет запись после согласования
+слота с MAIN LEAD. `local_video_resume` не расширяется и не перестраивается:
+новый слой использует тот же ключ возобновления.
 
 ## Implementation
 

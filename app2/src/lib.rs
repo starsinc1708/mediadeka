@@ -16,6 +16,7 @@ mod storage;
 mod telemetry;
 mod ui;
 mod updates;
+pub mod video;
 mod visual;
 
 #[cfg(all(windows, feature = "capture"))]
@@ -25,6 +26,10 @@ pub fn seed_soloist_startup_capture(profile: &std::path::Path) -> gpui::Result<(
 }
 
 pub use ui::{application, open_main_window, run_desktop};
+
+pub fn run_profile_backup_cli() -> Option<i32> {
+    storage::run_backup_cli()
+}
 
 #[cfg(target_os = "macos")]
 #[doc(hidden)]

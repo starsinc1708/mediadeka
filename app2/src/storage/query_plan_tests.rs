@@ -197,7 +197,9 @@ fn local_library_ten_thousand_tracks() {
     let tracks = store.local_library_tracks().unwrap();
     let listing = start.elapsed();
     let start = std::time::Instant::now();
-    let matches = store.local_library_matches(&["track", "9999"], 50).unwrap();
+    let matches = store
+        .local_library_matches(&crate::model::SearchQuery::parse("track 9999").unwrap(), 50)
+        .unwrap();
     let search = start.elapsed();
     eprintln!(
         "local library: {} tracks, list {listing:?}, search {} rows {search:?}",
@@ -205,5 +207,49 @@ fn local_library_ten_thousand_tracks() {
         matches.len()
     );
     assert_eq!(tracks.len(), 10_000);
+    assert!(!matches.is_empty());
+}
+
+#[test]
+#[ignore = "representative 100k-track local library timing"]
+fn local_library_hundred_thousand_tracks() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    {
+        let connection = store.connect().unwrap();
+        connection
+            .execute("INSERT INTO local_playlist (name) VALUES ('large')", [])
+            .unwrap();
+        connection
+            .execute(
+                "WITH RECURSIVE ids(id) AS (
+                     SELECT 1 UNION ALL SELECT id + 1 FROM ids WHERE id < 100000
+                 )
+                 INSERT INTO local_playlist_track
+                     (playlist_id, ordinal, path, title, artist, album, duration, added)
+                 SELECT 1, id, 'C:/music/' || id || '.flac', 'Track ' || id,
+                        'Artist ' || (id % 1000), 'Album ' || (id % 5000), 180, '2026-01-01'
+                 FROM ids",
+                [],
+            )
+            .unwrap();
+    }
+    let start = std::time::Instant::now();
+    let tracks = store.local_library_tracks().unwrap();
+    let listing = start.elapsed();
+    let start = std::time::Instant::now();
+    let matches = store
+        .local_library_matches(
+            &crate::model::SearchQuery::parse("track 99999").unwrap(),
+            50,
+        )
+        .unwrap();
+    let search = start.elapsed();
+    eprintln!(
+        "local library: {} tracks, list {listing:?}, search {} rows {search:?}",
+        tracks.len(),
+        matches.len()
+    );
+    assert_eq!(tracks.len(), 100_000);
     assert!(!matches.is_empty());
 }

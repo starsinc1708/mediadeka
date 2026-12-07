@@ -10,6 +10,8 @@ flowchart TD
     executors[runtime.executors]
     shutdown[runtime.graceful-shutdown]
     database[persistence.database]
+    profileBackup[persistence.profile-backup]
+    deviceSyncDecision[decision.device-sync]
     pendingLike[decision.pending-like-intent]
     cache[cache.architecture]
     provider[integrations.provider-contract]
@@ -24,6 +26,7 @@ flowchart TD
     soloist[integrations.soloist]
     credentials[security.credentials]
     library[media.local-library]
+    localSearch[media.local-search]
     smartPlaylists[media.smart-playlists]
     recommendations[media.recommendations]
     tasteProfile[media.taste-profile]
@@ -39,6 +42,8 @@ flowchart TD
     statisticsScope[decision.listening-statistics-scope]
     sound[media.desktop-sound]
     soundInput[decision.desktop-audio-input]
+    audioPipeline[media.audio-pipeline]
+    audioOutputModes[decision.audio-output-modes]
     listeningRoom[media.shared-listening]
     listeningRoomTrust[decision.shared-listening-lan]
     android[media.android-playback]
@@ -48,6 +53,8 @@ flowchart TD
     androidSession[decision.android-media-session]
     dlna[media.dlna-output]
     video["media.local-video · файлы и TorrServer"]
+    videoLibrary[media.video-library]
+    videoLibraryDecision[decision.video-library]
     navigation[gui.navigation]
     localization[gui.localization]
     interaction[gui.interaction]
@@ -158,6 +165,17 @@ flowchart TD
     soundInput --> sound
     soundInput --> provider
     soundInput --> soloist
+    audioPipeline --> sound
+    audioPipeline --> soundInput
+    audioPipeline --> soloist
+    audioPipeline --> dlna
+    audioPipeline --> database
+    audioPipeline --> localization
+    audioOutputModes --> audioPipeline
+    audioOutputModes --> sound
+    audioOutputModes --> soundInput
+    audioOutputModes --> soloist
+    audioOutputModes --> audioDspResearch
     listeningRoom --> sound
     listeningRoom --> openSubsonic
     listeningRoom --> database
@@ -173,6 +191,15 @@ flowchart TD
     video --> executors
     video --> database
     video --> interaction
+    videoLibrary --> model
+    videoLibrary --> database
+    videoLibrary --> video
+    videoLibrary --> videoCatalogsResearch
+    videoLibraryDecision --> videoLibrary
+    videoLibraryDecision --> database
+    videoLibraryDecision --> video
+    videoLibraryDecision --> model
+    videoLibraryDecision --> videoCatalogsResearch
     navigation --> executors
     navigation --> database
     navigation --> boundaries
@@ -212,6 +239,7 @@ flowchart TD
     futureSurfaces --> smartPlaylists
     futureSurfaces --> cache
     futureSurfaces --> video
+    futureSurfaces --> videoLibrary
     futureSurfaces --> dlna
     futureSurfaces --> listeningRoom
     futureSurfaces --> localization
@@ -327,8 +355,15 @@ flowchart TD
     searchResearch --> library
     searchResearch --> provider
     searchResearch --> database
+    searchResearch --> localSearch
+    localSearch --> library
+    localSearch --> provider
+    localSearch --> database
+    localSearch --> cache
+    futureSurfaces --> localSearch
     audioDspResearch --> sound
     audioDspResearch --> soundInput
+    audioDspResearch --> audioPipeline
     audioDspResearch --> madokWave
     audioDspResearch --> cache
     videoCatalogsResearch --> video
@@ -368,6 +403,13 @@ flowchart TD
     providerExtensions --> boundaries
     providerExtensions --> licenseAudit
     deviceSync --> database
+    profileBackup --> database
+    profileBackup --> credentials
+    deviceSyncDecision --> deviceSync
+    deviceSyncDecision --> database
+    deviceSyncDecision --> profileBackup
+    deviceSyncDecision --> credentials
+    deviceSyncDecision --> listeningRoom
     deviceSync --> credentials
     deviceSync --> listeningRoom
     deviceSync --> listeningHistory

@@ -1,10 +1,12 @@
 use super::*;
 
 #[test]
-fn query_normalization_preserves_musical_punctuation() {
-    assert_eq!(normalize("  AC/DC\t LIVE  "), "ac/dc live");
-    assert_ne!(normalize("AC/DC Live"), normalize("AC DC Live"));
-    assert_ne!(normalize("Wham!"), normalize("Wham"));
+fn query_normalization_folds_spacing_case_and_punctuation() {
+    let key = |query: &str| SearchQuery::parse(query).unwrap().key().to_owned();
+    assert_eq!(key("  AC/DC\t LIVE  "), "ac dc live");
+    assert_eq!(key("AC/DC Live"), key("AC DC Live"));
+    assert_eq!(key("Wham!"), key("Wham"));
+    assert_eq!(key("Ёлка"), key("елка"));
 }
 
 #[test]
@@ -168,6 +170,11 @@ fn catalog_search_coalesces_warm_spelling_and_preserves_stale_offline() {
         && Arc::ptr_eq(&old.pages, &cold.pages))
     );
 
+    let requests_after_failure = telemetry::received().api_requests;
+    let stale_cached = read(ObjectKind::Track, "Fixture Song", Instant::now(), &flag);
+    assert!(matches!(stale_cached.as_slice(), [Ok(old)] if Arc::ptr_eq(&old.pages, &cold.pages)));
+    assert_eq!(telemetry::received().api_requests, requests_after_failure);
+
     let stale_other_kind = read(ObjectKind::Album, "Fixture Song", Instant::now(), &flag);
     assert!(matches!(stale_other_kind.as_slice(), [Err(_)]));
 
@@ -183,7 +190,7 @@ fn catalog_search_coalesces_warm_spelling_and_preserves_stale_offline() {
     };
     assert!(
         store
-            .update_account(&reconnected, &cold_key.account, || Some(()))
+            .update_account(&reconnected, &cold_key.scope.account, || Some(()))
             .unwrap()
     );
     let previous_profile = read(ObjectKind::Track, "Fixture Song", Instant::now(), &flag);

@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::Ordering;
 
 use crate::{
+    model::SearchQuery,
     music::likes::LikeIdentity,
     playlist::{Media, Playlist, PlaylistTrack},
     providers::ProviderId,
@@ -203,22 +204,37 @@ impl Store {
 
     pub(crate) fn local_library_matches(
         &self,
-        words: &[&str],
+        query: &SearchQuery,
         limit: usize,
     ) -> Result<Vec<(i64, PlaylistTrack)>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        if let Some(tracks) = self.local_library_fts_matches(query, limit)? {
+            return Ok(tracks);
+        }
         let connection = self.connect()?;
         let mut sql =
             format!("{LIBRARY_RANKED} SELECT {LIBRARY_COLUMNS} FROM ranked WHERE occurrence = 1");
-        for _ in words {
-            sql.push_str(
-                " AND instr(mediadeka_normalize(title || ' ' || artist || ' ' || COALESCE(album, '')), ?) > 0",
-            );
+        let mut parameters = Vec::new();
+        for term in query.terms() {
+            sql.push_str(" AND (");
+            for (index, variant) in term.variants().enumerate() {
+                if index > 0 {
+                    sql.push_str(" OR ");
+                }
+                sql.push_str(
+                    "instr(mediadeka_search_normalize(title || ' ' || artist || ' ' || COALESCE(album, '')), ?) > 0",
+                );
+                parameters.push(variant.to_owned());
+            }
+            sql.push(')');
         }
         sql.push_str(&format!(
             " ORDER BY added, playlist_id, ordinal LIMIT {limit}"
         ));
         let mut statement = connection.prepare(&sql)?;
-        let mut rows = statement.query(rusqlite::params_from_iter(words.iter().copied()))?;
+        let mut rows = statement.query(rusqlite::params_from_iter(parameters.iter()))?;
         let mut tracks = Vec::new();
         while let Some(row) = rows.next()? {
             let path: String = row.get(0)?;
@@ -573,7 +589,10 @@ fn file_track(row: &rusqlite::Row<'_>) -> rusqlite::Result<PlaylistTrack> {
     file_track_with_path(row, row.get(0)?)
 }
 
-fn file_track_with_path(row: &rusqlite::Row<'_>, path: String) -> rusqlite::Result<PlaylistTrack> {
+pub(super) fn file_track_with_path(
+    row: &rusqlite::Row<'_>,
+    path: String,
+) -> rusqlite::Result<PlaylistTrack> {
     Ok(PlaylistTrack {
         media: Some(Media::File(PathBuf::from(&path))),
         id: path,

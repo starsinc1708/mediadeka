@@ -1,0 +1,261 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+use crate::{
+    music::likes::LikeIdentity,
+    playlist::{Media, PlaylistKey, PlaylistTrack},
+};
+
+use super::{Result, Store};
+
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct CacheUsage {
+    pub audio_bytes: u64,
+    pub artwork_bytes: u64,
+    pub metadata_bytes: u64,
+    pub local_bytes: u64,
+}
+
+impl CacheUsage {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn total(self) -> u64 {
+        self.audio_bytes
+            .saturating_add(self.artwork_bytes)
+            .saturating_add(self.metadata_bytes)
+            .saturating_add(self.local_bytes)
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TrackAvailability {
+    Original,
+    Download,
+    Cache,
+    Metadata,
+    Missing,
+}
+
+impl Store {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn cache_usage(&self) -> Result<CacheUsage> {
+        let connection = self.connect()?;
+        let audio_bytes: i64 = connection.query_row(
+            "SELECT COALESCE(SUM(byte_count), 0) FROM sound_cache",
+            [],
+            |row| row.get(0),
+        )?;
+        let metadata_bytes: i64 = connection.query_row(
+            "SELECT
+                (SELECT COALESCE(SUM(encoded_bytes), 0) FROM music_snapshot)
+              + (SELECT COALESCE(SUM(octet_length(payload)), 0) FROM home_cache)
+              + (SELECT COALESCE(SUM(octet_length(payload)), 0) FROM lyrics_snapshot)
+              + (SELECT COALESCE(SUM(octet_length(payload)), 0) FROM genius_snapshot)",
+            [],
+            |row| row.get(0),
+        )?;
+        let local_bytes: i64 = connection.query_row(
+            "SELECT
+                (SELECT COALESCE(SUM(bytes), 0) FROM local_tag_cache)
+              + (SELECT COALESCE(SUM(
+                    octet_length(path) + octet_length(title) + octet_length(artist)
+                    + COALESCE(octet_length(album), 0)
+                 ), 0) FROM local_playlist_track)",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(CacheUsage {
+            audio_bytes: audio_bytes.max(0) as u64,
+            artwork_bytes: directory_bytes(&self.directory().join("artwork")),
+            metadata_bytes: metadata_bytes.max(0) as u64,
+            local_bytes: local_bytes.max(0) as u64,
+        })
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn track_availability(
+        &self,
+        playlist: &PlaylistKey,
+        track: &PlaylistTrack,
+    ) -> Result<TrackAvailability> {
+        match &track.media {
+            Some(Media::File(path)) if path.is_file() => return Ok(TrackAvailability::Original),
+            Some(Media::File(_)) => return Ok(TrackAvailability::Missing),
+            _ => {}
+        }
+        let Some(identity) = LikeIdentity::from_track(playlist, track) else {
+            return Ok(TrackAvailability::Missing);
+        };
+        let slot = crate::model::scoped_key(crate::model::ObjectKind::Track, &identity.id);
+        let provider = identity
+            .provider
+            .map(|provider| provider.as_str())
+            .unwrap_or("");
+        let profile = identity.profile.as_deref().unwrap_or("");
+        let encoded = serde_json::to_string(&identity)?;
+        let retained = self.connect()?.query_row(
+            "SELECT retained FROM sound_cache WHERE identity = ?1",
+            [&encoded],
+            |row| row.get::<_, bool>(0),
+        );
+        match retained {
+            Ok(true) => return Ok(TrackAvailability::Download),
+            Ok(false) => return Ok(TrackAvailability::Cache),
+            Err(rusqlite::Error::QueryReturnedNoRows) => {}
+            Err(error) => return Err(error.into()),
+        }
+        if provider.is_empty() {
+            return Ok(TrackAvailability::Missing);
+        }
+        let region = crate::model::region();
+        if self.has_catalog_slot(&slot, provider, profile, &region)? {
+            Ok(TrackAvailability::Metadata)
+        } else {
+            Ok(TrackAvailability::Missing)
+        }
+    }
+
+    fn has_catalog_slot(
+        &self,
+        slot: &str,
+        provider: &str,
+        profile: &str,
+        region: &str,
+    ) -> Result<bool> {
+        Ok(self.connect()?.query_row(
+            "SELECT EXISTS(SELECT 1 FROM music_snapshot
+             WHERE slot = ?1 AND provider = ?2 AND profile_id = ?3 AND region = ?4)",
+            rusqlite::params![slot, provider, profile, region],
+            |row| row.get(0),
+        )?)
+    }
+}
+
+fn directory_bytes(directory: &Path) -> u64 {
+    let mut pending = vec![PathBuf::from(directory)];
+    let mut total = 0_u64;
+    while let Some(directory) = pending.pop() {
+        let Ok(entries) = fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if kind.is_file() {
+                total = total.saturating_add(entry.metadata().map_or(0, |metadata| metadata.len()));
+            }
+        }
+    }
+    total
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn usage_counts_metadata_audio_artwork_and_local_indexes_separately() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        store
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO sound_cache (identity, file_name, byte_count, last_played, quality)
+                 VALUES ('{}\"x\"', 'x.flac', 1024, 0, 'flac')",
+                [],
+            )
+            .unwrap();
+        store
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO home_cache (kind, provider, profile_id, received_at_ms, payload)
+                 VALUES ('guest', 'youtube-music', '', 0, ?1)",
+                ["x".repeat(2048)],
+            )
+            .unwrap();
+        let artwork = directory.path().join("artwork").join("spotify");
+        fs::create_dir_all(&artwork).unwrap();
+        fs::write(artwork.join("cover"), vec![0; 4096]).unwrap();
+        let usage = store.cache_usage().unwrap();
+        assert_eq!(usage.audio_bytes, 1024);
+        assert_eq!(usage.artwork_bytes, 4096);
+        assert!(usage.metadata_bytes >= 2048);
+        assert_eq!(
+            usage.total(),
+            usage.audio_bytes + usage.artwork_bytes + usage.metadata_bytes + usage.local_bytes
+        );
+    }
+
+    #[test]
+    fn availability_distinguishes_originals_downloads_cache_and_metadata() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let original = directory.path().join("original.flac");
+        fs::write(&original, b"audio").unwrap();
+        let playlist = PlaylistKey::Local(1);
+        let track = |id: &str, media| PlaylistTrack {
+            id: id.into(),
+            title: "Track".into(),
+            artist: "Artist".into(),
+            artists: Vec::new(),
+            artist_credits: Vec::new(),
+            album_ref: None,
+            album: None,
+            duration: None,
+            added: None,
+            artwork: None,
+            media,
+        };
+        assert_eq!(
+            store
+                .track_availability(&playlist, &track("original", Some(Media::File(original))))
+                .unwrap(),
+            TrackAvailability::Original
+        );
+        assert_eq!(
+            store
+                .track_availability(
+                    &playlist,
+                    &track(
+                        "missing",
+                        Some(Media::File(directory.path().join("gone.flac")))
+                    )
+                )
+                .unwrap(),
+            TrackAvailability::Missing
+        );
+        let identity = LikeIdentity::from_track(
+            &playlist,
+            &track("cached", Some(Media::Url("https://example.test".into()))),
+        )
+        .unwrap();
+        store
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO sound_cache (identity, file_name, byte_count, last_played, quality)
+                 VALUES (?1, 'cached.flac', 1, 0, 'flac')",
+                [serde_json::to_string(&identity).unwrap()],
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .track_availability(
+                    &playlist,
+                    &track("cached", Some(Media::Url("https://example.test".into())))
+                )
+                .unwrap(),
+            TrackAvailability::Cache
+        );
+    }
+}

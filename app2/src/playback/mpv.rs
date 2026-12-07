@@ -132,7 +132,8 @@ mpv_api! {
 pub(super) struct Mpv {
     api: Api,
     handle: NonNull<c_void>,
-    pub(super) equalizer: Cell<Option<super::EqBands>>,
+    pub(super) equalizer: RefCell<Option<super::EqPreset>>,
+    pub(super) loudness: Cell<Option<super::Normalization>>,
     gapless_hook: Cell<bool>,
     staged_audio: RefCell<Option<Arc<AudioStaging>>>,
 }
@@ -246,7 +247,8 @@ impl Mpv {
         let mpv = Self {
             api,
             handle,
-            equalizer: Cell::new(None),
+            equalizer: RefCell::new(None),
+            loudness: Cell::new(None),
             gapless_hook: Cell::new(false),
             staged_audio: RefCell::new(None),
         };
