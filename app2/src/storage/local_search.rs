@@ -17,71 +17,85 @@ CREATE VIRTUAL TABLE local_track_search_fuzzy USING fts5(
     title, artist, album, path UNINDEXED,
     tokenize = 'trigram'
 );
-INSERT INTO local_track_search (title, artist, album, path)
-SELECT MIN(mediadeka_search_normalize(title)),
+CREATE TABLE local_track_search_doc (
+    path TEXT PRIMARY KEY NOT NULL,
+    title TEXT NOT NULL,
+    artist TEXT NOT NULL,
+    album TEXT NOT NULL
+) STRICT;
+INSERT OR IGNORE INTO local_track_search_doc (path, title, artist, album)
+SELECT path,
+       MIN(mediadeka_search_normalize(title)),
        MIN(mediadeka_search_normalize(artist)),
-       MIN(mediadeka_search_normalize(COALESCE(album, ''))),
-       path
+       MIN(mediadeka_search_normalize(COALESCE(album, '')))
 FROM local_playlist_track
 GROUP BY path;
-INSERT INTO local_track_search_fuzzy (title, artist, album, path)
-SELECT MIN(mediadeka_search_normalize(title)),
-       MIN(mediadeka_search_normalize(artist)),
-       MIN(mediadeka_search_normalize(COALESCE(album, ''))),
-       path
-FROM local_playlist_track
-GROUP BY path;
+INSERT INTO local_track_search (rowid, title, artist, album, path)
+SELECT rowid, title, artist, album, path FROM local_track_search_doc;
+INSERT INTO local_track_search_fuzzy (rowid, title, artist, album, path)
+SELECT rowid, title, artist, album, path FROM local_track_search_doc;
 CREATE TRIGGER local_track_search_after_insert AFTER INSERT ON local_playlist_track
 BEGIN
-    DELETE FROM local_track_search WHERE path = NEW.path;
-    DELETE FROM local_track_search_fuzzy WHERE path = NEW.path;
-    INSERT INTO local_track_search (title, artist, album, path)
-    SELECT MIN(mediadeka_search_normalize(title)),
-           MIN(mediadeka_search_normalize(artist)),
-           MIN(mediadeka_search_normalize(COALESCE(album, ''))),
-           path
-    FROM local_playlist_track WHERE path = NEW.path GROUP BY path;
-    INSERT INTO local_track_search_fuzzy (title, artist, album, path)
-    SELECT MIN(mediadeka_search_normalize(title)),
-           MIN(mediadeka_search_normalize(artist)),
-           MIN(mediadeka_search_normalize(COALESCE(album, ''))),
-           path
-    FROM local_playlist_track WHERE path = NEW.path GROUP BY path;
+    INSERT OR IGNORE INTO local_track_search_doc (path, title, artist, album)
+    VALUES (NEW.path,
+            mediadeka_search_normalize(NEW.title),
+            mediadeka_search_normalize(NEW.artist),
+            mediadeka_search_normalize(COALESCE(NEW.album, '')));
+    INSERT INTO local_track_search (rowid, title, artist, album, path)
+    SELECT d.rowid, d.title, d.artist, d.album, d.path
+    FROM local_track_search_doc d
+    WHERE d.path = NEW.path
+      AND NOT EXISTS (SELECT 1 FROM local_track_search f WHERE f.rowid = d.rowid);
+    INSERT INTO local_track_search_fuzzy (rowid, title, artist, album, path)
+    SELECT d.rowid, d.title, d.artist, d.album, d.path
+    FROM local_track_search_doc d
+    WHERE d.path = NEW.path
+      AND NOT EXISTS (SELECT 1 FROM local_track_search_fuzzy f WHERE f.rowid = d.rowid);
 END;
 CREATE TRIGGER local_track_search_after_update
 AFTER UPDATE OF path, title, artist, album ON local_playlist_track
 BEGIN
-    DELETE FROM local_track_search WHERE path IN (OLD.path, NEW.path);
-    DELETE FROM local_track_search_fuzzy WHERE path IN (OLD.path, NEW.path);
-    INSERT INTO local_track_search (title, artist, album, path)
-    SELECT MIN(mediadeka_search_normalize(title)),
-           MIN(mediadeka_search_normalize(artist)),
-           MIN(mediadeka_search_normalize(COALESCE(album, ''))),
-           path
-    FROM local_playlist_track WHERE path IN (OLD.path, NEW.path) GROUP BY path;
-    INSERT INTO local_track_search_fuzzy (title, artist, album, path)
-    SELECT MIN(mediadeka_search_normalize(title)),
-           MIN(mediadeka_search_normalize(artist)),
-           MIN(mediadeka_search_normalize(COALESCE(album, ''))),
-           path
-    FROM local_playlist_track WHERE path IN (OLD.path, NEW.path) GROUP BY path;
+    DELETE FROM local_track_search
+    WHERE rowid = (SELECT rowid FROM local_track_search_doc WHERE path = OLD.path)
+      AND NOT EXISTS (SELECT 1 FROM local_playlist_track WHERE path = OLD.path);
+    DELETE FROM local_track_search_fuzzy
+    WHERE rowid = (SELECT rowid FROM local_track_search_doc WHERE path = OLD.path)
+      AND NOT EXISTS (SELECT 1 FROM local_playlist_track WHERE path = OLD.path);
+    DELETE FROM local_track_search_doc
+    WHERE path = OLD.path
+      AND NOT EXISTS (SELECT 1 FROM local_playlist_track WHERE path = OLD.path);
+    INSERT OR IGNORE INTO local_track_search_doc (path, title, artist, album)
+    VALUES (NEW.path,
+            mediadeka_search_normalize(NEW.title),
+            mediadeka_search_normalize(NEW.artist),
+            mediadeka_search_normalize(COALESCE(NEW.album, '')));
+    UPDATE local_track_search_doc
+    SET title = mediadeka_search_normalize(NEW.title),
+        artist = mediadeka_search_normalize(NEW.artist),
+        album = mediadeka_search_normalize(COALESCE(NEW.album, ''))
+    WHERE path = NEW.path;
+    DELETE FROM local_track_search
+    WHERE rowid = (SELECT rowid FROM local_track_search_doc WHERE path = NEW.path);
+    INSERT INTO local_track_search (rowid, title, artist, album, path)
+    SELECT d.rowid, d.title, d.artist, d.album, d.path
+    FROM local_track_search_doc d WHERE d.path = NEW.path;
+    DELETE FROM local_track_search_fuzzy
+    WHERE rowid = (SELECT rowid FROM local_track_search_doc WHERE path = NEW.path);
+    INSERT INTO local_track_search_fuzzy (rowid, title, artist, album, path)
+    SELECT d.rowid, d.title, d.artist, d.album, d.path
+    FROM local_track_search_doc d WHERE d.path = NEW.path;
 END;
 CREATE TRIGGER local_track_search_after_delete AFTER DELETE ON local_playlist_track
 BEGIN
-    DELETE FROM local_track_search WHERE path = OLD.path;
-    DELETE FROM local_track_search_fuzzy WHERE path = OLD.path;
-    INSERT INTO local_track_search (title, artist, album, path)
-    SELECT MIN(mediadeka_search_normalize(title)),
-           MIN(mediadeka_search_normalize(artist)),
-           MIN(mediadeka_search_normalize(COALESCE(album, ''))),
-           path
-    FROM local_playlist_track WHERE path = OLD.path GROUP BY path;
-    INSERT INTO local_track_search_fuzzy (title, artist, album, path)
-    SELECT MIN(mediadeka_search_normalize(title)),
-           MIN(mediadeka_search_normalize(artist)),
-           MIN(mediadeka_search_normalize(COALESCE(album, ''))),
-           path
-    FROM local_playlist_track WHERE path = OLD.path GROUP BY path;
+    DELETE FROM local_track_search
+    WHERE rowid = (SELECT rowid FROM local_track_search_doc WHERE path = OLD.path)
+      AND NOT EXISTS (SELECT 1 FROM local_playlist_track WHERE path = OLD.path);
+    DELETE FROM local_track_search_fuzzy
+    WHERE rowid = (SELECT rowid FROM local_track_search_doc WHERE path = OLD.path)
+      AND NOT EXISTS (SELECT 1 FROM local_playlist_track WHERE path = OLD.path);
+    DELETE FROM local_track_search_doc
+    WHERE path = OLD.path
+      AND NOT EXISTS (SELECT 1 FROM local_playlist_track WHERE path = OLD.path);
 END;";
 
 const RANKED: &str = "WITH ranked AS (
@@ -260,7 +274,6 @@ mod tests {
 
     fn fixture(store: &Store) {
         let connection = store.connect().unwrap();
-        connection.execute_batch(MIGRATION).unwrap();
         connection
             .execute(
                 "INSERT INTO local_playlist (id, name) VALUES (1, 'One')",

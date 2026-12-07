@@ -274,7 +274,7 @@ journal_mode = WAL;
 | 63 | `media.musicscope-scope` | `space_view` | implemented |
 | 64 | `media.musicscope-scope` | `space_selection` (последний источник медиатеки) | implemented (TIM-67) |
 | 65 | `media.musicscope-scope` | индекс `listening_history(provider, profile_id, started DESC)` | implemented (TIM-67) |
-| 66 | `media.local-search` | FTS5 `local_track_search`, `local_track_search_fuzzy` и триггеры | implemented |
+| 66 | `media.local-search` | FTS5 `local_track_search`, `local_track_search_fuzzy`, дедуплицирующая таблица `local_track_search_doc` и триггеры | implemented |
 | 67 | `media.video-library` | `video_source`, `video_title`, `video_external_id`, `video_season`, `video_episode`, `video_item`, `video_match`, `video_merge`, `video_playback_state`, `video_watch_event`, `video_collection`, `video_collection_item` | implemented |
 | 68–70 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
 | 71 | `media.personalization` | `listening_outbox` | proposed |
@@ -300,7 +300,10 @@ Video получили 66 и 67 и добавлены в `MIGRATIONS`; оста�
 FTS5 компилируется в bundled-сборке `libsqlite3-sys`
 (`SQLITE_ENABLE_FTS5` включён по умолчанию); миграция 66 наполняет индекс из
 `local_playlist_track` и держит его триггерами, поэтому код поиска
-переключается на `local_track_search` без изменения вызовов. Модель видео
+переключается на `local_track_search` без изменения вызовов. Строка индекса
+адресуется `rowid` из `local_track_search_doc` (`path` — первичный ключ), а не
+поиском по `path`: удаление и обновление записи идут по `rowid`, поэтому
+массовый импорт не деградирует квадратично на дублях одного пути. Модель видео
 реализована в `app2/src/video` (TIM-59); её таблицы и инварианты описаны в
 [видеомедиатеке](../media/video-library.md).
 `local_video_resume` не расширяется и не перестраивается: новый слой
