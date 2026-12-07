@@ -58,6 +58,10 @@ use crate::providers::{Capabilities, Credentials, Profile, ProviderId, Session};
 
 pub(crate) use antislop::AntislopTrack;
 pub(crate) use backup::cli as run_backup_cli;
+pub(crate) use backup::{
+    BackupPreview, BackupSectionPreview, BackupWarning, FORMAT as BACKUP_FORMAT, ImportPolicy,
+    ImportReport,
+};
 pub(crate) use collection_layout::{
     CollectionDisplay, CollectionDisplayChange, CollectionKind, CollectionView,
 };
