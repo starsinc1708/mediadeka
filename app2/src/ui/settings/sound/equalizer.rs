@@ -1,8 +1,11 @@
-use gpui::{App, AppContext as _, Context, Div, Entity, Role, div, prelude::*, px};
+use gpui::{
+    App, AppContext as _, Context, Div, Entity, FocusHandle, PathPromptOptions, Role, Task, div,
+    prelude::*, px,
+};
 use guise::{Size, TextInput, theme};
 
 use crate::{
-    playback::{EqBand, EqPreset, MAX_BANDS, SoundPreferences},
+    playback::{EqBand, EqPreset, MAX_BANDS, SoundPreferences, eq_response},
     ui::{
         MainView,
         components::{Activate, glass_control::Material, heading},
@@ -11,6 +14,8 @@ use crate::{
 };
 
 use super::option;
+
+mod eq_plot;
 
 const DEFAULT_ACTIVE: usize = 3;
 
@@ -33,8 +38,11 @@ pub(super) struct EqEditor {
     name: Entity<TextInput>,
     preamp: Entity<TextInput>,
     bands: Vec<[Entity<TextInput>; 3]>,
+    focus: Vec<FocusHandle>,
     active: usize,
     selected: Option<String>,
+    drag: eq_plot::BandDrag,
+    import: Option<Task<()>>,
 }
 
 impl EqEditor {
@@ -67,7 +75,14 @@ impl EqEditor {
                 })
             })
             .collect();
-        Self {
+        let focus = (0..MAX_BANDS)
+            .map(|slot| {
+                cx.focus_handle()
+                    .tab_index(1_180 + slot as isize)
+                    .tab_stop(true)
+            })
+            .collect();
+        let editor = Self {
             name: cx.new(|cx| {
                 TextInput::new(cx)
                     .id("eq-preset-name")
@@ -85,9 +100,21 @@ impl EqEditor {
                     .tab_order(1_130)
             }),
             bands,
+            focus,
             active: DEFAULT_ACTIVE,
             selected: None,
+            drag: eq_plot::BandDrag::default(),
+            import: None,
+        };
+        for field in editor
+            .bands
+            .iter()
+            .flatten()
+            .chain(std::iter::once(&editor.preamp))
+        {
+            cx.observe(field, |_, _, cx| cx.notify()).detach();
         }
+        editor
     }
 
     pub(super) fn refresh_language(&self, cx: &mut Context<MainView>) {
@@ -132,6 +159,21 @@ impl EqEditor {
             }
         }
         self.selected = selected;
+        self.drag.cancel();
+    }
+
+    fn set_band(&mut self, index: usize, band: EqBand, cx: &mut App) {
+        if index >= self.active {
+            return;
+        }
+        let band = EqBand {
+            frequency_hz: band.frequency_hz.round().clamp(20., 20_000.),
+            gain_db: (band.gain_db * 10.).round() / 10.,
+            ..band
+        };
+        for (field, value) in self.bands[index].iter().zip(values(band)) {
+            field.update(cx, |field, cx| field.set_text(&value.to_string(), cx));
+        }
     }
 
     fn add_band(&mut self, cx: &mut App) {
@@ -210,6 +252,17 @@ impl MainView {
     ) -> Div {
         let editor = &self.sound_settings.editor;
         let equalizer = &preferences.equalizer;
+        let bypassed = preferences.output_mode.bypasses_dsp();
+        let editable = enabled && !bypassed;
+        let mode = if bypassed {
+            eq_plot::Mode::Bypassed
+        } else if enabled {
+            eq_plot::Mode::Editable
+        } else {
+            eq_plot::Mode::Locked
+        };
+        let profile = editor.read_profile(cx).unwrap_or_else(EqPreset::flat);
+        let peak = eq_response::peak_db(&profile.bands) + profile.preamp_db;
         let output = self.player_snapshot.equalizer_output.as_ref();
         let assigned = output.and_then(|output| equalizer.preset_for(&output.id));
         let output_id = output.map(|output| output.id.as_str());
@@ -284,7 +337,42 @@ impl MainView {
                         }),
                     ),
             )
-            .when(interactive, |section| {
+            .child(eq_plot::plot(
+                &profile.bands,
+                &editor.focus,
+                &editor.drag,
+                mode,
+                MainView::edit_equalizer_band,
+                cx,
+            ))
+            .child(
+                div()
+                    .text_size(px(text::METADATA))
+                    .text_color(theme(cx).dimmed())
+                    .child(crate::tr!("settings.eq-curve")),
+            )
+            .when(peak > 0.0, |section| {
+                let peak = crate::localization::active().decimal(peak, 1);
+                section.child(
+                    div()
+                        .text_size(px(text::METADATA))
+                        .child(crate::ui::music::status(
+                            "eq-clipping",
+                            crate::trf!("settings.eq-clipping", peak = peak),
+                        )),
+                )
+            })
+            .when(bypassed, |section| {
+                section.child(
+                    div()
+                        .text_size(px(text::METADATA))
+                        .child(crate::ui::music::status(
+                            "eq-bypassed",
+                            crate::tr!("settings.eq-bypassed"),
+                        )),
+                )
+            })
+            .when(interactive && !bypassed, |section| {
                 section
                     .child(
                         div()
@@ -367,9 +455,9 @@ impl MainView {
                             crate::tr!("settings.eq-import-autoeq"),
                             1_172,
                             None,
-                            enabled,
+                            editable,
                         )
-                        .when(enabled, |row| {
+                        .when(editable, |row| {
                             row.on_activate(cx.listener(|view, _, _, cx| {
                                 let imported = cx
                                     .read_from_clipboard()
@@ -386,13 +474,28 @@ impl MainView {
                     .child(
                         option(
                             glass,
+                            "eq-import-file",
+                            crate::tr!("settings.eq-import-file"),
+                            1_177,
+                            None,
+                            editable,
+                        )
+                        .when(editable, |row| {
+                            row.on_activate(cx.listener(|view, _, _, cx| {
+                                view.import_equalizer_file(cx);
+                            }))
+                        }),
+                    )
+                    .child(
+                        option(
+                            glass,
                             "eq-save-preset",
                             crate::tr!("settings.eq-save"),
                             1_173,
                             None,
-                            enabled,
+                            editable,
                         )
-                        .when(enabled, |row| {
+                        .when(editable, |row| {
                             row.on_activate(cx.listener(|view, _, _, cx| {
                                 view.save_equalizer_preset(cx);
                             }))
@@ -472,6 +575,41 @@ impl MainView {
         cx.notify();
     }
 
+    fn edit_equalizer_band(&mut self, index: usize, band: EqBand, cx: &mut Context<Self>) {
+        self.sound_settings.editor.set_band(index, band, cx);
+        cx.notify();
+    }
+
+    fn import_equalizer_file(&mut self, cx: &mut Context<Self>) {
+        if self.sound_settings.editor.import.is_some() {
+            return;
+        }
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(crate::tr!("settings.eq-import-file").into()),
+        });
+        self.sound_settings.editor.import = Some(cx.spawn(async move |view, cx| {
+            let path = paths
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .flatten()
+                .and_then(|paths| paths.into_iter().next());
+            let text = path.and_then(|path| std::fs::read_to_string(path).ok());
+            let _ = view.update(cx, |view, cx| {
+                view.sound_settings.editor.import = None;
+                let imported =
+                    text.is_some_and(|text| view.sound_settings.editor.import(&text, cx));
+                view.sound_settings.error =
+                    (!imported).then(|| crate::tr!("settings.eq-file-failed").to_string());
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     fn save_equalizer_preset(&mut self, cx: &mut Context<Self>) {
         let Some(mut preferences) = self.sound_settings.preferences.clone() else {
             return;
@@ -510,5 +648,22 @@ impl MainView {
             preferences.equalizer.outputs.remove(output);
         }
         self.save_sound_settings(preferences, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::eq_plot::{frequency_fraction, gain_fraction};
+
+    #[test]
+    fn plot_axes_are_logarithmic_in_frequency_and_linear_in_gain() {
+        assert_eq!(frequency_fraction(20.), 0.);
+        assert_eq!(frequency_fraction(20_000.), 1.);
+        assert_eq!(frequency_fraction(2_000_000.), 1.);
+        assert!((frequency_fraction(632.455_532_475_939_3) - 0.5).abs() < 1e-4);
+        assert_eq!(gain_fraction(12.), 0.);
+        assert_eq!(gain_fraction(0.), 0.5);
+        assert_eq!(gain_fraction(-12.), 1.);
+        assert_eq!(gain_fraction(40.), 0.);
     }
 }
