@@ -636,7 +636,10 @@ fn parse_backup(bytes: &[u8]) -> Result<ParsedBackup> {
         "created_at_ms": file.created_at_ms,
         "sections": root.get("sections").cloned().unwrap_or(Value::Null),
     });
-    if digest(&header) != file.integrity.digest && digest(&legacy_header) != file.integrity.digest {
+    let legacy_form = file.format_version == 1 && root.get("omitted").is_none();
+    if digest(&header) != file.integrity.digest
+        && !(legacy_form && digest(&legacy_header) == file.integrity.digest)
+    {
         return Err(StoreError::BackupInvalid);
     }
     file.sections.validate()?;
@@ -3817,6 +3820,26 @@ mod tests {
         let sealed = reseal_legacy(value);
         let target = Store::open(directory.path().join("target")).unwrap();
         assert!(target.preview_profile_backup(&sealed).is_ok());
+    }
+
+    #[test]
+    fn a_backup_with_omitted_cannot_use_the_legacy_digest() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = Store::open(directory.path().join("source")).unwrap();
+        source
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO appearance (id, glass_palette) VALUES (1, 'solar')",
+                [],
+            )
+            .unwrap();
+        let bytes = source.export_profile_backup().unwrap();
+        let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+        value["omitted"] = json!(["playlists"]);
+        let sealed = reseal_legacy(value);
+        let target = Store::open(directory.path().join("target")).unwrap();
+        assert!(target.preview_profile_backup(&sealed).is_err());
     }
 
     #[test]
