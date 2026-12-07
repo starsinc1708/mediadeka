@@ -315,6 +315,8 @@ impl ControlVariant {
         } else {
             let bg = if pressed {
                 wash(0.10)
+            } else if state.active && self == Self::MenuItem {
+                wash(0.12)
             } else if hovered || state.expanded {
                 wash(0.07)
             } else if state.active && self == Self::GhostIcon {

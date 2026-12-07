@@ -539,33 +539,34 @@ impl MainView {
                     .text_color(rgb(tokens::ACCENT))
                     .child(initial),
             );
-        button(
-            ("video-title", index),
-            name.clone(),
-            CARD_ORDER + index as isize,
-        )
-        .w(px(POSTER_WIDTH))
-        .flex()
-        .flex_col()
-        .gap(px(space::XS))
-        .child(poster)
-        .child(
-            div()
-                .text_size(px(text::CARD_TITLE))
-                .font_weight(FontWeight::MEDIUM)
-                .truncate()
-                .child(name),
-        )
-        .child(
-            div()
-                .text_size(px(text::CAPTION))
-                .text_color(secondary())
-                .child(year),
-        )
-        .on_activate(cx.listener(move |view, _, _, cx| {
-            view.open_video_title(id.clone(), kind, cx);
-        }))
-        .into_any_element()
+        let (element, order) = if kind == TitleKind::Movie {
+            ("video-movie", CARD_ORDER + index as isize)
+        } else {
+            ("video-series", CARD_ORDER + 100 + index as isize)
+        };
+        button((element, index), name.clone(), order)
+            .w(px(POSTER_WIDTH))
+            .flex()
+            .flex_col()
+            .gap(px(space::XS))
+            .child(poster)
+            .child(
+                div()
+                    .text_size(px(text::CARD_TITLE))
+                    .font_weight(FontWeight::MEDIUM)
+                    .truncate()
+                    .child(name),
+            )
+            .child(
+                div()
+                    .text_size(px(text::CAPTION))
+                    .text_color(secondary())
+                    .child(year),
+            )
+            .on_activate(cx.listener(move |view, _, _, cx| {
+                view.open_video_title(id.clone(), kind, cx);
+            }))
+            .into_any_element()
     }
 
     fn video_continue_block(&self, cx: &Context<Self>) -> Div {
@@ -748,9 +749,13 @@ impl MainView {
             return body.child(div().flex().flex_col().gap(px(space::SM)).children(
                 detail.videos.iter().enumerate().map(|(index, video)| {
                     let locator = video.locator.clone();
+                    let label = PathBuf::from(&locator)
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .map_or_else(|| tr!("video.library.play").to_owned(), str::to_owned);
                     video_row(
                         index,
-                        tr!("video.library.play").to_owned(),
+                        label,
                         &progress_label(video.position_ms, video.duration_ms),
                         cx.listener(move |view, _, window, cx| {
                             view.play_video_locator(&locator, window, cx);
@@ -869,6 +874,135 @@ impl MainView {
                     )
             }),
         ))
+    }
+}
+
+#[cfg(all(feature = "capture", windows))]
+pub fn seed_video_folder_capture(
+    profile: &std::path::Path,
+    folder: &std::path::Path,
+) -> gpui::Result<()> {
+    let name = folder
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map_or_else(|| tr!("video.library.title").to_owned(), str::to_owned);
+    let locator = folder.to_string_lossy().into_owned();
+    let source = Source::local_folder(SourceId::stable(&[&locator]), folder, name)?;
+    let store = Store::open(profile)?;
+    store.use_guest(|| Some(()))?;
+    let id = store.upsert_video_source(&source)?;
+    store.apply_video_scan(&id, &scan_folder(&id, folder)?)?;
+    Ok(())
+}
+
+#[cfg(all(feature = "capture", windows))]
+impl MainView {
+    pub fn show_video_library_for_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_video_page(window, cx);
+    }
+
+    pub fn select_video_section_for_capture(
+        &mut self,
+        section: VideoSection,
+        cx: &mut Context<Self>,
+    ) {
+        self.video_library.select_section(section, cx);
+        self.load_video_library(cx);
+    }
+
+    pub fn scroll_video_library_for_capture(&mut self, offset: f32, cx: &mut Context<Self>) {
+        self.video_library
+            .scroll
+            .set_offset(gpui::point(gpui::px(0.), gpui::px(-offset)));
+        cx.notify();
+    }
+
+    pub fn video_library_viewport_for_capture(&self) -> (f32, f32, f32, f32) {
+        let bounds = self.video_library.scroll.bounds();
+        (
+            bounds.origin.x.into(),
+            bounds.origin.y.into(),
+            bounds.size.width.into(),
+            bounds.size.height.into(),
+        )
+    }
+
+    pub fn open_video_title_for_capture(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
+        let found = self
+            .video_library
+            .movies
+            .iter()
+            .find(|row| row.name == name)
+            .map(|row| (row.id.clone(), TitleKind::Movie))
+            .or_else(|| {
+                self.video_library
+                    .series
+                    .iter()
+                    .find(|row| row.name == name)
+                    .map(|row| (row.id.clone(), TitleKind::Series))
+            });
+        match found {
+            Some((id, kind)) => {
+                self.open_video_title(id, kind, cx);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn video_library_for_capture(&self) -> serde_json::Value {
+        let library = &self.video_library;
+        serde_json::json!({
+            "section": library.section.as_str(),
+            "loading": library.loading,
+            "busy": library.busy,
+            "error": library.error,
+            "title_open": library.title.is_some(),
+            "movies": library
+                .movies
+                .iter()
+                .map(|row| serde_json::json!({ "name": row.name, "year": row.year }))
+                .collect::<Vec<_>>(),
+            "series": library
+                .series
+                .iter()
+                .map(|row| serde_json::json!({ "name": row.name, "year": row.year }))
+                .collect::<Vec<_>>(),
+            "folders": library
+                .sources
+                .iter()
+                .map(|row| serde_json::json!({ "name": row.name, "location": row.location }))
+                .collect::<Vec<_>>(),
+            "continue": library.continue_watching.len(),
+            "detail": library.detail.as_ref().map(|detail| {
+                serde_json::json!({
+                    "name": detail.name,
+                    "kind": if detail.kind == TitleKind::Movie { "movie" } else { "series" },
+                    "year": detail.year,
+                    "videos": detail.videos.len(),
+                    "seasons": detail
+                        .seasons
+                        .iter()
+                        .map(|season| {
+                            serde_json::json!({
+                                "number": season.number,
+                                "name": season.name,
+                                "episodes": season
+                                    .episodes
+                                    .iter()
+                                    .map(|episode| {
+                                        serde_json::json!({
+                                            "number": episode.number,
+                                            "name": episode.name,
+                                        })
+                                    })
+                                    .collect::<Vec<_>>(),
+                            })
+                        })
+                        .collect::<Vec<_>>(),
+                })
+            }),
+        })
     }
 }
 

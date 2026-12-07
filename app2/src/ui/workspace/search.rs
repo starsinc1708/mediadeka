@@ -486,6 +486,7 @@ impl MainView {
         {
             return None;
         }
+        let max_height = (window.viewport_size().height - px(120.)).min(px(420.));
         let mut index = 0;
         let mut list = div()
             .id("workspace-search-palette")
@@ -498,7 +499,8 @@ impl MainView {
             .right_0()
             .mt(px(space::XS))
             .p(px(space::XS))
-            .max_h(px(420.))
+            .min_w(px(300.))
+            .max_h(max_height)
             .overflow_y_scroll()
             .occlude()
             .flex()
@@ -511,6 +513,7 @@ impl MainView {
             }
             list = list.child(
                 div()
+                    .flex_none()
                     .px(px(space::SM))
                     .pt(px(space::XS))
                     .pb(px(2.))
@@ -545,6 +548,7 @@ impl MainView {
                                 ..Default::default()
                             },
                         )
+                        .flex_none()
                         .child(
                             div()
                                 .flex_1()
@@ -583,6 +587,7 @@ impl MainView {
                 .unwrap_or_else(|| crate::tr!("search.palette-searching").to_owned());
             list = list.child(
                 div()
+                    .flex_none()
                     .px(px(space::SM))
                     .py(px(space::XS))
                     .text_size(px(text::CAPTION))
@@ -593,6 +598,7 @@ impl MainView {
         if !palette.rows.is_empty() {
             list = list.child(
                 div()
+                    .flex_none()
                     .px(px(space::SM))
                     .pt(px(space::XS))
                     .text_size(px(text::CAPTION))
@@ -676,6 +682,96 @@ fn group_label(kind: ObjectKind) -> &'static str {
         ObjectKind::Artist => crate::tr!("search.artists"),
         ObjectKind::Playlist => crate::tr!("library.playlists"),
         ObjectKind::Station | ObjectKind::Collection => "",
+    }
+}
+
+#[cfg(all(feature = "capture", windows))]
+pub fn seed_local_search_capture(
+    profile: &std::path::Path,
+    playlist: &str,
+    tracks: &[(&str, &str, &str)],
+) -> gpui::Result<()> {
+    let store = crate::storage::Store::open(profile)?;
+    store.use_guest(|| Some(()))?;
+    let mut connection = rusqlite::Connection::open(profile.join("mediadeka.sqlite3"))?;
+    crate::storage::register_functions(&connection)?;
+    let transaction = connection.transaction()?;
+    transaction.execute("INSERT INTO local_playlist (name) VALUES (?1)", [playlist])?;
+    let id = transaction.last_insert_rowid();
+    for (ordinal, (title, artist, album)) in tracks.iter().enumerate() {
+        let path = profile
+            .join("library")
+            .join(format!("{ordinal}.flac"))
+            .to_string_lossy()
+            .into_owned();
+        transaction.execute(
+            "INSERT INTO local_playlist_track
+                (playlist_id, ordinal, path, title, artist, album, duration, added)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            rusqlite::params![
+                id,
+                ordinal as i64,
+                path,
+                title,
+                artist,
+                album,
+                214i64,
+                "2026-12-07"
+            ],
+        )?;
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
+#[cfg(all(feature = "capture", windows))]
+impl MainView {
+    pub fn type_search_query_for_capture(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.workspace.search.field.update(cx, |field, cx| {
+            field.focus(window, cx);
+            field.set_text(text, cx);
+        });
+        self.workspace.search.query_changed(cx);
+        cx.notify();
+    }
+
+    pub fn search_palette_for_capture(&self, cx: &App) -> serde_json::Value {
+        let search = &self.workspace.search;
+        let palette = &search.palette;
+        serde_json::json!({
+            "text": search.text(cx),
+            "pending": palette.pending,
+            "error": palette.error,
+            "highlighted": palette.highlighted,
+            "rows": palette
+                .rows
+                .iter()
+                .map(|entry| serde_json::json!({
+                    "title": entry.title,
+                    "subtitle": entry.subtitle,
+                }))
+                .collect::<Vec<_>>(),
+            "groups": PALETTE_KINDS
+                .into_iter()
+                .enumerate()
+                .filter(|(index, _)| !palette.groups[*index].is_empty())
+                .map(|(index, kind)| {
+                    serde_json::json!({
+                        "label": group_label(kind),
+                        "rows": palette.groups[index]
+                            .iter()
+                            .take(PALETTE_GROUP_LIMIT)
+                            .map(|entry| entry.title.clone())
+                            .collect::<Vec<_>>(),
+                    })
+                })
+                .collect::<Vec<_>>(),
+        })
     }
 }
 
