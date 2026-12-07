@@ -1,6 +1,6 @@
 ---
 id: gui.musicscope-visual-acceptance
-status: proposed
+status: accepted
 type: acceptance-plan
 sources:
   - v2-docs/gui/musicscope-ux.md
@@ -170,17 +170,17 @@ pwsh -NoProfile -File (Join-Path $wt 'scripts\Get-BinaryProvenance.ps1') `
 
 | ID | Сценарий | Окно / DPI | Обязательные файлы | Проверка |
 | --- | --- | --- | --- | --- |
-| A01 | All, `Обзор` (`Page::Home`) | 1920×1080, 800×400, 800×400@150 | `all-overview-<size>.png` + `-a11y.json` | Заголовок, `Пространство · Все`, tabs, карточки; My Wave нет |
+| A01 | All, `Обзор` (`Page::Home`) | 1920×1080, 800×400, 800×400@150 | `all-overview-<size>.png` + `-a11y.json` | Заголовок, `Пространство · Все`, `Обзор` вне `TabList`, ровно 4 `Tab`, карточки; My Wave нет |
 | A02 | All, `Треки` / `Альбомы` | те же | `all-tracks-<size>.png`, `all-albums-<size>.png` + A11y | Сетка 8/4, строки 42/36, колонки не наложены |
 | A03 | Spotify, `Обзор` | те же | `spotify-overview-<size>.png` + A11y | Площадка только в переключателе, счётчик, карточка My Wave отсутствует или неактивна |
 | A04 | Spotify Profile, `Обзор` + radio/station card | 1920, 800 | `spotify-overview-<size>.png`, `spotify-radio-<size>.png` + A11y | Карточка — CTA, не вкладка; запуск только по действию |
 | A05 | Яндекс Музыка Profile, `Обзор` + My Wave | те же | `yandex-overview-<size>.png`, `yandex-wave-<size>.png` + A11y | Профиль, карточка волны, «Антислоп» не меняет чужие источники |
 | A06 | Local, `Обзор` и `Треки` | те же | `local-overview-<size>.png`, `local-tracks-<size>.png` + A11y | Нет credentials/My Wave; Local доступен и гостю |
 | A07 | Переключатель closed/open/focus | 1920, 800, 800@150 | `switcher-closed.png`, `switcher-open.png`, `switcher-focus.png` + A11y | Trigger 32/px10/gap6, menu radius 12/padding 6/rows 34 (32 при высоте <500), `Menu`/`MenuItem`, `expanded`, `selected`, возврат Esc |
-| A08 | Переключатель disabled/static/pending | 800, 800@150 | `switcher-disabled.png`, `switcher-static.png`, `switcher-pending.png` + A11y | Disabled opacity 0.55/нет Tab/`aria-disabled`; Pending — Tab, `aria-busy`, фокус; ошибка возвращает Closed |
+| A08 | Переключатель disabled/static/pending | 800, 800@150 | `switcher-disabled.png`, `switcher-static.png`, `switcher-pending.png` + A11y | Disabled/static: нет `Click` в `on_action`, есть `description`; Tab-обход не попадает на триггер. Pending: триггер в Tab, есть `Role::Status`/`ProgressIndicator` с `label=space.pending`; ошибка возвращает Closed |
 | A09 | Режим `Обзор` → `Главная сервиса` | 1920, 800 | `mode-overview.png`, `mode-service.png` + JSON | Смена контента, фокус на триггере, плеер не пересоздан |
 | A10 | `Для вас` доступен / disabled | 1920, 800 | `mode-for-you.png`, `mode-for-you-disabled.png` + A11y | Персональные карточки, причина disabled, отсутствие ложного микса |
-| A11 | Loading / Partial / Unavailable | 1920, 800 | `state-loading.png`, `state-partial.png`, `state-unavailable.png` + A11y | Тексты, действия, live-регион, loaded rows не исчезают |
+| A11 | Loading / Partial / Unavailable | 1920, 800 | `state-loading.png`, `state-partial.png`, `state-unavailable.png` + A11y | Тексты, `Role::Status`/`label`, действия, loaded rows не исчезают; live — ручная проверка |
 | A12 | Empty / Error / Stale | 1920, 800 | `state-empty.png`, `state-error.png`, `state-stale.png` + A11y | Разные роли/иконки, Retry, время, отсутствие сдвига строк |
 | A13 | 800 × 400 overflow | 800 | `compact-selection.png`, `compact-filters.png`, `compact-playlists.png` + JSON | Не более 2 строк действий, меню поверх, нет наложения на плеер; страница без горизонтального скролла |
 | A14 | 150 % DPI | 800×400@150 | `compact-150.png`, `switcher-150.png` + A11y | DIP не дробятся, 36 DIP строки = 54 px, 34 DIP меню = 51 px; многоточие допустимо, вертикального обрезания нет |
@@ -189,16 +189,30 @@ pwsh -NoProfile -File (Join-Path $wt 'scripts\Get-BinaryProvenance.ps1') `
 | A17 | Profile, `Главная сервиса` | 1920, 800, 800@150 | `profile-service-<size>.png` + A11y | Один `FeedSource`, профиль в переключателе, вкладки не новые |
 | A18 | Guest, витрина | 1920, 800, 800@150 | `guest-showcase-<size>.png` + A11y | Переключателя режима нет; Local доступен; витрина не Profile |
 | A19 | Stale / Error на 800@150 | 800@150 | `state-stale-150.png`, `state-error-150.png` + A11y | Метка/ошибка читаемы, строки не сдвинуты, фокус сохранён |
-| A20 | Static и Pending на 800@150 | 800@150 | `switcher-static-150.png`, `switcher-pending-150.png` + A11y | Static не в Tab, Pending в Tab и `aria-busy`; фокус не теряется |
+| A20 | Static и Pending на 800@150 | 800@150 | `switcher-static-150.png`, `switcher-pending-150.png` + A11y | Static не в Tab, без `Click`, с `description`; Pending в Tab, статус-узел `space.pending`, фокус не теряется |
 
 `800×400@150` означает окно 800 × 400 DIP с `dpi = 144`; физический кадр —
 1200 × 600. Для 1920 × 1080 физический кадр совпадает с DIP при 96 DPI.
+
+## Граница A11y закреплённой gpui
+
+В закреплённой ревизии gpui нет `aria_busy`/`aria_disabled`, а
+`window/a11y/debug.rs` не сериализует `busy`, `disabled` и `live`. Поэтому
+автоматический PASS использует только существующие сигналы:
+
+- Pending: `Role::Status` или `Role::ProgressIndicator` с `label =
+  space.pending`; триггер остаётся в Tab-обходе, `gpui_focus` остаётся на нём.
+- Disabled/static: в `aria.on_action` нет `Click`; есть `description`
+  (`space.static-description`); Tab-обход не попадает на узел.
+- Live: ручная проверка скринридером. Автоматизация — отдельная задача на
+  расширение форка gpui и `window/a11y/debug.rs`, зависимость TIM-62, а не
+  текущее поведение.
 
 ## Маппинг данных и отчёты
 
 | Данные | Ожидаемое состояние | Что проверяет сценарий |
 | --- | --- | --- |
-| `HomeContent::Loading` | `S-Load` | skeleton/индикатор, фокус, `aria-busy` |
+| `HomeContent::Loading` | `S-Load` | skeleton/индикатор, фокус, `Role::Status`/`label` |
 | `HomeContent::Fresh` (непустой) | populated | заполненная сетка/список |
 | `HomeContent::Fresh` (пустой) | `S-Empty` | нейтральное пусто, не `Alert` |
 | `HomeContent::Partial { .. }` | `S-Partial` | загруженные строки + счётчик источников |
@@ -214,10 +228,18 @@ pwsh -NoProfile -File (Join-Path $wt 'scripts\Get-BinaryProvenance.ps1') `
 - геометрию titlebar, rail, content margin, player;
 - верх/высоту шапки, tabs, первой строки/карточки;
 - границы меню, его ширину/высоту, число видимых строк и сторону открытия;
-- фокус (`gpui_focus`), `expanded`, `selected`, `aria_busy`, `aria_disabled`;
+- фокус (`gpui_focus`), `aria.role`, `aria.label`, `aria.description`,
+  `aria.on_action`, `expanded`, `selected`;
+- `tab_order`: последовательность `gpui_focus` после Tab/Shift+Tab для
+  Pending, Disabled и static;
 - для 800 × 400 — `page_horizontal_scroll = false`,
   `tabs_horizontal_scroll` и `menu_internal_scroll`;
 - для 150 % — DIP и px для строки, триггера, меню и вкладки.
+
+`report.json` не содержит `busy`, `disabled` и `live`: закреплённая ревизия gpui
+их не экспортирует. Pending/Disabled проверяются по `Role::Status`,
+`on_action`, `description` и результату Tab-обхода; live-регион — только
+вручную или отдельной задачей на расширение `window/a11y/debug.rs`.
 
 `artifact-provenance.json` создаётся
 `scripts/Get-BinaryProvenance.ps1` и фиксирует worktree, target, commit,
@@ -269,7 +291,8 @@ branch, dirty entries, features/profile, путь и SHA-256 бинаря, check
 ## Критерии PASS
 
 - Все обязательные файлы существуют и относятся к одному прогону.
-- В A11y есть ожидаемые роли, `expanded`, `selected`, фокус и live-регион.
+- В A11y есть ожидаемые роли, `label`, `description`, `on_action`, `expanded`,
+  `selected` и фокус; live-регион проверяется вручную и не входит в PASS.
 - В отчёте нет пересечения панели действий с строками и плеером.
 - На 800 × 400 у страницы нет горизонтального скролла и скрытых без замены
   команд; прокрутка строки вкладок и меню допускается и записана в отчёте.
