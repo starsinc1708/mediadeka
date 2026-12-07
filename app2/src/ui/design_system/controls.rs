@@ -314,7 +314,7 @@ impl ControlVariant {
             (bg, focus, edge)
         } else {
             let bg = if pressed {
-                wash(0.12)
+                wash(0.10)
             } else if hovered || state.expanded {
                 wash(0.07)
             } else if state.active && self == Self::GhostIcon {
@@ -496,6 +496,30 @@ mod tests {
                         ),
                         (
                             ControlState {
+                                hovered: true,
+                                pressed: true,
+                                ..ControlState::default()
+                            },
+                            4.5,
+                        ),
+                        (
+                            ControlState {
+                                active: true,
+                                hovered: true,
+                                ..ControlState::default()
+                            },
+                            4.5,
+                        ),
+                        (
+                            ControlState {
+                                active: true,
+                                pressed: true,
+                                ..ControlState::default()
+                            },
+                            4.5,
+                        ),
+                        (
+                            ControlState {
                                 loading: true,
                                 ..ControlState::default()
                             },
@@ -517,6 +541,23 @@ mod tests {
                         ),
                     ] {
                         let style = variant.resolve(material, state);
+                        if high_contrast
+                            && state.active
+                            && matches!(
+                                variant,
+                                ControlVariant::SecondaryButton
+                                    | ControlVariant::TransportIcon
+                                    | ControlVariant::GhostIcon
+                                    | ControlVariant::TextAction
+                                    | ControlVariant::Tab
+                            )
+                        {
+                            assert_eq!(
+                                style.fg,
+                                Hsla::from(rgb(contrast::ACCENT)),
+                                "{variant:?} {state:?} must use the high-contrast active ink"
+                            );
+                        }
                         for surface in SHELL_SURFACES {
                             let face = over(style.bg, rgb(surface).into());
                             let ratio = contrast(style.fg, face);
