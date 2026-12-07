@@ -221,32 +221,6 @@ impl Drop for Row {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn consent_gates_now_playing_and_scrobble_independently() {
-        let mut row = Row::new(Service::ListenBrainz);
-        assert!(!row.allows(Kind::NowPlaying));
-        assert!(!row.allows(Kind::Scrobble));
-
-        row.set_consent(Consent {
-            scrobble: true,
-            ..Consent::default()
-        });
-        assert!(!row.allows(Kind::NowPlaying));
-        assert!(row.allows(Kind::Scrobble));
-
-        row.set_consent(Consent {
-            now_playing: true,
-            ..Consent::default()
-        });
-        assert!(row.allows(Kind::NowPlaying));
-        assert!(!row.allows(Kind::Scrobble));
-    }
-}
-
 fn start_worker(
     service: Service,
     deliveries: async_channel::Sender<Delivery>,
@@ -274,4 +248,30 @@ fn start_worker(
         })
         .map_err(|_| crate::tr!("scrobble.worker-failed").to_owned())?;
     Ok(worker)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn consent_gates_now_playing_and_scrobble_independently() {
+        let mut row = Row::new(Service::ListenBrainz);
+        assert!(!row.allows(Kind::NowPlaying));
+        assert!(!row.allows(Kind::Scrobble));
+
+        row.set_consent(Consent {
+            scrobble: true,
+            ..Consent::default()
+        });
+        assert!(!row.allows(Kind::NowPlaying));
+        assert!(row.allows(Kind::Scrobble));
+
+        row.set_consent(Consent {
+            now_playing: true,
+            ..Consent::default()
+        });
+        assert!(row.allows(Kind::NowPlaying));
+        assert!(!row.allows(Kind::Scrobble));
+    }
 }
