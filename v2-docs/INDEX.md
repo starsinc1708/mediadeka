@@ -26,6 +26,11 @@
 - [Провайдеры](research/provider-matrix.md) — матрица возможностей, авторизации и рисков площадок (TIM-48).
 - [Платформы и устройства](research/platforms.md) — desktop, Android, TV, DLNA, Cast и capability-флаги (TIM-49).
 - [Архитектурный аудит](research/architecture-audit.md) — границы модулей, долги и приоритеты (TIM-63).
+- [Распознавание записей](research/recording-recognition.md) — Chromaprint/AcoustID, альтернативы, лицензии, приватность и локальный прототип (TIM-147).
+- [Пользовательские MusicScope](research/musicscope-composition.md) — именованные наборы источников, дубликаты и UX без второй медиатеки (TIM-146).
+- [Расширения провайдеров](research/provider-extensions.md) — static adapter, Flacora, WASM/sidecar, permissions и credentials (TIM-111).
+- [Синхронизация устройств](research/device-sync.md) — private/syncable, export, threat model, change log и конфликты (TIM-140).
+- [Handoff advanced technology](research/advanced-technology-handoff.md) — сводка TIM-147/146/111/140 для LEAD.
 
 ## Интеграции и безопасность
 
