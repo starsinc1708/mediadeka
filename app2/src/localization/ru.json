@@ -1,4 +1,8 @@
 {
+  "backup.invalid": "Резервная копия Mediadeka повреждена или неполна.",
+  "backup.newer": "Копия создана более новой версией Mediadeka (схема {version}).",
+  "backup.too-large": "Резервная копия Mediadeka слишком велика для открытия.",
+  "backup.unsupported": "Неподдерживаемый формат резервной копии Mediadeka.",
   "account.api-key": "API-ключ",
   "account.back-to-services": "Вернуться к списку",
   "account.browser-instruction": "Откройте страницу входа, подтвердите его и вернитесь в Mediadeka.",

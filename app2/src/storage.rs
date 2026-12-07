@@ -1,6 +1,7 @@
 mod antislop;
 mod appearance;
 mod artwork_palette;
+mod backup;
 mod catalog_identity;
 mod collection_layout;
 mod collection_listening;
@@ -53,6 +54,7 @@ use rusqlite::{
 use crate::providers::{Capabilities, Credentials, Profile, ProviderId, Session};
 
 pub(crate) use antislop::AntislopTrack;
+pub(crate) use backup::cli as run_backup_cli;
 pub(crate) use collection_layout::{
     CollectionDisplay, CollectionDisplayChange, CollectionKind, CollectionView,
 };
@@ -278,6 +280,10 @@ pub(crate) enum StoreError {
     ImportCancelled,
     NoProfileFolder,
     NewerVersion(i64),
+    BackupInvalid,
+    BackupUnsupported,
+    BackupNewer(i64),
+    BackupTooLarge,
 }
 
 impl fmt::Display for StoreError {
@@ -300,6 +306,12 @@ impl fmt::Display for StoreError {
             Self::NewerVersion(version) => {
                 formatter.write_str(&crate::trf!("storage.newer-version", version))
             }
+            Self::BackupInvalid => formatter.write_str(crate::tr!("backup.invalid")),
+            Self::BackupUnsupported => formatter.write_str(crate::tr!("backup.unsupported")),
+            Self::BackupNewer(version) => {
+                formatter.write_str(&crate::trf!("backup.newer", version))
+            }
+            Self::BackupTooLarge => formatter.write_str(crate::tr!("backup.too-large")),
         }
     }
 }
