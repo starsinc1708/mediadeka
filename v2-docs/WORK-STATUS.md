@@ -83,18 +83,29 @@ offline recall@20, согласование durable-пропусков с Listen
 ### TIM-52 — аудит готовности Beta
 
 - База `eb3cfe4f`, ветка `task/TIM-52-beta-release-audit`, worktree
-  `wave-release`, target `app2/target`.
+  `wave-release`, target `app2/target`. Коммиты аудита: `e78f4065`,
+  `a2738fd9`, `2b426914`, `d58518f8`; исправления ревью — текущий HEAD ветки.
 - Добавлены [готовность Beta](quality/beta-release-readiness.md) и
   [сценарии внешней приёмки](quality/external-acceptance.md); обновлены
-  `USER-ACTIONS.md`, `INDEX.md` и `GRAPH.md`.
+  `USER-ACTIONS.md`, `INDEX.md`, `GRAPH.md` и этот handoff.
 - Проверки: `cargo +1.100.0 xtask quality --docs` (79 документов) и
-  `--comments` — успешно.
+  `--comments` — успешно; `git diff --check` чист.
 - Обязательные блокеры: лицензионная упаковка libmpv/FFmpeg на Windows и
-  Linux, защита `main`, кандидат с чистым CI и smoke на трёх ОС,
-  обновление/откат профиля, release notes и независимая приёмка TIM-126.
+  Linux; отсутствующие в Windows ZIP `VCRUNTIME140.dll`/`VCRUNTIME140_1.dll`
+  и неописанное требование Visual C++ Redistributable; защита `main`;
+  кандидат с чистым CI и smoke на трёх ОС; обновление/откат профиля;
+  TIM-143; release notes; независимая приёмка TIM-126.
+- Таблица «Сверка с блокерами TIM-66» переводит TIM-27/31/143/38/28/172/64
+  в обязательные, TIM-32/30 — в условные, TIM-29 — в доказательные;
+  изменение связей `blocks` утверждает LEAD.
+- Предложена новая карточка «Лицензионная упаковка libmpv/FFmpeg для Windows
+  и Linux» с блокировкой TIM-66.
 - Внешние: Spotify Development Mode — 5 пользователей; DLNA и физический DPI —
   `WAITING_FOR_HARDWARE`; Cast вне desktop Beta; Apple/TIDAL/Deezer/Last.fm —
   после Beta или условно.
+- Независимое ревью `d58518f8`: `CHANGES_REQUESTED` (противоречие TIM-143,
+  доказательство R12, действие по R5); исправления внесены, нужен повторный
+  вердикт на итоговом HEAD.
 - Следующий шаг: LEAD утверждает границы Beta и решения по Spotify и
   установщику, затем TIM-66 и TIM-126.
 
