@@ -9,11 +9,14 @@ sources:
 
 # Состояние работы
 
-`main` — база `655071d9` (PR #102); follow-up TIM-107 идёт в PR #103.
-Интеграционная ветка следующей волны — `wave/integration-2026-12-07d`,
-собственный worktree `C:\git\mediadeka-integration-c`. Итоговый merge SHA и PR
-фиксируются в Linear после merge. Перед возобновлением сверь `git log -1`,
-`git status --porcelain`, worktrees и карточки Linear.
+`main` — `f04bb043` (PR #103 влит; PR #102 — `655071d9`). Windows/Linux/macOS CI
+и main merge verification на `f04bb043` — PASS.
+Интеграционная ветка следующей волны — `wave/integration-2026-12-07e` от
+`f04bb043`, worktree `C:\git\mediadeka-integration-c`. Первый результат волны —
+активированные миграции 66 (FTS5) и 67 (видеокаталог) и перераспределение
+резервов 68–79. Итоговый merge SHA и PR фиксируются в Linear после merge.
+Перед возобновлением сверь `git log -1`, `git status --porcelain`, worktrees и
+карточки Linear.
 
 ## Распределение направлений
 
@@ -39,7 +42,7 @@ MAIN LEAD — единственный владелец интеграционн
 | Postmerge handoff | `6d1bd518`, PR #101 | состояние main, CI, snapshot `dist/snapshot-d45f7e1c` | документы и handoff |
 | Backup & Sync | `66e7023e` (merge), ветка `048d1b6b` | `storage/backup.rs`, CLI export/preview/import, partial export, remapped pins/history, preview=import, `format_version = 2`, `profile-backup.md`, ADR-019 | GUI-страница и TIM-102/103/123/163 открыты |
 | Audio Engine | `0a18a70d` + `9c21d391` | `playback/output.rs`, режимы вывода, `EqPreset`, AutoEQ, `loudnorm`, ADR-017, `audio-pipeline.md` | аппаратный exclusive/bit-perfect — NOT VERIFIED |
-| Video Ecosystem | `3843b316` | `app2/src/video`, модель, идентичность, прогресс, маршруты, ADR-018, `video-library.md` | экраны, провайдеры, плеерные функции и миграция 72 — следующие задачи |
+| Video Ecosystem | `3843b316` | `app2/src/video`, модель, идентичность, прогресс, маршруты, ADR-018, `video-library.md` | экраны, провайдеры, плеерные функции и миграция 67 — следующие задачи |
 | Search & Cache | `0c5841ef` | `SearchQuery`/normalization, FTS5-заготовка, fuzzy fallback, `storage/cache`, `local-search.md` | живой поиск, release/100k, Ctrl+K и benchmark TIM-141 открыты |
 
 Все четыре task-ветки слиты; TIM-107 дополнительно принят в
@@ -59,14 +62,19 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
 
 ## Реестр миграций
 
-- `MIGRATIONS` в `app2/src/storage.rs` содержит **65** записей.
-- Реализованы 63–65: `space_view`, `space_selection`, индекс журнала.
-- 66–68 — canonical identity, 69 — personalization, 70 — audio analysis,
-  71 — `media.local-search`, 72 — `media.video-library`.
-- 71 подготовлена в `storage/local_search.rs`, но **не добавлена** в
-  `MIGRATIONS`; 72 описана в `video/schema.rs`, но **не добавлена**.
-- Порядок append-only: новые записи добавляются только после 66–70 и только
-  MAIN LEAD. Повторные номера и изменения применённых миграций запрещены.
+- `MIGRATIONS` в `app2/src/storage.rs` содержит **67** записей; версия профиля —
+  67.
+- Реализованы 63–65: `space_view`, `space_selection`, индекс журнала; **66** —
+  FTS5 `local_track_search` (+trigram, триггеры); **67** — таблицы видеокаталога.
+- Резервы сдвинуты: 68–70 — canonical identity, 71 — personalization
+  (`listening_outbox`), 72 — audio analysis (`media.madok-wave`), 73–79 —
+  `media.device-sync` (ADR-019, proposed).
+- Перераспределение 2026-12-07: ни один номер 66–72 не был применён ни к одному
+  сохранённому профилю (максимум — 65), технических зависимостей между
+  контрактами нет, поэтому Search и Video заняли 66/67 по готовности.
+  Применённые 1–65 не изменялись; пустых заглушек нет.
+- Порядок append-only сохраняется: новые записи добавляет только MAIN LEAD
+  после согласования номера.
 
 ## Статусы направлений
 
@@ -76,7 +84,7 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
 | MusicScope core | TIM-67 | In Review; код 64/65 влит | нативная оконная приёмка |
 | Backup & Sync | TIM-107, TIM-61, TIM-140 | In Review; PR #103 (`wave/integration-2026-12-07d`) | GUI-страница, target/LAN |
 | Audio Engine | TIM-58, TIM-93, TIM-94 | In Review; PR #102 влит в main | аппаратный exclusive/bit-perfect, UX профилей, визуализация |
-| Video | TIM-59 → TIM-80/81/110 | In Review; модель и ADR-018 слиты в PR #102 | миграция 72, экраны, провайдеры, плеерные функции |
+| Video | TIM-59 → TIM-80/81/110 | In Review; модель и ADR-018 слиты в PR #102 | миграция 67, экраны, провайдеры, плеерные функции |
 | Search & Cache | TIM-57, TIM-92 | In Review; код слит в PR #102 | живой поиск, release/FTS5 100k, Ctrl+K, хранение/офлайн, TIM-141 |
 | Beta | TIM-52, TIM-66, TIM-126 | TIM-52 Done; TIM-66 Backlog | TIM-176/TIM-180, release notes, кандидат, TIM-126 |
 | Остальные | TIM-71/73/133/143/27/31/50/142 | In Review/In Progress | см. карточки; без новых Done |
@@ -129,7 +137,7 @@ Windows x64.
 | Docs/comments | `cargo xtask quality --docs --comments` | 93 документа, комментариев нет |
 | Architecture/legacy/gui/security | `cargo xtask quality --architecture --legacy --gui --security` | pass; 0 уязвимостей, 10 разрешённых предупреждений |
 | Diff hygiene | `git diff --check` | pass |
-| Миграции | `MIGRATIONS` | 65 записей; 66–72 не добавлены |
+| Миграции | `MIGRATIONS` | 65 записей на базе `f04bb043`; 66–67 добавляются в волне `e` |
 
 Полный кроссплатформенный CI — на PR #102 (`wave/integration-2026-12-07c`)
 и на PR #103 (`wave/integration-2026-12-07d`) в `main`. Локальные прогоны
@@ -140,12 +148,12 @@ Windows x64.
 - `TIM-107`, `TIM-58`, `TIM-93`, `TIM-94`, `TIM-59`, `TIM-57`, `TIM-92`,
   `TIM-61`, `TIM-140` остаются `In Review`; `Done` — только после приёмки
   остатка, не по факту merge.
-- `TIM-80` остаётся `Backlog` до решения о слоте 72.
+- `TIM-80` остаётся `Backlog` до решения о слоте 67.
 - Ссылки на PR, merge SHA, проверки и сохранённый WIP добавить после merge.
 
 ## Следующие задачи
 
-1. Video: TIM-80 после решения по слоту 72, затем TIM-81/110, TIM-95/160/96/121.
+1. Video: TIM-80 после решения по слоту 67, затем TIM-81/110, TIM-95/160/96/121.
 2. Audio: TIM-108/109/158/159/120; аппаратная приёмка exclusive/bit-perfect.
 3. Search: TIM-78/79/156/141; release/FTS5 и живой поиск площадок.
 4. Backup: GUI-страница TIM-107, TIM-102/103/123/163 после ADR-019.

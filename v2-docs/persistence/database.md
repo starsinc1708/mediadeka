@@ -266,7 +266,7 @@ journal_mode = WAL;
 
 ## Резервирование миграций
 
-Текущая длина `MIGRATIONS` — 65. Номера резервируются до реализации, чтобы
+Текущая длина `MIGRATIONS` — 67. Номера резервируются до реализации, чтобы
 независимые контракты не занимали одну версию.
 
 | Версия | Владелец | Изменение | Статус |
@@ -274,36 +274,37 @@ journal_mode = WAL;
 | 63 | `media.musicscope-scope` | `space_view` | implemented |
 | 64 | `media.musicscope-scope` | `space_selection` (последний источник медиатеки) | implemented (TIM-67) |
 | 65 | `media.musicscope-scope` | индекс `listening_history(provider, profile_id, started DESC)` | implemented (TIM-67) |
-| 66–68 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
-| 69 | `media.personalization` | `listening_outbox` | proposed |
-| 70 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
-| 71 | `media.local-search` | FTS5 `local_track_search`, `local_track_search_fuzzy` и триггеры | prepared, не добавлена в `MIGRATIONS` |
-| 72 | `media.video-library` | `video_source`, `video_title`, `video_external_id`, `video_season`, `video_episode`, `video_item`, `video_match`, `video_merge`, `video_playback_state`, `video_watch_event`, `video_collection`, `video_collection_item` | specified (TIM-59), not added |
+| 66 | `media.local-search` | FTS5 `local_track_search`, `local_track_search_fuzzy` и триггеры | implemented |
+| 67 | `media.video-library` | `video_source`, `video_title`, `video_external_id`, `video_season`, `video_episode`, `video_item`, `video_match`, `video_merge`, `video_playback_state`, `video_watch_event`, `video_collection`, `video_collection_item` | implemented |
+| 68–70 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
+| 71 | `media.personalization` | `listening_outbox` | proposed |
+| 72 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
 
-Следующий незарезервированный номер — 73; номера 66–72 зарезервированы за
-указанными контрактами. Версия миграции — позиция в append-only реестре
-`MIGRATIONS`; реализованные 64–65 занимают следующие слоты после 63.
-Аудиоанализ TIM-56 использует таблицы `media.madok-wave` (70) и не вводит
-отдельную миграцию; дополнительные поля согласуются с владельцем 70.
-Расхождение 70/71 закрыто в интеграционной ревизии 2026-12-07: 70 остаётся
-за `media.madok-wave`, 71 — за `media.local-search`; ни одна из
-версий 66–72 не добавлена в `MIGRATIONS`. Текст миграции 71 подготовлен в
-`app2/src/storage/local_search.rs`, но не регистрируется, пока 66–70 не заняли
-свои позиции append-only массива. При появлении таблиц поиск переключается на
-FTS5 без изменения вызовов; до этого работает нормализованный fallback.
-Конкретная раскладка внутри 66–68
-фиксируется ADR-014 при реализации.
+Следующий незарезвированный номер — 73; 73–79 зарезервированы за
+`media.device-sync` ([ADR-019](../decisions/ADR-019-device-sync.md), proposed).
+Версия миграции — позиция в append-only реестре `MIGRATIONS`.
+
+Раскладка 66–72 изменена 2026-12-07 волной `wave/integration-2026-12-07e`:
+ни один номер из диапазона не был применён ни к одному сохранённому профилю
+(максимальная версия — 65), обязательных технических зависимостей между
+поиском, видео, canonical identity, personalization и аудиоанализом нет,
+поэтому резервы перераспределены в порядке фактической готовности. Search и
+Video получили 66 и 67 и добавлены в `MIGRATIONS`; остальные контракты
+сдвинулись на 68–72 без изменения их DDL. Применённые версии 1–65 не
+изменялись. Аудиоанализ TIM-56 использует таблицы `media.madok-wave` (72) и не
+вводит отдельную миграцию; дополнительные поля согласуются с владельцем 72.
+Конкретная раскладка внутри 68–70 фиксируется ADR-014 при реализации.
 Изменение резервирования фиксируется здесь и в затронутой спецификации одним
 коммитом.
 
-Модель видео реализована в `app2/src/video` (TIM-59); её таблицы и инварианты
-описаны в [видеомедиатеке](../media/video-library.md). Версия 72 остаётся
-`specified` и не добавлена в `MIGRATIONS`: append-only позиция не позволяет
-занять её раньше 66–71, поэтому
-`MIGRATIONS` содержит 65 записей, `PRAGMA user_version` равен 65, а
-видео-пути не вызывают хранилище. TIM-80 добавляет запись после согласования
-слота с MAIN LEAD. `local_video_resume` не расширяется и не перестраивается:
-новый слой использует тот же ключ возобновления.
+FTS5 компилируется в bundled-сборке `libsqlite3-sys`
+(`SQLITE_ENABLE_FTS5` включён по умолчанию); миграция 66 наполняет индекс из
+`local_playlist_track` и держит его триггерами, поэтому код поиска
+переключается на `local_track_search` без изменения вызовов. Модель видео
+реализована в `app2/src/video` (TIM-59); её таблицы и инварианты описаны в
+[видеомедиатеке](../media/video-library.md).
+`local_video_resume` не расширяется и не перестраивается: новый слой
+использует тот же ключ возобновления.
 
 ## Implementation
 

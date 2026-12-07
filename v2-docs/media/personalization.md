@@ -92,10 +92,10 @@ used_by: []
 | Единый контракт | `app2/src/integrations/personalization.rs`: `Listen`, `Feedback`, `Range`, `RemoteListen`, `StatsSnapshot`, `Capabilities`, `Error`, `Personalization` |
 | Чтения и импорт | `app2/src/integrations/listenbrainz.rs`: `Client::{lookup, stats, cf_recommendations, radio_by_artist, radio_by_tag, feedback, import, latest_import}` |
 | Модель очереди | `app2/src/integrations/personalization.rs`: `Outbox`, `OutboxEntry`, `backoff`; проект SQL `OUTBOX_MIGRATION` проверен на in-memory SQLite |
-| Миграция 69 | Не добавлена в `app2/src/storage.rs`; DDL зафиксирован в [реестре](../persistence/database.md#резервирование-миграций) |
+| Миграция 71 | Не добавлена в `app2/src/storage.rs`; DDL зафиксирован в [реестре](../persistence/database.md#резервирование-миграций) |
 
 Чтения ListenBrainz, обратная связь и модель очереди реализованы локально с
-loopback-фикстурами. Durable-хранилище очереди, миграция 69, исполнитель очереди,
+loopback-фикстурами. Durable-хранилище очереди, миграция 71, исполнитель очереди,
 UI согласия и подключение чтений к MusicScope остаются `proposed`.
 
 ## Контракт
@@ -284,7 +284,7 @@ stats в текущий контракт не входят.
 | Write-путь ListenBrainz | `app2/src/integrations/scrobble/listenbrainz.rs` — тонкий адаптер над общим клиентом |
 | Write-путь Last.fm | `app2/src/integrations/scrobble/audioscrobbler.rs` (существует) |
 | Контракт и модель очереди | `app2/src/integrations/personalization.rs` — реализованы локально |
-| Хранение очереди | `app2/src/storage/listening_outbox.rs` — proposed; миграция 69 не подключена |
+| Хранение очереди | `app2/src/storage/listening_outbox.rs` — proposed; миграция 71 не подключена |
 
 ## Durable outbox
 
@@ -331,7 +331,7 @@ CREATE INDEX listening_outbox_due ON listening_outbox(state, next_at, id);
 
 ### Миграция
 
-Очередь добавляется версией 69 по
+Очередь добавляется версией 71 по
 [реестру миграций](../persistence/database.md#резервирование-миграций):
 63 занята `space_view` (`media.musicscope-scope`), 64–65 — TIM-67, 66–68 —
 канонической идентичностью, 70 — audio analysis (`media.madok-wave`),
