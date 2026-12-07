@@ -17,8 +17,7 @@ sources:
 depends_on:
   - persistence.database
   - runtime.executors
-used_by:
-  - media.local-search
+used_by: []
 related:
   - decision.incremental-folder-index
 ---
@@ -80,11 +79,11 @@ pub(crate) fn apply_local_folder_changes(
 - `local_library_tracks` дедуплицирует пути в SQLite оконной функцией
   `ROW_NUMBER() OVER (PARTITION BY path ORDER BY added, playlist_id, ordinal)`
   и возвращает первое вхождение; ручной `HashSet` не участвует.
-- `local_library_matches(query, limit)` принимает разобранный `SearchQuery` и
-  объединяет варианты написания через `mediadeka_search_normalize` — NFKC,
-  диакритику, `ё → е`, `ї → і` и транслитерацию. При наличии FTS5-таблицы
-  используется `bm25`, иначе нормализованный `instr`; fuzzy-fallback ограничен
-  20 000 путей. Контракт и проверки — [поиск](local-search.md).
+- `local_library_matches(words, limit)` применяет к выборке те же слова,
+  что и поиск интерфейса, и ограничивает результат в SQL. Слова проходят
+  через `mediadeka_normalize` — детерминированную SQL-функцию над
+  `model::normalized`, поэтому регистронезависимый поиск, `ё → е` и
+  многословные запросы совпадают с индексом.
 - Windows watcher использует `ReadDirectoryChangesW` с буфером 64 KiB и
   возвращает абсолютные пути с типом изменения. Удаление и старое имя при
   переименовании передаются как `Removed`. Переполнение или ошибка сбрасывает

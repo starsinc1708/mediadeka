@@ -83,10 +83,8 @@ visual: localization
   Настольный интерфейс выбирает язык, а хранилище читает и записывает его тег.
   [Контракт локализации](../gui/localization.md).
 - `storage` не знает о GPUI. Поиск локальной медиатеки использует
-- `storage` не зависит от GPUI. Поиск локальной медиатеки использует
-  детерминированную SQL-функцию `mediadeka_search_normalize`; она вызывает
-  `model::normalized_search`, а идентичность по-прежнему использует
-  `mediadeka_normalize` и `model::normalized`.
+  детерминированную SQL-функцию `mediadeka_normalize`, которая вызывает
+  `model::normalized`; доменный словарь остаётся листом графа.
 - Один владелец общего механизма: HTTP — `providers::transport`,
   соединение — `storage::connection_lock`, материалы — `ui::fluid_glass`,
   идентификаторы и публичные адреса объектов — `model::reference`.
