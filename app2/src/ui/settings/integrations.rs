@@ -28,6 +28,22 @@ pub(in crate::ui) struct IntegrationControls {
 
 type PreferenceToggle = fn(&mut Preferences) -> &mut bool;
 const LINK_TAB_ORDERS: [isize; Service::ALL.len()] = [750, 760];
+
+fn lastfm_scrobble(preferences: &mut Preferences) -> &mut bool {
+    &mut preferences.consent_slot(Service::LastFm).scrobble
+}
+
+fn lastfm_now_playing(preferences: &mut Preferences) -> &mut bool {
+    &mut preferences.consent_slot(Service::LastFm).now_playing
+}
+
+fn listenbrainz_scrobble(preferences: &mut Preferences) -> &mut bool {
+    &mut preferences.consent_slot(Service::ListenBrainz).scrobble
+}
+
+fn listenbrainz_now_playing(preferences: &mut Preferences) -> &mut bool {
+    &mut preferences.consent_slot(Service::ListenBrainz).now_playing
+}
 const LISTENBRAINZ_SETTINGS: &str = "https://listenbrainz.org/settings/";
 
 impl IntegrationControls {
@@ -233,18 +249,29 @@ impl MainView {
         let glass = self.glass_controls(cx);
         let preferences = integrations.preferences();
         let order = LINK_TAB_ORDERS[service as usize];
-        let (prefix, name, enabled, change): (_, _, _, PreferenceToggle) = match service {
+        let (prefix, name, scrobble, now_playing, scrobble_change, now_playing_change): (
+            _,
+            _,
+            _,
+            _,
+            PreferenceToggle,
+            PreferenceToggle,
+        ) = match service {
             Service::LastFm => (
                 "settings-lastfm",
                 "Last.fm",
-                preferences.lastfm_enabled,
-                |preferences| &mut preferences.lastfm_enabled,
+                preferences.consent(Service::LastFm).scrobble,
+                preferences.consent(Service::LastFm).now_playing,
+                lastfm_scrobble,
+                lastfm_now_playing,
             ),
             Service::ListenBrainz => (
                 "settings-listenbrainz",
                 "ListenBrainz",
-                preferences.listenbrainz_enabled,
-                |preferences| &mut preferences.listenbrainz_enabled,
+                preferences.consent(Service::ListenBrainz).scrobble,
+                preferences.consent(Service::ListenBrainz).now_playing,
+                listenbrainz_scrobble,
+                listenbrainz_now_playing,
             ),
         };
         let account = integrations.account(service);
@@ -266,7 +293,7 @@ impl MainView {
             AccountStatus::Connected(_) => crate::tr!("settings.integration.connected").into(),
             AccountStatus::Failed(error) => error.clone(),
         };
-        let sending = match (enabled, connected) {
+        let sending = match (scrobble || now_playing, connected) {
             (true, true) => crate::tr!("settings.integration.sending"),
             (true, false) => crate::tr!("settings.integration.sending-after-connect"),
             (false, _) => crate::tr!("settings.integration.not-sending"),
@@ -280,9 +307,20 @@ impl MainView {
                     crate::trf!("settings.integration.scrobble-service", name),
                     order - 2,
                 ),
-                enabled,
+                scrobble,
                 interactive && !integrations.preferences_busy(),
-                change,
+                scrobble_change,
+                cx,
+            ))
+            .child(self.integration_switch(
+                (
+                    format!("{prefix}-now-playing"),
+                    crate::trf!("settings.integration.now-playing-service", name),
+                    order - 1,
+                ),
+                now_playing,
+                interactive && !integrations.preferences_busy(),
+                now_playing_change,
                 cx,
             ))
             .child(

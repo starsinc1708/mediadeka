@@ -10,6 +10,7 @@ use crate::storage::Store;
 
 use super::{
     AccountStatus, Service,
+    personalization::Consent,
     scrobble::{LastFmAccount, ListenBrainzAccount, Play},
 };
 
@@ -94,6 +95,7 @@ pub(crate) struct Row {
     pub account: Option<Account>,
     pub cancelled: Option<Arc<AtomicBool>>,
     permit: Option<Arc<AtomicBool>>,
+    consent: Consent,
     worker: Option<async_channel::Sender<Submission>>,
 }
 
@@ -105,6 +107,7 @@ impl Row {
             account: None,
             cancelled: None,
             permit: None,
+            consent: Consent::default(),
             worker: None,
         }
     }
@@ -132,8 +135,19 @@ impl Row {
         }
     }
 
+    pub(crate) fn set_consent(&mut self, consent: Consent) {
+        self.consent = consent;
+    }
+
     pub(super) fn enabled(&self) -> bool {
         self.permit.is_some()
+    }
+
+    pub(super) fn allows(&self, kind: Kind) -> bool {
+        match kind {
+            Kind::NowPlaying => self.consent.now_playing,
+            Kind::Scrobble => self.consent.scrobble,
+        }
     }
 
     pub(super) fn dispatch(
@@ -142,6 +156,9 @@ impl Row {
         play: &Play,
         deliveries: &async_channel::Sender<Delivery>,
     ) -> bool {
+        if !self.allows(kind) {
+            return false;
+        }
         let (Some(permit), Some(account)) = (&self.permit, &self.account) else {
             return false;
         };
@@ -201,6 +218,32 @@ impl Drop for Row {
         if let Some(cancelled) = self.cancelled.take() {
             cancelled.store(true, Ordering::Release);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn consent_gates_now_playing_and_scrobble_independently() {
+        let mut row = Row::new(Service::ListenBrainz);
+        assert!(!row.allows(Kind::NowPlaying));
+        assert!(!row.allows(Kind::Scrobble));
+
+        row.set_consent(Consent {
+            scrobble: true,
+            ..Consent::default()
+        });
+        assert!(!row.allows(Kind::NowPlaying));
+        assert!(row.allows(Kind::Scrobble));
+
+        row.set_consent(Consent {
+            now_playing: true,
+            ..Consent::default()
+        });
+        assert!(row.allows(Kind::NowPlaying));
+        assert!(!row.allows(Kind::Scrobble));
     }
 }
 

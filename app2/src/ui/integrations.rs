@@ -357,8 +357,9 @@ impl Integrations {
 
     fn apply_preferences(&mut self) {
         for row in &mut self.rows {
-            let enabled =
-                self.preferences.enabled(row.service) && row.status != AccountStatus::Loading;
+            let consent = self.preferences.consent(row.service);
+            let enabled = consent.sends_any() && row.status != AccountStatus::Loading;
+            row.set_consent(consent);
             row.set_enabled(enabled);
         }
         self.reconcile_playback();

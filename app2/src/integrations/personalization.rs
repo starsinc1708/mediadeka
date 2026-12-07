@@ -37,6 +37,12 @@ pub(crate) struct Consent {
     pub experimental: bool,
 }
 
+impl Consent {
+    pub(crate) fn sends_any(self) -> bool {
+        self.scrobble || self.now_playing
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Report {
     NowPlaying,
@@ -127,6 +133,14 @@ pub(crate) struct RemoteListen {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PlayingNow {
+    pub recording_mbid: Option<String>,
+    pub artist: String,
+    pub title: String,
+    pub release: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct StatsSnapshot {
     pub range: Range,
     pub updated_at: Option<i64>,
@@ -171,6 +185,7 @@ pub(crate) enum Error {
     InvalidResponse,
     Unsupported,
     ConsentRequired,
+    NotConnected,
     Full,
     Cancelled,
     Status(u16),
@@ -192,7 +207,7 @@ pub(crate) trait Personalization: Send + Sync {
         after: Option<i64>,
         count: u16,
         cancelled: &AtomicBool,
-    ) -> Result<Vec<RemoteListen>, Error>;
+    ) -> Result<Option<Vec<RemoteListen>>, Error>;
     fn stats(
         &self,
         user: &str,
@@ -616,13 +631,33 @@ mod tests {
     }
 
     #[test]
-    fn trait_surface_matches_the_documented_personalization_contract() {
-        let listen = listen();
-        let cancelled = AtomicBool::new(false);
-        assert_eq!(listen.key.generation, 7);
-        assert_eq!(Feedback::Love.id(), "love");
-        assert_eq!(Range::AllTime.id(), "all_time");
-        assert_eq!(ArtistType::Similar.id(), "similar");
-        assert!(!cancelled.load(std::sync::atomic::Ordering::Relaxed));
+    fn personalization_capabilities_and_unsupported_metadata_are_explicit() {
+        let client = crate::integrations::listenbrainz::Client::at("http://127.0.0.1:1", None);
+        let capabilities = Personalization::capabilities(&client);
+        assert!(capabilities.scrobble);
+        assert!(capabilities.now_playing);
+        assert!(capabilities.feedback);
+        assert!(capabilities.lookup);
+        assert!(capabilities.stats);
+        assert!(!capabilities.metadata);
+        assert_eq!(
+            Personalization::metadata(&client, &[], &AtomicBool::new(false)),
+            Err(Error::Unsupported)
+        );
+    }
+
+    #[test]
+    fn editing_consent_marks_disclosure_and_preserves_legacy_scrobble() {
+        let mut preferences = Preferences {
+            listenbrainz_enabled: true,
+            ..Preferences::default()
+        };
+        assert!(preferences.consent(Service::ListenBrainz).sends_any());
+        preferences.consent_slot(Service::ListenBrainz).now_playing = true;
+        let consent = preferences.consent(Service::ListenBrainz);
+        assert!(consent.scrobble);
+        assert!(consent.now_playing);
+        assert!(consent.sends_any());
+        assert_eq!(consent.disclosure, 1);
     }
 }
