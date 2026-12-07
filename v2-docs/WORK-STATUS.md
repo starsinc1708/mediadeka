@@ -61,7 +61,7 @@ MAIN LEAD. Владельцы направлений присылают пров
 | Источник | Ревизия | Что принято | Граница |
 | --- | --- | --- | --- |
 | Предыдущая волна | `425141a2` | MusicScope 64/65, ListenBrainz, canonical identity, taste profile, стабилизация, research/UX-документы, Beta-аудит | нативная приёмка и визуальная приёмка оставались открытыми |
-| TIM-62 (эта волна) | `e691713e`, `cdd3d2a1`, `6b6ba27f`, `5edaf147`, `02950b6e` | `SpaceSwitcher` в шапке медиатеки, `HomeSpace`/`HomeMode` на главной, ключи `space.*`, `HomeHeader`, обновлённые capture-сценарии, dependency fix | Pending, provider-агрегат, `--musicscope-ux` и полная матрица A01–A20 не закрыты; ревью исправлений ожидается |
+| TIM-62 (эта волна) | `e691713e`, `cdd3d2a1`, `6b6ba27f`, `5edaf147`, `02950b6e`, `bafc1333` | `SpaceSwitcher` в шапке медиатеки, `HomeSpace`/`HomeMode` на главной, ключи `space.*`, `HomeHeader`, обновлённые capture-сценарии, dependency fix; ревью `APPROVED` | Pending, provider-агрегат, `--musicscope-ux` и полная матрица A01–A20 не закрыты |
 
 ## Реестр миграций
 
@@ -109,6 +109,8 @@ Windows x64.
 | Capture-бинарник | `cargo build --locked --features capture --example capture-window` | pass |
 | Нативный сценарий | `capture-window --home ... combined-1920` | PARTIAL: кадры 1920/800/800@150 и A11y; provenance `binaryNotOlderThanCommit=false` |
 | Нативный сценарий | `capture-window --library-stage4 ... wide` | PASS: 1920×1080 и 800×400, 5 источников |
+| Нативный сценарий | `capture-window --shell ... --guest-routes-only` | PASS: меню пространства закрывается Escape, 1920 и 800 |
+| Полный CI | PR [#100](https://github.com/starsinc1708/mediadeka/pull/100) | ожидается Windows/Linux/macOS |
 | Docs/comments | `cargo xtask quality --docs --comments --architecture --legacy --gui --security` | pass |
 | Diff hygiene | `git diff --check` | pass |
 
@@ -129,8 +131,9 @@ Windows x64.
 `5edaf147`: активный профиль сохраняется, `All` считает общий итог, `Обзор` —
 кнопка вне `TabList`, счётчик остаётся в доступном имени, namespace
 `library-space-*`, скрипты и capture переведены на `home-space-*`.
-Повторное ревью `5edaf147` подтвердило B1–B5 и потребовало закрыть меню
-Escape в `shell/guest.rs`; исправление внесено после `5edaf147`. Известные
+Повторное ревью `5edaf147` потребовало закрыть меню Escape в `shell/guest.rs`;
+исправление и финальное подтверждение — `bafc1333`, вердикт `APPROVED`.
+PR — [#100](https://github.com/starsinc1708/mediadeka/pull/100). Известные
 остатки:
 
 - `Select` не поддерживает `Home`/`End`, `Alt+↓` и буквенный поиск из
