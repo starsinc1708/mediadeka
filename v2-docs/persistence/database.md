@@ -262,43 +262,6 @@ journal_mode = WAL;
 Изменение резервирования фиксируется здесь и в затронутой спецификации одним
 коммитом.
 
-## Предложение миграции 67: `listening_outbox`
-
-Владелец — `media.personalization`; версия 67 зарезервирована. SQL подготовлен
-и проверен на in-memory SQLite, но **не добавлен** в `MIGRATIONS` профиля и не
-меняет текущую схему. Подключение выполняется отдельным согласованным коммитом
-вместе с исполнителем очереди.
-
-```sql
-CREATE TABLE listening_outbox (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    service TEXT NOT NULL CHECK (service IN ('lastfm', 'listenbrainz')),
-    kind TEXT NOT NULL CHECK (kind IN ('scrobble', 'feedback')),
-    dedupe_key TEXT NOT NULL,
-    payload TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('pending', 'blocked')),
-    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-    next_at INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL,
-    UNIQUE (service, kind, dedupe_key)
-) STRICT;
-CREATE INDEX listening_outbox_due ON listening_outbox(state, next_at, id);
-```
-
-- `STRICT` и CHECK-ограничения не дают записать неизвестный сервис, вид или
-  состояние; `UNIQUE` делает повторную постановку идемпотентной.
-- `payload` — снимок музыкального минимума; пути, профили, токены и заголовки
-  запрещены контрактом [персонализации](../media/personalization.md#durable-outbox).
-- Исполнитель выбирает `pending` с `next_at <= now` по `(next_at, id)`;
-  индекс `listening_outbox_due` покрывает этот порядок.
-- Backfill не нужен: очередь начинается пустой. Откат — удалить таблицу;
-  профиль 67 на старой версии даёт `NewerVersion`.
-- Проверка DDL:
-  `app2/src/integrations/personalization.rs::tests::proposed_sql_enforces_deduplication_and_states`.
-- Модель состояний, backoff и лимит 10 000 строк живут в
-  `app2/src/integrations/personalization.rs`; `app2/src/storage/listening_outbox.rs`
-  остаётся `proposed`.
-
 ## Implementation
 
 - `app2/src/storage.rs`
