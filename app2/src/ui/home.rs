@@ -424,24 +424,12 @@ impl MainView {
     }
 
     pub(super) fn home_mode(&self, home: &crate::state::HomeView) -> HomeMode {
-        let service = self.service_home_supported(home);
-        let for_you = self.for_you_supported();
-        match self.home.modes.get(&self.home.space) {
-            Some(HomeMode::Overview) => HomeMode::Overview,
-            Some(HomeMode::Service) if service => HomeMode::Service,
-            Some(HomeMode::ForYou) if for_you => HomeMode::ForYou,
-            Some(_) => HomeMode::Overview,
-            None if self
-                .home
-                .space
-                .feed()
-                .is_some_and(|source| source.profile.is_some())
-                && service =>
-            {
-                HomeMode::Service
-            }
-            None => HomeMode::Overview,
-        }
+        resolve_home_mode(
+            self.home.modes.get(&self.home.space).copied(),
+            &self.home.space,
+            self.service_home_supported(home),
+            self.for_you_supported(),
+        )
     }
 
     pub(super) fn service_home_supported(&self, home: &crate::state::HomeView) -> bool {
@@ -500,6 +488,24 @@ fn openable(provider: ProviderId, item: &HomeItem) -> bool {
         )
 }
 
+fn resolve_home_mode(
+    stored: Option<HomeMode>,
+    space: &HomeSpace,
+    service: bool,
+    for_you: bool,
+) -> HomeMode {
+    match stored {
+        Some(HomeMode::Overview) => HomeMode::Overview,
+        Some(HomeMode::Service) if service => HomeMode::Service,
+        Some(HomeMode::ForYou) if for_you => HomeMode::ForYou,
+        Some(_) => HomeMode::Overview,
+        None if space.feed().is_some_and(|source| source.profile.is_some()) && service => {
+            HomeMode::Service
+        }
+        None => HomeMode::Overview,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -530,5 +536,48 @@ mod tests {
         assert_eq!(HomeMode::Service.label_key(), "home.service-home");
         assert_eq!(HomeMode::ForYou.label_key(), "home.for-you");
         assert_eq!(HomeMode::ALL.len(), 3);
+    }
+
+    #[test]
+    fn a_profile_defaults_to_service_home_and_all_defaults_to_overview() {
+        let profile = HomeSpace::Feed(source(ProviderId::Spotify, Some("main")));
+        assert_eq!(
+            resolve_home_mode(None, &profile, true, true),
+            HomeMode::Service
+        );
+        assert_eq!(
+            resolve_home_mode(None, &HomeSpace::All, true, true),
+            HomeMode::Overview
+        );
+        assert_eq!(
+            resolve_home_mode(None, &HomeSpace::Local, true, true),
+            HomeMode::Overview
+        );
+        assert_eq!(
+            resolve_home_mode(None, &profile, false, true),
+            HomeMode::Overview
+        );
+    }
+
+    #[test]
+    fn an_explicit_overview_survives_the_profile_default() {
+        let profile = HomeSpace::Feed(source(ProviderId::Spotify, Some("main")));
+        assert_eq!(
+            resolve_home_mode(Some(HomeMode::Overview), &profile, true, true),
+            HomeMode::Overview
+        );
+    }
+
+    #[test]
+    fn an_unavailable_mode_falls_back_to_overview() {
+        let profile = HomeSpace::Feed(source(ProviderId::Spotify, Some("main")));
+        assert_eq!(
+            resolve_home_mode(Some(HomeMode::Service), &profile, false, true),
+            HomeMode::Overview
+        );
+        assert_eq!(
+            resolve_home_mode(Some(HomeMode::ForYou), &HomeSpace::Local, true, false),
+            HomeMode::Overview
+        );
     }
 }
