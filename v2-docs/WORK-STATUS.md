@@ -90,7 +90,9 @@ TIM-46, TIM-47, TIM-48, TIM-49, TIM-63, TIM-72, TIM-83. Остальные ст�
   `C:\git\mediadeka-open-video`, target — `app2\target` этого worktree.
   Коммиты: `16b3ad81` (модель и контракты), `45d94dd9` (усиление прогресса
   и исполняемая схема), `8dc9bb27` (типизированные ID и профильная история),
-  следующий коммит — финальное ужесточение лимитов и DDL.
+  `0b2979ce` (финальное ужесточение лимитов и DDL). Ветка
+  `task/TIM-59-video-model` отправлена в `origin`; задачный PR не создан,
+  интеграцию ведёт MAIN LEAD.
 - TIM-59: реализованы `app2/src/video.rs` и подмодули `model`, `identity`,
   `progress`, `navigation`; существующий плеер использует чистый
   `file_resume_key` через адаптер чтения метаданных. Таблицы профиля,
@@ -108,13 +110,12 @@ TIM-46, TIM-47, TIM-48, TIM-49, TIM-63, TIM-72, TIM-83. Остальные ст�
   `cargo xtask quality --docs --comments --architecture` — 88 документов,
   комментариев нет, граф направлений pass. Нативные видео-сценарии
   остаются NOT VERIFIED.
-- Независимое ревью `45d94dd9`: `CHANGES_REQUESTED` по стабильным ID и
-  профилю истории. Исправление `8dc9bb27`: ID включают тип и родителя,
-  состояние и история профильные, DDL усилен; повторное ревью —
-  `APPROVED`. Остаточные non-blocking замечания закрыты следующим коммитом
-  (профильный лимит истории, интервал `watched_ms`, `PRAGMA foreign_keys`,
-  trim-ограничения, `VideoId::for_video`/`CollectionId::for_collection`).
-  Финальная ревизия требует быстрой сверки delta.
+- Независимое ревью: `45d94dd9` — `CHANGES_REQUESTED` по стабильным ID и
+  профилю истории; `8dc9bb27` закрыл блокеры и получил `APPROVED`;
+  `0b2979ce` закрыл остаточные non-blocking замечания (профильный лимит
+  истории, интервал `watched_ms`, `PRAGMA foreign_keys`, trim-ограничения,
+  `VideoId::for_video`/`CollectionId::for_collection`) и получил финальный
+  `APPROVED`. DDL в контракте побайтово совпадает с `video::MIGRATION`.
 - Открытый вопрос MAIN LEAD: слот миграции. Append-only позиция не
   позволяет занять 72 раньше 66–71; TIM-80 добавляет `video::MIGRATION`
   только после решения о слоте или перераспределении резервов.
