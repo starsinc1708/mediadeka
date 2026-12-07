@@ -200,11 +200,12 @@ DLNA MediaRenderer и 0 объявлений Google Cast. Mi Box возвращ�
 > требует решения о формате. Результаты: `v2-docs/quality/beta-release-readiness.md`
 > и `v2-docs/quality/external-acceptance.md`.
 
-Предлагаемые карточки: TIM-66 — решения по границам Beta и release notes;
-TIM-126 — приёмка после исправлений R4–R7; TIM-99/127/128/129/98/34 — остаются
-внешними и не блокируют Beta; TIM-39 — DLNA экспериментальный, Cast вне
-desktop Beta; TIM-143/144/145 — условные критерии качества, не заменяют
-обязательные R1–R13.
+Предлагаемые карточки: новая карточка «Лицензионная упаковка libmpv/FFmpeg
+для Windows и Linux» с блокировкой TIM-66 и владельцем Rust Developer;
+TIM-66 — решения по границам Beta и release notes; TIM-126 — приёмка после
+исправлений R4–R7; TIM-99/127/128/129/98/34 — остаются внешними и не
+блокируют Beta; TIM-39 — DLNA экспериментальный, Cast вне desktop Beta;
+TIM-143/144/145 — условные критерии качества, не заменяют обязательные R1–R13.
 
 ## Evidence
 
