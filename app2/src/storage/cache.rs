@@ -1,5 +1,3 @@
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -12,6 +10,7 @@ use crate::{
 
 use super::{Result, Store};
 
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct CacheUsage {
     pub audio_bytes: u64,
@@ -21,6 +20,7 @@ pub(crate) struct CacheUsage {
 }
 
 impl CacheUsage {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn total(self) -> u64 {
         self.audio_bytes
             .saturating_add(self.artwork_bytes)
@@ -29,6 +29,7 @@ impl CacheUsage {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TrackAvailability {
     Original,
@@ -39,6 +40,7 @@ pub(crate) enum TrackAvailability {
 }
 
 impl Store {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn cache_usage(&self) -> Result<CacheUsage> {
         let connection = self.connect()?;
         let audio_bytes: i64 = connection.query_row(
@@ -73,6 +75,7 @@ impl Store {
         })
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn track_availability(
         &self,
         playlist: &PlaylistKey,

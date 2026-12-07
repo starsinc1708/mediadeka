@@ -207,7 +207,8 @@ fuzzy-fallback; поиск каталога получил негативный 
 После их появления достаточно добавить одну запись в конец. Основной LEAD
 должен подтвердить владельца 71 (`media.local-search`) и порядок 66–70.
 
-Проверки коммита `7745db80`: `cargo fmt --all --check`, clippy
+Коммиты: `7745db80` (контракт, код, документы), `daf89b7d` (fuzzy-тест и
+замер 100 000 путей). Проверки: `cargo fmt --all --check`, clippy
 `--all-targets --features capture -D warnings`, `cargo xtask quality --docs
 --comments` (87 документов), целевые тесты `model::search`,
 `storage::local_search`, `storage::cache`, `music::search_cache`,

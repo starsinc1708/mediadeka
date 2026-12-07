@@ -87,7 +87,8 @@ impl SearchQuery {
     }
 
     pub(crate) fn fuzzy_score(&self, value: &str) -> Option<usize> {
-        let tokens = folded_words(value);
+        let index = index_text(value);
+        let tokens: Vec<&str> = index.split_whitespace().collect();
         if tokens.is_empty() {
             return None;
         }
@@ -316,5 +317,30 @@ mod tests {
             SearchQuery::parse("Ёлка").unwrap().key(),
             SearchQuery::parse("elka").unwrap().key()
         );
+    }
+
+    #[test]
+    fn ukrainian_i_and_query_limits_are_applied() {
+        assert_eq!(index_text("Їжак"), "іжак izhak");
+        let query = SearchQuery::parse("a b c d e f g h i j").unwrap();
+        assert_eq!(query.terms().count(), 8);
+        let long = SearchQuery::parse(&"x".repeat(80)).unwrap();
+        assert_eq!(
+            long.terms()
+                .next()
+                .unwrap()
+                .variants()
+                .next()
+                .unwrap()
+                .chars()
+                .count(),
+            64
+        );
+    }
+
+    #[test]
+    fn fuzzy_matching_accepts_latin_transliteration_of_cyrillic_text() {
+        let query = SearchQuery::parse("elkaa").unwrap();
+        assert_eq!(query.fuzzy_score("Ёлка"), Some(1));
     }
 }

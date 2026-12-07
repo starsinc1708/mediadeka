@@ -201,9 +201,9 @@ impl Store {
             (left.0, &left.1, left.2, &left.3).cmp(&(right.0, &right.1, right.2, &right.3))
         });
         let mut tracks = Vec::new();
-        for (_, _, playlist_id, path, _) in scored.into_iter().take(limit) {
+        for (_, _, _, path, _) in scored.into_iter().take(limit) {
             if let Some((id, track)) = self.local_library_track(&path)? {
-                tracks.push((playlist_id.min(id), track));
+                tracks.push((id, track));
             }
         }
         Ok(tracks)
@@ -223,7 +223,7 @@ fn fuzzy_expression(query: &SearchQuery) -> String {
     for term in query.terms() {
         let mut variants = Vec::new();
         for variant in term.variants() {
-            if variant.chars().count() < 3 {
+            if variant.chars().count() < 4 {
                 return String::new();
             }
             let mut deletions = vec![variant.to_owned()];
