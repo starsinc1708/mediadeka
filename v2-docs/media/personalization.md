@@ -4,6 +4,8 @@ status: proposed
 type: architecture
 sources:
   - app2/src/integrations.rs
+  - app2/src/integrations/personalization.rs
+  - app2/src/integrations/listenbrainz.rs
   - app2/src/integrations/playback.rs
   - app2/src/integrations/scrobble.rs
   - app2/src/integrations/scrobble/listenbrainz.rs
@@ -85,10 +87,16 @@ used_by: []
 | Локальная статистика | `app2/src/storage/listening_stats.rs`: `listening_stats_play.play_id`, `listening_stats_day`, `listening_stats_credit`; `app2/src/playback/worker/driver/listening.rs`: `play_id` = `{unix_nanos}-{pid}-{occurrence}` |
 | Локальные рекомендации | `app2/src/music/recommendations.rs`, `app2/src/music/station/recommendations.rs`: не используют персональные данные площадок |
 | Бюджет | `app2/src/providers/transport/budget.rs`: `Service::ListenBrainz` — 1 параллельно, 0 фоновых, 1 токен/с; `Service::LastFm` — 1/0/1 |
-| User-Agent | `app2/src/integrations/scrobble/listenbrainz.rs`: `CLIENT = "Mediadeka"` только в payload; `app2/src/providers/transport.rs`: `agent` заголовок `User-Agent` не задаёт |
+| User-Agent | `app2/src/integrations/listenbrainz.rs`: `USER_AGENT = Mediadeka/<version> ( contact )` на каждом запросе |
+| Согласие на диске | `app2/src/integrations.rs`: `Preferences.lastfm`/`listenbrainz: Consent`; `Preferences::consent` переносит legacy-флаг только в `scrobble` |
+| Единый контракт | `app2/src/integrations/personalization.rs`: `Listen`, `Feedback`, `Range`, `RemoteListen`, `StatsSnapshot`, `Capabilities`, `Error`, `Personalization` |
+| Чтения и импорт | `app2/src/integrations/listenbrainz.rs`: `Client::{lookup, stats, cf_recommendations, radio_by_artist, radio_by_tag, feedback, import, latest_import}` |
+| Модель очереди | `app2/src/integrations/personalization.rs`: `Outbox`, `OutboxEntry`, `backoff`; проект SQL `OUTBOX_MIGRATION` проверен на in-memory SQLite |
+| Миграция 67 | Не добавлена в `app2/src/storage.rs`; DDL зафиксирован в [реестре](../persistence/database.md#предложение-миграции-67-listening_outbox) |
 
-Чтения ListenBrainz, обратная связь, durable-очередь и единый контракт не
-реализованы. Ниже — `proposed`.
+Чтения ListenBrainz, обратная связь и модель очереди реализованы локально с
+loopback-фикстурами. Durable-хранилище очереди, миграция 67, исполнитель очереди,
+UI согласия и подключение чтений к MusicScope остаются `proposed`.
 
 ## Контракт
 
@@ -246,11 +254,11 @@ pub(crate) trait Personalization: Send + Sync {
 
 | Часть | Путь |
 |---|---|
-| Write-путь ListenBrainz | `app2/src/integrations/scrobble/listenbrainz.rs` (существует) |
+| Общий write/read-клиент ListenBrainz | `app2/src/integrations/listenbrainz.rs` — реализован локально |
+| Write-путь ListenBrainz | `app2/src/integrations/scrobble/listenbrainz.rs` — тонкий адаптер над общим клиентом |
 | Write-путь Last.fm | `app2/src/integrations/scrobble/audioscrobbler.rs` (существует) |
-| Read-клиент ListenBrainz | `app2/src/integrations/listenbrainz.rs` — proposed, по решению [ListenBrainz](../integrations/listenbrainz.md) |
-| Контракт и общая очередь | `app2/src/integrations/personalization/` — proposed |
-| Хранение очереди | `app2/src/storage/listening_outbox.rs` — proposed |
+| Контракт и модель очереди | `app2/src/integrations/personalization.rs` — реализованы локально |
+| Хранение очереди | `app2/src/storage/listening_outbox.rs` — proposed; миграция 67 не подключена |
 
 ## Durable outbox
 
@@ -270,7 +278,14 @@ CREATE TABLE listening_outbox (
     created_at INTEGER NOT NULL,
     UNIQUE (service, kind, dedupe_key)
 ) STRICT;
+CREATE INDEX listening_outbox_due ON listening_outbox(state, next_at, id);
 ```
+
+Модель `Outbox` реализована как чистый Rust-тип с тестами на дедупликацию,
+согласие, backoff, `blocked`/`unblock`, удаление по сервису и лимит 10 000.
+`OUTBOX_MIGRATION` проверяется на in-memory SQLite в
+`integrations::personalization::tests::proposed_sql_enforces_deduplication_and_states`;
+в `MIGRATIONS` профиля она не добавлена.
 
 - `dedupe_key` для scrobble — `{generation}-{started_at}`. Оба поля уже есть в
   `SoundStarted::generation` и `Play::at` (`integrations/playback.rs`,
@@ -367,16 +382,18 @@ pub(crate) struct Preferences {
 }
 ```
 
-- Поля `lastfm`/`listenbrainz` добавляются в существующую структуру
+- Поля `lastfm`/`listenbrainz` добавлены в существующую структуру
   `Preferences` (`app2/src/integrations.rs`); Discord и legacy-флаги не
   удаляются, поэтому JSON `listening_preferences`
   (`app2/src/storage/listening_integrations.rs`) остаётся совместимым.
   Отсутствующие поля читаются как `false`/`0`; `disclosure` хранится отдельно
   для каждого сервиса.
-- Одноразовая миграция при чтении: legacy `listenbrainz_enabled = true`
-  переносится в `listenbrainz.scrobble = true`, `disclosure = 0`;
-  `now_playing` остаётся `false` и требует нового согласия. До подтверждения
-  раскрытия отправка не начинается. Обратное преобразование не выполняется.
+- Одноразовая миграция при чтении реализована в `Preferences::consent`:
+  legacy `listenbrainz_enabled = true` при `disclosure = 0` даёт
+  `listenbrainz.scrobble = true`; `now_playing` остаётся `false` и требует
+  нового согласия. Явный `disclosure > 0` отменяет legacy-перенос. До
+  подтверждения раскрытия отправка не начинается. Обратное преобразование не
+  выполняется.
 - `scrobble` и `now_playing` независимы. Подключение аккаунта не включает
   отправку. Проверка токена не является согласием.
 - До первой постановки в очередь показывается раскрытие: данные публичны,
@@ -472,26 +489,32 @@ Cold start не должен показывать пустой экран как
 - Явный импорт локальной истории в сервис, если появится, остаётся отдельной
   командой и только ставит строки в очередь.
 
-## Проверки (proposed, loopback)
+## Проверки
 
-- Постановка scrobble создаёт одну строку; повторный вызов с тем же
-  `dedupe_key` не создаёт вторую.
-- Перезапуск профиля сохраняет `pending`; отправка повторяется с тем же
-  `listened_at` и payload.
-- `401/403` переводит строку в `blocked` и не теряет её; повторная авторизация
-  возвращает в `pending`.
-- `429` с `X-RateLimit-Reset-In` задаёт `next_at`; без заголовка — 30 с.
-- 400 удаляет строку; 5xx не удаляет.
-- `Consent.scrobble = false` не создаёт строку и не делает сетевой вызов;
-  `now_playing` при выключенном согласии не отправляется.
-- `submit` вызывается с `NonIdempotent`; второго HTTP-запроса при ошибке
-  транспорта нет.
-- Запрос без требуемого `User-Agent` отклоняется до сети.
-- `lookup`/`stats`/`metadata` не пишут в `listening_history` и
-  `listening_stats_*`.
-- `204` кэшируется как negative, а `200` заменяет снимок.
-- Experimental-вызов не выполняется при выключенном флаге; его ошибка не
-  меняет статус отправки.
+Реализованы локально:
+
+- `Outbox::enqueue` создаёт одну строку; повторный `dedupe_key` не создаёт
+  вторую, а отсутствие `Consent.scrobble` даёт `ConsentRequired`.
+- `Outbox::retry` применяет backoff 30 с → 2 мин → 10 мин → 1 ч → 6 ч и
+  учитывает `retry_at`; `block`/`unblock` сохраняют payload и строку.
+- `Outbox::complete` и `remove_service` удаляют только выбранные строки;
+  модель ограничена 10 000 строк и возвращает `Full`.
+- `OUTBOX_MIGRATION` на in-memory SQLite запрещает дубли
+  `(service, kind, dedupe_key)`, неизвестный сервис и `state = 'sent'`.
+- `Preferences::consent` переносит только legacy `scrobble`, сохраняет
+  `now_playing = false` и уважает явный `disclosure`.
+- Общий `Client` отправляет `NonIdempotent` для submit/import/feedback и
+  `Idempotent` для чтений; `401/403 → Revoked`, `400 → Rejected`,
+  `429 → RateLimited { retry_at }`, отмена — до сети.
+- `import` режет 1001 listen на батчи 1000 + 1 с сохранённым `listened_at`.
+- `lookup`, `stats`, CF, `lb-radio` и feedback проверены loopback-фикстурами;
+  `204` не выдаётся за ноль, MBID не синтезируется.
+- Запрос без `User-Agent` невозможно построить: заголовок задаёт каждый метод
+  клиента; тест проверяет его на проводе.
+
+Остаются `proposed`: перезапуск профиля с durable-таблицей, фоновый исполнитель
+очереди, кэш TTL, negative cache, experimental-gate в UI, подключение чтений к
+MusicScope и живой профиль ListenBrainz.
 
 ## NOT VERIFIED
 

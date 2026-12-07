@@ -4,6 +4,8 @@ status: proposed
 type: decision
 sources:
   - app2/src/integrations.rs
+  - app2/src/integrations/personalization.rs
+  - app2/src/integrations/listenbrainz.rs
   - app2/src/integrations/playback.rs
   - app2/src/integrations/scrobble/listenbrainz.rs
   - app2/src/integrations/submission.rs

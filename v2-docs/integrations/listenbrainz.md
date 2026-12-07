@@ -3,6 +3,8 @@ id: integrations.listenbrainz
 status: proposed
 type: architecture
 sources:
+  - app2/src/integrations/listenbrainz.rs
+  - app2/src/integrations/personalization.rs
   - app2/src/integrations/scrobble/listenbrainz.rs
   - app2/src/integrations/scrobble.rs
   - app2/src/integrations/submission.rs
@@ -37,11 +39,18 @@ used_by: []
 
 ## Состояние
 
-- Отправка реализована: `integrations::scrobble::listenbrainz`.
-- Чтение, импорт, радио и рекомендации не реализованы; контракт ниже —
-  `proposed`.
+- Отправка реализована: `integrations::scrobble::listenbrainz`; сборка listen и
+  HTTP-обмен вынесены в общий `integrations::listenbrainz::Client`.
+- Чтение, импорт, статистика, CF, радио, feedback и durable-модель очереди
+  реализованы локально с loopback-фикстурами. Миграция 67 и постоянный
+  исполнитель очереди остаются `proposed`.
 - Живые записи в ListenBrainz не проверялись: нет разрешённого тестового
   профиля. Проверены публичные чтения 2026-12-06 (см. «Живые пробы»).
+- Каждый запрос теперь несёт явный `User-Agent`; дефект G1 исправлен в общем
+  клиенте и проверяется тестом на заголовок.
+- `validation`, `submit`, `import`, `latest-import`, `user listens`,
+  `playing-now`, `listen-count`, `stats`, CF, `lb-radio` и feedback используют
+  один бюджет `Service::ListenBrainz` и `request_external`.
 
 ## Границы: API и аудио
 
@@ -79,17 +88,19 @@ used_by: []
   [HTTP-транспорта](http-transport.md); `submit-listens` —
   `Idempotency::NonIdempotent` и автоматически не повторяется.
 
-### Дефект User-Agent в текущей реализации
+### Дефект User-Agent: исправлено локально
 
 `providers::transport::agent` (`app2/src/providers/transport.rs`) не задаёт
-`User-Agent`; `listenbrainz.rs` также не добавляет заголовок. `ureq 3.5.2`
-(`app2/Cargo.toml`) по умолчанию отправляет `ureq/<version>`, что не
+`User-Agent`; прежний `listenbrainz.rs` также не добавлял заголовок. `ureq
+3.5.2` (`app2/Cargo.toml`) по умолчанию отправляет `ureq/<version>`, что не
 соответствует требуемому формату и не содержит контакта. Официальный
-инцидент показывает, что такие клиенты блокируются. Исправление: на каждом
-запросе ListenBrainz передавать
-`Mediadeka/<CARGO_PKG_VERSION> ( https://github.com/starsinc1708/mediadeka )`.
-Изменение на уровне общего агента нежелательно: оно затронет другие площадки.
-Фактическая блокировка Mediadeka не воспроизводилась — **NOT VERIFIED**.
+инцидент показывает, что такие клиенты блокируются.
+
+Общий клиент `integrations::listenbrainz::Client` задаёт на каждом запросе
+`User-Agent: Mediadeka/<CARGO_PKG_VERSION> ( https://github.com/starsinc1708/mediadeka )`
+и не меняет общий агент. Заголовок проверяется loopback-тестом
+`validation_sends_explicit_user_agent_and_token`. Фактическая блокировка
+Mediadeka на живом сервисе не воспроизводилась — **NOT VERIFIED**.
 
 ## Матрица endpoint
 
@@ -183,12 +194,18 @@ feedback. Токен даёт доступ только к данным свое
 
 | Факт | Путь и символ |
 |---|---|
-| База и имя клиента | `listenbrainz.rs`: `API`, `CLIENT` |
-| Проверка токена | `connect_at`: trim, ASCII-graphic, `GET /1/validate-token`, `Authorization: Token ..`, `Validation { valid, user_name }` |
-| Now playing | `ListenBrainzAccount::now_playing` → `submit("playing_now", ..)` |
-| Завершённое прослушивание | `ListenBrainzAccount::scrobble` → `submit("single", ..)` |
-| Отправка | `submit`: `POST /1/submit-listens`, `Submission`, `Idempotency::NonIdempotent` |
-| Ошибки | `check_status`: 401/403 → «токен отклонён», прочие non-2xx → `account.listenbrainz-status` |
+| База и имя клиента | `integrations/listenbrainz.rs`: `API`, `USER_AGENT`; `CLIENT = "Mediadeka"` в payload |
+| Проверка токена | `connect_at`: trim, ASCII-graphic, `Client::validate_token`, `GET /1/validate-token`, `Authorization: Token ..`, `Validation { valid, user_name }` |
+| Now playing | `ListenBrainzAccount::now_playing` → `Client::submit(Report::NowPlaying, ..)` → `submit("playing_now", ..)` |
+| Завершённое прослушивание | `ListenBrainzAccount::scrobble` → `Client::submit(Report::Scrobble, ..)` → `submit("single", ..)` |
+| Отправка | `Client::submit`: `POST /1/submit-listens`, `Idempotency::NonIdempotent`, `User-Agent`, `Authorization` |
+| Импорт | `Client::import`: батчи `MAX_IMPORT_BATCH = 1000`, `listen_type = import`, каждый listen с `listened_at` |
+| Чтение истории | `Client::lookup`: `GET /1/user/{u}/listens`, `count`, `min_ts`; MBID из `track_metadata.additional_info` |
+| Статистика | `Client::stats`: `GET /1/stats/user/{u}/recordings`, `204 → None`, `200 → StatsSnapshot` |
+| CF и радио | `Client::cf_recommendations`, `radio_by_artist`, `radio_by_tag`; `204` не выдаётся за пустой вкус |
+| Feedback | `Client::feedback` → `POST /1/recommendation/feedback/submit`; `recording_feedback` → `POST /1/feedback/recording-feedback` |
+| Лимиты | `Client`: `429` → `RateLimited { retry_at }` из `X-RateLimit-Reset-In`/`Retry-After`; ошибки типизированы `Error` |
+| Ошибки | `Client::status_error`: 401/403 → `Revoked`, 400 → `Rejected`, 429 → `RateLimited`, прочие non-2xx → `Status(u16)` |
 | Порог прослушивания | `Play::earned`: ≥30 с и (≥240 с или половина) |
 | Очередь | `submission::Row`, `QUEUE_CAPACITY = 16`, поток `mediadeka-listenbrainz`; очередь in-memory |
 | Настройка | `Preferences::listenbrainz_enabled`; `Service::ListenBrainz` |
@@ -206,15 +223,15 @@ feedback. Токен даёт доступ только к данным свое
 
 | № | Расхождение | Влияние | Решение |
 |---|---|---|---|
-| G1 | Нет `User-Agent` с контактом | Риск блокировки всего трафика LB | Добавить заголовок на каждом LB-запросе |
-| G2 | Очередь отправки in-memory, 16 слотов, без повтора | Прослушивания теряются offline и при переполнении | Durable outbox с идемпотентным повтором той же записи |
-| G3 | Нет `import` и `latest-import` | Нельзя перенести локальную историю | Явный одноразовый импорт, батчи ≤1000 |
-| G4 | Нет чтения истории/статистики/CF/радио | Нет рекомендаций и статистики LB | Read-клиент и кэш (proposed) |
+| G1 | Нет `User-Agent` с контактом | Риск блокировки всего трафика LB | Исправлено: заголовок на каждом LB-запросе, тест на фикстуре |
+| G2 | Очередь отправки in-memory, 16 слотов, без повтора | Прослушивания теряются offline и при переполнении | Модель durable outbox и проект SQL готовы; миграция 67 и исполнитель `proposed` |
+| G3 | Нет `import` и `latest-import` | Нельзя перенести локальную историю | `Client::import` и `latest-import` реализованы локально; явная команда UI не подключена |
+| G4 | Нет чтения истории/статистики/CF/радио | Нет рекомендаций и статистики LB | Read-клиент реализован; кэш и подключение к UI `proposed` |
 | G5 | Нет раскрытия публичности и согласия | Пользователь публикует историю, не зная этого | Consent gate до первой отправки |
 | G6 | Нет MBID/`music_service`/версий | Хуже сопоставление, возможны дубли | Передавать доступные MBID и провайдера |
 | G7 | Нет `return_msid`, нет удаления | Нельзя удалить конкретный listen из приложения | Хранить msid или искать по `listened_at` |
-| G8 | `429` не использует `X-RateLimit-Reset-In` | Неточная пауза, плохой UX | Читать заголовки в read/write слое |
-| G9 | Один переключатель на now playing и scrobble | Публикация «сейчас играет» не отделена | Два независимых согласия |
+| G8 | `429` не использует `X-RateLimit-Reset-In` | Неточная пауза, плохой UX | `Client` читает `X-RateLimit-Reset-In`/`Retry-After`; outbox использует `retry_at` |
+| G9 | Один переключатель на now playing и scrobble | Публикация «сейчас играет» не отделена | `Preferences.listenbrainz: Consent` и legacy-перенос только в `scrobble`; UI нового согласия `proposed` |
 | G10 | Живые тесты только `#[ignore]` | Нет доказательств на реальном сервисе | Разрешённый тестовый профиль |
 
 ## Решение адаптера (ADR-подобное)
@@ -387,17 +404,27 @@ Cold start:
 - `integrations::tests::windows::windows_shared_queue_submits_only_audible_listens_to_both_services`
   — `#[ignore]`, требует libmpv/WASAPI и аудиофикстуру.
 
-Предлагаемые fixture (loopback, без сети):
+Реализованные loopback-проверки `integrations::listenbrainz::tests`:
 
-- `validate-token`: `200 {"valid":true}` и `200 {"valid":false}`;
-- `submit-listens`: `200`, `400`, `401`, `429` с `X-RateLimit-Reset-In`,
-  `503`; проверка отсутствия второго запроса при `NonIdempotent`;
-- `user-listens`: две страницы по `max_ts`, пустой `payload`;
-- `stats`: `200` и `204`;
-- `cf`: `200` со списком MBID и `204`;
-- `lb-radio`: полный набор параметров `200`, отсутствие `mode` → `400`;
-- `explore-lb-radio`: `401` без токена;
-- `export`: `waiting → completed`, запрет второго pending.
+- `validation_sends_explicit_user_agent_and_token` — `User-Agent`, `Token`,
+  `valid`/`user_name`;
+- `now_playing_omits_the_timestamp_and_scrobble_keeps_it` — payload, MBID,
+  `music_service`, отсутствие `listened_at` у now playing;
+- `import_splits_payloads_and_keeps_every_timestamp` — 1001 listen, два запроса,
+  `listen_type = import`, сохранённый `listened_at`;
+- `authentication_failure_is_reported_as_revoked` — `401`;
+- `rate_limit_uses_the_reset_header_without_waiting` — `429` и
+  `X-RateLimit-Reset-In`;
+- `history_lookup_reads_a_page_and_encodes_the_user` — путь, `count`, `min_ts`,
+  MBID;
+- `stats_distinguish_not_computed_from_empty_data` — `204 → None`, `200` строки;
+- `recommendations_and_radio_keep_only_known_identifiers` — CF, `lb-radio`
+  artist/tag;
+- `feedback_is_a_write_with_the_selected_rating` — оба feedback endpoint;
+- `cancellation_is_reported_before_any_wire_request` — отмена до сети.
+
+Остаются `proposed`: страницы `user-listens` по `max_ts`, `explore/lb-radio`,
+export, удаление listen и живой профиль.
 
 ## NOT VERIFIED
 
@@ -449,6 +476,7 @@ Cold start:
 
 ## Связи
 
+- [Персонализация](../media/personalization.md) — единый контракт и очередь.
 - [Контракт провайдеров](provider-contract.md) — LB не провайдер аудио.
 - [HTTP-транспорт](http-transport.md) — бюджет, cooldown, повтор.
 - [Учётные данные](../security/credentials.md) — vault и `credential_ref`.

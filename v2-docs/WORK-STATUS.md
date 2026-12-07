@@ -51,6 +51,26 @@ PR и GitHub Issues и здесь не дублируется.
 
 ## Активные направления
 
+- TIM-71/TIM-72 ListenBrainz — ветка `task/TIM-71-72-listenbrainz`, worktree
+  `.../wave-listenbrainz`, база `eb3cfe4f`. Реализованы локально: общий
+  `integrations::listenbrainz::Client` (auth, submit, import, latest-import,
+  history lookup, playing-now, listen-count, stats, CF, lb-radio, feedback)
+  с явным `User-Agent`, типизированными ошибками и loopback-тестами; контракт
+  `media.personalization` и модель `Outbox` (dedupe, consent, backoff,
+  blocked/unblock, лимит 10 000) в `integrations::personalization`; проект SQL
+  миграции 67 проверен на in-memory SQLite. `Preferences` получил
+  `lastfm`/`listenbrainz: Consent` с legacy-переносом только в `scrobble`.
+  Изменены `app2/src/integrations.rs`,
+  `app2/src/integrations/scrobble/listenbrainz.rs`, новые
+  `app2/src/integrations/listenbrainz.rs` и `personalization.rs`, а также
+  `v2-docs/integrations/listenbrainz.md`, `v2-docs/media/personalization.md`,
+  `v2-docs/persistence/database.md`. Проверки: `cargo fmt --check`, целевые
+  lib-тесты personalization (8), listenbrainz (10), scrobble (5),
+  integrations (2, 1 ignored), `cargo xtask quality --docs --comments`.
+  Открыто: миграция 67 в `storage.rs` и исполнитель очереди (нужно отдельное
+  согласование с `media.personalization`), UI согласия, кэш/TTL, подключение
+  чтений к рекомендациям и MusicScope, живой профиль ListenBrainz (внешний
+  блокер). `TIM-71`/`TIM-72` не закрывать.
 - TIM-67 «MusicScope и независимое состояние пространства» — PR #96 слит
   (`4b3c50b2`), независимое ревью APPROVED. Реализованы `SpaceSupport`,
   `SpaceCapabilities`, `ActiveSession::scope`/`space_capabilities`,
