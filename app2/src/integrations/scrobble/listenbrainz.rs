@@ -95,6 +95,7 @@ fn error_message(error: Error) -> String {
     match error {
         Error::Network => crate::tr!("account.listenbrainz-offline").into(),
         Error::Revoked => crate::tr!("account.listenbrainz-token-refused").into(),
+        Error::NotConnected => crate::tr!("account.listenbrainz-token-required").into(),
         Error::Cancelled => crate::tr!("account.cancelled-action").into(),
         Error::InvalidResponse | Error::Unsupported | Error::ConsentRequired | Error::Full => {
             crate::tr!("account.listenbrainz-unexpected").into()

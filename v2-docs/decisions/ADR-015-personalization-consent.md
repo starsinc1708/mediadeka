@@ -74,6 +74,12 @@ used_by: []
 6. **Аудио не входит в контракт.** `Personalization` возвращает MBID и
    метаданные, но не поток, не `origin_url` и не байты.
 
+Состояние реализации: согласие хранится в `Preferences`, применяется в
+`submission::Row` для scrobble и now playing и показывается двумя
+переключателями в настройках; legacy-флаг мигрирует только в scrobble.
+`remote_reads` и `experimental` сохранены в модели, но их runtime-gate чтений
+и UI остаются follow-up. Durable outbox и миграция 69 остаются proposal.
+
 ## Альтернативы
 
 - **Оставить очередь в памяти.** Отклонено: offline и перезапуск теряют

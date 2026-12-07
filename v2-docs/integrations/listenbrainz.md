@@ -196,28 +196,33 @@ feedback. Токен даёт доступ только к данным свое
 |---|---|
 | База и имя клиента | `integrations/listenbrainz.rs`: `API`, `USER_AGENT`; `CLIENT = "Mediadeka"` в payload |
 | Проверка токена | `connect_at`: trim, ASCII-graphic, `Client::validate_token`, `GET /1/validate-token`, `Authorization: Token ..`, `Validation { valid, user_name }` |
-| Now playing | `ListenBrainzAccount::now_playing` → `Client::submit(Report::NowPlaying, ..)` → `submit("playing_now", ..)` |
+| Now playing | `ListenBrainzAccount::now_playing` → `Client::submit(Report::NowPlaying, ..)`; ровно один listen, без `listened_at` |
 | Завершённое прослушивание | `ListenBrainzAccount::scrobble` → `Client::submit(Report::Scrobble, ..)` → `submit("single", ..)` |
 | Отправка | `Client::submit`: `POST /1/submit-listens`, `Idempotency::NonIdempotent`, `User-Agent`, `Authorization` |
-| Импорт | `Client::import`: батчи `MAX_IMPORT_BATCH = 1000`, `listen_type = import`, каждый listen с `listened_at` |
-| Чтение истории | `Client::lookup`: `GET /1/user/{u}/listens`, `count`, `min_ts`; MBID из `track_metadata.additional_info` |
-| Статистика | `Client::stats`: `GET /1/stats/user/{u}/recordings`, `204 → None`, `200 → StatsSnapshot` |
-| CF и радио | `Client::cf_recommendations`, `radio_by_artist`, `radio_by_tag`; `204` не выдаётся за пустой вкус |
+| Импорт | `Client::import`: батчи `MAX_IMPORT_BATCH = 1000`, `listen_type = import`, каждый listen с `listened_at`; без токена `NotConnected` |
+| latest-import | `Client::latest_import` (public GET), `Client::set_latest_import` (token POST) |
+| Чтение истории | `Client::lookup`: `GET /1/user/{u}/listens`, `count`, `min_ts`; MBID из `track_metadata.additional_info`; listen без `listened_at` отбрасывается |
+| Playing now / count | `Client::playing_now → Option<PlayingNow>`, `Client::listen_count`; публичные запросы без `Authorization` |
+| Статистика | `Client::stats`: только `GET /1/stats/user/{u}/recordings`, `204 → None`, `200 → StatsSnapshot`; `artist_name` не подменяет `recording_name` |
+| CF и радио | `Client::cf_recommendations`, `radio_by_artist`, `radio_by_tag`; `204 → None`, `200` пустой список — валидные данные |
 | Feedback | `Client::feedback` → `POST /1/recommendation/feedback/submit`; `recording_feedback` → `POST /1/feedback/recording-feedback` |
-| Лимиты | `Client`: `429` → `RateLimited { retry_at }` из `X-RateLimit-Reset-In`/`Retry-After`; ошибки типизированы `Error` |
-| Ошибки | `Client::status_error`: 401/403 → `Revoked`, 400 → `Rejected`, 429 → `RateLimited`, прочие non-2xx → `Status(u16)` |
+| Лимиты | `Client`: `429` → `RateLimited { retry_at }` из `X-RateLimit-Reset-In`/`Retry-After` (число или HTTP-date); публичные чтения не шлют `Authorization` |
+| Ошибки | `Client::status_error`: 401/403 → `Revoked`, 400 → `Rejected`, 429 → `RateLimited`, прочие non-2xx → `Status(u16)`; отсутствие токена → `NotConnected` |
+| Согласие | `submission::Row` хранит `Consent`; `allows(NowPlaying/Scrobble)` гейтит отправку; scrobble не зависит от now playing |
 | Порог прослушивания | `Play::earned`: ≥30 с и (≥240 с или половина) |
 | Очередь | `submission::Row`, `QUEUE_CAPACITY = 16`, поток `mediadeka-listenbrainz`; очередь in-memory |
-| Настройка | `Preferences::listenbrainz_enabled`; `Service::ListenBrainz` |
+| Настройка | `Preferences.listenbrainz: Consent`, legacy `listenbrainz_enabled` → только `scrobble`; UI: два переключателя (scrobble/now playing) |
 | Хранение | `listening_connection(service, credential_ref)`, JSON аккаунта в vault; `security.credentials` |
-| UI | `settings-listenbrainz-token`, ссылка на `https://listenbrainz.org/settings/`, `connect_listenbrainz` |
+| UI | `settings-listenbrainz-token`, `settings-listenbrainz-enabled`, `settings-listenbrainz-now-playing`, ссылка на `https://listenbrainz.org/settings/`, `connect_listenbrainz` |
 | Бюджет | `budget.rs`: `Service::ListenBrainz` — 1/0/1/1 |
-| Тесты | `listenbrainz_validates_and_sends_only_credited_listens_with_a_timestamp`, `protocol_errors_do_not_expose_server_echoes`; `windows_shared_queue_submits_only_audible_listens_to_both_services` (`#[ignore]`) |
+| Тесты | `validation_sends_explicit_user_agent_and_token`, `not_computed_is_not_an_empty_taste`, `empty_public_page_is_valid_data_not_an_error`, `http_errors_are_typed`, `retry_after_accepts_seconds_and_http_date`, `latest_import_and_listen_count_use_public_reads`, `playing_now_returns_metadata_without_a_timestamp`, `import_requires_a_connection_and_honours_cancellation`, `playing_now_accepts_exactly_one_listen`, `a_missing_token_is_not_connected_not_revoked`; `windows_shared_queue...` (`#[ignore]`) |
 
 Продуктовая рамка уже зафиксирована: токен, отсутствие каталога,
 скроббл/now playing, credentials в Windows Credential Manager
 (`v2-docs/SPEC.md` §5.7; `docs/AUDIT-2026-12-01.md`, матрица площадок).
-Фактическая область реализации — только отправка; чтения нет.
+Фактическая область: отправка и чтения/импорт/статистика/CF/радио/feedback
+реализованы локально с loopback-фикстурами. Живой профиль и привязка чтений к
+UI остаются непроверенными/proposed.
 
 ## Расхождения и решения
 
@@ -227,11 +232,11 @@ feedback. Токен даёт доступ только к данным свое
 | G2 | Очередь отправки in-memory, 16 слотов, без повтора | Прослушивания теряются offline и при переполнении | Модель durable outbox и проект SQL готовы; миграция 69 и исполнитель `proposed` |
 | G3 | Нет `import` и `latest-import` | Нельзя перенести локальную историю | `Client::import` и `latest-import` реализованы локально; явная команда UI не подключена |
 | G4 | Нет чтения истории/статистики/CF/радио | Нет рекомендаций и статистики LB | Read-клиент реализован; кэш и подключение к UI `proposed` |
-| G5 | Нет раскрытия публичности и согласия | Пользователь публикует историю, не зная этого | Consent gate до первой отправки |
+| G5 | Нет раскрытия публичности и согласия | Пользователь публикует историю, не зная этого | `Consent` применяется в `Row`, есть отдельные переключатели; полный текст раскрытия/`disclosure` UI — follow-up |
 | G6 | Нет MBID/`music_service`/версий | Хуже сопоставление, возможны дубли | Передавать доступные MBID и провайдера |
 | G7 | Нет `return_msid`, нет удаления | Нельзя удалить конкретный listen из приложения | Хранить msid или искать по `listened_at` |
 | G8 | `429` не использует `X-RateLimit-Reset-In` | Неточная пауза, плохой UX | `Client` читает `X-RateLimit-Reset-In`/`Retry-After`; outbox использует `retry_at` |
-| G9 | Один переключатель на now playing и scrobble | Публикация «сейчас играет» не отделена | `Preferences.listenbrainz: Consent` и legacy-перенос только в `scrobble`; UI нового согласия `proposed` |
+| G9 | Один переключатель на now playing и scrobble | Публикация «сейчас играет» не отделена | Два переключателя и `Consent`; legacy-флаг мигрирует только в `scrobble` |
 | G10 | Живые тесты только `#[ignore]` | Нет доказательств на реальном сервисе | Разрешённый тестовый профиль |
 
 ## Решение адаптера (ADR-подобное)
@@ -413,13 +418,26 @@ Cold start:
 - `import_splits_payloads_and_keeps_every_timestamp` — 1001 listen, два запроса,
   `listen_type = import`, сохранённый `listened_at`;
 - `authentication_failure_is_reported_as_revoked` — `401`;
+- `http_errors_are_typed` — `403 → Revoked`, `400 → Rejected`,
+  `503 → Status(503)`;
 - `rate_limit_uses_the_reset_header_without_waiting` — `429` и
   `X-RateLimit-Reset-In`;
+- `retry_after_accepts_seconds_and_http_date` — число и HTTP-date;
 - `history_lookup_reads_a_page_and_encodes_the_user` — путь, `count`, `min_ts`,
-  MBID;
-- `stats_distinguish_not_computed_from_empty_data` — `204 → None`, `200` строки;
+  MBID, listen без метки отброшен, публичное чтение без `Authorization`;
+- `not_computed_is_not_an_empty_taste` — CF/radio/lookup `204 → None`;
+- `empty_public_page_is_valid_data_not_an_error` — `200` пустая страница;
+- `stats_distinguish_not_computed_from_empty_data` — `204 → None`, `200` строки,
+  `artist_name` не подменяет `recording_name`;
 - `recommendations_and_radio_keep_only_known_identifiers` — CF, `lb-radio`
   artist/tag;
+- `latest_import_and_listen_count_use_public_reads` — GET без токена, POST с
+  токеном;
+- `playing_now_returns_metadata_without_a_timestamp` — `PlayingNow`;
+- `import_requires_a_connection_and_honours_cancellation` — `NotConnected`,
+  `Cancelled`;
+- `playing_now_accepts_exactly_one_listen` — второй listen отклонён;
+- `a_missing_token_is_not_connected_not_revoked` — `NotConnected`;
 - `feedback_is_a_write_with_the_selected_rating` — оба feedback endpoint;
 - `cancellation_is_reported_before_any_wire_request` — отмена до сети.
 

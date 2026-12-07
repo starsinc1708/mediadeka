@@ -22,8 +22,8 @@ use crate::providers::{
 };
 
 use super::personalization::{
-    ArtistType, Capabilities, Error, Feedback, Listen, Personalization, Range, RecordingMetadata,
-    RemoteListen, Report, StatsRow, StatsSnapshot,
+    ArtistType, Capabilities, Error, Feedback, Listen, Personalization, PlayingNow, Range,
+    RecordingMetadata, RemoteListen, Report, StatsRow, StatsSnapshot,
 };
 
 pub(crate) const API: &str = "https://api.listenbrainz.org";
@@ -37,10 +37,20 @@ const CLIENT: &str = "Mediadeka";
 const RESPONSE_LIMIT: u64 = 8 * 1024 * 1024;
 const DEFAULT_STATS_COUNT: u16 = 100;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct Client {
     token: Option<String>,
     api: String,
+}
+
+impl std::fmt::Debug for Client {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Client")
+            .field("token", &self.token.as_ref().map(|_| "[redacted]"))
+            .field("api", &self.api)
+            .finish()
+    }
 }
 
 impl Client {
@@ -73,17 +83,28 @@ impl Client {
         listens: &[Listen],
         cancelled: Option<&AtomicBool>,
     ) -> Result<(), Error> {
+        if report == Report::NowPlaying && listens.len() != 1 {
+            return Err(Error::Rejected);
+        }
         if listens.is_empty() {
             return Ok(());
         }
-        let (listen_type, timed) = match report {
-            Report::NowPlaying => ("playing_now", false),
-            Report::Scrobble => ("single", true),
+        let payload = match report {
+            Report::NowPlaying => {
+                let [listen] = listens else {
+                    return Err(Error::Rejected);
+                };
+                vec![listen_json(listen, false)]
+            }
+            Report::Scrobble => listens
+                .iter()
+                .map(|listen| listen_json(listen, true))
+                .collect::<Vec<_>>(),
         };
-        let payload = listens
-            .iter()
-            .map(|listen| listen_json(listen, timed))
-            .collect::<Vec<_>>();
+        let listen_type = match report {
+            Report::NowPlaying => "playing_now",
+            Report::Scrobble => "single",
+        };
         self.post_json(
             "/1/submit-listens",
             &json!({ "listen_type": listen_type, "payload": payload }),
@@ -98,7 +119,7 @@ impl Client {
         cancelled: Option<&AtomicBool>,
     ) -> Result<usize, Error> {
         if self.token.is_none() {
-            return Err(Error::Revoked);
+            return Err(Error::NotConnected);
         }
         let mut sent = 0;
         for batch in listens.chunks(MAX_IMPORT_BATCH) {
@@ -157,18 +178,21 @@ impl Client {
         after: Option<i64>,
         count: u16,
         cancelled: Option<&AtomicBool>,
-    ) -> Result<Vec<RemoteListen>, Error> {
+    ) -> Result<Option<Vec<RemoteListen>>, Error> {
         let user = user_segment(user)?;
         let mut query = vec![("count", count.clamp(1, 1_000).to_string())];
         if let Some(after) = after {
             query.push(("min_ts", after.to_string()));
         }
         let value = self.get_json(&format!("/1/user/{user}/listens"), &query, false, cancelled)?;
+        if value.is_null() {
+            return Ok(None);
+        }
         let listens = value
             .pointer("/payload/listens")
             .and_then(Value::as_array)
             .ok_or(Error::InvalidResponse)?;
-        Ok(listens.iter().filter_map(remote_listen).collect())
+        Ok(Some(listens.iter().filter_map(remote_listen).collect()))
     }
 
     #[allow(dead_code)]
@@ -176,7 +200,7 @@ impl Client {
         &self,
         user: &str,
         cancelled: Option<&AtomicBool>,
-    ) -> Result<Option<RemoteListen>, Error> {
+    ) -> Result<Option<PlayingNow>, Error> {
         let user = user_segment(user)?;
         let value = self.get_json(
             &format!("/1/user/{user}/playing-now"),
@@ -184,11 +208,14 @@ impl Client {
             false,
             cancelled,
         )?;
+        if value.is_null() {
+            return Ok(None);
+        }
         let listens = value
             .pointer("/payload/listens")
             .and_then(Value::as_array)
             .ok_or(Error::InvalidResponse)?;
-        Ok(listens.first().and_then(remote_listen))
+        Ok(listens.first().and_then(playing_now_item))
     }
 
     #[allow(dead_code)]
@@ -248,7 +275,7 @@ impl Client {
         artist_type: ArtistType,
         count: u16,
         cancelled: Option<&AtomicBool>,
-    ) -> Result<Vec<(String, f64)>, Error> {
+    ) -> Result<Option<Vec<(String, f64)>>, Error> {
         let user = user_segment(user)?;
         let value = self.get_json(
             &format!("/1/cf/recommendation/user/{user}/recording"),
@@ -260,23 +287,25 @@ impl Client {
             cancelled,
         )?;
         if value.is_null() {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         let entries = value
             .pointer("/payload/mbids")
             .and_then(Value::as_array)
             .ok_or(Error::InvalidResponse)?;
-        Ok(entries
-            .iter()
-            .filter_map(|entry| {
-                let mbid = entry.get("recording_mbid")?.as_str()?.to_owned();
-                let score = entry
-                    .get("score")
-                    .and_then(Value::as_f64)
-                    .unwrap_or_default();
-                Some((mbid, score))
-            })
-            .collect())
+        Ok(Some(
+            entries
+                .iter()
+                .filter_map(|entry| {
+                    let mbid = entry.get("recording_mbid")?.as_str()?.to_owned();
+                    let score = entry
+                        .get("score")
+                        .and_then(Value::as_f64)
+                        .unwrap_or_default();
+                    Some((mbid, score))
+                })
+                .collect(),
+        ))
     }
 
     pub(crate) fn radio_by_artist(
@@ -284,7 +313,7 @@ impl Client {
         artist_mbid: &str,
         mode: &str,
         cancelled: Option<&AtomicBool>,
-    ) -> Result<Vec<RadioTrack>, Error> {
+    ) -> Result<Option<Vec<RadioTrack>>, Error> {
         let artist = user_segment(artist_mbid)?;
         let value = self.get_json(
             &format!("/1/lb-radio/artist/{artist}"),
@@ -298,28 +327,33 @@ impl Client {
             false,
             cancelled,
         )?;
+        if value.is_null() {
+            return Ok(None);
+        }
         let entries = value
             .get(artist_mbid)
             .and_then(Value::as_array)
             .or_else(|| value.as_array())
             .ok_or(Error::InvalidResponse)?;
-        Ok(entries
-            .iter()
-            .filter_map(|entry| {
-                Some(RadioTrack {
-                    recording_mbid: entry.get("recording_mbid")?.as_str()?.to_owned(),
-                    similar_artist_mbid: entry
-                        .get("similar_artist_mbid")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                    similar_artist_name: entry
-                        .get("similar_artist_name")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                    total_listen_count: entry.get("total_listen_count").and_then(Value::as_u64),
+        Ok(Some(
+            entries
+                .iter()
+                .filter_map(|entry| {
+                    Some(RadioTrack {
+                        recording_mbid: entry.get("recording_mbid")?.as_str()?.to_owned(),
+                        similar_artist_mbid: entry
+                            .get("similar_artist_mbid")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        similar_artist_name: entry
+                            .get("similar_artist_name")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        total_listen_count: entry.get("total_listen_count").and_then(Value::as_u64),
+                    })
                 })
-            })
-            .collect())
+                .collect(),
+        ))
     }
 
     pub(crate) fn radio_by_tag(
@@ -327,7 +361,7 @@ impl Client {
         tag: &str,
         count: u16,
         cancelled: Option<&AtomicBool>,
-    ) -> Result<Vec<RadioTag>, Error> {
+    ) -> Result<Option<Vec<RadioTag>>, Error> {
         let value = self.get_json(
             "/1/lb-radio/tags",
             &[
@@ -340,21 +374,26 @@ impl Client {
             false,
             cancelled,
         )?;
+        if value.is_null() {
+            return Ok(None);
+        }
         let entries = value.as_array().ok_or(Error::InvalidResponse)?;
-        Ok(entries
-            .iter()
-            .filter_map(|entry| {
-                Some(RadioTag {
-                    recording_mbid: entry.get("recording_mbid")?.as_str()?.to_owned(),
-                    percent: entry.get("percent").and_then(Value::as_f64),
-                    source: entry
-                        .get("source")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                    tag_count: entry.get("tag_count").and_then(Value::as_u64),
+        Ok(Some(
+            entries
+                .iter()
+                .filter_map(|entry| {
+                    Some(RadioTag {
+                        recording_mbid: entry.get("recording_mbid")?.as_str()?.to_owned(),
+                        percent: entry.get("percent").and_then(Value::as_f64),
+                        source: entry
+                            .get("source")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        tag_count: entry.get("tag_count").and_then(Value::as_u64),
+                    })
                 })
-            })
-            .collect())
+                .collect(),
+        ))
     }
 
     pub(crate) fn feedback(
@@ -396,10 +435,14 @@ impl Client {
         cancelled: Option<&AtomicBool>,
     ) -> Result<Value, Error> {
         if required_token && self.token.is_none() {
-            return Err(Error::Revoked);
+            return Err(Error::NotConnected);
         }
         let url = self.url(path, query);
-        let token = self.token.as_deref();
+        let token = if required_token {
+            self.token.as_deref()
+        } else {
+            None
+        };
         let mut response = request_external(
             TransportService::ListenBrainz,
             "ListenBrainz",
@@ -430,7 +473,7 @@ impl Client {
         cancelled: Option<&AtomicBool>,
     ) -> Result<Value, Error> {
         let Some(token) = self.token.as_deref() else {
-            return Err(Error::Revoked);
+            return Err(Error::NotConnected);
         };
         let url = self.url(path, &[]);
         let mut response = request_external(
@@ -501,7 +544,7 @@ impl Personalization for Client {
         after: Option<i64>,
         count: u16,
         cancelled: &AtomicBool,
-    ) -> Result<Vec<RemoteListen>, Error> {
+    ) -> Result<Option<Vec<RemoteListen>>, Error> {
         Client::lookup(self, user, after, count, Some(cancelled))
     }
 
@@ -575,6 +618,28 @@ fn listen_json(listen: &Listen, timed: bool) -> Value {
 }
 
 fn remote_listen(value: &Value) -> Option<RemoteListen> {
+    let listened_at = value.get("listened_at").and_then(Value::as_i64)?;
+    let (artist, title, recording_mbid, release) = metadata_fields(value)?;
+    Some(RemoteListen {
+        recording_mbid,
+        listened_at,
+        artist,
+        title,
+        release,
+    })
+}
+
+fn playing_now_item(value: &Value) -> Option<PlayingNow> {
+    let (artist, title, recording_mbid, release) = metadata_fields(value)?;
+    Some(PlayingNow {
+        recording_mbid,
+        artist,
+        title,
+        release,
+    })
+}
+
+fn metadata_fields(value: &Value) -> Option<(String, String, Option<String>, Option<String>)> {
     let metadata = value.get("track_metadata")?;
     let artist = metadata.get("artist_name")?.as_str()?.trim();
     let title = metadata.get("track_name")?.as_str()?.trim();
@@ -590,26 +655,17 @@ fn remote_listen(value: &Value) -> Option<RemoteListen> {
                 .and_then(Value::as_str)
         })
         .map(str::to_owned);
-    Some(RemoteListen {
-        recording_mbid,
-        listened_at: value
-            .get("listened_at")
-            .and_then(Value::as_i64)
-            .unwrap_or_default(),
-        artist: artist.to_owned(),
-        title: title.to_owned(),
-        release: metadata
-            .get("release_name")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-    })
+    let release = metadata
+        .get("release_name")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    Some((artist.to_owned(), title.to_owned(), recording_mbid, release))
 }
 
 fn stats_row(value: &Value) -> Option<StatsRow> {
     let name = value
         .get("recording_name")
         .or_else(|| value.get("track_name"))
-        .or_else(|| value.get("artist_name"))
         .and_then(Value::as_str)?
         .trim();
     if name.is_empty() {
@@ -661,12 +717,19 @@ fn status_error(response: &Response<Body>) -> Error {
 }
 
 fn retry_at(headers: &HeaderMap) -> Option<i64> {
-    let seconds = headers
+    let value = headers
         .get("x-ratelimit-reset-in")
         .or_else(|| headers.get(RETRY_AFTER))
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.trim().parse::<i64>().ok())?;
-    Some(now_seconds().saturating_add(seconds))
+        .map(str::trim)?;
+    if let Ok(seconds) = value.parse::<i64>() {
+        return Some(now_seconds().saturating_add(seconds));
+    }
+    let delay = httpdate::parse_http_date(value)
+        .ok()?
+        .duration_since(SystemTime::now())
+        .ok()?;
+    Some(now_seconds().saturating_add(i64::try_from(delay.as_secs()).unwrap_or(i64::MAX)))
 }
 
 fn now_seconds() -> i64 {
@@ -711,6 +774,7 @@ mod tests {
 
     const SERVER_DEADLINE: Duration = Duration::from_secs(15);
 
+    #[derive(Clone)]
     struct Reply {
         status: u16,
         headers: Vec<(&'static str, &'static str)>,
@@ -945,10 +1009,13 @@ mod tests {
     fn history_lookup_reads_a_page_and_encodes_the_user() {
         let (endpoint, server) = server(vec![reply(
             200,
-            r#"{"payload":{"count":1,"listens":[{"listened_at":1700000000,"recording_msid":"msid","track_metadata":{"artist_name":"Artist","track_name":"Track","release_name":"Album","additional_info":{"recording_mbid":"mbid"}}}]}}"#,
+            r#"{"payload":{"count":2,"listens":[{"listened_at":1700000000,"recording_msid":"msid","track_metadata":{"artist_name":"Artist","track_name":"Track","release_name":"Album","additional_info":{"recording_mbid":"mbid"}}},{"recording_msid":"no-time","track_metadata":{"artist_name":"No","track_name":"Timestamp"}}]}}"#,
         )]);
-        let client = Client::at(&endpoint, None);
-        let listens = client.lookup("user name", Some(42), 2, None).unwrap();
+        let client = Client::at(&endpoint, Some("token".into()));
+        let listens = client
+            .lookup("user name", Some(42), 2, None)
+            .unwrap()
+            .unwrap();
         assert_eq!(listens.len(), 1);
         assert_eq!(listens[0].artist, "Artist");
         assert_eq!(listens[0].title, "Track");
@@ -973,7 +1040,7 @@ mod tests {
             },
             reply(
                 200,
-                r#"{"payload":{"range":"all_time","last_updated":1700000000,"recordings":[{"recording_mbid":"mbid","recording_name":"Track","listen_count":12}]}}"#,
+                r#"{"payload":{"range":"all_time","last_updated":1700000000,"recordings":[{"recording_mbid":"mbid","recording_name":"Track","listen_count":12},{"artist_mbid":"artist","artist_name":"Artist","listen_count":3}]}}"#,
             ),
         ]);
         let client = Client::at(&endpoint, None);
@@ -1014,16 +1081,20 @@ mod tests {
         let client = Client::at(&endpoint, None);
         let recommendations = client
             .cf_recommendations("listener", ArtistType::Top, 2, None)
+            .unwrap()
             .unwrap();
         assert_eq!(
             recommendations,
             [("first".to_owned(), 0.9), ("second".to_owned(), 0.0)]
         );
-        let radio = client.radio_by_artist("artist-mbid", "easy", None).unwrap();
+        let radio = client
+            .radio_by_artist("artist-mbid", "easy", None)
+            .unwrap()
+            .unwrap();
         assert_eq!(radio.len(), 1);
         assert_eq!(radio[0].recording_mbid, "rec");
         assert_eq!(radio[0].similar_artist_name.as_deref(), Some("Name"));
-        let tags = client.radio_by_tag("rock", 3, None).unwrap();
+        let tags = client.radio_by_tag("rock", 3, None).unwrap().unwrap();
         assert_eq!(tags.len(), 1);
         assert_eq!(tags[0].percent, Some(80.0));
         server.join().unwrap();
@@ -1055,6 +1126,181 @@ mod tests {
         assert_eq!(
             Personalization::lookup(&client, "listener", None, 1, &cancelled),
             Err(Error::Cancelled)
+        );
+    }
+
+    #[test]
+    fn not_computed_is_not_an_empty_taste() {
+        let (endpoint, server) = server(vec![
+            Reply {
+                status: 204,
+                headers: Vec::new(),
+                body: "",
+            };
+            4
+        ]);
+        let client = Client::at(&endpoint, Some("token".into()));
+        assert_eq!(
+            client.cf_recommendations("listener", ArtistType::Top, 2, None),
+            Ok(None)
+        );
+        assert_eq!(
+            client.radio_by_artist("artist-mbid", "easy", None),
+            Ok(None)
+        );
+        assert_eq!(client.radio_by_tag("rock", 3, None), Ok(None));
+        assert_eq!(client.lookup("listener", None, 100, None), Ok(None));
+        let requests = server.join().unwrap();
+        for request in requests {
+            assert!(!request.headers.contains_key("authorization"));
+        }
+    }
+
+    #[test]
+    fn empty_public_page_is_valid_data_not_an_error() {
+        let (endpoint, server) =
+            server(vec![reply(200, r#"{"payload":{"count":0,"listens":[]}}"#)]);
+        let client = Client::at(&endpoint, None);
+        assert_eq!(
+            client.lookup("listener", None, 100, None),
+            Ok(Some(Vec::new()))
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn http_errors_are_typed() {
+        let (endpoint, server) = server(vec![
+            reply(403, r#"{"error":"forbidden"}"#),
+            reply(400, r#"{"error":"bad request"}"#),
+            reply(503, r#"{"error":"unavailable"}"#),
+        ]);
+        let client = Client::at(&endpoint, Some("token".into()));
+        for expected in [Error::Revoked, Error::Rejected, Error::Status(503)] {
+            assert_eq!(
+                client.submit(Report::Scrobble, &[listen(1)], None),
+                Err(expected)
+            );
+        }
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn retry_after_accepts_seconds_and_http_date() {
+        let mut headers = HeaderMap::new();
+        headers.insert(RETRY_AFTER, "7".parse().unwrap());
+        let before = now_seconds();
+        let seconds = retry_at(&headers).unwrap();
+        assert!(seconds >= before + 7);
+        assert!(seconds <= now_seconds() + 8);
+
+        let date = httpdate::fmt_http_date(SystemTime::now() + Duration::from_secs(10));
+        headers.insert(RETRY_AFTER, date.parse().unwrap());
+        let before = now_seconds();
+        let dated = retry_at(&headers).unwrap();
+        assert!(dated >= before + 9);
+        assert!(dated <= now_seconds() + 11);
+    }
+
+    #[test]
+    fn latest_import_and_listen_count_use_public_reads() {
+        let (endpoint, server) = server(vec![
+            reply(
+                200,
+                r#"{"musicbrainz_id":"listener","latest_import":1700000000}"#,
+            ),
+            reply(200, r#"{"payload":{"count":42}}"#),
+            reply(200, r#"{}"#),
+        ]);
+        let client = Client::at(&endpoint, Some("token".into()));
+        assert_eq!(
+            client.latest_import("listener", None),
+            Ok(Some(1_700_000_000))
+        );
+        assert_eq!(client.listen_count("listener", None), Ok(42));
+        client.set_latest_import(1_700_000_001, None).unwrap();
+        let requests = server.join().unwrap();
+        assert_eq!(
+            requests[0].line,
+            "GET /1/latest-import?user_name=listener HTTP/1.1"
+        );
+        assert!(!requests[0].headers.contains_key("authorization"));
+        assert_eq!(
+            requests[1].line,
+            "GET /1/user/listener/listen-count HTTP/1.1"
+        );
+        assert!(!requests[1].headers.contains_key("authorization"));
+        assert_eq!(requests[2].line, "POST /1/latest-import HTTP/1.1");
+        assert_eq!(requests[2].headers["authorization"], "Token token");
+        assert_eq!(requests[2].json()["ts"], 1_700_000_001_i64);
+    }
+
+    #[test]
+    fn playing_now_returns_metadata_without_a_timestamp() {
+        let (endpoint, server) = server(vec![reply(
+            200,
+            r#"{"payload":{"count":1,"playing_now":true,"listens":[{"track_metadata":{"artist_name":"Artist","track_name":"Track","additional_info":{"recording_mbid":"mbid"}}}]}}"#,
+        )]);
+        let client = Client::at(&endpoint, None);
+        let playing = client.playing_now("listener", None).unwrap().unwrap();
+        assert_eq!(playing.artist, "Artist");
+        assert_eq!(playing.title, "Track");
+        assert_eq!(playing.recording_mbid.as_deref(), Some("mbid"));
+        let requests = server.join().unwrap();
+        assert!(!requests[0].headers.contains_key("authorization"));
+    }
+
+    #[test]
+    fn import_requires_a_connection_and_honours_cancellation() {
+        let listens = [listen(1)];
+        let client = Client::at("http://127.0.0.1:1", None);
+        assert_eq!(client.import(&listens, None), Err(Error::NotConnected));
+
+        let client = Client::at("http://127.0.0.1:1", Some("token".into()));
+        let cancelled = AtomicBool::new(true);
+        assert_eq!(
+            client.import(&listens, Some(&cancelled)),
+            Err(Error::Cancelled)
+        );
+    }
+
+    #[test]
+    fn playing_now_accepts_exactly_one_listen() {
+        let client = Client::at("http://127.0.0.1:1", Some("token".into()));
+        assert_eq!(
+            client.submit(Report::NowPlaying, &[listen(1), listen(2)], None),
+            Err(Error::Rejected)
+        );
+        assert_eq!(
+            client.submit(Report::NowPlaying, &[], None),
+            Err(Error::Rejected)
+        );
+    }
+
+    #[test]
+    fn a_missing_token_is_not_connected_not_revoked() {
+        let client = Client::at("http://127.0.0.1:1", None);
+        assert_eq!(client.validate_token(None), Err(Error::NotConnected));
+        assert_eq!(
+            client.submit(Report::Scrobble, &[listen(1)], None),
+            Err(Error::NotConnected)
+        );
+        assert_eq!(client.set_latest_import(1, None), Err(Error::NotConnected));
+    }
+
+    #[test]
+    fn capabilities_describe_the_implemented_surface() {
+        let client = Client::at("http://127.0.0.1:1", None);
+        let capabilities = Personalization::capabilities(&client);
+        assert!(capabilities.scrobble);
+        assert!(capabilities.now_playing);
+        assert!(capabilities.feedback);
+        assert!(capabilities.lookup);
+        assert!(capabilities.stats);
+        assert!(!capabilities.metadata);
+        assert_eq!(
+            Personalization::metadata(&client, &[], &AtomicBool::new(false)),
+            Err(Error::Unsupported)
         );
     }
 }

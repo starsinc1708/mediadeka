@@ -54,7 +54,6 @@ impl Preferences {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn consent(&self, service: Service) -> Consent {
         let consent = match service {
             Service::LastFm => self.lastfm,
@@ -68,6 +67,19 @@ impl Preferences {
         } else {
             consent
         }
+    }
+
+    pub(crate) fn consent_slot(&mut self, service: Service) -> &mut Consent {
+        let consent = self.consent(service);
+        let slot = match service {
+            Service::LastFm => &mut self.lastfm,
+            Service::ListenBrainz => &mut self.listenbrainz,
+        };
+        *slot = Consent {
+            disclosure: consent.disclosure.max(1),
+            ..consent
+        };
+        slot
     }
 
     pub(crate) fn validate(&mut self) -> Result<(), InvalidDiscordId> {
