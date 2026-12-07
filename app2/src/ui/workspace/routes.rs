@@ -808,6 +808,10 @@ mod tests {
             panic!("the albums tab is not a library page");
         };
         assert_eq!(albums.sources, vec![Scope::Local]);
+        assert_eq!(
+            SpaceKey::from_sources(&albums.sources),
+            SpaceKey::from_sources(&[Scope::Local])
+        );
         assert!(albums.query.is_empty());
 
         routes.push(Route::History);
@@ -823,6 +827,7 @@ mod tests {
             panic!("the artists tab is not a library page");
         };
         assert!(artists.sources.is_empty());
+        assert_eq!(SpaceKey::from_sources(&artists.sources), SpaceKey::all());
     }
 
     #[test]
