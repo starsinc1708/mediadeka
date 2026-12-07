@@ -263,7 +263,7 @@ impl ControlVariant {
                 let (color, alpha) = if pressed {
                     (tokens::SIDEBAR, 0.90)
                 } else if state.active {
-                    (tokens::ACTIVE, 0.86)
+                    (tokens::ACTIVE, 0.90)
                 } else if hovered {
                     (tokens::HOVER, 0.85)
                 } else {
@@ -276,7 +276,15 @@ impl ControlVariant {
             } else {
                 transparent_black()
             };
-            (bg, if state.active { accent } else { focus }, edge)
+            (
+                bg,
+                if state.active {
+                    material.active_ink()
+                } else {
+                    focus
+                },
+                edge,
+            )
         } else if self == Self::SelectTrigger {
             let engaged = state.active || state.expanded;
             let (bg, edge) = if hc {
@@ -306,7 +314,7 @@ impl ControlVariant {
             (bg, focus, edge)
         } else {
             let bg = if pressed {
-                wash(0.14)
+                wash(0.12)
             } else if hovered || state.expanded {
                 wash(0.07)
             } else if state.active && self == Self::GhostIcon {
@@ -319,7 +327,7 @@ impl ControlVariant {
                 transparent_black()
             };
             let fg = if state.active && self != Self::MenuItem {
-                accent
+                material.active_ink()
             } else if self == Self::MenuItem || hovered || state.focused {
                 focus
             } else {
@@ -401,6 +409,12 @@ mod tests {
     use super::*;
 
     const ACCENTS: [u32; 4] = [0xffb578, 0xa0e7e7, 0xe3e4ea, 0xc77a93];
+    const SHELL_SURFACES: [u32; 4] = [
+        tokens::CANVAS,
+        tokens::SIDEBAR,
+        tokens::SURFACE,
+        tokens::ELEVATED,
+    ];
     const VARIANTS: [ControlVariant; 10] = [
         ControlVariant::PrimaryCircle,
         ControlVariant::SecondaryButton,
@@ -482,6 +496,20 @@ mod tests {
                         ),
                         (
                             ControlState {
+                                loading: true,
+                                ..ControlState::default()
+                            },
+                            4.5,
+                        ),
+                        (
+                            ControlState {
+                                expanded: true,
+                                ..ControlState::default()
+                            },
+                            4.5,
+                        ),
+                        (
+                            ControlState {
                                 disabled: true,
                                 ..ControlState::default()
                             },
@@ -489,12 +517,14 @@ mod tests {
                         ),
                     ] {
                         let style = variant.resolve(material, state);
-                        let face = over(style.bg, rgb(tokens::CANVAS).into());
-                        let ratio = contrast(style.fg, face);
-                        assert!(
-                            ratio >= minimum,
-                            "{variant:?} {state:?} high_contrast={high_contrast} contrast {ratio:.2} below {minimum:.1}"
-                        );
+                        for surface in SHELL_SURFACES {
+                            let face = over(style.bg, rgb(surface).into());
+                            let ratio = contrast(style.fg, face);
+                            assert!(
+                                ratio >= minimum,
+                                "{variant:?} {state:?} high_contrast={high_contrast} surface={surface:06x} contrast {ratio:.2} below {minimum:.1}"
+                            );
+                        }
                     }
                 }
             }
