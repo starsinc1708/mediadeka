@@ -199,6 +199,25 @@ push. Нативные прогоны, требующие рабочего ау�
 TIM-143, TIM-27, TIM-31 и TIM-73 сначала закрой нативные/UI критерии, затем
 переводи в `Done`.
 
+## Backup & Sync (TIM-107, TIM-61)
+
+- Ветка `task/TIM-107-profile-backup`, worktree `C:\git\mediadeka-tim107`,
+  база `425141a2`, итоговый SHA после исправлений ревью — коммит с этой
+  записью; кодовые коммиты `91a45812`, `28f90b14`, `ddfadced`, ADR —
+  `829bc19c`.
+- TIM-107: `app2/src/storage/backup.rs`, спецификация
+  `persistence/profile-backup.md`; экспорт, preview, merge/replace,
+  переназначение id плейлистов в закреплениях/истории/маршруте, typed
+  validation, безопасные пути, canonical digest, атомарная запись, CLI.
+- TIM-61/140: `decisions/ADR-017-device-sync.md` (proposed); нужны
+  подтверждение MAIN LEAD, диапазон миграций 73–79 и решения по target/LAN.
+- Проверки: `cargo test --features capture --lib` — 1020 passed, 164 ignored;
+  `cargo clippy --all-targets --locked --features capture -- -D warnings`;
+  `cargo xtask quality --docs --comments --architecture`; CLI E2E merge на
+  изолированных профилях (pins/history/route переназначены).
+- Остаток: GUI-страница настроек поверх готового API; независимое ревью
+  исправленного diff; TIM-102/103/123/163 не начаты до подтверждения ADR.
+
 ## Очистка после merge
 
 Удалить только завершённые временные ветки, worktrees и target-каталоги волны
