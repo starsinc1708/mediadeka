@@ -1,11 +1,16 @@
 use std::{cell::Cell, rc::Rc};
 
+#[cfg(all(windows, feature = "capture"))]
+use std::cell::RefCell;
+
 use gpui::{
     AccessibleAction, Bounds, Context, DispatchPhase, Div, FocusHandle, Hsla, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Orientation, PathBuilder, Pixels,
     Point, Role, Stateful, WeakEntity, accesskit::ActionData, canvas, div, fill, point, prelude::*,
     px, relative, rgb,
 };
+#[cfg(all(windows, feature = "capture"))]
+use serde_json::{Value, json};
 
 use crate::{
     playback::{
@@ -26,6 +31,36 @@ const GAIN_LIMIT: f64 = 12.0;
 const NODE: f32 = 24.0;
 const DOT: f32 = 12.0;
 const RATIO: f64 = PLOT_MAX_HZ / PLOT_MIN_HZ;
+
+#[cfg(all(windows, feature = "capture"))]
+type Geometry = (Bounds<Pixels>, Vec<(usize, Bounds<Pixels>)>);
+
+#[cfg(all(windows, feature = "capture"))]
+thread_local! {
+    static GEOMETRY: RefCell<Option<Geometry>> = const { RefCell::new(None) };
+}
+
+#[cfg(all(windows, feature = "capture"))]
+pub(super) fn geometry_for_capture() -> Value {
+    let geometry = GEOMETRY.with(|slot| slot.borrow().clone());
+    let Some((plot, mut nodes)) = geometry else {
+        return Value::Null;
+    };
+    nodes.sort_by_key(|(index, _)| *index);
+    json!({
+        "left": f32::from(plot.origin.x),
+        "top": f32::from(plot.origin.y),
+        "width": f32::from(plot.size.width),
+        "height": f32::from(plot.size.height),
+        "nodes": nodes.into_iter().map(|(index, bounds)| json!({
+            "band": index,
+            "left": f32::from(bounds.origin.x),
+            "top": f32::from(bounds.origin.y),
+            "width": f32::from(bounds.size.width),
+            "height": f32::from(bounds.size.height),
+        })).collect::<Vec<_>>(),
+    })
+}
 
 pub(super) type BandEdit = fn(&mut MainView, usize, EqBand, &mut Context<MainView>);
 
@@ -169,6 +204,14 @@ pub(super) fn plot(
             canvas(
                 |_, _, _| (),
                 move |bounds, _, window, _| {
+                    #[cfg(all(windows, feature = "capture"))]
+                    GEOMETRY.with(|slot| {
+                        let mut slot = slot.borrow_mut();
+                        match slot.as_mut() {
+                            Some((plot, _)) => *plot = bounds,
+                            None => *slot = Some((bounds, Vec::new())),
+                        }
+                    });
                     for fraction in [0., 0.25, 0.5, 0.75, 1.] {
                         let mut line = bounds;
                         line.origin.y += (bounds.size.height - px(1.)) * fraction;
@@ -260,6 +303,22 @@ fn node(
                 .border_1()
                 .border_color(Hsla::from(rgb(theme::WINDOW))),
         );
+    #[cfg(all(windows, feature = "capture"))]
+    let node = node.child(
+        canvas(
+            move |bounds, _, _| {
+                GEOMETRY.with(|slot| {
+                    if let Some((_, nodes)) = slot.borrow_mut().as_mut() {
+                        nodes.retain(|(slot, _)| *slot != index);
+                        nodes.push((index, bounds));
+                    }
+                })
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .inset_0(),
+    );
     let node = node.when_some(focus.filter(|_| mode.editable()), |node, handle| {
         node.track_focus(handle)
             .cursor_pointer()
