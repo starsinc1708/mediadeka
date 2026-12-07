@@ -14,7 +14,7 @@ use crate::{
 use super::MainView;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) struct FeedSource {
+pub(in crate::ui) struct FeedSource {
     pub(super) provider: ProviderId,
     pub(super) profile: Option<String>,
 }
@@ -252,10 +252,10 @@ impl MainView {
             .feeds
             .0
             .retain(|source, _| sources.contains(source));
-        if self.home.filter.is_some_and(|provider| {
-            active.provider != provider && !sources.iter().any(|source| source.provider == provider)
-        }) {
-            self.home.filter = None;
+        if let Some(selected) = self.home.space.feed()
+            && !sources.contains(selected)
+        {
+            self.home.space = super::HomeSpace::All;
         }
         if self.music_page() == super::Page::Home {
             if self.history.needs_load() {

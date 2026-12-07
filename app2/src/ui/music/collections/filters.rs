@@ -178,7 +178,6 @@ impl MainView {
             .border_1();
         let panel = controls.group(panel);
         panel
-            .child(filter_row(crate::tr!("track.service")).child(self.library_sources(window, cx)))
             .when(collection.is_none(), |panel| {
                 panel.child(
                     filter_row(crate::tr!("library.sort")).child(self.library_sort(window, cx)),
@@ -266,79 +265,138 @@ impl MainView {
         cx.notify();
     }
 
-    fn library_sources(&self, window: &Window, cx: &Context<Self>) -> Div {
+    pub(super) fn library_space_switcher(
+        &self,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let library = &self.music.collections;
         let selected = library.location.sources.first();
         let accounts = self
             .state
             .home_view()
             .into_iter()
-            .flat_map(|(home, _)| &home.accounts);
-        let scopes: Vec<_> = [None, Some(Scope::Local)]
-            .into_iter()
-            .chain(accounts.map(|account| {
+            .flat_map(|(home, _)| &home.accounts)
+            .collect::<Vec<_>>();
+        let mut spaces: Vec<(Option<Scope>, String, String)> = vec![
+            (
+                None,
+                crate::tr!("action.all").to_owned(),
+                "liked-source-all".to_owned(),
+            ),
+            (
+                Some(Scope::Local),
+                crate::tr!("library.on-computer").to_owned(),
+                "liked-source-local".to_owned(),
+            ),
+        ];
+        let mut provider_totals: std::collections::BTreeMap<ProviderId, usize> =
+            std::collections::BTreeMap::new();
+        for account in &accounts {
+            *provider_totals.entry(account.provider).or_default() += 1;
+        }
+        for account in &accounts {
+            let provider = account.provider;
+            let label = format!("{} · {}", provider.display_name(), account.profile.name);
+            let id = if provider_totals.get(&provider).copied().unwrap_or_default() > 1 {
+                format!("liked-source-{}-{}", provider.as_str(), account.profile.id)
+            } else {
+                format!("liked-source-{}", provider.as_str())
+            };
+            spaces.push((
                 Some(Scope::Provider {
-                    provider: account.provider,
+                    provider,
                     profile: account.profile.id.clone(),
-                })
-            }))
-            .collect();
-        let choices = scopes
+                }),
+                label,
+                id,
+            ));
+        }
+        let value = selected
+            .and_then(|scope| {
+                spaces
+                    .iter()
+                    .find(|(candidate, _, _)| candidate.as_ref() == Some(scope))
+                    .map(|(_, label, _)| label.clone())
+            })
+            .unwrap_or_else(|| crate::tr!("action.all").to_owned());
+        let enabled = spaces.len() > 1;
+        let choices = spaces
             .iter()
-            .map(|scope| {
+            .map(|(scope, label, id)| {
                 let provider = scope.as_ref().and_then(Scope::provider);
-                let (suffix, count) = if scope.is_none() {
-                    ("all", library.results.unfiltered)
-                } else {
-                    (
-                        provider.map_or("local", ProviderId::as_str),
-                        library
-                            .results
-                            .counts
-                            .get(&provider)
-                            .copied()
-                            .unwrap_or_default(),
+                let count = provider
+                    .map_or_else(
+                        || library.results.counts.get(&None),
+                        |provider| library.results.counts.get(&Some(provider)),
                     )
-                };
-                let label = scope.as_ref().map_or(crate::tr!("action.all"), scope_label);
+                    .copied()
+                    .unwrap_or_default();
                 SelectChoice::new(
-                    format!("liked-source-{suffix}"),
+                    id.clone(),
                     format!("{label} · {count}"),
                     scope.as_ref() == selected,
                 )
             })
             .collect();
-        self.music.library_source_select.view(
-            SelectLabel {
-                trigger: "library-source-select",
-                menu: "liked-sources",
-                label: crate::tr!("library.services"),
-                value: selected
-                    .map_or(crate::tr!("action.all"), scope_label)
-                    .into(),
-                enabled: true,
-            },
-            choices,
-            |view| &mut view.music.library_source_select,
-            move |view, index, _, cx| {
-                let scope = &scopes[index];
-                if view.music.collections.location.sources.first() != scope.as_ref() {
-                    view.change_library_filters(
-                        |location| {
-                            location.sources = scope.iter().cloned().collect();
-                            if scope != &Some(Scope::Local) {
-                                location.group = None;
-                            }
-                        },
-                        cx,
-                    );
-                }
-            },
-            self.glass_controls(cx),
-            !self.reduced_motion && !self.fluid_high_contrast(cx),
-            window,
-            cx,
-        )
+        let scopes = spaces
+            .into_iter()
+            .map(|(scope, _, _)| scope)
+            .collect::<Vec<_>>();
+        if !enabled {
+            let material = self.glass_controls(cx);
+            let trigger = div()
+                .id("library-source-select")
+                .accessibility_id("library-source-select")
+                .role(Role::Button)
+                .aria_label(format!("{} · {value}", crate::tr!("space.label")))
+                .aria_description(crate::tr!("space.static-description"))
+                .flex_none()
+                .h(px(32.))
+                .px(px(10.))
+                .gap(px(6.))
+                .rounded(px(8.))
+                .text_size(px(13.))
+                .opacity(0.55)
+                .child(div().flex_1().min_w_0().truncate().child(value));
+            return ControlVariant::SelectTrigger
+                .paint(trigger, material, ControlState::default())
+                .into_any_element();
+        }
+        let display = format!("{} · {value}", crate::tr!("space.label"));
+        self.music
+            .library_source_select
+            .view(
+                SelectLabel {
+                    trigger: "library-source-select",
+                    menu: "liked-sources",
+                    label: crate::tr!("space.label"),
+                    value: value.into(),
+                    display: Some(display.into()),
+                    enabled,
+                },
+                choices,
+                |view| &mut view.music.library_source_select,
+                move |view, index, _, cx| {
+                    let scope = &scopes[index];
+                    if view.music.collections.location.sources.first() != scope.as_ref() {
+                        view.change_library_filters(
+                            |location| {
+                                location.sources = scope.iter().cloned().collect();
+                                if scope != &Some(Scope::Local) {
+                                    location.group = None;
+                                }
+                            },
+                            cx,
+                        );
+                    }
+                },
+                self.glass_controls(cx),
+                !self.reduced_motion && !self.fluid_high_contrast(cx),
+                window,
+                cx,
+            )
+            .into_any_element()
     }
 
     fn library_sort(&self, window: &Window, cx: &Context<Self>) -> Div {
@@ -349,6 +407,7 @@ impl MainView {
                 menu: "library-sort-options",
                 label: crate::tr!("library.sort"),
                 value: selected.label().into(),
+                display: None,
                 enabled: true,
             },
             SORT_OPTIONS

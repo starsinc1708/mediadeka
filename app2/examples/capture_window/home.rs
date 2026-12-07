@@ -595,6 +595,22 @@ async fn capture_scroll_positions(
     Ok(())
 }
 
+fn move_menu_cursor(
+    raw: AnyWindowHandle,
+    key: &str,
+    count: usize,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let keystroke = Keystroke::parse(key)?;
+    for _ in 0..count {
+        raw.update(cx, |_, window, cx| {
+            window.dispatch_keystroke(keystroke.clone(), cx);
+            window.draw(cx).clear(cx);
+        })?;
+    }
+    mix::press_enter(raw, cx)
+}
+
 fn capture_combined(
     window: WindowHandle<mediadeka::MainView>,
     raw: AnyWindowHandle,
@@ -604,8 +620,9 @@ fn capture_combined(
 ) -> gpui::Result<()> {
     use super::sound::{accessibility, activate_accessibility, node};
 
-    const TOGGLE: &str = "home-source-toggle";
-    const JELLYFIN: &str = "home-source-account-jellyfin";
+    const TOGGLE: &str = "home-space-select";
+    const JELLYFIN: &str = "home-space-account-jellyfin";
+    const ALL: &str = "home-space-all";
     activate_accessibility(raw, cx)?;
     window.update(cx, |view, window, cx| {
         view.start_home_skeleton_for_capture(window, cx);
@@ -631,11 +648,10 @@ fn capture_combined(
     )?;
     let collapsed = mix::accessibility_tree(raw, cx)?;
     if node(&collapsed, TOGGLE).is_none_or(|button| {
-        button["aria"]["expanded"] != false || button["aria"]["label"] != "Площадки · Все"
-    }) || node(&collapsed, "home-source-all").is_some()
-        || node(&collapsed, "refresh").is_some()
+        button["aria"]["expanded"] != false || button["aria"]["label"] != "Пространство · Все"
+    }) || node(&collapsed, ALL).is_some()
     {
-        return Err(io::Error::other("Площадки не свёрнуты при входе на главную.").into());
+        return Err(io::Error::other("Пространство не свёрнуто при входе на главную.").into());
     }
     activate_control(raw, TOGGLE, cx)?;
     draw(
@@ -650,28 +666,23 @@ fn capture_combined(
         cx,
     )?;
     if node(&open, TOGGLE).is_none_or(|button| button["aria"]["expanded"] != true)
-        || node(&open, "home-source-filters").is_none_or(|group| group["aria"]["role"] != "TabList")
+        || node(&open, "home-space-menu").is_none_or(|group| group["aria"]["role"] != "Menu")
         || node(&open, "refresh").is_none()
         || node(&open, "home-add-account").is_none()
-        || node(&open, JELLYFIN).is_none_or(|tab| {
-            tab["aria"]["label"]
-                .as_str()
-                .is_none_or(|label| !label.contains("Нет сети"))
-        })
+        || node(&open, JELLYFIN).is_none()
     {
-        return Err(io::Error::other("Раскрытие не показало фильтры, статусы и действия.").into());
+        return Err(io::Error::other("Раскрытие не показало пространства и действия.").into());
     }
-    activate_control(raw, JELLYFIN, cx)?;
+    move_menu_cursor(raw, "down", 3, cx)?;
     let filtered = window.update(cx, |view, _, _| view.combined_home_semantics_for_capture())?;
     if filtered["active"] != "spotify"
         || filtered["visible"]
             .as_array()
             .is_none_or(|sources| sources.len() != 1 || sources[0]["provider"] != "jellyfin")
     {
-        return Err(io::Error::other(format!("Фильтр Jellyfin: {filtered}")).into());
+        return Err(io::Error::other(format!("Пространство Jellyfin: {filtered}")).into());
     }
     draw(raw, scene, None, cx)?;
-    activate_control(raw, TOGGLE, cx)?;
     draw(
         raw,
         scene,
@@ -681,25 +692,24 @@ fn capture_combined(
     let scoped = mix::accessibility_tree(raw, cx)?;
     let toggle_focused = scoped["gpui_focus"]
         .as_str()
-        .is_some_and(|id| scoped["nodes"][id]["element_id"] == "Name(\"home-source-toggle\")");
+        .is_some_and(|id| scoped["nodes"][id]["element_id"] == "Name(\"home-space-select\")");
     if !toggle_focused
         || node(&scoped, TOGGLE).is_none_or(|button| {
-            button["aria"]["expanded"] != false || button["aria"]["label"] != "Площадки · Jellyfin"
+            button["aria"]["expanded"] != false
+                || !button["aria"]["label"]
+                    .as_str()
+                    .is_some_and(|label| label.contains("Jellyfin"))
         })
         || node(&scoped, JELLYFIN).is_some()
     {
-        return Err(
-            io::Error::other("Свёрнутый фильтр не сохранил выбранную площадку и фокус.").into(),
-        );
+        return Err(io::Error::other("Свёрнутое пространство не сохранило выбор и фокус.").into());
     }
     activate_control(raw, TOGGLE, cx)?;
     draw(raw, scene, None, cx)?;
-    activate_control(raw, JELLYFIN, cx)?;
+    move_menu_cursor(raw, "up", 3, cx)?;
     let reset = window.update(cx, |view, _, _| view.combined_home_semantics_for_capture())?;
     if reset != all {
-        return Err(
-            io::Error::other(format!("Повторный выбор не вернул все полки: {reset}")).into(),
-        );
+        return Err(io::Error::other(format!("Возврат ко всем полкам: {reset}")).into());
     }
     window.update(cx, |view, window, cx| {
         view.show_settings_for_capture(window, cx)

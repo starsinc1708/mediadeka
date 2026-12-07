@@ -478,6 +478,7 @@ impl MainView {
                     menu,
                     label: rule.title(),
                     value: value.into(),
+                    display: None,
                     enabled: !busy,
                 },
                 choices,

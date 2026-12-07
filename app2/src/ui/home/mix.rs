@@ -170,7 +170,7 @@ impl MainView {
         refreshing: bool,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        if self.home.filter.is_some() {
+        if !self.home.space.is_all() {
             return None;
         }
         let starting_mix = self
@@ -288,7 +288,7 @@ impl MainView {
     }
 
     fn start_home_mix(&mut self, kind: Start, window: &Window, cx: &mut Context<Self>) {
-        if self.home.filter.is_some()
+        if !self.home.space.is_all()
             || self.home.mix.starting.is_some()
             || self.home.mix.feedback.is_saving()
         {

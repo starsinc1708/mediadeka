@@ -718,8 +718,32 @@ pub(in crate::ui) fn select_trigger(
     material: Material,
     cx: &App,
 ) -> Stateful<Div> {
+    let value = value.into();
+    select_trigger_with_display(
+        id,
+        name,
+        value.clone(),
+        value,
+        order,
+        expanded,
+        material,
+        cx,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::ui) fn select_trigger_with_display(
+    id: &'static str,
+    name: impl Into<SharedString>,
+    _value: impl Into<SharedString>,
+    display: impl Into<SharedString>,
+    order: isize,
+    expanded: bool,
+    material: Material,
+    cx: &App,
+) -> Stateful<Div> {
     dropdown_trigger(
-        button(id, name, order).child(div().flex_1().min_w_0().truncate().child(value.into())),
+        button(id, name, order).child(div().flex_1().min_w_0().truncate().child(display.into())),
         id,
         expanded,
         material,
@@ -802,6 +826,7 @@ pub(in crate::ui) struct SelectLabel {
     pub menu: &'static str,
     pub label: &'static str,
     pub value: SharedString,
+    pub display: Option<SharedString>,
     pub enabled: bool,
 }
 
@@ -946,10 +971,13 @@ impl Select {
             .iter()
             .filter(|choice| choice.separator_before)
             .count();
-        let trigger = select_trigger(
+        let display = label.display.unwrap_or_else(|| label.value.clone());
+        let name = format!("{} · {}", label.label, label.value);
+        let trigger = select_trigger_with_display(
             label.trigger,
-            format!("{} · {}", label.label, label.value),
+            name,
             label.value,
+            display,
             self.order,
             opened,
             material,

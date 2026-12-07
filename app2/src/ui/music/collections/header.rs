@@ -139,10 +139,12 @@ impl MainView {
                                                 heading(heading_id, title)
                                                     .text_size(px(title_size)),
                                             )
-                                            .child(
-                                                status("library-counts", count_label)
-                                                    .text_size(px(text::CAPTION)),
-                                            )
+                                            .when(width >= 700., |group| {
+                                                group.child(
+                                                    status("library-counts", count_label)
+                                                        .text_size(px(text::CAPTION)),
+                                                )
+                                            })
                                             .when(self.is_tracks_table() && count > 0, |group| {
                                                 group.child(self.track_library_play_actions(cx))
                                             })
@@ -155,6 +157,7 @@ impl MainView {
                                 .flex_none()
                                 .items_center()
                                 .gap(px(8.))
+                                .child(self.library_space_switcher(window, cx))
                                 .when(tab == LibraryTab::Playlists, |actions| {
                                     actions
                                         .child(self.local_playlist_toolbar(cx))
@@ -201,32 +204,51 @@ impl MainView {
             .when(show_tabs && local_group.is_none(), |header| {
                 header.child(
                     div()
-                        .id("library-tabs")
-                        .accessibility_id("library-tabs")
-                        .role(Role::TabList)
-                        .aria_label(crate::tr!("library.sections"))
                         .flex()
-                        .flex_wrap()
-                        .gap(px(4.))
-                        .border_b_1()
-                        .border_color(surface_border())
-                        .children(
-                            LibraryTab::ALL
-                                .into_iter()
-                                .enumerate()
-                                .map(|(index, page)| {
-                                    section_tab(
-                                        format!("library-tab-{}", page.id()),
-                                        page.label(),
-                                        page == tab,
-                                        20 + index as isize,
-                                        controls,
-                                    )
-                                    .track_focus(self.library_tab_focus(page))
-                                    .on_activate(cx.listener(move |view, _, window, cx| {
-                                        view.show_library_tab(page, window, cx);
-                                    }))
-                                }),
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            section_tab(
+                                "library-tab-overview",
+                                crate::tr!("catalog.overview"),
+                                false,
+                                19,
+                                controls,
+                            )
+                            .on_activate(cx.listener(
+                                |view, _, window, cx| {
+                                    view.show_music_page(Page::Home, window, cx);
+                                },
+                            )),
+                        )
+                        .child(
+                            div()
+                                .id("library-tabs")
+                                .accessibility_id("library-tabs")
+                                .role(Role::TabList)
+                                .aria_label(crate::tr!("library.sections"))
+                                .flex()
+                                .flex_wrap()
+                                .gap(px(4.))
+                                .border_b_1()
+                                .border_color(surface_border())
+                                .children(LibraryTab::ALL.into_iter().enumerate().map(
+                                    |(index, page)| {
+                                        section_tab(
+                                            format!("library-tab-{}", page.id()),
+                                            page.label(),
+                                            page == tab,
+                                            20 + index as isize,
+                                            controls,
+                                        )
+                                        .track_focus(self.library_tab_focus(page))
+                                        .on_activate(
+                                            cx.listener(move |view, _, window, cx| {
+                                                view.show_library_tab(page, window, cx);
+                                            }),
+                                        )
+                                    },
+                                )),
                         ),
                 )
             })
@@ -382,27 +404,39 @@ impl MainView {
                     cx,
                 ));
         }
-        let (title, explanation, icon) = match tab {
-            LibraryTab::Tracks => (
-                crate::tr!("library.empty-tracks"),
-                crate::tr!("library.empty-tracks-help"),
-                IconName::Music,
-            ),
-            LibraryTab::Albums => (
-                crate::tr!("library.empty-albums"),
-                crate::tr!("library.empty-albums-help"),
-                IconName::Disc3,
-            ),
-            LibraryTab::Artists => (
-                crate::tr!("library.empty-artists"),
-                crate::tr!("library.empty-artists-help"),
-                IconName::Users,
-            ),
-            LibraryTab::Playlists => (
-                crate::tr!("library.empty-playlists"),
-                crate::tr!("library.empty-playlists-help"),
-                IconName::ListMusic,
-            ),
+        let local = matches!(
+            self.music.collections.location.sources.as_slice(),
+            [crate::music::library::Scope::Local]
+        );
+        let (title, explanation, icon) = if local {
+            (
+                crate::tr!("space.empty.local"),
+                crate::tr!("space.local-help"),
+                IconName::Folder,
+            )
+        } else {
+            match tab {
+                LibraryTab::Tracks => (
+                    crate::tr!("library.empty-tracks"),
+                    crate::tr!("library.empty-tracks-help"),
+                    IconName::Music,
+                ),
+                LibraryTab::Albums => (
+                    crate::tr!("library.empty-albums"),
+                    crate::tr!("library.empty-albums-help"),
+                    IconName::Disc3,
+                ),
+                LibraryTab::Artists => (
+                    crate::tr!("library.empty-artists"),
+                    crate::tr!("library.empty-artists-help"),
+                    IconName::Users,
+                ),
+                LibraryTab::Playlists => (
+                    crate::tr!("library.empty-playlists"),
+                    crate::tr!("library.empty-playlists-help"),
+                    IconName::ListMusic,
+                ),
+            }
         };
         div().child(
             empty_state(id, title, Some(explanation), icon, cx).child(

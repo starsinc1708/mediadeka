@@ -506,6 +506,7 @@ Live-регион остаётся требованием UX, но автома�
 | `home.provider-sign-in` | существует | {provider} · Нужен вход | {provider} · Sign-in required |
 | `home.reconnect` | существует | Войти снова | Sign in again |
 | `space.scope` | новый | Пространство · {scope} | Space · {scope} |
+| `space.label` | новый | Пространство | Space |
 | `space.mode` | новый | Режим главной | Home mode |
 | `space.pending` | новый | Переключаем пространство… | Switching space… |
 | `space.static-description` | новый | Единственное доступное пространство | The only available space |
@@ -513,6 +514,7 @@ Live-регион остаётся требованием UX, но автома�
 | `space.empty.spotify` | новый | Spotify пока ничего не вернул | Spotify returned nothing yet |
 | `space.empty.yandex` | новый | Яндекс Музыка пока ничего не вернула | Yandex Music returned nothing yet |
 | `space.empty.local` | новый | Локальная медиатека пуста | Local library is empty |
+| `space.local-help` | новый | Локальные файлы, плейлисты и избранное на этом компьютере | Local files, playlists and favourites on this computer |
 | `space.unavailable.provider` | новый | {provider} · {reason} | {provider} · {reason} |
 | `space.service-unavailable` | новый | Главная площадки недоступна | Service home unavailable |
 | `space.service-unknown` | новый | Главная площадки не подтверждена | Service home not confirmed |
@@ -522,9 +524,35 @@ Live-регион остаётся требованием UX, но автома�
 | `space.open-settings` | новый | Открыть настройки | Open settings |
 | `space.for-you-disabled` | новый | Для вас недоступно в этом пространстве | For you is unavailable in this space |
 
-Новые ключи не добавлены в `ru.json`/`en.json` в TIM-50; их вводит TIM-62.
-Существующий `home.platform-scope` остаётся подписью фильтра площадок и не
-используется как подпись пространства, потому что для Local он неточен.
+Новые ключи введены в `ru.json`/`en.json` в TIM-62. Существующий
+`home.platform-scope` остаётся подписью фильтра площадок и не используется как
+подпись пространства, потому что для Local он неточен.
+
+### Реализация TIM-62
+
+`SpaceSwitcher` реализован как композиция существующего `overlay::Select` без
+нового примитива дизайн-системы:
+
+- медиатека: `library-source-select` в шапке, пункты `liked-source-all`,
+  `liked-source-local`, `liked-source-{provider}`; профили одной площадки
+  различаются суффиксом `profile_id`;
+- главная: `home-space-select` и `home-mode-select`; пункты
+  `home-space-all`, `home-space-local`, `home-space-guest`,
+  `home-space-account-{provider}` и `home-mode-overview|service|for-you`;
+- режим главной хранится в сеансовом `HomeUi` и не попадает в `PageState`,
+  `SpaceView` или SQLite;
+- provider-агрегат остаётся видом: переключатель выбирает профиль, а
+  `All` и `Local` различаются ключом; третьего варианта в `SpaceKey` нет;
+- смена пространства и режима не трогает очередь, текущий трек и вывод;
+- статический одиночный пункт не создаёт меню и не получает `Click`;
+- Pending для синхронной смены пространства не показывается; асинхронный
+  сценарий и клавиши `Home`/`End`/буквенный поиск остаются остатком TIM-62.
+
+Нативные кадры нового переключателя получены сценарием
+`capture-window --home <dir> combined-1920` на 1920×1080, 800×400 и
+800×400@150%; сценарий проверяет закрытое и открытое меню, выбор профиля,
+возврат фокуса и сброс на `All`. Отдельный `--musicscope-ux` и полная матрица
+A01–A20 остаются `NOT VERIFIED`.
 
 ### Тексты по пространствам
 

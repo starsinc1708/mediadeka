@@ -161,6 +161,7 @@ impl MainView {
                         menu: "appearance-quality-options",
                         label: crate::tr!("settings.performance-profile"),
                         value: visual.quality.label().into(),
+                        display: None,
                         enabled: interactive,
                     },
                     QualityChoice::ALL
