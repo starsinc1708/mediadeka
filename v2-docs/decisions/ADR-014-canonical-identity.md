@@ -73,6 +73,8 @@ recording MBID; `PlaylistTrack` не имеет выделенных ISRC и MBI
    claim на release-сущности и не получает отдельной сущности.
 3. Для каждого claim хранятся `scheme`, нормализованное значение, `source`,
    `provenance`, `confidence`, `state`, `profile_scope`, `observed_at_ms`.
+   `observed_at_ms` — Unix-время в миллисекундах; SQLite хранит его как `i64`,
+   поэтому значения выше `i64::MAX` отклоняются.
 4. Псевдонимы хранятся отдельно и никогда не являются доказательством.
 5. `Ambiguous` и `Conflict` — самостоятельные состояния. Они не создают
    связь и не кэшируются как `not_found`. Неоднозначность запроса истекает в
@@ -90,9 +92,10 @@ recording MBID; `PlaylistTrack` не имеет выделенных ISRC и MBI
 
 На базе `eb3cfe4f` уже существуют `CatalogId`, `catalog_entity`,
 `catalog_binding`, `catalog_address` и `catalog_preference`. Таблиц `identity_*`
-и recording-сущностей нет, `MIGRATIONS` содержит 65 записей. Граница сохранена:
-`catalog_identity` владеет ключом и привязками, новый слой `identity` — только
-claims, состояниями и вердиктами.
+и recording-сущностей нет. На `eb3cfe4f` было 63 записи `MIGRATIONS`; TIM-67
+добавил 64–65, сейчас записей 65. Граница сохранена: `catalog_identity`
+владеет ключом и привязками, новый слой `identity` — только claims,
+состояниями и вердиктами.
 
 Без сети и без записи в БД реализованы:
 
@@ -105,10 +108,13 @@ claims, состояниями и вердиктами.
 - извлечение claims из существующих `MusicPage` (`isrc`, `barcode`,
   `release_details.musicbrainz_release_id`, `artist_details.identity_ids`,
   MusicBrainz artist URL) и `PlaylistTrack`;
-- 24 fixture-пары в `app2/src/music/identity/fixtures/pairs.json` и unit-тесты
+- `IdentityTrack` сохраняет release track MBID в `id`; claims
+  `ReleaseTrackMbid` из album-треков не создаются до появления
+  `identity_release_track` в миграции 66;
+- 29 fixture-пар в `app2/src/music/identity/fixtures/pairs.json` и unit-тесты
   `app2/src/music/identity/tests.rs`; покрыты переставленный треклист, наборы
-  UPC, конфликт release MBID/UPC, несколько artist MBID, отклонённые claims и
-  нулевая длительность.
+  UPC, конфликт release MBID/UPC, разные album credits, release group, year и
+  release kind, несколько artist MBID, отклонённые claims и нулевая длительность.
 
 Реализация находится в `app2/src/music/identity.rs`. Миграции 66–68 ниже
 зафиксированы как proposal; в `app2/src/storage.rs` они не добавлены до
@@ -117,8 +123,11 @@ claims, состояниями и вердиктами.
 Проверки TIM-73: `cargo test --locked --features capture --lib music::identity`
 — 11 passed; `cargo fmt --all -- --check`; `cargo clippy --locked --features
 capture --lib -- -D warnings`; `cargo xtask quality --docs --comments` — граф
-документов согласован (77 на интеграционной ревизии), новых комментариев нет.
-Полный CI и независимое ревью не выполнялись.
+документов согласован (79 на интеграционной ревизии), новых комментариев нет.
+Независимое ревью проведено: первый раунд вернул CHANGES_REQUESTED по
+release-match (album credits, release group, year, kind), B2/B3/B4 закрыты;
+этот коммит исправляет семантический блокер и ожидает повторного ревью.
+Полный CI не выполнялся.
 
 ## Migration
 

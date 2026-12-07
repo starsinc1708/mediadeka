@@ -193,7 +193,13 @@ pub(crate) struct IdentityAssessment {
 разделяет результат по уровням (`IdentityMatch`) и состояние сущности
 (`IdentityState`) от решения о привязке (`link_created`): `Confirmed` при
 `link_created = false` означает подтверждённую сущность без общей привязки
-профилей.
+профилей. `observed_at_ms` — Unix-время в миллисекундах; верхняя граница —
+`i64::MAX`, потому что SQLite хранит `observed_at_ms` как `i64`.
+
+`IdentityTrack` сохраняет release track MBID в `id`, а также исходные
+`artists`/credits. Создание claims `ReleaseTrackMbid` из album-треков отложено
+до `identity_release_track` (миграция 66); одна запись может легально
+присутствовать на нескольких изданиях и не становится от этого неоднозначной.
 
 `RecordingIdentity` добавляется к странице трека, `ReleaseIdentity` — к
 странице издания. Новые поля `MusicPage` и `PlaylistTrack` используют
@@ -279,8 +285,11 @@ pub(crate) struct IdentityAssessment {
 - `ProviderId::is_profile_scoped` — единственное место проверки области
   провайдера (`app2/src/model/provider.rs`). `IdentitySubject::from_page` и
   `claims_from_page` не создают субъект или claim для Jellyfin/OpenSubsonic без
-  переданного непустого `profile_scope`; профильный claim не расширяется на
-  другой профиль.
+  переданного непустого `profile_scope`; для глобальных провайдеров
+  `profile_scope` нормализуется в `None`, поэтому глобальные MBID/ISRC не
+  разделяются по профилю. `IdentitySubject::from_track` не знает провайдера:
+  вызывающий слой передаёт `profile_scope` только для профильного источника, а
+  для глобального — `None`; профильный claim не расширяется на другой профиль.
 
 ## Ambiguity и конфликты
 
@@ -344,11 +353,18 @@ cover, tribute
 | --- | --- |
 | Равный recording MBID, одинаковый набор версий | `SameRecording` |
 | Равный ISRC (в любой записи с дефисами), те же название, исполнители, версия, длительность ±2 с | `SameRecording` |
-| Равный release MBID и совместимые kind/year/count/barcode/credits/tracklist | `SameRelease` |
+| Равный release MBID и совместимые album credits, release group, year, release kind, count, UPC и tracklist | `SameRelease` |
 | Равный UPC/EAN и полный упорядоченный треклист | `SameRelease` |
 | Равный release-group MBID | `SameReleaseGroup`; издания остаются раздельными |
 | Равный artist MBID в разных регистрах | `SameArtist` |
 | Точная активная каталожная ссылка на издание | `SameRelease` |
+
+При равном release MBID фактически проверяются доступные `track_count`,
+UPC-множества, упорядоченный треклист, album artists/credits, release-group
+MBID, year и release kind. Отсутствующее у одной стороны поле не блокирует
+`SameRelease`; противоречие любого доступного поля даёт `Conflict`. Дополнительный
+UPC при общем основном коде совместим; конфликт создаёт только отсутствие
+общего UPC.
 
 ### Ложные совпадения
 
@@ -358,8 +374,9 @@ cover, tribute
 | Равный ISRC, разные recording MBID | `Conflict`; связь не создаётся |
 | Разные recording MBID, равные название/исполнитель/длительность | `NoLink` |
 | Равный release MBID, другой треклист/порядок/количество | `Conflict` |
+| Равный release MBID, другие album credits, release group, year или kind | `Conflict` |
 | Равный UPC, переставленный треклист | `NoLink` |
-| Равный UPC, другой штрихкод | `NoLink` |
+| Нет общего UPC при разных штрихкодах | `NoLink` |
 | Одинаковое название, разные исполнители | `NoLink` |
 | Один URL → два разных release MBID | `Ambiguous` (текущий код: `Missing`) |
 | Совпали только название или только длительность | `NoLink` |
@@ -387,9 +404,10 @@ expected:
   state: confirmed | ambiguous | conflict | candidate
 ```
 
-Реализованный набор расширен до 24 пар: добавлены переставленный треклист при
-равном release MBID, несколько UPC, конфликт release MBID/UPC, два artist MBID,
-отклонённый claim и нулевая длительность.
+Реализованный набор расширен до 29 пар: добавлены переставленный треклист при
+равном release MBID, несколько UPC, дополнительный UPC, конфликт release
+MBID/UPC, разные album credits, release group, year и release kind, два artist
+MBID, отклонённый claim и нулевая длительность.
 
 Обязательный набор пар:
 
@@ -620,5 +638,7 @@ audio analysis (`media.madok-wave`) — 70, search — 71, video — 72.
 - TIM-73: `cargo test --locked --features capture --lib music::identity` —
   11 passed; `cargo fmt --all -- --check`; `cargo clippy --locked --features
   capture --lib -- -D warnings`; `cargo xtask quality --docs --comments` — граф
-  документов согласован (77 на интеграционной ревизии), комментариев нет.
-  Полный CI, живая сеть и независимое ревью не выполнялись.
+  документов согласован (79 на интеграционной ревизии), комментариев нет.
+  Независимое ревью: первый раунд CHANGES_REQUESTED по release-match закрыт
+  B2/B3/B4; семантический блокер release-match исправлен, ожидается повторное
+  ревью. Полный CI и живая сеть не выполнялись.
