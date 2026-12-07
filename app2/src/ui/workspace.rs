@@ -9,6 +9,9 @@ mod search;
 mod startup;
 mod toolbar;
 
+#[cfg(all(feature = "capture", windows))]
+pub use search::seed_local_search_capture;
+
 use std::cell::Cell;
 
 use gpui::{

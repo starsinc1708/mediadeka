@@ -80,6 +80,10 @@ pub use playlist::acceptance::{
     seed_playlist_capture, seed_playlist_capture_silence, seed_playlist_source_capture,
     write_capture_silence,
 };
+#[cfg(all(feature = "capture", windows))]
+pub use video::seed_video_folder_capture;
+#[cfg(all(feature = "capture", windows))]
+pub use workspace::seed_local_search_capture;
 
 const TITLE: &str = "Mediadeka";
 const INITIAL_SIZE: (f32, f32) = (1100., 700.);
