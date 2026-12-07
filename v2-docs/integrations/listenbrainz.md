@@ -198,7 +198,7 @@ feedback. Токен даёт доступ только к данным свое
 | Проверка токена | `connect_at`: trim, ASCII-graphic, `Client::validate_token`, `GET /1/validate-token`, `Authorization: Token ..`, `Validation { valid, user_name }` |
 | Now playing | `ListenBrainzAccount::now_playing` → `Client::submit(Report::NowPlaying, ..)`; ровно один listen, без `listened_at` |
 | Завершённое прослушивание | `ListenBrainzAccount::scrobble` → `Client::submit(Report::Scrobble, ..)` → `submit("single", ..)` |
-| Отправка | `Client::submit`: `POST /1/submit-listens`, `Idempotency::NonIdempotent`, `User-Agent`, `Authorization` |
+| Отправка | `Client::submit`: `POST /1/submit-listens`, ровно один listen для `single`/`playing_now`, `Idempotency::NonIdempotent`, `User-Agent`, `Authorization` |
 | Импорт | `Client::import`: батчи `MAX_IMPORT_BATCH = 1000`, `listen_type = import`, каждый listen с `listened_at`; без токена `NotConnected` |
 | latest-import | `Client::latest_import` (public GET), `Client::set_latest_import` (token POST) |
 | Чтение истории | `Client::lookup`: `GET /1/user/{u}/listens`, `count`, `min_ts`; MBID из `track_metadata.additional_info`; listen без `listened_at` отбрасывается |
@@ -215,7 +215,7 @@ feedback. Токен даёт доступ только к данным свое
 | Хранение | `listening_connection(service, credential_ref)`, JSON аккаунта в vault; `security.credentials` |
 | UI | `settings-listenbrainz-token`, `settings-listenbrainz-enabled`, `settings-listenbrainz-now-playing`, ссылка на `https://listenbrainz.org/settings/`, `connect_listenbrainz` |
 | Бюджет | `budget.rs`: `Service::ListenBrainz` — 1/0/1/1 |
-| Тесты | `validation_sends_explicit_user_agent_and_token`, `not_computed_is_not_an_empty_taste`, `empty_public_page_is_valid_data_not_an_error`, `http_errors_are_typed`, `retry_after_accepts_seconds_and_http_date`, `latest_import_and_listen_count_use_public_reads`, `playing_now_returns_metadata_without_a_timestamp`, `import_requires_a_connection_and_honours_cancellation`, `playing_now_accepts_exactly_one_listen`, `a_missing_token_is_not_connected_not_revoked`; `windows_shared_queue...` (`#[ignore]`) |
+| Тесты | `validation_sends_explicit_user_agent_and_token`, `not_computed_is_not_an_empty_taste`, `empty_public_page_is_valid_data_not_an_error`, `http_errors_are_typed`, `retry_after_accepts_seconds_and_http_date`, `latest_import_and_listen_count_use_public_reads`, `playing_now_returns_metadata_without_a_timestamp`, `import_requires_a_connection_and_honours_cancellation`, `submissions_accept_exactly_one_listen`, `debug_redacts_the_token`, `a_missing_token_is_not_connected_not_revoked`; `windows_shared_queue...` (`#[ignore]`) |
 
 Продуктовая рамка уже зафиксирована: токен, отсутствие каталога,
 скроббл/now playing, credentials в Windows Credential Manager
@@ -436,7 +436,9 @@ Cold start:
 - `playing_now_returns_metadata_without_a_timestamp` — `PlayingNow`;
 - `import_requires_a_connection_and_honours_cancellation` — `NotConnected`,
   `Cancelled`;
-- `playing_now_accepts_exactly_one_listen` — второй listen отклонён;
+- `submissions_accept_exactly_one_listen` — `single` и `playing_now`
+  отклоняют пустой и множественный список;
+- `debug_redacts_the_token` — `[redacted]` без токена;
 - `a_missing_token_is_not_connected_not_revoked` — `NotConnected`;
 - `feedback_is_a_write_with_the_selected_rating` — оба feedback endpoint;
 - `cancellation_is_reported_before_any_wire_request` — отмена до сети.

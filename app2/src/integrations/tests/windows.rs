@@ -18,6 +18,7 @@ use crate::{
 
 use super::super::{
     Preferences, Service,
+    personalization::Consent,
     playback::Listening,
     scrobble::{LastFmAccount, ListenBrainzAccount, tests::read_request},
     submission::{Account, Delivery, Row},
@@ -37,7 +38,14 @@ fn windows_shared_queue_submits_only_audible_listens_to_both_services() {
     rows[1].set_account(Some(Account::ListenBrainz(ListenBrainzAccount::test_at(
         listenbrainz.endpoint.clone(),
     ))));
-    rows.iter_mut().for_each(|row| row.set_enabled(true));
+    rows.iter_mut().for_each(|row| {
+        row.set_consent(Consent {
+            scrobble: true,
+            now_playing: true,
+            ..Consent::default()
+        });
+        row.set_enabled(true);
+    });
     let (deliveries, delivered) = async_channel::unbounded();
     let mut scenario = Scenario {
         playback: Playback::new(),

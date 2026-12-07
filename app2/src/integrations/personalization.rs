@@ -434,6 +434,21 @@ mod tests {
     }
 
     #[test]
+    fn legacy_lastfm_keeps_now_playing_while_listenbrainz_does_not() {
+        let preferences = Preferences {
+            lastfm_enabled: true,
+            listenbrainz_enabled: true,
+            ..Preferences::default()
+        };
+        let lastfm = preferences.consent(Service::LastFm);
+        assert!(lastfm.scrobble);
+        assert!(lastfm.now_playing);
+        let listenbrainz = preferences.consent(Service::ListenBrainz);
+        assert!(listenbrainz.scrobble);
+        assert!(!listenbrainz.now_playing);
+    }
+
+    #[test]
     fn preferences_json_without_consent_fields_still_reads() {
         let preferences: Preferences =
             serde_json::from_str(r#"{"lastfm_enabled":true,"listenbrainz_enabled":true}"#).unwrap();

@@ -62,6 +62,7 @@ impl Preferences {
         if consent.disclosure == 0 && self.enabled(service) {
             Consent {
                 scrobble: true,
+                now_playing: service == Service::LastFm || consent.now_playing,
                 ..consent
             }
         } else {

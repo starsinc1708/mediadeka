@@ -83,31 +83,19 @@ impl Client {
         listens: &[Listen],
         cancelled: Option<&AtomicBool>,
     ) -> Result<(), Error> {
-        if report == Report::NowPlaying && listens.len() != 1 {
+        let [listen] = listens else {
             return Err(Error::Rejected);
-        }
-        if listens.is_empty() {
-            return Ok(());
-        }
-        let payload = match report {
-            Report::NowPlaying => {
-                let [listen] = listens else {
-                    return Err(Error::Rejected);
-                };
-                vec![listen_json(listen, false)]
-            }
-            Report::Scrobble => listens
-                .iter()
-                .map(|listen| listen_json(listen, true))
-                .collect::<Vec<_>>(),
         };
-        let listen_type = match report {
-            Report::NowPlaying => "playing_now",
-            Report::Scrobble => "single",
+        let (listen_type, timed) = match report {
+            Report::NowPlaying => ("playing_now", false),
+            Report::Scrobble => ("single", true),
         };
         self.post_json(
             "/1/submit-listens",
-            &json!({ "listen_type": listen_type, "payload": payload }),
+            &json!({
+                "listen_type": listen_type,
+                "payload": [listen_json(listen, timed)],
+            }),
             cancelled,
         )
         .map(|_| ())
@@ -1265,16 +1253,23 @@ mod tests {
     }
 
     #[test]
-    fn playing_now_accepts_exactly_one_listen() {
+    fn submissions_accept_exactly_one_listen() {
         let client = Client::at("http://127.0.0.1:1", Some("token".into()));
-        assert_eq!(
-            client.submit(Report::NowPlaying, &[listen(1), listen(2)], None),
-            Err(Error::Rejected)
-        );
-        assert_eq!(
-            client.submit(Report::NowPlaying, &[], None),
-            Err(Error::Rejected)
-        );
+        for report in [Report::NowPlaying, Report::Scrobble] {
+            assert_eq!(
+                client.submit(report, &[listen(1), listen(2)], None),
+                Err(Error::Rejected)
+            );
+            assert_eq!(client.submit(report, &[], None), Err(Error::Rejected));
+        }
+    }
+
+    #[test]
+    fn debug_redacts_the_token() {
+        let client = Client::at("http://127.0.0.1:1", Some("secret-token".into()));
+        let debug = format!("{client:?}");
+        assert!(!debug.contains("secret-token"));
+        assert!(debug.contains("[redacted]"));
     }
 
     #[test]
