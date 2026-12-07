@@ -39,7 +39,7 @@ Issues и здесь не дублируется.
 ## Текущее состояние репозитория
 
 - `main` = `eb3cfe4f`; интеграционная ветка волны —
-  `wave/integration-2026-12-07` (CI-политика `e493d0b3` уже влита).
+  `wave/integration-2026-12-07`, HEAD `9488a4e9`, 65 миграций.
 - Постоянный target — `app2/target`. Задачные worktrees находятся вне
   репозитория, каждый со своим `CARGO_TARGET_DIR`; зарегистрирован основной
   worktree и временные worktrees волны.
@@ -47,11 +47,13 @@ Issues и здесь не дублируется.
   прогон — только на PR ветки волны в `main` или явный `workflow_dispatch`;
   ветки задач и PR в ветку волны проходят локальные целевые проверки.
   Пост-merge `Main merge verification` сверяет дерево `main` с головой PR.
-  Локальные проверки предыдущей волны остаются в силе; итоговый полный CI
-  запускается на PR в `main` (в процессе — волновом) или явным
-  `workflow_dispatch`, а не на промежуточной интеграционной ревизии.
-- Результаты приёмки #64 и прежние артефакты сохранены; полный CI на интеграционной
-  ревизии будет зафиксирован после консолидации.
+- Локальная приёмка на `9488a4e9`: полный `cargo test --lib --features capture`
+  — **982 passed, 164 ignored**; `cargo clippy --lib -D warnings`, `cargo fmt
+  --check`, `cargo xtask quality --docs --comments` — pass (79 документов).
+- Нативная оконная приёмка переключения пространства/восстановления источника
+  и фильтра журнала — **NOT VERIFIED**: `--library-stage4 wide` упал на запуске
+  локального воспроизведения (`Some(12), 0`); нужен отдельный native follow-up
+  с рабочим аудиовыходом. GUI-сценарии в этой сессии не запускаются.
 
 ## Активные направления
 
@@ -59,14 +61,14 @@ Issues и здесь не дублируется.
 
 | Направление | Linear | Worktree / ветка | Состояние |
 | --- | --- | --- | --- |
-| MusicScope | TIM-67 → TIM-68/69/70 | `wave-musicscope` · `task/TIM-67-space-completion` | В работе: восстановление источника, фильтр журнала, приёмка |
-| GUI | TIM-50 → TIM-62 | `wave-gui` · `task/TIM-50-space-ux-completion` | Влито (`23cc1cca`); ждёт визуального ревью |
-| ListenBrainz | TIM-71, TIM-72 | `wave-listenbrainz` · `task/TIM-71-72-listenbrainz` | В работе: auth, скробблинг, рекомендации, feedback, статистика |
-| MusicBrainz | TIM-73 | `wave-musicbrainz` · `task/TIM-73-canonical-identity` | В работе: аудит идентичности, MBID/ISRC, матчинг |
-| Recommendation | TIM-83, TIM-142 | `wave-recommendation` · `task/TIM-83-142-recommendations` | Готово: движок `c7107a0e`, 14 тестов; ждёт ревью |
-| Audio Research | TIM-44, TIM-133 | `wave-audio-research` · `task/TIM-44-133-audio-analysis` | TIM-44 влит (`222bf9da`), TIM-133 ждёт benchmark |
-| Stabilization | TIM-27, TIM-31, TIM-32, TIM-143 | `wave-stabilization` · `task/TIM-27-31-32-stabilization` | В работе: настройки, материалы, контраст, нативные сценарии |
-| Research | TIM-45–49, TIM-63 | `wave-research` · `task/TIM-45-49-63-research` | Влито (`229243ff`), `In Review`: поиск, DSP, видео, провайдеры, платформы, аудит |
+| MusicScope | TIM-67 → TIM-68/69/70 | `wave-musicscope` · `task/TIM-67-space-completion` | Влито (`617b167f`), миграции 64/65; native NOT VERIFIED, ждёт ревью |
+| GUI | TIM-50 → TIM-62 | `wave-gui` · `task/TIM-50-space-ux-completion` | Влито (`fe5ed5a4`); финальное визуальное ревью идёт |
+| ListenBrainz | TIM-71, TIM-72 | `wave-listenbrainz` · `task/TIM-71-72-listenbrainz` | Влито (`e1b50558`), миграция 69 proposal; ждёт ревью |
+| MusicBrainz | TIM-73 | `wave-musicbrainz` · `task/TIM-73-canonical-identity` | Влито (`c3b80178`); fix matcher/claims в работе |
+| Recommendation | TIM-83, TIM-142 | `wave-recommendation` · `task/TIM-83-142-recommendations` | Влито (`f1cddfeb`), 23 теста; APPROVED |
+| Audio Research | TIM-44, TIM-133 | `wave-audio-research` · `task/TIM-44-133-audio-analysis` | TIM-44 влит (`ea2222a7`), ждёт финального подтверждения; TIM-133 benchmark |
+| Stabilization | TIM-27, TIM-31, TIM-32, TIM-143 | `wave-stabilization` · `task/TIM-27-31-32-stabilization` | Влито (`144cde42`); ждёт ревью |
+| Research | TIM-45–49, TIM-63 | `wave-research` · `task/TIM-45-49-63-research` | Влито (`4af5ee66`); TIM-45/47/48/63 — Done |
 
 Владелец CI: LEAD текущей волны — единственный редактор
 `.github/workflows/`, `v2-docs/quality/ci-wave.md` и общих Quality Gates.
@@ -78,14 +80,6 @@ Issues и здесь не дублируется.
   существующими задачами `TIM-79`, `TIM-88`, `TIM-91`, `TIM-92`, `TIM-94`,
   `TIM-95`, `TIM-103`, `TIM-138`, `TIM-153`–`TIM-158`, `TIM-160`, `TIM-163`
   и не создаёт дублирующие карточки; код не менялся.
-
-Детали TIM-83/142: локальный движок `app2/src/music/recommendations/taste.rs`
-(`TasteEvent`, `TasteProfile`, `Candidate`, `Shelf`, `Reason`; затухание
-30 дней, веса лайков/пропусков/скрытия, co-listening, полки similar
-artists/genre/repeat/discovery). Спецификация —
-[Taste Profile](media/taste-profile.md). Миграция 67 и `storage.rs` не
-менялись; `taste_skip` — proposal. Открыто: адаптер истории/лайков, UI,
-offline recall@20, согласование durable-пропусков с ListenBrainz.
 
 ### Предыдущая волна
 - TIM-67 «MusicScope и независимое состояние пространства» — PR #96 слит
@@ -141,14 +135,25 @@ offline recall@20, согласование durable-пропусков с Listen
   аудио/UI-работой; удаление только по решению владельца.
 - Stash-записи от 2026-12-02…04 сохранены. Аудит и классификация:
   [quality/backup-audit-2026-12-07.md](quality/backup-audit-2026-12-07.md).
+- TIM-67: нативное переключение/восстановление источника и фильтр журнала —
+  NOT VERIFIED (stage4 упал на воспроизведении). Нужен отдельный native-прогон
+  с рабочим аудиовыходом.
+- TIM-50: финальная визуальная приёмка нового UX (PNG + A11y + report +
+  provenance) перенесена в TIM-62.
+- TIM-71/72: живые ListenBrainz-запросы и запись — NOT VERIFIED без тестового
+  профиля/токена; outbox executor и UI согласия не подключены.
+- TIM-73: matcher/claims fix в работе; живой MusicBrainz — NOT VERIFIED.
+- TIM-27/31/32/143: нативные сценарии из `quality/native-scenarios.md`
+  остаются NOT VERIFIED; кодовая часть и контрастный тест готовы.
 
 ## Следующие задачи
 
-- `In Review`: TIM-67, TIM-50 — завершение критериев и независимая приёмка.
-- `In Progress`: TIM-71, TIM-72, TIM-73, TIM-83, TIM-142, TIM-44, TIM-133,
-  TIM-27, TIM-31, TIM-32, TIM-143, TIM-45–49, TIM-63.
+- `Done` в этой волне: TIM-45, TIM-46, TIM-47, TIM-48, TIM-49, TIM-63, TIM-83.
+- `In Review`: TIM-44, TIM-50, TIM-67, TIM-27, TIM-31, TIM-32, TIM-143.
+- `In Progress`: TIM-71, TIM-72, TIM-73, TIM-133.
 - После TIM-67: TIM-68/69/70 (пространства, провайдеры, локальная медиатека).
-- После TIM-50: TIM-62 (reusable UI), затем разблокированные GUI-задачи.
+- После TIM-50: TIM-62 (reusable UI, `SpaceSwitcher`, `HomeModeControl`,
+  `--musicscope-ux`, финальная визуальная приёмка), затем TIM-87/171/149.
 - После TIM-44 и benchmark TIM-133: контракт TIM-56.
 - TIM-29/30 остаются в `Todo`; MediaCoalescer из stash@{5} оценивается в TIM-30
   отдельным профилированием, без восстановления целиком.
@@ -157,3 +162,15 @@ offline recall@20, согласование durable-пропусков с Listen
   выполняемые задачи.
 - Открытые направления #30/#31/#27/#28 сверять по их карточкам и не закрывать
   по факту очистки репозитория.
+
+## Финальная консолидация волны
+
+1. Дождаться зелёных вердиктов TIM-67, TIM-71/72, TIM-27/31/32/143, TIM-50,
+   TIM-44 и исправления TIM-73.
+2. Синхронизировать `main` с веткой волны, разрешить конфликты, проверить
+   итоговый diff и `cargo xtask quality --docs --comments`.
+3. Push `wave/integration-2026-12-07`, один PR в `main`, полный CI Windows,
+   Linux и macOS.
+4. После успеха — merge, `Main merge verification`, обновление Linear и
+   `WORK-STATUS`, удаление временных веток/worktrees/target-каталогов волны.
+5. Сохранить `wip/backup-2026-12-04`, stash и `refs/backup/stash-0…8`.
