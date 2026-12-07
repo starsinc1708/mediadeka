@@ -45,7 +45,7 @@ macro_rules! video_id {
                 &self.0
             }
 
-            pub fn stable(parts: &[&str]) -> Self {
+            pub(crate) fn stable(parts: &[&str]) -> Self {
                 Self(stable_hex($label, parts))
             }
         }

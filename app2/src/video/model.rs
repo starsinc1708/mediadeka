@@ -92,6 +92,18 @@ impl EpisodeId {
     }
 }
 
+impl VideoId {
+    pub fn for_video(source: &SourceId, locator: &str) -> Self {
+        Self::stable(&[source.as_str(), locator])
+    }
+}
+
+impl CollectionId {
+    pub fn for_collection(name: &str) -> Self {
+        Self::stable(&["collection", name])
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SourceKind {

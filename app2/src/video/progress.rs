@@ -226,7 +226,7 @@ impl WatchEvent {
         }
         let interval = self.ended_at_ms.saturating_sub(self.started_at_ms);
         if interval == 0 {
-            self.position_ms
+            0
         } else {
             self.position_ms.min(interval)
         }
@@ -277,7 +277,20 @@ impl WatchHistory {
                 .cmp(&left.started_at_ms)
                 .then_with(|| right.id.cmp(&left.id))
         });
-        self.events.truncate(self.limit);
+        let mut retained: std::collections::HashMap<_, usize> = std::collections::HashMap::new();
+        self.events.retain(|event| {
+            let key = event
+                .profile
+                .as_ref()
+                .map(|profile| (profile.provider, profile.profile_id.clone()));
+            let count = retained.entry(key).or_default();
+            if *count < self.limit {
+                *count += 1;
+                true
+            } else {
+                false
+            }
+        });
         Ok(())
     }
 

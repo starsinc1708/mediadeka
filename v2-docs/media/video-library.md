@@ -73,9 +73,11 @@ TIM-95, TIM-96, TIM-110, TIM-121 и TIM-160.
 - Все публичные ID — 32 символа нижнего hexadecimal. `SourceId`, `TitleId`,
   `SeasonId`, `EpisodeId`, `VideoId`, `CollectionId` — разные типы, их нельзя
   перепутать.
-- `*Id::stable(parts)` выводит детерминированный ID из пространства имён и
-  естественного ключа. TIM-80 использует его для повторной индексации: тот же
-  файл в том же источнике получает тот же ID.
+- Типизированные `for_*` helpers (`TitleId::for_title`,
+  `SeasonId::for_season`, `EpisodeId::for_episode`, `VideoId::for_video`,
+  `CollectionId::for_collection`) выводят детерминированный ID из
+  пространства имён и естественного ключа. TIM-80 использует их для
+  повторной индексации: тот же файл в том же источнике получает тот же ID.
 - `TitleId::for_title(kind, parts)` включает тип произведения, поэтому фильм и
   сериал с одинаковым названием не collide. `SeasonId::for_season(series,
   number)` и `EpisodeId::for_episode(series, season, number)` включают
@@ -214,7 +216,7 @@ CREATE TABLE video_source (
     enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
     indexed_at_ms INTEGER CHECK (indexed_at_ms IS NULL OR indexed_at_ms >= 0),
     created_at_ms INTEGER NOT NULL DEFAULT 0,
-    CHECK (location <> '' AND name <> '' AND dedup_key <> ''),
+    CHECK (trim(location) <> '' AND trim(name) <> '' AND trim(dedup_key) <> ''),
     CHECK ((kind = 'jellyfin' AND provider = 'jellyfin'
                 AND profile_id IS NOT NULL AND profile_id <> '')
         OR (kind <> 'jellyfin' AND provider IS NULL AND profile_id IS NULL)),
@@ -237,7 +239,7 @@ CREATE TABLE video_title (
     added_at_ms INTEGER NOT NULL DEFAULT 0,
     updated_at_ms INTEGER NOT NULL DEFAULT 0,
     CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
-    CHECK (name <> ''),
+    CHECK (trim(name) <> ''),
     CHECK (updated_at_ms >= added_at_ms),
     UNIQUE (id, kind)
 ) STRICT;
@@ -284,7 +286,7 @@ CREATE TABLE video_episode (
     still_height INTEGER CHECK (still_height IS NULL OR still_height > 0),
     UNIQUE (series_id, season_id, number),
     CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
-    CHECK (name <> '')
+    CHECK (trim(name) <> '')
 ) STRICT;
 
 CREATE TABLE video_item (
@@ -310,7 +312,7 @@ CREATE TABLE video_item (
     updated_at_ms INTEGER NOT NULL DEFAULT 0,
     UNIQUE (source_id, locator),
     CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
-    CHECK (locator <> ''),
+    CHECK (trim(locator) <> ''),
     CHECK (title_id IS NOT NULL OR (season_id IS NULL AND episode_id IS NULL)),
     CHECK ((season_id IS NULL) = (episode_id IS NULL))
 ) STRICT;
@@ -391,7 +393,8 @@ CREATE TABLE video_collection (
     created_at_ms INTEGER NOT NULL DEFAULT 0,
     updated_at_ms INTEGER NOT NULL DEFAULT 0,
     CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
-    CHECK (name <> '')
+    CHECK (trim(name) <> ''),
+    CHECK (updated_at_ms >= created_at_ms)
 ) STRICT;
 
 CREATE TABLE video_collection_item (
@@ -417,8 +420,10 @@ CREATE TABLE video_collection_item (
 выполняется в той же транзакции, что и запись. Состояния и история удаляются
 каскадно вместе с произведением. Удаление источника не удаляет историю:
 строка `video_watch_event` не имеет внешнего ключа на `video_item`.
-Согласованность `video_item.title_id` с типом сезона/эпизода проверяет слой
-`Store` при записи; SQL-ограничения не могут выразить это без триггеров.
+Согласованность `video_item.title_id` с типом сезона/эпизода, а также
+`episode_id` в состоянии и истории проверяет слой `Store` при записи;
+SQL-ограничения не могут выразить это без триггеров. TIM-80 добавляет
+Store-тесты на эти связи до регистрации миграции.
 
 ## Совместимость с существующими данными
 

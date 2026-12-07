@@ -677,6 +677,38 @@ fn watched_time_uses_the_real_interval_after_a_resume() {
         completed: false,
     };
     assert_eq!(event.watched_ms(), 600_000);
+    let zero = WatchEvent {
+        started_at_ms: 10,
+        ended_at_ms: 10,
+        position_ms: 100,
+        ..event
+    };
+    assert_eq!(zero.watched_ms(), 0);
+}
+
+#[test]
+fn history_limit_is_applied_per_profile() {
+    let profile = ProfileScope::new(ProviderId::Jellyfin, "viewer").unwrap();
+    let mut history = WatchHistory::new(1).unwrap();
+    let event = |id: u64, profile: Option<ProfileScope>| WatchEvent {
+        id,
+        profile,
+        video: VideoId::stable(&["video"]),
+        title: movie_id("Night Route"),
+        episode: None,
+        started_at_ms: id * 10,
+        ended_at_ms: id * 10 + 60_000,
+        position_ms: 30_000,
+        duration_ms: 600_000,
+        completed: false,
+    };
+    history.record(event(1, None)).unwrap();
+    history.record(event(2, None)).unwrap();
+    history.record(event(3, Some(profile.clone()))).unwrap();
+    history.record(event(4, Some(profile.clone()))).unwrap();
+    assert_eq!(history.events().len(), 2);
+    assert_eq!(history.events_for(None).count(), 1);
+    assert_eq!(history.events_for(Some(&profile)).count(), 1);
 }
 
 #[test]
@@ -698,6 +730,9 @@ fn video_schema_enforces_identity_and_state_invariants() {
     use rusqlite::{Connection, params};
 
     let connection = Connection::open_in_memory().unwrap();
+    connection
+        .pragma_update(None, "foreign_keys", true)
+        .unwrap();
     connection.execute_batch(MIGRATION).unwrap();
     let source = "a".repeat(32);
     let other_source = "b".repeat(32);
@@ -919,6 +954,15 @@ fn video_schema_enforces_identity_and_state_invariants() {
         )
         .unwrap();
 
+    assert!(
+        connection
+            .execute(
+                "INSERT INTO video_collection(id,name,kind,created_at_ms,updated_at_ms)
+                 VALUES(?1,'Invalid','manual',10,5)",
+                [&"5".repeat(32)],
+            )
+            .is_err()
+    );
     connection
         .execute(
             "INSERT INTO video_collection(id,name,kind) VALUES(?1,'Favourites','manual')",

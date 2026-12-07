@@ -11,7 +11,7 @@ CREATE TABLE video_source (
     enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
     indexed_at_ms INTEGER CHECK (indexed_at_ms IS NULL OR indexed_at_ms >= 0),
     created_at_ms INTEGER NOT NULL DEFAULT 0,
-    CHECK (location <> '' AND name <> '' AND dedup_key <> ''),
+    CHECK (trim(location) <> '' AND trim(name) <> '' AND trim(dedup_key) <> ''),
     CHECK ((kind = 'jellyfin' AND provider = 'jellyfin'
                 AND profile_id IS NOT NULL AND profile_id <> '')
         OR (kind <> 'jellyfin' AND provider IS NULL AND profile_id IS NULL)),
@@ -34,7 +34,7 @@ CREATE TABLE video_title (
     added_at_ms INTEGER NOT NULL DEFAULT 0,
     updated_at_ms INTEGER NOT NULL DEFAULT 0,
     CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
-    CHECK (name <> ''),
+    CHECK (trim(name) <> ''),
     CHECK (updated_at_ms >= added_at_ms),
     UNIQUE (id, kind)
 ) STRICT;
@@ -81,7 +81,7 @@ CREATE TABLE video_episode (
     still_height INTEGER CHECK (still_height IS NULL OR still_height > 0),
     UNIQUE (series_id, season_id, number),
     CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
-    CHECK (name <> '')
+    CHECK (trim(name) <> '')
 ) STRICT;
 
 CREATE TABLE video_item (
@@ -107,7 +107,7 @@ CREATE TABLE video_item (
     updated_at_ms INTEGER NOT NULL DEFAULT 0,
     UNIQUE (source_id, locator),
     CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
-    CHECK (locator <> ''),
+    CHECK (trim(locator) <> ''),
     CHECK (title_id IS NOT NULL OR (season_id IS NULL AND episode_id IS NULL)),
     CHECK ((season_id IS NULL) = (episode_id IS NULL))
 ) STRICT;
@@ -188,7 +188,8 @@ CREATE TABLE video_collection (
     created_at_ms INTEGER NOT NULL DEFAULT 0,
     updated_at_ms INTEGER NOT NULL DEFAULT 0,
     CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
-    CHECK (name <> '')
+    CHECK (trim(name) <> ''),
+    CHECK (updated_at_ms >= created_at_ms)
 ) STRICT;
 
 CREATE TABLE video_collection_item (
