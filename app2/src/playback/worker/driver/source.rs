@@ -226,6 +226,7 @@ impl Driver {
 
     pub(super) fn load(&mut self, mut input: Resolved) -> Result<(), String> {
         let volume = Self::percent(self.frame.volume);
+        let internal_volume = self.internal_volume();
         let binding = input.revalidate_account(|account| {
             Store::open_default()
                 .and_then(|store| store.account_binding_is_current(account))
@@ -288,7 +289,7 @@ impl Driver {
                     .unwrap_or((url, headers));
                 let paused = std::mem::take(&mut self.dlna.restore_paused) || paused;
                 let mpv = self.mpv()?;
-                mpv.set(c"volume", &volume.to_string())?;
+                mpv.set(c"volume", &internal_volume.to_string())?;
                 mpv.retain_staged_audio(input.lease);
                 let id = if paused {
                     mpv.command(&["stop"])?;
@@ -306,7 +307,7 @@ impl Driver {
                 let paused =
                     std::mem::take(&mut self.dlna.restore_paused) || self.room.active || paused;
                 let mpv = self.mpv()?;
-                mpv.set(c"volume", &volume.to_string())?;
+                mpv.set(c"volume", &internal_volume.to_string())?;
                 (mpv.load_relay(&relay, position, paused)?, Some(relay))
             }
             Input::Soloist(audio) => {

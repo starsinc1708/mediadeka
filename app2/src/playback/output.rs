@@ -36,3 +36,17 @@ pub(super) fn exclusive_backend(output: &str) -> Option<bool> {
         None
     }
 }
+
+#[cfg(test)]
+#[test]
+fn exclusive_backend_is_confirmed_only_for_windows_wasapi() {
+    #[cfg(windows)]
+    {
+        assert_eq!(exclusive_backend("wasapi"), Some(true));
+        assert_eq!(exclusive_backend("coreaudio/lab"), Some(false));
+    }
+    #[cfg(not(windows))]
+    {
+        assert_eq!(exclusive_backend("pipewire/0"), None);
+    }
+}

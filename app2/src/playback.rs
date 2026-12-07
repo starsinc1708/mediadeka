@@ -398,9 +398,12 @@ impl Playback {
             return;
         }
         let previous = std::mem::replace(&mut self.output_mode, mode);
+        let internal = !matches!(self.playback_mode(), Some(PlaybackMode::External(_)));
         let restore = if mode.bypasses_dsp() {
-            let volume = self.requested_volume.unwrap_or(self.frame.volume);
-            self.bit_perfect_volume.get_or_insert(volume);
+            if internal {
+                let volume = self.requested_volume.unwrap_or(self.frame.volume);
+                self.bit_perfect_volume.get_or_insert(volume);
+            }
             None
         } else if previous.bypasses_dsp() {
             self.bit_perfect_volume.take()
@@ -410,11 +413,14 @@ impl Playback {
         if self.worker.is_some() {
             self.send(Command::OutputMode(mode));
             if let Some(volume) = restore
+                && internal
                 && self.worker.is_some()
             {
                 self.send(Command::Volume(volume));
             }
-        } else if let Some(volume) = restore {
+        } else if let Some(volume) = restore
+            && internal
+        {
             self.frame.volume = volume;
             self.requested_volume = Some(volume);
         }

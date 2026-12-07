@@ -230,13 +230,14 @@ playback-модули вне своей задачи.
   libmpv. Аппаратный эксклюзивный выход не проверялся.
 - Проверки: `cargo fmt --all --check`, `cargo clippy --all-targets
   --locked --features capture -- -D warnings`, `cargo test --locked
-  --features capture --lib` (1011 passed, 164 ignored),
+  --features capture --lib` (1015 passed, 164 ignored),
   `cargo xtask quality --docs --comments`.
-- Ревью: первый раунд `CHANGES_REQUESTED` (порядок восстановления громкости,
+- Ревью: два раунда `CHANGES_REQUESTED` (порядок восстановления громкости,
   запуск движка в пустом плеере, громкость Soloist/DLNA, честность
-  подтверждения, preamp, очистка фильтра, tab-order); исправления —
-  `66a5a18f`, повторное ревью ожидается. До `APPROVED` карточки остаются
-  `In Review`, а не `Done`.
+  подтверждения, громкость загрузки в bit-perfect, preamp, очистка
+  фильтра, fail-open подтверждения, tab-order); исправления внесены,
+  финальное ревью ожидается. До `APPROVED` карточки остаются `In Review`,
+  а не `Done`.
 - Следующие шаги: TIM-108 (UX профилей), TIM-109 (визуализация),
   TIM-158 (графический редактор), TIM-159 (gapless, crossfade и
   нормализация), TIM-120 (приёмка). Они разблокируются после `Done`

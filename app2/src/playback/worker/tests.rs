@@ -1,4 +1,4 @@
-use super::super::{OutputMode, Playback};
+use super::super::{ExternalPlayback, OutputMode, Playback, PlaybackMode};
 use super::{Command, Frame, Message, Status, Worker, mpsc};
 
 fn playback_with_disconnected_worker() -> Playback {
@@ -86,6 +86,25 @@ fn bit_perfect_saves_the_requested_volume_instead_of_the_stale_frame() {
         }
     }
     assert_eq!(restored, Some(0.7));
+}
+
+#[test]
+fn external_playback_ignores_bit_perfect_volume_restore() {
+    let (mut playback, requests) = playback_with_open_worker(0.5);
+    playback.frame.mode = Some(PlaybackMode::External(ExternalPlayback::Delegated));
+    playback.apply_output_mode(OutputMode::BitPerfect);
+    playback.apply_output_mode(OutputMode::Shared);
+    let mut volumes = Vec::new();
+    while let Ok(message) = requests.try_recv() {
+        if let Message::Request {
+            command: Command::Volume(volume),
+            ..
+        } = message
+        {
+            volumes.push(volume);
+        }
+    }
+    assert!(volumes.is_empty(), "{volumes:?}");
 }
 
 #[test]

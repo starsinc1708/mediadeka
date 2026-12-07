@@ -112,7 +112,7 @@ impl Mpv {
 fn filter_graph(profile: &EqPreset) -> String {
     let headroom = profile.headroom_db();
     let mut filters = Vec::with_capacity(profile.bands.len() + 1);
-    if headroom < 0.0 {
+    if headroom != 0.0 {
         filters.push(format!("volume={headroom:.2}dB"));
     }
     filters.extend(
@@ -128,4 +128,24 @@ fn filter_graph(profile: &EqPreset) -> String {
             }),
     );
     filters.join(",")
+}
+
+#[cfg(test)]
+#[test]
+fn positive_preamp_keeps_the_band_headroom() {
+    let band = |gain_db| crate::playback::EqBand {
+        frequency_hz: 1_000.0,
+        gain_db,
+        q: 1.0,
+    };
+    let preset = EqPreset {
+        preamp_db: 6.0,
+        bands: vec![band(4.0)],
+    };
+    assert!(filter_graph(&preset).starts_with("volume=2.00dB,"));
+    let flat = EqPreset {
+        preamp_db: 6.0,
+        bands: vec![band(0.0)],
+    };
+    assert_eq!(filter_graph(&flat), "volume=6.00dB");
 }
