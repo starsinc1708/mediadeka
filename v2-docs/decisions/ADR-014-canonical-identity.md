@@ -51,8 +51,8 @@ recording MBID; `PlaylistTrack` не имеет выделенных ISRC и MBI
 
 Ограничения:
 
-- `MIGRATIONS` в `app2/src/storage.rs` содержит 63 записи. TIM-67 занимает
-  64–65; canonical identity зарезервировал 66–68. Схема append-only, более
+- `MIGRATIONS` в `app2/src/storage.rs` содержит 65 записей. TIM-67 занимает
+  64–65 и уже implemented; canonical identity зарезервировал 66–68. Схема append-only, более
   новая БД даёт `StoreError::NewerVersion`.
 - Миграции выполняются одной транзакцией `Immediate` при открытии профиля
   (`Store::open`), `foreign_keys = ON`.
@@ -90,7 +90,7 @@ recording MBID; `PlaylistTrack` не имеет выделенных ISRC и MBI
 
 На базе `eb3cfe4f` уже существуют `CatalogId`, `catalog_entity`,
 `catalog_binding`, `catalog_address` и `catalog_preference`. Таблиц `identity_*`
-и recording-сущностей нет, `MIGRATIONS` содержит 63 записи. Граница сохранена:
+и recording-сущностей нет, `MIGRATIONS` содержит 65 записей. Граница сохранена:
 `catalog_identity` владеет ключом и привязками, новый слой `identity` — только
 claims, состояниями и вердиктами.
 
@@ -121,7 +121,7 @@ music::identity` — 8 passed; `cargo fmt --all -- --check`;
 
 SQL, порядок, backfill, флаги и rollback ниже — нормативный proposal. До
 отдельного согласования ни одна из версий 66–68 не входит в `MIGRATIONS`;
-`PRAGMA user_version` остаётся 63.
+`PRAGMA user_version` остаётся 65.
 
 ### Версия 66: аддитивные таблицы
 

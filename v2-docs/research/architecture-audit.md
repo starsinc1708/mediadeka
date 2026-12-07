@@ -154,8 +154,8 @@ YouTube Music (`WEB_REMIX`), SoundCloud (`api-v2`) — внешние
 
 ### A9. Резервирование миграций
 
-`MIGRATIONS` содержит 63 записи; версия — позиция в массиве
-(`user_version = index + 1`). После 63 идут 64–65 MusicScope, 66–68
+`MIGRATIONS` содержит 65 записей; версия — позиция в массиве
+(`user_version = index + 1`). 64–65 MusicScope уже implemented; далее 66–68
 `domain.canonical-identity`, 69 `media.personalization`, 70
 `media.madok-wave/audio`. Предложения этой волны: 71 — поиск,
 72 — видео; следующий свободный — 73. Конкретные номера подтверждает
