@@ -82,8 +82,7 @@ BEGIN
            MIN(mediadeka_search_normalize(COALESCE(album, ''))),
            path
     FROM local_playlist_track WHERE path = OLD.path GROUP BY path;
-END;
-CREATE INDEX local_playlist_track_path ON local_playlist_track(path);";
+END;";
 
 const RANKED: &str = "WITH ranked AS (
         SELECT path, title, artist, album, duration, added, playlist_id, ordinal,
