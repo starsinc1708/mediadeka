@@ -71,6 +71,7 @@ merge-коммитами `71c9fd86` и `70b32ecc`. Конфликты `INDEX`, `
 | Research | TIM-45–49, TIM-63 | `task/TIM-45-49-63-research` · `wave-research` | TIM-45/46/47/48/49/63 Done | Реализация исследований — отдельные карточки |
 | Advanced research | TIM-147/146/111/140 | `task/TIM-147-146-111-140-research` | Backlog; документы приняты | ADR, права/приватность, номера миграций, Android DB |
 | Beta | TIM-52 → TIM-66 → TIM-126 | `task/TIM-52-beta-release-audit` · `wave-release` | TIM-52 In Review; TIM-66 Backlog, заблокирован TIM-176/180 | Кандидат, чистая установка, обновление/откат, release notes, приёмка TIM-126 |
+| Audio Engine | TIM-58, TIM-93, TIM-94 | `task/TIM-58-audio-pipeline-contract` · `C:\git\mediadeka-audio` | TIM-58 и TIM-93 в In Review; независимое ревью не проводилось | TIM-94, TIM-108/109/158/159/120; аппаратное подтверждение эксклюзивного WASAPI — NOT VERIFIED |
 
 `Done` в этой волне: TIM-32 (аудит матрицы), TIM-44 (исследование), TIM-45,
 TIM-46, TIM-47, TIM-48, TIM-49, TIM-63, TIM-72, TIM-83. Остальные статусы
@@ -198,6 +199,36 @@ push. Нативные прогоны, требующие рабочего ау�
 активных исполнителей в Linear; не назначай повторно выполняемые задачи. Для
 TIM-143, TIM-27, TIM-31 и TIM-73 сначала закрой нативные/UI критерии, затем
 переводи в `Done`.
+
+## Аудионаправление
+
+Отдельный worktree не входит в интеграционную ветку и не меняет общие
+playback-модули вне своей задачи.
+
+- Linear: TIM-58 и TIM-93. Доступ к Linear в текущем окружении отсутствует
+  (нет MCP-сервера и `LINEAR_API_KEY`), поэтому обновления карточек,
+  зависимостей и ссылок на коммиты ожидают синхронизации из чата с доступом.
+- Ветка `task/TIM-58-audio-pipeline-contract`, worktree
+  `C:\git\mediadeka-audio`, база `425141a2`,
+  `CARGO_TARGET_DIR=D:\cargo-target\mediadeka-audio`, feature `capture`.
+- Контракт: [аудиотракт](media/audio-pipeline.md),
+  [ADR-017](decisions/ADR-017-audio-output-modes.md).
+- TIM-93: `OutputMode` (`Shared`/`Exclusive`/`BitPerfect`), `audio-exclusive`
+  и `audio-reload`, подтверждение `exclusive`/`bit_perfect` по текущему
+  выходу, отключение эквалайзера, ReplayGain, сведения и громкости в
+  bit-perfect, сохранение режима в профиле, выбор в настройках звука.
+- TIM-58: проверены единственный движок, границы DSP, PCM-доступность и
+  прототип `wip/backup-2026-12-04` без восстановления ветки.
+- Измерение: программный путь `ao=pcm` дал 0 отличающихся байт на
+  s16/44100/2, а `equalizer` изменил 173398 из 176400 байт. Аппаратный
+  эксклюзивный выход не проверялся.
+- Проверки: `cargo fmt --all --check`, `cargo clippy --all-targets
+  --locked --features capture -- -D warnings`, `cargo test --locked
+  --features capture --lib` (1004 passed, 164 ignored),
+  `cargo xtask quality --docs --comments`.
+- Следующие шаги: TIM-94 (многополосный эквалайзер, AutoEQ, профили
+  наушников, нормализация), затем TIM-108/109/158/159/120; независимое
+  ревью изменений перед передачей в волну.
 
 ## Очистка после merge
 

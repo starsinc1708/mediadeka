@@ -50,6 +50,8 @@ pub(crate) struct PlaybackCapabilities {
     pub fft: AudioSupport,
     pub dsp: AudioSupport,
     pub equalizer: AudioSupport,
+    pub exclusive: AudioSupport,
+    pub bit_perfect: AudioSupport,
     pub crossfade: AudioSupport,
     pub gapless: AudioSupport,
     pub lossless: AudioSupport,
@@ -81,6 +83,8 @@ impl PlaybackMode {
             },
             dsp: processing,
             equalizer: processing,
+            exclusive: processing,
+            bit_perfect: processing,
             crossfade: processing,
             gapless: processing,
             lossless: Unknown,
@@ -112,6 +116,8 @@ impl Playback {
             let processing = AudioSupport::observed(output.map(|_| true));
             capabilities.dsp = processing;
             capabilities.equalizer = processing;
+            capabilities.exclusive = self.frame.exclusive;
+            capabilities.bit_perfect = self.frame.bit_perfect;
             if cfg!(windows) {
                 capabilities.fft = AudioSupport::observed(output.map(|name| name == "wasapi"));
             }
@@ -127,6 +133,11 @@ impl Playback {
             if matches!(self.frame.source, Some(SoundSource::Download(_))) {
                 capabilities.save_original = AudioSupport::Available;
             }
+            if self.bit_perfect() {
+                capabilities.dsp = AudioSupport::Unavailable;
+                capabilities.equalizer = AudioSupport::Unavailable;
+                capabilities.crossfade = AudioSupport::Unavailable;
+            }
         }
         if let Some(quality) = &self.frame.sound.quality {
             (capabilities.lossless, capabilities.hi_res) = quality.source_quality_support();
@@ -138,7 +149,10 @@ impl Playback {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{playback::AudioQuality, providers::ProviderId};
+    use crate::{
+        playback::{AudioQuality, OutputMode},
+        providers::ProviderId,
+    };
 
     #[test]
     fn confirmed_output_modes_keep_independent_capabilities() {
@@ -167,6 +181,8 @@ mod tests {
         assert_eq!(internal.save_original, Unknown);
         assert_eq!(internal.crossfade, Unavailable);
         assert_eq!(internal.gapless, Unavailable);
+        assert_eq!(internal.exclusive, Unknown);
+        assert_eq!(internal.bit_perfect, Unknown);
 
         playback.frame.source = Some(SoundSource::LocalFile);
         playback.frame.sound.quality = Some(AudioQuality::new("flac".into(), None, 96_000));
@@ -178,6 +194,23 @@ mod tests {
         assert_eq!(local.save_original, Unknown);
         playback.frame.sound.quality = Some(AudioQuality::new("pcm_s24le".into(), None, 96_000));
         assert_eq!(playback.playback_capabilities().hi_res, Available);
+
+        playback.frame.exclusive = Available;
+        playback.frame.bit_perfect = Available;
+        let confirmed = playback.playback_capabilities();
+        assert_eq!(confirmed.exclusive, Available);
+        assert_eq!(confirmed.bit_perfect, Available);
+        playback.apply_output_mode(OutputMode::BitPerfect);
+        let bypassed = playback.playback_capabilities();
+        assert_eq!(bypassed.exclusive, Available);
+        assert_eq!(bypassed.bit_perfect, Available);
+        assert_eq!(bypassed.dsp, Unavailable);
+        assert_eq!(bypassed.equalizer, Unavailable);
+        assert_eq!(bypassed.crossfade, Unavailable);
+        assert!(!playback.can_set_volume());
+        assert_eq!(playback.output_mode, OutputMode::BitPerfect);
+        playback.apply_output_mode(OutputMode::Shared);
+        assert!(playback.can_set_volume());
 
         playback.frame.mode = Some(PlaybackMode::External(ExternalPlayback::Delegated));
         playback.frame.output = Some("external".into());

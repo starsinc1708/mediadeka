@@ -26,6 +26,7 @@ fn windows_reopens_after_libmpv_shutdown() {
         requested_at: Instant::now(),
         transition_preferences: Default::default(),
         prefer_uncensored: false,
+        output_mode: Default::default(),
         automatic: false,
         source_start: Default::default(),
         entry: Box::new(QueueEntry {

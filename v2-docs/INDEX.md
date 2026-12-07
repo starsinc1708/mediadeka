@@ -59,6 +59,7 @@
 - [Журнал и статистика прослушивания](media/listening-history.md) — измерения плеера, недели и рейтинги.
 - [Персонализация](media/personalization.md) — контракт отправки, чтений, согласия и durable outbox.
 - [Звук в настольном плеере](media/desktop-sound.md) — выбор источника, аудиоконтракт, выход, переходы, эквалайзер и таймер сна.
+- [Аудиотракт](media/audio-pipeline.md) — единый путь сигнала, режимы вывода, подтверждение bit-perfect и состояние тракта.
 - [Совместное прослушивание](media/shared-listening.md) — приглашения, общая очередь и синхронизация OpenSubsonic.
 - [Воспроизведение на Android](media/android-playback.md) — локальная медиатека, очередь и системная медиасессия.
 - [Google Cast на Android](media/android-cast.md) — выбор приёмника, перенос очереди и временная выдача локальных файлов.
@@ -105,3 +106,4 @@
 - [ADR-014](decisions/ADR-014-canonical-identity.md) — единый слой идентичности, миграции 66–68 и границы fingerprint.
 - [ADR-015](decisions/ADR-015-personalization-consent.md) — источник истины, очередь, согласие и experimental-чтения.
 - [ADR-016](decisions/ADR-016-audio-analysis.md) — собственный DSP над PCM libmpv, границы анализа и отложенный ML.
+- [ADR-017](decisions/ADR-017-audio-output-modes.md) — режимы вывода, подтверждение bit-perfect и отказ от второго движка.

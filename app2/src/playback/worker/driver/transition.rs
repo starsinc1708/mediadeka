@@ -52,7 +52,7 @@ impl Driver {
         self.cancel_transition();
         self.transition.preferences = preferences;
         if let Some(mpv) = &self.mpv {
-            mpv.set_option(c"replaygain", preferences.replay_gain.mpv_option())?;
+            mpv.set_option(c"replaygain", self.replaygain_option())?;
         }
         Ok(())
     }
@@ -158,7 +158,11 @@ impl Driver {
             return;
         };
         let remaining = duration - self.frame.position;
-        let fade_secs = f64::from(self.transition.preferences.crossfade_secs);
+        let fade_secs = if self.output_mode.bypasses_dsp() {
+            0.
+        } else {
+            f64::from(self.transition.preferences.crossfade_secs)
+        };
         let Some(mpv) = self.mpv.as_ref() else {
             return;
         };
@@ -288,15 +292,13 @@ impl Driver {
         lease: Option<Arc<AudioStaging>>,
     ) -> Result<Incoming, String> {
         let mpv = Mpv::open()?;
+        let _ = mpv.set_option(c"audio-exclusive", self.output_mode.mpv_exclusive());
         mpv.set(c"audio-device", &self.frame.device)?;
         if mpv.string(c"audio-device").as_deref() != Some(self.frame.device.as_str()) {
             return Err("Не удалось использовать тот же аудиовыход для перехода.".into());
         }
         mpv.set(c"volume", &Self::percent(self.frame.volume).to_string())?;
-        mpv.set_option(
-            c"replaygain",
-            self.transition.preferences.replay_gain.mpv_option(),
-        )?;
+        mpv.set_option(c"replaygain", self.replaygain_option())?;
         self.apply_equalizer(&mpv)?;
         mpv.set_blend_gain(0.)?;
         mpv.retain_staged_audio(lease);

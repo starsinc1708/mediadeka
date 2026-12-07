@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::{SourcePriority, TransitionPreferences};
+use super::{OutputMode, SourcePriority, TransitionPreferences};
 
 const MAX_PRESETS: usize = 12;
 const MAX_OUTPUTS: usize = 32;
@@ -13,6 +13,7 @@ pub(crate) struct SoundPreferences {
     pub transitions: TransitionPreferences,
     pub equalizer: EqualizerSettings,
     pub prefer_uncensored: bool,
+    pub output_mode: OutputMode,
     #[serde(alias = "prefer_internal_audio", deserialize_with = "source_priority")]
     pub source_priority: SourcePriority,
 }
@@ -111,4 +112,13 @@ impl EqBand {
             && (-12.0..=12.0).contains(&self.gain_db)
             && (0.1..=12.0).contains(&self.q)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn legacy_profiles_default_to_shared_output() {
+    let preferences: SoundPreferences =
+        serde_json::from_str(r#"{"transitions":{"crossfade_secs":3}}"#).unwrap();
+    assert_eq!(preferences.output_mode, OutputMode::Shared);
+    assert_eq!(preferences.transitions.crossfade_secs, 3);
 }

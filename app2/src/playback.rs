@@ -6,6 +6,7 @@ mod worker;
 
 mod capabilities;
 mod collection;
+mod output;
 mod quality;
 mod queue;
 mod queue_resume;
@@ -32,6 +33,7 @@ use collection::CollectionListening;
 pub(crate) use collection::{
     CollectionKey, CollectionPlan, CollectionProgress, CollectionProgressUpdate,
 };
+pub(crate) use output::OutputMode;
 pub(crate) use quality::{AudioQuality, SignalFormat};
 use queue::{Placement, Queue};
 pub(crate) use queue_resume::{QueueResume, QueueResumePlan, QueueResumeUpdate};
@@ -282,6 +284,8 @@ pub(crate) struct Playback {
     prefer_uncensored: bool,
     source_priority: SourcePriority,
     transition_preferences: TransitionPreferences,
+    output_mode: OutputMode,
+    bit_perfect_volume: Option<f64>,
     resume_position: Option<f64>,
     video_holds_audio: bool,
 }
@@ -377,6 +381,27 @@ impl Playback {
 
     pub(crate) fn set_source_priority(&mut self, priority: SourcePriority) {
         self.source_priority = priority;
+    }
+
+    pub(crate) fn bit_perfect(&self) -> bool {
+        self.output_mode.bypasses_dsp()
+    }
+
+    pub(crate) fn apply_output_mode(&mut self, mode: OutputMode) {
+        if self.output_mode == mode {
+            return;
+        }
+        let previous = std::mem::replace(&mut self.output_mode, mode);
+        if mode.bypasses_dsp() {
+            self.bit_perfect_volume.get_or_insert(self.frame.volume);
+        } else if previous.bypasses_dsp()
+            && let Some(volume) = self.bit_perfect_volume.take()
+        {
+            self.send(Command::Volume(volume));
+        }
+        if self.worker.is_some() {
+            self.send(Command::OutputMode(mode));
+        }
     }
 
     pub(crate) fn select_source(&mut self, source: SourceKey) {
@@ -599,6 +624,7 @@ impl Playback {
 
     pub(crate) fn can_set_volume(&self) -> bool {
         !self.video_holds_audio
+            && !self.bit_perfect()
             && self
                 .playback_mode()
                 .is_none_or(|mode| mode.capabilities().volume == AudioSupport::Available)
@@ -798,6 +824,8 @@ impl Playback {
         self.frame.seekable = false;
         self.frame.output = None;
         self.frame.mode = None;
+        self.frame.exclusive = AudioSupport::Unknown;
+        self.frame.bit_perfect = AudioSupport::Unknown;
         self.frame.source = None;
         self.frame.paused_source = None;
         self.frame.sound = SoundDetails::default();
@@ -1236,6 +1264,7 @@ impl Playback {
             requested_at,
             transition_preferences: self.transition_preferences,
             prefer_uncensored: self.prefer_uncensored,
+            output_mode: self.output_mode,
             automatic: automatic_from.is_some(),
             source_start,
         });
@@ -1341,6 +1370,8 @@ impl Playback {
             self.frame.seekable = false;
             self.frame.output = None;
             self.frame.mode = None;
+            self.frame.exclusive = AudioSupport::Unknown;
+            self.frame.bit_perfect = AudioSupport::Unknown;
             self.frame.source = None;
             self.frame.paused_source = None;
             self.frame.sound = SoundDetails::default();

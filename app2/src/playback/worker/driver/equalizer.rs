@@ -30,10 +30,13 @@ impl Driver {
     }
 
     pub(super) fn apply_equalizer(&self, mpv: &Mpv) -> Result<(), String> {
-        let bands = self
-            .equalizer
-            .bands_for(&self.frame.device)
-            .filter(|bands| bands.iter().any(|band| band.gain_db != 0.0));
+        let bands = (!self.output_mode.bypasses_dsp())
+            .then(|| {
+                self.equalizer
+                    .bands_for(&self.frame.device)
+                    .filter(|bands| bands.iter().any(|band| band.gain_db != 0.0))
+            })
+            .flatten();
         mpv.apply_equalizer(bands)
     }
 }

@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use async_channel::Receiver;
 
 use super::{
-    AudioDevice, DEFAULT_AUDIO_DEVICE, ListeningCheckpoint, PlaybackMode, PollChange, QueueEntry,
-    SleepTimer, SoundDetails, SoundSource, SourceStart, Status,
+    AudioDevice, AudioSupport, DEFAULT_AUDIO_DEVICE, ListeningCheckpoint, OutputMode, PlaybackMode,
+    PollChange, QueueEntry, SleepTimer, SoundDetails, SoundSource, SourceStart, Status,
 };
 
 use super::transitions::{TransitionHandoff, TransitionPlan, TransitionPreferences};
@@ -50,6 +50,9 @@ pub(super) struct Frame {
     pub discovering_renderers: bool,
     pub output: Option<String>,
     pub mode: Option<PlaybackMode>,
+    pub output_mode: OutputMode,
+    pub exclusive: AudioSupport,
+    pub bit_perfect: AudioSupport,
     pub source: Option<SoundSource>,
     pub paused_source: Option<SoundSource>,
     pub uncensored: bool,
@@ -90,6 +93,9 @@ impl Default for Frame {
             discovering_renderers: false,
             output: None,
             mode: None,
+            output_mode: OutputMode::Shared,
+            exclusive: AudioSupport::Unknown,
+            bit_perfect: AudioSupport::Unknown,
             source: None,
             paused_source: None,
             uncensored: false,
@@ -120,6 +126,8 @@ impl Frame {
         self.soloist_setup_required = false;
         self.output = None;
         self.mode = None;
+        self.exclusive = AudioSupport::Unknown;
+        self.bit_perfect = AudioSupport::Unknown;
         self.source = None;
         self.paused_source = None;
         self.uncensored = false;
@@ -151,6 +159,9 @@ impl Frame {
             || self.discovering_renderers != next.discovering_renderers
             || self.output != next.output
             || self.mode != next.mode
+            || self.output_mode != next.output_mode
+            || self.exclusive != next.exclusive
+            || self.bit_perfect != next.bit_perfect
             || self.source != next.source
             || self.paused_source != next.paused_source
             || self.uncensored != next.uncensored
@@ -172,6 +183,7 @@ pub(super) enum Command {
         requested_at: Instant,
         transition_preferences: TransitionPreferences,
         prefer_uncensored: bool,
+        output_mode: OutputMode,
         automatic: bool,
         source_start: SourceStart,
     },
@@ -202,6 +214,7 @@ pub(super) enum Command {
     Volume(f64),
     Devices,
     Device(String),
+    OutputMode(OutputMode),
     Equalizer(Box<super::EqualizerSettings>),
 }
 
@@ -240,6 +253,7 @@ impl Command {
                 | Self::SetSleepTimer(_)
                 | Self::Seek(_)
                 | Self::Device(_)
+                | Self::OutputMode(_)
                 | Self::Equalizer(_)
         )
     }
