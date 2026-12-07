@@ -78,7 +78,7 @@ used_by: []
 `submission::Row` для scrobble и now playing и показывается двумя
 переключателями в настройках; legacy-флаг мигрирует только в scrobble.
 `remote_reads` и `experimental` сохранены в модели, но их runtime-gate чтений
-и UI остаются follow-up. Durable outbox и миграция 69 остаются proposal.
+и UI остаются follow-up. Durable outbox и миграция 71 остаются proposal.
 
 ## Альтернативы
 
@@ -99,7 +99,7 @@ used_by: []
 
 ## Последствия
 
-- Появляется миграция 69 (`listening_outbox`, см.
+- Появляется миграция 71 (`listening_outbox`, см.
   [реестр миграций](../persistence/database.md#резервирование-миграций)),
   поток-исполнитель и видимое состояние очереди.
 - Offline-прослушивания сохраняются; повтор идемпотентен для ListenBrainz.

@@ -9,11 +9,14 @@ sources:
 
 # Состояние работы
 
-`main` — база `655071d9` (PR #102); follow-up TIM-107 идёт в PR #103.
-Интеграционная ветка следующей волны — `wave/integration-2026-12-07d`,
-собственный worktree `C:\git\mediadeka-integration-c`. Итоговый merge SHA и PR
-фиксируются в Linear после merge. Перед возобновлением сверь `git log -1`,
-`git status --porcelain`, worktrees и карточки Linear.
+`main` — `f04bb043` (PR #103 влит; PR #102 — `655071d9`). Windows/Linux/macOS CI
+и main merge verification на `f04bb043` — PASS.
+Интеграционная ветка следующей волны — `wave/integration-2026-12-07e` от
+`f04bb043`, worktree `C:\git\mediadeka-integration-c`. Первый результат волны —
+активированные миграции 66 (FTS5) и 67 (видеокаталог) и перераспределение
+резервов 68–79. Итоговый merge SHA и PR фиксируются в Linear после merge.
+Перед возобновлением сверь `git log -1`, `git status --porcelain`, worktrees и
+карточки Linear.
 
 ## Распределение направлений
 
@@ -39,7 +42,7 @@ MAIN LEAD — единственный владелец интеграционн
 | Postmerge handoff | `6d1bd518`, PR #101 | состояние main, CI, snapshot `dist/snapshot-d45f7e1c` | документы и handoff |
 | Backup & Sync | `66e7023e` (merge), ветка `048d1b6b` | `storage/backup.rs`, CLI export/preview/import, partial export, remapped pins/history, preview=import, `format_version = 2`, `profile-backup.md`, ADR-019 | GUI-страница и TIM-102/103/123/163 открыты |
 | Audio Engine | `0a18a70d` + `9c21d391` | `playback/output.rs`, режимы вывода, `EqPreset`, AutoEQ, `loudnorm`, ADR-017, `audio-pipeline.md` | аппаратный exclusive/bit-perfect — NOT VERIFIED |
-| Video Ecosystem | `3843b316` | `app2/src/video`, модель, идентичность, прогресс, маршруты, ADR-018, `video-library.md` | экраны, провайдеры, плеерные функции и миграция 72 — следующие задачи |
+| Video Ecosystem | `3843b316` | `app2/src/video`, модель, идентичность, прогресс, маршруты, ADR-018, `video-library.md` | экраны, провайдеры, плеерные функции и миграция 67 — следующие задачи |
 | Search & Cache | `0c5841ef` | `SearchQuery`/normalization, FTS5-заготовка, fuzzy fallback, `storage/cache`, `local-search.md` | живой поиск, release/100k, Ctrl+K и benchmark TIM-141 открыты |
 
 Все четыре task-ветки слиты; TIM-107 дополнительно принят в
@@ -57,16 +60,63 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
 а `af`, `volume` и ReplayGain применяются своими свойствами. ADR-017 и
 `audio-pipeline.md` приведены в соответствие.
 
+## Волна 2026-12-07e (в работе)
+
+- База `f04bb043`; ветка `wave/integration-2026-12-07e`, worktree
+  `C:\git\mediadeka-integration-c`. Первый коммит `f63671c0`: активация миграций
+  66 (FTS5) и 67 (видеокаталог) и перераспределение резервов 68–79.
+- Объём волны — видимые пользовательские функции, а не новые контракты.
+- Параллельные направления волны:
+  | Направление | Ветка | Worktree | Карточки | Результат для пользователя |
+  | --- | --- | --- | --- | --- |
+  | Video | `task/TIM-80-95-video-library` | `C:\git\mediadeka-video` | TIM-80, TIM-95 | подключение папки, каталог, экраны фильмов и сериалов |
+  | Search | `task/TIM-78-79-search-ui` | `C:\git\mediadeka-search` | TIM-78, TIM-79 | Ctrl+K и локальный поиск на FTS5 |
+- Обе ветки влиты в волну (`610cf53a`, `2f105894`); объединённое дерево:
+  fmt pass, clippy `--all-targets -D warnings` pass, lib-тесты **1091 passed,
+  0 failed, 165 ignored**, xtask `--docs --comments` pass.
+- Визуальная приёмка влита (`4c3bcd35`, ветка
+  `task/TIM-80-95-visual-acceptance`): сценарии `capture-window`
+  `--video-library <кадры> seeded|empty` и `--search-palette <кадры>`, кадры
+  1440×900 и 800×400 с JSON-доказательствами. Постеры 148×222 при ratio 0,667;
+  палитра — 8 строк в 4 группах, строка 36 DIP, подсветка ровно одной строки,
+  Esc закрывает и возвращает фокус.
+- Кадры вскрыли и исправили 5 дефектов UI: дубликат узла доступности на
+  «Обзоре», дубль «Смотреть» вместо имени файла, невидимый курсор меню
+  (`ControlVariant::MenuItem` без фона active), обрезка подписей и выход за
+  нижнюю границу окна у палитры на 800×400.
+- Открытые ограничения: `aria-activedescendant` палитры не выставляется
+  (фокус остаётся в поле — нужен отдельный контракт доступности); на 800×400
+  постер 225 DIP не помещается в область прокрутки ~160 DIP; вкладка
+  «Продолжить» наполняется только из плеера (TIM-96).
+- Следующие в очереди после приёмки этих двух: GUI резервного копирования
+  (TIM-107 остаток) и графический EQ (TIM-158).
+- Snapshot базы волны: `dist/snapshot-f04bb043`
+  (`Mediadeka-0.2.1-preview-windows-x64.zip`, smoke: окно 571 мс, exit 0).
+- Проверки ветки волны (`CARGO_TARGET_DIR=D:\target\wave-c`, Rust 1.100.0,
+  feature `capture`, Windows x64) на `ca8e26ed`: `cargo fmt --all -- --check`
+  pass; `cargo clippy --all-targets -D warnings` pass;
+  `cargo test --lib` — **1086 passed, 0 failed, 165 ignored** (43 с);
+  `cargo xtask quality --docs --comments` — 93 документа, комментариев нет.
+- Индекс поиска адресуется rowid через `local_track_search_doc`:
+  `large_local_playlist_survives_restart...` (10 000 строк, 9 998 дублей одного
+  пути) укладывается в доли секунды вместо прежних >60 с из-за пересчёта
+  совпадений на каждой вставке.
+
 ## Реестр миграций
 
-- `MIGRATIONS` в `app2/src/storage.rs` содержит **65** записей.
-- Реализованы 63–65: `space_view`, `space_selection`, индекс журнала.
-- 66–68 — canonical identity, 69 — personalization, 70 — audio analysis,
-  71 — `media.local-search`, 72 — `media.video-library`.
-- 71 подготовлена в `storage/local_search.rs`, но **не добавлена** в
-  `MIGRATIONS`; 72 описана в `video/schema.rs`, но **не добавлена**.
-- Порядок append-only: новые записи добавляются только после 66–70 и только
-  MAIN LEAD. Повторные номера и изменения применённых миграций запрещены.
+- `MIGRATIONS` в `app2/src/storage.rs` содержит **67** записей; версия профиля —
+  67.
+- Реализованы 63–65: `space_view`, `space_selection`, индекс журнала; **66** —
+  FTS5 `local_track_search` (+trigram, триггеры); **67** — таблицы видеокаталога.
+- Резервы сдвинуты: 68–70 — canonical identity, 71 — personalization
+  (`listening_outbox`), 72 — audio analysis (`media.madok-wave`), 73–79 —
+  `media.device-sync` (ADR-019, proposed).
+- Перераспределение 2026-12-07: ни один номер 66–72 не был применён ни к одному
+  сохранённому профилю (максимум — 65), технических зависимостей между
+  контрактами нет, поэтому Search и Video заняли 66/67 по готовности.
+  Применённые 1–65 не изменялись; пустых заглушек нет.
+- Порядок append-only сохраняется: новые записи добавляет только MAIN LEAD
+  после согласования номера.
 
 ## Статусы направлений
 
@@ -76,7 +126,7 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
 | MusicScope core | TIM-67 | In Review; код 64/65 влит | нативная оконная приёмка |
 | Backup & Sync | TIM-107, TIM-61, TIM-140 | In Review; PR #103 (`wave/integration-2026-12-07d`) | GUI-страница, target/LAN |
 | Audio Engine | TIM-58, TIM-93, TIM-94 | In Review; PR #102 влит в main | аппаратный exclusive/bit-perfect, UX профилей, визуализация |
-| Video | TIM-59 → TIM-80/81/110 | In Review; модель и ADR-018 слиты в PR #102 | миграция 72, экраны, провайдеры, плеерные функции |
+| Video | TIM-59 → TIM-80/81/110 | In Review; модель и ADR-018 слиты в PR #102 | миграция 67, экраны, провайдеры, плеерные функции |
 | Search & Cache | TIM-57, TIM-92 | In Review; код слит в PR #102 | живой поиск, release/FTS5 100k, Ctrl+K, хранение/офлайн, TIM-141 |
 | Beta | TIM-52, TIM-66, TIM-126 | TIM-52 Done; TIM-66 Backlog | TIM-176/TIM-180, release notes, кандидат, TIM-126 |
 | Остальные | TIM-71/73/133/143/27/31/50/142 | In Review/In Progress | см. карточки; без новых Done |
@@ -129,7 +179,7 @@ Windows x64.
 | Docs/comments | `cargo xtask quality --docs --comments` | 93 документа, комментариев нет |
 | Architecture/legacy/gui/security | `cargo xtask quality --architecture --legacy --gui --security` | pass; 0 уязвимостей, 10 разрешённых предупреждений |
 | Diff hygiene | `git diff --check` | pass |
-| Миграции | `MIGRATIONS` | 65 записей; 66–72 не добавлены |
+| Миграции | `MIGRATIONS` | 65 записей на базе `f04bb043`; 66–67 добавляются в волне `e` |
 
 Полный кроссплатформенный CI — на PR #102 (`wave/integration-2026-12-07c`)
 и на PR #103 (`wave/integration-2026-12-07d`) в `main`. Локальные прогоны
@@ -140,12 +190,12 @@ Windows x64.
 - `TIM-107`, `TIM-58`, `TIM-93`, `TIM-94`, `TIM-59`, `TIM-57`, `TIM-92`,
   `TIM-61`, `TIM-140` остаются `In Review`; `Done` — только после приёмки
   остатка, не по факту merge.
-- `TIM-80` остаётся `Backlog` до решения о слоте 72.
+- `TIM-80` остаётся `Backlog` до решения о слоте 67.
 - Ссылки на PR, merge SHA, проверки и сохранённый WIP добавить после merge.
 
 ## Следующие задачи
 
-1. Video: TIM-80 после решения по слоту 72, затем TIM-81/110, TIM-95/160/96/121.
+1. Video: TIM-80 после решения по слоту 67, затем TIM-81/110, TIM-95/160/96/121.
 2. Audio: TIM-108/109/158/159/120; аппаратная приёмка exclusive/bit-perfect.
 3. Search: TIM-78/79/156/141; release/FTS5 и живой поиск площадок.
 4. Backup: GUI-страница TIM-107, TIM-102/103/123/163 после ADR-019.

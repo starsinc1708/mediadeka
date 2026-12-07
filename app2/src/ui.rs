@@ -80,6 +80,10 @@ pub use playlist::acceptance::{
     seed_playlist_capture, seed_playlist_capture_silence, seed_playlist_source_capture,
     write_capture_silence,
 };
+#[cfg(all(feature = "capture", windows))]
+pub use video::seed_video_folder_capture;
+#[cfg(all(feature = "capture", windows))]
+pub use workspace::seed_local_search_capture;
 
 const TITLE: &str = "Mediadeka";
 const INITIAL_SIZE: (f32, f32) = (1100., 700.);
@@ -443,6 +447,7 @@ pub struct MainView {
     capture_time: Option<Duration>,
     diagnostics: Option<WindowHandle<Diagnostics>>,
     local_video: video::LocalVideo,
+    video_library: video::VideoLibrary,
     desktop_tray: Option<desktop_tray::Binding>,
     tray_quit_pending: bool,
     shutdown_window: Option<AnyWindowHandle>,
@@ -720,6 +725,7 @@ impl MainView {
             capture_time: fixed_motion.map(|_| Duration::ZERO),
             diagnostics: None,
             local_video: video::LocalVideo::default(),
+            video_library: video::VideoLibrary::default(),
             desktop_tray: None,
             tray_quit_pending: false,
             shutdown_window: None,

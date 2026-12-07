@@ -395,8 +395,8 @@ Pending(target) --failure/cancel--> Idle(space) + issue
 действующих миграциях это версия 63. `space_selection` и индекс журнала
 добавлены следующими записями — версии 64 и 65. Версия миграции — это позиция
 в append-only реестре `MIGRATIONS`, а не отдельный счётчик. Ранее
-зарезервированные номера сдвигаются: 66–68 — canonical identity, 69 —
-personalization, 70 — madok-wave, 71 — search, 72 — video. Миграции аддитивные,
+зарезервированные номера сдвигаются: 68–70 — canonical identity, 71 —
+personalization, 72 — madok-wave, 66 — search, 67 — video. Миграции аддитивные,
 backfill не нужен; откат — удалить новые таблицу и индекс и вернуть
 `PRAGMA user_version` на 63.
 

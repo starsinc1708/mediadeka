@@ -47,6 +47,9 @@ mod music;
 #[path = "capture_window/music_concept.rs"]
 mod music_concept;
 #[cfg(windows)]
+#[path = "capture_window/pixels.rs"]
+mod pixels;
+#[cfg(windows)]
 #[path = "capture_window/player.rs"]
 mod player;
 #[cfg(windows)]
@@ -58,6 +61,9 @@ mod release_a11y;
 #[cfg(windows)]
 #[path = "capture_window/scroll_viewport.rs"]
 mod scroll_viewport;
+#[cfg(windows)]
+#[path = "capture_window/search_palette.rs"]
+mod search_palette;
 #[cfg(windows)]
 #[path = "capture_window/settings.rs"]
 mod settings;
@@ -85,6 +91,9 @@ mod studio;
 #[cfg(windows)]
 #[path = "capture_window/sync_stage.rs"]
 mod sync_stage;
+#[cfg(windows)]
+#[path = "capture_window/video_library.rs"]
+mod video_library;
 
 #[derive(Clone, Copy)]
 struct Scene {
@@ -220,6 +229,14 @@ fn main() -> gpui::Result<()> {
     #[cfg(windows)]
     if output.as_os_str() == "--sync-indicator" {
         return sync_stage::run(arguments);
+    }
+    #[cfg(windows)]
+    if output.as_os_str() == "--video-library" {
+        return video_library::run(arguments);
+    }
+    #[cfg(windows)]
+    if output.as_os_str() == "--search-palette" {
+        return search_palette::run(arguments);
     }
     #[cfg(windows)]
     if output.as_os_str() == "--catalog-ux" {

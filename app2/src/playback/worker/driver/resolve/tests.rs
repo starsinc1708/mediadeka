@@ -65,6 +65,7 @@ fn spotify_sources_keep_local_cache_and_provider_identity_exact() {
     let profile = tempfile::tempdir().unwrap();
     let store = Store::open(profile.path()).unwrap();
     let db = rusqlite::Connection::open(profile.path().join("mediadeka.sqlite3")).unwrap();
+    crate::storage::register_functions(&db).unwrap();
     db.execute_batch(
         r#"INSERT INTO account VALUES ('spotify', 'test', 'Spotify fixture',
             '{"home":false,"profile_selection":false,"device_code":false}', 'binding');
@@ -250,6 +251,7 @@ fn yandex_origin_account_respects_the_playlist_profile() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path()).unwrap();
     let db = rusqlite::Connection::open(directory.path().join("mediadeka.sqlite3")).unwrap();
+    crate::storage::register_functions(&db).unwrap();
     db.execute_batch(
         "INSERT INTO account VALUES ('yandex-music', '7', 'Fixture',
             '{\"home\":false,\"profile_selection\":false,\"device_code\":false}', 'binding');

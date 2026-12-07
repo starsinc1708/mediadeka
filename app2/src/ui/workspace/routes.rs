@@ -28,6 +28,7 @@ pub(in crate::ui) enum Page {
     SmartPlaylist,
     Object,
     Station,
+    Video,
     Settings,
 }
 
@@ -142,6 +143,7 @@ pub(in crate::ui) enum Route {
     },
     LocalTrack(Box<LocalTrackTarget>),
     Station(MusicTarget),
+    Video,
     Settings,
 }
 
@@ -170,6 +172,7 @@ impl Route {
             Self::SmartPlaylist(_) => Page::SmartPlaylist,
             Self::Object(_) | Self::Catalog { .. } | Self::LocalTrack(_) => Page::Object,
             Self::Station(_) => Page::Station,
+            Self::Video => Page::Video,
             Self::Settings => Page::Settings,
         }
     }

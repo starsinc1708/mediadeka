@@ -64,7 +64,7 @@ related:
 | Уровень | Канонический носитель | Внешний ID | Что подтверждает | Что не подтверждает |
 | --- | --- | --- | --- | --- |
 | Artist | `CatalogEntity` kind `artist` | artist MBID | исполнителя | запись, издание, кредит под другим именем |
-| Recording | `CatalogEntity` kind `track` (proposed, миграция 67) | recording MBID; ISRC | конкретную звукозапись (один микс/версию) | издание, позицию, страну, треклист |
+| Recording | `CatalogEntity` kind `track` (proposed, миграция 69) | recording MBID; ISRC | конкретную звукозапись (один микс/версию) | издание, позицию, страну, треклист |
 | Release track | строка `identity_release_track` | track MBID | позицию записи на конкретном носителе издания | идентичность записи между изданиями |
 | Release | `CatalogEntity` kind `album` | release MBID; UPC/EAN + треклист | конкретное издание и его треклист | запись вне издания, другие издания, группу |
 | Release group | claim на release-сущности | release-group MBID | группу изданий (album/single/EP) | конкретное издание и запись; издания внутри группы остаются раздельными |
@@ -108,7 +108,7 @@ Release track MBID — не recording MBID. Текущий клиент MusicBra
 ## Contracts
 
 Существующие типы не меняются. Ниже — proposed-контракт; он реализуется
-миграциями 66–68 ([ADR-014](../decisions/ADR-014-canonical-identity.md)).
+миграциями 68–70 ([ADR-014](../decisions/ADR-014-canonical-identity.md)).
 
 ```rust
 pub(crate) enum IdentityScheme {
@@ -198,7 +198,7 @@ pub(crate) struct IdentityAssessment {
 
 `IdentityTrack` сохраняет release track MBID в `id`, а также исходные
 `artists`/credits. Создание claims `ReleaseTrackMbid` из album-треков отложено
-до `identity_release_track` (миграция 66); одна запись может легально
+до `identity_release_track` (миграция 68); одна запись может легально
 присутствовать на нескольких изданиях и не становится от этого неоднозначной.
 
 `RecordingIdentity` добавляется к странице трека, `ReleaseIdentity` — к
@@ -212,7 +212,7 @@ pub(crate) struct IdentityAssessment {
 `assess`, `claims_from_page`, `recording_identity` и `release_identity`.
 `IdentitySubject` описывает пару для проверки без сети и читает существующие
 `MusicPage`/`PlaylistTrack`; `catalog_identity` остаётся владельцем `CatalogId`
-и привязок. Сохранения claims нет до миграции 66. Поля `MusicPage` пока не
+и привязок. Сохранения claims нет до миграции 68. Поля `MusicPage` пока не
 расширены: `IdentitySubject` извлекает recording MBID только из claims,
 которых в текущей модели нет.
 
@@ -222,7 +222,7 @@ pub(crate) struct IdentityAssessment {
 - `ReleaseIdentity` не участвует в идентичности записи.
 - `release_group_mbid` хранится как claim на release-сущности; отдельной
   сущности release group нет.
-- Recording становится `CatalogEntity` kind `track` только после миграции 67.
+- Recording становится `CatalogEntity` kind `track` только после миграции 69.
   До неё ISRC и recording MBID не создают новых сущностей.
 
 ## Provenance и confidence
@@ -535,7 +535,7 @@ audio analysis (`media.madok-wave`) — 70, search — 71, video — 72.
 
 1. Версия 66: аддитивные таблицы claim/alias/release track/lookup/merge/backfill;
    shadow-запись claims артиста и издания, запись позиций издания, чтение
-   старым путём. Track/ISRC claims начинаются с версии 67, когда появляется
+   старым путём. Track/ISRC claims начинаются с версии 69, когда появляется
    сущность записи.
 2. Версия 67: расширение `catalog_entity` до kind `track` и ленивое создание
    recording-сущностей; переключение чтения.
@@ -598,7 +598,7 @@ audio analysis (`media.madok-wave`) — 70, search — 71, video — 72.
 - Уникальность ISRC в живых данных площадок (один ISRC на несколько записей).
 - Поведение Jellyfin `ProviderIds.MusicBrainzReleaseGroup` на разных серверах.
 - Реальный размер `catalog_entity`/`catalog_binding` у пользовательских
-  профилей и длительность перестройки в миграции 67.
+  профилей и длительность перестройки в миграции 69.
 - Порог и калибровка AcoustID score.
 - Фактическая блокировка текущего User-Agent без контакта.
 - Живые ответы MusicBrainz, запись `media[].tracks[].recording.id`,
@@ -620,7 +620,7 @@ audio analysis (`media.madok-wave`) — 70, search — 71, video — 72.
   запроса страницы на каждый трек и упрётся в бюджет.
 - Spotify relink хранит исходный и играемый ID (`app2/src/music/recording.rs`);
   без учёта `original` одна запись распадётся на две.
-- Перестройка `catalog_entity` в миграции 67 затрагивает таблицы маршрутов;
+- Перестройка `catalog_entity` в миграции 69 затрагивает таблицы маршрутов;
   ошибка порядка DROP/RENAME ломает существующие привязки.
 - Глобальное объединение записей может скрыть легитимно разные версии, если
   маркеры версии неполны.

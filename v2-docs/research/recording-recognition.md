@@ -250,7 +250,7 @@ pub(crate) struct FingerprintCandidate {
 
 `FingerprintCandidate` не заменяет `ConfirmedLink` и не пишется в
 `catalog_binding`. Преобразование в claim выполняет слой идентичности после
-миграций 66–68.
+миграций 68–70.
 
 ## Ограничения и риски
 
@@ -355,7 +355,7 @@ pub(crate) struct FingerprintCandidate {
    `chromaprint-next` после независимого теста. Технический выбор фиксируется в
    ADR; вопросы прав — в `quality/license-audit.md`, решение за владельцем.
 5. Перед миграцией согласовать `lookup_kind = acoustid`. `identity_lookup`
-   входит в зарезервированные 66–68, отдельный номер для AcoustID не
+   входит в зарезервированные 68–70, отдельный номер для AcoustID не
    назначается. Реестр `persistence/database.md` фиксирует 70 — audio
    analysis и 71 — search; расхождение 70/71 закрыто.
 

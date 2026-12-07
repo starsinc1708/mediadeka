@@ -24,7 +24,7 @@ use crate::ui::theme::playlist::metrics::{CONTROL, CONTROL_SMALL, GAP, NAV_INSET
 #[cfg(feature = "capture")]
 use crate::ui::theme::playlist::metrics::{NAV_COMPACT, NAV_WIDTH};
 pub(super) use layout::SidebarLayout;
-use layout::{Destination, PRIMARY, SETTINGS};
+use layout::{Destination, PRIMARY, SETTINGS, VIDEO};
 
 const FULL_NAV_TOP_PADDING: f32 = 14.;
 const FULL_NAV_LINK_MARGIN: f32 = 20.;
@@ -232,7 +232,11 @@ impl MainView {
                                     )
                                 }),
                         )
-                    }),
+                    })
+                    .when(full, |links| {
+                        links.child(section_label(crate::tr!("navigation.video")))
+                    })
+                    .child(self.music_nav_link(VIDEO, 24, compact, sidebar, cx)),
             )
             .when_some(pinned, |nav, pinned| nav.child(pinned))
             .when(!self.has_pins(), |nav| nav.child(div().flex_1().min_h_0()))
@@ -395,9 +399,13 @@ impl MainView {
             .hover(move |style| style.bg(hover.bg))
             .active(move |style| style.bg(press.bg))
             .focus_visible(move |style| style.border_color(focus.border));
-        link.on_activate(
-            cx.listener(move |this, _, window, cx| this.show_music_page(page, window, cx)),
-        )
+        link.on_activate(cx.listener(move |this, _, window, cx| {
+            if page == Page::Video {
+                this.show_video_page(window, cx);
+            } else {
+                this.show_music_page(page, window, cx);
+            }
+        }))
     }
 }
 

@@ -191,7 +191,7 @@ impl MainView {
                     None,
                 ));
             }
-            Route::Library(_) | Route::LocalTrack(_) => Ambient::Library,
+            Route::Library(_) | Route::LocalTrack(_) | Route::Video => Ambient::Library,
             Route::Settings => return Some(PageAtmosphere::settings()),
         };
         Some(PageAtmosphere::ambient(ambient))
@@ -205,6 +205,7 @@ fn exposure(route: &Route, local_group: Option<f32>) -> f32 {
         Route::Home | Route::Station(_) => atmosphere::HOME,
         Route::Search { .. } => atmosphere::SEARCH,
         Route::Settings => atmosphere::SETTINGS,
+        Route::Video => atmosphere::LIBRARY,
         Route::Playlist(_) | Route::SmartPlaylist(_) => atmosphere::PLAYLIST,
         Route::Object(target) | Route::Catalog { hint: target, .. } => match target.object.kind {
             ObjectKind::Artist => atmosphere::ARTIST,

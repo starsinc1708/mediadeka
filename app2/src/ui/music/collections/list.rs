@@ -1388,7 +1388,7 @@ impl MainView {
             .row_rank(&EntryKey(Scope::Local, EntryId::Source(path.to_owned())))
     }
 
-    pub(in crate::ui::music) fn activate_library_entry(
+    pub(in crate::ui) fn activate_library_entry(
         &mut self,
         action: &EntryAction,
         title: &str,

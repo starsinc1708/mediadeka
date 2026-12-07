@@ -1060,3 +1060,70 @@ fn navigation_routes_round_trip_without_touching_music_routes() {
     assert_eq!(VideoRoute::parse("library/movies"), None);
     assert_eq!(VideoRoute::parse("video/library/unknown"), None);
 }
+
+#[test]
+fn local_name_parsing_splits_movies_and_episodes() {
+    let movie = parse_name("Дюна (2021) 1080p");
+    assert_eq!(movie.kind, TitleKind::Movie);
+    assert_eq!(movie.title, "Дюна");
+    assert_eq!(movie.year, Some(2021));
+    assert_eq!(movie.season, None);
+
+    let episode = parse_name("Пространство S02E07 Тихий океан");
+    assert_eq!(episode.kind, TitleKind::Series);
+    assert_eq!(episode.title, "Пространство");
+    assert_eq!(episode.season, Some(2));
+    assert_eq!(episode.episode, Some(7));
+    assert_eq!(episode.episode_name, "Тихий океан");
+
+    let alternate = parse_name("Dark.1x04.mkv");
+    assert_eq!(alternate.kind, TitleKind::Series);
+    assert_eq!(alternate.title, "Dark");
+    assert_eq!((alternate.season, alternate.episode), (Some(1), Some(4)));
+}
+
+#[test]
+fn local_folder_scan_upserts_incrementally_into_video_tables() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    std::fs::write(library.path().join("Дюна (2021).mkv"), b"movie").unwrap();
+    std::fs::write(library.path().join("Пространство S01E02.mkv"), b"episode").unwrap();
+    std::fs::write(library.path().join("notes.txt"), b"ignored").unwrap();
+    let store = crate::storage::Store::open(profile.path()).unwrap();
+    let source =
+        Source::local_folder(SourceId::stable(&["local"]), library.path(), "Library").unwrap();
+    let id = store.upsert_video_source(&source).unwrap();
+    let scan = scan_folder(&id, library.path()).unwrap();
+    assert_eq!(scan.files.len(), 2);
+    let outcome = store.apply_video_scan(&id, &scan).unwrap();
+    assert_eq!(outcome.added, 2);
+
+    let movies = store.video_titles(TitleKind::Movie).unwrap();
+    assert_eq!(movies.len(), 1);
+    assert_eq!(movies[0].name, "Дюна");
+    assert_eq!(movies[0].year, Some(2021));
+    let series = store.video_titles(TitleKind::Series).unwrap();
+    assert_eq!(series.len(), 1);
+    let detail = store.video_detail(&series[0].id, "", "").unwrap().unwrap();
+    assert_eq!(detail.seasons.len(), 1);
+    assert_eq!(detail.seasons[0].episodes.len(), 1);
+    assert_eq!(detail.seasons[0].episodes[0].number, 2);
+    assert!(detail.seasons[0].episodes[0].locator.is_some());
+
+    store
+        .save_video_position(scan.files[0].resume_key.as_bytes(), 5_000)
+        .unwrap();
+    let continuing = store.video_continue("", "").unwrap();
+    assert_eq!(continuing.len(), 1);
+    assert_eq!(continuing[0].position_ms, 5_000);
+
+    let again = store.apply_video_scan(&id, &scan).unwrap();
+    assert_eq!(again.added, 0);
+    assert_eq!(again.unchanged, 2);
+
+    std::fs::remove_file(library.path().join("Дюна (2021).mkv")).unwrap();
+    let scan = scan_folder(&id, library.path()).unwrap();
+    let outcome = store.apply_video_scan(&id, &scan).unwrap();
+    assert_eq!(outcome.missing, 1);
+    assert!(store.video_titles(TitleKind::Movie).unwrap().is_empty());
+}
