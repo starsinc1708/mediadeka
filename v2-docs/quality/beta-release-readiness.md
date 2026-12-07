@@ -55,7 +55,7 @@ macOS 15 arm64. Обязательное ядро — запуск, локаль
 | R2 | Пакет собран из чистого коммита, есть `build-info.json` и SHA-256 | Обязательный | PARTIAL | `v0.2.1-preview`: `build-info.json` содержит `6d14c070`, версию `0.2.1`, feature `embedded-dxbc`; SHA-256 совпал с `SHA256SUMS.txt`. Для нового кандидата прогон повторить | Release Coordinator |
 | R3 | Обязательные проверки CI зелёные на проверяемом дереве | Обязательный | PARTIAL | На `eb3cfe4f` checks `check`, `linux-x64`, `macos-arm64` — `success`. Кандидат волны ещё не собран | CI-владелец |
 | R4 | Серверная защита `main` включена | Обязательный | FAIL | `branches/main/protection` — HTTP 404; список rulesets пуст | Владелец репозитория |
-| R5 | Чистая установка проверена на Windows, Linux и macOS | Обязательный | PARTIAL | Артефакты и `Check-Desktop-Release.sh` существуют; для кандидата нужен новый прогон с записью SHA и хешей | QA Engineer |
+| R5 | Чистая установка проверена на Windows, Linux и macOS | Обязательный | PARTIAL | Артефакты и `Check-Desktop-Release.sh` существуют; для кандидата нужен новый прогон с записью SHA и хешей. Windows EXE импортирует `VCRUNTIME140.dll` и `VCRUNTIME140_1.dll`, которых нет в ZIP; README не требует Visual C++ Redistributable | QA Engineer |
 | R6 | Обновление с предыдущей версии сохраняет профиль, откат определён | Обязательный | NOT VERIFIED | Нет автоматической резервной копии профиля перед миграцией; старая версия отвергает более новую схему `NewerVersion`. Нужен сценарий «копия профиля → обновление → откат» | QA Engineer |
 | R7 | Лицензии и исходники сторонних компонентов упакованы корректно | Обязательный | FAIL | Windows ZIP не содержит лицензию и исходники libmpv/FFmpeg; Linux DEB содержит LGPL-текст и исходники mpv, но использует FFmpeg Ubuntu с `--enable-gpl`. См. [аудит лицензий](license-audit.md) | Rust Developer |
 | R8 | Подлинность установщика соответствует фактическому сценарию обновления | Условный | FAIL | Windows EXE `NotSigned`, у релиза нет аттестации, `immutable=false`. Если приложение не запускает установщик, достаточно честно указать ручную установку; запуск установщика требует доказательства | Release Coordinator |
@@ -96,6 +96,10 @@ macOS 15 arm64. Обязательное ядро — запуск, локаль
 - В ZIP есть `LICENSE`, `licenses/GPUI-LICENSE.txt`, `licenses/GPUI-NOTICE.txt`,
   `build-info.json`, `libmpv-2.dll` (102 764 544 байта). Лицензии и исходников
   libmpv/FFmpeg нет.
+- Windows EXE импортирует `VCRUNTIME140.dll` и `VCRUNTIME140_1.dll`; в ZIP
+  этих файлов нет. Минимальная версия Windows в README не указана, требование
+  Visual C++ Redistributable не описано. Чистая установка на VM без runtime
+  не подтверждена; `icuuc.dll` относится к компонентам современной Windows.
 - Linux DEB: SHA-256 `87ee66bda83ec875ee90f1ba720f3590c311c828f7dcf5948ece7cd6403f9dc6`.
   Внутри `/usr/share/doc/mediadeka/`: MIT `copyright`, GPUI-тексты,
   `libmpv-LICENSE.LGPL` (26 410 байт) и `libmpv-source.tar.gz` (3 561 474 байта).

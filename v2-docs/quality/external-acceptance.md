@@ -80,6 +80,10 @@ HTTP-коды или события:
    `working_tree_dirty`, `rustc`, `cargo_lock_sha256`, `libmpv_sha256`.
 4. Windows: распаковать ZIP целиком, запустить `mediadeka.exe` с чистым
    профилем, открыть и закрыть окно. Проверить `Get-AuthenticodeSignature`.
+   Отдельно проверить чистую Windows VM без Visual C++ Redistributable:
+   EXE импортирует `VCRUNTIME140.dll` и `VCRUNTIME140_1.dll`. Если runtime
+   нужен, добавить его в требования или в пакет; не считать наличие runtime
+   на машине разработчика доказательством чистой установки.
 5. Linux: `bash scripts/Check-Desktop-Release.sh <package>`; при приёмке
    установленного DEB использовать отдельные сеансы Wayland и X11.
 6. macOS: распаковать ZIP, перенести `Mediadeka.app`, запустить на чистом
@@ -312,6 +316,7 @@ HTTP-коды или события:
 | Действие | Что разблокирует | Ссылка | Расходы |
 | --- | --- | --- | --- |
 | Подтвердить формат Beta и список поддерживаемых провайдеров | R1, R9, E1 | TIM-52 / TIM-66 | нет |
+| Предоставить чистую Windows VM без Visual C++ Runtime | R5 | TIM-66 | нет |
 | Разрешить Spotify-профиль и устройство | E2, E3 | [Dashboard](https://developer.spotify.com/dashboard) | действующая подписка |
 | Создать ключ Soloist | E3 | [Soloist](https://developer.spotify.com/documentation/soloist) | Premium |
 | Подтвердить Apple Developer и ключ MusicKit | E4 | [MusicKit](https://developer.apple.com/musickit/) | членство, если нет |
