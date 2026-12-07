@@ -75,6 +75,15 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
   (TIM-107 остаток) и графический EQ (TIM-158).
 - Snapshot базы волны: `dist/snapshot-f04bb043`
   (`Mediadeka-0.2.1-preview-windows-x64.zip`, smoke: окно 571 мс, exit 0).
+- Проверки ветки волны (`CARGO_TARGET_DIR=D:\target\wave-c`, Rust 1.100.0,
+  feature `capture`, Windows x64) на `ca8e26ed`: `cargo fmt --all -- --check`
+  pass; `cargo clippy --all-targets -D warnings` pass;
+  `cargo test --lib` — **1086 passed, 0 failed, 165 ignored** (43 с);
+  `cargo xtask quality --docs --comments` — 93 документа, комментариев нет.
+- Индекс поиска адресуется rowid через `local_track_search_doc`:
+  `large_local_playlist_survives_restart...` (10 000 строк, 9 998 дублей одного
+  пути) укладывается в доли секунды вместо прежних >60 с из-за пересчёта
+  совпадений на каждой вставке.
 
 ## Реестр миграций
 

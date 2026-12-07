@@ -296,6 +296,7 @@ fn local_folder_files_supply_the_downloaded_and_saved_groups() {
         .unwrap();
     store.create_local_playlist("Second", &[track]).unwrap();
     let database = rusqlite::Connection::open(directory.path().join("mediadeka.sqlite3")).unwrap();
+    crate::storage::register_functions(&database).unwrap();
     database.execute("UPDATE local_playlist_track SET artist = 'Artist', album = 'Album' WHERE playlist_id = ?1", [id]).unwrap();
     let albums = local::read(&store, CollectionKind::Albums).unwrap();
     assert_eq!(albums.len(), 1);

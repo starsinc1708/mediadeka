@@ -102,6 +102,28 @@ pub(crate) use video_library::{ContinueRow, VideoDetail, VideoSourceRow, VideoTi
 const DATABASE: &str = "mediadeka.sqlite3";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(3);
 
+pub(crate) fn register_functions(connection: &Connection) -> Result<()> {
+    connection.create_scalar_function(
+        "mediadeka_normalize",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |context| {
+            let value: String = context.get(0)?;
+            Ok(crate::model::normalized(&value))
+        },
+    )?;
+    connection.create_scalar_function(
+        "mediadeka_search_normalize",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |context| {
+            let value: String = context.get(0)?;
+            Ok(crate::model::normalized_search(&value))
+        },
+    )?;
+    Ok(())
+}
+
 const MIGRATIONS: &[&[&str]] = &[
     &["CREATE TABLE account (
         provider TEXT NOT NULL,
@@ -520,24 +542,7 @@ impl Store {
         }
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update(None, "foreign_keys", true)?;
-        connection.create_scalar_function(
-            "mediadeka_normalize",
-            1,
-            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
-            |context| {
-                let value: String = context.get(0)?;
-                Ok(crate::model::normalized(&value))
-            },
-        )?;
-        connection.create_scalar_function(
-            "mediadeka_search_normalize",
-            1,
-            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
-            |context| {
-                let value: String = context.get(0)?;
-                Ok(crate::model::normalized_search(&value))
-            },
-        )?;
+        register_functions(&connection)?;
         Ok(connection)
     }
 
