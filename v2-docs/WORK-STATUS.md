@@ -9,12 +9,13 @@ sources:
 
 # Состояние работы
 
-`main` — `2d734562` (PR #105, docs; до него PR #104 — `69e6c3b2`).
-Волна `e` влита и проверена: миграции 66/67 активны, поиск на FTS5, палитра
-Ctrl+K, раздел «Видео». Снапшот — `dist/snapshot-69e6c3b2`.
-Волна `f` — `wave/integration-2026-12-07f`: GUI резервного копирования
-(TIM-107) и графический EQ (TIM-158); визуальная приёмка идёт веткой
-`task/TIM-158-107-visual-acceptance`. Worktree волны — `C:\git\mediadeka-wave-f`.
+`main` — `9c7af040` (PR #106; до него PR #105 — `2d734562`, PR #104 — `69e6c3b2`).
+CI Windows/Linux/macOS на PR #106 зелёный, Main merge verification — success,
+дерево merge-коммита совпадает с проверенным деревом PR.
+Волны `e` и `f` влиты. Активные направления следующей волны `g`: продолжение
+видеокаталога (metadata/poster caching, экраны History/Local, TIM-96 плеер),
+Sync MVP после ADR-019, интеллектуальная главная и рекомендации.
+Worktree интеграции — `C:\git\mediadeka-integration-c` (detached на main).
 Перед возобновлением сверь `git log -1`, `git status --porcelain`, worktrees и
 карточки Linear.
 
@@ -108,7 +109,7 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
   `large_local_playlist_survives_restart...` (10 000 строк, 9 998 дублей одного
   пути) укладывается в доли секунды вместо прежних >60 с.
 
-## Волна 2026-12-07f (в работе)
+## Волна 2026-12-07f (влита в main)
 
 - База `2d734562`; ветка `wave/integration-2026-12-07f`, worktree
   `C:\git\mediadeka-wave-f`. Влиты обе ветки: `task/TIM-107-backup-ui`
@@ -138,6 +139,19 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
 - Не проверено: занятость копии кадром не снята (переходное состояние),
   узлы полос на краях 20 Гц/20 кГц наполовину обрезаны `overflow_hidden`,
   мышиный drag в живом окне и системные диалоги файла — только код и тесты.
+
+- Итог волны f: `main` = `9c7af040`. Проверки PR #106: fmt, clippy
+  `--all-targets -D warnings`, lib **1098 passed / 0 failed / 165 ignored**,
+  xtask `--docs --comments`; CI Windows 13m23s, Linux 13m21s, macOS 20m04s
+  (первый прогон macOS был `cancelled` без падавших шагов — перезапуск прошёл).
+- Снапшот волны f: `dist/snapshot-9c7af040`
+  (`Mediadeka-0.2.1-preview-windows-x64.zip`, ZIP SHA-256 `4911cf93…99c7`,
+  EXE `b40acb40…`, smoke: окно 789 мс, exit 0).
+- Кадры приёмки волны f сохранены в `app2/target/acceptance/wave-f-visual/`
+  (копия профиля и EQ, 1440×900 и 800×400), сценарии в harness:
+  `--backup-settings`, `--eq-editor`.
+- Слитые ветки и worktree волн e/f удалены; сохранены `wip/backup-2026-12-04`,
+  stash-записи и пользовательские данные.
 
 ## Реестр миграций
 
