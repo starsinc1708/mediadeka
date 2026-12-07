@@ -47,7 +47,7 @@ fn subject_id() -> CatalogId {
 fn fixture_pairs_cover_recording_release_and_profile_boundaries() {
     let pairs: Vec<FixturePair> =
         serde_json::from_str(include_str!("fixtures/pairs.json")).unwrap();
-    assert_eq!(pairs.len(), 24);
+    assert_eq!(pairs.len(), 29);
     for pair in pairs {
         let assessment = assess(&pair.left, &pair.right);
         assert_eq!(
@@ -177,6 +177,20 @@ fn identity_claim_validates_source_profile_and_value() {
         )
         .is_none()
     );
+    assert!(
+        IdentityClaim::new(
+            subject_id(),
+            IdentityScheme::Isrc,
+            "USABC2400123",
+            "spotify",
+            IdentityProvenance::ProviderField,
+            IdentityConfidence::Strong,
+            IdentityState::Candidate,
+            None,
+            u64::MAX,
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -194,8 +208,9 @@ fn claims_from_page_read_the_existing_catalog_fields() {
         track_count: Some(2),
         ..ReleaseDetails::default()
     });
-    let claims = claims_from_page(&album, &subject_id(), "spotify", None, 1_000);
+    let claims = claims_from_page(&album, &subject_id(), "spotify", Some("profile-a"), 1_000);
     assert_eq!(claims.len(), 2);
+    assert!(claims.iter().all(|claim| claim.profile_scope.is_none()));
     assert!(claims.iter().any(|claim| {
         claim.scheme == IdentityScheme::Upc && claim.normalized == "886443927087"
     }));
@@ -265,6 +280,11 @@ fn playlist_track_subject_uses_existing_track_fields() {
         Some(RELEASE_TRACK_MBID)
     );
     assert_eq!(subject.profile_scope.as_deref(), Some("profile-a"));
+    assert!(subject.claims.iter().any(|claim| {
+        claim.scheme == IdentityScheme::ReleaseTrackMbid
+            && claim.value == RELEASE_TRACK_MBID
+            && claim.state == IdentityState::Candidate
+    }));
     assert_eq!(IdentityScheme::Isrc.as_str(), "isrc");
     assert!(IdentityScheme::RecordingMbid.is_mbid());
     assert_eq!(IdentitySubjectKind::Track.as_str(), "track");
@@ -324,7 +344,7 @@ fn profile_scoped_pages_require_and_keep_profile_scope() {
 }
 
 #[test]
-fn multiple_release_track_or_group_claims_are_ambiguous() {
+fn multiple_release_track_claims_do_not_make_recording_ambiguous() {
     let subject = subject_id();
     let claims = vec![
         IdentityClaim::new(
@@ -377,7 +397,7 @@ fn multiple_release_track_or_group_claims_are_ambiguous() {
         .unwrap(),
     ];
     let recording = recording_identity(&claims);
-    assert!(recording.ambiguous);
+    assert!(!recording.ambiguous);
     assert_eq!(recording.release_track_mbid, None);
     let release = release_identity(&claims);
     assert!(release.ambiguous);

@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    model::{MusicPage, normalized, qualified_track_title, valid_mbid},
+    model::{MusicPage, ReleaseKind, normalized, qualified_track_title, valid_mbid},
     playlist::PlaylistTrack,
 };
 
@@ -175,6 +175,9 @@ impl IdentityClaim {
         {
             return None;
         }
+        if observed_at_ms > i64::MAX as u64 {
+            return None;
+        }
         Some(Self {
             subject,
             scheme,
@@ -273,9 +276,28 @@ pub(crate) enum VersionRelation {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct IdentityTrack {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub title: String,
     pub artist: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artists: Vec<String>,
     pub duration: Option<u32>,
+}
+
+impl IdentityTrack {
+    fn artist_set(&self) -> Vec<String> {
+        if self.artists.is_empty() {
+            let artist = normalized(&self.artist);
+            if artist.is_empty() {
+                Vec::new()
+            } else {
+                vec![artist]
+            }
+        } else {
+            artist_names(&self.artists)
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -310,6 +332,10 @@ pub(crate) struct IdentitySubject {
     pub release_track_mbid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_kind: Option<ReleaseKind>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tracks: Vec<IdentityTrack>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -327,6 +353,11 @@ impl IdentitySubject {
         {
             return None;
         }
+        let profile_scope = if page.reference.provider.is_profile_scoped() {
+            profile_scope
+        } else {
+            None
+        };
         let kind = match page.reference.kind {
             ObjectKind::Artist => IdentitySubjectKind::Artist,
             ObjectKind::Album => IdentitySubjectKind::Album,
@@ -381,12 +412,20 @@ impl IdentitySubject {
                 .release_details
                 .as_ref()
                 .and_then(|details| details.track_count),
+            year: page.year,
+            release_kind: page
+                .release_details
+                .as_ref()
+                .and_then(|details| details.kind)
+                .or(page.single.then_some(ReleaseKind::Single)),
             tracks: page
                 .tracks
                 .iter()
                 .map(|track| IdentityTrack {
+                    id: normalize_mbid(&track.id),
                     title: track.title.clone(),
                     artist: track.artist.clone(),
+                    artists: track.artists.clone(),
                     duration: track.duration,
                 })
                 .collect(),
@@ -397,6 +436,14 @@ impl IdentitySubject {
     }
 
     pub(crate) fn from_track(track: &PlaylistTrack, profile_scope: Option<&str>) -> Self {
+        let release_track_mbid = normalize_mbid(&track.id);
+        let claims = release_track_mbid.clone().map_or_else(Vec::new, |value| {
+            vec![IdentityClaimInput {
+                scheme: IdentityScheme::ReleaseTrackMbid,
+                value,
+                state: IdentityState::Candidate,
+            }]
+        });
         Self {
             kind: IdentitySubjectKind::Track,
             title: track.title.clone(),
@@ -412,10 +459,12 @@ impl IdentitySubject {
             recording_mbid: None,
             release_mbid: None,
             release_group_mbid: None,
-            release_track_mbid: normalize_mbid(&track.id),
+            release_track_mbid,
             track_count: None,
+            year: None,
+            release_kind: None,
             tracks: Vec::new(),
-            claims: Vec::new(),
+            claims,
             profile_scope: profile_scope.map(str::to_owned),
             fingerprint: None,
         }
@@ -725,17 +774,24 @@ fn tracklists_match(left: &IdentitySubject, right: &IdentitySubject) -> bool {
         && left.tracks.len() == right.tracks.len()
         && left.tracks.iter().zip(&right.tracks).all(|(left, right)| {
             normalized(&left.title) == normalized(&right.title)
-                && normalized(&left.artist) == normalized(&right.artist)
+                && !left.artist_set().is_empty()
+                && left.artist_set() == right.artist_set()
                 && track_durations_compatible(left.duration, right.duration)
         })
 }
 
-fn upcs_differ(left: &ClaimSet, right: &ClaimSet) -> bool {
-    !left.upcs.is_empty() && !right.upcs.is_empty() && left.upcs != right.upcs
+fn upcs_disjoint(left: &ClaimSet, right: &ClaimSet) -> bool {
+    !left.upcs.is_empty() && !right.upcs.is_empty() && left.upcs.is_disjoint(&right.upcs)
 }
 
 fn upcs_overlap(left: &ClaimSet, right: &ClaimSet) -> bool {
     ClaimSet::intersects(&left.upcs, &right.upcs)
+}
+
+fn credits_conflict(left: &IdentitySubject, right: &IdentitySubject) -> bool {
+    let left = left.artist_set();
+    let right = right.artist_set();
+    !left.is_empty() && !right.is_empty() && left != right
 }
 
 fn upc_evidence(
@@ -744,7 +800,10 @@ fn upc_evidence(
     claims: &ClaimSet,
 ) -> IdentityMatch {
     let right_claims = ClaimSet::from_subject(right);
-    if claims.upcs.is_empty() || right_claims.upcs.is_empty() || claims.upcs != right_claims.upcs {
+    if claims.upcs.is_empty()
+        || right_claims.upcs.is_empty()
+        || claims.upcs.is_disjoint(&right_claims.upcs)
+    {
         return IdentityMatch::Different;
     }
     if track_count(left)
@@ -782,11 +841,28 @@ fn release_match(
             let counts_conflict = track_count(left)
                 .zip(track_count(right))
                 .is_some_and(|(left, right)| left != right);
-            let upcs_conflict = upcs_differ(&left_claims, &right_claims);
+            let upcs_conflict = upcs_disjoint(&left_claims, &right_claims);
             let tracklists_conflict = !left.tracks.is_empty()
                 && !right.tracks.is_empty()
                 && !tracklists_match(left, right);
-            if counts_conflict || upcs_conflict || tracklists_conflict {
+            let credits_conflict = credits_conflict(left, right);
+            let release_group_conflict = release_group == IdentityMatch::Different;
+            let year_conflict = left
+                .year
+                .zip(right.year)
+                .is_some_and(|(left, right)| left != right);
+            let kind_conflict = left
+                .release_kind
+                .zip(right.release_kind)
+                .is_some_and(|(left, right)| left != right);
+            if counts_conflict
+                || upcs_conflict
+                || tracklists_conflict
+                || credits_conflict
+                || release_group_conflict
+                || year_conflict
+                || kind_conflict
+            {
                 (IdentityMatch::Different, true)
             } else {
                 (IdentityMatch::Same, false)
@@ -885,7 +961,8 @@ pub(crate) fn assess(left: &IdentitySubject, right: &IdentitySubject) -> Identit
         || recording == IdentityMatch::Ambiguous
         || release == IdentityMatch::Ambiguous
         || release_group == IdentityMatch::Ambiguous;
-    let conflict = recording_conflict || release_conflict;
+    let conflict =
+        recording_conflict || release_conflict || release_group == IdentityMatch::Different;
     let link_created = !ambiguous
         && !conflict
         && profile_binding
@@ -927,7 +1004,11 @@ pub(crate) fn claims_from_page(
     {
         return Vec::new();
     }
-    let profile_scope = profile_scope.map(str::to_owned);
+    let profile_scope = if page.reference.provider.is_profile_scoped() {
+        profile_scope.map(str::to_owned)
+    } else {
+        None
+    };
     let Some(kind) =
         IdentitySubject::from_page(page, profile_scope.as_deref()).map(|subject| subject.kind)
     else {
@@ -1029,7 +1110,7 @@ pub(crate) fn recording_identity(claims: &[IdentityClaim]) -> RecordingIdentity 
             _ => {}
         }
     }
-    let ambiguous = recordings.len() > 1 || tracks.len() > 1;
+    let ambiguous = recordings.len() > 1;
     let recording_mbid = if recordings.len() == 1 {
         recordings.into_iter().next()
     } else {

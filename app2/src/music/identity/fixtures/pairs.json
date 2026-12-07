@@ -129,7 +129,7 @@
     "expected": {"recording": "different", "release": "not_checked", "release_group": "not_checked", "link": "not_created", "state": "conflict"}
   },
   {
-    "name": "same_numeric_id_in_two_profiles_is_not_enough",
+    "name": "different_isrc_in_two_profiles_is_not_enough",
     "left": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "isrc": "USABC2400123", "profile_scope": "profile-a"},
     "right": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "isrc": "USABC2400124", "profile_scope": "profile-b"},
     "expected": {"recording": "different", "release": "not_checked", "release_group": "not_checked", "link": "not_created", "state": "candidate"}
@@ -201,5 +201,52 @@
     "left": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 0, "isrc": "USABC2400123"},
     "right": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 0, "isrc": "US-ABC-24-00123"},
     "expected": {"recording": "not_checked", "release": "not_checked", "release_group": "not_checked", "link": "not_created", "state": "candidate"}
+  },
+  {
+    "name": "equal_release_mbid_with_different_album_artists_conflicts",
+    "left": {"kind": "album", "title": "Album", "artists": ["Artist A"], "release_mbid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "track_count": 3, "tracks": [
+      {"title": "A", "artist": "Artist", "duration": 180},
+      {"title": "B", "artist": "Artist", "duration": 181},
+      {"title": "C", "artist": "Artist", "duration": 182}
+    ]},
+    "right": {"kind": "album", "title": "Album", "artists": ["Artist B"], "release_mbid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "track_count": 3, "tracks": [
+      {"title": "A", "artist": "Artist", "duration": 180},
+      {"title": "B", "artist": "Artist", "duration": 181},
+      {"title": "C", "artist": "Artist", "duration": 182}
+    ]},
+    "expected": {"recording": "not_checked", "release": "different", "release_group": "not_checked", "link": "not_created", "state": "conflict"}
+  },
+  {
+    "name": "equal_release_mbid_with_different_release_group_conflicts",
+    "left": {"kind": "album", "title": "Album", "artists": ["Artist"], "release_mbid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "release_group_mbid": "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "track_count": 3},
+    "right": {"kind": "album", "title": "Album", "artists": ["Artist"], "release_mbid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "release_group_mbid": "99999999-9999-4999-8999-999999999999", "track_count": 3},
+    "expected": {"recording": "not_checked", "release": "different", "release_group": "different", "link": "not_created", "state": "conflict"}
+  },
+  {
+    "name": "equal_release_mbid_with_different_year_conflicts",
+    "left": {"kind": "album", "title": "Album", "artists": ["Artist"], "release_mbid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "year": 2020, "track_count": 3},
+    "right": {"kind": "album", "title": "Album", "artists": ["Artist"], "release_mbid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "year": 2021, "track_count": 3},
+    "expected": {"recording": "not_checked", "release": "different", "release_group": "not_checked", "link": "not_created", "state": "conflict"}
+  },
+  {
+    "name": "equal_release_mbid_with_different_release_kind_conflicts",
+    "left": {"kind": "album", "title": "Album", "artists": ["Artist"], "release_mbid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "release_kind": "album", "track_count": 3},
+    "right": {"kind": "album", "title": "Album", "artists": ["Artist"], "release_mbid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "release_kind": "single", "track_count": 3},
+    "expected": {"recording": "not_checked", "release": "different", "release_group": "not_checked", "link": "not_created", "state": "conflict"}
+  },
+  {
+    "name": "extra_upc_is_compatible_with_equal_release_mbid",
+    "left": {"kind": "album", "title": "Album", "artists": ["Artist"], "release_mbid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "barcode": "886443927087", "track_count": 2, "tracks": [
+      {"title": "A", "artist": "Artist", "duration": 180},
+      {"title": "B", "artist": "Artist", "duration": 181}
+    ]},
+    "right": {"kind": "album", "title": "Album", "artists": ["Artist"], "release_mbid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "track_count": 2, "tracks": [
+      {"title": "A", "artist": "Artist", "duration": 180},
+      {"title": "B", "artist": "Artist", "duration": 181}
+    ], "claims": [
+      {"scheme": "upc", "value": "886443927087"},
+      {"scheme": "upc", "value": "602547123456"}
+    ]},
+    "expected": {"recording": "not_checked", "release": "same", "release_group": "not_checked", "link": "created", "state": "confirmed"}
   }
 ]
