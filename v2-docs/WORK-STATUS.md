@@ -9,10 +9,11 @@ sources:
 
 # Состояние работы
 
-`main` — `425141a2` (merge PR #99). Текущая волна — `wave/integration-2026-12-07b`
-от этой базы. Перед возобновлением сверь `git log -1`, `git status --porcelain`,
-worktrees и карточки Linear. История прошлых волн остаётся в Git, PR и GitHub
-Issues и здесь не дублируется.
+`main` — `d45f7e1c` (merge PR #100, волна `wave/integration-2026-12-07b`).
+Итоговый CI Windows/Linux/macOS — success, Main merge verification — success.
+Локальная snapshot-сборка — `dist/snapshot-d45f7e1c`. Перед возобновлением
+сверь `git log -1`, `git status --porcelain`, worktrees и карточки Linear.
+История прошлых волн остаётся в Git, PR и GitHub Issues и здесь не дублируется.
 
 ## Распределение направлений
 
@@ -61,7 +62,7 @@ MAIN LEAD. Владельцы направлений присылают пров
 | Источник | Ревизия | Что принято | Граница |
 | --- | --- | --- | --- |
 | Предыдущая волна | `425141a2` | MusicScope 64/65, ListenBrainz, canonical identity, taste profile, стабилизация, research/UX-документы, Beta-аудит | нативная приёмка и визуальная приёмка оставались открытыми |
-| TIM-62 (эта волна) | `e691713e`, `cdd3d2a1`, `6b6ba27f`, `5edaf147`, `02950b6e`, `bafc1333` | `SpaceSwitcher` в шапке медиатеки, `HomeSpace`/`HomeMode` на главной, ключи `space.*`, `HomeHeader`, обновлённые capture-сценарии, dependency fix; ревью `APPROVED` | Pending, provider-агрегат, `--musicscope-ux` и полная матрица A01–A20 не закрыты |
+| TIM-62 (эта волна) | `d45f7e1c` (PR #100) | `SpaceSwitcher` в шапке медиатеки, `HomeSpace`/`HomeMode` на главной, ключи `space.*`, `HomeHeader`, обновлённые capture-сценарии, dependency fix; ревью `APPROVED`; merge выполнен | Pending, provider-агрегат, `--musicscope-ux` и полная матрица A01–A20 не закрыты |
 
 ## Реестр миграций
 
@@ -110,7 +111,9 @@ Windows x64.
 | Нативный сценарий | `capture-window --home ... combined-1920` | PARTIAL: кадры 1920/800/800@150 и A11y; provenance `binaryNotOlderThanCommit=false` |
 | Нативный сценарий | `capture-window --library-stage4 ... wide` | PASS: 1920×1080 и 800×400, 5 источников |
 | Нативный сценарий | `capture-window --shell ... --guest-routes-only` | PASS: меню пространства закрывается Escape, 1920 и 800 |
-| Полный CI | PR [#100](https://github.com/starsinc1708/mediadeka/pull/100) | ожидается Windows/Linux/macOS |
+| Полный CI | PR [#100](https://github.com/starsinc1708/mediadeka/pull/100) | success: Windows `check` 11m40s, Linux `linux-x64` 14m30s, macOS `macos-arm64` 22m46s (повтор после ETIMEDOUT на upload-artifact) |
+| Main verify | `Main merge verification` `d45f7e1c` | success |
+| Snapshot | `scripts/Build-Release.ps1 -RequireClean` | `dist/snapshot-d45f7e1c`, Windows x64 release |
 | Docs/comments | `cargo xtask quality --docs --comments --architecture --legacy --gui --security` | pass |
 | Diff hygiene | `git diff --check` | pass |
 
@@ -181,9 +184,24 @@ PR — [#100](https://github.com/starsinc1708/mediadeka/pull/100). Извест�
 7. После merge — локальная Windows x64 Release Snapshot-сборка с runtime-
    библиотеками, без публикации GitHub Release.
 
+## Release Snapshot
+
+Локальная сборка: `dist/snapshot-d45f7e1c`.
+
+| Файл | SHA-256 |
+| --- | --- |
+| `Mediadeka-0.2.1-preview-windows-x64.zip` | `24d1d1d35dc10d4d5bb0c35e679cf37986bb2ba3fdfce5666100866f77446d88` |
+| `.../mediadeka.exe` | `eb9be5ce4917dbd442c333e561036d09308d26701347b03a6370199acc9c62f5` |
+| `.../vcruntime140.dll` | `d1f4225df2cd877dbf130d5668a021dce3f94118455ff5ec952061c30afc9ce7` |
+| `.../vcruntime140_1.dll` | `a7146c08f89fe5b04541ab507cdb59ff7b44534d4ba3c668a426c6450a03434e` |
+
+В ZIP входят `mediadeka.exe`, `libmpv-2.dll`, `vcruntime140.dll`,
+`vcruntime140_1.dll`, лицензии и `build-info.json`. GitHub Release не
+создавался, Beta не публиковалась.
+
 ## Очистка после merge
 
-Удалять только завершённые временные ветки, worktrees и target-каталоги волны
-после подтверждённого merge и проверки удалённого `main`. Сохранять
-`wip/backup-2026-12-04`, stash-записи, `refs/backup/stash-0…8`, `flac/` и
-пользовательские данные. Beta автоматически не публиковать.
+`wave/integration-2026-12-07b` слита в `main` и может быть удалена.
+`wip/search-docs-2026-12-07` сохраняется для владельца Search & Cache.
+Сохранять `wip/backup-2026-12-04`, stash-записи, `refs/backup/stash-0…8`,
+`flac/` и пользовательские данные. Beta автоматически не публиковать.
