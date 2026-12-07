@@ -21,7 +21,7 @@ pub use progress::{
     continue_watching, next_episode, progress,
 };
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::{Deserialize, Deserializer, Serialize, de};
 use sha2::{Digest, Sha256};
@@ -144,25 +144,6 @@ pub fn file_resume_key(canonical: &Path, size: u64, modified_nanos: u128) -> Res
     digest.update(modified_nanos.to_le_bytes());
     digest.update(canonical.as_os_str().as_encoded_bytes());
     ResumeKey(digest.finalize().into())
-}
-
-pub fn resume_key_for_file(path: &Path) -> std::io::Result<(PathBuf, ResumeKey)> {
-    let path = path.canonicalize()?;
-    let metadata = path.metadata()?;
-    if !metadata.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "video source is not a regular file",
-        ));
-    }
-    let modified = metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .unwrap_or_default()
-        .as_nanos();
-    let key = file_resume_key(&path, metadata.len(), modified);
-    Ok((path, key))
 }
 
 #[cfg(test)]

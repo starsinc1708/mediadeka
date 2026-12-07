@@ -5,12 +5,16 @@ use sha2::{Digest, Sha256};
 use super::*;
 use crate::model::ProviderId;
 
-fn id(value: &str) -> TitleId {
-    TitleId::stable(&[value])
+fn movie_id(value: &str) -> TitleId {
+    TitleId::for_title(TitleKind::Movie, &[value])
+}
+
+fn series_id(value: &str) -> TitleId {
+    TitleId::for_title(TitleKind::Series, &[value])
 }
 
 fn movie(name: &str, year: Option<u16>) -> Movie {
-    let mut movie = Movie::new(id(name), name).unwrap();
+    let mut movie = Movie::new(movie_id(name), name).unwrap();
     movie.year = year;
     movie
 }
@@ -27,6 +31,7 @@ fn state(
     updated_at_ms: u64,
 ) -> PlaybackState {
     PlaybackState {
+        profile: None,
         video: VideoId::stable(&[title.as_str(), &position_ms.to_string()]),
         title: title.clone(),
         episode,
@@ -38,12 +43,12 @@ fn state(
 }
 
 fn series_with_episodes() -> (Series, Vec<EpisodeId>) {
-    let mut series = Series::new(id("Night Route"), "Night Route").unwrap();
+    let mut series = Series::new(series_id("Night Route"), "Night Route").unwrap();
     let mut episodes = Vec::new();
     for (season, number) in [(0, 1), (1, 1), (1, 2), (2, 1)] {
-        let season_id = SeasonId::stable(&[&season.to_string()]);
+        let season_id = SeasonId::for_season(&series.id, season);
         let episode = Episode {
-            id: EpisodeId::stable(&[&season.to_string(), &number.to_string()]),
+            id: EpisodeId::for_episode(&series.id, season, number),
             series_id: series.id.clone(),
             season_id: season_id.clone(),
             season_number: season,
@@ -81,7 +86,7 @@ fn resume_keys_stay_byte_compatible_with_the_existing_player() {
         let mut file = std::fs::File::create(&path).unwrap();
         file.write_all(b"video-bytes").unwrap();
     }
-    let (canonical, key) = resume_key_for_file(&path).unwrap();
+    let canonical = path.canonicalize().unwrap();
     let metadata = canonical.metadata().unwrap();
     let modified = metadata
         .modified()
@@ -89,6 +94,7 @@ fn resume_keys_stay_byte_compatible_with_the_existing_player() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
+    let key = file_resume_key(&canonical, metadata.len(), modified);
     let mut expected = Sha256::new();
     expected.update(metadata.len().to_le_bytes());
     expected.update(modified.to_le_bytes());
@@ -101,7 +107,7 @@ fn resume_keys_stay_byte_compatible_with_the_existing_player() {
 
 #[test]
 fn ids_and_resume_keys_keep_a_strict_string_form_in_serde() {
-    let title = id("movie");
+    let title = movie_id("movie");
     let encoded = serde_json::to_string(&title).unwrap();
     assert_eq!(encoded, format!("\"{}\"", title.as_str()));
     assert_eq!(serde_json::from_str::<TitleId>(&encoded).unwrap(), title);
@@ -186,7 +192,7 @@ fn title_and_year_merge_but_a_remake_never_does() {
 #[test]
 fn a_movie_never_merges_with_a_series_and_name_only_evidence_stays_possible() {
     let movie_title = Title::Movie(movie("Night Route", Some(2025)));
-    let series_title = Title::Series(Series::new(id("Night Route"), "Night Route").unwrap());
+    let series_title = Title::Series(Series::new(series_id("Night Route"), "Night Route").unwrap());
     assert_eq!(
         compare_titles(
             &TitleKey::from_title(&movie_title),
@@ -221,9 +227,9 @@ fn duplicate_resolution_groups_only_pairwise_confirmed_titles() {
 
 #[test]
 fn episode_identity_uses_series_numbers_and_never_merges_different_episodes() {
-    let mut series = Series::new(id("Night Route"), "Night Route").unwrap();
+    let mut series = Series::new(series_id("Night Route"), "Night Route").unwrap();
     series.year = Some(2025);
-    let mut other = Series::new(id("Other Show"), "Other Show").unwrap();
+    let mut other = Series::new(series_id("Other Show"), "Other Show").unwrap();
     other.year = Some(2025);
     let series_title = Title::Series(series);
     let other_title = Title::Series(other);
@@ -262,7 +268,7 @@ fn progress_uses_the_resume_floor_and_the_finished_tail() {
     assert!(ProgressPolicy::new(15_000, 90_000, 0.0).is_err());
     assert!(ProgressPolicy::new(15_000, 90_000, 1.5).is_err());
     assert!(ProgressPolicy::new(15_000, 90_000, 0.95).is_ok());
-    let title = id("Night Route");
+    let title = movie_id("Night Route");
     assert_eq!(
         progress(&state(&title, None, 5_000, 600_000, 1), &policy),
         Progress::NotStarted
@@ -303,7 +309,7 @@ fn progress_uses_the_resume_floor_and_the_finished_tail() {
 #[test]
 fn a_newer_finished_state_suppresses_older_progress_for_the_same_episode() {
     let policy = ProgressPolicy::default();
-    let series = id("Night Route");
+    let series = series_id("Night Route");
     let episode = EpisodeId::stable(&["episode-4"]);
     let older = state(&series, Some(episode.clone()), 120_000, 600_000, 10);
     let mut newer = state(&series, Some(episode), 590_000, 600_000, 20);
@@ -314,15 +320,16 @@ fn a_newer_finished_state_suppresses_older_progress_for_the_same_episode() {
 #[test]
 fn continue_watching_keeps_one_entry_per_episode_and_prefers_the_latest_source() {
     let policy = ProgressPolicy::default();
-    let series = id("Night Route");
+    let series = series_id("Night Route");
     let episode = EpisodeId::stable(&["episode-4"]);
     let mut older = state(&series, Some(episode.clone()), 120_000, 600_000, 10);
     let mut newer = state(&series, Some(episode.clone()), 240_000, 600_000, 20);
     older.video = VideoId::stable(&["local"]);
     newer.video = VideoId::stable(&["jellyfin"]);
     let finished = PlaybackState {
+        profile: None,
         video: VideoId::stable(&["finished"]),
-        title: id("Other Film"),
+        title: movie_id("Other Film"),
         episode: None,
         position_ms: 590_000,
         duration_ms: 600_000,
@@ -346,8 +353,8 @@ fn continue_watching_keeps_one_entry_per_episode_and_prefers_the_latest_source()
 #[test]
 fn continue_watching_sorts_by_recency_and_is_deterministic() {
     let policy = ProgressPolicy::default();
-    let first = state(&id("A"), None, 120_000, 600_000, 10);
-    let second = state(&id("B"), None, 120_000, 600_000, 20);
+    let first = state(&movie_id("A"), None, 120_000, 600_000, 10);
+    let second = state(&movie_id("B"), None, 120_000, 600_000, 20);
     let entries = continue_watching(&[first, second], &policy);
     assert_eq!(
         entries
@@ -378,8 +385,9 @@ fn next_episode_crosses_seasons_after_specials_and_stops_at_the_end() {
 
 #[test]
 fn watch_history_keeps_newest_events_replaces_ids_and_respects_the_limit() {
-    let title = id("Night Route");
+    let title = movie_id("Night Route");
     let event = |event_id: u64, started_at_ms: u64, completed: bool| WatchEvent {
+        profile: None,
         id: event_id,
         video: VideoId::stable(&["video"]),
         title: title.clone(),
@@ -406,10 +414,10 @@ fn watch_history_keeps_newest_events_replaces_ids_and_respects_the_limit() {
     assert_eq!(history.events()[0].started_at_ms, 40);
     assert_eq!(history.events().len(), 2);
     assert_eq!(
-        history.last_completed(&title).map(|event| event.id),
+        history.last_completed(None, &title).map(|event| event.id),
         Some(3)
     );
-    assert_eq!(history.watched_ms(&title), 600_000 + 600_000);
+    assert_eq!(history.watched_ms(None, &title), 600_000 + 600_000);
     assert!(WatchHistory::new(0).is_err());
 }
 
@@ -417,8 +425,8 @@ fn watch_history_keeps_newest_events_replaces_ids_and_respects_the_limit() {
 fn collections_keep_a_stable_order_and_ignore_duplicate_titles() {
     let mut collection =
         Collection::new(CollectionId::stable(&["favourites"]), "Favourites").unwrap();
-    let first = id("A");
-    let second = id("B");
+    let first = movie_id("A");
+    let second = movie_id("B");
     collection.insert(first.clone(), 10).unwrap();
     collection.insert(second.clone(), 20).unwrap();
     collection.insert(first.clone(), 30).unwrap();
@@ -525,6 +533,167 @@ fn titles_reject_invalid_external_ids_years_and_artwork() {
 }
 
 #[test]
+fn stable_ids_include_kind_and_parents() {
+    let movie = movie_id("Night Route");
+    let series = series_id("Night Route");
+    assert_ne!(movie, series);
+    let first = Series::new(series.clone(), "Night Route").unwrap();
+    let second = Series::new(series_id("Other Show"), "Other Show").unwrap();
+    assert_ne!(
+        SeasonId::for_season(&first.id, 1),
+        SeasonId::for_season(&second.id, 1)
+    );
+    assert_ne!(
+        EpisodeId::for_episode(&first.id, 1, 1),
+        EpisodeId::for_episode(&first.id, 2, 1)
+    );
+    assert_eq!(
+        EpisodeId::for_episode(&first.id, 1, 1),
+        EpisodeId::for_episode(&first.id, 1, 1)
+    );
+}
+
+#[test]
+fn local_sources_normalize_trailing_separators_and_parent_components() {
+    let directory = tempfile::tempdir().unwrap();
+    let base = directory.path().join("videos");
+    std::fs::create_dir_all(&base).unwrap();
+    let trailing = format!("{}{}", base.display(), std::path::MAIN_SEPARATOR);
+    let parent = base.join("..").join("videos");
+    let first = Source::local_folder(SourceId::stable(&["a"]), &base, "First").unwrap();
+    let second = Source::local_folder(SourceId::stable(&["b"]), &trailing, "Second").unwrap();
+    let third = Source::local_folder(SourceId::stable(&["c"]), &parent, "Third").unwrap();
+    assert_eq!(first.dedup_key(), second.dedup_key());
+    assert_eq!(first.dedup_key(), third.dedup_key());
+}
+
+#[test]
+fn playback_and_history_are_isolated_by_profile() {
+    let policy = ProgressPolicy::default();
+    let series = series_id("Night Route");
+    let episode = EpisodeId::stable(&["episode-4"]);
+    let first = ProfileScope::new(ProviderId::Jellyfin, "first").unwrap();
+    let second = ProfileScope::new(ProviderId::Jellyfin, "second").unwrap();
+    let mut left = state(&series, Some(episode.clone()), 120_000, 600_000, 10);
+    left.profile = Some(first.clone());
+    left.video = VideoId::stable(&["first"]);
+    let mut right = state(&series, Some(episode), 240_000, 600_000, 20);
+    right.profile = Some(second.clone());
+    right.video = VideoId::stable(&["second"]);
+    let entries = continue_watching(&[left.clone(), right], &policy);
+    assert_eq!(entries.len(), 2);
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry.profile.as_ref() == Some(&first))
+            .count(),
+        1
+    );
+
+    let mut history = WatchHistory::new(10).unwrap();
+    history
+        .record(WatchEvent {
+            id: 1,
+            profile: Some(first.clone()),
+            video: VideoId::stable(&["first"]),
+            title: series.clone(),
+            episode: None,
+            started_at_ms: 0,
+            ended_at_ms: 120_000,
+            position_ms: 120_000,
+            duration_ms: 600_000,
+            completed: false,
+        })
+        .unwrap();
+    history
+        .record(WatchEvent {
+            id: 2,
+            profile: None,
+            video: VideoId::stable(&["guest"]),
+            title: series.clone(),
+            episode: None,
+            started_at_ms: 0,
+            ended_at_ms: 300_000,
+            position_ms: 300_000,
+            duration_ms: 600_000,
+            completed: false,
+        })
+        .unwrap();
+    assert_eq!(history.watched_ms(Some(&first), &series), 120_000);
+    assert_eq!(history.watched_ms(None, &series), 300_000);
+}
+
+#[test]
+fn equal_timestamps_resolve_to_the_same_source_regardless_of_input_order() {
+    let policy = ProgressPolicy::default();
+    let title = movie_id("A");
+    let mut first = state(&title, None, 120_000, 600_000, 10);
+    first.video = VideoId::stable(&["a"]);
+    let mut second = state(&title, None, 120_000, 600_000, 10);
+    second.video = VideoId::stable(&["b"]);
+    let forward = continue_watching(&[first.clone(), second.clone()], &policy);
+    let reverse = continue_watching(&[second, first], &policy);
+    assert_eq!(forward[0].video, reverse[0].video);
+    let left = VideoId::stable(&["a"]);
+    let right = VideoId::stable(&["b"]);
+    let expected = if left.as_str() > right.as_str() {
+        left
+    } else {
+        right
+    };
+    assert_eq!(forward[0].video, expected);
+}
+
+#[test]
+fn duplicate_resolution_does_not_merge_through_a_transitive_candidate() {
+    let mut first = movie("Night Route", Some(2025));
+    first.external_ids = external(ExternalScheme::Tmdb, "1");
+    let second = movie("Night Route", Some(2025));
+    let mut third = movie("Night Route", Some(2025));
+    third.external_ids = external(ExternalScheme::Tmdb, "2");
+    let titles = [
+        Title::Movie(first),
+        Title::Movie(second),
+        Title::Movie(third),
+    ];
+    let keys = titles.iter().map(TitleKey::from_title).collect::<Vec<_>>();
+    let resolution = resolve_duplicates(&keys);
+    assert_eq!(resolution.groups, vec![vec![0, 1]]);
+    assert!(resolution.conflicts.contains(&(0, 2)));
+}
+
+#[test]
+fn watched_time_uses_the_real_interval_after_a_resume() {
+    let event = WatchEvent {
+        id: 1,
+        profile: None,
+        video: VideoId::stable(&["video"]),
+        title: movie_id("Night Route"),
+        episode: None,
+        started_at_ms: 0,
+        ended_at_ms: 600_000,
+        position_ms: 5_400_000,
+        duration_ms: 6_000_000,
+        completed: false,
+    };
+    assert_eq!(event.watched_ms(), 600_000);
+}
+
+#[test]
+fn jellyfin_sources_require_the_jellyfin_profile_provider() {
+    let scope = ProfileScope::new(ProviderId::Spotify, "listener").unwrap();
+    assert!(
+        Source::jellyfin(
+            SourceId::stable(&["jellyfin"]),
+            scope,
+            "https://media.example.test",
+            "Wrong provider"
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn video_schema_enforces_identity_and_state_invariants() {
     use rusqlite::{Connection, params};
 
@@ -548,6 +717,24 @@ fn video_schema_enforces_identity_and_state_invariants() {
             [&source],
         )
         .unwrap();
+    assert!(
+        connection
+            .execute(
+                "INSERT INTO video_source(id,kind,provider,profile_id,dedup_key,location,name)
+                 VALUES(?1,'jellyfin','jellyfin',NULL,'jellyfin:null','/media','Null')",
+                [&other_source],
+            )
+            .is_err()
+    );
+    assert!(
+        connection
+            .execute(
+                "INSERT INTO video_source(id,kind,provider,profile_id,dedup_key,location,name)
+                 VALUES(?1,'jellyfin','spotify','viewer','jellyfin:wrong','/media','Wrong')",
+                [&other_source],
+            )
+            .is_err()
+    );
     assert!(
         connection
             .execute(
@@ -586,6 +773,15 @@ fn video_schema_enforces_identity_and_state_invariants() {
             )
             .is_err()
     );
+    assert!(
+        connection
+            .execute(
+                "INSERT INTO video_external_id(title_id,kind,scheme,value)
+                 VALUES(?1,'series','tmdb','124')",
+                [&movie],
+            )
+            .is_err()
+    );
     connection
         .execute(
             "INSERT INTO video_external_id(title_id,kind,scheme,value)
@@ -593,6 +789,15 @@ fn video_schema_enforces_identity_and_state_invariants() {
             [&series],
         )
         .unwrap();
+    assert!(
+        connection
+            .execute(
+                "INSERT INTO video_external_id(title_id,kind,scheme,value)
+                 VALUES(?1,'movie','imdb','12345')",
+                [&movie],
+            )
+            .is_err()
+    );
 
     connection
         .execute(
@@ -660,6 +865,29 @@ fn video_schema_enforces_identity_and_state_invariants() {
         .unwrap();
     connection
         .execute(
+            "INSERT INTO video_playback_state(video_id,provider,profile_id,title_id,position_ms,duration_ms,completed,updated_at_ms)
+             VALUES(?1,'jellyfin','viewer-a',?2,100,1000,0,1)",
+            params![item, movie],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO video_playback_state(video_id,provider,profile_id,title_id,position_ms,duration_ms,completed,updated_at_ms)
+             VALUES(?1,'jellyfin','viewer-b',?2,200,1000,0,2)",
+            params![item, movie],
+        )
+        .unwrap();
+    assert!(
+        connection
+            .execute(
+                "INSERT INTO video_playback_state(video_id,provider,profile_id,title_id,position_ms,duration_ms,completed,updated_at_ms)
+                 VALUES(?1,'jellyfin','viewer-a',?2,300,1000,0,3)",
+                params![item, movie],
+            )
+            .is_err()
+    );
+    connection
+        .execute(
             "INSERT INTO video_item(id,source_id,title_id,locator,resume_key,probe,availability)
              VALUES(?1,?2,?3,'file3',?4,'pending','available')",
             params![third_item, source, movie, [0u8; 32].as_slice()],
@@ -683,6 +911,13 @@ fn video_schema_enforces_identity_and_state_invariants() {
             )
             .is_err()
     );
+    connection
+        .execute(
+            "INSERT INTO video_watch_event(provider,profile_id,video_id,title_id,started_at_ms,ended_at_ms,position_ms,duration_ms,completed)
+             VALUES('jellyfin','viewer-a',?1,?2,0,600000,100,1000,0)",
+            params![item, movie],
+        )
+        .unwrap();
 
     connection
         .execute(
@@ -713,6 +948,16 @@ fn video_schema_enforces_identity_and_state_invariants() {
             params![collection, series],
         )
         .unwrap();
+
+    connection
+        .execute("DELETE FROM video_title WHERE id=?1", [&movie])
+        .unwrap();
+    let events: i64 = connection
+        .query_row("SELECT COUNT(*) FROM video_watch_event", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(events, 0);
 }
 
 #[test]
@@ -720,8 +965,8 @@ fn navigation_routes_round_trip_without_touching_music_routes() {
     let routes = [
         VideoRoute::Library(VideoSection::Overview),
         VideoRoute::Library(VideoSection::Continue),
-        VideoRoute::Movie(id("movie")),
-        VideoRoute::Series(id("series")),
+        VideoRoute::Movie(movie_id("movie")),
+        VideoRoute::Series(series_id("series")),
         VideoRoute::Collection(CollectionId::stable(&["collection"])),
         VideoRoute::Player(VideoId::stable(&["video"])),
     ];

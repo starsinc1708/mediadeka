@@ -182,6 +182,8 @@ flowchart TD
     videoLibraryDecision --> videoLibrary
     videoLibraryDecision --> database
     videoLibraryDecision --> video
+    videoLibraryDecision --> model
+    videoLibraryDecision --> videoCatalogsResearch
     navigation --> executors
     navigation --> database
     navigation --> boundaries

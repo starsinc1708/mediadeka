@@ -88,6 +88,8 @@ TIM-46, TIM-47, TIM-48, TIM-49, TIM-63, TIM-72, TIM-83. Остальные ст�
 
 - База — `425141a2`; ветка `task/TIM-59-video-model`, worktree
   `C:\git\mediadeka-open-video`, target — `app2\target` этого worktree.
+  Коммиты: `16b3ad81` (модель и контракты), `45d94dd9` (усиление прогресса
+  и исполняемая схема).
 - TIM-59: реализованы `app2/src/video.rs` и подмодули `model`, `identity`,
   `progress`, `navigation`; существующий плеер использует общий
   `resume_key_for_file`. Таблицы профиля, индексация, Jellyfin/TorrServer,
@@ -98,9 +100,16 @@ TIM-46, TIM-47, TIM-48, TIM-49, TIM-63, TIM-72, TIM-83. Остальные ст�
   [локальное видео](media/local-video.md) и
   [будущие поверхности](gui/future-surfaces-ux.md).
 - Проверки: `cargo test --locked --features capture --lib video::` —
-  20 passed, 6 ignored (нативные сценарии); `cargo check --locked --lib
-  --features capture` — pass. Форматирование, clippy и docs/comments
-  фиксируются в записи о коммите.
+  30 passed, 6 ignored (нативные сценарии); `cargo test --locked -p xtask`
+  — 4 passed; `cargo clippy --locked --all-targets --features capture --
+  -D warnings` — pass; `cargo fmt --all -- --check` — pass;
+  `cargo xtask quality --docs --comments --architecture` — 88 документов,
+  комментариев нет, граф направлений pass. Нативные видео-сценарии
+  остаются NOT VERIFIED.
+- Независимое ревью `45d94dd9`: `CHANGES_REQUESTED` по стабильным ID и
+  профилю истории; исправлено в следующем коммите — ID включают тип и
+  родителя, состояние и история профильные, DDL усилен. Требуется повторная
+  проверка финальной ревизии.
 - Открытый вопрос MAIN LEAD: слот миграции. Append-only позиция не
   позволяет занять 72 раньше 66–71; TIM-80 добавляет `video::MIGRATION`
   только после решения о слоте или перераспределении резервов.

@@ -11,7 +11,9 @@ CREATE TABLE video_source (
     enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
     indexed_at_ms INTEGER CHECK (indexed_at_ms IS NULL OR indexed_at_ms >= 0),
     created_at_ms INTEGER NOT NULL DEFAULT 0,
-    CHECK ((kind = 'jellyfin' AND provider IS NOT NULL AND profile_id <> '')
+    CHECK (location <> '' AND name <> '' AND dedup_key <> ''),
+    CHECK ((kind = 'jellyfin' AND provider = 'jellyfin'
+                AND profile_id IS NOT NULL AND profile_id <> '')
         OR (kind <> 'jellyfin' AND provider IS NULL AND profile_id IS NULL)),
     CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*')
 ) STRICT;
@@ -33,16 +35,23 @@ CREATE TABLE video_title (
     updated_at_ms INTEGER NOT NULL DEFAULT 0,
     CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
     CHECK (name <> ''),
-    CHECK (updated_at_ms >= added_at_ms)
+    CHECK (updated_at_ms >= added_at_ms),
+    UNIQUE (id, kind)
 ) STRICT;
 
 CREATE TABLE video_external_id (
-    title_id TEXT NOT NULL REFERENCES video_title(id) ON DELETE CASCADE,
+    title_id TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('movie','series')),
     scheme TEXT NOT NULL CHECK (scheme IN ('tmdb','tvdb','imdb')),
     value TEXT NOT NULL,
     PRIMARY KEY (title_id, scheme, value),
-    UNIQUE (scheme, kind, value)
+    UNIQUE (scheme, kind, value),
+    CHECK ((scheme = 'imdb' AND length(value) BETWEEN 9 AND 12
+                AND substr(value, 1, 2) = 'tt'
+                AND substr(value, 3) NOT GLOB '*[^0-9]*')
+        OR (scheme IN ('tmdb','tvdb') AND length(value) BETWEEN 1 AND 12
+                AND value NOT GLOB '*[^0-9]*')),
+    FOREIGN KEY (title_id, kind) REFERENCES video_title(id, kind) ON DELETE CASCADE
 ) STRICT;
 
 CREATE TABLE video_season (
@@ -52,6 +61,8 @@ CREATE TABLE video_season (
     name TEXT,
     overview TEXT,
     poster_uri TEXT,
+    poster_width INTEGER CHECK (poster_width IS NULL OR poster_width > 0),
+    poster_height INTEGER CHECK (poster_height IS NULL OR poster_height > 0),
     UNIQUE (series_id, number),
     CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*')
 ) STRICT;
@@ -66,6 +77,8 @@ CREATE TABLE video_episode (
     runtime_ms INTEGER CHECK (runtime_ms IS NULL OR runtime_ms > 0),
     air_date TEXT,
     still_uri TEXT,
+    still_width INTEGER CHECK (still_width IS NULL OR still_width > 0),
+    still_height INTEGER CHECK (still_height IS NULL OR still_height > 0),
     UNIQUE (series_id, season_id, number),
     CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
     CHECK (name <> '')
@@ -94,6 +107,7 @@ CREATE TABLE video_item (
     updated_at_ms INTEGER NOT NULL DEFAULT 0,
     UNIQUE (source_id, locator),
     CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
+    CHECK (locator <> ''),
     CHECK (title_id IS NOT NULL OR (season_id IS NULL AND episode_id IS NULL)),
     CHECK ((season_id IS NULL) = (episode_id IS NULL))
 ) STRICT;
@@ -124,35 +138,48 @@ CREATE TABLE video_merge (
 ) STRICT;
 
 CREATE TABLE video_playback_state (
-    video_id TEXT PRIMARY KEY NOT NULL REFERENCES video_item(id) ON DELETE CASCADE,
+    video_id TEXT NOT NULL REFERENCES video_item(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL DEFAULT '',
+    profile_id TEXT NOT NULL DEFAULT '',
     title_id TEXT NOT NULL REFERENCES video_title(id) ON DELETE CASCADE,
     episode_id TEXT,
     position_ms INTEGER NOT NULL CHECK (position_ms >= 0),
     duration_ms INTEGER NOT NULL CHECK (duration_ms >= 0),
     completed INTEGER NOT NULL CHECK (completed IN (0,1)),
     updated_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (video_id, provider, profile_id),
+    CHECK ((provider = '' AND profile_id = '')
+        OR (provider <> '' AND profile_id <> '')),
     CHECK (duration_ms = 0 OR position_ms <= duration_ms)
 ) STRICT;
 
-CREATE INDEX video_playback_recent ON video_playback_state (updated_at_ms DESC);
-CREATE INDEX video_playback_episode ON video_playback_state (title_id, episode_id);
+CREATE INDEX video_playback_recent
+    ON video_playback_state (provider, profile_id, updated_at_ms DESC);
+CREATE INDEX video_playback_episode
+    ON video_playback_state (provider, profile_id, title_id, episode_id);
 
 CREATE TABLE video_watch_event (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider TEXT NOT NULL DEFAULT '',
+    profile_id TEXT NOT NULL DEFAULT '',
     video_id TEXT NOT NULL,
-    title_id TEXT NOT NULL,
+    title_id TEXT NOT NULL REFERENCES video_title(id) ON DELETE CASCADE,
     episode_id TEXT,
     started_at_ms INTEGER NOT NULL,
     ended_at_ms INTEGER NOT NULL,
     position_ms INTEGER NOT NULL CHECK (position_ms >= 0),
     duration_ms INTEGER NOT NULL CHECK (duration_ms >= 0),
     completed INTEGER NOT NULL CHECK (completed IN (0,1)),
+    CHECK ((provider = '' AND profile_id = '')
+        OR (provider <> '' AND profile_id <> '')),
     CHECK (ended_at_ms >= started_at_ms),
     CHECK (duration_ms = 0 OR position_ms <= duration_ms)
 ) STRICT;
 
-CREATE INDEX video_watch_event_recent ON video_watch_event (started_at_ms DESC);
-CREATE INDEX video_watch_event_title ON video_watch_event (title_id, started_at_ms DESC);
+CREATE INDEX video_watch_event_recent
+    ON video_watch_event (provider, profile_id, started_at_ms DESC);
+CREATE INDEX video_watch_event_title
+    ON video_watch_event (provider, profile_id, title_id, started_at_ms DESC);
 
 CREATE TABLE video_collection (
     id TEXT PRIMARY KEY NOT NULL,

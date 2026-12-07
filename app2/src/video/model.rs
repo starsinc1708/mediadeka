@@ -68,6 +68,30 @@ impl TitleKind {
     }
 }
 
+impl TitleId {
+    pub fn for_title(kind: TitleKind, parts: &[&str]) -> Self {
+        let mut values = Vec::with_capacity(parts.len() + 1);
+        values.push(kind.as_str());
+        values.extend_from_slice(parts);
+        Self::stable(&values)
+    }
+}
+
+impl SeasonId {
+    pub fn for_season(series: &TitleId, number: u16) -> Self {
+        let number = number.to_string();
+        Self::stable(&[series.as_str(), &number])
+    }
+}
+
+impl EpisodeId {
+    pub fn for_episode(series: &TitleId, season: u16, number: u16) -> Self {
+        let season = season.to_string();
+        let number = number.to_string();
+        Self::stable(&[series.as_str(), &season, &number])
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SourceKind {
@@ -105,7 +129,7 @@ impl SourceKind {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 pub struct ProfileScope {
     pub provider: ProviderId,
     pub profile_id: String,
@@ -117,7 +141,7 @@ impl ProfileScope {
         profile_id: impl Into<String>,
     ) -> Result<Self, VideoModelError> {
         let profile_id = profile_id.into();
-        if profile_id.is_empty() || profile_id.len() > MAX_TEXT_BYTES {
+        if !valid_text(&profile_id) {
             return Err(VideoModelError::InvalidId);
         }
         Ok(Self {
@@ -236,7 +260,10 @@ impl Source {
             return Err(VideoModelError::InvalidLocator);
         }
         let profile_valid = match self.kind {
-            SourceKind::Jellyfin => self.profile.is_some(),
+            SourceKind::Jellyfin => self
+                .profile
+                .as_ref()
+                .is_some_and(|profile| profile.provider == ProviderId::Jellyfin),
             SourceKind::LocalFolder
             | SourceKind::LocalFile
             | SourceKind::TorrServer
@@ -278,13 +305,24 @@ impl Source {
 }
 
 fn local_path_key(value: &str) -> String {
+    let mut path = std::path::PathBuf::new();
+    for component in std::path::Path::new(value).components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                path.pop();
+            }
+            other => path.push(other.as_os_str()),
+        }
+    }
+    let value = path.to_string_lossy().replace('\\', "/");
     #[cfg(windows)]
     {
-        value.replace('\\', "/").to_lowercase()
+        value.to_lowercase()
     }
     #[cfg(not(windows))]
     {
-        value.to_owned()
+        value
     }
 }
 

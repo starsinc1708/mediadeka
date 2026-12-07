@@ -1,6 +1,6 @@
 use super::{
     EpisodeId, TitleId, VideoId,
-    model::{Episode, Series, VideoModelError},
+    model::{Episode, ProfileScope, Series, VideoModelError},
 };
 
 const DEFAULT_MINIMUM_RESUME_MS: u64 = 15_000;
@@ -10,6 +10,7 @@ const MAX_HISTORY: usize = 10_000;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlaybackState {
+    pub profile: Option<ProfileScope>,
     pub video: VideoId,
     pub title: TitleId,
     pub episode: Option<EpisodeId>,
@@ -100,7 +101,8 @@ pub fn progress(state: &PlaybackState, policy: &ProgressPolicy) -> Progress {
     }
     let minimum = policy
         .minimum_resume_ms
-        .min(state.duration_ms.saturating_div(2));
+        .min(state.duration_ms.saturating_div(2))
+        .max(1);
     if state.position_ms < minimum {
         Progress::NotStarted
     } else {
@@ -110,6 +112,7 @@ pub fn progress(state: &PlaybackState, policy: &ProgressPolicy) -> Progress {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContinueEntry {
+    pub profile: Option<ProfileScope>,
     pub video: VideoId,
     pub title: TitleId,
     pub episode: Option<EpisodeId>,
@@ -124,19 +127,28 @@ impl ContinueEntry {
     }
 }
 
+fn newer(left: &PlaybackState, right: &PlaybackState) -> bool {
+    left.updated_at_ms < right.updated_at_ms
+        || (left.updated_at_ms == right.updated_at_ms && left.video.as_str() < right.video.as_str())
+}
+
+fn profile_key(profile: Option<&ProfileScope>) -> Option<(crate::model::ProviderId, &str)> {
+    profile.map(|profile| (profile.provider, profile.profile_id.as_str()))
+}
+
 pub fn continue_watching(states: &[PlaybackState], policy: &ProgressPolicy) -> Vec<ContinueEntry> {
     let mut latest: Vec<PlaybackState> = Vec::new();
     for state in states {
         if state.validate().is_err() {
             continue;
         }
-        let duplicate = latest
-            .iter()
-            .position(|kept| kept.title == state.title && kept.episode == state.episode);
+        let duplicate = latest.iter().position(|kept| {
+            kept.profile == state.profile
+                && kept.title == state.title
+                && kept.episode == state.episode
+        });
         match duplicate {
-            Some(index) if latest[index].updated_at_ms < state.updated_at_ms => {
-                latest[index] = state.clone();
-            }
+            Some(index) if newer(&latest[index], state) => latest[index] = state.clone(),
             Some(_) => {}
             None => latest.push(state.clone()),
         }
@@ -145,6 +157,7 @@ pub fn continue_watching(states: &[PlaybackState], policy: &ProgressPolicy) -> V
         .into_iter()
         .filter(|state| progress(state, policy) == Progress::InProgress)
         .map(|state| ContinueEntry {
+            profile: state.profile,
             video: state.video,
             title: state.title,
             episode: state.episode,
@@ -157,6 +170,9 @@ pub fn continue_watching(states: &[PlaybackState], policy: &ProgressPolicy) -> V
         right
             .updated_at_ms
             .cmp(&left.updated_at_ms)
+            .then_with(|| {
+                profile_key(left.profile.as_ref()).cmp(&profile_key(right.profile.as_ref()))
+            })
             .then_with(|| left.title.as_str().cmp(right.title.as_str()))
             .then_with(|| match (&left.episode, &right.episode) {
                 (Some(left), Some(right)) => left.as_str().cmp(right.as_str()),
@@ -182,6 +198,7 @@ pub fn next_episode<'a>(series: &'a Series, current: &EpisodeId) -> Option<&'a E
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WatchEvent {
     pub id: u64,
+    pub profile: Option<ProfileScope>,
     pub video: VideoId,
     pub title: TitleId,
     pub episode: Option<EpisodeId>,
@@ -205,9 +222,13 @@ impl WatchEvent {
 
     pub fn watched_ms(&self) -> u64 {
         if self.completed && self.duration_ms > 0 {
-            self.duration_ms
-        } else {
+            return self.duration_ms;
+        }
+        let interval = self.ended_at_ms.saturating_sub(self.started_at_ms);
+        if interval == 0 {
             self.position_ms
+        } else {
+            self.position_ms.min(interval)
         }
     }
 }
@@ -264,19 +285,31 @@ impl WatchHistory {
         &self.events
     }
 
+    pub fn events_for<'a>(
+        &'a self,
+        profile: Option<&'a ProfileScope>,
+    ) -> impl Iterator<Item = &'a WatchEvent> + 'a {
+        self.events
+            .iter()
+            .filter(move |event| event.profile.as_ref() == profile)
+    }
+
     pub fn limit(&self) -> usize {
         self.limit
     }
 
-    pub fn last_completed(&self, title: &TitleId) -> Option<&WatchEvent> {
-        self.events
-            .iter()
-            .find(|event| event.completed && &event.title == title)
+    pub fn last_completed(
+        &self,
+        profile: Option<&ProfileScope>,
+        title: &TitleId,
+    ) -> Option<&WatchEvent> {
+        self.events.iter().find(|event| {
+            event.completed && &event.title == title && event.profile.as_ref() == profile
+        })
     }
 
-    pub fn watched_ms(&self, title: &TitleId) -> u64 {
-        self.events
-            .iter()
+    pub fn watched_ms(&self, profile: Option<&ProfileScope>, title: &TitleId) -> u64 {
+        self.events_for(profile)
             .filter(|event| &event.title == title)
             .map(WatchEvent::watched_ms)
             .sum()
