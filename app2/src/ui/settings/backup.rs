@@ -1,11 +1,20 @@
-use std::{fs, path::Path, path::PathBuf, sync::Arc};
+use std::{fs, future::Future, path::Path, path::PathBuf, sync::Arc};
+
+#[cfg(all(windows, feature = "capture"))]
+use std::cell::RefCell;
 
 use gpui::{
     App, Context, Div, PathPromptOptions, RenderOnce, SharedString, Task, WeakEntity, Window, div,
     prelude::*, px, rgb,
 };
+#[cfg(all(windows, feature = "capture"))]
+use gpui::{Bounds, Pixels, canvas};
 use guise::{Button, Chip, Size, Variant, theme};
+#[cfg(all(windows, feature = "capture"))]
+use serde_json::{Value, json};
 
+#[cfg(all(windows, feature = "capture"))]
+use crate::ui::MainView;
 use crate::{
     localization::active,
     runtime,
@@ -108,17 +117,32 @@ impl Operation {
             multiple: false,
             prompt: Some(crate::tr!("settings.backup.choose-prompt").into()),
         });
+        self.load(
+            async move {
+                match prompt.await {
+                    Ok(Ok(Some(mut paths))) if !paths.is_empty() => Ok(Some(paths.swap_remove(0))),
+                    Ok(Ok(_)) => Ok(None),
+                    _ => Err(crate::tr!("settings.backup.dialog-failed").to_owned()),
+                }
+            },
+            cx,
+        );
+    }
+
+    fn load(
+        &mut self,
+        source: impl Future<Output = Result<Option<PathBuf>, String>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let replace = self.replace;
         self.reset();
         self.confirm = false;
         self.progress = Progress::Reading;
         self.task = Some(cx.spawn(async move |operation, cx| {
-            let result = match prompt.await {
-                Ok(Ok(Some(mut paths))) if !paths.is_empty() => {
-                    read(paths.swap_remove(0), replace).await
-                }
-                Ok(Ok(_)) => Ok(None),
-                _ => Err(crate::tr!("settings.backup.dialog-failed").to_owned()),
+            let result = match source.await {
+                Ok(Some(path)) => read(path, replace).await,
+                Ok(None) => Ok(None),
+                Err(error) => Err(error),
             };
             let _ = operation.update(cx, |operation, cx| {
                 operation.finish();
@@ -221,6 +245,8 @@ impl RenderOnce for Section {
         let operation =
             window.use_keyed_state("settings-backup-operation", cx, |_, _| Operation::default());
         let handle = operation.downgrade();
+        #[cfg(all(windows, feature = "capture"))]
+        CAPTURE.with(|slot| *slot.borrow_mut() = Some(handle.clone()));
         let state = operation.read(cx);
         let busy = state.busy();
         let interactive = self.interactive && !busy;
@@ -290,11 +316,15 @@ impl RenderOnce for Section {
             );
         }
         div()
-            .id("settings-backup")
-            .accessibility_id("settings-backup")
+            .id("settings-backup-section")
+            .accessibility_id("settings-backup-section")
+            .relative()
             .flex()
             .flex_col()
             .gap(px(space::SM))
+            .when(cfg!(all(windows, feature = "capture")), |body| {
+                body.child(capture_bounds())
+            })
             .child(
                 div()
                     .text_size(px(text::METADATA))
@@ -497,6 +527,137 @@ impl Section {
                     let _ = handle.update(cx, |operation, cx| operation.set_replace(replace, cx));
                 })
             })
+    }
+}
+
+#[cfg(all(windows, feature = "capture"))]
+thread_local! {
+    static CAPTURE: RefCell<Option<WeakEntity<Operation>>> = const { RefCell::new(None) };
+    static PANEL: RefCell<Option<Bounds<Pixels>>> = const { RefCell::new(None) };
+}
+
+fn capture_bounds() -> impl IntoElement {
+    #[cfg(all(windows, feature = "capture"))]
+    {
+        canvas(
+            |bounds, _, _| PANEL.with(|slot| *slot.borrow_mut() = Some(bounds)),
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+    #[cfg(not(all(windows, feature = "capture")))]
+    {
+        div()
+    }
+}
+
+#[cfg(all(windows, feature = "capture"))]
+impl MainView {
+    pub fn export_backup_for_capture(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        Self::backup_operation_for_capture(cx, |operation, cx| {
+            if operation.busy() {
+                return;
+            }
+            operation.reset();
+            operation.progress = Progress::Exporting;
+            operation.task = Some(cx.spawn(async move |operation, cx| {
+                let result = save(&path).await;
+                let _ = operation.update(cx, |operation, cx| {
+                    operation.finish();
+                    match result {
+                        Ok(outcome) => operation.outcome = outcome,
+                        Err(error) => operation.error = Some(error),
+                    }
+                    cx.notify();
+                });
+            }));
+            cx.notify();
+        });
+    }
+
+    pub fn open_backup_for_capture(
+        &mut self,
+        path: PathBuf,
+        replace: bool,
+        cx: &mut Context<Self>,
+    ) {
+        Self::backup_operation_for_capture(cx, |operation, cx| {
+            if operation.replace != replace {
+                operation.replace = replace;
+            }
+            operation.load(async move { Ok(Some(path)) }, cx);
+        });
+    }
+
+    pub fn set_backup_replace_for_capture(&mut self, replace: bool, cx: &mut Context<Self>) {
+        Self::backup_operation_for_capture(cx, |operation, cx| {
+            operation.set_replace(replace, cx);
+        });
+    }
+
+    pub fn import_backup_for_capture(&mut self, cx: &mut Context<Self>) {
+        Self::backup_operation_for_capture(cx, |operation, cx| operation.import(cx));
+    }
+
+    pub fn backup_state_for_capture(&self, cx: &App) -> Value {
+        let operation = CAPTURE
+            .with(|slot| slot.borrow().clone())
+            .and_then(|handle| handle.upgrade())
+            .map(|operation| operation.read(cx).state());
+        json!({
+            "operation": operation,
+            "panel": PANEL.with(|slot| slot.borrow().map(|bounds| json!({
+                "left": f32::from(bounds.origin.x),
+                "top": f32::from(bounds.origin.y),
+                "width": f32::from(bounds.size.width),
+                "height": f32::from(bounds.size.height),
+            }))),
+        })
+    }
+
+    fn backup_operation_for_capture(
+        cx: &mut Context<Self>,
+        run: impl FnOnce(&mut Operation, &mut Context<Operation>),
+    ) {
+        let Some(operation) = CAPTURE.with(|slot| slot.borrow().clone()) else {
+            return;
+        };
+        if let Some(operation) = operation.upgrade() {
+            operation.update(cx, run);
+            cx.notify();
+        }
+    }
+}
+
+#[cfg(all(windows, feature = "capture"))]
+impl Operation {
+    fn state(&self) -> Value {
+        json!({
+            "busy": self.busy(),
+            "progress": self.progress.label(),
+            "error": self.error.clone(),
+            "outcome": self.outcome.clone(),
+            "replace": self.replace,
+            "confirm": self.confirm,
+            "preview": self.preview.as_ref().map(|preview| json!({
+                "format_version": preview.format_version,
+                "schema_version": preview.schema_version,
+                "app_version": preview.app_version,
+                "incoming": preview.incoming(),
+                "duplicates": preview.duplicates(),
+                "conflicts": preview.conflicts(),
+                "skipped": preview.skipped(),
+                "sections": preview.sections.iter().map(|section| json!({
+                    "name": section.name,
+                    "incoming": section.incoming,
+                    "duplicates": section.duplicates,
+                    "conflicts": section.conflicts,
+                    "skipped": section.skipped,
+                })).collect::<Vec<_>>(),
+                "warnings": &preview.warnings,
+            })),
+        })
     }
 }
 

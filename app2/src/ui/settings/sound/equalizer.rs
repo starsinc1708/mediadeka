@@ -3,6 +3,8 @@ use gpui::{
     prelude::*, px,
 };
 use guise::{Size, TextInput, theme};
+#[cfg(all(windows, feature = "capture"))]
+use serde_json::{Value, json};
 
 use crate::{
     playback::{EqBand, EqPreset, MAX_BANDS, SoundPreferences, eq_response},
@@ -347,30 +349,24 @@ impl MainView {
             ))
             .child(
                 div()
+                    .w_full()
                     .text_size(px(text::METADATA))
                     .text_color(theme(cx).dimmed())
                     .child(crate::tr!("settings.eq-curve")),
             )
             .when(peak > 0.0, |section| {
                 let peak = crate::localization::active().decimal(peak, 1);
-                section.child(
-                    div()
-                        .text_size(px(text::METADATA))
-                        .child(crate::ui::music::status(
-                            "eq-clipping",
-                            crate::trf!("settings.eq-clipping", peak = peak),
-                        )),
-                )
+                section.child(div().w_full().text_size(px(text::METADATA)).child(
+                    crate::ui::music::status(
+                        "eq-clipping",
+                        crate::trf!("settings.eq-clipping", peak = peak),
+                    ),
+                ))
             })
             .when(bypassed, |section| {
-                section.child(
-                    div()
-                        .text_size(px(text::METADATA))
-                        .child(crate::ui::music::status(
-                            "eq-bypassed",
-                            crate::tr!("settings.eq-bypassed"),
-                        )),
-                )
+                section.child(div().w_full().text_size(px(text::METADATA)).child(
+                    crate::ui::music::status("eq-bypassed", crate::tr!("settings.eq-bypassed")),
+                ))
             })
             .when(interactive && !bypassed, |section| {
                 section
@@ -378,8 +374,8 @@ impl MainView {
                         div()
                             .flex()
                             .gap(px(space::SM))
-                            .child(div().max_w(px(280.)).child(editor.name.clone()))
-                            .child(div().w(px(115.)).child(editor.preamp.clone())),
+                            .child(div().w(px(280.)).child(editor.name.clone()))
+                            .child(div().w(px(140.)).child(editor.preamp.clone())),
                     )
                     .children(editor.bands.iter().take(editor.active).enumerate().map(
                         |(index, fields)| {
@@ -648,6 +644,80 @@ impl MainView {
             preferences.equalizer.outputs.remove(output);
         }
         self.save_sound_settings(preferences, cx);
+    }
+}
+
+#[cfg(all(windows, feature = "capture"))]
+impl MainView {
+    pub fn edit_equalizer_for_capture(
+        &mut self,
+        bands: Vec<(f64, f64, f64)>,
+        preamp_db: f64,
+        presets: &[&str],
+        bypassed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let preset = EqPreset {
+            preamp_db,
+            bands: bands
+                .into_iter()
+                .map(|(frequency_hz, gain_db, q)| EqBand {
+                    frequency_hz,
+                    gain_db,
+                    q,
+                })
+                .collect(),
+        };
+        if let Some(preferences) = self.sound_settings.preferences.as_mut() {
+            preferences.equalizer.presets = presets
+                .iter()
+                .map(|name| ((*name).to_owned(), preset.clone()))
+                .collect();
+            preferences.output_mode = if bypassed {
+                crate::playback::OutputMode::BitPerfect
+            } else {
+                crate::playback::OutputMode::Shared
+            };
+        }
+        let selected = presets.first().map(|name| (*name).to_owned());
+        self.edit_equalizer(selected, preset, cx);
+    }
+
+    pub fn equalizer_state_for_capture(&self, cx: &App) -> Value {
+        let preferences = self.sound_settings.preferences.as_ref();
+        let editor = &self.sound_settings.editor;
+        let profile = editor.read_profile(cx);
+        let bypassed =
+            preferences.is_some_and(|preferences| preferences.output_mode.bypasses_dsp());
+        let peak = profile
+            .as_ref()
+            .map(|profile| eq_response::peak_db(&profile.bands) + profile.preamp_db);
+        json!({
+            "ready": preferences.is_some(),
+            "bypassed": bypassed,
+            "output_mode": preferences.map(|preferences| match preferences.output_mode {
+                crate::playback::OutputMode::Shared => "shared",
+                crate::playback::OutputMode::Exclusive => "exclusive",
+                crate::playback::OutputMode::BitPerfect => "bit-perfect",
+            }),
+            "preamp_db": profile.as_ref().map(|profile| profile.preamp_db),
+            "bands": profile.as_ref().map(|profile| profile.bands.iter().map(|band| json!([
+                band.frequency_hz,
+                band.gain_db,
+                band.q,
+            ])).collect::<Vec<_>>()),
+            "active": editor.active,
+            "presets": preferences.map(|preferences| {
+                preferences.equalizer.presets.keys().cloned().collect::<Vec<_>>()
+            }),
+            "selected": editor.selected,
+            "peak_db": peak,
+            "clipping": peak.is_some_and(|peak| peak > 0.),
+            "curve": profile.as_ref().map(|profile| {
+                eq_response::curve(&profile.bands, 9).collect::<Vec<_>>()
+            }),
+            "plot": eq_plot::geometry_for_capture(),
+        })
     }
 }
 
