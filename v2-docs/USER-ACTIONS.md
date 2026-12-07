@@ -406,12 +406,17 @@ required checks и запрет bypass на сервере должен вклю
 репозитория.
 
 1. Включить branch protection или ruleset для `main`: обязательный PR,
-   required checks `check`, `linux-x64`, `macos-arm64`, «Require branches to be
-   up to date before merging», запрет force push и bypass.
+   required checks `check`, `linux-x64`, `macos-arm64`, «Require status checks
+   to pass before merging», «Require branches to be up to date before merging»,
+   запрет force push, удаления ветки и bypass.
 2. Подтвердить, что итоговый PR волны запускает эти проверки, а
-   `Main merge verification` остаётся зелёным после merge.
+   `Main merge verification` остаётся зелёным после merge. `Main merge
+   verification` — детектор, не required pre-merge check и не замена protection;
+   его пропуск через `[skip ci]`/`skip-checks` не считается PASS.
 3. Сообщить владельцу CI о результате, чтобы обновить
    [CI волны](quality/ci-wave.md) и снять это действие.
 
 Разблокирует: серверную гарантию того, что в `main` попадает только проверенное
-дерево. До выполнения пост-merge проверка остаётся обязательным гейтом.
+дерево. Включение protection — условие завершения волны, а не только P1-задача.
+До выполнения пост-merge детектор остаётся обязательной проверкой, но сам merge
+не блокирует.

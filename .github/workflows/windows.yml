@@ -8,7 +8,7 @@ on:
       full:
         description: Build the Windows preview package in addition to checks
         type: boolean
-        default: true
+        default: false
 
 concurrency:
   group: windows-${{ github.event.pull_request.number || github.ref }}

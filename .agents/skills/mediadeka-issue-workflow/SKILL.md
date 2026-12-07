@@ -1,6 +1,6 @@
 ---
 name: mediadeka-issue-workflow
-description: Веди задачу Linear Mediadeka от проверки зависимостей и делегирования до реализации, приёмки, интеграции в main и синхронизации с GitHub.
+description: Веди задачу Linear Mediadeka от проверки зависимостей и делегирования до реализации, приёмки, интеграции через ветку волны и синхронизации с GitHub.
 ---
 
 # Работа с задачей Linear Mediadeka

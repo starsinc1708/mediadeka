@@ -3,6 +3,7 @@ name: Main merge verification
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: main-verify-${{ github.sha }}
@@ -31,8 +32,8 @@ jobs:
           set -euo pipefail
 
           tree="$(git rev-parse 'HEAD^{tree}')"
-          prs="$(gh api "repos/$REPO/commits/$SHA/pulls")"
-          pr="$(printf '%s' "$prs" | jq -r 'map(select(.merged_at != null)) | first // .[0] // empty | .number // empty')"
+          prs="$(gh api "repos/$REPO/commits/$SHA/pulls?per_page=100")"
+          pr="$(printf '%s' "$prs" | jq -r 'map(select(.merged_at != null)) | first // empty | .number // empty')"
           if [ -z "$pr" ]; then
             echo "::error::Commit $SHA is not associated with a merged pull request."
             exit 1
@@ -48,20 +49,17 @@ jobs:
           head_tree="$(gh api "repos/$REPO/git/commits/$head" --jq '.tree.sha')"
           if [ "$tree" != "$head_tree" ]; then
             echo "::error::Main tree $tree differs from tested PR #$pr head tree $head_tree."
-            echo "::error::Sync the wave branch with main and rerun the wave CI before merging."
+            echo "::error::If main advanced after the PR checks, revert or re-merge after syncing the wave branch, then rerun CI."
             exit 1
           fi
 
-          checks="$(gh api "repos/$REPO/commits/$head/check-runs?per_page=100")"
-          total="$(printf '%s' "$checks" | jq -r '.check_runs | length')"
-          if [ "$total" = "0" ]; then
-            echo "::error::PR #$pr head $head has no check runs."
-            exit 1
-          fi
-          bad="$(printf '%s' "$checks" | jq -r '[.check_runs[] | select(.conclusion != "success" and .conclusion != "neutral" and .conclusion != "skipped")] | length')"
-          if [ "$bad" != "0" ]; then
-            echo "::error::PR #$pr head $head has $bad non-successful check runs."
-            exit 1
-          fi
+          checks="$(gh api "repos/$REPO/commits/$head/check-runs?per_page=100&filter=latest")"
+          for name in check linux-x64 macos-arm64; do
+            conclusion="$(printf '%s' "$checks" | jq -r --arg n "$name" '[.check_runs[] | select(.name == $n and .status == "completed")] | sort_by(.completed_at) | last | .conclusion // "missing"')"
+            if [ "$conclusion" != "success" ]; then
+              echo "::error::Required check '$name' on PR #$pr head $head is '$conclusion', not success."
+              exit 1
+            fi
+          done
 
-          echo "Main tree $tree matches PR #$pr head $head; $total check runs passed."
+          echo "Main tree $tree matches PR #$pr head $head; required checks passed."
