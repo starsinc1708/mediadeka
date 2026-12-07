@@ -36,8 +36,7 @@ PR и GitHub Issues и здесь не дублируется.
 
 ## Текущее состояние репозитория
 
-- `main` на базе `eb3cfe4f`; ветка TIM-73 `task/TIM-73-canonical-identity`
-  создана от этого SHA. Рабочее дерево содержит изменения TIM-73.
+- `main` совпадает с `origin/main` (`4b3c50b2`); рабочее дерево чистое.
 - Постоянный target — `app2/target`. Временные worktrees и target-каталоги
   завершённых направлений удалены; зарегистрирован только основной worktree.
 - Приёмка #64 на итоговом `main`: `app2/target/acceptance/final-main-library-stage4`,
@@ -66,22 +65,6 @@ PR и GitHub Issues и здесь не дублируется.
   сцены). Карточка в `In Review`: остаются оконная приёмка переключения
   пространства, фильтр журнала по пространству и восстановление последнего
   выбранного источника после перезапуска.
-- TIM-73 «Каноническая идентичность MBID/ISRC» — ветка
-  `task/TIM-73-canonical-identity`, worktree
-  `C:\Users\starsinc\.local\share\opencode\worktree\b9e958\wave-musicbrainz`,
-  база `eb3cfe4f`. Аудит подтвердил: `CatalogId`/`catalog_binding`/
-  `catalog_entity` — действующая каноническая модель; `identity_*` таблиц нет,
-  `MIGRATIONS` содержит 63 записи. Локально без сети реализованы
-  `app2/src/music/identity.rs` (claims/provenance/confidence/state,
-  `RecordingIdentity`, `ReleaseIdentity`, нормализация MBID/ISRC/UPC поверх
-  `valid_mbid`/`isrc`/`barcode`, маркеры версий, матчер, извлечение claims из
-  `MusicPage`/`PlaylistTrack`), 18 fixture-пар и unit-тесты. Миграции 64–66
-  зафиксированы как proposal в ADR-014 и `database.md`, в `storage.rs` не
-  добавлены. Живые запросы MusicBrainz — NOT VERIFIED, действие владельца в
-  [USER-ACTIONS](USER-ACTIONS.md#живая-проверка-musicbrainz). Проверки:
-  targeted `cargo test --lib --features capture,embedded-dxbc music::identity`
-  (8 passed), `cargo fmt --all -- --check`, `cargo xtask quality
-  --docs --comments`; полный CI и независимое ревью не выполнялись.
 - Стабилизация транспорта: GitHub #93 и PR #94 слиты (`277f599b`). Повтор
   транзиентных сетевых ошибок для идемпотентных запросов; запись обнаружена
   при аудите stash@{3}.
