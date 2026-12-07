@@ -22,7 +22,7 @@ related:
   - decision.canonical-identity
 ---
 
-# ADR-017: модель видеомедиатеки и один медиадвижок
+# ADR-018: модель видеомедиатеки и один медиадвижок
 
 Status: Proposed
 

@@ -23,7 +23,7 @@ related:
   - decision.musicscope-scope
 ---
 
-# ADR-017 — Архитектура Mediadeka Sync
+# ADR-019 — Архитектура Mediadeka Sync
 
 Status: Proposed. Требует подтверждения MAIN LEAD как глобального координатора
 и записи номеров миграций в реестр; правовые вопросы остаются за владельцем.
