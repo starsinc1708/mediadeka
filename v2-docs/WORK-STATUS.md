@@ -116,7 +116,8 @@ TIM-46, TIM-47, TIM-48, TIM-49, TIM-63, TIM-72, TIM-83. Остальные ст�
   сервисами: OAuth PKCE в аккаунт пользователя через Client ID
   `65b708073fc0480ea92a077233ca87bd`, каталог, медиатека, плейлисты, лайки,
   поиск, MusicScope, навигация, персонализация и полное воспроизведение через
-  Soloist. `MEDIADEKA_SPOTIFY_CLIENT_ID` и `MEDIADEKA_SPOTIFY_REDIRECT_URI`
+  Soloist (живая приёмка — `NOT VERIFIED`). `MEDIADEKA_SPOTIFY_CLIENT_ID` и
+  `MEDIADEKA_SPOTIFY_REDIRECT_URI`
   остаются необязательными override; собственное приложение пользователю не
   требуется. Режим квоты используемого Client ID проверяется отдельно и не
   применяется автоматически; ограничения API — вопрос масштабирования, а не
