@@ -39,7 +39,9 @@ related:
   глобально, тело каталога до 8 MiB, повтор только идемпотентных
   запросов (до 3 попыток), `Retry-After` до 5 с.
 - Ошибки: `Network`, `Unavailable`, `Expired`, `Rejected`, `Revoked`,
-  `InvalidResponse`, `Cancelled`, `InvalidInput`.
+  `InvalidResponse`, `Cancelled`, `InvalidInput`,
+  `RateLimited { retry_at }` (момент, до которого действует
+  ограничение площадки; `Retry-After` учитывается транспортом).
 - Профиль и credentials разделены; ротация refresh-токена фиксируется
   до вторичной проверки профиля.
 
@@ -50,7 +52,7 @@ related:
 | Spotify | OAuth PKCE + loopback, librespot | Pathfinder/spclient | `/collection/v2/paging` | `get_radio_for_track` | Pathfinder feed | внутренний `/v1/me/library` | да, OAuth write | нет | полный через Soloist/librespot | внутренние API и librespot |
 | Яндекс Музыка | код и токен | `api.music.yandex.net` | collection | ротор/станции | редакционные полки | треки и исполнители | да, ревизия | нет | полный по подписке | неофициальный API и ToS |
 | YouTube Music | cookies + профиль | `WEB_REMIX` | browse/`LM` | нет | миксы главной | `like/like` | да, ограниченно | полки главной | полный поток | cookies и недокументированный API |
-| SoundCloud | WebView2, токен и `client_id` | `api-v2` | likes/playlists | трек-радио | миксы главной | трек | только чтение | `/me/play-history` | оригинал или preview | нестабильный public/private API |
+| SoundCloud | `wry::WebView` (WebView2/WKWebView/WebKitGTK), токен и `client_id` | `api-v2` | likes/playlists | трек-радио | миксы главной | трек | только чтение | `/me/play-history` | оригинал или preview | нестабильный public/private API |
 | Jellyfin | адрес, пароль или Quick Connect | `Items` | `IsFavorite` | нет | нет | серверное избранное | при `CanEdit` | нет | исходный файл | только аудио-фильтр, нет истории |
 | OpenSubsonic | адрес, пароль или API-ключ | `search3` | `getStarred2` | нет | нет | только чтение | только чтение | нет | оригинал через relay | read-only лайки, нет scrobble |
 | Локальные файлы | нет | SQLite | локальные плейлисты | нет | нет | локальная отметка | M3U8 | локальный журнал | файл | лимит поиска 30 |
@@ -62,7 +64,7 @@ related:
 | Spotify | vault + `credential_ref` | refresh за 5 мин, сериализация по токену | librespot-сеанс обязателен для главной, поиска, медиатеки и лайков |
 | Яндекс Музыка | vault | refresh, файловая блокировка | несколько действий под одной блокировкой; смена привязки без сети под блокировкой |
 | YouTube Music | cookies браузерного профиля | нет OAuth; повторный вход | гостевой только home; поиск и медиатека требуют аккаунт |
-| SoundCloud | WebView2 cookie + token | `/me` подтверждает профиль | cookie может принадлежать другому аккаунту; замена только после `/me` |
+| SoundCloud | `wry::WebView` cookie + token (WebView2/WKWebView/WebKitGTK) | `/me` подтверждает профиль | cookie может принадлежать другому аккаунту; замена только после `/me` |
 | Jellyfin | vault | пароль/Quick Connect | профиль привязан к серверу и пользователю |
 | OpenSubsonic | vault | пароль или API-ключ | `t = MD5(password + salt)` на каждый запрос; `tokenInfo` для ключа |
 
