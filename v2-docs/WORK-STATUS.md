@@ -190,6 +190,24 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
 - Повреждённые комментарии Linear (`????`) в TIM-78/79/80/95/158/107 — след
   старой записи; GraphQL с явным UTF-8 проходит round-trip (проверено). Тела
   нужно переотправить, исходный текст утрачен на стороне записи.
+- TIM-181 после независимого ревью: добавлен композитный индекс
+  `local_playlist_track_canonical(path, added, playlist_id, ordinal)`, иначе
+  выбор представителя на дублях шёл через temp B-tree (10k — 17 с). Добавлены
+  тесты на смену представителя через `added`, удаление неканонического дубля,
+  fixture версии 65 → 66 → 68 и прикладной `UPDATE … FROM temp.import_track`
+  при пересканировании папки.
+- TIM-79: вместо неработающего в закреплённой версии GPUI
+  `aria-activedescendant` (фокус остаётся в поле, список — сосед) добавлен
+  live-регион `Role::Status` `workspace-search-palette-status`, объявляющий
+  выбранную строку и позицию; capture-сценарий проверяет совпадение с выбранной
+  строкой. Команды/действия палитры остаются открытыми.
+- ADR-019: независимые Security Reviewer и Architect дали
+  **CHANGES_REQUESTED**. Утверждён MVP-1: 2 desktop, один `space_id`,
+  `FolderTarget` с иммутабельными объектами первым транспортом, pairing bundle
+  + код + SAS, epoch 1 без ротации, синхронизация только `smart_playlist`,
+  provider `pinned_object`, `interface_language`; history/локальные
+  плейлисты/лайки/видео/очередь/Android вне MVP. Миграции 74–80. TIM-102
+  заблокирован до повторного APPROVED; решение записано в TIM-61.
 - Удалены подтверждённо интегрированные ветки `docs/wave-e-postmerge`,
   `docs/wave-f-postmerge`, `wave/integration-2026-12-07e`,
   `wave/integration-2026-12-07f`.
