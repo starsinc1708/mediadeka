@@ -2,6 +2,7 @@ mod identity;
 mod model;
 mod navigation;
 mod progress;
+mod scan;
 mod schema;
 
 pub use schema::MIGRATION;
@@ -20,6 +21,7 @@ pub use progress::{
     ContinueEntry, PlaybackState, Progress, ProgressPolicy, WatchEvent, WatchHistory,
     continue_watching, next_episode, progress,
 };
+pub use scan::{FolderScan, ParsedName, ScannedVideo, now_ms, parse_name, scan_folder};
 
 use std::path::Path;
 

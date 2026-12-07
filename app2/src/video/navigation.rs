@@ -1,7 +1,8 @@
 use super::{CollectionId, TitleId, VideoId};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum VideoSection {
+    #[default]
     Overview,
     Movies,
     Series,

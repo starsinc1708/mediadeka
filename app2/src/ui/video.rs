@@ -26,8 +26,11 @@ use super::{
     theme::{primary, secondary},
 };
 
+mod library;
 #[cfg(all(test, feature = "capture", windows))]
 mod tests;
+
+pub(in crate::ui) use library::VideoLibrary;
 
 const STATE_POLL: Duration = Duration::from_millis(80);
 
@@ -85,10 +88,14 @@ impl MainView {
         }));
     }
 
-    fn open_selected_video(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn open_selected_video(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.open_video_source(VideoSource::File(path), window, cx);
     }
-
     pub(in crate::ui) fn open_torrserver_video(
         &mut self,
         stream: TorrServerStream,
@@ -114,7 +121,7 @@ impl MainView {
         true
     }
 
-    fn open_video_source(
+    pub(in crate::ui) fn open_video_source(
         &mut self,
         source: VideoSource,
         window: &mut Window,

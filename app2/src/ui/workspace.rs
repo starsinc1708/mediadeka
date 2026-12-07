@@ -291,6 +291,7 @@ impl MainView {
                 )
                 .into_any_element(),
             Page::History => self.history_view(margin, window, cx).into_any_element(),
+            Page::Video => self.video_library_view(margin, cx),
             _ => self
                 .music_viewport(
                     home.filter(|_| page != Page::Home || !startup_loading),
@@ -446,7 +447,7 @@ impl MainView {
             Page::Home | Page::Search | Page::Station => {
                 PageState::Scroll(scroll_offset(&self.scroll))
             }
-            Page::Settings => return,
+            Page::Video | Page::Settings => return,
         };
         self.workspace.routes.remember(state);
         self.capture_space_view(cx);
@@ -471,6 +472,7 @@ impl MainView {
             Page::Artists => Route::Library(LibraryTab::Artists),
             Page::Playlists => Route::Library(LibraryTab::Playlists),
             Page::Settings => Route::Settings,
+            Page::Video => return,
             Page::Playlist | Page::SmartPlaylist | Page::Object | Page::Station => return,
         };
         self.navigate(route, window, cx);
@@ -653,6 +655,9 @@ impl MainView {
             self.close_suppression_settings();
             self.close_antislop_settings();
             self.clear_integration_secrets(cx);
+        }
+        if page == Page::Video {
+            self.load_video_library(cx);
         }
         let route = self.workspace.routes.current().clone();
         self.station_route_changed(&route);
