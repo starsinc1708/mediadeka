@@ -136,7 +136,11 @@ impl Material {
     }
 
     pub(in crate::ui) fn active_ink(self) -> Hsla {
-        shift(self.accent, 0.05)
+        if self.high_contrast {
+            rgb(glass::contrast::ACCENT).into()
+        } else {
+            shift(self.accent, 0.10)
+        }
     }
 
     pub(in crate::ui) fn style(self, interaction: Interaction) -> Style {
@@ -342,6 +346,16 @@ mod tests {
             assert_eq!(rest.flat, selected.flat);
             assert_eq!(rest.edge, selected.edge);
             assert_eq!(selected.ink, accent);
+        }
+    }
+
+    #[test]
+    fn active_ink_uses_the_contrast_accent_in_high_contrast() {
+        let contrast: Hsla = rgb(glass::contrast::ACCENT).into();
+        for accent in ACCENTS.map(|color| Hsla::from(rgb(color))) {
+            let material = Material::new(Kind::Ghost, accent);
+            assert_ne!(material.active_ink(), contrast);
+            assert_eq!(material.high_contrast(true).active_ink(), contrast);
         }
     }
 }
