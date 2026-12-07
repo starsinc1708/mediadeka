@@ -1,7 +1,7 @@
 mod artist;
 pub(crate) mod catalog_identity;
 pub(crate) mod entity_relations;
-#[allow(dead_code)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod identity;
 pub(crate) mod library;
 pub(crate) mod likes;

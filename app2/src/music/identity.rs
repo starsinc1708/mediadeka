@@ -112,9 +112,12 @@ impl IdentityConfidence {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum IdentityState {
+    #[default]
     Candidate,
     Confirmed,
     Rejected,
@@ -145,7 +148,7 @@ pub(crate) struct IdentityClaim {
     pub confidence: IdentityConfidence,
     pub state: IdentityState,
     pub profile_scope: Option<String>,
-    pub observed_at: u64,
+    pub observed_at_ms: u64,
 }
 
 impl IdentityClaim {
@@ -159,7 +162,7 @@ impl IdentityClaim {
         confidence: IdentityConfidence,
         state: IdentityState,
         profile_scope: Option<String>,
-        observed_at: u64,
+        observed_at_ms: u64,
     ) -> Option<Self> {
         let normalized = normalize_identity_value(scheme, value)?;
         let source = source.trim();
@@ -182,7 +185,7 @@ impl IdentityClaim {
             confidence,
             state,
             profile_scope,
-            observed_at,
+            observed_at_ms,
         })
     }
 }
@@ -279,6 +282,8 @@ pub(crate) struct IdentityTrack {
 pub(crate) struct IdentityClaimInput {
     pub scheme: IdentityScheme,
     pub value: String,
+    #[serde(default)]
+    pub state: IdentityState,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -316,7 +321,12 @@ pub(crate) struct IdentitySubject {
 }
 
 impl IdentitySubject {
-    pub(crate) fn from_page(page: &MusicPage) -> Option<Self> {
+    pub(crate) fn from_page(page: &MusicPage, profile_scope: Option<&str>) -> Option<Self> {
+        if page.reference.provider.is_profile_scoped()
+            && profile_scope.is_none_or(|scope| scope.trim().is_empty())
+        {
+            return None;
+        }
         let kind = match page.reference.kind {
             ObjectKind::Artist => IdentitySubjectKind::Artist,
             ObjectKind::Album => IdentitySubjectKind::Album,
@@ -332,6 +342,7 @@ impl IdentitySubject {
             claims.push(IdentityClaimInput {
                 scheme: IdentityScheme::ReleaseMbid,
                 value: release.to_owned(),
+                state: IdentityState::Candidate,
             });
         }
         if let Some(details) = &page.artist_details {
@@ -339,6 +350,7 @@ impl IdentitySubject {
                 claims.push(IdentityClaimInput {
                     scheme: IdentityScheme::ArtistMbid,
                     value: value.clone(),
+                    state: IdentityState::Candidate,
                 });
             }
         }
@@ -350,6 +362,7 @@ impl IdentitySubject {
             claims.push(IdentityClaimInput {
                 scheme: IdentityScheme::ArtistMbid,
                 value,
+                state: IdentityState::Candidate,
             });
         }
         Some(Self {
@@ -378,12 +391,12 @@ impl IdentitySubject {
                 })
                 .collect(),
             claims,
-            profile_scope: None,
+            profile_scope: profile_scope.map(str::to_owned),
             fingerprint: None,
         })
     }
 
-    pub(crate) fn from_track(track: &PlaylistTrack) -> Self {
+    pub(crate) fn from_track(track: &PlaylistTrack, profile_scope: Option<&str>) -> Self {
         Self {
             kind: IdentitySubjectKind::Track,
             title: track.title.clone(),
@@ -399,11 +412,11 @@ impl IdentitySubject {
             recording_mbid: None,
             release_mbid: None,
             release_group_mbid: None,
-            release_track_mbid: None,
+            release_track_mbid: normalize_mbid(&track.id),
             track_count: None,
             tracks: Vec::new(),
             claims: Vec::new(),
-            profile_scope: None,
+            profile_scope: profile_scope.map(str::to_owned),
             fingerprint: None,
         }
     }
@@ -536,7 +549,6 @@ struct ClaimSet {
     recording_mbids: BTreeSet<String>,
     release_mbids: BTreeSet<String>,
     release_group_mbids: BTreeSet<String>,
-    release_track_mbids: BTreeSet<String>,
     isrcs: BTreeSet<String>,
     upcs: BTreeSet<String>,
 }
@@ -553,13 +565,13 @@ impl ClaimSet {
             IdentityScheme::ReleaseGroupMbid,
             subject.release_group_mbid.as_deref(),
         );
-        set.insert(
-            IdentityScheme::ReleaseTrackMbid,
-            subject.release_track_mbid.as_deref(),
-        );
         set.insert(IdentityScheme::Isrc, subject.isrc.as_deref());
         set.insert(IdentityScheme::Upc, subject.barcode.as_deref());
-        for claim in &subject.claims {
+        for claim in subject
+            .claims
+            .iter()
+            .filter(|claim| claim.state != IdentityState::Rejected)
+        {
             set.insert(claim.scheme, Some(&claim.value));
         }
         set
@@ -583,9 +595,7 @@ impl ClaimSet {
             IdentityScheme::ReleaseGroupMbid => {
                 self.release_group_mbids.insert(normalized);
             }
-            IdentityScheme::ReleaseTrackMbid => {
-                self.release_track_mbids.insert(normalized);
-            }
+            IdentityScheme::ReleaseTrackMbid => {}
             IdentityScheme::Isrc => {
                 self.isrcs.insert(normalized);
             }
@@ -618,6 +628,7 @@ fn recording_metadata_match(left: &IdentitySubject, right: &IdentitySubject) -> 
 
 fn durations_match(left: Option<u32>, right: Option<u32>, tolerance: u32) -> Option<bool> {
     left.zip(right)
+        .filter(|(left, right)| *left > 0 && *right > 0)
         .map(|(left, right)| left.abs_diff(right) <= tolerance)
 }
 
@@ -702,14 +713,29 @@ fn track_count(subject: &IdentitySubject) -> Option<usize> {
         .or_else(|| (!subject.tracks.is_empty()).then_some(subject.tracks.len()))
 }
 
+fn track_durations_compatible(left: Option<u32>, right: Option<u32>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) if left > 0 && right > 0 => left.abs_diff(right) <= 3,
+        _ => true,
+    }
+}
+
 fn tracklists_match(left: &IdentitySubject, right: &IdentitySubject) -> bool {
     !left.tracks.is_empty()
         && left.tracks.len() == right.tracks.len()
         && left.tracks.iter().zip(&right.tracks).all(|(left, right)| {
             normalized(&left.title) == normalized(&right.title)
                 && normalized(&left.artist) == normalized(&right.artist)
-                && durations_match(left.duration, right.duration, 3).is_some_and(|matches| matches)
+                && track_durations_compatible(left.duration, right.duration)
         })
+}
+
+fn upcs_differ(left: &ClaimSet, right: &ClaimSet) -> bool {
+    !left.upcs.is_empty() && !right.upcs.is_empty() && left.upcs != right.upcs
+}
+
+fn upcs_overlap(left: &ClaimSet, right: &ClaimSet) -> bool {
+    ClaimSet::intersects(&left.upcs, &right.upcs)
 }
 
 fn upc_evidence(
@@ -717,7 +743,8 @@ fn upc_evidence(
     right: &IdentitySubject,
     claims: &ClaimSet,
 ) -> IdentityMatch {
-    if !ClaimSet::intersects(&claims.upcs, &ClaimSet::from_subject(right).upcs) {
+    let right_claims = ClaimSet::from_subject(right);
+    if claims.upcs.is_empty() || right_claims.upcs.is_empty() || claims.upcs != right_claims.upcs {
         return IdentityMatch::Different;
     }
     if track_count(left)
@@ -755,19 +782,20 @@ fn release_match(
             let counts_conflict = track_count(left)
                 .zip(track_count(right))
                 .is_some_and(|(left, right)| left != right);
-            let barcodes_conflict = left_claims
-                .upcs
-                .iter()
-                .next()
-                .zip(right_claims.upcs.iter().next())
-                .is_some_and(|(left, right)| left != right);
-            if counts_conflict || barcodes_conflict {
+            let upcs_conflict = upcs_differ(&left_claims, &right_claims);
+            let tracklists_conflict = !left.tracks.is_empty()
+                && !right.tracks.is_empty()
+                && !tracklists_match(left, right);
+            if counts_conflict || upcs_conflict || tracklists_conflict {
                 (IdentityMatch::Different, true)
             } else {
                 (IdentityMatch::Same, false)
             }
         }
-        (Some(_), Some(_)) => (IdentityMatch::Different, false),
+        (Some(_), Some(_)) => (
+            IdentityMatch::Different,
+            upcs_overlap(&left_claims, &right_claims),
+        ),
         (Some(_), None) | (None, Some(_)) => {
             if left_claims.upcs.is_empty() || right_claims.upcs.is_empty() {
                 (IdentityMatch::NotChecked, false)
@@ -891,9 +919,18 @@ pub(crate) fn claims_from_page(
     page: &MusicPage,
     subject: &CatalogId,
     source: &str,
-    observed_at: u64,
+    profile_scope: Option<&str>,
+    observed_at_ms: u64,
 ) -> Vec<IdentityClaim> {
-    let Some(kind) = IdentitySubject::from_page(page).map(|subject| subject.kind) else {
+    if page.reference.provider.is_profile_scoped()
+        && profile_scope.is_none_or(|scope| scope.trim().is_empty())
+    {
+        return Vec::new();
+    }
+    let profile_scope = profile_scope.map(str::to_owned);
+    let Some(kind) =
+        IdentitySubject::from_page(page, profile_scope.as_deref()).map(|subject| subject.kind)
+    else {
         return Vec::new();
     };
     let mut claims = Vec::new();
@@ -912,8 +949,8 @@ pub(crate) fn claims_from_page(
             provenance,
             confidence,
             IdentityState::Candidate,
-            None,
-            observed_at,
+            profile_scope.clone(),
+            observed_at_ms,
         ) {
             claims.push(claim);
         }
@@ -972,39 +1009,49 @@ pub(crate) fn claims_from_page(
 }
 
 pub(crate) fn recording_identity(claims: &[IdentityClaim]) -> RecordingIdentity {
-    let mut identity = RecordingIdentity::default();
+    let mut recordings = BTreeSet::new();
+    let mut tracks = BTreeSet::new();
+    let mut isrcs = BTreeSet::new();
     for claim in claims
         .iter()
         .filter(|claim| claim.state != IdentityState::Rejected)
     {
         match claim.scheme {
-            IdentityScheme::RecordingMbid if identity.recording_mbid.is_none() => {
-                identity.recording_mbid = Some(claim.normalized.clone());
+            IdentityScheme::RecordingMbid => {
+                recordings.insert(claim.normalized.clone());
             }
-            IdentityScheme::RecordingMbid
-                if identity.recording_mbid.as_deref() != Some(&claim.normalized) =>
-            {
-                identity.ambiguous = true;
+            IdentityScheme::ReleaseTrackMbid => {
+                tracks.insert(claim.normalized.clone());
             }
-            IdentityScheme::ReleaseTrackMbid if identity.release_track_mbid.is_none() => {
-                identity.release_track_mbid = Some(claim.normalized.clone());
-            }
-            IdentityScheme::Isrc if !identity.isrc.contains(&claim.normalized) => {
-                identity.isrc.push(claim.normalized.clone());
+            IdentityScheme::Isrc => {
+                isrcs.insert(claim.normalized.clone());
             }
             _ => {}
         }
     }
-    identity.isrc.sort_unstable();
-    if identity.ambiguous {
-        identity.recording_mbid = None;
+    let ambiguous = recordings.len() > 1 || tracks.len() > 1;
+    let recording_mbid = if recordings.len() == 1 {
+        recordings.into_iter().next()
+    } else {
+        None
+    };
+    let release_track_mbid = if tracks.len() == 1 {
+        tracks.into_iter().next()
+    } else {
+        None
+    };
+    RecordingIdentity {
+        recording_mbid,
+        isrc: isrcs.into_iter().collect(),
+        release_track_mbid,
+        ambiguous,
     }
-    identity
 }
 
 pub(crate) fn release_identity(claims: &[IdentityClaim]) -> ReleaseIdentity {
-    let mut identity = ReleaseIdentity::default();
     let mut releases = BTreeSet::new();
+    let mut groups = BTreeSet::new();
+    let mut profile_scope = None;
     for claim in claims
         .iter()
         .filter(|claim| claim.state != IdentityState::Rejected)
@@ -1012,21 +1059,31 @@ pub(crate) fn release_identity(claims: &[IdentityClaim]) -> ReleaseIdentity {
         match claim.scheme {
             IdentityScheme::ReleaseMbid => {
                 releases.insert(claim.normalized.clone());
+                if profile_scope.is_none() {
+                    profile_scope = claim.profile_scope.clone();
+                }
             }
-            IdentityScheme::ReleaseGroupMbid if identity.release_group_mbid.is_none() => {
-                identity.release_group_mbid = Some(claim.normalized.clone());
+            IdentityScheme::ReleaseGroupMbid => {
+                groups.insert(claim.normalized.clone());
             }
             _ => {}
         }
-        if identity.profile_scope.is_none() {
-            identity.profile_scope = claim.profile_scope.clone();
-        }
     }
-    identity.ambiguous = releases.len() > 1;
-    identity.release_mbid = if releases.len() == 1 {
+    let ambiguous = releases.len() > 1 || groups.len() > 1;
+    let release_mbid = if releases.len() == 1 {
         releases.into_iter().next()
     } else {
         None
     };
-    identity
+    let release_group_mbid = if groups.len() == 1 {
+        groups.into_iter().next()
+    } else {
+        None
+    };
+    ReleaseIdentity {
+        release_mbid,
+        release_group_mbid,
+        profile_scope,
+        ambiguous,
+    }
 }

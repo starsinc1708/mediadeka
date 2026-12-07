@@ -155,7 +155,7 @@ pub(crate) struct IdentityClaim {
     pub confidence: IdentityConfidence,
     pub state: IdentityState,
     pub profile_scope: Option<String>,
-    pub observed_at: u64,
+    pub observed_at_ms: u64,
 }
 
 pub(crate) struct RecordingIdentity {
@@ -172,16 +172,28 @@ pub(crate) struct ReleaseIdentity {
     pub ambiguous: bool,
 }
 
-pub(crate) enum IdentityVerdict {
-    SameArtist,
-    SameRecording,
-    SameRelease,
-    SameReleaseGroup,
-    NoLink,
+pub(crate) enum IdentityMatch {
+    Same,
+    Different,
     Ambiguous,
-    Conflict,
+    NotChecked,
+}
+
+pub(crate) struct IdentityAssessment {
+    pub artist: IdentityMatch,
+    pub recording: IdentityMatch,
+    pub release: IdentityMatch,
+    pub release_group: IdentityMatch,
+    pub link_created: bool,
+    pub state: IdentityState,
 }
 ```
+
+Ранее предложенный `IdentityVerdict` в коде отсутствует. Фактический API
+разделяет результат по уровням (`IdentityMatch`) и состояние сущности
+(`IdentityState`) от решения о привязке (`link_created`): `Confirmed` при
+`link_created = false` означает подтверждённую сущность без общей привязки
+профилей.
 
 `RecordingIdentity` добавляется к странице трека, `ReleaseIdentity` — к
 странице издания. Новые поля `MusicPage` и `PlaylistTrack` используют
@@ -265,7 +277,10 @@ pub(crate) enum IdentityVerdict {
 - Проекция медиатеки применяет фильтр профиля до раскрытия объединённой
   записи: объединение не расширяет набор видимых объектов.
 - `ProviderId::is_profile_scoped` — единственное место проверки области
-  провайдера (`app2/src/model/provider.rs`).
+  провайдера (`app2/src/model/provider.rs`). `IdentitySubject::from_page` и
+  `claims_from_page` не создают субъект или claim для Jellyfin/OpenSubsonic без
+  переданного непустого `profile_scope`; профильный claim не расширяется на
+  другой профиль.
 
 ## Ambiguity и конфликты
 
@@ -360,16 +375,21 @@ cover, tribute
 что `MusicPage`/`PlaylistTrack`.
 
 ```text
-fixture: identity/<name>.json
+fixture: identity/pairs.json
 left:  { kind, title, artists, duration, isrc?, version?, barcode?, claims[] }
 right: { ... }
 expected:
+  artist?: same | different | ambiguous | not_checked
   recording: same | different | ambiguous | not_checked
   release: same | different | ambiguous | not_checked
-  release_group: same | different
+  release_group: same | different | ambiguous | not_checked
   link: created | not_created
-  state: confirmed | ambiguous | conflict
+  state: confirmed | ambiguous | conflict | candidate
 ```
+
+Реализованный набор расширен до 24 пар: добавлены переставленный треклист при
+равном release MBID, несколько UPC, конфликт release MBID/UPC, два artist MBID,
+отклонённый claim и нулевая длительность.
 
 Обязательный набор пар:
 
@@ -501,7 +521,7 @@ audio analysis (`media.madok-wave`) — 70, search — 71, video — 72.
    сущность записи.
 2. Версия 67: расширение `catalog_entity` до kind `track` и ленивое создание
    recording-сущностей; переключение чтения.
-3. Версия 68: удаление теневых копий `*_v62` и включение backfill по умолчанию.
+3. Версия 68: удаление теневых копий `*_v63` и включение backfill по умолчанию.
 
 Детали таблиц, порядка перестройки, backfill, флагов и rollback —
 [ADR-014](../decisions/ADR-014-canonical-identity.md).
@@ -597,7 +617,8 @@ audio analysis (`media.madok-wave`) — 70, search — 71, video — 72.
   `NewerVersion`.
 - Официальные страницы MusicBrainz (ISRC, Rate Limiting) прочитаны
   2026-12-06.
-- TIM-73: `cargo test --lib --features capture,embedded-dxbc music::identity`
-  — 8 passed; `cargo fmt --all -- --check`; `cargo xtask quality
-  --docs --comments` — 66 документов, комментариев нет. Полный CI, живая сеть
-  и независимое ревью не выполнялись.
+- TIM-73: `cargo test --locked --features capture --lib music::identity` —
+  11 passed; `cargo fmt --all -- --check`; `cargo clippy --locked --features
+  capture --lib -- -D warnings`; `cargo xtask quality --docs --comments` — граф
+  документов согласован (77 на интеграционной ревизии), комментариев нет.
+  Полный CI, живая сеть и независимое ревью не выполнялись.

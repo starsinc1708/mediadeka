@@ -72,7 +72,7 @@ recording MBID; `PlaylistTrack` не имеет выделенных ISRC и MBI
    Recording становится `CatalogEntity` kind `track`; release group остаётся
    claim на release-сущности и не получает отдельной сущности.
 3. Для каждого claim хранятся `scheme`, нормализованное значение, `source`,
-   `provenance`, `confidence`, `state`, `profile_scope`, `observed_at`.
+   `provenance`, `confidence`, `state`, `profile_scope`, `observed_at_ms`.
 4. Псевдонимы хранятся отдельно и никогда не являются доказательством.
 5. `Ambiguous` и `Conflict` — самостоятельные состояния. Они не создают
    связь и не кэшируются как `not_found`. Неоднозначность запроса истекает в
@@ -105,17 +105,20 @@ claims, состояниями и вердиктами.
 - извлечение claims из существующих `MusicPage` (`isrc`, `barcode`,
   `release_details.musicbrainz_release_id`, `artist_details.identity_ids`,
   MusicBrainz artist URL) и `PlaylistTrack`;
-- 18 fixture-пар в `app2/src/music/identity/fixtures/pairs.json` и unit-тесты
-  `app2/src/music/identity/tests.rs`.
+- 24 fixture-пары в `app2/src/music/identity/fixtures/pairs.json` и unit-тесты
+  `app2/src/music/identity/tests.rs`; покрыты переставленный треклист, наборы
+  UPC, конфликт release MBID/UPC, несколько artist MBID, отклонённые claims и
+  нулевая длительность.
 
 Реализация находится в `app2/src/music/identity.rs`. Миграции 66–68 ниже
 зафиксированы как proposal; в `app2/src/storage.rs` они не добавлены до
 отдельного согласования. Живые запросы MusicBrainz не выполнялись.
 
-Проверки TIM-73: targeted `cargo test --lib --features capture,embedded-dxbc
-music::identity` — 8 passed; `cargo fmt --all -- --check`;
-`cargo xtask quality --docs --comments` — 66 документов, новых комментариев
-нет. Полный CI и независимое ревью не выполнялись.
+Проверки TIM-73: `cargo test --locked --features capture --lib music::identity`
+— 11 passed; `cargo fmt --all -- --check`; `cargo clippy --locked --features
+capture --lib -- -D warnings`; `cargo xtask quality --docs --comments` — граф
+документов согласован (77 на интеграционной ревизии), новых комментариев нет.
+Полный CI и независимое ревью не выполнялись.
 
 ## Migration
 
@@ -263,10 +266,10 @@ SQLite не меняет CHECK на месте, поэтому выполняе�
 ```sql
 PRAGMA defer_foreign_keys = ON;
 
-CREATE TABLE catalog_entity_v62 AS SELECT * FROM catalog_entity;
-CREATE TABLE catalog_binding_v62 AS SELECT * FROM catalog_binding;
-CREATE TABLE catalog_address_v62 AS SELECT * FROM catalog_address;
-CREATE TABLE catalog_preference_v62 AS SELECT * FROM catalog_preference;
+CREATE TABLE catalog_entity_v63 AS SELECT * FROM catalog_entity;
+CREATE TABLE catalog_binding_v63 AS SELECT * FROM catalog_binding;
+CREATE TABLE catalog_address_v63 AS SELECT * FROM catalog_address;
+CREATE TABLE catalog_preference_v63 AS SELECT * FROM catalog_preference;
 
 CREATE TABLE catalog_entity_v2 (
     ordinal INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -328,6 +331,11 @@ CREATE INDEX catalog_binding_entity ON catalog_binding (entity_id);
 PRAGMA foreign_key_check;
 ```
 
+Резервные `*_v63` — снимки данных без `STRICT`, CHECK и внешних ключей. Они не
+участвуют в работе и служат только источником восстановления. `CREATE TABLE
+AS SELECT` поэтому допустим только для них; рабочие `*_v2` создаются с полным
+набором ограничений и `STRICT`.
+
 Требования к исполнению:
 
 - `PRAGMA legacy_alter_table` остаётся выключенным: при переименовании
@@ -338,7 +346,7 @@ PRAGMA foreign_key_check;
   `PRAGMA foreign_key_check`, отсутствие дублей в `catalog_binding`.
   `execute_batch` не возвращает строки PRAGMA, поэтому проверку выполняет
   Rust-хук после миграции, как `install_catalog_budget` в `Store::open`.
-- Теневые таблицы `*_v62` остаются до версии 68.
+- Теневые таблицы `*_v63` остаются до версии 68.
 
 Создание recording-сущности:
 
@@ -353,8 +361,8 @@ PRAGMA foreign_key_check;
 
 ### Версия 68: завершение
 
-- Удаляются `catalog_entity_v62`, `catalog_binding_v62`,
-  `catalog_address_v62`, `catalog_preference_v62`.
+- Удаляются `catalog_entity_v63`, `catalog_binding_v63`,
+  `catalog_address_v63`, `catalog_preference_v63`.
 - Backfill по умолчанию включён; локальные теги добавляются отдельным
   решением.
 
@@ -403,7 +411,7 @@ PRAGMA foreign_key_check;
 - Версия 66: безопасный откат — `off`; таблицы остаются пустыми или
   игнорируются.
 - Версия 67: режим по умолчанию `on`; `off` остаётся аварийным выключателем
-  чтения claims. Откат схемы — восстановление `*_v62` (offline, при
+  чтения claims. Откат схемы — восстановление `*_v63` (offline, при
   выключенных внешних ключах) или копии профиля. Пока версия 68 не удалила
   копии, восстановление не требует резервной копии файла.
 - Версия 68: копии удалены; откат только из резервной копии профиля.
