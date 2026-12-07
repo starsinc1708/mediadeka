@@ -287,6 +287,11 @@ mod tests {
     }
 
     #[test]
+    fn short_terms_do_not_build_a_trigram_expression() {
+        assert!(fuzzy_expression(&SearchQuery::parse("ab").unwrap()).is_empty());
+    }
+
+    #[test]
     fn prepared_fts_migration_indexes_names_and_keeps_triggers_current() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path()).unwrap();

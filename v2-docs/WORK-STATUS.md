@@ -207,6 +207,14 @@ fuzzy-fallback; поиск каталога получил негативный 
 После их появления достаточно добавить одну запись в конец. Основной LEAD
 должен подтвердить владельца 71 (`media.local-search`) и порядок 66–70.
 
+Проверки коммита `7745db80`: `cargo fmt --all --check`, clippy
+`--all-targets --features capture -D warnings`, `cargo xtask quality --docs
+--comments` (87 документов), целевые тесты `model::search`,
+`storage::local_search`, `storage::cache`, `music::search_cache`,
+`music::library`, `storage::playlists`. Полный `--lib`: 1010 passed,
+164 ignored. Синтетическая медиатека 100 000 путей в debug: листинг 305 мс,
+поиск двух слов через `instr` 902 мс; release/FTS5 — NOT VERIFIED.
+
 Остаток: живой поиск площадок, замер 100 000 путей, `Ctrl+K` (TIM-79),
 экран хранения и офлайн-фильтр (TIM-156), benchmark TIM-141.
 
