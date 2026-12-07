@@ -135,6 +135,10 @@ impl Material {
         shift(self.accent, 0.16)
     }
 
+    pub(in crate::ui) fn active_ink(self) -> Hsla {
+        shift(self.accent, 0.05)
+    }
+
     pub(in crate::ui) fn style(self, interaction: Interaction) -> Style {
         let p = self.parameters();
         let hover = f32::from(u8::from(interaction == Interaction::Hover));
