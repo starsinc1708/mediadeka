@@ -4,8 +4,10 @@ mod soloist;
 pub(crate) use soloist::probe_managed_soloist;
 mod worker;
 
+pub(crate) mod autoeq;
 mod capabilities;
 mod collection;
+mod output;
 mod quality;
 mod queue;
 mod queue_resume;
@@ -32,12 +34,15 @@ use collection::CollectionListening;
 pub(crate) use collection::{
     CollectionKey, CollectionPlan, CollectionProgress, CollectionProgressUpdate,
 };
+pub(crate) use output::OutputMode;
 pub(crate) use quality::{AudioQuality, SignalFormat};
 use queue::{Placement, Queue};
 pub(crate) use queue_resume::{QueueResume, QueueResumePlan, QueueResumeUpdate};
 pub(crate) use shared_room::SharedRoomAudio;
 pub(crate) use sleep::SleepTimer;
-pub(crate) use sound_preferences::{EqBand, EqBands, EqualizerSettings, SoundPreferences};
+pub(crate) use sound_preferences::{
+    EqBand, EqPreset, EqualizerSettings, MAX_BANDS, Normalization, SoundPreferences,
+};
 use source_choice::SourceStart;
 pub(crate) use source_choice::{SourceKey, SourceOption, SourcePreference, SourcePriority};
 pub(crate) use transitions::{ReplayGain, TransitionPreferences};
@@ -267,6 +272,7 @@ pub(crate) struct Playback {
     queued_selection_revision: u64,
     frame: Frame,
     equalizer: EqualizerSettings,
+    normalization: Normalization,
     generation: u64,
     sequence: u64,
     sleep_update_sequence: Option<u64>,
@@ -282,6 +288,9 @@ pub(crate) struct Playback {
     prefer_uncensored: bool,
     source_priority: SourcePriority,
     transition_preferences: TransitionPreferences,
+    output_mode: OutputMode,
+    bit_perfect_volume: Option<f64>,
+    requested_volume: Option<f64>,
     resume_position: Option<f64>,
     video_holds_audio: bool,
 }
@@ -377,6 +386,44 @@ impl Playback {
 
     pub(crate) fn set_source_priority(&mut self, priority: SourcePriority) {
         self.source_priority = priority;
+    }
+
+    pub(crate) fn bit_perfect(&self) -> bool {
+        self.output_mode.bypasses_dsp()
+            && !matches!(self.playback_mode(), Some(PlaybackMode::External(_)))
+    }
+
+    pub(crate) fn apply_output_mode(&mut self, mode: OutputMode) {
+        if self.output_mode == mode {
+            return;
+        }
+        let previous = std::mem::replace(&mut self.output_mode, mode);
+        let internal = !matches!(self.playback_mode(), Some(PlaybackMode::External(_)));
+        let restore = if mode.bypasses_dsp() {
+            if internal {
+                let volume = self.requested_volume.unwrap_or(self.frame.volume);
+                self.bit_perfect_volume.get_or_insert(volume);
+            }
+            None
+        } else if previous.bypasses_dsp() {
+            self.bit_perfect_volume.take()
+        } else {
+            None
+        };
+        if self.worker.is_some() {
+            self.send(Command::OutputMode(mode));
+            if let Some(volume) = restore
+                && internal
+                && self.worker.is_some()
+            {
+                self.send(Command::Volume(volume));
+            }
+        } else if let Some(volume) = restore
+            && internal
+        {
+            self.frame.volume = volume;
+            self.requested_volume = Some(volume);
+        }
     }
 
     pub(crate) fn select_source(&mut self, source: SourceKey) {
@@ -592,6 +639,15 @@ impl Playback {
         }
     }
 
+    pub(crate) fn apply_normalization(&mut self, normalization: Normalization) {
+        if normalization != self.normalization {
+            self.normalization = normalization;
+            if self.worker.is_some() {
+                self.send(Command::Normalization(normalization));
+            }
+        }
+    }
+
     pub(crate) fn can_select_device(&self) -> bool {
         !self.video_holds_audio
             && self.playback_mode() != Some(PlaybackMode::External(ExternalPlayback::Delegated))
@@ -599,6 +655,7 @@ impl Playback {
 
     pub(crate) fn can_set_volume(&self) -> bool {
         !self.video_holds_audio
+            && !self.bit_perfect()
             && self
                 .playback_mode()
                 .is_none_or(|mode| mode.capabilities().volume == AudioSupport::Available)
@@ -798,6 +855,8 @@ impl Playback {
         self.frame.seekable = false;
         self.frame.output = None;
         self.frame.mode = None;
+        self.frame.exclusive = AudioSupport::Unknown;
+        self.frame.bit_perfect = AudioSupport::Unknown;
         self.frame.source = None;
         self.frame.paused_source = None;
         self.frame.sound = SoundDetails::default();
@@ -847,7 +906,15 @@ impl Playback {
 
     pub(crate) fn set_volume(&mut self, volume: f64) {
         if self.can_set_volume() && volume.is_finite() {
-            self.send(Command::Volume(volume.clamp(0., 1.)));
+            let volume = volume.clamp(0., 1.);
+            self.requested_volume = Some(volume);
+            self.send(Command::Volume(volume));
+        }
+    }
+
+    fn settle_requested_volume(&mut self) {
+        if self.requested_volume == Some(self.frame.volume) {
+            self.requested_volume = None;
         }
     }
 
@@ -956,6 +1023,7 @@ impl Playback {
                 self.frame.change(&frame)
             };
             self.frame = frame;
+            self.settle_requested_volume();
             return changed;
         }
         self.automatic_start_from = None;
@@ -965,6 +1033,7 @@ impl Playback {
         let paused = matches!(frame.status, Status::Paused)
             && (self.frame.status != frame.status || self.frame.position != frame.position);
         self.frame = frame;
+        self.settle_requested_volume();
         let first_sound = self.reported_generation != Some(self.generation);
         self.report_start();
         if self.shared_room.is_some() {
@@ -1062,6 +1131,7 @@ impl Playback {
             .then_some(frame.position);
         frame.completed = false;
         self.frame = frame;
+        self.settle_requested_volume();
         self.resume_position = None;
         self.prefetched_near_end = false;
         self.send(Command::AdoptTransition);
@@ -1236,6 +1306,7 @@ impl Playback {
             requested_at,
             transition_preferences: self.transition_preferences,
             prefer_uncensored: self.prefer_uncensored,
+            output_mode: self.output_mode,
             automatic: automatic_from.is_some(),
             source_start,
         });
@@ -1303,6 +1374,15 @@ impl Playback {
                     )?;
                     self.sequence = sequence;
                 }
+                if self.normalization != Normalization::Off {
+                    let sequence = self.sequence.wrapping_add(1);
+                    worker.send(
+                        sequence,
+                        self.generation,
+                        Command::Normalization(self.normalization),
+                    )?;
+                    self.sequence = sequence;
+                }
                 Ok(self.worker.insert(worker))
             })
         } else {
@@ -1341,6 +1421,8 @@ impl Playback {
             self.frame.seekable = false;
             self.frame.output = None;
             self.frame.mode = None;
+            self.frame.exclusive = AudioSupport::Unknown;
+            self.frame.bit_perfect = AudioSupport::Unknown;
             self.frame.source = None;
             self.frame.paused_source = None;
             self.frame.sound = SoundDetails::default();

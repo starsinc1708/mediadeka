@@ -41,6 +41,8 @@ flowchart TD
     statisticsScope[decision.listening-statistics-scope]
     sound[media.desktop-sound]
     soundInput[decision.desktop-audio-input]
+    audioPipeline[media.audio-pipeline]
+    audioOutputModes[decision.audio-output-modes]
     listeningRoom[media.shared-listening]
     listeningRoomTrust[decision.shared-listening-lan]
     android[media.android-playback]
@@ -160,6 +162,17 @@ flowchart TD
     soundInput --> sound
     soundInput --> provider
     soundInput --> soloist
+    audioPipeline --> sound
+    audioPipeline --> soundInput
+    audioPipeline --> soloist
+    audioPipeline --> dlna
+    audioPipeline --> database
+    audioPipeline --> localization
+    audioOutputModes --> audioPipeline
+    audioOutputModes --> sound
+    audioOutputModes --> soundInput
+    audioOutputModes --> soloist
+    audioOutputModes --> audioDspResearch
     listeningRoom --> sound
     listeningRoom --> openSubsonic
     listeningRoom --> database
@@ -331,6 +344,7 @@ flowchart TD
     searchResearch --> database
     audioDspResearch --> sound
     audioDspResearch --> soundInput
+    audioDspResearch --> audioPipeline
     audioDspResearch --> madokWave
     audioDspResearch --> cache
     videoCatalogsResearch --> video

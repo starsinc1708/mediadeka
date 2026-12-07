@@ -4,7 +4,9 @@ use gpui::{Context, Div, Role, Stateful, Task, Toggled, div, prelude::*, px};
 use guise::{Size, Switch};
 
 use crate::{
-    playback::{ReplayGain, SoundPreferences, SourcePriority},
+    playback::{
+        AudioSupport, Normalization, OutputMode, ReplayGain, SoundPreferences, SourcePriority,
+    },
     providers::ProviderId,
     storage::{LocalChange, LocalChangeReceipt, LocalChangeState, Store, StoreError},
     ui::{
@@ -163,6 +165,8 @@ impl MainView {
             .when_some(settings.preferences.as_ref(), |section, preferences| {
                 section
                     .child(self.transition_settings(preferences, enabled, glass, cx))
+                    .child(self.normalization_setting(preferences, enabled, glass, cx))
+                    .child(self.output_mode_setting(preferences, enabled, glass, cx))
                     .child(self.source_priority_setting(
                         preferences.source_priority,
                         enabled,
@@ -307,6 +311,155 @@ impl MainView {
                             })
                         },
                     )),
+            )
+    }
+
+    fn output_mode_setting(
+        &self,
+        preferences: &SoundPreferences,
+        enabled: bool,
+        glass: Material,
+        cx: &Context<Self>,
+    ) -> Div {
+        let label = crate::tr!("settings.output-mode");
+        let description = crate::tr!("settings.output-mode-description");
+        let choices = [
+            (
+                "shared",
+                crate::tr!("settings.output-shared"),
+                OutputMode::Shared,
+            ),
+            (
+                "exclusive",
+                crate::tr!("settings.output-exclusive"),
+                OutputMode::Exclusive,
+            ),
+            (
+                "bit-perfect",
+                crate::tr!("settings.output-bit-perfect"),
+                OutputMode::BitPerfect,
+            ),
+        ];
+        let capabilities = self.player.read(cx).playback_capabilities();
+        let confirmation = match preferences.output_mode {
+            OutputMode::Shared => None,
+            mode if mode.bypasses_dsp() => (capabilities.bit_perfect != AudioSupport::Unknown)
+                .then_some((
+                    capabilities.bit_perfect == AudioSupport::Available,
+                    "settings.output-bit-perfect-confirmed",
+                    "settings.output-bit-perfect-unavailable",
+                )),
+            _ => (capabilities.exclusive != AudioSupport::Unknown).then_some((
+                capabilities.exclusive == AudioSupport::Available,
+                "settings.output-exclusive-confirmed",
+                "settings.output-exclusive-unavailable",
+            )),
+        };
+        let selected = preferences.output_mode;
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(space::SM))
+            .child(heading(label, 18.))
+            .child(
+                div()
+                    .id("sound-output-mode")
+                    .role(Role::Group)
+                    .aria_label(label)
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(space::XS))
+                    .children(
+                        choices
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, (id, label, mode))| {
+                                option(
+                                    glass,
+                                    format!("sound-output-mode-{id}"),
+                                    label,
+                                    1_120 + index as isize,
+                                    Some(selected == mode),
+                                    enabled,
+                                )
+                                .when(enabled, |row| {
+                                    row.on_activate(cx.listener(move |view, _, _, cx| {
+                                        if let Some(mut preferences) =
+                                            view.sound_settings.preferences.clone()
+                                        {
+                                            preferences.output_mode = mode;
+                                            view.save_sound_settings(preferences, cx);
+                                        }
+                                    }))
+                                })
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(text::METADATA))
+                    .text_color(secondary())
+                    .child(description),
+            )
+            .when_some(confirmation, |section, (confirmed, yes, no)| {
+                section.child(status(
+                    "sound-output-mode-confirmation",
+                    crate::localization::text(if confirmed { yes } else { no }).to_owned(),
+                ))
+            })
+    }
+
+    fn normalization_setting(
+        &self,
+        preferences: &SoundPreferences,
+        interactive: bool,
+        glass: Material,
+        cx: &Context<Self>,
+    ) -> Div {
+        let label = crate::tr!("settings.normalization");
+        let description = crate::tr!("settings.normalization-description");
+        let checked = preferences.normalization == Normalization::Loudness;
+        let control = button("settings-normalization", label, 1_117)
+            .role(Role::Switch)
+            .tab_stop(interactive)
+            .aria_toggled(Toggled::from(checked))
+            .aria_description(description)
+            .min_h(px(size::SM))
+            .gap(px(space::SM))
+            .px(px(space::XS))
+            .rounded(px(radius::CONTROL))
+            .text_size(px(text::METADATA))
+            .child(label)
+            .child(
+                Switch::new("settings-normalization-switch")
+                    .size(Size::Sm)
+                    .color(switch_color(glass))
+                    .checked(checked)
+                    .disabled(!interactive),
+            )
+            .when(interactive, |control| {
+                control.on_activate(cx.listener(move |view, _, _, cx| {
+                    if let Some(mut preferences) = view.sound_settings.preferences.clone() {
+                        preferences.normalization = if checked {
+                            Normalization::Off
+                        } else {
+                            Normalization::Loudness
+                        };
+                        view.save_sound_settings(preferences, cx);
+                    }
+                }))
+            });
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(space::XS))
+            .child(glass.paint_enabled(control, Tone::Quiet, interactive))
+            .child(
+                div()
+                    .text_size(px(text::METADATA))
+                    .text_color(secondary())
+                    .child(description),
             )
     }
 

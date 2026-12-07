@@ -46,7 +46,7 @@ impl Store {
 #[test]
 fn sound_preferences_reopen_with_exact_device_assignments() {
     use crate::{
-        playback::{EqBand, SourcePriority},
+        playback::{EqBand, EqPreset, SourcePriority},
         providers::ProviderId,
         storage::LocalChange,
     };
@@ -62,12 +62,15 @@ fn sound_preferences_reopen_with_exact_device_assignments() {
     preferences.transitions.crossfade_secs = 3;
     preferences.prefer_uncensored = true;
     preferences.source_priority = SourcePriority::PreferProvider(ProviderId::YandexMusic);
-    let mut bands = EqBand::FLAT;
+    let mut bands = EqBand::default_bands();
     bands[0].gain_db = 6.0;
-    preferences
-        .equalizer
-        .presets
-        .insert("Наушники".into(), bands);
+    preferences.equalizer.presets.insert(
+        "Наушники".into(),
+        EqPreset {
+            preamp_db: -1.5,
+            bands,
+        },
+    );
     preferences
         .equalizer
         .outputs
