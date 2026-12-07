@@ -44,8 +44,8 @@ macOS 15 arm64. Обязательное ядро — запуск, локаль
 интеграции не блокируют независимые функции.
 
 Текущее состояние не позволяет объявить Beta без исправлений ниже:
-лицензионная упаковка пакетов не закрыта, защита `main` не включена, а
-Spotify в Development Mode требует allowlist.
+лицензионная упаковка пакетов не закрыта, а Spotify в Development Mode
+требует allowlist.
 
 ## Утверждённые решения владельца (2026-12-07)
 
@@ -65,7 +65,7 @@ Spotify в Development Mode требует allowlist.
 | Платные сервисы | Новые платные интеграции и подписки не подключаются без отдельного согласования |
 | libmpv/FFmpeg | Обязательный аудит лицензий и исправление упаковки до релиз-кандидата |
 | Visual C++ Runtime | Исправить требование установки и проверить чистую Windows |
-| Защита `main` | Включить после согласования волнового CI и обязательных проверок |
+| Защита `main` | Включена 2026-12-07: обязательный PR, strict-checks, запрет force push, удаления и bypass |
 
 Следствие для R8: ручная установка без автоматического запуска установщика
 достаточна для первого Beta при честно указанных ограничениях. Если приложение
@@ -83,7 +83,7 @@ TIM-66. Они не останавливают разработку незави
 | R1 | Зафиксированы версия, тег, объём релиза и release notes | Обязательный | NOT VERIFIED | TIM-66; заметки и известные ограничения ещё не собраны для кандидата | Release Coordinator |
 | R2 | Пакет собран из чистого коммита, есть `build-info.json` и SHA-256 | Обязательный | PARTIAL | `v0.2.1-preview`: `build-info.json` содержит `6d14c070`, версию `0.2.1`, feature `embedded-dxbc`; SHA-256 совпал с `SHA256SUMS.txt`. Для нового кандидата прогон повторить | Release Coordinator |
 | R3 | Обязательные проверки CI зелёные на проверяемом дереве | Обязательный | PARTIAL | На `eb3cfe4f` checks `check`, `linux-x64`, `macos-arm64` — `success`. Кандидат волны ещё не собран | CI-владелец |
-| R4 | Серверная защита `main` включена | Обязательный | FAIL | `branches/main/protection` — HTTP 404; список rulesets пуст | Владелец репозитория |
+| R4 | Серверная защита `main` включена | Обязательный | PASS | 2026-12-07 включены обязательный PR, strict-проверки `check`, `linux-x64`, `macos-arm64`, запрет force push, удаления и bypass (`enforce_admins=true`) | Владелец репозитория |
 | R5 | Чистая установка проверена на Windows, Linux и macOS | Обязательный | PARTIAL | Артефакты и `Check-Desktop-Release.sh` существуют; для кандидата нужен новый прогон с записью SHA и хешей. Windows EXE импортирует `VCRUNTIME140.dll` и `VCRUNTIME140_1.dll`, которых нет в ZIP; README не требует Visual C++ Redistributable | Release Coordinator (упаковка/документация) и QA Engineer (проверка) |
 | R6 | Обновление с предыдущей версии сохраняет профиль, откат определён | Обязательный | NOT VERIFIED | Нет автоматической резервной копии профиля перед миграцией; старая версия отвергает более новую схему `NewerVersion`. Нужен сценарий «копия профиля → обновление → откат» | QA Engineer |
 | R7 | Лицензии и исходники сторонних компонентов упакованы корректно | Обязательный | FAIL | Windows ZIP не содержит лицензию и исходники libmpv/FFmpeg; Linux DEB содержит LGPL-текст и исходники mpv, но использует FFmpeg Ubuntu с `--enable-gpl`. См. [аудит лицензий](license-audit.md) | Rust Developer |
@@ -186,11 +186,12 @@ Linear сейчас отмечает перечисленные карточки
 
 - `main` = `eb3cfe4f`; на нём `check`, `linux-x64`, `macos-arm64` завершились
   `success`.
-- `branches/main/protection` — 404, `rulesets` — `[]`. Пост-merge
-  `Main merge verification` есть только в волновой ветке и не является
-  блокирующим pre-merge гейтом.
-- Открытых PR нет. Локальная волна опережает `main` на 30 коммитов и содержит
-  политику [CI волны](ci-wave.md).
+- `branches/main/protection` включена 2026-12-07: обязательный PR,
+  strict-проверки `check`, `linux-x64`, `macos-arm64`, запрет force push и
+  удаления и bypass (`enforce_admins=true`). Пост-merge `Main merge verification`
+  остаётся детектором, не pre-merge гейтом.
+- На момент аудита открытых PR нет; интеграционный PR волны создаётся после
+  консолидации. Ветка волны содержит политику [CI волны](ci-wave.md).
 
 ### Внешние API без учётных данных
 
@@ -244,8 +245,8 @@ DLNA MediaRenderer и 0 объявлений Google Cast. Mi Box возвращ�
    Release Coordinator, проверка — QA Engineer. Отслеживается
    [TIM-180](https://linear.app/timofey-argus/issue/TIM-180/beta-windows-runtime-vcruntime140-i-minimalnaya-versiya-os),
    которая блокирует TIM-66.
-3. Включить защиту `main`: обязательный PR, checks `check`, `linux-x64`,
-   `macos-arm64`, up-to-date и запрет bypass.
+3. Защита `main` включена 2026-12-07: обязательный PR, strict-checks
+   `check`, `linux-x64`, `macos-arm64`, запрет force push, удаления и bypass.
 4. Зафиксировать кандидата, собрать пакеты и повторить `Check-Desktop-Release.sh`
    на трёх ОС с записью SHA, хешей и `build-info.json`.
 5. Пройти сценарий обновления и отката: копия профиля, обновление с `v0.2.1`,

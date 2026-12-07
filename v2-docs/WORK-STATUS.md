@@ -133,6 +133,8 @@ feature `capture`, Windows x64.
 | Docs/comments | `cargo xtask quality --docs --comments` | 86 документов, комментариев нет |
 | Architecture | `cargo xtask quality --architecture` | pass |
 | Security | `cargo xtask quality --security` | pass; cargo audit: 0 уязвимостей, 10 разрешённых предупреждений |
+| Legacy/GUI | `cargo xtask quality --legacy --gui` | pass |
+| Защита `main` | `gh api repos/starsinc1708/mediadeka/branches/main/protection` | strict `check`, `linux-x64`, `macos-arm64`; force push, deletion и bypass запрещены |
 | Diff hygiene | `git diff --check` | pass |
 
 Полный кроссплатформенный CI Windows/Linux/macOS запускается один раз на PR
