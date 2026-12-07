@@ -51,6 +51,32 @@ Linear и технический GitHub Issue при наличии, приор�
 локально, workspace и 11 проектов Mediadeka доступны, TIM-28 обновлён
 результатами PR #91 без закрытия внешних критериев.
 
+## Живая проверка MusicBrainz
+
+`TIM-73` · **ACTION_REQUIRED** · P1.
+
+Локально реализованы типы канонической идентичности, нормализация MBID/ISRC/UPC,
+маркеры версий, матчер и fixture-тесты без сети. Реальные запросы к MusicBrainz
+не выполнялись: `User-Agent` сейчас `Mediadeka/<version>` без контакта, а
+официальный формат требует `Application/version ( contact-url | contact-email )`.
+Без контакта возможен HTTP 503 и блокировка IP.
+
+1. Назначить постоянный публичный контакт проекта (URL или email) и передать
+   его для защищённой конфигурации. Не хранить контакт и ключи в Git.
+2. Разрешить ограниченный живой прогон с интервалом не чаще 1 запроса в секунду:
+   проверить существующий URL Qobuz → MusicBrainz URL lookup → release lookup,
+   наличие `media[].tracks[].recording.id` и `release-group` в ответе релиза,
+   а также `/ws/2/recording?query=isrc:` для известного ISRC. Не опрашивать
+   сервис для обнаружения изменений и не запускать пакетные задания.
+3. Зафиксировать SHA коммита, target, `User-Agent`, время и форму ответа без
+   тел и секретов. Повторить проверку не раньше чем через 30 суток или при
+   новом решении, затем обновить `domain.canonical-identity` и ADR-014.
+
+Разблокирует: статус `NOT VERIFIED` для живого MusicBrainz, реальную форму
+recording/release-group полей и проверку merge-редиректов. Спецификации:
+[MusicBrainz](integrations/musicbrainz.md),
+[каноническая идентичность](domain/canonical-identity.md).
+
 ## Трансляция музыки на телевизор
 
 [Issue #2](https://github.com/starsinc1708/mediadeka/issues/2) · Ближайшая функция дорожной карты.

@@ -9,6 +9,7 @@ sources:
   - app2/src/model/page.rs
   - app2/src/model/playlist.rs
   - app2/src/music/catalog_identity.rs
+  - app2/src/music/identity.rs
   - app2/src/music/service/release/evidence.rs
 depends_on:
   - domain.canonical-identity
@@ -84,7 +85,42 @@ recording MBID; `PlaylistTrack` не имеет выделенных ISRC и MBI
 
 Полные правила — в [канонической идентичности](../domain/canonical-identity.md).
 
+## Implementation status
+
+На базе `eb3cfe4f` уже существуют `CatalogId`, `catalog_entity`,
+`catalog_binding`, `catalog_address` и `catalog_preference`. Таблиц `identity_*`
+и recording-сущностей нет, `MIGRATIONS` содержит 63 записи. Граница сохранена:
+`catalog_identity` владеет ключом и привязками, новый слой `identity` — только
+claims, состояниями и вердиктами.
+
+Без сети и без записи в БД реализованы:
+
+- `IdentityScheme`, `IdentitySubjectKind`, `IdentityProvenance`,
+  `IdentityConfidence`, `IdentityState`, `IdentityClaim`,
+  `RecordingIdentity`, `ReleaseIdentity`, `IdentityAssessment`;
+- нормализация MBID, ISRC и UPC поверх существующих `valid_mbid`, `isrc` и
+  `barcode`, без второй нормализации;
+- маркеры версий и правила совпадения recording/release/release group/artist;
+- извлечение claims из существующих `MusicPage` (`isrc`, `barcode`,
+  `release_details.musicbrainz_release_id`, `artist_details.identity_ids`,
+  MusicBrainz artist URL) и `PlaylistTrack`;
+- 18 fixture-пар в `app2/src/music/identity/fixtures/pairs.json` и unit-тесты
+  `app2/src/music/identity/tests.rs`.
+
+Реализация находится в `app2/src/music/identity.rs`. Миграции 64–66 ниже
+зафиксированы как proposal; в `app2/src/storage.rs` они не добавлены до
+отдельного согласования. Живые запросы MusicBrainz не выполнялись.
+
+Проверки TIM-73: targeted `cargo test --lib --features capture,embedded-dxbc
+music::identity` — 8 passed; `cargo fmt --all -- --check`;
+`cargo xtask quality --docs --comments` — 66 документов, новых комментариев
+нет. Полный CI и независимое ревью не выполнялись.
+
 ## Migration
+
+SQL, порядок, backfill, флаги и rollback ниже — нормативный proposal. До
+отдельного согласования ни одна из версий 64–66 не входит в `MIGRATIONS`;
+`PRAGMA user_version` остаётся 63.
 
 ### Версия 64: аддитивные таблицы
 

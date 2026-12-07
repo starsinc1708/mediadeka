@@ -252,13 +252,16 @@ journal_mode = WAL;
 | Версия | Владелец | Изменение | Статус |
 | --- | --- | --- | --- |
 | 63 | `media.musicscope-scope` | `space_view` | implemented |
-| 64–66 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
+| 64–66 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed; SQL зафиксирован в ADR-014, не применён |
 | 67 | `media.personalization` | `listening_outbox` | proposed |
 | 68 | `media.madok-wave` | audio-дескрипторы, эмбеддинги, попытки анализа, события рекомендаций | proposed |
 
 Следующий незарезервированный номер — 69; номера 64–68 зарезервированы за
-указанными контрактами. Конкретная раскладка внутри 64–66 фиксируется ADR-014
-при реализации.
+указанными контрактами. Конкретная раскладка внутри 64–66 зафиксирована в
+ADR-014 как proposal: SQL версий 64, 65 и 66, порядок перестройки
+`catalog_entity`, backfill, флаги и rollback. В текущей `MIGRATIONS` этих
+версий и таблиц `identity_*` нет; доменные типы
+`app2/src/music/identity.rs` не пишут в БД до отдельного согласования.
 Изменение резервирования фиксируется здесь и в затронутой спецификации одним
 коммитом.
 

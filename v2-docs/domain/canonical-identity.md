@@ -9,6 +9,7 @@ sources:
   - app2/src/model/link.rs
   - app2/src/music.rs
   - app2/src/music/catalog_identity.rs
+  - app2/src/music/identity.rs
   - app2/src/music/artist.rs
   - app2/src/music/recording.rs
   - app2/src/music/sound.rs
@@ -187,6 +188,16 @@ pub(crate) enum IdentityVerdict {
 `#[serde(default, skip_serializing_if = ...)]`, чтобы старые снимки в
 `music_snapshot` читались без миграции JSON.
 
+Локально реализованная часть контракта находится в
+`app2/src/music/identity.rs`: перечисления выше, `IdentityClaim::new`,
+`normalize_mbid`, `normalize_isrc`, `normalize_upc`, `version_markers`,
+`assess`, `claims_from_page`, `recording_identity` и `release_identity`.
+`IdentitySubject` описывает пару для проверки без сети и читает существующие
+`MusicPage`/`PlaylistTrack`; `catalog_identity` остаётся владельцем `CatalogId`
+и привязок. Сохранения claims нет до миграции 64. Поля `MusicPage` пока не
+расширены: `IdentitySubject` извлекает recording MBID только из claims,
+которых в текущей модели нет.
+
 Область применения уровней:
 
 - `RecordingIdentity` не участвует в выборе издания.
@@ -342,9 +353,11 @@ cover, tribute
 
 ## Fixture matching rules
 
-Правила проверяются табличными fixture-тестами: один JSON на пару, без сети.
-Fixture содержит страницы в форме `MusicPage`/`PlaylistTrack` и ожидаемый
-вердикт по каждому уровню.
+Правила проверяются табличными fixture-тестами: без сети, по одной записи на
+пару. Реализованный набор — `app2/src/music/identity/fixtures/pairs.json`;
+каждый элемент содержит пару `left`/`right` и ожидаемый вердикт по каждому
+уровню. Fixture использует форму `IdentitySubject`, которая читает те же поля,
+что `MusicPage`/`PlaylistTrack`.
 
 ```text
 fixture: identity/<name>.json
@@ -522,6 +535,9 @@ audio analysis (`media.madok-wave`) перенесён на 68.
 - `app2/src/model.rs`, `app2/src/model/page.rs`, `app2/src/model/playlist.rs`
 - `app2/src/music.rs`
 - `app2/src/music/catalog_identity.rs`
+- `app2/src/music/identity.rs`
+- `app2/src/music/identity/tests.rs`
+- `app2/src/music/identity/fixtures/pairs.json`
 - `app2/src/music/artist.rs`
 - `app2/src/music/links/musicbrainz.rs`
 - `app2/src/music/service.rs`
@@ -546,8 +562,8 @@ audio analysis (`media.madok-wave`) перенесён на 68.
   профилей и длительность перестройки в миграции 65.
 - Порог и калибровка AcoustID score.
 - Фактическая блокировка текущего User-Agent без контакта.
-- `cargo xtask quality --docs`/`--comments` и любые сборки не запускались по
-  условиям задачи.
+- Живые ответы MusicBrainz, запись `media[].tracks[].recording.id`,
+  release-group и merge-редиректы: реальные запросы не выполнялись.
 - Независимое ревью TIM-55 не выполнялось: документ подготовлен Architect и
   требует отдельного Reviewer до реализации.
 
@@ -580,4 +596,7 @@ audio analysis (`media.madok-wave`) перенесён на 68.
   `NewerVersion`.
 - Официальные страницы MusicBrainz (ISRC, Rate Limiting) прочитаны
   2026-12-06.
-- Сборки, тесты и Quality Gates не запускались.
+- TIM-73: `cargo test --lib --features capture,embedded-dxbc music::identity`
+  — 8 passed; `cargo fmt --all -- --check`; `cargo xtask quality
+  --docs --comments` — 66 документов, комментариев нет. Полный CI, живая сеть
+  и независимое ревью не выполнялись.

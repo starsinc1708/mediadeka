@@ -1,0 +1,149 @@
+[
+  {
+    "name": "isrc_hyphens_confirm_recording",
+    "left": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "isrc": "US-ABC-24-00123"},
+    "right": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "isrc": "USABC2400123"},
+    "expected": {"recording": "same", "release": "not_checked", "release_group": "not_checked", "link": "created", "state": "confirmed"}
+  },
+  {
+    "name": "isrc_with_live_version_is_not_the_same_recording",
+    "left": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "version": "Live", "isrc": "US-ABC-24-00123"},
+    "right": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "isrc": "US-ABC-24-00123"},
+    "expected": {"recording": "different", "release": "not_checked", "release_group": "not_checked", "link": "not_created", "state": "candidate"}
+  },
+  {
+    "name": "equal_recording_mbid_with_two_isrcs_keeps_both_claims",
+    "left": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "isrc": "USABC2400123", "claims": [{"scheme": "recording_mbid", "value": "11111111-1111-4111-8111-111111111111"}]},
+    "right": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "isrc": "USABC2400124", "claims": [{"scheme": "recording_mbid", "value": "11111111-1111-4111-8111-111111111111"}]},
+    "expected": {"recording": "same", "release": "not_checked", "release_group": "not_checked", "link": "not_created", "state": "conflict"}
+  },
+  {
+    "name": "different_recording_mbids_are_not_merged_by_metadata",
+    "left": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "claims": [{"scheme": "recording_mbid", "value": "11111111-1111-4111-8111-111111111111"}]},
+    "right": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "claims": [{"scheme": "recording_mbid", "value": "22222222-2222-4222-8222-222222222222"}]},
+    "expected": {"recording": "different", "release": "not_checked", "release_group": "not_checked", "link": "not_created", "state": "candidate"}
+  },
+  {
+    "name": "missing_duration_without_strong_evidence_is_not_checked",
+    "left": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182},
+    "right": {"kind": "track", "title": "Song", "artists": ["Artist"]},
+    "expected": {"recording": "not_checked", "release": "not_checked", "release_group": "not_checked", "link": "not_created", "state": "candidate"}
+  },
+  {
+    "name": "equal_release_mbid_with_different_track_count_conflicts",
+    "left": {"kind": "album", "title": "Album", "artists": ["Artist"], "release_mbid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "track_count": 13},
+    "right": {"kind": "album", "title": "Album", "artists": ["Artist"], "release_mbid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "track_count": 12},
+    "expected": {"recording": "not_checked", "release": "different", "release_group": "not_checked", "link": "not_created", "state": "conflict"}
+  },
+  {
+    "name": "equal_release_mbid_groups_localized_titles",
+    "left": {"kind": "album", "title": "Альбом", "artists": ["Artist"], "release_mbid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "track_count": 2},
+    "right": {"kind": "album", "title": "Album", "artists": ["Artist"], "release_mbid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "track_count": 2},
+    "expected": {"recording": "not_checked", "release": "same", "release_group": "not_checked", "link": "created", "state": "confirmed"}
+  },
+  {
+    "name": "release_group_groups_but_does_not_merge_deluxe",
+    "left": {"kind": "album", "title": "Album", "artists": ["Artist"], "version": "Deluxe Edition", "release_group_mbid": "cccccccc-cccc-4ccc-8ccc-cccccccccccc"},
+    "right": {"kind": "album", "title": "Album", "artists": ["Artist"], "release_group_mbid": "cccccccc-cccc-4ccc-8ccc-cccccccccccc"},
+    "expected": {"recording": "not_checked", "release": "different", "release_group": "same", "link": "not_created", "state": "confirmed"}
+  },
+  {
+    "name": "equal_upc_and_ordered_tracklist_confirm_release",
+    "left": {"kind": "album", "title": "Album", "artists": ["Artist"], "barcode": "886443927087", "track_count": 13, "tracks": [
+      {"title": "Track 01", "artist": "Artist", "duration": 180},
+      {"title": "Track 02", "artist": "Artist", "duration": 181},
+      {"title": "Track 03", "artist": "Artist", "duration": 182},
+      {"title": "Track 04", "artist": "Artist", "duration": 183},
+      {"title": "Track 05", "artist": "Artist", "duration": 184},
+      {"title": "Track 06", "artist": "Artist", "duration": 185},
+      {"title": "Track 07", "artist": "Artist", "duration": 186},
+      {"title": "Track 08", "artist": "Artist", "duration": 187},
+      {"title": "Track 09", "artist": "Artist", "duration": 188},
+      {"title": "Track 10", "artist": "Artist", "duration": 189},
+      {"title": "Track 11", "artist": "Artist", "duration": 190},
+      {"title": "Track 12", "artist": "Artist", "duration": 191},
+      {"title": "Track 13", "artist": "Artist", "duration": 192}
+    ]},
+    "right": {"kind": "album", "title": "Album", "artists": ["Artist"], "barcode": "886443927087", "track_count": 13, "tracks": [
+      {"title": "Track 01", "artist": "Artist", "duration": 180},
+      {"title": "Track 02", "artist": "Artist", "duration": 181},
+      {"title": "Track 03", "artist": "Artist", "duration": 182},
+      {"title": "Track 04", "artist": "Artist", "duration": 183},
+      {"title": "Track 05", "artist": "Artist", "duration": 184},
+      {"title": "Track 06", "artist": "Artist", "duration": 185},
+      {"title": "Track 07", "artist": "Artist", "duration": 186},
+      {"title": "Track 08", "artist": "Artist", "duration": 187},
+      {"title": "Track 09", "artist": "Artist", "duration": 188},
+      {"title": "Track 10", "artist": "Artist", "duration": 189},
+      {"title": "Track 11", "artist": "Artist", "duration": 190},
+      {"title": "Track 12", "artist": "Artist", "duration": 191},
+      {"title": "Track 13", "artist": "Artist", "duration": 192}
+    ]},
+    "expected": {"recording": "not_checked", "release": "same", "release_group": "not_checked", "link": "created", "state": "confirmed"}
+  },
+  {
+    "name": "equal_upc_with_reordered_tracklist_is_not_the_same_release",
+    "left": {"kind": "album", "title": "Album", "artists": ["Artist"], "barcode": "886443927087", "track_count": 3, "tracks": [
+      {"title": "Track 01", "artist": "Artist", "duration": 180},
+      {"title": "Track 02", "artist": "Artist", "duration": 181},
+      {"title": "Track 03", "artist": "Artist", "duration": 182}
+    ]},
+    "right": {"kind": "album", "title": "Album", "artists": ["Artist"], "barcode": "886443927087", "track_count": 3, "tracks": [
+      {"title": "Track 02", "artist": "Artist", "duration": 181},
+      {"title": "Track 01", "artist": "Artist", "duration": 180},
+      {"title": "Track 03", "artist": "Artist", "duration": 182}
+    ]},
+    "expected": {"recording": "not_checked", "release": "different", "release_group": "not_checked", "link": "not_created", "state": "candidate"}
+  },
+  {
+    "name": "artist_mbid_case_is_ignored",
+    "left": {"kind": "artist", "title": "Artist", "claims": [{"scheme": "artist_mbid", "value": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}]},
+    "right": {"kind": "artist", "title": "Artist", "claims": [{"scheme": "artist_mbid", "value": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"}]},
+    "expected": {"artist": "same", "recording": "not_checked", "release": "not_checked", "release_group": "not_checked", "link": "created", "state": "confirmed"}
+  },
+  {
+    "name": "one_url_with_two_release_mbids_is_ambiguous",
+    "left": {"kind": "album", "title": "Album", "artists": ["Artist"], "claims": [
+      {"scheme": "release_mbid", "value": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},
+      {"scheme": "release_mbid", "value": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}
+    ]},
+    "right": {"kind": "album", "title": "Album", "artists": ["Artist"], "release_mbid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},
+    "expected": {"recording": "not_checked", "release": "ambiguous", "release_group": "not_checked", "link": "not_created", "state": "ambiguous"}
+  },
+  {
+    "name": "fingerprint_alone_does_not_confirm_recording",
+    "left": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "fingerprint": 0.97},
+    "right": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "claims": [{"scheme": "recording_mbid", "value": "11111111-1111-4111-8111-111111111111"}]},
+    "expected": {"recording": "not_checked", "release": "not_checked", "release_group": "not_checked", "link": "not_created", "state": "candidate"}
+  },
+  {
+    "name": "remaster_marker_without_the_other_side_is_not_checked",
+    "left": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "version": "Remastered 2011"},
+    "right": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182},
+    "expected": {"recording": "not_checked", "release": "not_checked", "release_group": "not_checked", "link": "not_created", "state": "candidate"}
+  },
+  {
+    "name": "clean_and_explicit_with_equal_isrc_conflict",
+    "left": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "version": "Clean", "isrc": "USABC2400123"},
+    "right": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "version": "Explicit", "isrc": "USABC2400123"},
+    "expected": {"recording": "different", "release": "not_checked", "release_group": "not_checked", "link": "not_created", "state": "conflict"}
+  },
+  {
+    "name": "same_numeric_id_in_two_profiles_is_not_enough",
+    "left": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "isrc": "USABC2400123", "profile_scope": "profile-a"},
+    "right": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "isrc": "USABC2400124", "profile_scope": "profile-b"},
+    "expected": {"recording": "different", "release": "not_checked", "release_group": "not_checked", "link": "not_created", "state": "candidate"}
+  },
+  {
+    "name": "same_recording_mbid_across_profiles_keeps_bindings_separate",
+    "left": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "recording_mbid": "11111111-1111-4111-8111-111111111111", "profile_scope": "profile-a"},
+    "right": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "recording_mbid": "11111111-1111-4111-8111-111111111111", "profile_scope": "profile-b"},
+    "expected": {"recording": "same", "release": "not_checked", "release_group": "not_checked", "link": "not_created", "state": "confirmed"}
+  },
+  {
+    "name": "same_release_track_position_can_hold_a_different_recording",
+    "left": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "release_track_mbid": "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "claims": [{"scheme": "recording_mbid", "value": "11111111-1111-4111-8111-111111111111"}]},
+    "right": {"kind": "track", "title": "Song", "artists": ["Artist"], "duration": 182, "release_track_mbid": "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "claims": [{"scheme": "recording_mbid", "value": "22222222-2222-4222-8222-222222222222"}]},
+    "expected": {"recording": "different", "release": "not_checked", "release_group": "not_checked", "link": "not_created", "state": "candidate"}
+  }
+]
