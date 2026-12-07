@@ -201,8 +201,6 @@ flowchart TD
     recommendations --> database
     recommendations --> executors
     recommendations --> tasteProfile
-    tasteProfile --> listeningHistory
-    tasteProfile --> database
     musicScope --> model
     musicScope --> provider
     musicScope --> navigation

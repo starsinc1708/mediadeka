@@ -323,3 +323,149 @@ fn cold_start_uses_the_recording_key_when_the_candidate_has_no_id() {
     assert_eq!(fallback.len(), 1);
     assert_eq!(fallback[0].id, "recording-a");
 }
+
+#[test]
+fn skip_and_hide_do_not_lower_genre_affinity() {
+    let mixed = vec![
+        with_genres(play("good", "A"), &["Rock"]),
+        with_genres(skip("skipped", "B"), &["Rock"]),
+        with_genres(hide("hidden", "C"), &["Rock"]),
+    ];
+    let profile = TasteProfile::build(&mixed, NOW);
+    let rock = profile.genre("rock").unwrap();
+    assert!(rock.score > 0.0);
+    assert_eq!(rock.events, 1);
+
+    let negative_only = vec![
+        with_genres(skip("skipped", "B"), &["Rock"]),
+        with_genres(hide("hidden", "C"), &["Rock"]),
+    ];
+    let profile = TasteProfile::build(&negative_only, NOW);
+    assert!(profile.genre("rock").is_none());
+}
+
+#[test]
+fn genre_shelf_excludes_known_recordings() {
+    let profile = TasteProfile::build(&[with_genres(play("known", "Alpha"), &["Rock"])], NOW);
+    let pool = vec![
+        genre_candidate("known", "Alpha", &["Rock"]),
+        genre_candidate("new", "Gamma", &["Rock"]),
+    ];
+    let recommendations = recommend(&profile, &pool, Shelf::Genre, 10);
+    assert_eq!(ids(&recommendations), ["new"]);
+}
+
+#[test]
+fn duplicate_ids_keep_the_best_score_when_not_adjacent() {
+    let events = vec![
+        with_genres(play("a1", "A"), &["Rock"]),
+        with_genres(play("a2", "A"), &["Rock"]),
+        with_genres(play("a3", "A"), &["Rock"]),
+        with_genres(play("b1", "B"), &["Rock"]),
+    ];
+    let profile = TasteProfile::build(&events, NOW);
+    let pool = vec![
+        genre_candidate("dup", "B", &["Rock"]),
+        genre_candidate("other", "A", &["Rock"]),
+        genre_candidate("dup", "A", &["Rock"]),
+    ];
+    let recommendations = recommend(&profile, &pool, Shelf::Genre, 10);
+    assert_eq!(ids(&recommendations), ["dup", "other"]);
+    assert!(
+        recommendations[0]
+            .reasons
+            .contains(&Reason::KnownArtist("A".to_owned()))
+    );
+}
+
+#[test]
+fn a_negative_artist_is_excluded_even_with_a_positive_genre() {
+    let events = vec![
+        with_genres(play("good", "Good"), &["Rock"]),
+        with_genres(play("bad-play", "Bad"), &["Rock"]),
+        with_genres(skip("bad-skip", "Bad"), &["Rock"]),
+    ];
+    let profile = TasteProfile::build(&events, NOW);
+    assert!(profile.artist("bad").unwrap().score < 0.0);
+    assert!(profile.genre("rock").unwrap().score > 0.0);
+
+    let pool = vec![
+        genre_candidate("good-new", "Good", &["Rock"]),
+        genre_candidate("bad-new", "Bad", &["Rock"]),
+    ];
+    let recommendations = recommend(&profile, &pool, Shelf::Genre, 10);
+    assert_eq!(ids(&recommendations), ["good-new"]);
+}
+
+#[test]
+fn equal_time_and_key_events_are_permutation_invariant() {
+    let play_upper = play("same", "Artist");
+    let like_event = like("same", "Artist");
+    let mut play_lower = play("same", "artist");
+    play_lower.listened_ms = Some(10);
+    play_lower.duration_ms = Some(100);
+    let events = vec![play_upper, like_event, play_lower];
+    let expected = TasteProfile::build(&events, NOW);
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let reordered = order
+            .iter()
+            .map(|&index| events[index].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(TasteProfile::build(&reordered, NOW), expected);
+    }
+}
+
+#[test]
+fn prefer_artist_raises_affinity_without_a_play() {
+    let profile = TasteProfile::build(
+        &[
+            play("p", "A"),
+            event(TasteEventKind::PreferArtist, "pref", "B"),
+        ],
+        NOW,
+    );
+    assert!(profile.artist("b").unwrap().score > profile.artist("a").unwrap().score);
+    assert_eq!(profile.artist("b").unwrap().plays, 0);
+}
+
+#[test]
+fn zero_limit_returns_empty_results() {
+    let profile = TasteProfile::build(&[play("r", "A")], NOW);
+    let pool = vec![candidate("r", "A")];
+    assert!(recommend(&profile, &pool, Shelf::Repeat, 0).is_empty());
+    assert!(cold_start(&pool, 0).is_empty());
+}
+
+#[test]
+fn zero_duration_is_treated_as_an_unknown_short_play() {
+    let mut broken = play("r", "A");
+    broken.listened_ms = Some(10);
+    broken.duration_ms = Some(0);
+    let profile = TasteProfile::build(&[broken], NOW);
+    assert_eq!(profile.recording("r").unwrap().plays, 0);
+    assert!(profile.artist("a").unwrap().score < 0.05);
+}
+
+#[test]
+fn a_skipped_recording_is_not_a_discovery_candidate() {
+    let mut events = (0..10)
+        .map(|index| play(&format!("r{index}"), if index % 2 == 0 { "A" } else { "B" }))
+        .collect::<Vec<_>>();
+    events.push(skip("skipped", "C"));
+    events.push(play("c1", "C"));
+    events.push(play("c2", "C"));
+    let profile = TasteProfile::build(&events, NOW);
+    assert_eq!(profile.recording("skipped").unwrap().skips, 1);
+    assert!(profile.artist("c").unwrap().score > 0.0);
+
+    let pool = vec![candidate("skipped", "C"), candidate("new-c", "C")];
+    let recommendations = recommend(&profile, &pool, Shelf::Discovery, 10);
+    assert!(!ids(&recommendations).contains(&"skipped"));
+}

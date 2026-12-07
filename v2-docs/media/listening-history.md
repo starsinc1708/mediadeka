@@ -17,7 +17,6 @@ depends_on:
   - runtime.executors
 used_by:
   - media.smart-playlists
-  - media.taste-profile
   - decision.listening-statistics-scope
   - runtime.graceful-shutdown
   - quality.testing-strategy
