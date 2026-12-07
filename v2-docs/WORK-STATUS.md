@@ -61,7 +61,7 @@ merge-коммитами `71c9fd86` и `70b32ecc`. Конфликты `INDEX`, `
 
 | Направление | Linear | Ветка / worktree | Состояние | Открытый остаток |
 | --- | --- | --- | --- | --- |
-| MusicScope | TIM-67 → TIM-68/69/70 | `task/TIM-67-space-completion` · `wave-musicscope` | In Review; код и миграции 64/65 влиты, ревью APPROVED | Нативная оконная приёмка переключения источника, рестарта и фильтра журнала — NOT VERIFIED |
+| MusicScope | TIM-67 → TIM-68/69/70 | `task/TIM-67-space-completion` · `wave-musicscope` | In Review; код и миграции 64/65 влиты, ревью APPROVED; источник сохраняется при смене вкладки (`d5d5ac43`) | Нативная оконная приёмка переключения источника, рестарта и фильтра журнала — NOT VERIFIED |
 | GUI | TIM-50 → TIM-62 | `task/TIM-50-space-ux-completion` · `wave-gui` | In Review; дизайн-контракт влит | Финальная визуальная приёмка в TIM-62 |
 | ListenBrainz | TIM-71, TIM-72 | `task/TIM-71-72-listenbrainz` · `wave-listenbrainz` | TIM-71 In Review, TIM-72 Done | Живой сервис — NOT VERIFIED; durable executor и UI согласия — follow-up |
 | MusicBrainz | TIM-73 | `task/TIM-73-canonical-identity` · `wave-musicbrainz` | In Review; локальный слой и тесты влиты | UI Ambiguous/Conflict, album-page ReleaseTrackMbid (миграция 66), живой MusicBrainz |
@@ -146,7 +146,7 @@ feature `capture`, Windows x64.
 | --- | --- | --- |
 | Форматирование | `cargo fmt --all --check` | pass |
 | Clippy | `cargo clippy --all-targets --locked --features capture -- -D warnings` | pass |
-| Библиотечные тесты | `cargo test --locked --features capture --lib` | **1001 passed, 164 ignored** |
+| Библиотечные тесты | `cargo test --locked --features capture --lib` | **1002 passed, 164 ignored** |
 | Storage/migrations | `cargo test --locked --features capture --lib storage::tests` | 21 passed, 2 ignored |
 | Space view | `cargo test --locked --features capture --lib storage::space_view` | 7 passed |
 | Identity | `cargo test --locked --features capture --lib music::identity` | 11 passed |
@@ -167,6 +167,23 @@ feature `capture`, Windows x64.
 этой ветки в `main`; локальные проверки выше относятся к итоговому дереву до
 push. Нативные прогоны, требующие рабочего аудиовыхода, GUI-сессии или
 оборудования, остаются NOT VERIFIED и не выдаются за PASS.
+
+## Замечания независимого ревью
+
+Неблокирующие остатки, зафиксированные для следующих задач:
+
+- History-фильтр использует `Role::CheckBox` для одиночного выбора, а element id
+  и подпись не различают профили одного провайдера; добавить radio-семантику и
+  profile id в TIM-67/TIM-143.
+- Durable outbox и миграция 69 остаются моделью; неудачная отправка после
+  постановки в очередь не повторяется — TIM-71.
+- `music::identity` и `taste` собраны и покрыты тестами, но не подключены к
+  продуктовым путям; подключение — TIM-73/TIM-83/TIM-142.
+- Contrast-тест покрывает 4 из 8 фиксированных палитр; `Auto`-акцент из
+  обложки не ограничен порогом — отдельная проверка в TIM-31/визуальной
+  приёмке.
+- Запись `space_selection` при занятой БД не повторяется; значение исправляется
+  только при следующем явном выборе источника — низкий риск, TIM-67.
 
 ## Следующие задачи
 
