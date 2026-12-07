@@ -25,6 +25,9 @@ pub fn seed_soloist_startup_capture(profile: &std::path::Path) -> gpui::Result<(
     Ok(())
 }
 
+#[cfg(all(feature = "capture", windows))]
+pub use ui::{seed_local_search_capture, seed_video_folder_capture};
+
 pub use ui::{application, open_main_window, run_desktop};
 
 pub fn run_profile_backup_cli() -> Option<i32> {

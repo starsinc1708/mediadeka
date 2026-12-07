@@ -32,6 +32,9 @@ mod tests;
 
 pub(in crate::ui) use library::VideoLibrary;
 
+#[cfg(all(feature = "capture", windows))]
+pub use library::seed_video_folder_capture;
+
 const STATE_POLL: Duration = Duration::from_millis(80);
 
 #[derive(Default)]
