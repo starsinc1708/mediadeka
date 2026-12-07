@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::music::normalized;
 
@@ -48,6 +48,47 @@ impl TasteEvent {
     }
 }
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct EventSortKey {
+    at: i64,
+    recording: String,
+    kind: u8,
+    title: String,
+    artist: String,
+    artists: Vec<String>,
+    genres: Vec<String>,
+    listened_ms: Option<u64>,
+    duration_ms: Option<u64>,
+}
+
+fn event_sort_key(event: &TasteEvent) -> EventSortKey {
+    let mut artists = event.artists.clone();
+    artists.sort();
+    let mut genres = event.genres.clone();
+    genres.sort();
+    EventSortKey {
+        at: event.at,
+        recording: event.recording_key(),
+        kind: kind_rank(event.kind),
+        title: event.title.clone(),
+        artist: event.artist.clone(),
+        artists,
+        genres,
+        listened_ms: event.listened_ms,
+        duration_ms: event.duration_ms,
+    }
+}
+
+fn kind_rank(kind: TasteEventKind) -> u8 {
+    match kind {
+        TasteEventKind::Play => 0,
+        TasteEventKind::Like => 1,
+        TasteEventKind::Skip => 2,
+        TasteEventKind::Hide => 3,
+        TasteEventKind::PreferArtist => 4,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ArtistAffinity {
     pub key: String,
@@ -74,6 +115,7 @@ pub(crate) struct RecordingAffinity {
     pub artist: String,
     pub score: f32,
     pub plays: u32,
+    pub skips: u32,
     pub liked: bool,
     pub hidden: bool,
 }
@@ -135,12 +177,7 @@ pub(crate) struct Recommendation {
 impl TasteProfile {
     pub(crate) fn build(events: &[TasteEvent], now: i64) -> Self {
         let mut ordered = events.iter().collect::<Vec<_>>();
-        ordered.sort_by(|left, right| {
-            left.at
-                .cmp(&right.at)
-                .then_with(|| left.recording_key().cmp(&right.recording_key()))
-                .then_with(|| normalized(&left.artist).cmp(&normalized(&right.artist)))
-        });
+        ordered.sort_by_cached_key(|event| event_sort_key(event));
 
         let mut artists = BTreeMap::<String, ArtistAggregate>::new();
         let mut genres = BTreeMap::<String, GenreAggregate>::new();
@@ -170,13 +207,13 @@ impl TasteProfile {
                     TasteEventKind::Play | TasteEventKind::PreferArtist => {}
                 }
             }
-            for (genre_key, name) in &genre_names {
-                let genre = genres.entry(genre_key.clone()).or_default();
-                if genre.name.is_empty() {
-                    genre.name.clone_from(name);
-                }
-                genre.score += weight * genre_share;
-                if weight > 0.0 {
+            if weight > 0.0 {
+                for (genre_key, name) in &genre_names {
+                    let genre = genres.entry(genre_key.clone()).or_default();
+                    if genre.name.is_empty() {
+                        genre.name.clone_from(name);
+                    }
+                    genre.score += weight * genre_share;
                     genre.events += 1;
                 }
             }
@@ -194,8 +231,9 @@ impl TasteProfile {
             match event.kind {
                 TasteEventKind::Play if completed => recording.plays += 1,
                 TasteEventKind::Like => recording.liked = true,
+                TasteEventKind::Skip => recording.skips += 1,
                 TasteEventKind::Hide => recording.hidden = true,
-                TasteEventKind::Play | TasteEventKind::Skip | TasteEventKind::PreferArtist => {}
+                TasteEventKind::Play | TasteEventKind::PreferArtist => {}
             }
         }
 
@@ -245,6 +283,7 @@ impl TasteProfile {
                 artist: recording.artist,
                 score: affinity(recording.score),
                 plays: recording.plays,
+                skips: recording.skips,
                 liked: recording.liked,
                 hidden: recording.hidden,
             })
@@ -327,11 +366,15 @@ pub(crate) fn recommend(
             let evaluation = evaluate(profile, candidate, &key);
             let selected = match shelf {
                 Shelf::SimilarArtists => evaluation.similar_artist && !evaluation.known_recording,
-                Shelf::Genre => evaluation.genre_match,
+                Shelf::Genre => evaluation.genre_match && !evaluation.known_recording,
                 Shelf::Repeat => evaluation.repeat,
                 Shelf::Discovery => evaluation.discovery,
             };
-            if !selected || evaluation.hidden || evaluation.score <= 0.0 {
+            if !selected
+                || evaluation.hidden
+                || evaluation.negative_artist
+                || evaluation.score <= 0.0
+            {
                 return None;
             }
             let mut reasons = evaluation.reasons;
@@ -349,8 +392,10 @@ pub(crate) fn recommend(
             .score
             .total_cmp(&left.score)
             .then_with(|| left.id.cmp(&right.id))
+            .then_with(|| left.reasons.cmp(&right.reasons))
     });
-    recommendations.dedup_by(|left, right| left.id == right.id);
+    let mut seen = BTreeSet::new();
+    recommendations.retain(|recommendation| seen.insert(recommendation.id.clone()));
     recommendations.truncate(limit);
     recommendations
 }
@@ -371,7 +416,8 @@ pub(crate) fn cold_start(pool: &[Candidate], limit: usize) -> Vec<Recommendation
         })
         .collect::<Vec<_>>();
     recommendations.sort_by(|left, right| left.id.cmp(&right.id));
-    recommendations.dedup_by(|left, right| left.id == right.id);
+    let mut seen = BTreeSet::new();
+    recommendations.retain(|recommendation| seen.insert(recommendation.id.clone()));
     recommendations.truncate(limit);
     recommendations
 }
@@ -399,6 +445,7 @@ struct RecordingAggregate {
     artist: String,
     score: f32,
     plays: u32,
+    skips: u32,
     liked: bool,
     hidden: bool,
 }
@@ -408,6 +455,7 @@ struct Evaluation {
     score: f32,
     reasons: Vec<Reason>,
     known_artist: bool,
+    negative_artist: bool,
     similar_artist: bool,
     genre_match: bool,
     repeat: bool,
@@ -431,6 +479,8 @@ fn evaluate(profile: &TasteProfile, candidate: &Candidate, key: &str) -> Evaluat
                 } else {
                     evaluation.reasons.push(Reason::KnownArtist(name.clone()));
                 }
+            } else if artist.score < 0.0 {
+                evaluation.negative_artist = true;
             }
         }
         if let Some(relations) = profile.similar.get(artist_key) {
@@ -456,7 +506,7 @@ fn evaluate(profile: &TasteProfile, candidate: &Candidate, key: &str) -> Evaluat
     if !key.is_empty()
         && let Some(recording) = profile.recording(key)
     {
-        evaluation.known_recording = recording.plays > 0 || recording.liked;
+        evaluation.known_recording = recording.plays > 0 || recording.skips > 0 || recording.liked;
         if recording.hidden {
             evaluation.hidden = true;
             evaluation.score -= HIDDEN_PENALTY;
@@ -610,15 +660,16 @@ fn event_weight(event: &TasteEvent, now: i64) -> (f32, bool) {
 
 fn play_weight(event: &TasteEvent) -> (f32, bool) {
     match (event.listened_ms, event.duration_ms) {
-        (Some(listened), Some(duration)) if duration > 0 => {
+        (_, Some(0)) => (PLAY_WEIGHT * 0.1, false),
+        (Some(listened), Some(duration)) => {
             let completion = (listened as f32 / duration as f32).clamp(0.0, 1.0);
             if completion >= 0.5 {
-                (PLAY_WEIGHT * completion.max(0.25), true)
+                (PLAY_WEIGHT * completion, true)
             } else {
                 (PLAY_WEIGHT * 0.1, false)
             }
         }
-        _ => (PLAY_WEIGHT, true),
+        (None, _) | (_, None) => (PLAY_WEIGHT, true),
     }
 }
 
