@@ -62,6 +62,10 @@ DPI, состояния, кадры и деревья доступности н�
 | Target | `app2\target` |
 | Feature flags | `--features capture` |
 | Бинарь | `app2\target\debug\examples\capture-window.exe` |
+| SHA-256 бинаря | `50fe5202635a72f006d332a475ae6d4bb388261c8449e4c01fad2d556216592d` |
+| Размер | 104 319 488 байт |
+| Состояние дерева | чистое; коммит `5edaf147` |
+| Provenance | `app2\target\acceptance\wave-2026-12-07b\artifact-provenance.json`; `binaryNotOlderThanCommit = false`, поэтому клетка `PARTIAL` |
 | Команда | `capture-window --home app2\target\acceptance\wave-2026-12-07b\combined combined-1920` |
 | Окна | 1920×1080, 800×400, 800×400 @ 150% (1200×600 px) |
 | Результат | PARTIAL: PNG и парные A11y JSON сняты; `report.json` и `artifact-provenance.json` не созданы, поэтому клетка не `PASS` |
