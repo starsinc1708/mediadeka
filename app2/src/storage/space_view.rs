@@ -14,6 +14,15 @@ pub(super) const MIGRATION: &str = "CREATE TABLE space_view (
     PRIMARY KEY (scope_kind, provider, profile_id, tab)
 ) STRICT;";
 
+pub(super) const SELECTION_MIGRATION: &str = "CREATE TABLE space_selection (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    scope_kind TEXT NOT NULL CHECK (scope_kind IN ('all', 'local', 'profile')),
+    provider TEXT NOT NULL,
+    profile_id TEXT NOT NULL,
+    CHECK ((scope_kind IN ('all', 'local') AND provider = '' AND profile_id = '') OR
+           (scope_kind = 'profile' AND provider <> '' AND profile_id <> ''))
+) STRICT;";
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum SpaceKind {
@@ -28,6 +37,15 @@ impl SpaceKind {
             Self::All => "all",
             Self::Local => "local",
             Self::Profile => "profile",
+        }
+    }
+
+    pub(super) fn parse(value: &str) -> Option<Self> {
+        match value {
+            "all" => Some(Self::All),
+            "local" => Some(Self::Local),
+            "profile" => Some(Self::Profile),
+            _ => None,
         }
     }
 }
@@ -94,6 +112,81 @@ impl Store {
         connection.execute(
             "DELETE FROM space_view
              WHERE scope_kind = 'profile' AND provider = ?1 AND profile_id = ?2",
+            params![provider, profile_id],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn space_selection(&self) -> Result<Option<(SpaceKind, String, String)>> {
+        let row = self
+            .connect()?
+            .query_row(
+                "SELECT scope_kind, provider, profile_id FROM space_selection WHERE id = 1",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        row.map(|(kind, provider, profile_id)| {
+            SpaceKind::parse(&kind)
+                .map(|kind| (kind, provider, profile_id))
+                .ok_or(StoreError::InvalidData)
+        })
+        .transpose()
+    }
+
+    pub(crate) fn save_space_selection(
+        &self,
+        kind: SpaceKind,
+        provider: &str,
+        profile_id: &str,
+    ) -> Result<()> {
+        if !valid_key(kind, provider, profile_id) {
+            return Err(StoreError::InvalidData);
+        }
+        let connection = self.connect()?;
+        let transaction = connection.unchecked_transaction()?;
+        Self::save_space_selection_in(&transaction, kind, provider, profile_id)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub(super) fn save_space_selection_in(
+        connection: &Connection,
+        kind: SpaceKind,
+        provider: &str,
+        profile_id: &str,
+    ) -> Result<()> {
+        if !valid_key(kind, provider, profile_id) {
+            return Err(StoreError::InvalidData);
+        }
+        connection.execute(
+            "INSERT INTO space_selection(id, scope_kind, provider, profile_id)
+             VALUES(1, ?1, ?2, ?3)
+             ON CONFLICT(id) DO UPDATE
+             SET scope_kind = excluded.scope_kind,
+                 provider = excluded.provider,
+                 profile_id = excluded.profile_id",
+            params![kind.as_str(), provider, profile_id],
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn reset_space_selection_for_account_in(
+        connection: &Connection,
+        provider: &str,
+        profile_id: &str,
+    ) -> Result<()> {
+        connection.execute(
+            "UPDATE space_selection
+             SET scope_kind = 'all', provider = '', profile_id = ''
+             WHERE id = 1 AND scope_kind = 'profile'
+               AND provider = ?1 AND profile_id = ?2",
             params![provider, profile_id],
         )?;
         Ok(())
@@ -261,6 +354,97 @@ mod tests {
                 .space_view(SpaceKind::Local, "", "", "history")
                 .unwrap(),
             None
+        );
+    }
+
+    #[test]
+    fn space_selection_round_trips_as_a_single_row() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        assert_eq!(store.space_selection().unwrap(), None);
+
+        store
+            .save_space_selection(SpaceKind::Local, "", "")
+            .unwrap();
+        assert_eq!(
+            store.space_selection().unwrap(),
+            Some((SpaceKind::Local, String::new(), String::new()))
+        );
+
+        store
+            .save_space_selection(SpaceKind::Profile, "jellyfin", "first")
+            .unwrap();
+        assert_eq!(
+            store.space_selection().unwrap(),
+            Some((SpaceKind::Profile, "jellyfin".into(), "first".into()))
+        );
+        let rows: i64 = store
+            .connect()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM space_selection", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(rows, 1);
+
+        store.save_space_selection(SpaceKind::All, "", "").unwrap();
+        assert_eq!(
+            store.space_selection().unwrap(),
+            Some((SpaceKind::All, String::new(), String::new()))
+        );
+    }
+
+    #[test]
+    fn space_selection_rejects_keys_that_violate_the_check_rules() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        assert!(matches!(
+            store.save_space_selection(SpaceKind::Profile, "", "first"),
+            Err(StoreError::InvalidData)
+        ));
+        assert!(matches!(
+            store.save_space_selection(SpaceKind::Local, "spotify", ""),
+            Err(StoreError::InvalidData)
+        ));
+        let connection = store.connect().unwrap();
+        assert!(matches!(
+            Store::save_space_selection_in(&connection, SpaceKind::All, "", "profile"),
+            Err(StoreError::InvalidData)
+        ));
+        drop(connection);
+        assert_eq!(store.space_selection().unwrap(), None);
+    }
+
+    #[test]
+    fn disconnecting_the_selected_profile_falls_back_to_all() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        store
+            .save_space_selection(SpaceKind::Profile, "jellyfin", "first")
+            .unwrap();
+        let connection = store.connect().unwrap();
+        Store::reset_space_selection_for_account_in(&connection, "jellyfin", "second").unwrap();
+        drop(connection);
+        assert_eq!(
+            store.space_selection().unwrap(),
+            Some((SpaceKind::Profile, "jellyfin".into(), "first".into()))
+        );
+
+        let connection = store.connect().unwrap();
+        Store::reset_space_selection_for_account_in(&connection, "jellyfin", "first").unwrap();
+        drop(connection);
+        assert_eq!(
+            store.space_selection().unwrap(),
+            Some((SpaceKind::All, String::new(), String::new()))
+        );
+
+        store
+            .save_space_selection(SpaceKind::Local, "", "")
+            .unwrap();
+        let connection = store.connect().unwrap();
+        Store::reset_space_selection_for_account_in(&connection, "jellyfin", "first").unwrap();
+        drop(connection);
+        assert_eq!(
+            store.space_selection().unwrap(),
+            Some((SpaceKind::Local, String::new(), String::new()))
         );
     }
 }

@@ -2,17 +2,23 @@
 
 use crate::{tr, trf};
 
-use gpui::{AnyElement, Context, Div, FontWeight, Hsla, Role, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Div, FontWeight, Hsla, Role, Toggled, div, prelude::*, px, rgb};
 use guise::{Icon, IconName};
 
-use crate::ui::{
-    design_system::controls::{ControlState, ControlVariant},
-    fluid_glass::tokens,
-    labels::{calendar_date, play_count},
-    music::status,
+use crate::{
+    music::library::Scope,
+    ui::{
+        components::glass_control::Tone,
+        design_system::controls::{ControlState, ControlVariant},
+        fluid_glass::tokens,
+        labels::{calendar_date, play_count},
+        music::status,
+    },
 };
 
 use super::{Activate, HEADER_ITEMS, HistoryRow, MainView, Page, button};
+
+const SPACE_FILTER_ORDER: isize = 60;
 
 #[derive(Clone, Copy)]
 pub(super) struct RowStyle {
@@ -85,6 +91,20 @@ impl MainView {
 
     fn fluid_history_header(&self, compact: bool, secondary: Hsla, cx: &Context<Self>) -> Div {
         let history = &self.history;
+        let journal = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .when(!history.rows.is_empty(), |row| {
+                row.child(
+                    div()
+                        .text_color(secondary)
+                        .text_size(px(tokens::text::BODY))
+                        .child(play_count(history.rows.len() as u64)),
+                )
+            })
+            .child(div().flex_1())
+            .child(self.history_space_filter(cx));
         div()
             .w_full()
             .pt(px(if compact { 8. } else { 26. }))
@@ -112,14 +132,7 @@ impl MainView {
                     .as_ref()
                     .map(|error| status("history-error", trf!("history.read-error", error))),
             )
-            .when(!history.rows.is_empty(), |page| {
-                page.child(
-                    div()
-                        .text_color(secondary)
-                        .text_size(px(tokens::text::BODY))
-                        .child(play_count(history.rows.len() as u64)),
-                )
-            })
+            .child(journal)
             .when(history.rows.is_empty() && history.error.is_none(), |page| {
                 if history.loading {
                     page.child(crate::ui::components::content_state::loading_state(
@@ -156,6 +169,75 @@ impl MainView {
                     )
                 }
             })
+    }
+}
+
+impl MainView {
+    fn history_space_filter(&self, cx: &Context<Self>) -> AnyElement {
+        let selected = self.history.space().cloned();
+        let accounts = self
+            .state
+            .home_view()
+            .into_iter()
+            .flat_map(|(home, _)| &home.accounts);
+        let scopes: Vec<Option<Scope>> = [None, Some(Scope::Local)]
+            .into_iter()
+            .chain(accounts.map(|account| {
+                Some(Scope::Provider {
+                    provider: account.provider,
+                    profile: account.profile.id.clone(),
+                })
+            }))
+            .collect();
+        let controls = self.glass_controls(cx);
+        let mut row = div()
+            .id("history-space-filter")
+            .accessibility_id("history-space-filter")
+            .role(Role::Group)
+            .aria_label(tr!("history.journal"))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(4.));
+        for (index, scope) in scopes.into_iter().enumerate() {
+            let active = selected == scope;
+            let id = match &scope {
+                None => "history-space-all".to_owned(),
+                Some(Scope::Local) => "history-space-local".to_owned(),
+                Some(Scope::Provider { provider, .. }) => {
+                    format!("history-space-{}", provider.as_str())
+                }
+            };
+            let label = history_scope_label(scope.as_ref());
+            let target = scope;
+            let choice = button(id, label.clone(), SPACE_FILTER_ORDER + index as isize)
+                .role(Role::CheckBox)
+                .aria_toggled(Toggled::from(active))
+                .h(px(24.))
+                .px(px(10.))
+                .gap(px(6.))
+                .rounded(px(6.))
+                .text_size(px(11.))
+                .font_weight(FontWeight::MEDIUM);
+            row = row.child(
+                controls
+                    .paint(choice, if active { Tone::Selected } else { Tone::Quiet })
+                    .children(active.then_some("✓"))
+                    .child(label)
+                    .on_activate(cx.listener(move |view, _, _, cx| {
+                        view.change_history_space(target.clone(), cx);
+                    })),
+            );
+        }
+        row.into_any_element()
+    }
+}
+
+fn history_scope_label(scope: Option<&Scope>) -> String {
+    match scope {
+        None => tr!("action.all").to_owned(),
+        Some(Scope::Local) => tr!("library.on-computer").to_owned(),
+        Some(Scope::Provider { provider, .. }) => provider.display_name().to_owned(),
     }
 }
 

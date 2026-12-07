@@ -21,6 +21,9 @@ sources:
   - app2/src/ui/home/sources.rs
   - app2/src/ui/workspace/routes.rs
   - app2/src/ui/workspace/startup.rs
+  - app2/src/ui/history.rs
+  - app2/src/ui/history/jobs.rs
+  - app2/src/ui/history/fluid.rs
   - app2/src/ui/music.rs
   - app2/src/ui/music/collections.rs
   - app2/src/ui/music/collections/filters.rs
@@ -248,6 +251,7 @@ pub(crate) enum SpaceKind {
 | Идентичность каталога | `provider` + `profile_scope` + `identity_scope` | `catalog_binding` |
 | Владелец аудиокэша | `(provider, profile_id)` | `sound_cache_origin` |
 | Вид медиатеки | `(scope_kind, provider, profile_id, tab)` | `space_view` |
+| Последний выбранный источник | одна строка | `space_selection` |
 | Последний маршрут | одна строка, без пространства | `workspace_route` |
 
 Правила:
@@ -260,8 +264,13 @@ pub(crate) enum SpaceKind {
 - Межсеансовый вид хранится в `space_view` по ключу `(scope_kind, provider,
   profile_id, tab)`. Payload — JSON `SpaceView`: `query`, `sort`,
   `downloaded`, `group`. `sources`, позиция прокрутки и очередь в payload не
-  входят. Последний выбранный источник после перезапуска не
-  восстанавливается.
+  входят.
+- Последний выбранный источник хранится отдельно в `space_selection` одной
+  строкой по тем же CHECK-правилам, что `space_view`. Выбор сохраняется при
+  смене источника и в общем пути сохранения `Route` при закрытии приложения,
+  читается при запуске до чтения `space_view` и применяется к первому открытию
+  медиатеки. Отключение профиля, на который указывает выбор, сбрасывает его на
+  `All` в транзакции отключения.
 - Вид сохраняется при уходе с вкладки или маршрута, при смене источника и в
   общем пути сохранения `Route` при закрытии приложения. Запись проходит через
   `LocalChange::SpaceView`. Изменение запроса, сортировки или загрузок без
@@ -272,7 +281,9 @@ pub(crate) enum SpaceKind {
 - История навигации (`Routes`) не привязана к пространству: смена пространства
   не очищает стек «Назад/Вперёд» и не подменяет записи.
 - Журнал прослушивания уже привязан к профилю строкой. Фильтр журнала по
-  пространству — запрос по существующим колонкам, а не второй журнал.
+  пространству (`All`, `Local` или один профиль) — запрос по существующим
+  колонкам `provider` и `profile_id`, а не второй журнал. Смена фильтра
+  перезагружает список с нуля и отбрасывает ответы предыдущего фильтра.
 - Глобальными остаются настройки, не описывающие контент пространства:
   оформление (`appearance`), язык (`interface_language`), плотность и колонки
   (`track_density`), вид коллекций (`collection_layout`), звук
@@ -363,7 +374,7 @@ Pending(target) --failure/cancel--> Idle(space) + issue
 | --- | --- |
 | Запуск приложения | `startup` задаёт пространство аккаунта, `workspace_route` — маршрут; очередь восстанавливается отдельно |
 | Активный профиль отсутствует или отозван | `prepare_route` и `home_after_account_change` переводят на оставшийся аккаунт, гостя или приветствие |
-| Фильтры после перезапуска | `Route` восстанавливается, затем `space_view` читается по ключу `All` и текущей вкладке; при отсутствии строки остаются значения по умолчанию. Последний выбранный источник пока не восстанавливается |
+| Фильтры после перезапуска | `Route` и `space_selection` восстанавливаются, затем `space_view` читается по ключу последнего источника и текущей вкладке; при отсутствии строки остаются значения по умолчанию. Источник, отключённый до запуска, даёт `All` |
 | Смена пространства при играющем треке | Трек и очередь не меняются; новый источник влияет только на последующие запуски |
 
 ## Migration plan
@@ -381,10 +392,13 @@ Pending(target) --failure/cancel--> Idle(space) + issue
 
 `space_view` добавлена следующей записью реестра
 [миграций](../persistence/database.md#резервирование-миграций): при 62
-действующих миграциях это версия 63. Ранее зарезервированные номера
-сдвигаются: 64–66 — canonical identity, 67 — personalization, 68 —
-madok-wave. Миграция аддитивная, backfill не нужен; откат — удалить таблицу и
-вернуть `PRAGMA user_version` на 62.
+действующих миграциях это версия 63. `space_selection` и индекс журнала
+добавлены следующими записями — версии 64 и 65. Версия миграции — это позиция
+в append-only реестре `MIGRATIONS`, а не отдельный счётчик. Ранее
+зарезервированные номера сдвигаются: 66–68 — canonical identity, 69 —
+personalization, 70 — madok-wave, 71 — search, 72 — video. Миграции аддитивные,
+backfill не нужен; откат — удалить новые таблицу и индекс и вернуть
+`PRAGMA user_version` на 63.
 
 ```sql
 CREATE TABLE space_view (
@@ -397,6 +411,18 @@ CREATE TABLE space_view (
            (scope_kind = 'profile' AND provider <> '' AND profile_id <> '')),
     PRIMARY KEY (scope_kind, provider, profile_id, tab)
 ) STRICT;
+
+CREATE TABLE space_selection (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    scope_kind TEXT NOT NULL CHECK (scope_kind IN ('all', 'local', 'profile')),
+    provider TEXT NOT NULL,
+    profile_id TEXT NOT NULL,
+    CHECK ((scope_kind IN ('all', 'local') AND provider = '' AND profile_id = '') OR
+           (scope_kind = 'profile' AND provider <> '' AND profile_id <> ''))
+) STRICT;
+
+CREATE INDEX listening_history_space
+    ON listening_history (provider, profile_id, started DESC);
 ```
 
 - Ключ строки — текущий выбор источника медиатеки: `All` (`scope_kind = 'all'`),
@@ -423,8 +449,12 @@ CREATE TABLE space_view (
   при завершении; отдельной задержки после изменения фильтра нет. Запрос,
   сортировка и фильтр загрузок сохраняются на этих границах, а не на каждый
   символ поиска.
-- Индекс `listening_history(provider, profile_id, started DESC)` добавляется
-  только вместе с фильтром журнала по пространству.
+- `space_selection` пишется тем же обработчиком завершения и сохранения
+  маршрута, что `space_view`, но остаётся одной строкой `id = 1`. Чтение
+  выполняется в startup-задаче до `space_view`; строки нет — источник не
+  восстанавливается, действует `All`.
+- Индекс `listening_history(provider, profile_id, started DESC)` добавлен вместе
+  с фильтром журнала по пространству.
 
 Порядок без big-bang:
 
@@ -436,20 +466,21 @@ CREATE TABLE space_view (
    существуют, отдельные поколения на уровне пространства не добавлялись.
 4. Таблица `space_view`, `LocalChange::SpaceView`, ключ по выбранному
    источнику и вкладке, сохранение и восстановление вида, отбрасывание
-   устаревшего ответа. Выполнено. Последний выбранный источник после перезапуска
-   не восстанавливается.
+   устаревшего ответа. Выполнено. Последний выбранный источник хранится в
+   `space_selection` и восстанавливается при запуске. Выполнено.
 5. Очистка `space_view` и связанных строк при явном отключении профиля; при
    отзыве строки сохраняются для повторного входа того же профиля. Выполнено
-   для явного отключения.
-6. Необязательный фильтр журнала по пространству с новым индексом. Not
-   implemented.
+   для явного отключения. Выбор источника, указывающий на отключённый профиль,
+   сбрасывается на `All`.
+6. Фильтр журнала по пространству поверх существующих колонок с индексом
+   `(provider, profile_id, started DESC)`. Выполнено.
 7. `Provider`-агрегат медиатеки и `Custom` не входят в эту миграцию. Not
    implemented.
 
 Обратная совместимость:
 
-- Миграция только добавляет таблицу и вариант `LocalChange`; существующие
-  колонки и ключи не меняются.
+- Миграции только добавляют таблицу `space_selection` и индекс журнала, а также
+  вариант `LocalChange`; существующие колонки и ключи не меняются.
 - `Scope` не входит в `SpaceView` и не сериализуется: ключ уже хранится парой
   `provider` и `profile_id`.
 - Старые снимки, история и кэш читаются по прежним правилам.
@@ -536,18 +567,21 @@ flowchart LR
   необходимость подписи профиля — NOT VERIFIED.
 - Чтение каталога и плейлистов гостевым YouTube Music без аккаунта —
   NOT VERIFIED; подтверждена только гостевая главная.
-- Восстановление позиции строки и последнего выбранного источника после
-  перезапуска не реализовано; шаг 4 хранит только вид текущего источника.
+- Восстановление позиции строки после перезапуска не реализовано; последний
+  выбранный источник восстанавливается из `space_selection`.
 - Серверная история и серверные рекомендации у Jellyfin, OpenSubsonic и
   Яндекс Музыки — NOT VERIFIED; в коде вызовов нет.
 
 ## Verification boundary
 
-Типы, ключи, таблица и журнал проверены модульными тестами:
-`storage::space_view::tests`, `state::tests`, `ui::workspace::routes::tests`,
-`ui::music::collections::views::tests::switching_library_space_keeps_current_track_and_queue`
-и `ui::music::collections::views::tests::an_unsettled_space_view_is_not_captured`.
-Очистка `space_view` при отключении профиля реализована и покрыта
-`storage::space_view::tests::disconnecting_a_profile_removes_only_its_space_views`.
-Нативное переключение пространства в запущенном окне не проверялось. Фильтр
-журнала по пространству не реализован.
+Типы, ключи, таблицы и журнал проверены модульными тестами:
+`storage::space_view::tests` (включая `space_selection` и откат при отключении),
+`storage::history::tests` (фильтр журнала), `state::tests`,
+`ui::workspace::routes::tests`,
+`ui::music::collections::views::tests::switching_library_space_keeps_current_track_and_queue`,
+`ui::music::collections::views::tests::a_restored_space_selection_opens_the_last_library_source_once`,
+`ui::music::collections::views::tests::library_updates_from_an_unknown_profile_are_ignored`
+и `ui::history::space_filter_tests`. Очистка `space_view` при отключении профиля
+покрыта `disconnecting_a_profile_removes_only_its_space_views`. Нативное
+переключение пространства, восстановление источника в запущенном окне и
+компактный фильтр журнала визуально не проверялись.

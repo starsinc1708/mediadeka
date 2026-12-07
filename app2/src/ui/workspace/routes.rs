@@ -260,6 +260,23 @@ impl SpaceKey {
             _ => Self::all(),
         }
     }
+
+    pub(in crate::ui) fn to_sources(&self) -> Vec<Scope> {
+        match self.kind {
+            SpaceKind::All => Vec::new(),
+            SpaceKind::Local => vec![Scope::Local],
+            SpaceKind::Profile => ProviderId::ALL
+                .into_iter()
+                .find(|provider| provider.as_str() == self.provider)
+                .map(|provider| {
+                    vec![Scope::Provider {
+                        provider,
+                        profile: self.profile_id.clone(),
+                    }]
+                })
+                .unwrap_or_default(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -936,6 +953,35 @@ mod tests {
                 }
             ]),
             SpaceKey::all()
+        );
+    }
+
+    #[test]
+    fn a_space_key_restores_the_single_selected_source() {
+        assert!(SpaceKey::all().to_sources().is_empty());
+        assert_eq!(
+            SpaceKey::from_sources(&[Scope::Local]).to_sources(),
+            vec![Scope::Local]
+        );
+        let key = SpaceKey::from_sources(&[Scope::Provider {
+            provider: ProviderId::Jellyfin,
+            profile: "profile-1".into(),
+        }]);
+        assert_eq!(
+            key.to_sources(),
+            vec![Scope::Provider {
+                provider: ProviderId::Jellyfin,
+                profile: "profile-1".into(),
+            }]
+        );
+        assert_eq!(
+            SpaceKey {
+                kind: SpaceKind::Profile,
+                provider: "unknown".into(),
+                profile_id: "profile".into(),
+            }
+            .to_sources(),
+            Vec::new()
         );
     }
 
