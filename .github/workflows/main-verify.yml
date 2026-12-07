@@ -16,6 +16,7 @@ permissions:
 
 jobs:
   verify-merge:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -33,7 +34,7 @@ jobs:
 
           tree="$(git rev-parse 'HEAD^{tree}')"
           prs="$(gh api "repos/$REPO/commits/$SHA/pulls?per_page=100")"
-          pr="$(printf '%s' "$prs" | jq -r 'map(select(.merged_at != null)) | first // empty | .number // empty')"
+          pr="$(printf '%s' "$prs" | jq -r 'map(select(.merged_at != null and .base.ref == "main")) | first // empty | .number // empty')"
           if [ -z "$pr" ]; then
             echo "::error::Commit $SHA is not associated with a merged pull request."
             exit 1
