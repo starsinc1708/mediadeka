@@ -38,6 +38,8 @@ fn state(
         position_ms,
         duration_ms,
         completed: false,
+        audio_track: None,
+        subtitle_track: None,
         updated_at_ms,
     }
 }
@@ -304,6 +306,12 @@ fn progress_uses_the_resume_floor_and_the_finished_tail() {
         progress(&state(&title, None, 6_000, 10_000, 1), &policy),
         Progress::InProgress
     );
+    let mut tracks = state(&title, None, 120_000, 600_000, 1);
+    tracks.audio_track = Some("2".into());
+    tracks.subtitle_track = Some("1".into());
+    assert_eq!(tracks.validate(), Ok(()));
+    tracks.audio_track = Some("".into());
+    assert!(tracks.validate().is_err());
 }
 
 #[test]
@@ -334,6 +342,8 @@ fn continue_watching_keeps_one_entry_per_episode_and_prefers_the_latest_source()
         position_ms: 590_000,
         duration_ms: 600_000,
         completed: false,
+        audio_track: None,
+        subtitle_track: None,
         updated_at_ms: 30,
     };
     let unseen = state(
@@ -934,6 +944,22 @@ fn video_schema_enforces_identity_and_state_invariants() {
                 "INSERT INTO video_playback_state(video_id,title_id,position_ms,duration_ms,completed,updated_at_ms)
                  VALUES(?1,?2,2000,1000,0,2)",
                 params![third_item, movie],
+            )
+            .is_err()
+    );
+    connection
+        .execute(
+            "INSERT INTO video_playback_state(video_id,title_id,position_ms,duration_ms,completed,updated_at_ms,audio_track,subtitle_track)
+             VALUES(?1,?2,100,1000,0,1,'2','1')",
+            params![third_item, movie],
+        )
+        .unwrap();
+    assert!(
+        connection
+            .execute(
+                "INSERT INTO video_playback_state(video_id,title_id,position_ms,duration_ms,completed,updated_at_ms,audio_track)
+                 VALUES(?1,?2,100,1000,0,1,'')",
+                params![other_item, movie],
             )
             .is_err()
     );

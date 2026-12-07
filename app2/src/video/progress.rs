@@ -17,6 +17,8 @@ pub struct PlaybackState {
     pub position_ms: u64,
     pub duration_ms: u64,
     pub completed: bool,
+    pub audio_track: Option<String>,
+    pub subtitle_track: Option<String>,
     pub updated_at_ms: u64,
 }
 
@@ -25,8 +27,17 @@ impl PlaybackState {
         if self.duration_ms > 0 && self.position_ms > self.duration_ms {
             return Err(VideoModelError::InvalidDuration);
         }
+        if !valid_track(&self.audio_track) || !valid_track(&self.subtitle_track) {
+            return Err(VideoModelError::InvalidId);
+        }
         Ok(())
     }
+}
+
+fn valid_track(track: &Option<String>) -> bool {
+    track.as_deref().is_none_or(|track| {
+        !track.is_empty() && track.len() <= 64 && !track.chars().any(char::is_control)
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,6 +129,8 @@ pub struct ContinueEntry {
     pub episode: Option<EpisodeId>,
     pub position_ms: u64,
     pub duration_ms: u64,
+    pub audio_track: Option<String>,
+    pub subtitle_track: Option<String>,
     pub updated_at_ms: u64,
 }
 
@@ -163,6 +176,8 @@ pub fn continue_watching(states: &[PlaybackState], policy: &ProgressPolicy) -> V
             episode: state.episode,
             position_ms: state.position_ms,
             duration_ms: state.duration_ms,
+            audio_track: state.audio_track,
+            subtitle_track: state.subtitle_track,
             updated_at_ms: state.updated_at_ms,
         })
         .collect::<Vec<_>>();

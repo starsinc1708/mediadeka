@@ -60,7 +60,7 @@ TIM-95, TIM-96, TIM-110, TIM-121 и TIM-160.
 | `Video` | конкретный воспроизводимый файл или поток | `id`, `source_id`, `title_id`, `season_id`, `episode_id`, `locator`, `resume_key`, `probe`, `availability` |
 | `Collection` | пользовательский список произведений | `id`, `name`, `kind`, `items` |
 | `Source` | корень папки, файл, сервер или ссылка | `id`, `kind`, `profile`, `location`, `enabled` |
-| `PlaybackState` | последняя позиция одного `Video` в профиле | `profile`, `video`, `title`, `episode`, `position_ms`, `duration_ms`, `completed` |
+| `PlaybackState` | последняя позиция одного `Video` в профиле | `profile`, `video`, `title`, `episode`, `position_ms`, `duration_ms`, `completed`, выбранные аудио/субтитровые дорожки |
 | `WatchEvent` | запись истории просмотра профиля | `id`, `profile`, `video`, `title`, `episode`, интервалы и позиция |
 | `Title` | объединённое представление фильма или сериала | `Movie` или `Series` |
 
@@ -172,6 +172,9 @@ TIM-95, TIM-96, TIM-110, TIM-121 и TIM-160.
   источника оставляет историю.
 - Достижение конца сбрасывает позицию возобновления, как в существующем
   плеере; `PlaybackState.completed` сохраняет факт завершения отдельно.
+- Выбранные аудио- и субтитровая дорожки входят в состояние и «Продолжить»,
+  но применяются к libmpv только в TIM-96. Пустой или слишком длинный
+  идентификатор дорожки отклоняется.
 
 ## Независимая навигация
 
@@ -348,6 +351,8 @@ CREATE TABLE video_playback_state (
     profile_id TEXT NOT NULL DEFAULT '',
     title_id TEXT NOT NULL REFERENCES video_title(id) ON DELETE CASCADE,
     episode_id TEXT,
+    audio_track TEXT CHECK (audio_track IS NULL OR length(audio_track) BETWEEN 1 AND 64),
+    subtitle_track TEXT CHECK (subtitle_track IS NULL OR length(subtitle_track) BETWEEN 1 AND 64),
     position_ms INTEGER NOT NULL CHECK (position_ms >= 0),
     duration_ms INTEGER NOT NULL CHECK (duration_ms >= 0),
     completed INTEGER NOT NULL CHECK (completed IN (0,1)),

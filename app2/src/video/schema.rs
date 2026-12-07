@@ -143,6 +143,8 @@ CREATE TABLE video_playback_state (
     profile_id TEXT NOT NULL DEFAULT '',
     title_id TEXT NOT NULL REFERENCES video_title(id) ON DELETE CASCADE,
     episode_id TEXT,
+    audio_track TEXT CHECK (audio_track IS NULL OR length(audio_track) BETWEEN 1 AND 64),
+    subtitle_track TEXT CHECK (subtitle_track IS NULL OR length(subtitle_track) BETWEEN 1 AND 64),
     position_ms INTEGER NOT NULL CHECK (position_ms >= 0),
     duration_ms INTEGER NOT NULL CHECK (duration_ms >= 0),
     completed INTEGER NOT NULL CHECK (completed IN (0,1)),
