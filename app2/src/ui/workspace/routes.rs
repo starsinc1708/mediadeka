@@ -472,13 +472,15 @@ impl Routes {
 
     pub(in crate::ui) fn push(&mut self, route: Route) {
         if !self.current().same_destination(&route) {
-            let inherited_sources = matches!(route, Route::Library(_) | Route::SmartPlaylist(_))
+            let inherited_sources = matches!(route, Route::Library(_))
                 .then(|| {
                     self.history[..=self.position]
                         .iter()
                         .rev()
-                        .find_map(|entry| match &entry.state {
-                            PageState::Library(location) => Some(location.sources.clone()),
+                        .find_map(|entry| match (&entry.route, &entry.state) {
+                            (Route::Library(_), PageState::Library(location)) => {
+                                Some(location.sources.clone())
+                            }
                             _ => None,
                         })
                 })
