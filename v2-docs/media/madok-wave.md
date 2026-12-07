@@ -140,13 +140,13 @@ bundled, WAL, `STRICT`-таблицы,
 
 ## Предлагаемая модель SQLite
 
-Миграция 68 (после 67). Ключ трека — канонический локальный путь в
+Миграция 70 (после 69). Ключ трека — канонический локальный путь в
 `COLLATE NOCASE`; для провайдерских записей — JSON `LikeIdentity`. Строки
 провайдеров не обязаны участвовать в первом этапе.
 
 ```sql
 CREATE TABLE track_audio (
-    track_key         TEXT PRIMARY KEY,
+    track_key         TEXT PRIMARY KEY COLLATE NOCASE,
     bpm               REAL CHECK (bpm IS NULL OR bpm > 0),
     music_key         TEXT,
     music_scale       TEXT CHECK (music_scale IN ('major', 'minor')),
@@ -159,7 +159,7 @@ CREATE TABLE track_audio (
 ) STRICT;
 
 CREATE TABLE track_embedding (
-    track_key      TEXT PRIMARY KEY,
+    track_key      TEXT PRIMARY KEY COLLATE NOCASE,
     model          TEXT NOT NULL CHECK (length(model) > 0),
     dim            INTEGER NOT NULL CHECK (dim BETWEEN 1 AND 4096),
     vector         BLOB NOT NULL CHECK (length(vector) = dim * 4),
@@ -167,7 +167,7 @@ CREATE TABLE track_embedding (
 ) STRICT;
 
 CREATE TABLE track_analysis_attempt (
-    track_key          TEXT PRIMARY KEY,
+    track_key          TEXT PRIMARY KEY COLLATE NOCASE,
     attempts           INTEGER NOT NULL CHECK (attempts > 0),
     last_attempt_at_ms INTEGER NOT NULL CHECK (last_attempt_at_ms >= 0)
 ) STRICT;
@@ -306,7 +306,7 @@ flowchart LR
 - Один проход анализа одновременно; ошибка файла не блокирует очередь.
 - Результат анализа применяется только к актуальному поколению и отмене.
 - RNG волны детерминирован при фиксированном seed; тесты не зависят от времени.
-- Схема остаётся append-only; миграция 68 не трогает существующие строки.
+- Схема остаётся append-only; миграция 70 не трогает существующие строки.
 - Дубли одной записи не занимают два места в очереди и не дают двойной скип.
 
 ## Constraints
@@ -357,7 +357,7 @@ PostgreSQL, Go и AGPL/NC-анализаторы.
 - Появляется локальная волна, работающая без сети и без ML.
 - Качество на локальной медиатеке ниже, пока нет жанра/BPM; это осознанный
   компромисс.
-- Нужны новые события плеера (доля прослушивания) и миграция 68.
+- Нужны новые события плеера (доля прослушивания) и миграция 70.
 - CPU-бюджет desktop-а контролируется одним воркером и opt-in.
 - Лицензионная чистота сохраняется: только идеи и собственные константы.
 
