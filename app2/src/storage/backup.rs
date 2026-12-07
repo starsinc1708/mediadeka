@@ -350,6 +350,7 @@ impl Store {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
         let sections = read_sections(&transaction)?;
         transaction.commit()?;
+        sections.validate()?;
         let sections_value = serde_json::to_value(&sections)?;
         let created_at_ms = now_ms()?;
         let header = json!({
