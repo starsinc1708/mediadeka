@@ -205,10 +205,10 @@ TIM-143, TIM-27, TIM-31 и TIM-73 сначала закрой нативные/U
 Отдельный worktree не входит в интеграционную ветку и не меняет общие
 playback-модули вне своей задачи.
 
-- Linear: TIM-58, TIM-93 и TIM-94. Доступ к Linear в текущем окружении
-  отсутствует (нет MCP-сервера и `LINEAR_API_KEY`), поэтому обновления
-  карточек, зависимостей и ссылок на коммиты ожидают синхронизации из чата
-  с доступом.
+- Linear: [TIM-58](https://linear.app/timofey-argus/issue/TIM-58), [TIM-93](https://linear.app/timofey-argus/issue/TIM-93), [TIM-94](https://linear.app/timofey-argus/issue/TIM-94) переведены
+  в `In Review`; в карточках зафиксированы контракты, коммиты, проверки,
+  общие интерфейсы и остаток. Доступ восстановлен через Windows Credential
+  Manager (`Mediadeka.Linear`, пользователь `linear`).
 - Ветка `task/TIM-58-audio-pipeline-contract`, worktree
   `C:\git\mediadeka-audio`, база `425141a2`,
   `CARGO_TARGET_DIR=D:\cargo-target\mediadeka-audio`, feature `capture`.
@@ -230,12 +230,17 @@ playback-модули вне своей задачи.
   libmpv. Аппаратный эксклюзивный выход не проверялся.
 - Проверки: `cargo fmt --all --check`, `cargo clippy --all-targets
   --locked --features capture -- -D warnings`, `cargo test --locked
-  --features capture --lib` (1008 passed, 164 ignored),
+  --features capture --lib` (1011 passed, 164 ignored),
   `cargo xtask quality --docs --comments`.
+- Ревью: первый раунд `CHANGES_REQUESTED` (порядок восстановления громкости,
+  запуск движка в пустом плеере, громкость Soloist/DLNA, честность
+  подтверждения, preamp, очистка фильтра, tab-order); исправления —
+  `66a5a18f`, повторное ревью ожидается. До `APPROVED` карточки остаются
+  `In Review`, а не `Done`.
 - Следующие шаги: TIM-108 (UX профилей), TIM-109 (визуализация),
   TIM-158 (графический редактор), TIM-159 (gapless, crossfade и
-  нормализация), TIM-120 (приёмка); независимое ревью перед передачей
-  в волну.
+  нормализация), TIM-120 (приёмка). Они разблокируются после `Done`
+  TIM-58/93/94.
 
 ## Очистка после merge
 
