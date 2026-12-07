@@ -1,6 +1,7 @@
 mod antislop;
 mod appearance;
 mod artwork_palette;
+pub(crate) mod cache;
 mod catalog_identity;
 mod collection_layout;
 mod collection_listening;
@@ -15,6 +16,7 @@ mod likes;
 mod listening_integrations;
 mod listening_stats;
 mod local_changes;
+mod local_search;
 mod lyrics;
 mod mini_player_geometry;
 mod music;
@@ -509,6 +511,15 @@ impl Store {
             |context| {
                 let value: String = context.get(0)?;
                 Ok(crate::model::normalized(&value))
+            },
+        )?;
+        connection.create_scalar_function(
+            "mediadeka_search_normalize",
+            1,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            |context| {
+                let value: String = context.get(0)?;
+                Ok(crate::model::normalized_search(&value))
             },
         )?;
         Ok(connection)

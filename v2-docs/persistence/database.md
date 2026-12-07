@@ -264,7 +264,7 @@ journal_mode = WAL;
 | 66–68 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
 | 69 | `media.personalization` | `listening_outbox` | proposed |
 | 70 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
-| 71 | `research.search-technologies` | FTS5 `local_track_search` | proposed |
+| 71 | `media.local-search` | FTS5 `local_track_search`, `local_track_search_fuzzy` и триггеры | prepared, не добавлена в `MIGRATIONS` |
 | 72 | `media.local-video` | `video_library`, `video_item`, `video_probe`, расширение `local_video_resume` | proposed |
 
 Следующий незарезервированный номер — 73; номера 66–72 зарезервированы за
@@ -273,8 +273,12 @@ journal_mode = WAL;
 Аудиоанализ TIM-56 использует таблицы `media.madok-wave` (70) и не вводит
 отдельную миграцию; дополнительные поля согласуются с владельцем 70.
 Расхождение 70/71 закрыто в интеграционной ревизии 2026-12-07: 70 остаётся
-за `media.madok-wave`, 71 — за `research.search-technologies`; ни одна из
-версий 66–72 не добавлена в `MIGRATIONS`. Конкретная раскладка внутри 66–68
+за `media.madok-wave`, 71 — за `media.local-search`; ни одна из
+версий 66–72 не добавлена в `MIGRATIONS`. Текст миграции 71 подготовлен в
+`app2/src/storage/local_search.rs`, но не регистрируется, пока 66–70 не заняли
+свои позиции append-only массива. При появлении таблиц поиск переключается на
+FTS5 без изменения вызовов; до этого работает нормализованный fallback.
+Конкретная раскладка внутри 66–68
 фиксируется ADR-014 при реализации.
 Изменение резервирования фиксируется здесь и в затронутой спецификации одним
 коммитом.

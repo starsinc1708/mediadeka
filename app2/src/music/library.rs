@@ -80,22 +80,23 @@ pub(crate) fn search_saved(
         ObjectKind::Playlist => CollectionKind::Playlists,
         ObjectKind::Station | ObjectKind::Collection => return Ok(()),
     };
-    let query = super::normalized(query);
-    let words: Vec<_> = query.split_whitespace().collect();
-    if words.is_empty() || cancelled.load(Ordering::Relaxed) {
+    let Some(query) = super::SearchQuery::parse(query) else {
+        return Ok(());
+    };
+    if cancelled.load(Ordering::Relaxed) {
         return Ok(());
     }
     let store = Store::open_default()?;
     let matches = |entries: Vec<Entry>, limit| {
         entries
             .into_iter()
-            .filter(|entry| words.iter().all(|word| entry.matches_word(word)))
+            .filter(|entry| entry.matches_query(&query))
             .take(limit)
             .map(Arc::new)
             .collect::<Vec<_>>()
     };
     if kind == CollectionKind::Liked {
-        let local = local::matching_tracks(&store, &words, LOCAL_LIMIT)?;
+        let local = local::matching_tracks(&store, &query, LOCAL_LIMIT)?;
         emit(local.into_iter().map(Arc::new).collect());
     } else {
         let local = if kind == CollectionKind::Playlists {

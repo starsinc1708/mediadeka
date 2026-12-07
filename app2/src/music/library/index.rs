@@ -115,6 +115,7 @@ pub(crate) struct Entry {
     pub liked: bool,
     pub action: EntryAction,
     tokens: String,
+    search_tokens: String,
     title_sort: String,
     subtitle_sort: String,
     album_sort: String,
@@ -132,6 +133,12 @@ impl Entry {
         let subtitle_sort = normalized(&track.artist);
         let album = track.album.as_deref().map(normalized).unwrap_or_default();
         let tokens = format!("{title_sort} {subtitle_sort} {album}");
+        let search_tokens = crate::model::index_text(&format!(
+            "{} {} {}",
+            track.title,
+            track.artist,
+            track.album.as_deref().unwrap_or_default()
+        ));
         Self {
             key: EntryKey(scope, EntryId::Source(track.id.clone())),
             title: track.title.clone(),
@@ -146,6 +153,7 @@ impl Entry {
             subtitle_sort,
             album_sort: album,
             tokens,
+            search_tokens,
         }
     }
 
@@ -158,6 +166,7 @@ impl Entry {
     ) -> Self {
         let title_sort = normalized(&item.title);
         let subtitle_sort = normalized(&item.subtitle);
+        let search_tokens = crate::model::index_text(&format!("{} {}", item.title, item.subtitle));
         Self {
             key,
             title: item.title.clone(),
@@ -169,6 +178,7 @@ impl Entry {
             liked: false,
             action,
             tokens: format!("{title_sort} {subtitle_sort}"),
+            search_tokens,
             album_sort: String::new(),
             title_sort,
             subtitle_sort,
@@ -197,8 +207,13 @@ impl Entry {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn matches_word(&self, word: &str) -> bool {
         self.tokens.contains(word)
+    }
+
+    pub(super) fn matches_query(&self, query: &crate::model::SearchQuery) -> bool {
+        query.matches_index(&self.search_tokens)
     }
 }
 

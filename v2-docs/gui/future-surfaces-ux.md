@@ -25,6 +25,7 @@ depends_on:
   - media.smart-playlists
   - cache.architecture
   - media.local-video
+  - media.local-search
   - media.dlna-output
 used_by: []
 related:

@@ -1,7 +1,6 @@
 use std::{
     collections::VecDeque,
     io::{self, Write},
-    path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -12,11 +11,14 @@ use std::{
 
 use crate::{
     providers::{ErrorKind, ProviderError, ProviderId, catalog},
-    storage::{Account, AccountSummary, Store, StoreError},
+    storage::{AccountSummary, Store, StoreError},
 };
 
 use super::{
-    MusicPage, ObjectKind, ScopedPage, region,
+    MusicPage, ObjectKind, ScopedPage, SearchQuery,
+    negative_cache::NegativeCache,
+    region,
+    search::SearchScope,
     service::scoped,
     shared_reads::{SharedReads, check_cancelled, trace_source},
 };
@@ -34,6 +36,7 @@ const MAX_BYTES: usize = 8 * 1024 * 1024;
 
 type Pages = Arc<[ScopedPage]>;
 static PENDING: SharedReads<Key, Pages> = SharedReads::new();
+static FAILURES: NegativeCache<Key> = NegativeCache::new();
 static EPOCH: AtomicU64 = AtomicU64::new(0);
 static CACHE: Mutex<Cache> = Mutex::new(Cache {
     entries: VecDeque::new(),
@@ -42,6 +45,7 @@ static CACHE: Mutex<Cache> = Mutex::new(Cache {
 
 pub(crate) fn clear() {
     EPOCH.fetch_add(1, Ordering::Relaxed);
+    FAILURES.clear_all();
     *lock_cache() = Cache {
         entries: VecDeque::new(),
         bytes: 0,
@@ -51,6 +55,9 @@ pub(crate) fn clear() {
 pub(crate) fn invalidate_account(provider: ProviderId, profile_id: &str) {
     EPOCH.fetch_add(1, Ordering::Relaxed);
     lock_cache().retain_account(provider, profile_id);
+    FAILURES.retain(|key| {
+        !(key.scope.account.provider == provider && key.scope.account.profile.id == profile_id)
+    });
 }
 
 pub(crate) enum Dispatch {
@@ -65,12 +72,9 @@ pub(crate) struct SearchBatch {
     pub complete: bool,
 }
 
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct Key {
-    directory: PathBuf,
-    region: String,
-    account: Account,
-    kind: ObjectKind,
+    scope: SearchScope,
     query: String,
 }
 
@@ -92,7 +96,10 @@ pub(crate) fn search_catalogs(
         };
     }
     let region = region();
-    let normalized = normalize(query);
+    let Some(search_query) = SearchQuery::parse(query) else {
+        return Ok(());
+    };
+    let normalized = search_query.key().to_owned();
     let ready_at = match dispatch {
         Dispatch::Submitted(when) => Some(when + DEBOUNCE),
         Dispatch::ResolveLink => None,
@@ -152,10 +159,12 @@ impl<'a> Search<'a> {
         let search = Self {
             store,
             key: Key {
-                directory: store.directory().to_owned(),
-                region: region.to_owned(),
-                account,
-                kind,
+                scope: SearchScope {
+                    directory: store.directory().to_owned(),
+                    region: region.to_owned(),
+                    account,
+                    kind,
+                },
                 query: normalized.to_owned(),
             },
         };
@@ -172,25 +181,30 @@ impl<'a> Search<'a> {
     ) -> Result<(), ProviderError> {
         check_cancelled(cancelled)?;
         let cached = lock_cache().read(&self.key, Instant::now());
+        let mut had_cached = false;
         if let Some((pages, fresh)) = cached {
             if fresh || ready_at.is_some() {
                 emit(pages, fresh);
+                had_cached = true;
             }
             if fresh {
                 return Ok(());
             }
         }
+        if let Some(error) = FAILURES.get(&self.key, Instant::now()) {
+            return if had_cached { Ok(()) } else { Err(error) };
+        }
         if let Some(ready_at) = ready_at {
             wait(ready_at, cancelled)?;
         }
         let epoch = EPOCH.load(Ordering::Relaxed);
-        let pages = PENDING.read(&self.key, cancelled, || {
+        let result = PENDING.read(&self.key, cancelled, || {
             // Another window may have filled the cache while this query waited.
             if let Some((pages, true)) = lock_cache().read(&self.key, Instant::now()) {
                 return Ok(pages);
             }
             self.ensure_current()?;
-            let account = &self.key.account;
+            let account = &self.key.scope.account;
             let credentials = self
                 .store
                 .credentials(account)
@@ -200,7 +214,7 @@ impl<'a> Search<'a> {
                 catalog::search(
                     account.provider,
                     &credentials,
-                    self.key.kind,
+                    self.key.scope.kind,
                     query,
                     cancelled,
                 )
@@ -215,7 +229,15 @@ impl<'a> Search<'a> {
                 lock_cache().insert(self.key.clone(), pages.clone(), bytes, Instant::now());
             }
             Ok(pages)
-        })?;
+        });
+        match &result {
+            Ok(_) => FAILURES.clear(&self.key),
+            Err(error) if error.kind != ErrorKind::Cancelled => {
+                FAILURES.remember(self.key.clone(), error);
+            }
+            Err(_) => {}
+        }
+        let pages = result?;
         self.ensure_current()?;
         check_cancelled(cancelled)?;
         emit(pages, true);
@@ -223,7 +245,7 @@ impl<'a> Search<'a> {
     }
 
     fn ensure_current(&self) -> Result<(), ProviderError> {
-        let account = &self.key.account;
+        let account = &self.key.scope.account;
         if self
             .store
             .account(account.provider, &account.profile.id)
@@ -247,14 +269,6 @@ fn wait(deadline: Instant, cancelled: &AtomicBool) -> Result<(), ProviderError> 
         }
         thread::sleep(remaining.min(CANCELLATION_POLL));
     }
-}
-
-fn normalize(query: &str) -> String {
-    query
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
 }
 
 fn account_changed() -> ProviderError {
@@ -294,7 +308,8 @@ struct Cache {
 impl Cache {
     fn retain_account(&mut self, provider: ProviderId, profile_id: &str) {
         self.entries.retain(|entry| {
-            !(entry.key.account.provider == provider && entry.key.account.profile.id == profile_id)
+            !(entry.key.scope.account.provider == provider
+                && entry.key.scope.account.profile.id == profile_id)
         });
         self.bytes = self.entries.iter().map(|entry| entry.bytes).sum();
     }
@@ -345,11 +360,11 @@ impl Cache {
 
 fn batch_bytes(key: &Key, pages: &[ScopedPage]) -> usize {
     let mut bytes = size_of::<Entry>()
-        + key.directory.as_os_str().len()
+        + key.scope.directory.as_os_str().len()
         + key.query.len()
-        + key.region.len()
-        + key.account.profile.id.len()
-        + key.account.profile.name.len();
+        + key.scope.region.len()
+        + key.scope.account.profile.id.len()
+        + key.scope.account.profile.name.len();
     for page in pages {
         let mut encoded = Size::default();
         if serde_json::to_writer(&mut encoded, &*page.page).is_err() {

@@ -12,6 +12,7 @@ mod negative_cache;
 mod page_cache;
 pub(crate) mod recommendations;
 pub(crate) mod recording;
+pub(crate) mod search;
 pub(crate) mod search_cache;
 mod service;
 pub(crate) mod shared_reads;
@@ -24,8 +25,8 @@ mod tests;
 use serde::{Deserialize, Serialize};
 
 pub(crate) use crate::model::{
-    ArtistDetails, MusicPage, ReleaseKind, SearchInput, normalized, qualified_track_title, region,
-    search_url,
+    ArtistDetails, MusicPage, ReleaseKind, SearchInput, SearchQuery, normalized,
+    qualified_track_title, region, search_url,
 };
 #[cfg(test)]
 pub(crate) use crate::model::{ArtistReleaseMetadata, ReleaseDetails};

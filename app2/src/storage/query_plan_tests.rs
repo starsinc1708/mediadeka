@@ -197,7 +197,9 @@ fn local_library_ten_thousand_tracks() {
     let tracks = store.local_library_tracks().unwrap();
     let listing = start.elapsed();
     let start = std::time::Instant::now();
-    let matches = store.local_library_matches(&["track", "9999"], 50).unwrap();
+    let matches = store
+        .local_library_matches(&crate::model::SearchQuery::parse("track 9999").unwrap(), 50)
+        .unwrap();
     let search = start.elapsed();
     eprintln!(
         "local library: {} tracks, list {listing:?}, search {} rows {search:?}",

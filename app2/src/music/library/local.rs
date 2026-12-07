@@ -132,10 +132,12 @@ fn saved_entry(track: crate::playlist::PlaylistTrack) -> Entry {
 
 pub(crate) fn matching_tracks(
     store: &Store,
-    words: &[&str],
+    query: &crate::model::SearchQuery,
     limit: usize,
 ) -> Result<Vec<Entry>, StoreError> {
-    let matched = store.local_library_matches(words, limit)?;
+    const FUZZY_LIBRARY_LIMIT: usize = 20_000;
+
+    let matched = store.local_library_matches(query, limit)?;
     let liked = store.local_liked_tracks()?;
     let marked = store.favorite_tracks(FavoriteScope::Local)?;
     let saved_files: HashSet<_> = liked
@@ -143,8 +145,10 @@ pub(crate) fn matching_tracks(
         .filter(|track| matches!(track.media, Some(Media::File(_))))
         .map(|track| track.id.as_str())
         .collect();
+    let mut seen = HashSet::new();
     let mut entries = Vec::with_capacity(limit);
     for (id, track) in matched {
+        seen.insert(track.id.clone());
         let liked = marked.contains(&track.id) || saved_files.contains(track.id.as_str());
         entries.push(Entry::track(
             Scope::Local,
@@ -152,6 +156,18 @@ pub(crate) fn matching_tracks(
             track,
             liked,
         ));
+    }
+    if entries.len() < limit && store.local_library_search_len()? <= FUZZY_LIBRARY_LIMIT {
+        for (id, track) in store.local_library_fuzzy_matches(query, limit - entries.len(), &seen)? {
+            seen.insert(track.id.clone());
+            let liked = marked.contains(&track.id) || saved_files.contains(track.id.as_str());
+            entries.push(Entry::track(
+                Scope::Local,
+                PlaylistKey::Local(id),
+                track,
+                liked,
+            ));
+        }
     }
     for track in liked {
         if entries.len() >= limit {
@@ -163,7 +179,7 @@ pub(crate) fn matching_tracks(
             continue;
         }
         let entry = saved_entry(track);
-        if words.iter().all(|word| entry.matches_word(word)) {
+        if entry.matches_query(query) {
             entries.push(entry);
         }
     }
