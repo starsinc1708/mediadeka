@@ -37,7 +37,7 @@ MAIN LEAD — единственный владелец интеграционн
 | Предыдущая волна | `425141a2` | MusicScope 64/65, ListenBrainz, canonical identity, taste profile, стабилизация, research/UX, Beta-аудит | нативная/визуальная приёмка оставалась открытой |
 | Волна 2026-12-07b | `d45f7e1c`, PR #100 | `SpaceSwitcher`, `HomeSpace`/`HomeMode`, `space.*`, capture-сценарии | полная матрица A01–A20 и `--musicscope-ux` не закрыты |
 | Postmerge handoff | `6d1bd518`, PR #101 | состояние main, CI, snapshot `dist/snapshot-d45f7e1c` | документы и handoff |
-| Backup & Sync | `3de6383e` | `storage/backup.rs`, CLI export/preview/import, `profile-backup.md`, ADR-019 | GUI-страница и независимое ревью исправленного diff открыты |
+| Backup & Sync | `f31c2cbb` | `storage/backup.rs`, CLI export/preview/import, partial export, dedupe remapped pins/history, `profile-backup.md`, ADR-019 | GUI-страница и независимое ревью финального diff открыты |
 | Audio Engine | `0a18a70d` | `playback/output.rs`, режимы вывода, `EqPreset`, AutoEQ, `loudnorm`, ADR-017, `audio-pipeline.md` | аппаратный exclusive/bit-perfect — NOT VERIFIED |
 | Video Ecosystem | `3843b316` | `app2/src/video`, модель, идентичность, прогресс, маршруты, ADR-018, `video-library.md` | экраны, провайдеры, плеерные функции и миграция 72 — следующие задачи |
 | Search & Cache | `0c5841ef` | `SearchQuery`/normalization, FTS5-заготовка, fuzzy fallback, `storage/cache`, `local-search.md` | живой поиск, release/100k, Ctrl+K и benchmark TIM-141 открыты |
@@ -72,10 +72,10 @@ ADR перенумерованы: **017 — audio output modes**, **018 — vide
 
 ## Незавершённое и сохранённое
 
-- `TIM-107` WIP в stash: `stash@{0}` — «partial export/import hardening WIP
-  (not accepted; tests failing)». Он содержит незавершённые partial export,
-  preview mappings и trim-логику; в волну **не принят**. Ветка TIM-107
-  интегрирована на проверенном HEAD `3de6383e`.
+- `TIM-107` WIP, найденный незакоммиченным в worktree, сохранён в
+  `stash@{0}` как резервная копия. Ветка затем получила `fd14dcf7`
+  (partial export и dedupe remapped pins/history) и `f31c2cbb`; эта версия
+  интегрирована и проходит тесты. Stash не применяется.
 - Аппаратные проверки Audio Engine, нативные видео-сценарии, живой поиск
   площадок и release/FTS5 100k остаются `NOT VERIFIED`.
 - Backend-контракты canonical identity, taste profile, durable outbox и
@@ -107,8 +107,8 @@ Windows x64.
 | --- | --- | --- |
 | Форматирование | `cargo fmt --all --check` | pass |
 | Clippy | `cargo clippy --all-targets --locked --features capture -- -D warnings` | pass |
-| Библиотечные тесты | `cargo test --locked --features capture --lib` | **1079 passed, 165 ignored** |
-| Backup | `cargo test --locked --features capture --lib storage::backup` | 18 passed |
+| Библиотечные тесты | `cargo test --locked --features capture --lib` | **1083 passed, 165 ignored** |
+| Backup | `cargo test --locked --features capture --lib storage::backup` | 22 passed |
 | Search | `cargo test --locked --features capture --lib model::search`, `storage::local_search`, `storage::cache`, `music::search` | 7/2/2/4 passed, 1 ignored |
 | Video | `cargo test --locked --features capture --lib video::` | 31 passed, 6 ignored |
 | Audio | `cargo test --locked --features capture --lib playback::` | 116 passed, 31 ignored |
