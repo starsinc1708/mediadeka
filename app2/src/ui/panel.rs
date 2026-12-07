@@ -501,6 +501,7 @@ impl MainView {
     }
 
     pub(super) fn persist_panel(&mut self, change: PanelChange, cx: &mut Context<Self>) {
+        self.settings_saved = false;
         self.panel.failed = false;
         self.panel
             .pending

@@ -107,6 +107,20 @@ offline recall@20, согласование durable-пропусков с Listen
   при аудите stash@{3}.
 - Linear доступен: workspace `timofey-argus`, 11 проектов Mediadeka; TIM-28
   обновлён результатами PR #91 без закрытия внешних критериев.
+- Стабилизация TIM-27/TIM-31/TIM-32/TIM-143 — ветка
+  `task/TIM-27-31-32-stabilization`, база `main` `eb3cfe4f`. Единый статус
+  сохранения настроек включает язык и интеграции, общий повтор вызывает все
+  отказавшие записи; контраст контролов проверен на четырёх акцентах, активная
+  вторичная кнопка исправлена с 4.49 до 4.56:1. Инвентаризация остаточных
+  нативных сценариев — [native-scenarios](quality/native-scenarios.md).
+  Нативные прогоны не выполнялись; `--native-fullscreen`, PowerShell UIA,
+  мультимониторный DPI и физический D3D11 device loss остаются NOT VERIFIED.
+  Проверки: `cargo fmt --all --check`, `cargo check --locked --features capture`,
+  целевые тесты `ui::settings`, `ui::appearance::tests`,
+  `ui::design_system::controls::tests`, `cargo xtask quality --docs --comments`
+  (67 документов). Сборка и тесты использовали
+  `CARGO_TARGET_DIR=D:\target\wave-stabilization`; нативный бинарь не
+  собирался и не проверялся.
 
 ## Резервные данные
 

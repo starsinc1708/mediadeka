@@ -159,6 +159,7 @@ impl MainView {
             player.clear_localized_notice(PIN_FAILURE, cx)
         });
         self.pins.failed = None;
+        self.settings_saved = false;
         let departing = match &command {
             PinCommand::Unpin(id) if id.kind == PinnedKind::Playlist => Some(id.clone()),
             _ => None,

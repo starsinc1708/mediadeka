@@ -200,7 +200,7 @@ used_by: []
 | 85 | C13 | S1 | PASS | `fix67-appearance/1920x1080/settings-appearance-1920x1080.png` + `settings-appearance-1920x1080.json` | Настройки сняты после 1ba90581; A11y содержит язык, подключения, библиотеку, интеграции и оформление. | E17 |
 | 86 | C13 | S2 | OPEN | — | Нет кадра и дерева загрузки настроек/подключений. |  |
 | 87 | C13 | S3 | OPEN | `fix67-appearance/1920x1080/settings-appearance-1920x1080.json` (`settings-accounts-empty`) | Пустые подключения видны, но это не пустая страница настроек; отдельное состояние не снято. |  |
-| 88 | C13 | S4 | OPEN | — | Статусы `settings-save-failed` и ошибки языка/интеграций не сняты после 929680c3. |  |
+| 88 | C13 | S4 | OPEN | — | Статусы `settings-save-failed` и ошибки языка/интеграций не сняты после 929680c3. Общий статус теперь агрегирует `language_settings` и `integrations`, а кнопка повтора вызывает все отказавшие записи; нативный кадр с принудительным отказом хранилища всё ещё отсутствует. |  |
 | 89 | C13 | S5 | OPEN | — | Офлайн/частичные интеграции не сняты после изменения сохранения. |  |
 | 90 | C13 | S6 | PASS | `fix67-appearance/800x400/settings-appearance-800x400.png` + `settings-appearance-800x400.json`; `fix67-appearance/800x400-150pct/settings-appearance-800x400-150pct.png` + `settings-appearance-800x400-150pct.json` | Настройки сняты в минимальном окне 800×400 при 96 и 150% DPI; A11y подтверждает доступность контролов. | E18 |
 | 91 | C13 | S7 | PASS | `fix67-appearance/1920x1080/editorial-menu-open.png` + `editorial-menu-open-a11y.json` | Меню оформления проверено клавиатурой после 1ba90581; A11y фиксирует возврат фокуса. | E19 |
@@ -274,27 +274,23 @@ used_by: []
 ## Известные несогласованности: единый статус сохранения настроек
 
 Проверка вопроса «покрывает ли единый статус сохранения сортировку, язык и
-интеграции» дала подтверждённые расхождения.
+интеграции» дала подтверждённые расхождения. Состояние на ветке
+`task/TIM-27-31-32-stabilization` от `eb3cfe4f`:
 
-1. `MainView::settings_save_status` агрегирует только
-   `appearance_writes`, `panel`, `pins` и `mini_player`
-   (`app2/src/ui/settings.rs:210-228`). `language_settings` и
-   `integrations` в этот набор не входят. `retry_settings_save` повторяет
-   только эти четыре записи (`app2/src/ui/settings.rs:255-265`).
+1. `MainView::settings_save_status` теперь агрегирует `appearance_writes`,
+   `panel`, `pins`, `mini_player`, `language_settings` и сохранение
+   `ListeningPreferences` у `integrations` (`app2/src/ui/settings.rs`).
+   `retry_settings_save` вызывает повтор для каждой отказавшей записи, а не
+   только для первой.
 2. Язык сохраняется отдельной задачей
    `Store::write_local_change(LocalChange::InterfaceLanguage(locale))`
-   (`app2/src/ui/settings/language.rs:136-142`) и имеет собственный флаг
-   `save_failed` (`app2/src/ui/settings/language.rs:31`,
-   `app2/src/ui/settings/language.rs:109-118`,
-   `app2/src/ui/settings/language.rs:165-168`). Общего статуса и общей
-   кнопки повтора для него нет.
+   (`app2/src/ui/settings/language.rs`). Неудачный выбор удерживается в
+   `pending`, участвует в общем статусе и повторяется общей кнопкой.
 3. Интеграции сохраняются через `Integrations::set_preferences`
-   (`app2/src/ui/integrations.rs:148-182`); занятость и ошибка живут в
-   `preferences_task`/`preferences_error` (`app2/src/ui/integrations.rs:133-143`)
-   и показываются как `settings-integrations-error`
-   (`app2/src/ui/settings/integrations.rs:127-129`). В
-   `settings_save_status` они не участвуют.
-4. Сортировка медиатеки вообще не является сохраняемой настройкой:
+   (`app2/src/ui/integrations.rs`); `pending_preferences` удерживает последнюю
+   попытку, `save_failed` отличает ошибку хранилища от ошибки валидации,
+   повтор возвращает запись или перечитывает настройки после отказа загрузки.
+4. Сортировка медиатеки по-прежнему не является сохраняемой настройкой:
    `change_library_filters` мутирует `LibraryLocation.sort`
    (`app2/src/ui/music/collections/filters.rs:227-237`), а
    `LibraryLocation` живёт в истории маршрутов
@@ -303,11 +299,46 @@ used_by: []
    Поэтому единый индикатор сохранения не может её покрывать; это либо
    осознанное продуктовое ограничение, либо отдельный product TODO на
    персистентность сортировки, но не «сохранено».
-5. Следствие: `settings_saved` может стать `true` после успеха одной
-   подсистемы (`app2/src/ui/appearance.rs:117`,
-   `app2/src/ui/panel.rs:545`, `app2/src/ui/player/mini.rs:195`,
-   `app2/src/ui/workspace/pins/commands.rs:276`) при уже неудавшемся сохранении
-   языка или интеграций. Общий статус не является транзакционным.
+5. `settings_saved` сбрасывается при начале новой записи каждой подсистемы.
+   Отказ любой охваченной подсистемы имеет приоритет над прежним успехом;
+   `settings-save-saved` больше не может скрывать неудавшееся сохранение
+   языка или интеграций. Остаточная граница: успешная запись одной подсистемы
+   не делает транзакцию атомарной для уже сохранённых других подсистем.
+
+Материалы контролов: у активной `SecondaryButton` непрозрачность фона
+`tokens::ACTIVE` снижена с 0.90 до 0.86, потому что rosewood-акцент
+(`0xc77a93`) давал 4.49:1 к фону. Тест
+`ui::design_system::controls::tests::control_labels_keep_contrast_on_shell_surfaces`
+проверяет все варианты и состояния на четырёх акцентах при обычном и
+повышенном контрасте. Изменение затрагивает цвет активной вторичной кнопки,
+но не визуальное дерево, раскладку или семантику состояний классов матрицы.
+
+## Контраст атмосферы альбома (TIM-32)
+
+Атмосфера альбома использует `atmosphere::ALBUM = 0.75` и не должна снижать
+контраст вторичного текста hero ниже 4.5:1. Текущая реализация не содержит
+покадровой проверки: `secondary_text_contrast` в
+`app2/examples/capture_window/studio/details/album/atmosphere.rs` оценивает
+только ярчайшую полосу фона и не исключает пиксели текста, иконок и кромки.
+
+Кандидат `stash@{2}` усиливает доказательство: прямоугольник
+`HERO_PROBE = [650, 105, 990, 370]`, вторичный цвет `[181, 175, 190]`,
+порог 4.5, отбрасывание строк с текстом и иконкой, проверка шага кромки и
+покадровый `secondary_contrast` в JSON. Он не восстановлен и не считается
+принятым: координаты привязаны к прежней вёрстке hero и требуют перепроверки
+на текущей странице альбома.
+
+Сценарий приёмки после переноса пробы:
+
+```powershell
+cargo build --locked --features capture --example capture-window
+.\target\debug\examples\capture-window.exe --fluid-glass target\acceptance\matrix-details --details
+.\target\debug\examples\capture-window.exe --fluid-glass target\acceptance\matrix-details-high --details --high-contrast
+```
+
+`palette-geometry.json` должен содержать `secondary_contrast` для каждого
+кадра, `minimum_secondary_contrast >= 4.5` и `text_pixels_in_sampled_rows = 0`.
+До прогона и переноса пробы клетка остаётся `OPEN`, а результат — NOT VERIFIED.
 
 ## Манифест доказательств
 

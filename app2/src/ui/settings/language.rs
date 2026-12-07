@@ -29,11 +29,16 @@ pub(in crate::ui) fn install_language(cx: &mut App, locale: Locale) {
 pub(in crate::ui) struct LanguageSettings {
     task: Option<Task<()>>,
     save_failed: bool,
+    pending: Option<Locale>,
 }
 
 impl LanguageSettings {
     pub(in crate::ui) fn is_saving(&self) -> bool {
         self.task.is_some()
+    }
+
+    pub(in crate::ui) fn has_failed(&self) -> bool {
+        self.save_failed && !self.is_saving()
     }
 }
 
@@ -132,7 +137,18 @@ impl MainView {
             return;
         }
 
+        self.persist_interface_language(locale, window, cx);
+    }
+
+    fn persist_interface_language(
+        &mut self,
+        locale: Locale,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_saved = false;
         self.language_settings.save_failed = false;
+        self.language_settings.pending = Some(locale);
         self.language_settings.task = Some(cx.spawn_in(window, async move |view, cx| {
             let result = crate::runtime::database()
                 .spawn(move || {
@@ -144,6 +160,8 @@ impl MainView {
                 view.language_settings.task = None;
                 match result {
                     Ok(_) => {
+                        view.language_settings.pending = None;
+                        view.settings_saved = true;
                         localization::activate(locale);
                         view.workspace.search.refresh_language(cx);
                         view.playlist.refresh_language(cx);
@@ -172,5 +190,15 @@ impl MainView {
             });
         }));
         cx.notify();
+    }
+
+    pub(in crate::ui) fn retry_language_save(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.language_settings.is_saving() {
+            return;
+        }
+        if let Some(locale) = self.language_settings.pending {
+            self.persist_interface_language(locale, window, cx);
+            cx.notify();
+        }
     }
 }

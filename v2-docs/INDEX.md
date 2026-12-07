@@ -76,6 +76,7 @@
 - [Стратегия тестирования](quality/testing-strategy.md)
 - [Аудит лицензий](quality/license-audit.md) — анализаторы, модели, FFmpeg/libmpv и Madok.Media: go/no-go и допустимая упаковка.
 - [Матрица нативных экранов](quality/visual-matrix.md) — 17 классов × 7 состояний, доказательства и инвалидация после 2026-12-03.
+- [Остаточные нативные сценарии](quality/native-scenarios.md) — команды, доказательства и статусы NOT VERIFIED/OPEN на текущей базе.
 - [Базовые показатели производительности](quality/performance-baseline.md) — сценарии и бюджеты #30/#31, evidence и границы доказательств.
 - [Измерение времени сборки](quality/performance-baseline.md#build-and-check-budget-31) — `measure-build.ps1`, сценарии cold/no-op/touched и Quality Gates.
 

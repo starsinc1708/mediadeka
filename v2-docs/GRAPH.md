@@ -62,6 +62,7 @@ flowchart TD
     provenance[quality.artifact-provenance]
     backupAudit[quality.backup-audit]
     visualMatrix[quality.visual-matrix]
+    nativeScenarios[quality.native-scenarios]
     licenseAudit[quality.license-audit]
     orchestration[quality.agent-orchestration]
     agentSkills[quality.agent-skills]
@@ -273,6 +274,10 @@ flowchart TD
     gates --> interaction
     visualMatrix --> gates
     visualMatrix --> testing
+    nativeScenarios --> visualMatrix
+    nativeScenarios --> testing
+    nativeScenarios --> baseline
+    nativeScenarios --> gates
     licenseAudit --> gates
     licenseAudit --> directive
     licenseAudit --> provider
