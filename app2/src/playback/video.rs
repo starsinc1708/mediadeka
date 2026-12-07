@@ -2,11 +2,10 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
-    time::{Duration, Instant, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use async_channel::{Receiver, Sender, TryRecvError};
-use sha2::{Digest, Sha256};
 
 use crate::storage::{Store, StoreError};
 
@@ -407,22 +406,15 @@ impl Playback {
 }
 
 fn local_file(path: &Path) -> Result<(PathBuf, [u8; 32]), PlaybackError> {
-    let open_error = |error: std::io::Error| PlaybackError::OpenFile(error.to_string());
-    let path = path.canonicalize().map_err(open_error)?;
-    let metadata = path.metadata().map_err(open_error)?;
-    if !metadata.is_file() {
-        return Err(PlaybackError::FileRequired);
-    }
-    let mut digest = Sha256::new();
-    digest.update(metadata.len().to_le_bytes());
-    let modified = metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .unwrap_or_default();
-    digest.update(modified.as_nanos().to_le_bytes());
-    digest.update(path.as_os_str().as_encoded_bytes());
-    Ok((path, digest.finalize().into()))
+    crate::video::resume_key_for_file(path)
+        .map(|(path, key)| (path, *key.as_bytes()))
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::InvalidInput {
+                PlaybackError::FileRequired
+            } else {
+                PlaybackError::OpenFile(error.to_string())
+            }
+        })
 }
 
 fn surface_size(aspect: Option<f64>) -> (u32, u32) {

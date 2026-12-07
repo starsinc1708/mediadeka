@@ -18,6 +18,7 @@ depends_on:
   - integrations.provider-contract
 related:
   - media.local-library
+  - media.video-library
 ---
 
 # TIM-47: видеокаталоги

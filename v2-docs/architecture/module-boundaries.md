@@ -35,6 +35,7 @@ used_by:
 | `providers` | HTTP, OAuth, wire DTO и реализация контрактов площадок |
 | `storage` | SQLite, vault, сохранённые снимки и файловый кэш |
 | `music` | Каталог, рекомендации, сопоставление объектов и получение текстов |
+| `video` | Модель видеомедиатеки, идентичность фильмов и эпизодов, прогресс и маршруты |
 | `playlist` | Локальные плейлисты и файловая библиотека |
 | `playback` | Очередь, libmpv, выбор источника и загрузка аудио |
 | `state` | Вход, активная сессия и восстановление подключения |
@@ -51,7 +52,7 @@ localization: model
 media_session: playback, providers
 model:
 music: localization, model, playback, playlist, providers, runtime, storage, telemetry
-playback: localization, model, music, playlist, providers, runtime, soloist, storage
+playback: localization, model, music, playlist, providers, runtime, soloist, storage, video
 playlist: localization, model, music, providers, storage
 profile:
 providers: localization, model, profile, telemetry
@@ -63,6 +64,7 @@ storage: appearance, integrations, localization, model, music, playback, playlis
 telemetry: model
 ui: appearance, integrations, localization, media_session, model, music, playback, playlist, providers, runtime, shared_listening, soloist, state, storage, telemetry, updates, visual, gpui (external)
 updates: providers, runtime, telemetry
+video: model
 visual: localization
 ```
 
@@ -77,7 +79,8 @@ visual: localization
   сценарий.
 - Ни один модуль, кроме `ui`, не импортирует GPUI. `media_session` получает
   `RawWindowHandle` от UI и не зависит от типа окна GPUI.
-- `model` и `profile` не зависят от других модулей crate.
+- `model` и `profile` не зависят от других модулей crate. `video` зависит
+  только от `model` и остаётся листом для хранилища и плеера.
 - `localization` зависит только от `model` для подписей доменных типов.
   Гейт учитывает вызовы `tr!` и `trf!` как обращения к локализации.
   Настольный интерфейс выбирает язык, а хранилище читает и записывает его тег.

@@ -1,0 +1,457 @@
+---
+id: media.video-library
+status: implemented
+type: architecture
+sources:
+  - app2/src/video.rs
+  - app2/src/video/model.rs
+  - app2/src/video/identity.rs
+  - app2/src/video/progress.rs
+  - app2/src/video/navigation.rs
+  - app2/src/video/schema.rs
+  - app2/src/video/tests.rs
+  - app2/src/playback/video.rs
+  - app2/src/playback/video/source.rs
+  - app2/src/storage/video_resume.rs
+depends_on:
+  - architecture.model
+  - persistence.database
+  - media.local-video
+  - research.video-catalogs
+related:
+  - decision.video-library
+  - gui.navigation
+  - gui.future-surfaces-ux
+  - cache.architecture
+used_by:
+  - gui.future-surfaces-ux
+---
+
+# Видеомедиатека: модель и контракты
+
+## Назначение
+
+Зафиксировать единую модель фильмов, сериалов, сезонов, эпизодов,
+видеофайлов, коллекций и источников, правила истории просмотров, состояния
+воспроизведения, продолжения просмотра, идентичности видео и независимой
+навигации. Модель обслуживает TIM-59 и является входом для TIM-80, TIM-81,
+TIM-95, TIM-96, TIM-110, TIM-121 и TIM-160.
+
+Границы этапа:
+
+- TIM-59 владеет доменными типами, правилами сопоставления, политикой
+  прогресса и ключами навигации. Он не создаёт таблицы профиля и не меняет
+  `MIGRATIONS`.
+- TIM-80 добавляет хранение, корни папок и инкрементальную индексацию.
+  Схема ниже становится миграцией 72 после согласования слота с MAIN LEAD.
+- TIM-81 добавляет Jellyfin и TorrServer как источники, TIM-110 — метаданные
+  и списки, TIM-95/TIM-160 — экраны и карточки, TIM-96 — плеер.
+- Музыкальная медиатека, её маршруты и таблицы не переиспользуются под видео
+  и не меняются.
+
+## Модель
+
+| Сущность | Роль | Ключевые поля |
+| --- | --- | --- |
+| `Movie` | фильм как произведение | `id`, `name`, `year`, `overview`, `poster`, `backdrop`, `external_ids` |
+| `Series` | сериал как произведение | те же поля и `seasons` |
+| `Season` | сезон сериала | `id`, `series_id`, `number`, `episodes` |
+| `Episode` | эпизод | `id`, `series_id`, `season_id`, `season_number`, `number`, `runtime_ms` |
+| `Video` | конкретный воспроизводимый файл или поток | `id`, `source_id`, `title_id`, `season_id`, `episode_id`, `locator`, `resume_key`, `probe`, `availability` |
+| `Collection` | пользовательский список произведений | `id`, `name`, `kind`, `items` |
+| `Source` | корень папки, файл, сервер или ссылка | `id`, `kind`, `profile`, `location`, `enabled` |
+| `PlaybackState` | последняя позиция одного `Video` | `video`, `title`, `episode`, `position_ms`, `duration_ms`, `completed` |
+| `WatchEvent` | запись истории просмотра | `id`, `video`, `title`, `episode`, интервалы и позиция |
+| `Title` | объединённое представление фильма или сериала | `Movie` или `Series` |
+
+`Title` существует только для операций, общих для фильма и сериала:
+сопоставление, навигация, коллекции. Отдельные экраны продолжают работать с
+конкретным вариантом.
+
+### Идентификаторы
+
+- Все публичные ID — 32 символа нижнего hexadecimal. `SourceId`, `TitleId`,
+  `SeasonId`, `EpisodeId`, `VideoId`, `CollectionId` — разные типы, их нельзя
+  перепутать.
+- `*Id::stable(parts)` выводит детерминированный ID из пространства имён и
+  естественного ключа. TIM-80 использует его для повторной индексации: тот же
+  файл в том же источнике получает тот же ID.
+- `Source::stable_id` строится из `dedup_key`, а не из отображаемого имени.
+  Переименование источника не создаёт второй источник.
+- `dedup_key` локального источника нормализует разделители и регистр на
+  Windows; серверный источник включает площадку, профиль и нормализованный
+  базовый адрес без завершающего `/`.
+
+### Инварианты
+
+- Фильм не имеет сезона и эпизода. Эпизод всегда имеет сериал, сезон и номер.
+  `Video` с эпизодом обязан иметь `title_id` и `season_id`.
+- Год произведения — `1870..=2200`. Пустой год допустим: он не выдумывается.
+- Внешние ID проверяются по схеме: TMDb/TVDB — цифры, IMDb — `tt` и 7–10
+  цифр. Повтор одной схемы и значения внутри произведения запрещён.
+- Постер, кадр и ссылка не содержат управляющих символов и ограничены
+  4096 байтами. Пустая ссылка отклоняется.
+- `Collection` хранит уникальные произведения и уникальные позиции.
+  Повторное добавление идемпотентно, удаление не трогает само произведение.
+- `WatchEvent` не может закончиться раньше начала или иметь позицию больше
+  длительности. История ограничена 10 000 записей на профиль.
+- Доменный модуль не выполняет ввод-вывод, не знает GPUI, SQLite и площадки.
+  Он зависит только от `model` и стандартных типов.
+
+## Идентичность и сопоставление источников
+
+Сопоставление не сливает произведения по одному имени файла и не угадывает
+сезон или эпизод.
+
+| Доказательство | Решение | Уверенность |
+| --- | --- | --- |
+| Совпадает внешний ID (TMDb, TVDB, IMDb) | `SameWork` | 100 |
+| Совпадает нормализованное название и год одного типа | `SameWork` | 90 |
+| Совпадает только название, года нет хотя бы с одной стороны | `Possible` | 60 |
+| Разный тип (фильм и сериал) | `Different` | — |
+| Разные значения одного внешнего ID | `Different` | — |
+| Одинаковое название, разные годы | `Different` (ремейк) | — |
+| Разные названия | `Different` | — |
+
+Правила:
+
+- Конфликт внешнего ID проверяется раньше совпадения названия. Одно
+  совпавшее значение не перекрывает конфликт другой схемы.
+- `Possible` и `Ambiguous` не создают связь автоматически. Они показываются
+  пользователю как кандидаты и не меняют `Video.title_id`.
+- Группировка дубликатов требует попарного подтверждения. Транзитивное
+  слияние через промежуточное произведение запрещено, иначе один фильм
+  склеил бы два разных.
+- Эпизод сравнивается только после подтверждённого сериала. Совпадение
+  сезона и номера эпизода — `Same`; другой номер — `Different`. Название
+  эпизода не является доказательством, потому что локализуется.
+- Слияние произведений записывается с доказательством и временем и
+  обратимо. Слияние файлов не удаляет ни один `Video`: несколько источников
+  одного произведения остаются отдельными воспроизводимыми вариантами.
+- Разные качества, кодеки и источники одного произведения не считаются
+  дублями. Дубль — это два произведения или два эпизода с одним
+  подтверждённым основанием.
+
+## История, состояние и продолжение просмотра
+
+- `PlaybackState` хранится на `Video`, а «Продолжить» строится по паре
+  `(title, episode)`. Если один эпизод доступен из двух источников, виден
+  один элемент с последней позицией; выбор детерминирован по времени
+  обновления.
+- Политика по умолчанию: продолжение учитывается после 15 секунд,
+  завершением считаются последние 90 секунд при пройденных 90% или 95%
+  длительности. Абсолютный хвост не завершает короткий ролик в начале.
+  Политика конфигурируема и проверяется на конечность.
+- `NotStarted`, `InProgress` и `Finished` — разные состояния. Завершённый
+  эпизод не попадает в «Продолжить», но остаётся в истории.
+- «Следующий эпизод» идёт по возрастанию сезона и номера. Спецвыпуски
+  сезона 0 не пропускаются при переходе из спецвыпуска, но не выбираются
+  вместо обычного следующего эпизода.
+- История хранит фактические интервалы и позицию. Она не складывается с
+  музыкальной историей и не влияет на статистику прослушивания.
+- Достижение конца сбрасывает позицию возобновления, как в существующем
+  плеере; `PlaybackState.completed` сохраняет факт завершения отдельно.
+
+## Независимая навигация
+
+В левой колонке появляется самостоятельный раздел `Видео` после группы
+`Медиатека`. Он не дублирует музыкальные пункты и не переиспользует
+`Page`/`Route` музыки.
+
+Вкладки: `Обзор`, `Фильмы`, `Сериалы`, `Продолжить`, `Папки`.
+
+Ключи маршрутов:
+
+- `video` — обзор;
+- `video/library/{section}` — вкладка;
+- `video/movie/{id}`, `video/series/{id}` — карточка произведения;
+- `video/collection/{id}` — коллекция;
+- `video/play/{id}` — окно плеера.
+
+Ключи стабильны для сохранения последнего маршрута и для командной палитры.
+Неизвестный ключ отклоняется, а не открывает пустой экран. Музыкальные
+маршруты не меняются. Реализация экранов — TIM-95/TIM-160, окно плеера
+остаётся отдельным и использует существующий libmpv.
+
+## Хранение: миграция 72
+
+Схема нормативна для TIM-80 и хранится как `video::MIGRATION` в
+`app2/src/video/schema.rs`; копия ниже нужна для чтения контракта. До
+согласования слота с MAIN LEAD она не добавляется в `MIGRATIONS`;
+`PRAGMA user_version` остаётся 65. Тест
+`video_schema_enforces_identity_and_state_invariants` исполняет этот SQL на
+чистой SQLite и проверяет ограничения.
+
+```sql
+CREATE TABLE video_source (
+    id TEXT PRIMARY KEY NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN
+        ('local-folder','local-file','jellyfin','torrserver','direct-url')),
+    provider TEXT,
+    profile_id TEXT,
+    dedup_key TEXT NOT NULL UNIQUE,
+    location TEXT NOT NULL,
+    name TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+    indexed_at_ms INTEGER CHECK (indexed_at_ms IS NULL OR indexed_at_ms >= 0),
+    created_at_ms INTEGER NOT NULL DEFAULT 0,
+    CHECK ((kind = 'jellyfin' AND provider IS NOT NULL AND profile_id <> '')
+        OR (kind <> 'jellyfin' AND provider IS NULL AND profile_id IS NULL)),
+    CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*')
+) STRICT;
+
+CREATE TABLE video_title (
+    id TEXT PRIMARY KEY NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('movie','series')),
+    name TEXT NOT NULL,
+    original_name TEXT,
+    year INTEGER CHECK (year IS NULL OR year BETWEEN 1870 AND 2200),
+    overview TEXT,
+    poster_uri TEXT,
+    poster_width INTEGER CHECK (poster_width IS NULL OR poster_width > 0),
+    poster_height INTEGER CHECK (poster_height IS NULL OR poster_height > 0),
+    backdrop_uri TEXT,
+    backdrop_width INTEGER CHECK (backdrop_width IS NULL OR backdrop_width > 0),
+    backdrop_height INTEGER CHECK (backdrop_height IS NULL OR backdrop_height > 0),
+    added_at_ms INTEGER NOT NULL DEFAULT 0,
+    updated_at_ms INTEGER NOT NULL DEFAULT 0,
+    CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
+    CHECK (name <> ''),
+    CHECK (updated_at_ms >= added_at_ms)
+) STRICT;
+
+CREATE TABLE video_external_id (
+    title_id TEXT NOT NULL REFERENCES video_title(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('movie','series')),
+    scheme TEXT NOT NULL CHECK (scheme IN ('tmdb','tvdb','imdb')),
+    value TEXT NOT NULL,
+    PRIMARY KEY (title_id, scheme, value),
+    UNIQUE (scheme, kind, value)
+) STRICT;
+
+CREATE TABLE video_season (
+    id TEXT PRIMARY KEY NOT NULL,
+    series_id TEXT NOT NULL REFERENCES video_title(id) ON DELETE CASCADE,
+    number INTEGER NOT NULL CHECK (number >= 0),
+    name TEXT,
+    overview TEXT,
+    poster_uri TEXT,
+    UNIQUE (series_id, number),
+    CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*')
+) STRICT;
+
+CREATE TABLE video_episode (
+    id TEXT PRIMARY KEY NOT NULL,
+    series_id TEXT NOT NULL REFERENCES video_title(id) ON DELETE CASCADE,
+    season_id TEXT NOT NULL REFERENCES video_season(id) ON DELETE CASCADE,
+    number INTEGER NOT NULL CHECK (number >= 0),
+    name TEXT NOT NULL,
+    overview TEXT,
+    runtime_ms INTEGER CHECK (runtime_ms IS NULL OR runtime_ms > 0),
+    air_date TEXT,
+    still_uri TEXT,
+    UNIQUE (series_id, season_id, number),
+    CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
+    CHECK (name <> '')
+) STRICT;
+
+CREATE TABLE video_item (
+    id TEXT PRIMARY KEY NOT NULL,
+    source_id TEXT NOT NULL REFERENCES video_source(id) ON DELETE CASCADE,
+    title_id TEXT REFERENCES video_title(id) ON DELETE SET NULL,
+    season_id TEXT REFERENCES video_season(id) ON DELETE SET NULL,
+    episode_id TEXT REFERENCES video_episode(id) ON DELETE SET NULL,
+    locator TEXT NOT NULL,
+    resume_key BLOB NOT NULL CHECK (length(resume_key) = 32),
+    size_bytes INTEGER CHECK (size_bytes IS NULL OR size_bytes >= 0),
+    modified_at_ms INTEGER CHECK (modified_at_ms IS NULL OR modified_at_ms >= 0),
+    duration_ms INTEGER CHECK (duration_ms IS NULL OR duration_ms > 0),
+    width INTEGER CHECK (width IS NULL OR width > 0),
+    height INTEGER CHECK (height IS NULL OR height > 0),
+    video_codec TEXT,
+    audio_codec TEXT,
+    container TEXT,
+    probe TEXT NOT NULL CHECK (probe IN ('pending','complete','failed')),
+    availability TEXT NOT NULL CHECK (availability IN
+        ('available','missing','unreachable')),
+    added_at_ms INTEGER NOT NULL DEFAULT 0,
+    updated_at_ms INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (source_id, locator),
+    CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
+    CHECK (title_id IS NOT NULL OR (season_id IS NULL AND episode_id IS NULL)),
+    CHECK ((season_id IS NULL) = (episode_id IS NULL))
+) STRICT;
+
+CREATE INDEX video_item_title ON video_item (title_id);
+CREATE INDEX video_item_episode ON video_item (episode_id);
+
+CREATE TABLE video_match (
+    video_id TEXT NOT NULL REFERENCES video_item(id) ON DELETE CASCADE,
+    candidate_title_id TEXT NOT NULL REFERENCES video_title(id) ON DELETE CASCADE,
+    state TEXT NOT NULL CHECK (state IN
+        ('suggested','confirmed','rejected','conflict','ambiguous')),
+    evidence TEXT NOT NULL,
+    confidence INTEGER NOT NULL CHECK (confidence BETWEEN 0 AND 100),
+    observed_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (video_id, candidate_title_id)
+) STRICT;
+
+CREATE TABLE video_merge (
+    merge_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_title_id TEXT NOT NULL,
+    into_title_id TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    created_at_ms INTEGER NOT NULL,
+    reverted_at_ms INTEGER,
+    CHECK (from_title_id <> into_title_id),
+    CHECK (reverted_at_ms IS NULL OR reverted_at_ms >= created_at_ms)
+) STRICT;
+
+CREATE TABLE video_playback_state (
+    video_id TEXT PRIMARY KEY NOT NULL REFERENCES video_item(id) ON DELETE CASCADE,
+    title_id TEXT NOT NULL REFERENCES video_title(id) ON DELETE CASCADE,
+    episode_id TEXT,
+    position_ms INTEGER NOT NULL CHECK (position_ms >= 0),
+    duration_ms INTEGER NOT NULL CHECK (duration_ms >= 0),
+    completed INTEGER NOT NULL CHECK (completed IN (0,1)),
+    updated_at_ms INTEGER NOT NULL,
+    CHECK (duration_ms = 0 OR position_ms <= duration_ms)
+) STRICT;
+
+CREATE INDEX video_playback_recent ON video_playback_state (updated_at_ms DESC);
+CREATE INDEX video_playback_episode ON video_playback_state (title_id, episode_id);
+
+CREATE TABLE video_watch_event (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    video_id TEXT NOT NULL,
+    title_id TEXT NOT NULL,
+    episode_id TEXT,
+    started_at_ms INTEGER NOT NULL,
+    ended_at_ms INTEGER NOT NULL,
+    position_ms INTEGER NOT NULL CHECK (position_ms >= 0),
+    duration_ms INTEGER NOT NULL CHECK (duration_ms >= 0),
+    completed INTEGER NOT NULL CHECK (completed IN (0,1)),
+    CHECK (ended_at_ms >= started_at_ms),
+    CHECK (duration_ms = 0 OR position_ms <= duration_ms)
+) STRICT;
+
+CREATE INDEX video_watch_event_recent ON video_watch_event (started_at_ms DESC);
+CREATE INDEX video_watch_event_title ON video_watch_event (title_id, started_at_ms DESC);
+
+CREATE TABLE video_collection (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('manual','smart')),
+    created_at_ms INTEGER NOT NULL DEFAULT 0,
+    updated_at_ms INTEGER NOT NULL DEFAULT 0,
+    CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
+    CHECK (name <> '')
+) STRICT;
+
+CREATE TABLE video_collection_item (
+    collection_id TEXT NOT NULL REFERENCES video_collection(id) ON DELETE CASCADE,
+    title_id TEXT NOT NULL REFERENCES video_title(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK (position >= 0),
+    added_at_ms INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (collection_id, title_id),
+    UNIQUE (collection_id, position)
+) STRICT;
+```
+
+`video_external_id.UNIQUE(scheme, kind, value)` не даёт двум произведениям
+одного типа занять один внешний ID; числовые пространства TMDb/TVDB фильмов
+и сериалов не смешиваются. `video_item.UNIQUE(source_id, locator)` не даёт повторной
+индексации создать второй файл. `video_source.dedup_key` не даёт повторно
+подключить тот же корень или сервер.
+
+История ограничивается 10 000 последними событиями; вытеснение выполняется
+в той же транзакции, что и запись. Состояния и история удаляются каскадно
+вместе с произведением, но удаление источника не удаляет историю: строка
+`video_watch_event` не имеет внешнего ключа на `video_item`.
+
+## Совместимость с существующими данными
+
+- Вычисление ключа возобновления вынесено в `video::resume_key_for_file` и
+  используется существующим плеером. Байтовый порядок совпадает с прежним:
+  длина файла, время изменения в наносекундах, канонический путь. Тест
+  `resume_keys_stay_byte_compatible_with_the_existing_player` фиксирует это.
+- `local_video_resume` остаётся без изменений. Старые позиции применяются к
+  новому `Video` через тот же `resume_key`; перенос строк не требуется.
+- TorrServer сохраняет собственный ключ из endpoint, infohash и индекса.
+  Он попадает в `Video.resume_key` без изменения формата.
+- TIM-96 при записи обновляет и `video_playback_state`, и существующую
+  таблицу возобновления, пока переходный период не завершён. Чтение
+  использует новое состояние, а при его отсутствии — `local_video_resume`.
+- Музыкальные таблицы, очередь, история прослушивания и настройки не
+  меняются. Новая миграция аддитивна и не перестраивает существующие
+  таблицы.
+
+## Программный интерфейс
+
+```rust
+pub struct Source { .. }
+pub struct Movie { .. }
+pub struct Series { .. }
+pub struct Season { .. }
+pub struct Episode { .. }
+pub struct Video { .. }
+pub struct Collection { .. }
+pub struct PlaybackState { .. }
+pub struct WatchHistory { .. }
+pub enum TitleMatch { SameWork(MatchEvidence), Possible(u8), Ambiguous, Different(ConflictReason) }
+pub enum EpisodeMatch { Same, Different, Ambiguous }
+pub enum VideoRoute { Library(VideoSection), Movie(TitleId), Series(TitleId), Collection(CollectionId), Player(VideoId) }
+pub fn compare_titles(left: &TitleKey<'_>, right: &TitleKey<'_>) -> TitleMatch;
+pub fn compare_episodes(left: &EpisodeKey<'_>, right: &EpisodeKey<'_>) -> EpisodeMatch;
+pub fn resolve_duplicates(keys: &[TitleKey<'_>]) -> DuplicateResolution;
+pub fn progress(state: &PlaybackState, policy: &ProgressPolicy) -> Progress;
+pub fn continue_watching(states: &[PlaybackState], policy: &ProgressPolicy) -> Vec<ContinueEntry>;
+pub fn next_episode<'a>(series: &'a Series, current: &EpisodeId) -> Option<&'a Episode>;
+pub fn resume_key_for_file(path: &Path) -> std::io::Result<(PathBuf, ResumeKey)>;
+```
+
+`app2/src/video.rs` повторно экспортирует типы и функции; тесты лежат в
+`app2/src/video/tests.rs`.
+
+## Приёмка TIM-59
+
+1. Модель содержит `Movie`, `Series`, `Season`, `Episode`, `Video`,
+   `Collection`, `Source` с валидацией и стабильными ID.
+2. Сопоставление не сливает фильм с сериалом, ремейк с оригиналом, разные
+   эпизоды и произведения с конфликтом внешнего ID; слияние требует
+   подтверждённого основания.
+3. История просмотров и состояние воспроизведения представлены типами,
+   ограничениями и детерминированной политикой.
+4. «Продолжить» не дублирует эпизод из двух источников, исключает
+   завершённое и сортируется по времени.
+5. «Следующий эпизод» переходит между сезонами и не выбирает спецвыпуск
+   вместо обычного эпизода.
+6. Маршруты видео независимы от музыкальных и обратимы.
+7. Ключ возобновления побайтово совместим с существующей таблицей.
+8. `MIGRATIONS` не изменён; схема миграции 72 зафиксирована здесь.
+9. `cargo xtask quality --docs --comments` и затронутые целевые тесты
+   проходят.
+
+## NOT VERIFIED
+
+- Нативная приёмка окна, постера и карточки — TIM-95/TIM-121.
+- Фактические Jellyfin-видео DTO, `PlaybackInfo` и поток — TIM-81.
+- TorrServer-каталог и управление раздачами — TIM-81.
+- Стоимость probe 10 000 файлов и поведение libmpv на дорожках, субтитрах,
+  главах, скорости и `hwdec` — TIM-80/TIM-96.
+- Внешние TMDb/TVDB условия и коммерческая применимость —
+  `OWNER_REVIEW_REQUIRED`, решение владельца.
+
+## Передача и открытые вопросы
+
+- MAIN LEAD: подтвердить слот миграции. Резерв 72 конфликтует с
+  append-only позицией: 66–71 ещё не реализованы, поэтому фактическая
+  регистрация возможна только после них либо после перераспределения
+  номеров. До решения TIM-59 не меняет `MIGRATIONS`.
+- TIM-80: при регистрации миграции добавить `video::MIGRATION` в конец
+  `MIGRATIONS`, не менять применённые записи и обновить
+  [базу данных](../persistence/database.md#резервирование-миграций).
+- TIM-81: согласовать владение аудиовыходом и общий playback-контракт с
+  Advanced Audio Engine Lead; не создавать второй медиадвижок.
+- TIM-96: дорожки, субтитры, главы, скорость, fullscreen, `hwdec` и
+  Ambilight расширяют существующий libmpv worker, а не новый плеер.

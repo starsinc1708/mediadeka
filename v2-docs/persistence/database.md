@@ -43,6 +43,7 @@ used_by:
   - media.listening-history
   - media.desktop-sound
   - media.local-video
+  - media.video-library
   - gui.navigation
   - gui.interaction
   - gui.localization
@@ -241,6 +242,7 @@ journal_mode = WAL;
 | Каталог | `home_cache`, `music_snapshot`, `music_match`, `music_public_alias`, `catalog_entity`, `catalog_binding`, `catalog_address`, `catalog_preference` |
 | Медиатека | `local_playlist`, `local_playlist_folder`, `local_playlist_track`, `favorite_track`, `local_tag_cache`, `local_tag_cache_budget`, `smart_playlist`, `space_view`, `space_selection` |
 | История | `listening_history`, `collection_listening`, `queue_resume`, `local_video_resume` |
+| Видео (проект, TIM-80) | `video_source`, `video_title`, `video_external_id`, `video_season`, `video_episode`, `video_item`, `video_match`, `video_merge`, `video_playback_state`, `video_watch_event`, `video_collection`, `video_collection_item` |
 | Статистика | `listening_stats_play`, `listening_stats_day`, `listening_stats_credit`, представления `visible_listening_stats_day` и `listening_stats_active_profile` |
 | Рекомендации | `antislop_setting`, `antislop_track`, `recommendation_reaction`, представление `visible_hidden_recommendation` |
 | Панель | `pinned_object`, `right_panel` |
@@ -265,7 +267,7 @@ journal_mode = WAL;
 | 69 | `media.personalization` | `listening_outbox` | proposed |
 | 70 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
 | 71 | `research.search-technologies` | FTS5 `local_track_search` | proposed |
-| 72 | `media.local-video` | `video_library`, `video_item`, `video_probe`, расширение `local_video_resume` | proposed |
+| 72 | `media.video-library` | `video_source`, `video_title`, `video_external_id`, `video_season`, `video_episode`, `video_item`, `video_match`, `video_merge`, `video_playback_state`, `video_watch_event`, `video_collection`, `video_collection_item` | specified (TIM-59), not added |
 
 Следующий незарезервированный номер — 73; номера 66–72 зарезервированы за
 указанными контрактами. Версия миграции — позиция в append-only реестре
@@ -278,6 +280,14 @@ journal_mode = WAL;
 фиксируется ADR-014 при реализации.
 Изменение резервирования фиксируется здесь и в затронутой спецификации одним
 коммитом.
+
+Модель видео реализована в `app2/src/video` (TIM-59); её таблицы и инварианты
+описаны в [видеомедиатеке](../media/video-library.md). Версия 72 остаётся
+`proposed`: append-only позиция не позволяет занять её раньше 66–71, поэтому
+`MIGRATIONS` содержит 65 записей, `PRAGMA user_version` равен 65, а
+видео-пути не вызывают хранилище. TIM-80 добавляет запись после согласования
+слота с MAIN LEAD. `local_video_resume` не расширяется и не перестраивается:
+новый слой использует тот же ключ возобновления.
 
 ## Implementation
 
