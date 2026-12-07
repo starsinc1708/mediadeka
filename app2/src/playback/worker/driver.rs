@@ -508,7 +508,12 @@ impl Driver {
             let mpv = Mpv::open()?;
             mpv.set_option(c"replaygain", self.replaygain_option())?;
             let _ = mpv.set_option(c"audio-exclusive", self.output_mode.mpv_exclusive());
-            mpv.set(c"volume", &Self::percent(self.frame.volume).to_string())?;
+            let volume = if self.output_mode.bypasses_dsp() {
+                "100".to_owned()
+            } else {
+                Self::percent(self.frame.volume).to_string()
+            };
+            mpv.set(c"volume", &volume)?;
             if self.frame.device != DEFAULT_AUDIO_DEVICE {
                 let selected = mpv
                     .devices()?
@@ -688,9 +693,10 @@ impl Driver {
                     if device != self.frame.device {
                         self.separate_listening(Instant::now());
                         self.cancel_transition();
+                        self.frame.exclusive = AudioSupport::Unknown;
+                        self.frame.bit_perfect = AudioSupport::Unknown;
                     }
                     self.sync_equalizer_for_output(device);
-                    self.confirm_output();
                 }
             }
             Event::UnexpectedStop => {
@@ -889,7 +895,7 @@ impl Driver {
     }
 
     fn volume(&mut self, volume: f64) -> Result<(), String> {
-        if self.output_mode.bypasses_dsp() {
+        if self.output_mode.bypasses_dsp() && self.soloist.is_none() && self.dlna.active.is_none() {
             self.frame.volume = 1.;
             return Ok(());
         }
@@ -914,17 +920,13 @@ impl Driver {
         let changed = self.output_mode != mode;
         self.output_mode = mode;
         self.frame.output_mode = mode;
-        if mode.bypasses_dsp() {
-            self.frame.volume = 1.;
-        }
+        self.frame.exclusive = AudioSupport::Unknown;
+        self.frame.bit_perfect = AudioSupport::Unknown;
         if changed {
             self.cancel_transition();
         }
-        if self.mpv.is_some() {
-            if let Some(mpv) = &self.mpv {
-                self.apply_output_mode(mpv)?;
-            }
-            self.confirm_output();
+        if let Some(mpv) = &self.mpv {
+            self.apply_output_mode(mpv)?;
         }
         Ok(())
     }
@@ -941,7 +943,7 @@ impl Driver {
         self.apply_equalizer(mpv)?;
         self.apply_loudness(mpv)?;
         if self.file.is_some() {
-            let _ = mpv.command(&["audio-reload"]);
+            mpv.command(&["audio-reload"])?;
         }
         Ok(())
     }
@@ -965,11 +967,17 @@ impl Driver {
             self.frame.bit_perfect = AudioSupport::Unknown;
             return;
         };
-        let backend = exclusive_backend(&output);
-        self.frame.exclusive = if self.output_mode.exclusive() {
-            AudioSupport::known(backend && mpv.flag(c"audio-exclusive") == Some(true))
+        let Some(backend) = exclusive_backend(&output) else {
+            self.frame.exclusive = AudioSupport::Unknown;
+            self.frame.bit_perfect = AudioSupport::Unknown;
+            return;
+        };
+        self.frame.exclusive = if backend {
+            AudioSupport::known(
+                !self.output_mode.exclusive() || mpv.flag(c"audio-exclusive") == Some(true),
+            )
         } else {
-            AudioSupport::known(backend)
+            AudioSupport::Unavailable
         };
         let bit_perfect = self.output_mode.bypasses_dsp()
             && self.frame.exclusive == AudioSupport::Available
@@ -981,7 +989,11 @@ impl Driver {
             && mpv.string(c"replaygain").is_none_or(|gain| gain == "no")
             && mpv.decoded_signal().is_some()
             && mpv.decoded_signal() == mpv.output_signal();
-        self.frame.bit_perfect = AudioSupport::known(bit_perfect);
+        self.frame.bit_perfect = match self.frame.exclusive {
+            AudioSupport::Available => AudioSupport::known(bit_perfect),
+            AudioSupport::Unavailable => AudioSupport::Unavailable,
+            AudioSupport::Unknown => AudioSupport::Unknown,
+        };
     }
 
     fn devices(&mut self) -> Result<(), String> {
@@ -1002,8 +1014,9 @@ impl Driver {
         let device = mpv
             .string(c"audio-device")
             .ok_or("libmpv не подтвердил устройство вывода.")?;
+        self.frame.exclusive = AudioSupport::Unknown;
+        self.frame.bit_perfect = AudioSupport::Unknown;
         self.sync_equalizer_for_output(device);
-        self.confirm_output();
         Ok(())
     }
 
@@ -1019,7 +1032,9 @@ fn output_mode_updates_state_without_starting_the_engine() {
     driver.frame.volume = 0.42;
     driver.set_output_mode(OutputMode::BitPerfect).unwrap();
     assert_eq!(driver.frame.output_mode, OutputMode::BitPerfect);
-    assert_eq!(driver.frame.volume, 1.);
+    assert_eq!(driver.frame.exclusive, AudioSupport::Unknown);
+    assert_eq!(driver.frame.bit_perfect, AudioSupport::Unknown);
+    assert!((driver.frame.volume - 0.42).abs() < 1e-9);
     assert!(driver.mpv.is_none());
     driver.set_output_mode(OutputMode::Shared).unwrap();
     assert_eq!(driver.frame.output_mode, OutputMode::Shared);

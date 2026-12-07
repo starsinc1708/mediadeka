@@ -228,6 +228,11 @@ mod tests {
         assert!(!playback.can_select_device());
         assert!(playback.can_set_volume());
 
+        playback.apply_output_mode(OutputMode::BitPerfect);
+        assert!(!playback.bit_perfect());
+        assert!(playback.can_set_volume());
+        playback.apply_output_mode(OutputMode::Shared);
+
         playback.frame.mode = Some(PlaybackMode::External(ExternalPlayback::Renderer {
             volume: false,
         }));

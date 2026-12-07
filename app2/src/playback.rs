@@ -290,6 +290,7 @@ pub(crate) struct Playback {
     transition_preferences: TransitionPreferences,
     output_mode: OutputMode,
     bit_perfect_volume: Option<f64>,
+    requested_volume: Option<f64>,
     resume_position: Option<f64>,
     video_holds_audio: bool,
 }
@@ -389,6 +390,7 @@ impl Playback {
 
     pub(crate) fn bit_perfect(&self) -> bool {
         self.output_mode.bypasses_dsp()
+            && !matches!(self.playback_mode(), Some(PlaybackMode::External(_)))
     }
 
     pub(crate) fn apply_output_mode(&mut self, mode: OutputMode) {
@@ -396,15 +398,25 @@ impl Playback {
             return;
         }
         let previous = std::mem::replace(&mut self.output_mode, mode);
-        if mode.bypasses_dsp() {
-            self.bit_perfect_volume.get_or_insert(self.frame.volume);
-        } else if previous.bypasses_dsp()
-            && let Some(volume) = self.bit_perfect_volume.take()
-        {
-            self.send(Command::Volume(volume));
-        }
+        let restore = if mode.bypasses_dsp() {
+            let volume = self.requested_volume.unwrap_or(self.frame.volume);
+            self.bit_perfect_volume.get_or_insert(volume);
+            None
+        } else if previous.bypasses_dsp() {
+            self.bit_perfect_volume.take()
+        } else {
+            None
+        };
         if self.worker.is_some() {
             self.send(Command::OutputMode(mode));
+            if let Some(volume) = restore
+                && self.worker.is_some()
+            {
+                self.send(Command::Volume(volume));
+            }
+        } else if let Some(volume) = restore {
+            self.frame.volume = volume;
+            self.requested_volume = Some(volume);
         }
     }
 
@@ -888,7 +900,15 @@ impl Playback {
 
     pub(crate) fn set_volume(&mut self, volume: f64) {
         if self.can_set_volume() && volume.is_finite() {
-            self.send(Command::Volume(volume.clamp(0., 1.)));
+            let volume = volume.clamp(0., 1.);
+            self.requested_volume = Some(volume);
+            self.send(Command::Volume(volume));
+        }
+    }
+
+    fn settle_requested_volume(&mut self) {
+        if self.requested_volume == Some(self.frame.volume) {
+            self.requested_volume = None;
         }
     }
 
@@ -997,6 +1017,7 @@ impl Playback {
                 self.frame.change(&frame)
             };
             self.frame = frame;
+            self.settle_requested_volume();
             return changed;
         }
         self.automatic_start_from = None;
@@ -1006,6 +1027,7 @@ impl Playback {
         let paused = matches!(frame.status, Status::Paused)
             && (self.frame.status != frame.status || self.frame.position != frame.position);
         self.frame = frame;
+        self.settle_requested_volume();
         let first_sound = self.reported_generation != Some(self.generation);
         self.report_start();
         if self.shared_room.is_some() {
@@ -1103,6 +1125,7 @@ impl Playback {
             .then_some(frame.position);
         frame.completed = false;
         self.frame = frame;
+        self.settle_requested_volume();
         self.resume_position = None;
         self.prefetched_near_end = false;
         self.send(Command::AdoptTransition);

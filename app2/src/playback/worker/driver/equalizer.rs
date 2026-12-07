@@ -74,7 +74,7 @@ impl Mpv {
         }
         let filter = format!("{EQUALIZER}:lavfi=[{graph}]");
         if let Err(error) = self.command(&["af", "add", &filter]) {
-            let _ = self.clear_equalizer();
+            let _ = self.command(&["af", "remove", EQUALIZER]);
             return Err(crate::trf!("playback.equalizer-apply-failed", error));
         }
         *self.equalizer.borrow_mut() = Some(profile.clone());

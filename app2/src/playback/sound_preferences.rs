@@ -125,14 +125,11 @@ impl EqPreset {
     }
 
     pub(crate) fn headroom_db(&self) -> f64 {
+        let boost: f64 = self.bands.iter().map(|band| band.gain_db.max(0.0)).sum();
         if self.preamp_db < 0.0 {
             self.preamp_db
         } else {
-            -self
-                .bands
-                .iter()
-                .map(|band| band.gain_db.max(0.0))
-                .sum::<f64>()
+            self.preamp_db - boost
         }
     }
 

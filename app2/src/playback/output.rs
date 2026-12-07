@@ -25,12 +25,14 @@ impl OutputMode {
     }
 }
 
-pub(super) fn exclusive_backend(output: &str) -> bool {
+pub(super) fn exclusive_backend(output: &str) -> Option<bool> {
     #[cfg(windows)]
-    const BACKENDS: &[&str] = &["wasapi"];
-    #[cfg(target_os = "macos")]
-    const BACKENDS: &[&str] = &[];
-    #[cfg(all(unix, not(target_os = "macos")))]
-    const BACKENDS: &[&str] = &["alsa"];
-    BACKENDS.contains(&output)
+    {
+        Some(output == "wasapi")
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = output;
+        None
+    }
 }

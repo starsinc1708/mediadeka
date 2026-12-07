@@ -320,7 +320,7 @@ impl MainView {
                                     glass,
                                     "eq-add-band",
                                     crate::tr!("settings.eq-add-band"),
-                                    1_145,
+                                    1_170,
                                     None,
                                     enabled && editor.active < MAX_BANDS,
                                 )
@@ -339,7 +339,7 @@ impl MainView {
                                     glass,
                                     "eq-remove-band",
                                     crate::tr!("settings.eq-remove-band"),
-                                    1_146,
+                                    1_171,
                                     None,
                                     enabled && editor.active > 1,
                                 )
@@ -365,7 +365,7 @@ impl MainView {
                             glass,
                             "eq-import-autoeq",
                             crate::tr!("settings.eq-import-autoeq"),
-                            1_147,
+                            1_172,
                             None,
                             enabled,
                         )
@@ -388,7 +388,7 @@ impl MainView {
                             glass,
                             "eq-save-preset",
                             crate::tr!("settings.eq-save"),
-                            1_139,
+                            1_173,
                             None,
                             enabled,
                         )
@@ -405,7 +405,7 @@ impl MainView {
                                 glass,
                                 "eq-delete-preset",
                                 crate::tr!("settings.eq-delete"),
-                                1_140,
+                                1_174,
                                 None,
                                 enabled,
                             )
@@ -428,7 +428,7 @@ impl MainView {
                                     glass,
                                     "eq-assign-output",
                                     crate::tr!("settings.eq-assign"),
-                                    1_141,
+                                    1_175,
                                     None,
                                     enabled,
                                 )
@@ -447,7 +447,7 @@ impl MainView {
                                 glass,
                                 "eq-clear-output",
                                 crate::tr!("settings.eq-disable"),
-                                1_142,
+                                1_176,
                                 None,
                                 enabled,
                             )

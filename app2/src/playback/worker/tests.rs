@@ -1,5 +1,5 @@
-use super::super::Playback;
-use super::{Frame, Status, Worker, mpsc};
+use super::super::{OutputMode, Playback};
+use super::{Command, Frame, Message, Status, Worker, mpsc};
 
 fn playback_with_disconnected_worker() -> Playback {
     let (commands, _requests) = mpsc::channel();
@@ -19,6 +19,84 @@ fn playback_with_disconnected_worker() -> Playback {
         sequence: 1,
         ..Playback::default()
     }
+}
+
+fn next_command(requests: &mpsc::Receiver<Message>) -> Command {
+    match requests
+        .recv_timeout(std::time::Duration::from_millis(1_000))
+        .expect("expected a worker request")
+    {
+        Message::Request { command, .. } => command,
+        _ => panic!("expected a request message"),
+    }
+}
+
+fn playback_with_open_worker(volume: f64) -> (Playback, mpsc::Receiver<Message>) {
+    let (commands, requests) = mpsc::channel();
+    let (_output, frames) = async_channel::bounded(1);
+    let playback = Playback {
+        worker: Some(Worker {
+            commands,
+            frames,
+            signals: Default::default(),
+            stopped: mpsc::channel().1,
+        }),
+        frame: Frame {
+            volume,
+            ..Frame::default()
+        },
+        ..Playback::default()
+    };
+    (playback, requests)
+}
+
+#[test]
+fn leaving_bit_perfect_restores_volume_after_the_mode_switch() {
+    let (mut playback, requests) = playback_with_open_worker(0.4);
+    playback.apply_output_mode(OutputMode::BitPerfect);
+    assert!(matches!(
+        next_command(&requests),
+        Command::OutputMode(OutputMode::BitPerfect)
+    ));
+    playback.apply_output_mode(OutputMode::Shared);
+    assert!(matches!(
+        next_command(&requests),
+        Command::OutputMode(OutputMode::Shared)
+    ));
+    assert!(matches!(
+        next_command(&requests),
+        Command::Volume(volume) if (volume - 0.4).abs() < 1e-9
+    ));
+}
+
+#[test]
+fn bit_perfect_saves_the_requested_volume_instead_of_the_stale_frame() {
+    let (mut playback, requests) = playback_with_open_worker(0.35);
+    playback.set_volume(0.7);
+    playback.apply_output_mode(OutputMode::BitPerfect);
+    playback.apply_output_mode(OutputMode::Shared);
+    let mut restored = None;
+    while let Ok(message) = requests.try_recv() {
+        if let Message::Request {
+            command: Command::Volume(volume),
+            ..
+        } = message
+        {
+            restored = Some(volume);
+        }
+    }
+    assert_eq!(restored, Some(0.7));
+}
+
+#[test]
+fn mode_switch_in_an_empty_player_keeps_the_engine_stopped() {
+    let mut playback = Playback::default();
+    playback.frame.volume = 0.6;
+    playback.apply_output_mode(OutputMode::BitPerfect);
+    assert!(playback.worker.is_none());
+    playback.apply_output_mode(OutputMode::Shared);
+    assert!(playback.worker.is_none());
+    assert!((playback.frame.volume - 0.6).abs() < 1e-9);
 }
 
 fn assert_recoverable_failure(playback: &Playback) {
