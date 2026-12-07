@@ -259,6 +259,9 @@ fn episode_identity_uses_series_numbers_and_never_merges_different_episodes() {
 #[test]
 fn progress_uses_the_resume_floor_and_the_finished_tail() {
     let policy = ProgressPolicy::default();
+    assert!(ProgressPolicy::new(15_000, 90_000, 0.0).is_err());
+    assert!(ProgressPolicy::new(15_000, 90_000, 1.5).is_err());
+    assert!(ProgressPolicy::new(15_000, 90_000, 0.95).is_ok());
     let title = id("Night Route");
     assert_eq!(
         progress(&state(&title, None, 5_000, 600_000, 1), &policy),
@@ -287,6 +290,25 @@ fn progress_uses_the_resume_floor_and_the_finished_tail() {
         progress(&state(&title, None, 54_000, 60_000, 1), &policy),
         Progress::Finished
     );
+    assert_eq!(
+        progress(&state(&title, None, 4_000, 10_000, 1), &policy),
+        Progress::NotStarted
+    );
+    assert_eq!(
+        progress(&state(&title, None, 6_000, 10_000, 1), &policy),
+        Progress::InProgress
+    );
+}
+
+#[test]
+fn a_newer_finished_state_suppresses_older_progress_for_the_same_episode() {
+    let policy = ProgressPolicy::default();
+    let series = id("Night Route");
+    let episode = EpisodeId::stable(&["episode-4"]);
+    let older = state(&series, Some(episode.clone()), 120_000, 600_000, 10);
+    let mut newer = state(&series, Some(episode), 590_000, 600_000, 20);
+    newer.completed = true;
+    assert!(continue_watching(&[older, newer], &policy).is_empty());
 }
 
 #[test]

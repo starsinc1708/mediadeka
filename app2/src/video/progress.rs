@@ -41,7 +41,10 @@ impl ProgressPolicy {
         finished_tail_ms: u64,
         finished_ratio: f64,
     ) -> Result<Self, VideoModelError> {
-        if !finished_ratio.is_finite() || !(0.0..=1.0).contains(&finished_ratio) {
+        if !finished_ratio.is_finite()
+            || !(0.0..=1.0).contains(&finished_ratio)
+            || finished_ratio == 0.0
+        {
             return Err(VideoModelError::InvalidDuration);
         }
         Ok(Self {
@@ -95,7 +98,10 @@ pub fn progress(state: &PlaybackState, policy: &ProgressPolicy) -> Progress {
     if by_tail || ratio >= policy.finished_ratio {
         return Progress::Finished;
     }
-    if state.position_ms < policy.minimum_resume_ms {
+    let minimum = policy
+        .minimum_resume_ms
+        .min(state.duration_ms.saturating_div(2));
+    if state.position_ms < minimum {
         Progress::NotStarted
     } else {
         Progress::InProgress
@@ -124,9 +130,6 @@ pub fn continue_watching(states: &[PlaybackState], policy: &ProgressPolicy) -> V
         if state.validate().is_err() {
             continue;
         }
-        if progress(state, policy) != Progress::InProgress {
-            continue;
-        }
         let duplicate = latest
             .iter()
             .position(|kept| kept.title == state.title && kept.episode == state.episode);
@@ -140,6 +143,7 @@ pub fn continue_watching(states: &[PlaybackState], policy: &ProgressPolicy) -> V
     }
     let mut entries = latest
         .into_iter()
+        .filter(|state| progress(state, policy) == Progress::InProgress)
         .map(|state| ContinueEntry {
             video: state.video,
             title: state.title,
