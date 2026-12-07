@@ -6,6 +6,7 @@ sources:
   - app2/src/storage.rs
   - app2/src/storage/antislop.rs
   - app2/src/storage/appearance.rs
+  - app2/src/storage/backup.rs
   - app2/src/storage/local_changes.rs
   - app2/src/storage/catalog_identity.rs
   - app2/src/music/catalog_identity.rs
@@ -49,6 +50,7 @@ used_by:
   - cache.architecture
   - security.credentials
   - integrations.opensubsonic
+  - persistence.profile-backup
 ---
 
 # База данных
@@ -218,6 +220,15 @@ journal_mode = WAL;
   источником медиатеки и теми же CHECK-правилами, что `space_view`. Строка
   читается при запуске до `space_view`; отключение профиля, на который указывает
   выбор, сбрасывает её на `all` в транзакции отключения.
+- [Резервная копия профиля](profile-backup.md) не читает credentials, vault и
+  аккаунтные секреты; `account`/`account_source` используются только в
+  `EXISTS` для проверки действующей привязки. `startup`, `credential_*`,
+  площадочные намерения лайков, производные кэши, очередь и журнал
+  `local_change` не входят в копию. Импорт выполняется одной транзакцией
+  `Immediate`, проверяет формат и SHA-256 до записи и откатывается целиком при
+  ошибке; копия более новой схемы не применяется. Режим замены очищает
+  пользовательские таблицы, `local_change` и `listening_stats_play`, не
+  затрагивая привязки аккаунтов и credentials.
 - `listening_history_space` индексирует `provider`, `profile_id`, `started DESC`
   для фильтра журнала по пространству. Фильтр использует существующие колонки,
   второй журнал не создаётся.

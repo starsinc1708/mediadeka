@@ -1,6 +1,10 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 fn main() {
+    if let Some(code) = mediadeka::run_profile_backup_cli() {
+        std::process::exit(code);
+    }
+
     #[cfg(target_os = "linux")]
     {
         let mut arguments = std::env::args_os().skip(1);

@@ -10,6 +10,8 @@ flowchart TD
     executors[runtime.executors]
     shutdown[runtime.graceful-shutdown]
     database[persistence.database]
+    profileBackup[persistence.profile-backup]
+    deviceSyncDecision[decision.device-sync]
     pendingLike[decision.pending-like-intent]
     cache[cache.architecture]
     provider[integrations.provider-contract]
@@ -368,6 +370,13 @@ flowchart TD
     providerExtensions --> boundaries
     providerExtensions --> licenseAudit
     deviceSync --> database
+    profileBackup --> database
+    profileBackup --> credentials
+    deviceSyncDecision --> deviceSync
+    deviceSyncDecision --> database
+    deviceSyncDecision --> profileBackup
+    deviceSyncDecision --> credentials
+    deviceSyncDecision --> listeningRoom
     deviceSync --> credentials
     deviceSync --> listeningRoom
     deviceSync --> listeningHistory

@@ -1,4 +1,8 @@
 {
+  "backup.invalid": "The Mediadeka backup is damaged or incomplete.",
+  "backup.newer": "The backup was created by a newer Mediadeka version (schema {version}).",
+  "backup.too-large": "The Mediadeka backup is too large to open.",
+  "backup.unsupported": "Unsupported Mediadeka backup format.",
   "account.api-key": "API key",
   "account.back-to-services": "Back to services",
   "account.browser-instruction": "Open the sign-in page, confirm sign-in, and return to Mediadeka.",

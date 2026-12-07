@@ -199,6 +199,25 @@ PR — [#100](https://github.com/starsinc1708/mediadeka/pull/100). Извест�
 `vcruntime140_1.dll`, лицензии и `build-info.json`. GitHub Release не
 создавался, Beta не публиковалась.
 
+## Backup & Sync (TIM-107, TIM-61)
+
+- Ветка `task/TIM-107-profile-backup`, worktree `C:\git\mediadeka-tim107`,
+  база `425141a2`, итоговый SHA после исправлений ревью — коммит с этой
+  записью; кодовые коммиты `91a45812`, `28f90b14`, `ddfadced`, ADR —
+  `829bc19c`.
+- TIM-107: `app2/src/storage/backup.rs`, спецификация
+  `persistence/profile-backup.md`; экспорт, preview, merge/replace,
+  переназначение id плейлистов в закреплениях/истории/маршруте, typed
+  validation, безопасные пути, canonical digest, атомарная запись, CLI.
+- TIM-61/140: `decisions/ADR-017-device-sync.md` (proposed); нужны
+  подтверждение MAIN LEAD, диапазон миграций 73–79 и решения по target/LAN.
+- Проверки: `cargo test --features capture --lib` — 1020 passed, 164 ignored;
+  `cargo clippy --all-targets --locked --features capture -- -D warnings`;
+  `cargo xtask quality --docs --comments --architecture`; CLI E2E merge на
+  изолированных профилях (pins/history/route переназначены).
+- Остаток: GUI-страница настроек поверх готового API; независимое ревью
+  исправленного diff; TIM-102/103/123/163 не начаты до подтверждения ADR.
+
 ## Очистка после merge
 
 `wave/integration-2026-12-07b` слита в `main` и может быть удалена.
