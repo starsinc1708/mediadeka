@@ -472,8 +472,25 @@ impl Routes {
 
     pub(in crate::ui) fn push(&mut self, route: Route) {
         if !self.current().same_destination(&route) {
+            let inherited_sources = matches!(route, Route::Library(_) | Route::SmartPlaylist(_))
+                .then(|| {
+                    self.history[..=self.position]
+                        .iter()
+                        .rev()
+                        .find_map(|entry| match &entry.state {
+                            PageState::Library(location) => Some(location.sources.clone()),
+                            _ => None,
+                        })
+                })
+                .flatten();
             self.history.truncate(self.position + 1);
-            self.history.push(Entry::new(route));
+            let mut entry = Entry::new(route);
+            if let Some(sources) = inherited_sources
+                && let PageState::Library(location) = &mut entry.state
+            {
+                location.sources = sources;
+            }
+            self.history.push(entry);
             if self.history.len() > NAVIGATION_HISTORY_LIMIT {
                 self.history.remove(0);
             }
@@ -775,6 +792,37 @@ mod tests {
             panic!("the second Liked entry lost its state");
         };
         assert_eq!(restored.query, "Second Filter");
+    }
+
+    #[test]
+    fn a_new_library_tab_inherits_the_active_source() {
+        let mut routes = Routes::default();
+        routes.push(Route::Library(LibraryTab::Tracks));
+        routes.remember(PageState::Library(LibraryLocation {
+            sources: vec![Scope::Local],
+            ..Default::default()
+        }));
+
+        routes.push(Route::Library(LibraryTab::Albums));
+        let PageState::Library(albums) = routes.state() else {
+            panic!("the albums tab is not a library page");
+        };
+        assert_eq!(albums.sources, vec![Scope::Local]);
+        assert!(albums.query.is_empty());
+
+        routes.push(Route::History);
+        routes.push(Route::Library(LibraryTab::Playlists));
+        let PageState::Library(playlists) = routes.state() else {
+            panic!("the playlists tab is not a library page");
+        };
+        assert_eq!(playlists.sources, vec![Scope::Local]);
+
+        routes.remember(PageState::Library(LibraryLocation::default()));
+        routes.push(Route::Library(LibraryTab::Artists));
+        let PageState::Library(artists) = routes.state() else {
+            panic!("the artists tab is not a library page");
+        };
+        assert!(artists.sources.is_empty());
     }
 
     #[test]
