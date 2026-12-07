@@ -334,7 +334,7 @@ DLNA MediaRenderer и 0 объявлений Google Cast. Mi Box возвращ�
 > `v2-docs/quality/external-acceptance.md`.
 
 Созданные карточки: [TIM-176](https://linear.app/timofey-argus/issue/TIM-176/beta-upakovka-licenzij-i-ishodnikov-libmpvffmpeg-dlya-windows-i-linux)
-«Упаковка лицензий и исходников libmpv/FFmpeg» (Rust Developer) и
+«Упаковка уведомлений и исходников libmpv/FFmpeg» (Rust Developer) и
 [TIM-180](https://linear.app/timofey-argus/issue/TIM-180/beta-windows-runtime-vcruntime140-i-minimalnaya-versiya-os)
 «Windows runtime VCRUNTIME140 и минимальная версия ОС» (QA Engineer); обе
 блокируют TIM-66. TIM-66 — решения по границам Beta и release notes; TIM-126 —
