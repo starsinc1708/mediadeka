@@ -72,6 +72,11 @@ flowchart TD
     providerMatrixResearch[research.provider-matrix]
     platformsResearch[research.platforms]
     architectureAuditResearch[research.architecture-audit]
+    recordingRecognition[research.recording-recognition]
+    musicscopeComposition[research.musicscope-composition]
+    providerExtensions[research.provider-extensions]
+    deviceSync[research.device-sync]
+    advancedTechnologyHandoff[research.advanced-technology-handoff]
 
     overview --> boundaries
     overview --> model
@@ -308,6 +313,31 @@ flowchart TD
     architectureAuditResearch --> directive
     architectureAuditResearch --> gates
     architectureAuditResearch --> orchestration
+    recordingRecognition --> identity
+    recordingRecognition --> musicbrainz
+    recordingRecognition --> library
+    recordingRecognition --> licenseAudit
+    recordingRecognition --> database
+    musicscopeComposition --> musicScope
+    musicscopeComposition --> musicScopeScope
+    musicscopeComposition --> model
+    musicscopeComposition --> database
+    musicscopeComposition --> identity
+    providerExtensions --> provider
+    providerExtensions --> auth
+    providerExtensions --> http
+    providerExtensions --> credentials
+    providerExtensions --> boundaries
+    providerExtensions --> licenseAudit
+    deviceSync --> database
+    deviceSync --> credentials
+    deviceSync --> listeningRoom
+    deviceSync --> listeningHistory
+    deviceSync --> musicScopeScope
+    advancedTechnologyHandoff --> recordingRecognition
+    advancedTechnologyHandoff --> musicscopeComposition
+    advancedTechnologyHandoff --> providerExtensions
+    advancedTechnologyHandoff --> deviceSync
 ```
 
 Пунктирные обратные связи вычисляются из `depends_on` спецификаций; `used_by` в
