@@ -1391,7 +1391,7 @@ if ($SoundCloudLogin -or $SoundCloudLive -or $SoundCloudFeed) {
             $sourceName = Await {
                 $source = Home-SourceElement $root 'home-space-account-soundcloud'
                 if ($source -and $source.Current.Name -like 'SoundCloud · *') {
-                    $source.Current.Name -replace ' · [^·]+$', ''
+                    $source.Current.Name -replace ' · \d+$', ''
                 }
                 $errorLabel = Element $root 'login-error'
                 if ($errorLabel) { throw "SoundCloud sign-in failed: $($errorLabel.Current.Name)" }

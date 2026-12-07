@@ -78,8 +78,13 @@ pub(super) async fn capture_routes(
             }),
         "Меню площадок должно показывать гостевой источник без подключённых аккаунтов.",
     )?;
-    capture.activate("home-space-select", cx)?;
-    capture.snapshot(cx)?;
+    let escape = gpui::Keystroke::parse("escape")?;
+    raw.update(cx, |_, window, cx| window.dispatch_keystroke(escape, cx))?;
+    let closed = capture.snapshot(cx)?;
+    require(
+        node(&closed, "home-space-menu").is_none(),
+        "Меню пространства не закрылось после Esc.",
+    )?;
     if scene.width == 800. {
         window.update(cx, |view, _, cx| {
             let origin = view.home_shelf_origin_for_capture();

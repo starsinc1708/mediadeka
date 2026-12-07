@@ -104,6 +104,8 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     activate(raw, "home-space-select", cx)?;
     let sources = frame(raw, scene, output, "guest-sources", cx)?;
     require_label(&sources, "home-space-guest", "Гостевая витрина")?;
+    let escape = gpui::Keystroke::parse("escape")?;
+    raw.update(cx, |_, window, cx| window.dispatch_keystroke(escape, cx))?;
     if node(&sources, "home-liked").is_some() {
         require_label(&sources, "workspace-search-scope", "Медиатека и ссылки")?;
     }

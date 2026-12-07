@@ -1,5 +1,6 @@
 use gpui::{
-    App, Context, Div, Pixels, Role, Window, accesskit::Live, div, prelude::*, px, relative,
+    App, Context, Div, FontWeight, Pixels, Role, Window, accesskit::Live, div, prelude::*, px,
+    relative,
 };
 use guise::{Button, Icon, IconName, Size, Variant};
 
@@ -222,6 +223,7 @@ impl MainView {
                             )
                             .h(px(32.))
                             .text_size(px(text::BODY))
+                            .font_weight(FontWeight::MEDIUM)
                             .child(crate::tr!("catalog.overview"))
                             .on_activate(cx.listener(
                                 |view, _, window, cx| {
