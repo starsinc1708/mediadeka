@@ -626,10 +626,17 @@ fn parse_backup(bytes: &[u8]) -> Result<ParsedBackup> {
         "format_version": file.format_version,
         "schema_version": file.schema_version,
         "created_at_ms": file.created_at_ms,
-        "omitted": file.omitted,
+        "omitted": file.omitted.clone(),
         "sections": root.get("sections").cloned().unwrap_or(Value::Null),
     });
-    if digest(&header) != file.integrity.digest {
+    let legacy_header = json!({
+        "format": file.format,
+        "format_version": file.format_version,
+        "schema_version": file.schema_version,
+        "created_at_ms": file.created_at_ms,
+        "sections": root.get("sections").cloned().unwrap_or(Value::Null),
+    });
+    if digest(&header) != file.integrity.digest && digest(&legacy_header) != file.integrity.digest {
         return Err(StoreError::BackupInvalid);
     }
     file.sections.validate()?;
@@ -3793,6 +3800,26 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_without_the_omitted_field_keeps_the_legacy_digest() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = Store::open(directory.path().join("source")).unwrap();
+        source
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO appearance (id, glass_palette) VALUES (1, 'solar')",
+                [],
+            )
+            .unwrap();
+        let bytes = source.export_profile_backup().unwrap();
+        let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+        value.as_object_mut().unwrap().remove("omitted");
+        let sealed = reseal_legacy(value);
+        let target = Store::open(directory.path().join("target")).unwrap();
+        assert!(target.preview_profile_backup(&sealed).is_ok());
+    }
+
+    #[test]
     fn an_older_backup_without_newer_sections_imports_with_a_warning() {
         let directory = tempfile::tempdir().unwrap();
         let source = Store::open(directory.path().join("source")).unwrap();
@@ -4309,6 +4336,18 @@ mod tests {
             "schema_version": value["schema_version"].clone(),
             "created_at_ms": value["created_at_ms"].clone(),
             "omitted": value["omitted"].clone(),
+            "sections": value["sections"].clone(),
+        });
+        value["integrity"]["digest"] = json!(digest(&header));
+        serde_json::to_vec(&value).unwrap()
+    }
+
+    fn reseal_legacy(mut value: Value) -> Vec<u8> {
+        let header = json!({
+            "format": value["format"].clone(),
+            "format_version": value["format_version"].clone(),
+            "schema_version": value["schema_version"].clone(),
+            "created_at_ms": value["created_at_ms"].clone(),
             "sections": value["sections"].clone(),
         });
         value["integrity"]["digest"] = json!(digest(&header));
