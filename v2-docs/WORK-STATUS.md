@@ -202,9 +202,11 @@ TIM-143, TIM-27, TIM-31 и TIM-73 сначала закрой нативные/U
 ## Backup & Sync (TIM-107, TIM-61)
 
 - Ветка `task/TIM-107-profile-backup`, worktree `C:\git\mediadeka-tim107`,
-  база `425141a2`, итоговый SHA после четвёртого круга ревью — `11c021f2`;
+  база `425141a2`, код-SHA `11c021f2`, tip ветки `db891f38` (документация);
   кодовые коммиты `91a45812`, `28f90b14`, `ddfadced`, `fd14dcf7`,
   `f31c2cbb`, `ff2d2c7c`, `11c021f2`, ADR — `829bc19c`.
+- Ревью: **APPROVED** для `11c021f2` (пятый круг); остаются только minor
+  замечания по документации.
 - TIM-107: `app2/src/storage/backup.rs`, спецификация
   `persistence/profile-backup.md`; экспорт, preview, merge/replace,
   переназначение id плейлистов в закреплениях/истории/маршруте, typed
