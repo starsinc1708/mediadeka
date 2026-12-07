@@ -9,14 +9,14 @@ sources:
 
 # Состояние работы
 
-`main` — `69e6c3b2` (PR #104 влит; PR #103 — `f04bb043`). Windows/Linux/macOS CI
-на PR #104 прошли, Main merge verification на `69e6c3b2` — success, дерево
-merge-коммита совпадает с проверенным деревом PR.
-Волна `e` завершена и влита; активные направления следующей волны — `f`:
-GUI резервного копирования (`task/TIM-107-backup-ui`, готов к приёмке) и
-графический EQ (`task/TIM-158-eq-editor`, в работе). Worktree интеграции —
-`C:\git\mediadeka-integration-c`. Перед возобновлением сверь `git log -1`,
-`git status --porcelain`, worktrees и карточки Linear.
+`main` — `2d734562` (PR #105, docs; до него PR #104 — `69e6c3b2`).
+Волна `e` влита и проверена: миграции 66/67 активны, поиск на FTS5, палитра
+Ctrl+K, раздел «Видео». Снапшот — `dist/snapshot-69e6c3b2`.
+Волна `f` — `wave/integration-2026-12-07f`: GUI резервного копирования
+(TIM-107) и графический EQ (TIM-158); визуальная приёмка идёт веткой
+`task/TIM-158-107-visual-acceptance`. Worktree волны — `C:\git\mediadeka-wave-f`.
+Перед возобновлением сверь `git log -1`, `git status --porcelain`, worktrees и
+карточки Linear.
 
 ## Распределение направлений
 
@@ -60,7 +60,7 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
 а `af`, `volume` и ReplayGain применяются своими свойствами. ADR-017 и
 `audio-pipeline.md` приведены в соответствие.
 
-## Волна 2026-12-07e (в работе)
+## Волна 2026-12-07e (влита в main)
 
 - База `f04bb043`; ветка `wave/integration-2026-12-07e`, worktree
   `C:\git\mediadeka-integration-c`. Первый коммит `f63671c0`: активация миграций
@@ -107,6 +107,26 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
 - Индекс поиска адресуется rowid через `local_track_search_doc`:
   `large_local_playlist_survives_restart...` (10 000 строк, 9 998 дублей одного
   пути) укладывается в доли секунды вместо прежних >60 с.
+
+## Волна 2026-12-07f (в работе)
+
+- База `2d734562`; ветка `wave/integration-2026-12-07f`, worktree
+  `C:\git\mediadeka-wave-f`. Влиты обе ветки: `task/TIM-107-backup-ui`
+  (страница настроек «Резервная копия») и `task/TIM-158-eq-editor`
+  (графический параметрический EQ).
+- Объединённое дерево: fmt pass, clippy `--all-targets -D warnings` pass,
+  lib-тесты **1098 passed, 0 failed, 165 ignored**, `xtask --docs --comments`
+  pass.
+- Back-up GUI: `app2/src/ui/settings/backup.rs` — экспорт через
+  `prompt_for_new_path`, предпросмотр архива с разделами/дубликатами/
+  конфликтами/пропущенными разделами и предупреждениями, Merge/Replace с
+  подтверждением, сообщение о перезапуске, ошибки и индикатор, всё вне UI-потока.
+- EQ: `app2/src/playback/eq_response.rs` + `ui/settings/sound/equalizer*` —
+  вычисляемая АЧХ (RBJ peaking biquad), узлы 1–12 полос на лог-оси 20 Гц–20 кГц
+  и ±12 дБ, drag и клавиатура, preamp с предупреждением о клиппинге, пресеты и
+  импорт AutoEQ/REW, read-only при bit-perfect.
+- Не проверено до кадров: отрисовка обеих поверхностей, мышиный drag в живом
+  окне, системные диалоги файла, аппаратный exclusive.
 
 ## Реестр миграций
 
