@@ -239,6 +239,14 @@ fn main() -> gpui::Result<()> {
         return search_palette::run(arguments);
     }
     #[cfg(windows)]
+    if output.as_os_str() == "--backup-settings" {
+        return settings::run_backup(arguments);
+    }
+    #[cfg(windows)]
+    if output.as_os_str() == "--eq-editor" {
+        return settings::run_equalizer(arguments);
+    }
+    #[cfg(windows)]
     if output.as_os_str() == "--catalog-ux" {
         return catalog_ux::run(arguments);
     }

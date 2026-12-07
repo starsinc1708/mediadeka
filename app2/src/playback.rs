@@ -7,6 +7,7 @@ mod worker;
 pub(crate) mod autoeq;
 mod capabilities;
 mod collection;
+pub(crate) mod eq_response;
 mod output;
 mod quality;
 mod queue;

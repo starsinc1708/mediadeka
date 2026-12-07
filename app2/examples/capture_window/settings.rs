@@ -1,7 +1,13 @@
 #[path = "settings/antislop.rs"]
 mod antislop;
+#[path = "settings/backup.rs"]
+mod backup;
+#[path = "settings/eq.rs"]
+mod eq;
 
 pub(super) use antislop::run as run_antislop;
+pub(super) use backup::run as run_backup;
+pub(super) use eq::run as run_equalizer;
 
 use std::{
     env, fs, io,

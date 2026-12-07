@@ -1,6 +1,7 @@
 mod antislop;
 mod appearance;
 mod artwork_cache;
+mod backup;
 mod catalog_cache;
 mod genius;
 mod integrations;
@@ -51,12 +52,13 @@ pub(super) use sound::SoundSettings;
 pub(super) use sound_downloads::SoundDownloadSettings;
 pub(super) use suppression::SuppressionSettings;
 
-const SETTINGS_SECTIONS: [(&str, &str, isize); 5] = [
+const SETTINGS_SECTIONS: [(&str, &str, isize); 6] = [
     ("settings-connections", "settings.connections", 30),
     ("settings-library", "settings.library", 699),
     ("settings-integrations", "settings.integrations", 729),
     ("settings-appearance", "settings.appearance", 759),
     ("settings-sound", "settings.sound", 1_100),
+    ("settings-backup", "settings.backup", 1_150),
 ];
 type SectionOffset = Rc<Cell<Option<Pixels>>>;
 
@@ -220,6 +222,17 @@ impl MainView {
                         .gap(px(8.))
                         .child(self.settings_section_heading(4, section_size, &anchors[4], cx))
                         .child(self.sound_settings(interactive, cx)),
+                )
+                .child(
+                    div()
+                        .border_t_1()
+                        .border_color(palette.border())
+                        .pt(px(if compact { 14. } else { 24. }))
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(self.settings_section_heading(5, section_size, &anchors[5], cx))
+                        .child(backup::Section { interactive, glass }),
                 )
                 .child(updates::Section {
                     interactive,
