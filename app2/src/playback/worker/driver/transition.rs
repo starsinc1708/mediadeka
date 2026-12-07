@@ -300,6 +300,7 @@ impl Driver {
         mpv.set(c"volume", &Self::percent(self.frame.volume).to_string())?;
         mpv.set_option(c"replaygain", self.replaygain_option())?;
         self.apply_equalizer(&mpv)?;
+        self.apply_loudness(&mpv)?;
         mpv.set_blend_gain(0.)?;
         mpv.retain_staged_audio(lease);
         let id = mpv.load_with_headers(input, 0., &[])?;

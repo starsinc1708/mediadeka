@@ -4,7 +4,9 @@ use gpui::{Context, Div, Role, Stateful, Task, Toggled, div, prelude::*, px};
 use guise::{Size, Switch};
 
 use crate::{
-    playback::{AudioSupport, OutputMode, ReplayGain, SoundPreferences, SourcePriority},
+    playback::{
+        AudioSupport, Normalization, OutputMode, ReplayGain, SoundPreferences, SourcePriority,
+    },
     providers::ProviderId,
     storage::{LocalChange, LocalChangeReceipt, LocalChangeState, Store, StoreError},
     ui::{
@@ -163,6 +165,7 @@ impl MainView {
             .when_some(settings.preferences.as_ref(), |section, preferences| {
                 section
                     .child(self.transition_settings(preferences, enabled, glass, cx))
+                    .child(self.normalization_setting(preferences, enabled, glass, cx))
                     .child(self.output_mode_setting(preferences, enabled, glass, cx))
                     .child(self.source_priority_setting(
                         preferences.source_priority,
@@ -404,6 +407,60 @@ impl MainView {
                     crate::localization::text(if confirmed { yes } else { no }).to_owned(),
                 ))
             })
+    }
+
+    fn normalization_setting(
+        &self,
+        preferences: &SoundPreferences,
+        interactive: bool,
+        glass: Material,
+        cx: &Context<Self>,
+    ) -> Div {
+        let label = crate::tr!("settings.normalization");
+        let description = crate::tr!("settings.normalization-description");
+        let checked = preferences.normalization == Normalization::Loudness;
+        let control = button("settings-normalization", label, 1_117)
+            .role(Role::Switch)
+            .tab_stop(interactive)
+            .aria_toggled(Toggled::from(checked))
+            .aria_description(description)
+            .min_h(px(size::SM))
+            .gap(px(space::SM))
+            .px(px(space::XS))
+            .rounded(px(radius::CONTROL))
+            .text_size(px(text::METADATA))
+            .child(label)
+            .child(
+                Switch::new("settings-normalization-switch")
+                    .size(Size::Sm)
+                    .color(switch_color(glass))
+                    .checked(checked)
+                    .disabled(!interactive),
+            )
+            .when(interactive, |control| {
+                control.on_activate(cx.listener(move |view, _, _, cx| {
+                    if let Some(mut preferences) = view.sound_settings.preferences.clone() {
+                        preferences.normalization = if checked {
+                            Normalization::Off
+                        } else {
+                            Normalization::Loudness
+                        };
+                        view.save_sound_settings(preferences, cx);
+                    }
+                }))
+            });
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(space::XS))
+            .child(glass.paint_enabled(control, Tone::Quiet, interactive))
+            .child(
+                div()
+                    .text_size(px(text::METADATA))
+                    .text_color(secondary())
+                    .child(description),
+            )
     }
 
     fn uncensored_setting(

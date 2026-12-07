@@ -4,6 +4,7 @@ mod soloist;
 pub(crate) use soloist::probe_managed_soloist;
 mod worker;
 
+pub(crate) mod autoeq;
 mod capabilities;
 mod collection;
 mod output;
@@ -39,7 +40,9 @@ use queue::{Placement, Queue};
 pub(crate) use queue_resume::{QueueResume, QueueResumePlan, QueueResumeUpdate};
 pub(crate) use shared_room::SharedRoomAudio;
 pub(crate) use sleep::SleepTimer;
-pub(crate) use sound_preferences::{EqBand, EqBands, EqualizerSettings, SoundPreferences};
+pub(crate) use sound_preferences::{
+    EqBand, EqPreset, EqualizerSettings, MAX_BANDS, Normalization, SoundPreferences,
+};
 use source_choice::SourceStart;
 pub(crate) use source_choice::{SourceKey, SourceOption, SourcePreference, SourcePriority};
 pub(crate) use transitions::{ReplayGain, TransitionPreferences};
@@ -269,6 +272,7 @@ pub(crate) struct Playback {
     queued_selection_revision: u64,
     frame: Frame,
     equalizer: EqualizerSettings,
+    normalization: Normalization,
     generation: u64,
     sequence: u64,
     sleep_update_sequence: Option<u64>,
@@ -613,6 +617,15 @@ impl Playback {
             self.equalizer = settings;
             if self.worker.is_some() {
                 self.send(Command::Equalizer(Box::new(self.equalizer.clone())));
+            }
+        }
+    }
+
+    pub(crate) fn apply_normalization(&mut self, normalization: Normalization) {
+        if normalization != self.normalization {
+            self.normalization = normalization;
+            if self.worker.is_some() {
+                self.send(Command::Normalization(normalization));
             }
         }
     }
@@ -1329,6 +1342,15 @@ impl Playback {
                         sequence,
                         self.generation,
                         Command::Equalizer(Box::new(self.equalizer.clone())),
+                    )?;
+                    self.sequence = sequence;
+                }
+                if self.normalization != Normalization::Off {
+                    let sequence = self.sequence.wrapping_add(1);
+                    worker.send(
+                        sequence,
+                        self.generation,
+                        Command::Normalization(self.normalization),
                     )?;
                     self.sequence = sequence;
                 }

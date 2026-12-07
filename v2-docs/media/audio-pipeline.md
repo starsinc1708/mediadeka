@@ -6,6 +6,7 @@ sources:
   - app2/src/playback.rs
   - app2/src/playback/output.rs
   - app2/src/playback/capabilities.rs
+  - app2/src/playback/autoeq.rs
   - app2/src/playback/mpv.rs
   - app2/src/playback/sound_preferences.rs
   - app2/src/playback/transitions.rs
@@ -15,6 +16,7 @@ sources:
   - app2/src/playback/worker/driver/transition.rs
   - app2/src/storage/sound_preferences.rs
   - app2/src/ui/settings/sound.rs
+  - app2/src/ui/settings/sound/equalizer.rs
   - app2/src/ui/player.rs
 depends_on:
   - media.desktop-sound
@@ -102,16 +104,59 @@ bit-perfect.
 | Возможность | Реализация | Граница |
 | --- | --- | --- |
 | ReplayGain | опция `replaygain=no|track|album` | защита по peak; нет EBU R128 и true peak |
-| Эквалайзер | именованный `af`-фильтр | применяется к основному и входящему потоку |
+| Эквалайзер | именованный `af`-фильтр, до 12 полос и предусиление | применяется к основному и входящему потоку |
+| AutoEQ | разбор `ParametricEQ.txt` в профиль | только пиковые фильтры `PK` |
 | Сведение | второй экземпляр libmpv и `volume-gain` | только локальные и кэшированные файлы |
 | Gapless | `loadfile append` и hook `on_before_start_file` | совместимый локальный альбом |
-| Нормализация громкости | не включена | требует отдельного пользовательского режима |
+| Нормализация громкости | `lavfi=[loudnorm=…]` по выбору | выключена по умолчанию, меняет динамику |
 
 DSP меняет сигнал. Любой эффект, усиление или ресемплинг исключает
 bit-perfect для текущего выхода.
 
-## Микширование и переходы
+## Эквалайзер, AutoEQ и профили
 
+```rust
+struct EqPreset {
+    preamp_db: f64,
+    bands: Vec<EqBand>,
+}
+
+struct EqBand {
+    frequency_hz: f64,
+    gain_db: f64,
+    q: f64,
+}
+```
+
+`EqPreset` хранит от 1 до 12 полос и предусиление. Диапазоны: 20–20 000 Гц,
+−12…12 дБ и Q 0,1–12; предусиление −30…12 дБ. Старые профили с массивом
+из трёх полос читаются как профиль без предусиления.
+
+Запас по усилению считается один раз: отрицательный `preamp_db` задаёт его
+явно (так AutoEQ уже учитывает подъёмы), иначе берётся сумма положительных
+усилений полос. Цепочка начинается с `volume=-X dB`, затем идут
+параметрические `equalizer=f=:t=q:w=:g=`. Замена цепочки снимает прежний
+именованный фильтр до добавления нового.
+
+AutoEQ-профиль разбирается из `ParametricEQ.txt`: `Preamp:` и строки
+`Filter N: ON PK Fc … Gain … Q …`. Отключённые фильтры пропускаются,
+полочные `LS`/`HS` отклоняются, потому что текущий эквалайзер их не
+воспроизводит. Импорт из буфера обмена заполняет редактор; имя, сохранение
+и привязка к выходу остаются явными действиями пользователя.
+
+Профиль наушников или устройства — это именованный `EqPreset` и его
+привязка к конкретному выходу (`EqualizerSettings::outputs`). Пункт
+`auto` имеет собственное назначение; выход без назначения играет без
+фильтра. Удаление пресета удаляет все его привязки в той же записи.
+
+## Нормализация громкости
+
+`Normalization::Loudness` добавляет отдельный именованный фильтр
+`@mediadeka-loudness` с `loudnorm=I=-16:TP=-1.5:LRA=11`. По умолчанию
+режим выключен: он меняет динамику и не заменяет ReplayGain по тегам.
+В bit-perfect оба фильтра снимаются.
+
+## Микширование и переходы
 libmpv владеет микшированием каналов (`audio-channels=auto-safe`). Сведение
 запускает второй экземпляр и снижает уровень уходящего трека через
 `volume-gain`; позиция передаётся поколением загрузки и ревизией перехода.
@@ -209,6 +254,10 @@ Bit-perfect отключает эквалайзер, ReplayGain, сведени�
 | Реальность DSP | тот же вход с `lavfi=[equalizer=f=1000:t=q:w=1:g=-6]` | 173398 из 176400 байт отличаются, peak 12000 → 8570 |
 | Разбор `af` | `equalizer`, `alimiter`, `acompressor`, `loudnorm`, `crossfeed`, `dynaudnorm`, `firequalizer` | все графы приняты libmpv этой сборки |
 | Опции вывода | `audio-exclusive`, `audio-device`, `audio-samplerate`, `audio-format`, `audio-channels`, `audio-pitch-correction` | присутствуют и записываются |
+| Многополосный граф | `volume=-6.20dB` и три `equalizer` с AutoEQ-параметрами | граф принят, `af` подтверждён |
+| Границы полос | 20 Гц и 20 000 Гц, Q 1 и 12, усиления +12 дБ | граф принят libmpv |
+| Нормализация | `lavfi=[loudnorm=I=-16:TP=-1.5:LRA=11]` | граф принят libmpv |
+| Запас по усилению | `volume=-12 dB` и `equalizer=g=12` | peak 12000, без запаса — 32767 (клиппинг) |
 
 Измерение выполнено на файловом выходе `ao=pcm` и не затрагивало
 пользовательское устройство. Тесты `playback::` проходят локально.
@@ -221,13 +270,17 @@ Bit-perfect отключает эквалайзер, ReplayGain, сведени�
 - Стоимость `af`-фильтров и задержка при переключении устройства.
 - Поведение эксклюзивного режима на Linux и macOS.
 - Набор фильтров в поставке libmpv на Linux и macOS.
+- Задержка и CPU-стоимость `loudnorm` в реальном времени.
+- Точность AutoEQ-профилей с полочными фильтрами: они отклоняются.
 
 ## Implementation
 
 - `app2/src/playback/output.rs`
 - `app2/src/playback/capabilities.rs`
+- `app2/src/playback/autoeq.rs`
+- `app2/src/playback/sound_preferences.rs`
 - `app2/src/playback/mpv.rs`
 - `app2/src/playback/worker/driver.rs`
 - `app2/src/playback/worker/driver/equalizer.rs`
-- `app2/src/playback/sound_preferences.rs`
 - `app2/src/ui/settings/sound.rs`
+- `app2/src/ui/settings/sound/equalizer.rs`

@@ -24,7 +24,7 @@ use std::{
 use async_channel::Sender;
 
 use super::super::{
-    AudioQuality, AudioSupport, DEFAULT_AUDIO_DEVICE, OutputMode, dlna,
+    AudioQuality, AudioSupport, DEFAULT_AUDIO_DEVICE, Normalization, OutputMode, dlna,
     mpv::{Event, Mpv},
     output::exclusive_backend,
     relay::Relay,
@@ -48,6 +48,7 @@ struct Driver {
     closing_checkpoint: bool,
     mpv: Option<Mpv>,
     equalizer: super::super::EqualizerSettings,
+    normalization: Normalization,
     opening: Option<Instant>,
     file: Option<MpvFile>,
     soloist: Option<SoloistPlayback>,
@@ -130,6 +131,7 @@ fn run_driver(
                         | Command::Devices
                         | Command::SetSleepTimer(_)
                         | Command::OutputMode(_)
+                        | Command::Normalization(_)
                         | Command::Equalizer(_)
                 ) || matches!(&command, Command::Device(id) if !id.starts_with("dlna:"));
                 if !current && !global {
@@ -477,6 +479,7 @@ impl Driver {
                 return;
             }
             Command::Equalizer(settings) => self.set_equalizer(*settings),
+            Command::Normalization(normalization) => self.set_normalization(normalization),
             Command::OutputMode(mode) => self.set_output_mode(mode),
             Command::Seek(seconds) if self.frame.handoff.is_none() => self.seek(seconds),
             Command::Seek(_) => Ok(()),
@@ -520,6 +523,9 @@ impl Driver {
                     .ok_or("libmpv не подтвердил устройство вывода.")?;
             }
             if let Err(error) = self.apply_equalizer(&mpv) {
+                self.frame.error = Some(error);
+            }
+            if let Err(error) = self.apply_loudness(&mpv) {
                 self.frame.error = Some(error);
             }
             self.mpv = Some(mpv);
@@ -933,6 +939,7 @@ impl Driver {
             mpv.set(c"volume", &Self::percent(self.frame.volume).to_string())?;
         }
         self.apply_equalizer(mpv)?;
+        self.apply_loudness(mpv)?;
         if self.file.is_some() {
             let _ = mpv.command(&["audio-reload"]);
         }

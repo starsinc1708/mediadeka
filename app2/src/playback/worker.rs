@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use async_channel::Receiver;
 
 use super::{
-    AudioDevice, AudioSupport, DEFAULT_AUDIO_DEVICE, ListeningCheckpoint, OutputMode, PlaybackMode,
-    PollChange, QueueEntry, SleepTimer, SoundDetails, SoundSource, SourceStart, Status,
+    AudioDevice, AudioSupport, DEFAULT_AUDIO_DEVICE, ListeningCheckpoint, Normalization,
+    OutputMode, PlaybackMode, PollChange, QueueEntry, SleepTimer, SoundDetails, SoundSource,
+    SourceStart, Status,
 };
 
 use super::transitions::{TransitionHandoff, TransitionPlan, TransitionPreferences};
@@ -215,6 +216,7 @@ pub(super) enum Command {
     Devices,
     Device(String),
     OutputMode(OutputMode),
+    Normalization(Normalization),
     Equalizer(Box<super::EqualizerSettings>),
 }
 
@@ -254,6 +256,7 @@ impl Command {
                 | Self::Seek(_)
                 | Self::Device(_)
                 | Self::OutputMode(_)
+                | Self::Normalization(_)
                 | Self::Equalizer(_)
         )
     }
