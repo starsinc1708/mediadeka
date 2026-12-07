@@ -338,7 +338,7 @@ CREATE TABLE taste_skip (
 ) STRICT;
 ```
 
-Это proposal, а не реализованная схема. Миграция 67 зарезервирована за
+Это proposal, а не реализованная схема. Миграция 69 зарезервирована за
 `listening_outbox` (ADR-015) и не затрагивается. Номер для `taste_skip` не
 назначен; DDL нельзя добавлять в `app2/src/storage.rs` до согласования с
 владельцем personalization/ListenBrainz и фиксации в реестре миграций.

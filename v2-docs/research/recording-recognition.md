@@ -342,10 +342,10 @@ pub(crate) struct FingerprintCandidate {
 4. Для реализации выбрать: нативная LGPL-библиотека с dynamic linking или
    `chromaprint-next` после независимого теста. Решение фиксируется в
    `quality/license-audit.md` и ADR.
-5. Перед миграцией согласовать `lookup_kind = acoustid` и номер миграции;
-   текущий реестр `persistence/database.md` уже расходится с
-   `media/audio-analysis.md` по номеру 70/71 — это отдельный дефект
-   документации, который должен закрыть владелец реестра.
+5. Перед миграцией согласовать `lookup_kind = acoustid`. `identity_lookup`
+   входит в зарезервированные 66–68, отдельный номер для AcoustID не
+   назначается. Реестр `persistence/database.md` фиксирует 70 — audio
+   analysis и 71 — search; расхождение 70/71 закрыто.
 
 ## Источники
 

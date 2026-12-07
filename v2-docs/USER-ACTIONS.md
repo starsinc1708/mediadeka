@@ -26,6 +26,16 @@ Linear и технический GitHub Issue при наличии, приор�
 Пошаговые сценарии сервисов, Spotify Connect, Soloist, DLNA, Cast, авторизации,
 API и оборудования — в [сценариях внешней приёмки](quality/external-acceptance.md).
 
+Границы Beta утверждены владельцем 2026-12-07: основной продукт — настольное
+приложение для Windows x64, Linux x64 и macOS arm64; Spotify и аппаратные
+интеграции могут оставаться экспериментальными; Apple Music, TIDAL и Deezer
+переносятся после Beta; Last.fm сохраняет индивидуальное подключение;
+ListenBrainz необязателен; новые платные сервисы не подключаются; первый Beta
+может использовать ручную установку обновлений. Обязательные дефекты упаковки
+ведутся в [TIM-176](https://linear.app/timofey-argus/issue/TIM-176/beta-upakovka-licenzij-i-ishodnikov-libmpvffmpeg-dlya-windows-i-linux)
+и [TIM-180](https://linear.app/timofey-argus/issue/TIM-180/beta-windows-runtime-vcruntime140-i-minimalnaya-versiya-os)
+и блокируют TIM-66, но не останавливают независимую разработку функций.
+
 Статусы записей — `ACTION_REQUIRED`, `WAITING_FOR_ACCESS`,
 `WAITING_FOR_CREDENTIALS`, `WAITING_FOR_APPROVAL`, `WAITING_FOR_HARDWARE`,
 `READY_FOR_VERIFICATION` и `RESOLVED`. Обновляй карточку Linear и реестр сразу
