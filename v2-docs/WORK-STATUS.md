@@ -72,6 +72,13 @@ Issues и здесь не дублируется.
 `.github/workflows/`, `v2-docs/quality/ci-wave.md` и общих Quality Gates.
 Остальные направления не меняют эти файлы без согласования.
 
+- Product UX (proposed): [будущие поверхности](gui/future-surfaces-ux.md) —
+  эквалайзер и выход, статистика, радио, умные плейлисты и перенос, офлайн и
+  кэш, командная палитра, видео, устройства и sync. Документ связан с
+  существующими задачами `TIM-79`, `TIM-88`, `TIM-91`, `TIM-92`, `TIM-94`,
+  `TIM-95`, `TIM-103`, `TIM-138`, `TIM-153`–`TIM-158`, `TIM-160`, `TIM-163`
+  и не создаёт дублирующие карточки; код не менялся.
+
 Детали TIM-83/142: локальный движок `app2/src/music/recommendations/taste.rs`
 (`TasteEvent`, `TasteProfile`, `Candidate`, `Shelf`, `Reason`; затухание
 30 дней, веса лайков/пропусков/скрытия, co-listening, полки similar

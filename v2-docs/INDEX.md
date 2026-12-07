@@ -66,6 +66,8 @@
 - [Мини-плеер и системный трей](gui/desktop-controls.md) — отдельное окно, геометрия и команды плеера.
 - [MusicScope UX](gui/musicscope-ux.md) — пространства All/Provider/Profile/Local, состояния, keyboard/focus и адаптивность.
 - [Визуальная приёмка MusicScope](gui/musicscope-visual-acceptance.md) — сценарии, окна, DPI, команды и артефакты для пространств и режимов главной.
+- [Будущие поверхности](gui/future-surfaces-ux.md) — proposed UX эквалайзера и выхода, статистики, радио, переноса, офлайна, поиска, видео и устройств; связь с существующими задачами Linear.
+- [Визуальная доска будущих поверхностей](gui/future-surfaces-concepts.html) — статическая доска концепций на существующих токенах Fluid Glass.
 - [Quality Gates](quality/quality-gates.md)
 - [CI волны](quality/ci-wave.md) — один полный кроссплатформенный прогон на волну, локальные проверки задач и защита `main`.
 - [Проектные Agent Skills](quality/agent-skills.md) — роли, активация в Codex, источники, ревизии и лицензии.

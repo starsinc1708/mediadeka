@@ -54,6 +54,7 @@ flowchart TD
     desktopControls[gui.desktop-controls]
     musicscopeUx[gui.musicscope-ux]
     musicscopeAcceptance[gui.musicscope-visual-acceptance]
+    futureSurfaces[gui.future-surfaces-ux]
     gates[quality.quality-gates]
     ciWave[quality.ci-wave]
     baseline[quality.performance-baseline]
@@ -194,6 +195,19 @@ flowchart TD
     musicscopeAcceptance --> musicscopeUx
     musicscopeAcceptance --> visualMatrix
     musicscopeAcceptance --> provenance
+    futureSurfaces --> musicscopeUx
+    futureSurfaces --> interaction
+    futureSurfaces --> navigation
+    futureSurfaces --> sound
+    futureSurfaces --> listeningHistory
+    futureSurfaces --> recommendations
+    futureSurfaces --> smartPlaylists
+    futureSurfaces --> cache
+    futureSurfaces --> video
+    futureSurfaces --> dlna
+    futureSurfaces --> listeningRoom
+    futureSurfaces --> localization
+    futureSurfaces --> visualMatrix
     provider --> boundaries
     testing --> executors
     testing --> cache
