@@ -354,7 +354,14 @@ impl MainView {
                     .text_color(theme(cx).dimmed())
                     .child(crate::tr!("settings.eq-curve")),
             )
-            .when(peak > 0.0, |section| {
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(text::METADATA))
+                    .text_color(theme(cx).dimmed())
+                    .child(crate::tr!("settings.eq-axis")),
+            )
+            .when(peak > 0.0 && !bypassed, |section| {
                 let peak = crate::localization::active().decimal(peak, 1);
                 section.child(div().w_full().text_size(px(text::METADATA)).child(
                     crate::ui::music::status(

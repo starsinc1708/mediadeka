@@ -1324,6 +1324,7 @@
   "settings.eq-band-field": "Band {band}. {label}",
   "settings.eq-bypassed": "Bit-perfect bypasses the equalizer: the curve and presets are shown read-only.",
   "settings.eq-clipping": "The computed curve with preamp reaches {peak} dB, so clipping is possible. Lower the preamp or the band boosts.",
+  "settings.eq-axis": "Frequency axis is logarithmic, 20 Hz…20 kHz; gain −12…+12 dB.",
   "settings.eq-curve": "The curve is the computed response of the current bands, not a measured device characteristic.",
   "settings.eq-delete": "Delete preset",
   "settings.eq-disable": "Disable on this output",
