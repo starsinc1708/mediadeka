@@ -674,11 +674,10 @@ mod tests {
         );
         assert_eq!(
             connection
-                .query_row(
-                    "SELECT path FROM local_track_search_doc",
-                    [],
-                    |row| row.get::<_, String>(0)
-                )
+                .query_row("SELECT path FROM local_track_search_doc", [], |row| row
+                    .get::<_, String>(
+                    0
+                ))
                 .unwrap(),
             "C:/audio/moved.flac"
         );
@@ -692,7 +691,14 @@ mod tests {
             playlist(&store, 1, "One");
             playlist(&store, 2, "Two");
             track(&store, 1, 0, "C:/audio/repeated.flac", "Ёлка", "2026-12-02");
-            track(&store, 2, 0, "C:/audio/repeated.flac", "Яблоко", "2026-12-01");
+            track(
+                &store,
+                2,
+                0,
+                "C:/audio/repeated.flac",
+                "Яблоко",
+                "2026-12-01",
+            );
             let connection = store.connect().unwrap();
             assert_eq!(
                 connection

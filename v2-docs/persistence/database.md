@@ -266,7 +266,7 @@ journal_mode = WAL;
 
 ## Резервирование миграций
 
-Текущая длина `MIGRATIONS` — 67. Номера резервируются до реализации, чтобы
+Текущая длина `MIGRATIONS` — 68. Номера резервируются до реализации, чтобы
 независимые контракты не занимали одну версию.
 
 | Версия | Владелец | Изменение | Статус |
@@ -276,11 +276,12 @@ journal_mode = WAL;
 | 65 | `media.musicscope-scope` | индекс `listening_history(provider, profile_id, started DESC)` | implemented (TIM-67) |
 | 66 | `media.local-search` | FTS5 `local_track_search`, `local_track_search_fuzzy`, дедуплицирующая таблица `local_track_search_doc` и триггеры | implemented |
 | 67 | `media.video-library` | `video_source`, `video_title`, `video_external_id`, `video_season`, `video_episode`, `video_item`, `video_match`, `video_merge`, `video_playback_state`, `video_watch_event`, `video_collection`, `video_collection_item` | implemented |
-| 68–70 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
-| 71 | `media.personalization` | `listening_outbox` | proposed |
-| 72 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
+| 68 | `media.local-search` | пересборка `local_track_search_doc` и FTS, модель метаданных дублирующегося пути (TIM-181) | implemented |
+| 69–71 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
+| 72 | `media.personalization` | `listening_outbox` | proposed |
+| 73 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
 
-Следующий незарезвированный номер — 73; 73–79 зарезервированы за
+Следующий незарезвированный номер — 74; 74–80 зарезервированы за
 `media.device-sync` ([ADR-019](../decisions/ADR-019-device-sync.md), proposed).
 Версия миграции — позиция в append-only реестре `MIGRATIONS`.
 
@@ -296,6 +297,17 @@ Video получили 66 и 67 и добавлены в `MIGRATIONS`; оста�
 Конкретная раскладка внутри 68–70 фиксируется ADR-014 при реализации.
 Изменение резервирования фиксируется здесь и в затронутой спецификации одним
 коммитом.
+
+2026-12-08 волна G заняла версию 68 корректностной миграцией поиска (TIM-181).
+Миграция 66 к этому моменту была применена к профилям, поэтому её текст не
+изменялся: 68 пересобирает `local_track_search_doc` и обе FTS-таблицы и
+пересоздаёт триггеры с моделью метаданных представителя. Резервы canonical
+identity, personalization и аудиоанализа сдвинуты на 69–73, диапазон
+`media.device-sync` — на 74–80. Применённые версии 1–67 не изменялись;
+технических зависимостей между этими контрактами и исправлением поиска нет.
+Числа миграций в ADR-014/015/016/019 и их спецификациях, написанных до
+2026-12-08, — исторические предложения; действующий номер при реализации
+берётся из этой таблицы.
 
 FTS5 компилируется в bundled-сборке `libsqlite3-sys`
 (`SQLITE_ENABLE_FTS5` включён по умолчанию); миграция 66 наполняет индекс из
