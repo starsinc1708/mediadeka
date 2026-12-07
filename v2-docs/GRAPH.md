@@ -293,14 +293,18 @@ flowchart TD
     videoCatalogsResearch --> video
     videoCatalogsResearch --> database
     videoCatalogsResearch --> provider
+    videoCatalogsResearch --> sound
     providerMatrixResearch --> provider
     providerMatrixResearch --> auth
     providerMatrixResearch --> http
+    providerMatrixResearch --> musicScope
     platformsResearch --> androidTv
     platformsResearch --> androidCast
     platformsResearch --> dlna
     platformsResearch --> spotifyConnect
     platformsResearch --> executors
+    platformsResearch --> sound
+    platformsResearch --> android
     architectureAuditResearch --> boundaries
     architectureAuditResearch --> overview
     architectureAuditResearch --> directive

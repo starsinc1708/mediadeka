@@ -123,7 +123,7 @@ rubberband — GPL. ONNX Runtime, `ort`, `tract`, `candle`, Symphonia,
   TIM-56.
 - Fingerprint и эмбеддинги остаются отдельными решениями; их отсутствие
   не блокирует базовые функции.
-- Упаковка LGPL libmpv/FFmpeg остаётся блокером поставки и должна быть
+- Упаковка LGPL/GPL FFmpeg/libmpv остаётся блокером поставки и должна быть
   закрыта независимо от этого ADR.
 
 ## Related
