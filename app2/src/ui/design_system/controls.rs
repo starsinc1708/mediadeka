@@ -100,7 +100,7 @@ pub(in crate::ui) fn action_cluster(
         .children(children)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::ui) enum ControlVariant {
     PrimaryCircle,
     SecondaryButton,
@@ -114,7 +114,7 @@ pub(in crate::ui) enum ControlVariant {
     DialogAction,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Debug)]
 pub(in crate::ui) struct ControlState {
     pub hovered: bool,
     pub pressed: bool,
@@ -276,7 +276,15 @@ impl ControlVariant {
             } else {
                 transparent_black()
             };
-            (bg, if state.active { accent } else { focus }, edge)
+            (
+                bg,
+                if state.active {
+                    material.active_ink()
+                } else {
+                    focus
+                },
+                edge,
+            )
         } else if self == Self::SelectTrigger {
             let engaged = state.active || state.expanded;
             let (bg, edge) = if hc {
@@ -306,7 +314,7 @@ impl ControlVariant {
             (bg, focus, edge)
         } else {
             let bg = if pressed {
-                wash(0.14)
+                wash(0.10)
             } else if hovered || state.expanded {
                 wash(0.07)
             } else if state.active && self == Self::GhostIcon {
@@ -319,7 +327,7 @@ impl ControlVariant {
                 transparent_black()
             };
             let fg = if state.active && self != Self::MenuItem {
-                accent
+                material.active_ink()
             } else if self == Self::MenuItem || hovered || state.focused {
                 focus
             } else {
@@ -392,6 +400,175 @@ impl ControlVariant {
             bg_hover: hover.bg,
             fg: rest.fg,
             border: (rest.border.a > 0.).then_some(rest.border),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ACCENTS: [u32; 4] = [0xffb578, 0xa0e7e7, 0xe3e4ea, 0xc77a93];
+    const SHELL_SURFACES: [u32; 4] = [
+        tokens::CANVAS,
+        tokens::SIDEBAR,
+        tokens::SURFACE,
+        tokens::ELEVATED,
+    ];
+    const VARIANTS: [ControlVariant; 10] = [
+        ControlVariant::PrimaryCircle,
+        ControlVariant::SecondaryButton,
+        ControlVariant::TransportIcon,
+        ControlVariant::GhostIcon,
+        ControlVariant::TextAction,
+        ControlVariant::SearchInput,
+        ControlVariant::SelectTrigger,
+        ControlVariant::MenuItem,
+        ControlVariant::Tab,
+        ControlVariant::DialogAction,
+    ];
+
+    fn luminance(color: Hsla) -> f32 {
+        let channel = |value: f32| {
+            if value <= 0.03928 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let color = gpui::Rgba::from(color);
+        0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+    }
+
+    fn over(foreground: Hsla, backdrop: Hsla) -> Hsla {
+        let foreground = gpui::Rgba::from(foreground);
+        let backdrop = gpui::Rgba::from(backdrop);
+        let alpha = foreground.a;
+        gpui::Rgba {
+            r: foreground.r * alpha + backdrop.r * (1. - alpha),
+            g: foreground.g * alpha + backdrop.g * (1. - alpha),
+            b: foreground.b * alpha + backdrop.b * (1. - alpha),
+            a: 1.,
+        }
+        .into()
+    }
+
+    fn contrast(ink: Hsla, face: Hsla) -> f32 {
+        let (ink, face) = (luminance(ink), luminance(face));
+        (ink.max(face) + 0.05) / (ink.min(face) + 0.05)
+    }
+
+    #[test]
+    fn control_labels_keep_contrast_on_shell_surfaces() {
+        for accent in ACCENTS.map(|color| Hsla::from(rgb(color))) {
+            for high_contrast in [false, true] {
+                let material = Material::new(Kind::Ghost, accent).high_contrast(high_contrast);
+                for variant in VARIANTS {
+                    for (state, minimum) in [
+                        (ControlState::default(), 4.5),
+                        (
+                            ControlState {
+                                hovered: true,
+                                ..ControlState::default()
+                            },
+                            4.5,
+                        ),
+                        (
+                            ControlState {
+                                pressed: true,
+                                ..ControlState::default()
+                            },
+                            4.5,
+                        ),
+                        (
+                            ControlState {
+                                focused: true,
+                                ..ControlState::default()
+                            },
+                            4.5,
+                        ),
+                        (
+                            ControlState {
+                                active: true,
+                                ..ControlState::default()
+                            },
+                            4.5,
+                        ),
+                        (
+                            ControlState {
+                                hovered: true,
+                                pressed: true,
+                                ..ControlState::default()
+                            },
+                            4.5,
+                        ),
+                        (
+                            ControlState {
+                                active: true,
+                                hovered: true,
+                                ..ControlState::default()
+                            },
+                            4.5,
+                        ),
+                        (
+                            ControlState {
+                                active: true,
+                                pressed: true,
+                                ..ControlState::default()
+                            },
+                            4.5,
+                        ),
+                        (
+                            ControlState {
+                                loading: true,
+                                ..ControlState::default()
+                            },
+                            4.5,
+                        ),
+                        (
+                            ControlState {
+                                expanded: true,
+                                ..ControlState::default()
+                            },
+                            4.5,
+                        ),
+                        (
+                            ControlState {
+                                disabled: true,
+                                ..ControlState::default()
+                            },
+                            3.,
+                        ),
+                    ] {
+                        let style = variant.resolve(material, state);
+                        if high_contrast
+                            && state.active
+                            && matches!(
+                                variant,
+                                ControlVariant::SecondaryButton
+                                    | ControlVariant::TransportIcon
+                                    | ControlVariant::GhostIcon
+                                    | ControlVariant::TextAction
+                                    | ControlVariant::Tab
+                            )
+                        {
+                            assert_eq!(
+                                style.fg,
+                                Hsla::from(rgb(contrast::ACCENT)),
+                                "{variant:?} {state:?} must use the high-contrast active ink"
+                            );
+                        }
+                        for surface in SHELL_SURFACES {
+                            let face = over(style.bg, rgb(surface).into());
+                            let ratio = contrast(style.fg, face);
+                            assert!(
+                                ratio >= minimum,
+                                "{variant:?} {state:?} high_contrast={high_contrast} surface={surface:06x} contrast {ratio:.2} below {minimum:.1}"
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -1333,6 +1333,7 @@
   "settings.integration.listenbrainz-get-token": "Get token",
   "settings.integration.listenbrainz-token": "ListenBrainz token",
   "settings.integration.not-sending": "Listening history sharing is off",
+  "settings.integration.now-playing-service": "Now playing · {name}",
   "settings.integration.reconnect": "Reconnect",
   "settings.integration.remove": "Remove connection",
   "settings.integration.remove-service": "Remove connection · {name}",

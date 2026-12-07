@@ -18,6 +18,20 @@
 - [База данных](persistence/database.md) — SQLite, миграции, транзакции.
 - [Кэши](cache/architecture.md) — область, пределы, вытеснение и проверки для производных данных, изображений и аудио.
 
+## Исследования
+
+- [Поиск](research/search-technologies.md) — локальный полнотекст, FTS5, ранжирование, кириллица и нечёткий поиск (TIM-45).
+- [Аудиодвижок и DSP](research/audio-dsp.md) — границы реального времени, libmpv-фильтры и визуализация (TIM-46).
+- [Видеокаталоги](research/video-catalogs.md) — локальная видеотека, метаданные и внешние каталоги (TIM-47).
+- [Провайдеры](research/provider-matrix.md) — матрица возможностей, авторизации и рисков площадок (TIM-48).
+- [Платформы и устройства](research/platforms.md) — desktop, Android, TV, DLNA, Cast и capability-флаги (TIM-49).
+- [Архитектурный аудит](research/architecture-audit.md) — границы модулей, долги и приоритеты (TIM-63).
+- [Распознавание записей](research/recording-recognition.md) — Chromaprint/AcoustID, альтернативы, заявленные лицензии, приватность и локальный прототип (TIM-147).
+- [Пользовательские MusicScope](research/musicscope-composition.md) — именованные наборы источников, дубликаты и UX без второй медиатеки (TIM-146).
+- [Расширения провайдеров](research/provider-extensions.md) — static adapter, Flacora, WASM/sidecar, permissions и credentials (TIM-111).
+- [Синхронизация устройств](research/device-sync.md) — private/syncable, export, threat model, change log и конфликты (TIM-140).
+- [Handoff advanced technology](research/advanced-technology-handoff.md) — сводка TIM-147/146/111/140 для LEAD.
+
 ## Интеграции и безопасность
 
 - [Контракт провайдеров](integrations/provider-contract.md) — DTO, восстановление, ошибки.
@@ -37,9 +51,11 @@
 - [Локальная медиатека](media/local-library.md) — наблюдатель, инкрементальная индексация.
 - [Умные плейлисты](media/smart-playlists.md) — правила и обновляемая выборка медиатеки.
 - [Рекомендации и автопродолжение](media/recommendations.md) — подборки, очереди и фильтр «Антислоп».
+- [Taste Profile](media/taste-profile.md) — локальный профиль вкуса, детерминированные полки и объяснения.
 - [MusicScope: провайдеры и пространства](media/musicscope-providers.md) — матрица функций, пробелов и переиспользования по источникам.
 - [MusicScope: пространство и аккаунт](media/musicscope.md) — All/Provider/Profile/Local, назначения записи, capabilities, правила смены и ключи хранения.
 - [Madok.Media: анализаторы и волна](media/madok-wave.md) — исследование переносимых идей, SQLite-модель и ADR.
+- [Аудиоанализ](media/audio-analysis.md) — технологии, технические факты, benchmark TIM-133 и контракт TIM-56.
 - [Журнал и статистика прослушивания](media/listening-history.md) — измерения плеера, недели и рейтинги.
 - [Персонализация](media/personalization.md) — контракт отправки, чтений, согласия и durable outbox.
 - [Звук в настольном плеере](media/desktop-sound.md) — выбор источника, аудиоконтракт, выход, переходы, эквалайзер и таймер сна.
@@ -54,13 +70,20 @@
 - [Взаимодействие](gui/interaction.md) — autoscroll, кадры скрытого окна, громкость, оформление текстов.
 - [Мини-плеер и системный трей](gui/desktop-controls.md) — отдельное окно, геометрия и команды плеера.
 - [MusicScope UX](gui/musicscope-ux.md) — пространства All/Provider/Profile/Local, состояния, keyboard/focus и адаптивность.
+- [Визуальная приёмка MusicScope](gui/musicscope-visual-acceptance.md) — сценарии, окна, DPI, команды и артефакты для пространств и режимов главной.
+- [Будущие поверхности](gui/future-surfaces-ux.md) — proposed UX эквалайзера и выхода, статистики, радио, переноса, офлайна, поиска, видео и устройств; связь с существующими задачами Linear.
+- [Визуальная доска будущих поверхностей](gui/future-surfaces-concepts.html) — статическая доска концепций на существующих токенах Fluid Glass.
 - [Quality Gates](quality/quality-gates.md)
+- [CI волны](quality/ci-wave.md) — один полный кроссплатформенный прогон на волну, локальные проверки задач и защита `main`.
+- [Готовность Beta](quality/beta-release-readiness.md) — обязательные и условные критерии, фактические блокеры и решения перед релиз-кандидатом.
+- [Сценарии внешней приёмки](quality/external-acceptance.md) — сервисы, Spotify Connect, Soloist, DLNA, Cast, авторизация, API и оборудование.
 - [Проектные Agent Skills](quality/agent-skills.md) — роли, активация в Codex, источники, ревизии и лицензии.
 - [Происхождение бинаря и handoff](quality/artifact-provenance.md) — target worktree, SHA-256, свежесть и продолжение без истории чата.
 - [Аудит резервных stash и ветки wip](quality/backup-audit-2026-12-07.md) — классификация уникальных и устаревших изменений без восстановления.
 - [Стратегия тестирования](quality/testing-strategy.md)
-- [Аудит лицензий](quality/license-audit.md) — анализаторы, модели, FFmpeg/libmpv и Madok.Media: go/no-go и допустимая упаковка.
+- [Аудит компонентов](quality/license-audit.md) — анализаторы, модели, FFmpeg/libmpv и Madok.Media: технические факты, наличие уведомлений/исходников и вопросы владельцу.
 - [Матрица нативных экранов](quality/visual-matrix.md) — 17 классов × 7 состояний, доказательства и инвалидация после 2026-12-03.
+- [Остаточные нативные сценарии](quality/native-scenarios.md) — команды, доказательства и статусы NOT VERIFIED/OPEN на текущей базе.
 - [Базовые показатели производительности](quality/performance-baseline.md) — сценарии и бюджеты #30/#31, evidence и границы доказательств.
 - [Измерение времени сборки](quality/performance-baseline.md#build-and-check-budget-31) — `measure-build.ps1`, сценарии cold/no-op/touched и Quality Gates.
 
@@ -79,5 +102,6 @@
 - [ADR-011](decisions/ADR-011-shared-listening-lan.md) — граница доверия LAN-комнаты и собственный доступ к каталогу.
 - [ADR-012](decisions/ADR-012-desktop-audio-input.md) — граница входа PCM, общий тракт libmpv и внешний вывод.
 - [ADR-013](decisions/ADR-013-musicscope-scope.md) — пространства MusicScope, транзакционная смена и ключи хранения.
-- [ADR-014](decisions/ADR-014-canonical-identity.md) — единый слой идентичности, миграции 64–66 и границы fingerprint.
+- [ADR-014](decisions/ADR-014-canonical-identity.md) — единый слой идентичности, миграции 66–68 и границы fingerprint.
 - [ADR-015](decisions/ADR-015-personalization-consent.md) — источник истины, очередь, согласие и experimental-чтения.
+- [ADR-016](decisions/ADR-016-audio-analysis.md) — собственный DSP над PCM libmpv, границы анализа и отложенный ML.

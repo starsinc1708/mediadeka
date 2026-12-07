@@ -1,4 +1,6 @@
 mod discord;
+pub(crate) mod listenbrainz;
+pub(crate) mod personalization;
 pub(crate) mod playback;
 pub(crate) mod scrobble;
 pub(crate) mod submission;
@@ -7,6 +9,8 @@ pub(crate) mod submission;
 mod tests;
 
 use serde::{Deserialize, Serialize};
+
+use self::personalization::Consent;
 
 const DEFAULT_DISCORD_APPLICATION_ID: &str = "1578340186385940491";
 
@@ -19,6 +23,8 @@ pub(crate) struct Preferences {
     pub discord_application_id: String,
     pub lastfm_enabled: bool,
     pub listenbrainz_enabled: bool,
+    pub lastfm: Consent,
+    pub listenbrainz: Consent,
 }
 
 #[derive(Debug)]
@@ -46,6 +52,35 @@ impl Preferences {
             Service::LastFm => self.lastfm_enabled,
             Service::ListenBrainz => self.listenbrainz_enabled,
         }
+    }
+
+    pub(crate) fn consent(&self, service: Service) -> Consent {
+        let consent = match service {
+            Service::LastFm => self.lastfm,
+            Service::ListenBrainz => self.listenbrainz,
+        };
+        if consent.disclosure == 0 && self.enabled(service) {
+            Consent {
+                scrobble: true,
+                now_playing: service == Service::LastFm || consent.now_playing,
+                ..consent
+            }
+        } else {
+            consent
+        }
+    }
+
+    pub(crate) fn consent_slot(&mut self, service: Service) -> &mut Consent {
+        let consent = self.consent(service);
+        let slot = match service {
+            Service::LastFm => &mut self.lastfm,
+            Service::ListenBrainz => &mut self.listenbrainz,
+        };
+        *slot = Consent {
+            disclosure: consent.disclosure.max(1),
+            ..consent
+        };
+        slot
     }
 
     pub(crate) fn validate(&mut self) -> Result<(), InvalidDiscordId> {
@@ -99,7 +134,7 @@ mod preference_tests {
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Service {
     LastFm,
     ListenBrainz,

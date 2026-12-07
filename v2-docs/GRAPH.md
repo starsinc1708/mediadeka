@@ -26,10 +26,13 @@ flowchart TD
     library[media.local-library]
     smartPlaylists[media.smart-playlists]
     recommendations[media.recommendations]
+    tasteProfile[media.taste-profile]
     musicScope[media.musicscope-providers]
     musicScopeScope[media.musicscope-scope]
     musicScopeDecision[decision.musicscope-scope]
     madokWave[media.madok-wave]
+    audioAnalysis[media.audio-analysis]
+    audioAnalysisDecision[decision.audio-analysis]
     listeningHistory[media.listening-history]
     personalization[media.personalization]
     personalizationConsent[decision.personalization-consent]
@@ -50,17 +53,34 @@ flowchart TD
     interaction[gui.interaction]
     desktopControls[gui.desktop-controls]
     musicscopeUx[gui.musicscope-ux]
+    musicscopeAcceptance[gui.musicscope-visual-acceptance]
+    futureSurfaces[gui.future-surfaces-ux]
     gates[quality.quality-gates]
+    ciWave[quality.ci-wave]
+    betaReadiness[quality.beta-release-readiness]
+    externalAcceptance[quality.external-acceptance]
     baseline[quality.performance-baseline]
     testing[quality.testing-strategy]
     provenance[quality.artifact-provenance]
     backupAudit[quality.backup-audit]
     visualMatrix[quality.visual-matrix]
+    nativeScenarios[quality.native-scenarios]
     licenseAudit[quality.license-audit]
     orchestration[quality.agent-orchestration]
     agentSkills[quality.agent-skills]
     userActions[quality.user-actions]
     directive[quality.engineering-directive]
+    searchResearch[research.search-technologies]
+    audioDspResearch[research.audio-dsp]
+    videoCatalogsResearch[research.video-catalogs]
+    providerMatrixResearch[research.provider-matrix]
+    platformsResearch[research.platforms]
+    architectureAuditResearch[research.architecture-audit]
+    recordingRecognition[research.recording-recognition]
+    musicscopeComposition[research.musicscope-composition]
+    providerExtensions[research.provider-extensions]
+    deviceSync[research.device-sync]
+    advancedTechnologyHandoff[research.advanced-technology-handoff]
 
     overview --> boundaries
     overview --> model
@@ -180,6 +200,22 @@ flowchart TD
     musicscopeUx --> musicScope
     musicscopeUx --> musicScopeScope
     musicscopeUx --> visualMatrix
+    musicscopeAcceptance --> musicscopeUx
+    musicscopeAcceptance --> visualMatrix
+    musicscopeAcceptance --> provenance
+    futureSurfaces --> musicscopeUx
+    futureSurfaces --> interaction
+    futureSurfaces --> navigation
+    futureSurfaces --> sound
+    futureSurfaces --> listeningHistory
+    futureSurfaces --> recommendations
+    futureSurfaces --> smartPlaylists
+    futureSurfaces --> cache
+    futureSurfaces --> video
+    futureSurfaces --> dlna
+    futureSurfaces --> listeningRoom
+    futureSurfaces --> localization
+    futureSurfaces --> visualMatrix
     provider --> boundaries
     testing --> executors
     testing --> cache
@@ -199,6 +235,7 @@ flowchart TD
     recommendations --> provider
     recommendations --> database
     recommendations --> executors
+    recommendations --> tasteProfile
     musicScope --> model
     musicScope --> provider
     musicScope --> navigation
@@ -223,6 +260,16 @@ flowchart TD
     madokWave --> recommendations
     madokWave --> library
     madokWave --> database
+    audioAnalysis --> library
+    audioAnalysis --> madokWave
+    audioAnalysis --> sound
+    audioAnalysis --> executors
+    audioAnalysis --> database
+    audioAnalysis --> licenseAudit
+    audioAnalysisDecision --> audioAnalysis
+    audioAnalysisDecision --> madokWave
+    audioAnalysisDecision --> sound
+    audioAnalysisDecision --> licenseAudit
     baseline --> testing
     baseline --> executors
     baseline --> cache
@@ -234,6 +281,10 @@ flowchart TD
     gates --> interaction
     visualMatrix --> gates
     visualMatrix --> testing
+    nativeScenarios --> visualMatrix
+    nativeScenarios --> testing
+    nativeScenarios --> baseline
+    nativeScenarios --> gates
     licenseAudit --> gates
     licenseAudit --> directive
     licenseAudit --> provider
@@ -242,6 +293,24 @@ flowchart TD
     provenance --> gates
     backupAudit --> gates
     backupAudit --> provenance
+    ciWave --> gates
+    ciWave --> orchestration
+    ciWave --> provenance
+    betaReadiness --> gates
+    betaReadiness --> ciWave
+    betaReadiness --> licenseAudit
+    betaReadiness --> testing
+    betaReadiness --> updates
+    betaReadiness --> userActions
+    externalAcceptance --> betaReadiness
+    externalAcceptance --> provenance
+    externalAcceptance --> testing
+    externalAcceptance --> auth
+    externalAcceptance --> spotifyConnect
+    externalAcceptance --> soloist
+    externalAcceptance --> updates
+    externalAcceptance --> dlna
+    externalAcceptance --> androidCast
     orchestration --> directive
     orchestration --> gates
     orchestration --> agentSkills
@@ -255,6 +324,58 @@ flowchart TD
     userActions --> provider
     userActions --> lrcRed
     userActions --> soloist
+    searchResearch --> library
+    searchResearch --> provider
+    searchResearch --> database
+    audioDspResearch --> sound
+    audioDspResearch --> soundInput
+    audioDspResearch --> madokWave
+    audioDspResearch --> cache
+    videoCatalogsResearch --> video
+    videoCatalogsResearch --> database
+    videoCatalogsResearch --> provider
+    videoCatalogsResearch --> sound
+    providerMatrixResearch --> provider
+    providerMatrixResearch --> auth
+    providerMatrixResearch --> http
+    providerMatrixResearch --> musicScope
+    platformsResearch --> androidTv
+    platformsResearch --> androidCast
+    platformsResearch --> dlna
+    platformsResearch --> spotifyConnect
+    platformsResearch --> executors
+    platformsResearch --> sound
+    platformsResearch --> android
+    architectureAuditResearch --> boundaries
+    architectureAuditResearch --> overview
+    architectureAuditResearch --> directive
+    architectureAuditResearch --> gates
+    architectureAuditResearch --> orchestration
+    recordingRecognition --> identity
+    recordingRecognition --> musicbrainz
+    recordingRecognition --> library
+    recordingRecognition --> licenseAudit
+    recordingRecognition --> database
+    musicscopeComposition --> musicScope
+    musicscopeComposition --> musicScopeScope
+    musicscopeComposition --> model
+    musicscopeComposition --> database
+    musicscopeComposition --> identity
+    providerExtensions --> provider
+    providerExtensions --> auth
+    providerExtensions --> http
+    providerExtensions --> credentials
+    providerExtensions --> boundaries
+    providerExtensions --> licenseAudit
+    deviceSync --> database
+    deviceSync --> credentials
+    deviceSync --> listeningRoom
+    deviceSync --> listeningHistory
+    deviceSync --> musicScopeScope
+    advancedTechnologyHandoff --> recordingRecognition
+    advancedTechnologyHandoff --> musicscopeComposition
+    advancedTechnologyHandoff --> providerExtensions
+    advancedTechnologyHandoff --> deviceSync
 ```
 
 Пунктирные обратные связи вычисляются из `depends_on` спецификаций; `used_by` в

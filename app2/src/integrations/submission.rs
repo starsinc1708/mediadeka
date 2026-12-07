@@ -1,6 +1,6 @@
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -10,6 +10,7 @@ use crate::storage::Store;
 
 use super::{
     AccountStatus, Service,
+    personalization::Consent,
     scrobble::{LastFmAccount, ListenBrainzAccount, Play},
 };
 
@@ -75,9 +76,63 @@ pub(super) enum Kind {
     Scrobble,
 }
 
+struct ConsentGate {
+    consent: Consent,
+    revision: u64,
+}
+
+struct SharedConsent {
+    gate: Mutex<ConsentGate>,
+}
+
+impl SharedConsent {
+    fn new() -> Self {
+        Self {
+            gate: Mutex::new(ConsentGate {
+                consent: Consent::default(),
+                revision: 0,
+            }),
+        }
+    }
+
+    fn set(&self, consent: Consent) {
+        let mut gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        if gate.consent != consent {
+            gate.consent = consent;
+            gate.revision = gate.revision.wrapping_add(1);
+        }
+    }
+
+    fn revision(&self) -> u64 {
+        self.gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .revision
+    }
+
+    fn allows(&self, kind: Kind) -> bool {
+        let gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        consent_allows(gate.consent, kind)
+    }
+
+    fn allows_at(&self, kind: Kind, revision: u64) -> bool {
+        let gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        gate.revision == revision && consent_allows(gate.consent, kind)
+    }
+}
+
+fn consent_allows(consent: Consent, kind: Kind) -> bool {
+    match kind {
+        Kind::NowPlaying => consent.now_playing,
+        Kind::Scrobble => consent.scrobble,
+    }
+}
+
 struct Submission {
     account: Account,
     permit: Arc<AtomicBool>,
+    consent: Arc<SharedConsent>,
+    revision: u64,
     kind: Kind,
     play: Play,
 }
@@ -94,6 +149,7 @@ pub(crate) struct Row {
     pub account: Option<Account>,
     pub cancelled: Option<Arc<AtomicBool>>,
     permit: Option<Arc<AtomicBool>>,
+    consent: Arc<SharedConsent>,
     worker: Option<async_channel::Sender<Submission>>,
 }
 
@@ -105,6 +161,7 @@ impl Row {
             account: None,
             cancelled: None,
             permit: None,
+            consent: Arc::new(SharedConsent::new()),
             worker: None,
         }
     }
@@ -132,8 +189,16 @@ impl Row {
         }
     }
 
+    pub(crate) fn set_consent(&mut self, consent: Consent) {
+        self.consent.set(consent);
+    }
+
     pub(super) fn enabled(&self) -> bool {
         self.permit.is_some()
+    }
+
+    pub(super) fn allows(&self, kind: Kind) -> bool {
+        self.consent.allows(kind)
     }
 
     pub(super) fn dispatch(
@@ -142,12 +207,17 @@ impl Row {
         play: &Play,
         deliveries: &async_channel::Sender<Delivery>,
     ) -> bool {
+        if !self.allows(kind) {
+            return false;
+        }
         let (Some(permit), Some(account)) = (&self.permit, &self.account) else {
             return false;
         };
         let submission = Submission {
             account: account.clone(),
             permit: Arc::clone(permit),
+            consent: Arc::clone(&self.consent),
+            revision: self.consent.revision(),
             kind,
             play: play.clone(),
         };
@@ -213,7 +283,11 @@ fn start_worker(
         .name(format!("mediadeka-{}", service.id()))
         .spawn(move || {
             while let Ok(submission) = queued.recv_blocking() {
-                if !submission.permit.load(Ordering::Acquire) {
+                if !submission.permit.load(Ordering::Acquire)
+                    || !submission
+                        .consent
+                        .allows_at(submission.kind, submission.revision)
+                {
                     continue;
                 }
                 let result = submission.account.submit(submission.kind, &submission.play);
@@ -231,4 +305,49 @@ fn start_worker(
         })
         .map_err(|_| crate::tr!("scrobble.worker-failed").to_owned())?;
     Ok(worker)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn consent_gates_now_playing_and_scrobble_independently() {
+        let mut row = Row::new(Service::ListenBrainz);
+        assert!(!row.allows(Kind::NowPlaying));
+        assert!(!row.allows(Kind::Scrobble));
+
+        row.set_consent(Consent {
+            scrobble: true,
+            ..Consent::default()
+        });
+        assert!(!row.allows(Kind::NowPlaying));
+        assert!(row.allows(Kind::Scrobble));
+
+        row.set_consent(Consent {
+            now_playing: true,
+            ..Consent::default()
+        });
+        assert!(row.allows(Kind::NowPlaying));
+        assert!(!row.allows(Kind::Scrobble));
+    }
+
+    #[test]
+    fn a_consent_change_invalidates_already_queued_items() {
+        let gate = SharedConsent::new();
+        gate.set(Consent {
+            scrobble: true,
+            ..Consent::default()
+        });
+        let revision = gate.revision();
+        assert!(gate.allows_at(Kind::Scrobble, revision));
+
+        gate.set(Consent {
+            now_playing: true,
+            ..Consent::default()
+        });
+        assert!(!gate.allows_at(Kind::Scrobble, revision));
+        assert!(!gate.allows_at(Kind::NowPlaying, revision));
+        assert!(gate.allows_at(Kind::NowPlaying, gate.revision()));
+    }
 }

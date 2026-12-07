@@ -15,3 +15,10 @@
 ## Установка Spotify Soloist
 
 Откройте настройки Spotify Soloist в Mediadeka и установите компонент. Mediadeka скачивает исполняемый файл для текущей архитектуры с CDN Spotify и сверяет его с проверенной сборкой. Затем введите собственный ключ, сгенерированный в Spotify for Developers, и завершите сопряжение в клиенте Spotify. Для генерации ключа нужен Spotify Premium. Сборки Soloist ограничены сроком действия. Для новой версии Spotify компонент обновляется вместе с проверенными контрольными суммами. [Загрузки и обновления Spotify Soloist](https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates) · [Сопряжение](https://developer.spotify.com/documentation/soloist/concepts/authentication)
+
+Для входа в аккаунт Spotify используется Client ID приложения Mediadeka
+`65b708073fc0480ea92a077233ca87bd` и OAuth PKCE; создавать собственное
+приложение в Spotify Developer Dashboard не требуется. `MEDIADEKA_SPOTIFY_CLIENT_ID`
+и `MEDIADEKA_SPOTIFY_REDIRECT_URI` можно задать для отдельного приложения или
+разработки. Ключ Soloist остаётся отдельным требованием полного
+воспроизведения.

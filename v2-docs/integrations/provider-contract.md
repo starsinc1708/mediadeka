@@ -155,9 +155,10 @@ Mediadeka использует только вручную подтверждё�
 [Исходная запись](https://music.yandex.ru/album/41194644/track/149360077) ·
 [Кандидат в каталоге](https://music.yandex.ru/album/41329625/track/149665384).
 
-FckCensor распространяет код аддона под MIT. В отдельном репозитории
-FckCensorData лицензия не указана. Mediadeka ссылается на него как на
-источник кандидатов и не включает его список, код или аудиофайлы.
+Заявлено, что FckCensor распространяет код аддона под MIT. В отдельном
+репозитории FckCensorData лицензия не указана. Это непроверенные
+upstream-факты; правовой статус — `OWNER_REVIEW_REQUIRED`. Mediadeka ссылается
+на него как на источник кандидатов и не включает его список, код или аудиофайлы.
 [Лицензия FckCensor](https://github.com/Hazzz895/FckCensor/blob/64ccdfc714d780bd1fc4497ff63427443c1b150a/LICENSE) ·
 [Репозиторий FckCensorData](https://github.com/Hazzz895/FckCensorData/tree/10187b7af56f311fe141a3c9b75483798bf0f589).
 

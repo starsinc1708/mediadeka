@@ -20,6 +20,8 @@ pub(in crate::ui) struct Integrations {
     preferences: Preferences,
     preferences_error: Option<PreferencesError>,
     preferences_task: Option<Task<()>>,
+    pending_preferences: Option<Preferences>,
+    saved: bool,
     initialized: bool,
     rows: [Row; Service::ALL.len()],
     account_tasks: [Option<Task<()>>; Service::ALL.len()],
@@ -59,6 +61,8 @@ impl Integrations {
             preferences: Preferences::default(),
             preferences_error: None,
             preferences_task: None,
+            pending_preferences: None,
+            saved: false,
             initialized: !load_profile,
             rows: Service::ALL.map(Row::new),
             account_tasks: Default::default(),
@@ -74,6 +78,7 @@ impl Integrations {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         self.initialized = false;
+        self.saved = false;
         for row in &mut self.rows {
             row.status = AccountStatus::Loading;
         }
@@ -106,7 +111,10 @@ impl Integrations {
                 this.preferences_task = None;
                 this.initialized = true;
                 match preferences {
-                    Ok(preferences) => this.preferences = preferences,
+                    Ok(preferences) => {
+                        this.preferences = preferences;
+                        this.preferences_error = None;
+                    }
                     Err(error) => this.preferences_error = Some(error),
                 }
                 for (row, account) in this.rows.iter_mut().zip(accounts) {
@@ -139,6 +147,32 @@ impl Integrations {
             || self.account_tasks.iter().any(Option::is_some)
     }
 
+    pub(in crate::ui) fn preferences_saving(&self) -> bool {
+        self.initialized && self.preferences_busy()
+    }
+
+    pub(in crate::ui) fn save_failed(&self) -> bool {
+        matches!(self.preferences_error, Some(PreferencesError::Storage(_)))
+    }
+
+    pub(in crate::ui) fn saved(&self) -> bool {
+        self.saved
+    }
+
+    pub(in crate::ui) fn retry_preferences(&mut self, cx: &mut Context<Self>) {
+        if self.preferences_busy() {
+            return;
+        }
+        let failed = self.save_failed();
+        if let Some(preferences) = self.pending_preferences.clone() {
+            self.preferences_error = None;
+            self.set_preferences(preferences, cx);
+        } else if failed {
+            self.load(cx);
+        }
+        cx.notify();
+    }
+
     pub(in crate::ui) fn preferences_error(&self) -> Option<&str> {
         self.preferences_error
             .as_ref()
@@ -158,9 +192,12 @@ impl Integrations {
             .err()
             .map(PreferencesError::Validation);
         if self.preferences_error.is_some() || self.preferences == preferences {
+            self.pending_preferences = None;
             cx.notify();
             return;
         }
+        self.pending_preferences = Some(preferences.clone());
+        self.saved = false;
         self.preferences_task = Some(cx.spawn(async move |this, cx| {
             let result = crate::runtime::database()
                 .spawn(move || {
@@ -175,6 +212,8 @@ impl Integrations {
                 match result {
                     Ok(saved) => {
                         this.preferences = saved;
+                        this.pending_preferences = None;
+                        this.saved = true;
                         this.apply_preferences();
                     }
                     Err(error) => {
@@ -318,8 +357,9 @@ impl Integrations {
 
     fn apply_preferences(&mut self) {
         for row in &mut self.rows {
-            let enabled =
-                self.preferences.enabled(row.service) && row.status != AccountStatus::Loading;
+            let consent = self.preferences.consent(row.service);
+            let enabled = consent.sends_any() && row.status != AccountStatus::Loading;
+            row.set_consent(consent);
             row.set_enabled(enabled);
         }
         self.reconcile_playback();

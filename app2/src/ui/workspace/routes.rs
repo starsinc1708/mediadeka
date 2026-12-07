@@ -260,6 +260,23 @@ impl SpaceKey {
             _ => Self::all(),
         }
     }
+
+    pub(in crate::ui) fn to_sources(&self) -> Vec<Scope> {
+        match self.kind {
+            SpaceKind::All => Vec::new(),
+            SpaceKind::Local => vec![Scope::Local],
+            SpaceKind::Profile => ProviderId::ALL
+                .into_iter()
+                .find(|provider| provider.as_str() == self.provider)
+                .map(|provider| {
+                    vec![Scope::Provider {
+                        provider,
+                        profile: self.profile_id.clone(),
+                    }]
+                })
+                .unwrap_or_default(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -455,8 +472,27 @@ impl Routes {
 
     pub(in crate::ui) fn push(&mut self, route: Route) {
         if !self.current().same_destination(&route) {
+            let inherited_sources = matches!(route, Route::Library(_))
+                .then(|| {
+                    self.history[..=self.position]
+                        .iter()
+                        .rev()
+                        .find_map(|entry| match (&entry.route, &entry.state) {
+                            (Route::Library(_), PageState::Library(location)) => {
+                                Some(location.sources.clone())
+                            }
+                            _ => None,
+                        })
+                })
+                .flatten();
             self.history.truncate(self.position + 1);
-            self.history.push(Entry::new(route));
+            let mut entry = Entry::new(route);
+            if let Some(sources) = inherited_sources
+                && let PageState::Library(location) = &mut entry.state
+            {
+                location.sources = sources;
+            }
+            self.history.push(entry);
             if self.history.len() > NAVIGATION_HISTORY_LIMIT {
                 self.history.remove(0);
             }
@@ -761,6 +797,42 @@ mod tests {
     }
 
     #[test]
+    fn a_new_library_tab_inherits_the_active_source() {
+        let mut routes = Routes::default();
+        routes.push(Route::Library(LibraryTab::Tracks));
+        routes.remember(PageState::Library(LibraryLocation {
+            sources: vec![Scope::Local],
+            ..Default::default()
+        }));
+
+        routes.push(Route::Library(LibraryTab::Albums));
+        let PageState::Library(albums) = routes.state() else {
+            panic!("the albums tab is not a library page");
+        };
+        assert_eq!(albums.sources, vec![Scope::Local]);
+        assert_eq!(
+            SpaceKey::from_sources(&albums.sources),
+            SpaceKey::from_sources(&[Scope::Local])
+        );
+        assert!(albums.query.is_empty());
+
+        routes.push(Route::History);
+        routes.push(Route::Library(LibraryTab::Playlists));
+        let PageState::Library(playlists) = routes.state() else {
+            panic!("the playlists tab is not a library page");
+        };
+        assert_eq!(playlists.sources, vec![Scope::Local]);
+
+        routes.remember(PageState::Library(LibraryLocation::default()));
+        routes.push(Route::Library(LibraryTab::Artists));
+        let PageState::Library(artists) = routes.state() else {
+            panic!("the artists tab is not a library page");
+        };
+        assert!(artists.sources.is_empty());
+        assert_eq!(SpaceKey::from_sources(&artists.sources), SpaceKey::all());
+    }
+
+    #[test]
     fn each_page_keeps_the_state_kind_of_its_route() {
         let mut routes = Routes::default();
         routes.remember(PageState::Scroll(gpui::px(240.)));
@@ -936,6 +1008,35 @@ mod tests {
                 }
             ]),
             SpaceKey::all()
+        );
+    }
+
+    #[test]
+    fn a_space_key_restores_the_single_selected_source() {
+        assert!(SpaceKey::all().to_sources().is_empty());
+        assert_eq!(
+            SpaceKey::from_sources(&[Scope::Local]).to_sources(),
+            vec![Scope::Local]
+        );
+        let key = SpaceKey::from_sources(&[Scope::Provider {
+            provider: ProviderId::Jellyfin,
+            profile: "profile-1".into(),
+        }]);
+        assert_eq!(
+            key.to_sources(),
+            vec![Scope::Provider {
+                provider: ProviderId::Jellyfin,
+                profile: "profile-1".into(),
+            }]
+        );
+        assert_eq!(
+            SpaceKey {
+                kind: SpaceKind::Profile,
+                provider: "unknown".into(),
+                profile_id: "profile".into(),
+            }
+            .to_sources(),
+            Vec::new()
         );
     }
 

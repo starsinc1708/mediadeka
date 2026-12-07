@@ -4,6 +4,8 @@ status: proposed
 type: decision
 sources:
   - app2/src/integrations.rs
+  - app2/src/integrations/personalization.rs
+  - app2/src/integrations/listenbrainz.rs
   - app2/src/integrations/playback.rs
   - app2/src/integrations/scrobble/listenbrainz.rs
   - app2/src/integrations/submission.rs
@@ -72,6 +74,12 @@ used_by: []
 6. **Аудио не входит в контракт.** `Personalization` возвращает MBID и
    метаданные, но не поток, не `origin_url` и не байты.
 
+Состояние реализации: согласие хранится в `Preferences`, применяется в
+`submission::Row` для scrobble и now playing и показывается двумя
+переключателями в настройках; legacy-флаг мигрирует только в scrobble.
+`remote_reads` и `experimental` сохранены в модели, но их runtime-gate чтений
+и UI остаются follow-up. Durable outbox и миграция 69 остаются proposal.
+
 ## Альтернативы
 
 - **Оставить очередь в памяти.** Отклонено: offline и перезапуск теряют
@@ -91,7 +99,7 @@ used_by: []
 
 ## Последствия
 
-- Появляется миграция 67 (`listening_outbox`, см.
+- Появляется миграция 69 (`listening_outbox`, см.
   [реестр миграций](../persistence/database.md#резервирование-миграций)),
   поток-исполнитель и видимое состояние очереди.
 - Offline-прослушивания сохраняются; повтор идемпотентен для ListenBrainz.

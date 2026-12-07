@@ -1,10 +1,12 @@
 use serde::{Deserialize, Serialize};
-use ureq::http::{StatusCode, header::AUTHORIZATION};
 
-use super::{Play, read_json};
-
-const API: &str = "https://api.listenbrainz.org";
-const CLIENT: &str = "Mediadeka";
+use super::{
+    super::{
+        listenbrainz::{API, Client},
+        personalization::{Error, Listen, ListenKey, Report},
+    },
+    Play,
+};
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ListenBrainzAccount {
@@ -25,23 +27,9 @@ pub(super) fn connect_at(api: &str, token: String) -> Result<ListenBrainzAccount
         return Err(crate::tr!("account.listenbrainz-token-required").into());
     }
 
-    let mut response = crate::providers::request_external(
-        crate::providers::Service::ListenBrainz,
-        "ListenBrainz",
-        None,
-        crate::providers::Idempotency::Idempotent,
-        || {
-            crate::providers::http_agent()
-                .get(format!("{api}/1/validate-token"))
-                .header(AUTHORIZATION, format!("Token {token}"))
-                .call()
-        },
-    )
-    .map_err(|_| crate::tr!("account.listenbrainz-offline"))?;
-    check_status(response.status())?;
-
-    let answer: Validation =
-        read_json(&mut response).ok_or(crate::tr!("account.listenbrainz-unexpected"))?;
+    let answer = Client::at(api, Some(token.clone()))
+        .validate_token(None)
+        .map_err(error_message)?;
     if !answer.valid {
         return Err(crate::tr!("account.listenbrainz-token-refused").into());
     }
@@ -64,99 +52,58 @@ impl ListenBrainzAccount {
     }
 
     pub(in crate::integrations) fn now_playing(&self, play: &Play) -> Result<(), String> {
-        self.submit("playing_now", &[listen(play, false)])
+        self.submit(Report::NowPlaying, play)
     }
 
     pub(in crate::integrations) fn scrobble(&self, play: &Play) -> Result<(), String> {
-        self.submit("single", &[listen(play, true)])
+        self.submit(Report::Scrobble, play)
     }
 
-    fn submit(&self, kind: &str, payload: &[Listen<'_>]) -> Result<(), String> {
+    fn submit(&self, report: Report, play: &Play) -> Result<(), String> {
+        self.client()
+            .submit(report, &[listen(play)], None)
+            .map_err(error_message)
+    }
+
+    fn client(&self) -> Client {
         #[cfg(test)]
         let api = self.endpoint.as_deref().unwrap_or(API);
         #[cfg(not(test))]
         let api = API;
-        let answer = crate::providers::request_external(
-            crate::providers::Service::ListenBrainz,
-            "ListenBrainz",
-            None,
-            crate::providers::Idempotency::NonIdempotent,
-            || {
-                crate::providers::http_agent()
-                    .post(format!("{api}/1/submit-listens"))
-                    .header(AUTHORIZATION, format!("Token {}", self.token))
-                    .send_json(&Submission {
-                        listen_type: kind,
-                        payload,
-                    })
-            },
-        )
-        .map_err(|_| crate::tr!("account.listenbrainz-offline"))?;
-        check_status(answer.status())
+        Client::at(api, Some(self.token.clone()))
     }
 }
 
-fn check_status(status: StatusCode) -> Result<(), String> {
-    match status {
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-            Err(crate::tr!("account.listenbrainz-token-refused").into())
-        }
-        status if status.is_success() => Ok(()),
-        _ => Err(crate::trf!(
-            "account.listenbrainz-status",
-            status = status.as_u16()
-        )),
-    }
-}
-
-/// Builds one listen. The now-playing report carries no start time.
-fn listen(play: &Play, timed: bool) -> Listen<'_> {
+fn listen(play: &Play) -> Listen {
+    let listened_at = play.timestamp();
     Listen {
-        listened_at: timed.then(|| play.timestamp()),
-        track_metadata: Metadata {
-            artist_name: &play.artist,
-            track_name: &play.title,
-            release_name: play.release(),
-            additional_info: Extra {
-                duration_ms: u64::try_from(play.duration.as_millis()).unwrap_or(u64::MAX),
-                media_player: CLIENT,
-                submission_client: CLIENT,
-            },
+        key: ListenKey {
+            generation: 0,
+            started_at: listened_at,
         },
+        artist: play.artist.clone(),
+        title: play.title.clone(),
+        album: play.release().map(str::to_owned),
+        duration: play.duration,
+        listened_at,
+        recording_mbid: None,
+        music_service: None,
     }
 }
 
-#[derive(Deserialize)]
-struct Validation {
-    valid: bool,
-    user_name: Option<String>,
-}
-
-#[derive(Serialize)]
-struct Submission<'a> {
-    listen_type: &'a str,
-    payload: &'a [Listen<'a>],
-}
-
-#[derive(Serialize)]
-struct Listen<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    listened_at: Option<i64>,
-    track_metadata: Metadata<'a>,
-}
-
-#[derive(Serialize)]
-struct Metadata<'a> {
-    artist_name: &'a str,
-    track_name: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    release_name: Option<&'a str>,
-    additional_info: Extra,
-}
-
-#[derive(Serialize)]
-struct Extra {
-    duration_ms: u64,
-    media_player: &'static str,
-    submission_client: &'static str,
+fn error_message(error: Error) -> String {
+    match error {
+        Error::Network => crate::tr!("account.listenbrainz-offline").into(),
+        Error::Revoked => crate::tr!("account.listenbrainz-token-refused").into(),
+        Error::NotConnected => crate::tr!("account.listenbrainz-token-required").into(),
+        Error::Cancelled => crate::tr!("account.cancelled-action").into(),
+        Error::InvalidResponse | Error::Unsupported | Error::ConsentRequired | Error::Full => {
+            crate::tr!("account.listenbrainz-unexpected").into()
+        }
+        Error::Rejected => crate::trf!("account.listenbrainz-status", status = 400_u16),
+        Error::RateLimited { .. } => {
+            crate::trf!("account.listenbrainz-status", status = 429_u16)
+        }
+        Error::Status(status) => crate::trf!("account.listenbrainz-status", status),
+    }
 }

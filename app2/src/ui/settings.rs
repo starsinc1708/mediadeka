@@ -60,6 +60,28 @@ const SETTINGS_SECTIONS: [(&str, &str, isize); 5] = [
 ];
 type SectionOffset = Rc<Cell<Option<Pixels>>>;
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SaveStatus {
+    Idle,
+    Saving,
+    Failed,
+    Saved,
+}
+
+impl SaveStatus {
+    fn resolve(saving: bool, failed: bool, saved: bool) -> Self {
+        if saving {
+            Self::Saving
+        } else if failed {
+            Self::Failed
+        } else if saved {
+            Self::Saved
+        } else {
+            Self::Idle
+        }
+    }
+}
+
 impl MainView {
     #[cfg(feature = "capture")]
     pub fn enable_settings_diagnostics_for_capture(&mut self, cx: &mut Context<Self>) {
@@ -208,23 +230,26 @@ impl MainView {
     }
 
     fn settings_save_status(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let integrations = self.integrations.read(cx);
         let saving = self.appearance_writes.is_saving()
             || self.panel.is_saving()
             || self.pins.is_writing()
-            || self.mini_player.is_saving();
+            || self.mini_player.is_saving()
+            || self.language_settings.is_saving()
+            || integrations.preferences_saving();
         let failed = !saving
             && (self.appearance_writes.has_failed()
                 || self.panel.has_failed()
                 || self.pins.has_failed()
-                || self.mini_player.has_failed());
-        let (id, label) = if saving {
-            ("settings-save-saving", crate::tr!("settings.save.saving"))
-        } else if failed {
-            ("settings-save-failed", crate::tr!("settings.save.failed"))
-        } else if self.settings_saved {
-            ("settings-save-saved", crate::tr!("settings.save.saved"))
-        } else {
-            return None;
+                || self.mini_player.has_failed()
+                || self.language_settings.has_failed()
+                || integrations.save_failed());
+        let saved = self.settings_saved || integrations.saved();
+        let (id, label) = match SaveStatus::resolve(saving, failed, saved) {
+            SaveStatus::Saving => ("settings-save-saving", crate::tr!("settings.save.saving")),
+            SaveStatus::Failed => ("settings-save-failed", crate::tr!("settings.save.failed")),
+            SaveStatus::Saved => ("settings-save-saved", crate::tr!("settings.save.saved")),
+            SaveStatus::Idle => return None,
         };
         let mut row = div()
             .id("settings-save-status")
@@ -246,21 +271,33 @@ impl MainView {
                         Tone::Quiet,
                         true,
                     )
-                    .on_activate(cx.listener(|view, _, _, cx| view.retry_settings_save(cx))),
+                    .on_activate(
+                        cx.listener(|view, _, window, cx| view.retry_settings_save(window, cx)),
+                    ),
             );
         }
         Some(row)
     }
 
-    fn retry_settings_save(&mut self, cx: &mut Context<Self>) {
+    fn retry_settings_save(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.appearance_writes.has_failed() {
             self.retry_appearance_save(cx);
-        } else if self.panel.has_failed() {
+        }
+        if self.panel.has_failed() {
             self.retry_panel_save(cx);
-        } else if self.pins.has_failed() {
+        }
+        if self.pins.has_failed() {
             self.retry_pin_save(cx);
-        } else if self.mini_player.has_failed() {
+        }
+        if self.mini_player.has_failed() {
             self.retry_mini_player_save(cx);
+        }
+        if self.language_settings.has_failed() {
+            self.retry_language_save(window, cx);
+        }
+        if self.integrations.read(cx).save_failed() {
+            self.integrations
+                .update(cx, |integrations, cx| integrations.retry_preferences(cx));
         }
     }
 
@@ -588,5 +625,18 @@ impl MainView {
                 first_outside = focused;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SaveStatus;
+
+    #[test]
+    fn save_status_prefers_active_writes_and_failures() {
+        assert_eq!(SaveStatus::resolve(false, false, false), SaveStatus::Idle);
+        assert_eq!(SaveStatus::resolve(false, false, true), SaveStatus::Saved);
+        assert_eq!(SaveStatus::resolve(false, true, true), SaveStatus::Failed);
+        assert_eq!(SaveStatus::resolve(true, true, true), SaveStatus::Saving);
     }
 }

@@ -9,6 +9,7 @@ sources:
   - app2/src/model/link.rs
   - app2/src/music.rs
   - app2/src/music/catalog_identity.rs
+  - app2/src/music/identity.rs
   - app2/src/music/artist.rs
   - app2/src/music/recording.rs
   - app2/src/music/sound.rs
@@ -63,7 +64,7 @@ related:
 | Уровень | Канонический носитель | Внешний ID | Что подтверждает | Что не подтверждает |
 | --- | --- | --- | --- | --- |
 | Artist | `CatalogEntity` kind `artist` | artist MBID | исполнителя | запись, издание, кредит под другим именем |
-| Recording | `CatalogEntity` kind `track` (proposed, миграция 65) | recording MBID; ISRC | конкретную звукозапись (один микс/версию) | издание, позицию, страну, треклист |
+| Recording | `CatalogEntity` kind `track` (proposed, миграция 67) | recording MBID; ISRC | конкретную звукозапись (один микс/версию) | издание, позицию, страну, треклист |
 | Release track | строка `identity_release_track` | track MBID | позицию записи на конкретном носителе издания | идентичность записи между изданиями |
 | Release | `CatalogEntity` kind `album` | release MBID; UPC/EAN + треклист | конкретное издание и его треклист | запись вне издания, другие издания, группу |
 | Release group | claim на release-сущности | release-group MBID | группу изданий (album/single/EP) | конкретное издание и запись; издания внутри группы остаются раздельными |
@@ -107,7 +108,7 @@ Release track MBID — не recording MBID. Текущий клиент MusicBra
 ## Contracts
 
 Существующие типы не меняются. Ниже — proposed-контракт; он реализуется
-миграциями 64–66 ([ADR-014](../decisions/ADR-014-canonical-identity.md)).
+миграциями 66–68 ([ADR-014](../decisions/ADR-014-canonical-identity.md)).
 
 ```rust
 pub(crate) enum IdentityScheme {
@@ -154,7 +155,7 @@ pub(crate) struct IdentityClaim {
     pub confidence: IdentityConfidence,
     pub state: IdentityState,
     pub profile_scope: Option<String>,
-    pub observed_at: u64,
+    pub observed_at_ms: u64,
 }
 
 pub(crate) struct RecordingIdentity {
@@ -171,21 +172,49 @@ pub(crate) struct ReleaseIdentity {
     pub ambiguous: bool,
 }
 
-pub(crate) enum IdentityVerdict {
-    SameArtist,
-    SameRecording,
-    SameRelease,
-    SameReleaseGroup,
-    NoLink,
+pub(crate) enum IdentityMatch {
+    Same,
+    Different,
     Ambiguous,
-    Conflict,
+    NotChecked,
+}
+
+pub(crate) struct IdentityAssessment {
+    pub artist: IdentityMatch,
+    pub recording: IdentityMatch,
+    pub release: IdentityMatch,
+    pub release_group: IdentityMatch,
+    pub link_created: bool,
+    pub state: IdentityState,
 }
 ```
+
+Ранее предложенный `IdentityVerdict` в коде отсутствует. Фактический API
+разделяет результат по уровням (`IdentityMatch`) и состояние сущности
+(`IdentityState`) от решения о привязке (`link_created`): `Confirmed` при
+`link_created = false` означает подтверждённую сущность без общей привязки
+профилей. `observed_at_ms` — Unix-время в миллисекундах; верхняя граница —
+`i64::MAX`, потому что SQLite хранит `observed_at_ms` как `i64`.
+
+`IdentityTrack` сохраняет release track MBID в `id`, а также исходные
+`artists`/credits. Создание claims `ReleaseTrackMbid` из album-треков отложено
+до `identity_release_track` (миграция 66); одна запись может легально
+присутствовать на нескольких изданиях и не становится от этого неоднозначной.
 
 `RecordingIdentity` добавляется к странице трека, `ReleaseIdentity` — к
 странице издания. Новые поля `MusicPage` и `PlaylistTrack` используют
 `#[serde(default, skip_serializing_if = ...)]`, чтобы старые снимки в
 `music_snapshot` читались без миграции JSON.
+
+Локально реализованная часть контракта находится в
+`app2/src/music/identity.rs`: перечисления выше, `IdentityClaim::new`,
+`normalize_mbid`, `normalize_isrc`, `normalize_upc`, `version_markers`,
+`assess`, `claims_from_page`, `recording_identity` и `release_identity`.
+`IdentitySubject` описывает пару для проверки без сети и читает существующие
+`MusicPage`/`PlaylistTrack`; `catalog_identity` остаётся владельцем `CatalogId`
+и привязок. Сохранения claims нет до миграции 66. Поля `MusicPage` пока не
+расширены: `IdentitySubject` извлекает recording MBID только из claims,
+которых в текущей модели нет.
 
 Область применения уровней:
 
@@ -193,7 +222,7 @@ pub(crate) enum IdentityVerdict {
 - `ReleaseIdentity` не участвует в идентичности записи.
 - `release_group_mbid` хранится как claim на release-сущности; отдельной
   сущности release group нет.
-- Recording становится `CatalogEntity` kind `track` только после миграции 65.
+- Recording становится `CatalogEntity` kind `track` только после миграции 67.
   До неё ISRC и recording MBID не создают новых сущностей.
 
 ## Provenance и confidence
@@ -254,7 +283,13 @@ pub(crate) enum IdentityVerdict {
 - Проекция медиатеки применяет фильтр профиля до раскрытия объединённой
   записи: объединение не расширяет набор видимых объектов.
 - `ProviderId::is_profile_scoped` — единственное место проверки области
-  провайдера (`app2/src/model/provider.rs`).
+  провайдера (`app2/src/model/provider.rs`). `IdentitySubject::from_page` и
+  `claims_from_page` не создают субъект или claim для Jellyfin/OpenSubsonic без
+  переданного непустого `profile_scope`; для глобальных провайдеров
+  `profile_scope` нормализуется в `None`, поэтому глобальные MBID/ISRC не
+  разделяются по профилю. `IdentitySubject::from_track` не знает провайдера:
+  вызывающий слой передаёт `profile_scope` только для профильного источника, а
+  для глобального — `None`; профильный claim не расширяется на другой профиль.
 
 ## Ambiguity и конфликты
 
@@ -318,11 +353,18 @@ cover, tribute
 | --- | --- |
 | Равный recording MBID, одинаковый набор версий | `SameRecording` |
 | Равный ISRC (в любой записи с дефисами), те же название, исполнители, версия, длительность ±2 с | `SameRecording` |
-| Равный release MBID и совместимые kind/year/count/barcode/credits/tracklist | `SameRelease` |
+| Равный release MBID и совместимые album credits, release group, year, release kind, count, UPC и tracklist | `SameRelease` |
 | Равный UPC/EAN и полный упорядоченный треклист | `SameRelease` |
 | Равный release-group MBID | `SameReleaseGroup`; издания остаются раздельными |
 | Равный artist MBID в разных регистрах | `SameArtist` |
 | Точная активная каталожная ссылка на издание | `SameRelease` |
+
+При равном release MBID фактически проверяются доступные `track_count`,
+UPC-множества, упорядоченный треклист, album artists/credits, release-group
+MBID, year и release kind. Отсутствующее у одной стороны поле не блокирует
+`SameRelease`; противоречие любого доступного поля даёт `Conflict`. Дополнительный
+UPC при общем основном коде совместим; конфликт создаёт только отсутствие
+общего UPC.
 
 ### Ложные совпадения
 
@@ -332,8 +374,9 @@ cover, tribute
 | Равный ISRC, разные recording MBID | `Conflict`; связь не создаётся |
 | Разные recording MBID, равные название/исполнитель/длительность | `NoLink` |
 | Равный release MBID, другой треклист/порядок/количество | `Conflict` |
+| Равный release MBID, другие album credits, release group, year или kind | `Conflict` |
 | Равный UPC, переставленный треклист | `NoLink` |
-| Равный UPC, другой штрихкод | `NoLink` |
+| Нет общего UPC при разных штрихкодах | `NoLink` |
 | Одинаковое название, разные исполнители | `NoLink` |
 | Один URL → два разных release MBID | `Ambiguous` (текущий код: `Missing`) |
 | Совпали только название или только длительность | `NoLink` |
@@ -342,21 +385,29 @@ cover, tribute
 
 ## Fixture matching rules
 
-Правила проверяются табличными fixture-тестами: один JSON на пару, без сети.
-Fixture содержит страницы в форме `MusicPage`/`PlaylistTrack` и ожидаемый
-вердикт по каждому уровню.
+Правила проверяются табличными fixture-тестами: без сети, по одной записи на
+пару. Реализованный набор — `app2/src/music/identity/fixtures/pairs.json`;
+каждый элемент содержит пару `left`/`right` и ожидаемый вердикт по каждому
+уровню. Fixture использует форму `IdentitySubject`, которая читает те же поля,
+что `MusicPage`/`PlaylistTrack`.
 
 ```text
-fixture: identity/<name>.json
+fixture: identity/pairs.json
 left:  { kind, title, artists, duration, isrc?, version?, barcode?, claims[] }
 right: { ... }
 expected:
+  artist?: same | different | ambiguous | not_checked
   recording: same | different | ambiguous | not_checked
   release: same | different | ambiguous | not_checked
-  release_group: same | different
+  release_group: same | different | ambiguous | not_checked
   link: created | not_created
-  state: confirmed | ambiguous | conflict
+  state: confirmed | ambiguous | conflict | candidate
 ```
+
+Реализованный набор расширен до 29 пар: добавлены переставленный треклист при
+равном release MBID, несколько UPC, дополнительный UPC, конфликт release
+MBID/UPC, разные album credits, release group, year и release kind, два artist
+MBID, отклонённый claim и нулевая длительность.
 
 Обязательный набор пар:
 
@@ -476,18 +527,19 @@ Fingerprint и similarity — отдельные механизмы, а не и�
 ## Миграция
 
 Схема версионируется в `MIGRATIONS` (`app2/src/storage.rs`); версия 63 занята
-`space_view` (`media.musicscope-scope`). Этот контракт занимает 64–66;
-audio analysis (`media.madok-wave`) перенесён на 68.
+`space_view` (`media.musicscope-scope`). TIM-67 занимает 64–65 (`space_selection`
+и индекс журнала); этот контракт занимает 66–68. Personalization — 69,
+audio analysis (`media.madok-wave`) — 70, search — 71, video — 72.
 Единый реестр резервирований — [база данных](../persistence/database.md#резервирование-миграций).
 Порядок без big-bang:
 
-1. Версия 64: аддитивные таблицы claim/alias/release track/lookup/merge/backfill;
+1. Версия 66: аддитивные таблицы claim/alias/release track/lookup/merge/backfill;
    shadow-запись claims артиста и издания, запись позиций издания, чтение
-   старым путём. Track/ISRC claims начинаются с версии 65, когда появляется
+   старым путём. Track/ISRC claims начинаются с версии 67, когда появляется
    сущность записи.
-2. Версия 65: расширение `catalog_entity` до kind `track` и ленивое создание
+2. Версия 67: расширение `catalog_entity` до kind `track` и ленивое создание
    recording-сущностей; переключение чтения.
-3. Версия 66: удаление теневых копий `*_v62` и включение backfill по умолчанию.
+3. Версия 68: удаление теневых копий `*_v63` и включение backfill по умолчанию.
 
 Детали таблиц, порядка перестройки, backfill, флагов и rollback —
 [ADR-014](../decisions/ADR-014-canonical-identity.md).
@@ -522,6 +574,9 @@ audio analysis (`media.madok-wave`) перенесён на 68.
 - `app2/src/model.rs`, `app2/src/model/page.rs`, `app2/src/model/playlist.rs`
 - `app2/src/music.rs`
 - `app2/src/music/catalog_identity.rs`
+- `app2/src/music/identity.rs`
+- `app2/src/music/identity/tests.rs`
+- `app2/src/music/identity/fixtures/pairs.json`
 - `app2/src/music/artist.rs`
 - `app2/src/music/links/musicbrainz.rs`
 - `app2/src/music/service.rs`
@@ -543,11 +598,11 @@ audio analysis (`media.madok-wave`) перенесён на 68.
 - Уникальность ISRC в живых данных площадок (один ISRC на несколько записей).
 - Поведение Jellyfin `ProviderIds.MusicBrainzReleaseGroup` на разных серверах.
 - Реальный размер `catalog_entity`/`catalog_binding` у пользовательских
-  профилей и длительность перестройки в миграции 65.
+  профилей и длительность перестройки в миграции 67.
 - Порог и калибровка AcoustID score.
 - Фактическая блокировка текущего User-Agent без контакта.
-- `cargo xtask quality --docs`/`--comments` и любые сборки не запускались по
-  условиям задачи.
+- Живые ответы MusicBrainz, запись `media[].tracks[].recording.id`,
+  release-group и merge-редиректы: реальные запросы не выполнялись.
 - Независимое ревью TIM-55 не выполнялось: документ подготовлен Architect и
   требует отдельного Reviewer до реализации.
 
@@ -565,12 +620,13 @@ audio analysis (`media.madok-wave`) перенесён на 68.
   запроса страницы на каждый трек и упрётся в бюджет.
 - Spotify relink хранит исходный и играемый ID (`app2/src/music/recording.rs`);
   без учёта `original` одна запись распадётся на две.
-- Перестройка `catalog_entity` в миграции 65 затрагивает таблицы маршрутов;
+- Перестройка `catalog_entity` в миграции 67 затрагивает таблицы маршрутов;
   ошибка порядка DROP/RENAME ломает существующие привязки.
 - Глобальное объединение записей может скрыть легитимно разные версии, если
   маркеры версии неполны.
-- Supplementary data MusicBrainz нельзя использовать коммерчески без лицензии;
-  граница core/supplementary в полях API не проверена.
+- Использование supplementary data MusicBrainz — `OWNER_REVIEW_REQUIRED`;
+  применимые условия проверяет владелец. Граница core/supplementary в полях
+  API не проверена.
 
 ## Verification
 
@@ -580,4 +636,10 @@ audio analysis (`media.madok-wave`) перенесён на 68.
   `NewerVersion`.
 - Официальные страницы MusicBrainz (ISRC, Rate Limiting) прочитаны
   2026-12-06.
-- Сборки, тесты и Quality Gates не запускались.
+- TIM-73: `cargo test --locked --features capture --lib music::identity` —
+  11 passed; `cargo fmt --all -- --check`; `cargo clippy --locked --features
+  capture --lib -- -D warnings`; `cargo xtask quality --docs --comments` — граф
+  документов согласован (79 на интеграционной ревизии), комментариев нет.
+  Независимое ревью: первый раунд CHANGES_REQUESTED по release-match закрыт
+  B2/B3/B4; семантический блокер release-match исправлен, ожидается повторное
+  ревью. Полный CI и живая сеть не выполнялись.

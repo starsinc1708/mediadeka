@@ -165,6 +165,7 @@ impl MainView {
         if geometry.is_some() && geometry != mini.geometry {
             mini.geometry = geometry;
             mini.dirty = true;
+            self.settings_saved = false;
         }
         if !mini.dirty || mini.writer.is_some() {
             return;

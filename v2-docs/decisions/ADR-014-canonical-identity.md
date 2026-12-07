@@ -9,6 +9,7 @@ sources:
   - app2/src/model/page.rs
   - app2/src/model/playlist.rs
   - app2/src/music/catalog_identity.rs
+  - app2/src/music/identity.rs
   - app2/src/music/service/release/evidence.rs
 depends_on:
   - domain.canonical-identity
@@ -50,8 +51,9 @@ recording MBID; `PlaylistTrack` не имеет выделенных ISRC и MBI
 
 Ограничения:
 
-- `MIGRATIONS` в `app2/src/storage.rs` содержит 63 записи; следующая версия —
-  64. Схема append-only, более новая БД даёт `StoreError::NewerVersion`.
+- `MIGRATIONS` в `app2/src/storage.rs` содержит 65 записей. TIM-67 занимает
+  64–65 и уже implemented; canonical identity зарезервировал 66–68. Схема append-only, более
+  новая БД даёт `StoreError::NewerVersion`.
 - Миграции выполняются одной транзакцией `Immediate` при открытии профиля
   (`Store::open`), `foreign_keys = ON`.
 - `CatalogId`, `catalog_binding`, `catalog_preference` уже используются
@@ -70,7 +72,9 @@ recording MBID; `PlaylistTrack` не имеет выделенных ISRC и MBI
    Recording становится `CatalogEntity` kind `track`; release group остаётся
    claim на release-сущности и не получает отдельной сущности.
 3. Для каждого claim хранятся `scheme`, нормализованное значение, `source`,
-   `provenance`, `confidence`, `state`, `profile_scope`, `observed_at`.
+   `provenance`, `confidence`, `state`, `profile_scope`, `observed_at_ms`.
+   `observed_at_ms` — Unix-время в миллисекундах; SQLite хранит его как `i64`,
+   поэтому значения выше `i64::MAX` отклоняются.
 4. Псевдонимы хранятся отдельно и никогда не являются доказательством.
 5. `Ambiguous` и `Conflict` — самостоятельные состояния. Они не создают
    связь и не кэшируются как `not_found`. Неоднозначность запроса истекает в
@@ -78,15 +82,60 @@ recording MBID; `PlaylistTrack` не имеет выделенных ISRC и MBI
 6. Версии сравниваются набором маркеров; разные наборы не сливаются.
 7. Fingerprint и similarity остаются кандидатами и не входят в обязательный
    путь.
-8. Миграция staged: 64 — аддитивные таблицы и shadow-запись; 65 — kind
-   `track` и чтение claims; 66 — удаление теневых копий и backfill по
+8. Миграция staged: 66 — аддитивные таблицы и shadow-запись; 67 — kind
+   `track` и чтение claims; 68 — удаление теневых копий и backfill по
    умолчанию.
 
 Полные правила — в [канонической идентичности](../domain/canonical-identity.md).
 
+## Implementation status
+
+На базе `eb3cfe4f` уже существуют `CatalogId`, `catalog_entity`,
+`catalog_binding`, `catalog_address` и `catalog_preference`. Таблиц `identity_*`
+и recording-сущностей нет. На `eb3cfe4f` было 63 записи `MIGRATIONS`; TIM-67
+добавил 64–65, сейчас записей 65. Граница сохранена: `catalog_identity`
+владеет ключом и привязками, новый слой `identity` — только claims,
+состояниями и вердиктами.
+
+Без сети и без записи в БД реализованы:
+
+- `IdentityScheme`, `IdentitySubjectKind`, `IdentityProvenance`,
+  `IdentityConfidence`, `IdentityState`, `IdentityClaim`,
+  `RecordingIdentity`, `ReleaseIdentity`, `IdentityAssessment`;
+- нормализация MBID, ISRC и UPC поверх существующих `valid_mbid`, `isrc` и
+  `barcode`, без второй нормализации;
+- маркеры версий и правила совпадения recording/release/release group/artist;
+- извлечение claims из существующих `MusicPage` (`isrc`, `barcode`,
+  `release_details.musicbrainz_release_id`, `artist_details.identity_ids`,
+  MusicBrainz artist URL) и `PlaylistTrack`;
+- `IdentityTrack` сохраняет release track MBID в `id`; claims
+  `ReleaseTrackMbid` из album-треков не создаются до появления
+  `identity_release_track` в миграции 66;
+- 29 fixture-пар в `app2/src/music/identity/fixtures/pairs.json` и unit-тесты
+  `app2/src/music/identity/tests.rs`; покрыты переставленный треклист, наборы
+  UPC, конфликт release MBID/UPC, разные album credits, release group, year и
+  release kind, несколько artist MBID, отклонённые claims и нулевая длительность.
+
+Реализация находится в `app2/src/music/identity.rs`. Миграции 66–68 ниже
+зафиксированы как proposal; в `app2/src/storage.rs` они не добавлены до
+отдельного согласования. Живые запросы MusicBrainz не выполнялись.
+
+Проверки TIM-73: `cargo test --locked --features capture --lib music::identity`
+— 11 passed; `cargo fmt --all -- --check`; `cargo clippy --locked --features
+capture --lib -- -D warnings`; `cargo xtask quality --docs --comments` — граф
+документов согласован (79 на интеграционной ревизии), новых комментариев нет.
+Независимое ревью проведено: первый раунд вернул CHANGES_REQUESTED по
+release-match (album credits, release group, year, kind), B2/B3/B4 закрыты;
+этот коммит исправляет семантический блокер и ожидает повторного ревью.
+Полный CI не выполнялся.
+
 ## Migration
 
-### Версия 64: аддитивные таблицы
+SQL, порядок, backfill, флаги и rollback ниже — нормативный proposal. До
+отдельного согласования ни одна из версий 66–68 не входит в `MIGRATIONS`;
+`PRAGMA user_version` остаётся 65.
+
+### Версия 66: аддитивные таблицы
 
 Ни одна существующая таблица не перестраивается. Миграция только создаёт
 новые объекты и индексы.
@@ -207,15 +256,15 @@ CREATE TABLE identity_backfill (
 которые обосновали объединение.
 
 Почему нет внешнего ключа `identity_claim.subject_id → catalog_entity.id`:
-subject полиморфен, а миграция 65 перестраивает `catalog_entity`. Внешний
+subject полиморфен, а миграция 67 перестраивает `catalog_entity`. Внешний
 ключ вынудил бы перестраивать и claim-таблицу в той же транзакции. Целостность
 проверяет слой `Store`; чтение разрешает `redirect_to`. Осиротевшие claims
 возможны только при удалении сущности, которое сегодня не выполняется.
 
-Запись в версии 64 — shadow: claims пишутся, решения о связях принимаются
+Запись в версии 66 — shadow: claims пишутся, решения о связях принимаются
 старым путём. Автоматический backfill выключен.
 
-### Версия 65: recording-сущности
+### Версия 67: recording-сущности
 
 Расширяется CHECK `catalog_entity.kind` до `('artist','album','track')`.
 SQLite не меняет CHECK на месте, поэтому выполняется перестройка по образцу
@@ -226,10 +275,10 @@ SQLite не меняет CHECK на месте, поэтому выполняе�
 ```sql
 PRAGMA defer_foreign_keys = ON;
 
-CREATE TABLE catalog_entity_v62 AS SELECT * FROM catalog_entity;
-CREATE TABLE catalog_binding_v62 AS SELECT * FROM catalog_binding;
-CREATE TABLE catalog_address_v62 AS SELECT * FROM catalog_address;
-CREATE TABLE catalog_preference_v62 AS SELECT * FROM catalog_preference;
+CREATE TABLE catalog_entity_v63 AS SELECT * FROM catalog_entity;
+CREATE TABLE catalog_binding_v63 AS SELECT * FROM catalog_binding;
+CREATE TABLE catalog_address_v63 AS SELECT * FROM catalog_address;
+CREATE TABLE catalog_preference_v63 AS SELECT * FROM catalog_preference;
 
 CREATE TABLE catalog_entity_v2 (
     ordinal INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -291,6 +340,11 @@ CREATE INDEX catalog_binding_entity ON catalog_binding (entity_id);
 PRAGMA foreign_key_check;
 ```
 
+Резервные `*_v63` — снимки данных без `STRICT`, CHECK и внешних ключей. Они не
+участвуют в работе и служат только источником восстановления. `CREATE TABLE
+AS SELECT` поэтому допустим только для них; рабочие `*_v2` создаются с полным
+набором ограничений и `STRICT`.
+
 Требования к исполнению:
 
 - `PRAGMA legacy_alter_table` остаётся выключенным: при переименовании
@@ -301,7 +355,7 @@ PRAGMA foreign_key_check;
   `PRAGMA foreign_key_check`, отсутствие дублей в `catalog_binding`.
   `execute_batch` не возвращает строки PRAGMA, поэтому проверку выполняет
   Rust-хук после миграции, как `install_catalog_budget` в `Store::open`.
-- Теневые таблицы `*_v62` остаются до версии 66.
+- Теневые таблицы `*_v63` остаются до версии 68.
 
 Создание recording-сущности:
 
@@ -314,16 +368,16 @@ PRAGMA foreign_key_check;
   предпочтение сохраняют прежнюю семантику;
 - массовое создание сущностей для всех треков запрещено.
 
-### Версия 66: завершение
+### Версия 68: завершение
 
-- Удаляются `catalog_entity_v62`, `catalog_binding_v62`,
-  `catalog_address_v62`, `catalog_preference_v62`.
+- Удаляются `catalog_entity_v63`, `catalog_binding_v63`,
+  `catalog_address_v63`, `catalog_preference_v63`.
 - Backfill по умолчанию включён; локальные теги добавляются отдельным
   решением.
 
 ### Backfill существующих записей
 
-Версия 64:
+Версия 66:
 
 - `identity_backfill.scope = 'snapshot'`.
 - Курсор идёт по `music_snapshot` со слотами `artist:*` и `album:*`.
@@ -336,7 +390,7 @@ PRAGMA foreign_key_check;
   продолжается с курсора.
 - Ошибка разбора строки пропускается и считается; она не откатывает партию.
 
-Версия 65:
+Версия 67:
 
 - track-claims появляются при первом открытии страницы трека.
 - ISRC и recording MBID пишутся одной транзакцией с привязкой трека.
@@ -345,13 +399,13 @@ PRAGMA foreign_key_check;
 
 ### Обратная совместимость
 
-- Версия 64 не меняет форму существующих таблиц: текущая логика продолжает
+- Версия 66 не меняет форму существующих таблиц: текущая логика продолжает
   читать их как раньше.
 - Новые поля `MusicPage`/`PlaylistTrack` используют `serde(default)`, поэтому
   снимки без полей читаются.
-- Приложение старой версии на БД 64+ получает `NewerVersion`; откат
+- Приложение старой версии на БД 66+ получает `NewerVersion`; откат
   приложения возможен только с восстановлением копии профиля.
-- Версия 65 сохраняет все `CatalogId`, `binding_id`, адреса и предпочтения.
+- Версия 67 сохраняет все `CatalogId`, `binding_id`, адреса и предпочтения.
   Redirect-цепочки и `ordinal` не меняются.
 - `identity_claim` не влияет на маршрут, кэш страниц и проекцию медиатеки,
   пока режим не `on`.
@@ -363,13 +417,13 @@ PRAGMA foreign_key_check;
 | `MEDIADEKA_IDENTITY_MODE` | `off`, `shadow`, `on` | `off` — не читать и не писать claims; `shadow` — писать, читать старым путём; `on` — использовать claims |
 | `MEDIADEKA_IDENTITY_BACKFILL` | `0`, `1` | включает ограниченный проход backfill |
 
-- Версия 64: безопасный откат — `off`; таблицы остаются пустыми или
+- Версия 66: безопасный откат — `off`; таблицы остаются пустыми или
   игнорируются.
-- Версия 65: режим по умолчанию `on`; `off` остаётся аварийным выключателем
-  чтения claims. Откат схемы — восстановление `*_v62` (offline, при
-  выключенных внешних ключах) или копии профиля. Пока версия 66 не удалила
+- Версия 67: режим по умолчанию `on`; `off` остаётся аварийным выключателем
+  чтения claims. Откат схемы — восстановление `*_v63` (offline, при
+  выключенных внешних ключах) или копии профиля. Пока версия 68 не удалила
   копии, восстановление не требует резервной копии файла.
-- Версия 66: копии удалены; откат только из резервной копии профиля.
+- Версия 68: копии удалены; откат только из резервной копии профиля.
 - `catalog_entity.redirect_to`, созданный объединением, обратим через журнал
   `identity_merge`: unmerge возвращает привязки и предпочтение, если ни одна
   дочерняя запись не зависит от объединённой сущности. Операция выполняется
@@ -389,8 +443,8 @@ PRAGMA foreign_key_check;
   Отклонено.
 - **Только кэш страниц, без таблиц claims.** Повторный запрос при каждом
   решении, лишний трафик к MusicBrainz и потеря происхождения. Отклонено.
-- **Перестроить все канонические таблицы в версии 64.** Один большой шаг без
-  безопасного отката. Отклонено в пользу 64 → 65 → 66.
+- **Перестроить все канонические таблицы в версии 66.** Один большой шаг без
+  безопасного отката. Отклонено в пользу 66 → 67 → 68.
 - **Кластеризация по fingerprint.** Отпечаток не подтверждает версию и
   издание; высокая цена ошибки. Отклонено как источник идентичности.
 - **Сливать по названию, исполнителю и длительности.** Немаркированный
@@ -406,8 +460,8 @@ PRAGMA foreign_key_check;
 - Release group выражается без новой сущности и без слияния deluxe/live.
 - Запись claims добавляет транзакцию на страницу; она выполняется на
   исполнителе БД, не в UI-потоке.
-- Версия 65 перестраивает четыре небольшие таблицы каталога; теневые копии
-  дают откат, но занимают место до версии 66.
+- Версия 67 перестраивает четыре небольшие таблицы каталога; теневые копии
+  дают откат, но занимают место до версии 68.
 - Ленивое создание track-сущностей ограничивает рост БД, но не даёт
   глобальной карты записей без обогащения.
 - MusicBrainz остаётся источником проверки: бюджет не превышается, polling

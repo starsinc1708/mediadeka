@@ -1333,6 +1333,7 @@
   "settings.integration.listenbrainz-get-token": "Получить токен",
   "settings.integration.listenbrainz-token": "Токен ListenBrainz",
   "settings.integration.not-sending": "Отправка истории выключена",
+  "settings.integration.now-playing-service": "«Сейчас играет» · {name}",
   "settings.integration.reconnect": "Переподключить",
   "settings.integration.remove": "Удалить подключение",
   "settings.integration.remove-service": "Удалить подключение · {name}",

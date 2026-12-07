@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mediadeka · Future surfaces · concept board</title>
+<style>
+  :root {
+    --canvas: #0e0d12;
+    --sidebar: #17151d;
+    --surface: #201e26;
+    --elevated: #2b2832;
+    --hover: #37333e;
+    --primary: #f0edf4;
+    --secondary: #b5afbe;
+    --muted: #9a94a3;
+    --accent: #ffb778;
+    --rule: #3b3642;
+    --success: #a8d4b0;
+    --warning: #ffcb92;
+    --error: #ff9b9e;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #0a090d; }
+  body {
+    font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+    color: var(--primary);
+    -webkit-font-smoothing: antialiased;
+  }
+  .board {
+    width: 1480px;
+    padding: 36px 36px 44px;
+    background:
+      radial-gradient(900px 420px at 72% 4%, rgba(255,183,120,.10), transparent 70%),
+      radial-gradient(680px 360px at 18% 88%, rgba(111,92,255,.08), transparent 72%),
+      #0a090d;
+  }
+  .heading { display: flex; align-items: end; justify-content: space-between; margin-bottom: 24px; }
+  .heading h1 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -.02em; }
+  .heading p { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+  .tag {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px;
+    border: 1px solid rgba(255,255,255,.09); border-radius: 999px;
+    color: var(--secondary); font-size: 10px; letter-spacing: .04em; text-transform: uppercase;
+  }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .art {
+    position: relative; width: 100%; height: 420px; overflow: hidden;
+    background: var(--canvas); border: 1px solid rgba(255,255,255,.08);
+    border-radius: 20px; box-shadow: 0 18px 44px rgba(0,0,0,.34);
+  }
+  .art::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(135deg, rgba(255,183,120,.05), transparent 42%, rgba(80,60,160,.05));
+  }
+  .rail {
+    position: absolute; left: 0; top: 0; bottom: 0; width: 64px;
+    background: rgba(23,21,29,.82); border-right: 1px solid rgba(255,255,255,.06);
+    display: flex; flex-direction: column; align-items: center; padding-top: 12px; gap: 12px;
+  }
+  .logo {
+    width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center;
+    background: #f0edf4; color: #17151b; font-weight: 800; font-size: 13px;
+  }
+  .nav { width: 28px; height: 24px; border-radius: 8px; display: grid; place-items: center; color: var(--muted); font-size: 12px; }
+  .nav.on { color: var(--accent); background: rgba(255,183,120,.10); }
+  .main { position: absolute; left: 64px; right: 0; top: 0; bottom: 0; display: flex; flex-direction: column; }
+  .top {
+    height: 42px; display: flex; align-items: center; gap: 8px; padding: 0 14px;
+    border-bottom: 1px solid rgba(255,255,255,.05); background: rgba(14,13,18,.55);
+  }
+  .search {
+    flex: 1; height: 26px; border-radius: 13px; border: 1px solid rgba(255,255,255,.08);
+    background: rgba(255,255,255,.04); color: var(--muted); font-size: 10px;
+    display: flex; align-items: center; padding: 0 10px; gap: 6px;
+  }
+  .body { flex: 1; padding: 14px 16px 12px; min-height: 0; }
+  .title { font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
+  .sub { color: var(--muted); font-size: 10px; margin-top: 3px; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .between { justify-content: space-between; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px;
+    border-radius: 999px; border: 1px solid rgba(255,255,255,.08);
+    background: rgba(255,255,255,.035); color: var(--secondary); font-size: 9px;
+  }
+  .chip.on { color: #17151b; background: var(--accent); border-color: transparent; font-weight: 600; }
+  .chip.ghost { background: transparent; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    height: 24px; padding: 0 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.08);
+    background: rgba(255,255,255,.05); color: var(--primary); font-size: 9px;
+  }
+  .btn.primary { background: #f0edf0; color: #17151b; border-color: transparent; font-weight: 600; }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--secondary); }
+  .panel {
+    background: linear-gradient(180deg, rgba(43,40,50,.76), rgba(32,30,38,.74));
+    border: 1px solid rgba(255,255,255,.08); border-radius: 14px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.04);
+  }
+  .card {
+    background: rgba(32,30,38,.72); border: 1px solid rgba(255,255,255,.07);
+    border-radius: 12px;
+  }
+  .art-title {
+    position: absolute; left: 74px; bottom: 10px; z-index: 3;
+    font-size: 9px; letter-spacing: .08em; text-transform: uppercase; color: rgba(255,255,255,.28);
+  }
+  .metric { font-size: 20px; font-weight: 600; letter-spacing: -.03em; }
+  .metric small { font-size: 9px; color: var(--muted); font-weight: 400; letter-spacing: 0; }
+  .meter { height: 5px; border-radius: 999px; background: rgba(255,255,255,.08); overflow: hidden; font-size: 0; }
+  .meter > i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+  .tiny { font-size: 8px; color: var(--muted); }
+  .micro { font-size: 7px; color: var(--muted); }
+  .accent { color: var(--accent); }
+  .ok { color: var(--success); }
+  .warn { color: var(--warning); }
+  .bad { color: var(--error); }
+  .artwork {
+    border-radius: 10px;
+    background:
+      radial-gradient(70% 80% at 24% 18%, rgba(255,183,120,.85), transparent 60%),
+      radial-gradient(80% 90% at 82% 72%, rgba(111,92,255,.85), transparent 62%),
+      linear-gradient(145deg, #2b2832, #121016);
+  }
+  .poster {
+    border-radius: 8px;
+    background:
+      radial-gradient(70% 80% at 30% 18%, rgba(255,183,120,.65), transparent 60%),
+      radial-gradient(90% 90% at 78% 76%, rgba(48,185,221,.45), transparent 62%),
+      linear-gradient(145deg, #2b2832, #121016);
+  }
+  .divider { height: 1px; background: rgba(255,255,255,.07); }
+  .menu-row {
+    height: 28px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 10px; border-radius: 7px; color: var(--secondary); font-size: 10px;
+  }
+  .menu-row.sel { background: rgba(255,255,255,.07); color: var(--primary); }
+  .kbd {
+    min-width: 20px; height: 16px; padding: 0 5px; border-radius: 5px;
+    background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.08);
+    color: var(--muted); font-size: 8px; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .footer {
+    margin-top: 20px; display: flex; justify-content: space-between; gap: 16px;
+    color: rgba(255,255,255,.34); font-size: 10px;
+  }
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="heading">
+    <div>
+      <h1>Mediadeka · будущие поверхности</h1>
+      <p>Визуальная доска концепций. Только существующие токены и материалы Fluid Glass; не новая дизайн-система.</p>
+    </div>
+    <div class="tag"><span class="dot"></span> proposed · 2026-12-07</div>
+  </div>
+
+  <div class="grid">
+
+    <div class="art">
+      <div class="rail">
+        <div class="logo">M</div>
+        <div class="nav">⌂</div><div class="nav">⌕</div><div class="nav">↺</div>
+        <div class="nav">♪</div><div class="nav">◎</div><div class="nav">♫</div>
+        <div class="nav">☰</div><div class="nav on">⚙</div>
+      </div>
+      <div class="main">
+        <div class="top"><div class="search">⌕ Поиск по всей музыке <span style="margin-left:auto">Ctrl+K</span></div><div class="chip ghost">— □ ×</div></div>
+        <div class="body">
+          <div class="row between">
+            <div><div class="title">Звук</div><div class="sub">Выход, профиль устройства и эквалайзер</div></div>
+            <div class="row"><span class="chip">Auto</span><span class="chip">Сохраняется…</span></div>
+          </div>
+          <div class="panel" style="margin-top:10px;padding:10px">
+            <div class="row between">
+              <div class="row"><span class="chip on">USB DAC · 48 kHz</span><span class="chip ghost">Профиль устройства</span></div>
+              <div class="row"><span class="micro">bit-perfect</span><span class="chip ghost">Выкл</span></div>
+            </div>
+            <div style="position:relative;height:126px;margin-top:6px">
+              <svg viewBox="0 0 560 126" width="100%" height="126" preserveAspectRatio="none">
+                <defs>
+                  <linearGradient id="eqfill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#ffb778" stop-opacity=".22"/>
+                    <stop offset="1" stop-color="#ffb778" stop-opacity="0"/>
+                  </linearGradient>
+                </defs>
+                <g stroke="rgba(255,255,255,.06)" stroke-width="1">
+                  <path d="M0 22H560M0 48H560M0 74H560M0 100H560"/>
+                  <path d="M80 0V126M160 0V126M240 0V126M320 0V126M400 0V126M480 0V126"/>
+                </g>
+                <path d="M0 70 C40 68 58 56 86 58 C118 60 132 94 164 92 C196 90 210 42 246 44 C280 46 296 86 332 82 C366 78 382 30 416 34 C450 38 472 72 502 68 C526 65 542 52 560 54 L560 126 L0 126 Z" fill="url(#eqfill)"/>
+                <path d="M0 70 C40 68 58 56 86 58 C118 60 132 94 164 92 C196 90 210 42 246 44 C280 46 296 86 332 82 C366 78 382 30 416 34 C450 38 472 72 502 68 C526 65 542 52 560 54" fill="none" stroke="#ffb778" stroke-width="2"/>
+                <g fill="#f0edf4" stroke="#17151b" stroke-width="1">
+                  <circle cx="86" cy="58" r="3.5"/><circle cx="164" cy="92" r="3.5"/>
+                  <circle cx="246" cy="44" r="3.5"/><circle cx="332" cy="82" r="3.5"/>
+                  <circle cx="416" cy="34" r="3.5"/><circle cx="502" cy="68" r="3.5"/>
+                </g>
+              </svg>
+            </div>
+            <div class="row between" style="margin-top:2px">
+              <div class="row"><span class="micro">Preamp</span><span class="chip ghost">−3.0 dB</span></div>
+              <div class="row"><span class="micro">6 полос</span><span class="chip ghost">AutoEQ</span><span class="chip ghost">Экспорт</span></div>
+            </div>
+          </div>
+          <div class="row" style="margin-top:9px;gap:7px">
+            <div class="card" style="flex:1;padding:8px"><div class="micro">Пресеты</div><div class="row" style="margin-top:5px"><span class="chip on">Flat</span><span class="chip">Warm</span><span class="chip">Bass</span></div></div>
+            <div class="card" style="width:156px;padding:8px"><div class="micro">ReplayGain</div><div class="row" style="margin-top:5px"><span class="chip">Альбом</span><span class="chip ghost">−14 LUFS</span></div></div>
+          </div>
+        </div>
+      </div>
+      <div class="art-title">01 · advanced equalizer &amp; audio output</div>
+    </div>
+
+    <div class="art">
+      <div class="rail">
+        <div class="logo">M</div>
+        <div class="nav">⌂</div><div class="nav">⌕</div><div class="nav on">↺</div>
+        <div class="nav">♪</div><div class="nav">◎</div><div class="nav">♫</div>
+        <div class="nav">☰</div><div class="nav">⚙</div>
+      </div>
+      <div class="main">
+        <div class="top"><div class="search">⌕ Поиск по всей музыке <span style="margin-left:auto">Ctrl+K</span></div><div class="chip ghost">— □ ×</div></div>
+        <div class="body">
+          <div class="row between">
+            <div><div class="title">История</div><div class="sub">Журнал и статистика прослушивания</div></div>
+            <div class="row"><span class="chip">Журнал</span><span class="chip on">Статистика</span><span class="chip ghost">Итоги</span></div>
+          </div>
+          <div class="row between" style="margin-top:8px">
+            <div class="row"><span class="chip on">2026</span><span class="chip">52 недели</span></div>
+            <div class="row"><span class="micro">локально + ListenBrainz</span><span class="chip ghost">Покрытие 78%</span></div>
+          </div>
+          <div class="panel" style="margin-top:8px;padding:12px;display:flex;gap:14px">
+            <div style="flex:1">
+              <div class="micro">Итоги года</div>
+              <div class="metric" style="margin-top:4px">412 ч <small>прослушано</small></div>
+              <div class="sub" style="margin-top:4px">Главный артист · <span class="accent">Фонари</span></div>
+              <div class="row" style="margin-top:8px"><span class="chip">32 480 прослушиваний</span><span class="chip ghost">142 артиста</span></div>
+            </div>
+            <div class="artwork" style="width:118px;height:118px;flex:none"></div>
+          </div>
+          <div style="display:flex;gap:10px;margin-top:9px">
+            <div class="card" style="flex:1;padding:9px">
+              <div class="micro">Время по неделям</div>
+              <div class="row" style="align-items:end;gap:5px;height:52px;margin-top:6px">
+                <div style="flex:1;height:18px" class="meter"><i style="height:18px;width:100%"></i></div>
+                <div style="flex:1;height:28px" class="meter"><i style="height:28px;width:100%"></i></div>
+                <div style="flex:1;height:22px" class="meter"><i style="height:22px;width:100%"></i></div>
+                <div style="flex:1;height:40px" class="meter"><i style="height:40px;width:100%"></i></div>
+                <div style="flex:1;height:34px" class="meter"><i style="height:34px;width:100%"></i></div>
+                <div style="flex:1;height:48px" class="meter"><i style="height:48px;width:100%"></i></div>
+                <div style="flex:1;height:30px" class="meter"><i style="height:30px;width:100%"></i></div>
+              </div>
+            </div>
+            <div class="card" style="flex:1;padding:9px">
+              <div class="micro">Топ исполнителей</div>
+              <div class="menu-row">1 · Фонари <span class="tiny">62 ч</span></div>
+              <div class="menu-row">2 · Море <span class="tiny">41 ч</span></div>
+              <div class="menu-row">3 · Домашняя запись <span class="tiny">28 ч</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="art-title">02 · listening statistics &amp; yearly recap</div>
+    </div>
+
+    <div class="art">
+      <div class="rail">
+        <div class="logo">M</div>
+        <div class="nav on">⌂</div><div class="nav">⌕</div><div class="nav">↺</div>
+        <div class="nav">♪</div><div class="nav">◎</div><div class="nav">♫</div>
+        <div class="nav">☰</div><div class="nav">⚙</div>
+      </div>
+      <div class="main">
+        <div class="top"><div class="search">⌕ Поиск по всей музыке <span style="margin-left:auto">Ctrl+K</span></div><div class="chip ghost">— □ ×</div></div>
+        <div class="body">
+          <div class="row between">
+            <div><div class="title">Для вас</div><div class="sub">Персональные подборки и радио</div></div>
+            <div class="row"><span class="chip">Обзор</span><span class="chip on">Для вас</span><span class="chip ghost">Главная сервиса</span></div>
+          </div>
+          <div class="panel" style="margin-top:9px;padding:10px;display:flex;gap:12px">
+            <div class="artwork" style="width:74px;height:74px;flex:none"></div>
+            <div style="flex:1;min-width:0">
+              <div class="row between"><div><div style="font-size:12px;font-weight:600">Радио по треку «Огни»</div><div class="micro" style="margin-top:3px">Фонари · Mediadeka Radio · локальная волна</div></div><span class="chip on">▶ Слушать</span></div>
+              <div class="row" style="margin-top:8px"><span class="micro">Знакомое</span><div class="meter" style="flex:1;margin:0 6px"><i style="width:58%"></i></div><span class="micro">Новое</span></div>
+              <div class="row" style="margin-top:5px"><span class="chip">Спокойное</span><span class="chip">Без повторов</span><span class="chip ghost">Причины видны</span></div>
+            </div>
+          </div>
+          <div class="row" style="margin-top:9px;justify-content:space-between"><div class="micro">Мои подборки</div><div class="row"><span class="chip ghost">Обновить</span><span class="chip ghost">Управлять</span></div></div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:6px">
+            <div class="card" style="padding:8px"><div class="poster" style="height:54px"></div><div style="font-size:9px;margin-top:5px">На повторе</div><div class="micro">18 треков · сегодня</div></div>
+            <div class="card" style="padding:8px"><div class="poster" style="height:54px"></div><div style="font-size:9px;margin-top:5px">Забытое</div><div class="micro">24 трека · из вашей медиатеки</div></div>
+            <div class="card" style="padding:8px"><div class="poster" style="height:54px"></div><div style="font-size:9px;margin-top:5px">Новое рядом</div><div class="micro">12 треков · discovery</div></div>
+          </div>
+        </div>
+      </div>
+      <div class="art-title">03 · radio &amp; recommendation shelves</div>
+    </div>
+
+    <div class="art">
+      <div class="rail">
+        <div class="logo">M</div>
+        <div class="nav">⌂</div><div class="nav">⌕</div><div class="nav">↺</div>
+        <div class="nav">♪</div><div class="nav">◎</div><div class="nav">♫</div>
+        <div class="nav on">☰</div><div class="nav">⚙</div>
+      </div>
+      <div class="main">
+        <div class="top"><div class="search">⌕ Поиск по всей музыке <span style="margin-left:auto">Ctrl+K</span></div><div class="chip ghost">— □ ×</div></div>
+        <div class="body">
+          <div class="row between">
+            <div><div class="title">Перенос плейлиста</div><div class="sub">Предпросмотр и ручное подтверждение совпадений</div></div>
+            <div class="row"><span class="chip on">1 Источник</span><span class="chip on">2 Назначение</span><span class="chip">3 Проверка</span></div>
+          </div>
+          <div class="panel" style="margin-top:9px;padding:10px">
+            <div class="row between"><div class="row"><span class="chip">Spotify</span><span style="font-size:11px">Ночной кодинг</span></div><div class="micro">24 трека</div></div>
+            <div class="divider" style="margin:8px 0"></div>
+            <div class="row between"><span class="micro">Назначение</span><span class="chip">Яндекс Музыка · Мой профиль</span></div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <div class="card" style="flex:1;padding:7px"><div class="row between"><span class="micro">Точные</span><span class="ok">17</span></div></div>
+            <div class="card" style="flex:1;padding:7px"><div class="row between"><span class="micro">Неоднозначные</span><span class="warn">4</span></div></div>
+            <div class="card" style="flex:1;padding:7px"><div class="row between"><span class="micro">Отсутствуют</span><span class="bad">2</span></div></div>
+            <div class="card" style="flex:1;padding:7px"><div class="row between"><span class="micro">Уже есть</span><span class="tiny">1</span></div></div>
+          </div>
+          <div class="card" style="margin-top:8px;padding:6px">
+            <div class="menu-row sel"><span>Огни <span class="micro">· Фонари · 2:40</span></span><span class="chip on">Точное</span></div>
+            <div class="menu-row"><span>Огни (Live) <span class="micro">· Фонари · 2:41</span></span><span class="chip">Выбрать</span></div>
+            <div class="menu-row"><span>Тихий вечер <span class="micro">· Домашняя запись · 4:07</span></span><span class="chip">Нет совпадения</span></div>
+            <div class="menu-row"><span>Первый снег <span class="micro">· Неизвестный артист · —</span></span><span class="chip">Пропустить</span></div>
+          </div>
+          <div class="row between" style="margin-top:8px"><div class="micro">17 из 24 готовы · 4 ждут решения</div><div class="row"><span class="chip ghost">Отмена</span><span class="chip on">Перенести 17</span></div></div>
+        </div>
+      </div>
+      <div class="art-title">04 · smart playlists &amp; collection transfer</div>
+    </div>
+
+    <div class="art">
+      <div class="rail">
+        <div class="logo">M</div>
+        <div class="nav">⌂</div><div class="nav">⌕</div><div class="nav">↺</div>
+        <div class="nav">♪</div><div class="nav">◎</div><div class="nav">♫</div>
+        <div class="nav">☰</div><div class="nav on">⚙</div>
+      </div>
+      <div class="main">
+        <div class="top"><div class="search">⌕ Поиск по всей музыке <span style="margin-left:auto">Ctrl+K</span></div><div class="chip ghost">— □ ×</div></div>
+        <div class="body">
+          <div class="row between">
+            <div><div class="title">Хранилище и офлайн</div><div class="sub">Реальные размеры, лимиты и доступность</div></div>
+            <div class="row"><span class="chip ghost">Свободно 84,2 ГБ</span></div>
+          </div>
+          <div class="panel" style="margin-top:9px;padding:11px">
+            <div class="row between"><div class="micro">Занято медиатекой</div><div class="micro">12,8 ГБ из 20 ГБ</div></div>
+            <div class="meter" style="margin-top:6px"><i style="width:64%"></i></div>
+            <div class="row" style="margin-top:8px;gap:10px">
+              <div class="tiny"><span class="accent">■</span> Аудиокэш 6,1 ГБ</div>
+              <div class="tiny"><span style="color:#8ad">■</span> Загрузки 3,4 ГБ</div>
+              <div class="tiny"><span style="color:#a8d4b0">■</span> Обложки 1,9 ГБ</div>
+              <div class="tiny"><span style="color:#b5afbe">■</span> Метаданные 1,4 ГБ</div>
+            </div>
+          </div>
+          <div class="card" style="margin-top:8px;padding:8px">
+            <div class="row between"><div><div style="font-size:10px">Очистить временный кэш</div><div class="micro">Не удаляет оригиналы и загрузки</div></div><span class="chip">Очистить</span></div>
+            <div class="divider" style="margin:7px 0"></div>
+            <div class="row between"><div><div style="font-size:10px">Управление загрузками</div><div class="micro">3 активны · 1 на паузе · 12 готовы</div></div><span class="chip">Открыть</span></div>
+          </div>
+          <div class="row" style="margin-top:8px;justify-content:space-between"><div class="micro">Доступно офлайн</div><div class="row"><span class="chip on">Только доступные</span><span class="chip ghost">Все</span></div></div>
+          <div class="card" style="margin-top:6px;padding:5px">
+            <div class="menu-row"><span>Огни <span class="micro">· Фонари</span></span><span class="chip on">Оригинал</span></div>
+            <div class="menu-row"><span>Тихий вечер <span class="micro">· Домашняя запись</span></span><span class="chip">Загрузка</span></div>
+            <div class="menu-row"><span>Осенний сад <span class="micro">· Фонари</span></span><span class="chip">Кэш</span></div>
+            <div class="menu-row"><span>Первый снег <span class="micro">· Неизвестный артист</span></span><span class="chip ghost">Только метаданные</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="art-title">05 · offline library &amp; cache management</div>
+    </div>
+
+    <div class="art">
+      <div class="rail">
+        <div class="logo">M</div>
+        <div class="nav">⌂</div><div class="nav on">⌕</div><div class="nav">↺</div>
+        <div class="nav">♪</div><div class="nav">◎</div><div class="nav">♫</div>
+        <div class="nav">☰</div><div class="nav">⚙</div>
+      </div>
+      <div class="main">
+        <div class="top"><div class="search" style="border-color:rgba(255,183,120,.45)">⌕ радио <span style="margin-left:auto" class="accent">Esc</span></div><div class="chip ghost">— □ ×</div></div>
+        <div class="body">
+          <div class="panel" style="margin-top:4px;padding:7px;max-width:520px">
+            <div class="menu-row sel"><span>⌕ Радио по треку «Огни»</span><span class="kbd">Enter</span></div>
+            <div class="menu-row"><span>◎ Станция «Фонари»</span><span class="kbd">⌘↵</span></div>
+            <div class="divider" style="margin:5px 8px"></div>
+            <div class="micro" style="padding:0 8px 4px">Действия</div>
+            <div class="menu-row"><span>▷ Включить радио по текущему треку</span><span class="kbd">R</span></div>
+            <div class="menu-row"><span>＋ Добавить в очередь</span><span class="kbd">Q</span></div>
+            <div class="menu-row"><span>⇧ Открыть настройки звука</span><span class="kbd">⌘,</span></div>
+            <div class="divider" style="margin:5px 8px"></div>
+            <div class="micro" style="padding:0 8px 4px">Недавние</div>
+            <div class="menu-row"><span>плейлист «Ночной кодинг»</span><span class="micro">плейлист</span></div>
+            <div class="menu-row"><span>Фонари</span><span class="micro">исполнитель</span></div>
+          </div>
+          <div class="row" style="margin-top:9px;gap:7px"><span class="chip">↑↓ выбор</span><span class="chip">Enter открыть</span><span class="chip">Esc вернуть фокус</span></div>
+          <div class="tiny" style="margin-top:7px">Локальные результаты появляются сразу; сеть дополняет их без сброса выделения.</div>
+        </div>
+      </div>
+      <div class="art-title">06 · global search &amp; command palette</div>
+    </div>
+
+    <div class="art">
+      <div class="rail">
+        <div class="logo">M</div>
+        <div class="nav">⌂</div><div class="nav">⌕</div><div class="nav">↺</div>
+        <div class="nav">♪</div><div class="nav">◎</div><div class="nav">♫</div>
+        <div class="nav on">▣</div><div class="nav">⚙</div>
+      </div>
+      <div class="main">
+        <div class="top"><div class="search">⌕ Поиск по всей музыке <span style="margin-left:auto">Ctrl+K</span></div><div class="chip ghost">— □ ×</div></div>
+        <div class="body">
+          <div class="row between">
+            <div><div class="title">Видео</div><div class="sub">Фильмы и сериалы · локальные файлы и Jellyfin</div></div>
+            <div class="row"><span class="chip on">Обзор</span><span class="chip">Фильмы</span><span class="chip">Сериалы</span><span class="chip ghost">Папки</span></div>
+          </div>
+          <div class="panel" style="margin-top:9px;padding:9px;display:flex;gap:12px">
+            <div class="poster" style="width:150px;height:84px;flex:none;border-radius:6px"></div>
+            <div style="flex:1;min-width:0">
+              <div class="micro">Продолжить просмотр · серия 4</div>
+              <div style="font-size:13px;font-weight:600;margin-top:3px">Ночной маршрут</div>
+              <div class="micro" style="margin-top:3px">1 сезон · 42 мин · осталось 18 мин</div>
+              <div class="meter" style="margin-top:8px"><i style="width:57%"></i></div>
+              <div class="row between" style="margin-top:6px"><span class="micro">Локальный файл · 1080p</span><span class="chip on">▶ Продолжить</span></div>
+            </div>
+          </div>
+          <div class="row" style="margin-top:9px;justify-content:space-between"><div class="micro">Фильмы</div><div class="chip ghost">Все</div></div>
+          <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:5px">
+            <div><div class="poster" style="height:82px"></div><div style="font-size:8px;margin-top:4px">Дорога домой</div></div>
+            <div><div class="poster" style="height:82px"></div><div style="font-size:8px;margin-top:4px">Северный берег</div></div>
+            <div><div class="poster" style="height:82px"></div><div style="font-size:8px;margin-top:4px">Тихий вечер</div></div>
+            <div><div class="poster" style="height:82px"></div><div style="font-size:8px;margin-top:4px">Первый снег</div></div>
+            <div><div class="poster" style="height:82px"></div><div style="font-size:8px;margin-top:4px">Осенний сад</div></div>
+          </div>
+        </div>
+      </div>
+      <div class="art-title">07 · films, series &amp; video player</div>
+    </div>
+
+    <div class="art">
+      <div class="rail">
+        <div class="logo">M</div>
+        <div class="nav">⌂</div><div class="nav">⌕</div><div class="nav">↺</div>
+        <div class="nav">♪</div><div class="nav">◎</div><div class="nav">♫</div>
+        <div class="nav">☰</div><div class="nav on">⚙</div>
+      </div>
+      <div class="main">
+        <div class="top"><div class="search">⌕ Поиск по всей музыке <span style="margin-left:auto">Ctrl+K</span></div><div class="chip ghost">— □ ×</div></div>
+        <div class="body">
+          <div class="row between">
+            <div><div class="title">Устройства и синхронизация</div><div class="sub">Воспроизведение здесь и продолжение на другом устройстве</div></div>
+            <div class="row"><span class="chip ghost">Этот компьютер</span></div>
+          </div>
+          <div class="panel" style="margin-top:9px;padding:10px">
+            <div class="row between"><div><div style="font-size:11px;font-weight:600">Сейчас играет здесь</div><div class="micro">USB DAC · локальный вывод · 48 кГц</div></div><span class="chip on">Активно</span></div>
+            <div class="divider" style="margin:8px 0"></div>
+            <div class="menu-row"><span>Системное устройство <span class="micro">· этот компьютер</span></span><span class="chip">Выбрано</span></div>
+            <div class="menu-row"><span>Гостиная · TV <span class="micro">· DLNA</span></span><span class="chip">Передать</span></div>
+            <div class="menu-row"><span>Кухня · колонка <span class="micro">· Spotify Connect</span></span><span class="chip ghost">Недоступно</span></div>
+          </div>
+          <div class="row" style="margin-top:9px;justify-content:space-between"><div class="micro">Сопряжённые устройства</div><div class="row"><span class="chip">＋ Сопрячь</span><span class="chip ghost">Обновить</span></div></div>
+          <div class="card" style="margin-top:6px;padding:6px">
+            <div class="menu-row"><span>Телефон · Android <span class="micro">· синхронизация</span></span><span class="ok">Только что</span></div>
+            <div class="menu-row"><span>Ноутбук · Windows <span class="micro">· синхронизация</span></span><span class="warn">2 конфликта</span></div>
+            <div class="menu-row"><span>Планшет · Android <span class="micro">· отозван</span></span><span class="chip ghost">Вернуть</span></div>
+          </div>
+          <div class="row between" style="margin-top:8px"><div class="micro">Продолжить на телефоне · очередь и позиция</div><div class="row"><span class="chip ghost">Только вручную</span><span class="chip on">Продолжить</span></div></div>
+        </div>
+      </div>
+      <div class="art-title">08 · devices &amp; playback sync</div>
+    </div>
+
+  </div>
+
+  <div class="footer">
+    <span>Fluid Glass tokens · OpticalGlass / SmokedGlass / Porcelain / Ghost / Recessed / Emissive</span>
+    <span>Не является новой дизайн-системой · не создаёт дублирующие Linear-карточки</span>
+  </div>
+</div>
+</body>
+</html>

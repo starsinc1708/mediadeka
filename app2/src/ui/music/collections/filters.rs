@@ -252,6 +252,8 @@ impl MainView {
             let library = &mut self.music.collections;
             library.location.scroll = Default::default();
             library.space_ready = false;
+            let key = SpaceKey::from_sources(&library.location.sources);
+            self.persist_space_selection(key);
             self.persist_workspace_route(cx);
         } else {
             self.music.collections.space_ready = true;

@@ -73,6 +73,7 @@ impl super::MainView {
         change: LocalChange,
         cx: &mut Context<Self>,
     ) {
+        self.settings_saved = false;
         let writes = &mut self.appearance_writes;
         if matches!(change, LocalChange::LyricsTypography(_)) {
             writes.lyrics_error = None;

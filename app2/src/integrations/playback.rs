@@ -162,7 +162,7 @@ impl Current {
             {
                 reports.current = row.dispatch(Kind::NowPlaying, play, deliveries);
             }
-            if earned && reports.current && !reports.earned {
+            if earned && !reports.earned {
                 reports.earned = row.dispatch(Kind::Scrobble, play, deliveries);
             }
         }

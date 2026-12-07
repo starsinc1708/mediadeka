@@ -227,11 +227,14 @@ deluxe/live/remaster/remix.
 
 ## Данные и лицензии
 
-- Core data MusicBrainz — CC0.
-- Supplementary data — CC BY-NC-SA 3.0; live data feed — CC BY-NC-SA 3.0.
-- Server — GPLv2; документация — CC BY-NC-SA 3.0.
-- Точная граница core/supplementary в полях API не проверена; для коммерческого
-  использования supplementary требуется отдельная лицензия MetaBrainz.
+Заявленные условия ниже — непроверенные upstream-факты; правовой статус —
+`OWNER_REVIEW_REQUIRED`.
+
+- Заявлено: core data MusicBrainz — CC0.
+- Заявлено: supplementary data — CC BY-NC-SA 3.0; live data feed — CC BY-NC-SA 3.0.
+- Заявлено: server — GPLv2; документация — CC BY-NC-SA 3.0.
+- Точная граница core/supplementary в полях API не проверена. Применимость
+  условий к коммерческому использованию supplementary определяет владелец.
 - Cover Art Archive не используется и в этот контракт не входит.
 
 Источник: [Data License](https://musicbrainz.org/doc/About/Data_License),
@@ -259,17 +262,21 @@ release track MBID. Источник: [Picard Tag Mapping](https://picard-docs.m
 ## AcoustID и Chromaprint
 
 - Роль: отпечаток локального аудио → AcoustID → кандидаты recording MBID.
-- Лицензия Chromaprint: LGPL 2.1 (включает части FFmpeg); это нативная
-  зависимость и обязательства при распространении бинаря.
-- Сервис AcoustID: бесплатен только для некоммерческого использования, около
-  3 запросов/с на пользователя, нужен `client`-ключ приложения; с 2027-01-01
-  для lookup требуется пользовательский ключ.
+- Заявлено, что Chromaprint распространяется по LGPL 2.1 и включает части
+  FFmpeg. Это нативная зависимость; обязательства при распространении бинаря —
+  `OWNER_REVIEW_REQUIRED`.
+- Заявлено, что сервис AcoustID бесплатен только для некоммерческого
+  использования, около 3 запросов/с на пользователя, нужен `client`-ключ
+  приложения; с 2027-01-01 для lookup требуется пользовательский ключ.
+  Применимость условий — `OWNER_REVIEW_REQUIRED`; технические лимиты
+  сохраняются.
 - Когда применять: только локальная медиатека, только при явном включении,
   только для файлов без MBID/ISRC и только как кандидат. Нельзя применять к
   сетевым потокам до получения аудио и нельзя подтверждать издание отпечатком.
 - Отпечаток подтверждает только кандидата записи; он не подтверждает издание или
   версию и не даёт права объединять remaster/live/clean/remix.
-- Лицензия самой базы AcoustID не проверена.
+- Правовой статус базы AcoustID — `OWNER_REVIEW_REQUIRED`; технически
+  локальное использование не проверено.
 
 Источники: [AcoustID Web Service](https://acoustid.org/webservice),
 [Chromaprint](https://acoustid.org/chromaprint), проверено 2026-12-06.
@@ -340,8 +347,10 @@ flowchart LR
   доказательств: Яндекс Музыка разбирает `isrc`, но покрытие живых ответов не
   подтверждено, YouTube Music ISRC не разбирает.
 - Релизы без штрихкода отклоняются текущим MusicBrainz-клиентом.
-- AcoustID добавляет нативную зависимость LGPL и некоммерческие условия сервиса.
-- Supplementary data MusicBrainz нельзя использовать коммерчески без лицензии.
+- AcoustID добавляет нативную зависимость с заявленной LGPL и условия сервиса,
+  которые требуют проверки владельцем (`OWNER_REVIEW_REQUIRED`).
+- Использование supplementary data MusicBrainz — `OWNER_REVIEW_REQUIRED`;
+  применимые условия проверяет владелец.
 
 ## Verification
 
