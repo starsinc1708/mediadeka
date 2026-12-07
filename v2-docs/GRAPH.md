@@ -376,6 +376,7 @@ flowchart TD
     deviceSyncDecision --> database
     deviceSyncDecision --> profileBackup
     deviceSyncDecision --> credentials
+    deviceSyncDecision --> listeningRoom
     deviceSync --> credentials
     deviceSync --> listeningRoom
     deviceSync --> listeningHistory

@@ -1,20 +1,27 @@
 use std::{
     collections::{HashMap, HashSet},
-    fs,
+    fs::{self, OpenOptions},
+    io::Write,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::{integrations::Preferences, model::ProviderId, playback::SoundPreferences};
+use crate::{
+    integrations::Preferences,
+    model::ProviderId,
+    music::likes::LikeIdentity,
+    playback::{SoundDetails, SoundPreferences},
+    playlist::PlaylistTrack,
+};
 
 use super::{
-    MIGRATIONS, Result, Store, StoreError, mini_player_geometry::MiniPlayerGeometry,
-    schema_version, space_view,
+    MIGRATIONS, Result, SmartPlaylistRules, Store, StoreError,
+    mini_player_geometry::MiniPlayerGeometry, schema_version, space_view,
 };
 
 pub(crate) const FORMAT: &str = "mediadeka-profile-backup";
@@ -58,6 +65,7 @@ impl BackupSectionPreview {
 pub(crate) enum BackupWarning {
     SchemaBehind { backup: i64, current: i64 },
     MissingLocalFiles(u64),
+    ConnectedAccountsAffected(u64),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -148,22 +156,7 @@ struct SettingsSection {
     antislop: Option<AntislopRow>,
 }
 
-impl SettingsSection {
-    fn is_empty(&self) -> bool {
-        self.appearance.is_none()
-            && self.interface_language.is_none()
-            && self.workspace_route.is_none()
-            && self.panel.is_none()
-            && self.collection_layout.is_empty()
-            && self.track_density.is_none()
-            && self.mini_player.is_none()
-            && self.sound_preferences.is_none()
-            && self.listening_preferences.is_none()
-            && self.like_destinations.is_none()
-            && self.sound_download_disabled.is_empty()
-            && self.antislop.is_none()
-    }
-}
+impl SettingsSection {}
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 struct AppearanceRow {
@@ -308,6 +301,8 @@ struct VideoRow {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 struct SmartPlaylistRow {
+    #[serde(default)]
+    source_id: i64,
     name: String,
     rules_version: i64,
     rules: String,
@@ -351,8 +346,10 @@ struct ParsedBackup {
 
 impl Store {
     pub(crate) fn export_profile_backup(&self) -> Result<Vec<u8>> {
-        let connection = self.connect()?;
-        let sections = read_sections(&connection)?;
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        let sections = read_sections(&transaction)?;
+        transaction.commit()?;
         let sections_value = serde_json::to_value(&sections)?;
         let created_at_ms = now_ms()?;
         let header = json!({
@@ -375,7 +372,11 @@ impl Store {
                 digest,
             },
         };
-        Ok(serde_json::to_vec(&file)?)
+        let bytes = serde_json::to_vec(&file)?;
+        if bytes.len() > MAX_BACKUP_BYTES {
+            return Err(StoreError::BackupTooLarge);
+        }
+        Ok(bytes)
     }
 
     pub(crate) fn save_profile_backup(&self, path: impl AsRef<Path>) -> Result<u64> {
@@ -385,17 +386,31 @@ impl Store {
     }
 
     pub(crate) fn preview_profile_backup(&self, bytes: &[u8]) -> Result<BackupPreview> {
+        self.preview_profile_backup_with(bytes, ImportPolicy::Merge)
+    }
+
+    pub(crate) fn preview_profile_backup_with(
+        &self,
+        bytes: &[u8],
+        policy: ImportPolicy,
+    ) -> Result<BackupPreview> {
         let parsed = parse_backup(bytes)?;
-        let connection = self.connect()?;
-        let existing = read_sections(&connection)?;
-        let current = schema_version(&connection)? as i64;
-        let sections = parsed.file.sections.compare(&existing);
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        let existing = read_sections(&transaction)?;
+        let current = schema_version(&transaction)? as i64;
+        let accounts = active_account_count(&transaction)?;
+        transaction.commit()?;
+        let sections = parsed.file.sections.compare(&existing, policy);
         let mut warnings = Vec::new();
         if parsed.file.schema_version < current {
             warnings.push(BackupWarning::SchemaBehind {
                 backup: parsed.file.schema_version,
                 current,
             });
+        }
+        if policy == ImportPolicy::Replace && accounts > 0 {
+            warnings.push(BackupWarning::ConnectedAccountsAffected(accounts));
         }
         let missing = missing_local_files(&parsed.file.sections.playlists);
         if missing > 0 {
@@ -432,6 +447,10 @@ impl Store {
         }
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if policy == ImportPolicy::Replace {
+            let accounts = active_account_count(&transaction)?;
+            if accounts > 0 {
+                warnings.push(BackupWarning::ConnectedAccountsAffected(accounts));
+            }
             clear_profile_data(&transaction)?;
         }
         let existing = read_sections(&transaction)?;
@@ -443,10 +462,19 @@ impl Store {
             policy,
             &mut sections,
         )?;
+        let smart = import_smart_playlists(
+            &transaction,
+            &parsed.file.sections.smart_playlists,
+            &existing.smart_playlists,
+            policy,
+            &mut sections,
+        )?;
         import_settings(
             &transaction,
             &parsed.file.sections.settings,
             &existing.settings,
+            &mapping,
+            &smart,
             policy,
             &mut sections,
         )?;
@@ -454,7 +482,6 @@ impl Store {
             &transaction,
             &parsed.file.sections.likes,
             &existing.likes,
-            policy,
             &mut sections,
         )?;
         import_pins(
@@ -469,6 +496,7 @@ impl Store {
             &transaction,
             &parsed.file.sections.listening_history,
             &existing.listening_history,
+            &mapping,
             policy,
             &mut sections,
         )?;
@@ -476,13 +504,6 @@ impl Store {
             &transaction,
             &parsed.file.sections.video_history,
             &existing.video_history,
-            policy,
-            &mut sections,
-        )?;
-        import_smart_playlists(
-            &transaction,
-            &parsed.file.sections.smart_playlists,
-            &existing.smart_playlists,
             policy,
             &mut sections,
         )?;
@@ -550,12 +571,28 @@ fn parse_backup(bytes: &[u8]) -> Result<ParsedBackup> {
 
 fn digest(value: &Value) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(serde_json::to_vec(value).unwrap_or_default());
+    hasher.update(serde_json::to_vec(&canonical(value)).unwrap_or_default());
     hasher
         .finalize()
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+fn canonical(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let mut sorted = Map::new();
+            for key in keys {
+                sorted.insert(key.clone(), canonical(&map[key]));
+            }
+            Value::Object(sorted)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(canonical).collect()),
+        other => other.clone(),
+    }
 }
 
 fn now_ms() -> Result<i64> {
@@ -573,12 +610,31 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
         .and_then(|name| name.to_str())
         .unwrap_or("mediadeka-backup");
     let partial = parent.join(format!("{name}.part"));
-    fs::write(&partial, bytes)?;
-    if path.exists() {
-        fs::remove_file(path)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
-    fs::rename(&partial, path)?;
-    Ok(())
+    let result = (|| -> Result<()> {
+        let mut file = options.open(&partial)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&partial, path)?;
+        #[cfg(unix)]
+        {
+            if let Ok(directory) = fs::File::open(parent) {
+                let _ = directory.sync_all();
+            }
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    result
 }
 
 fn read_backup_file(path: &Path) -> Result<Vec<u8>> {
@@ -594,8 +650,26 @@ fn missing_local_files(playlists: &PlaylistsSection) -> u64 {
         .playlists
         .iter()
         .flat_map(|playlist| playlist.tracks.iter())
-        .filter(|track| !Path::new(&track.path).is_file())
+        .filter(|track| !safe_local_path(&track.path) || !Path::new(&track.path).is_file())
         .count() as u64
+}
+
+fn safe_local_path(path: &str) -> bool {
+    if path.is_empty() || path.contains('\0') {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        let bytes = path.as_bytes();
+        if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
+            return false;
+        }
+        matches!(bytes[2], b'\\' | b'/')
+    }
+    #[cfg(not(windows))]
+    {
+        path.starts_with('/') && !path.starts_with("//")
+    }
 }
 
 fn read_sections(connection: &Connection) -> Result<Sections> {
@@ -901,13 +975,14 @@ fn read_video(connection: &Connection) -> Result<Vec<VideoRow>> {
 }
 
 fn read_smart_playlists(connection: &Connection) -> Result<Vec<SmartPlaylistRow>> {
-    let mut statement =
-        connection.prepare("SELECT name, rules_version, rules FROM smart_playlist ORDER BY id")?;
+    let mut statement = connection
+        .prepare("SELECT id, name, rules_version, rules FROM smart_playlist ORDER BY id")?;
     let rows = statement.query_map([], |row| {
         Ok(SmartPlaylistRow {
-            name: row.get(0)?,
-            rules_version: row.get(1)?,
-            rules: row.get(2)?,
+            source_id: row.get(0)?,
+            name: row.get(1)?,
+            rules_version: row.get(2)?,
+            rules: row.get(3)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -986,10 +1061,25 @@ fn clear_profile_data(transaction: &Transaction<'_>) -> Result<()> {
          DELETE FROM sound_download_disabled;
          DELETE FROM antislop_setting;
          DELETE FROM antislop_track;
+         DELETE FROM listening_stats_play;
          DELETE FROM invalid_local_change;
          DELETE FROM local_change;",
     )?;
     Ok(())
+}
+
+fn active_account_count(connection: &Connection) -> Result<u64> {
+    let count: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM account_source JOIN account USING (provider, profile_id)
+         WHERE NOT EXISTS (
+             SELECT 1 FROM music_revoked
+             WHERE provider = account.provider AND profile_id = account.profile_id
+               AND credential_ref = account.credential_ref
+         )",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(count.max(0) as u64)
 }
 
 fn import_playlists(
@@ -1133,6 +1223,8 @@ fn import_settings(
     transaction: &Transaction<'_>,
     section: &SettingsSection,
     existing: &SettingsSection,
+    playlists: &HashMap<i64, i64>,
+    smart: &HashMap<i64, i64>,
     policy: ImportPolicy,
     report: &mut Vec<BackupSectionOutcome>,
 ) -> Result<()> {
@@ -1167,17 +1259,20 @@ fn import_settings(
         }
     }
     if let Some(route) = &section.workspace_route {
-        match (&existing.workspace_route, replace) {
-            (Some(current), false) if current == route => duplicates += 1,
-            (Some(_), false) => conflicts += 1,
-            _ => {
-                transaction.execute(
-                    "INSERT INTO workspace_route (id, payload) VALUES (1, ?1)
-                     ON CONFLICT (id) DO UPDATE SET payload = excluded.payload",
-                    [route],
-                )?;
-                inserted += 1;
-            }
+        match remap_route(route, playlists, smart) {
+            None => skipped += 1,
+            Some(route) => match (&existing.workspace_route, replace) {
+                (Some(current), false) if current == &route => duplicates += 1,
+                (Some(_), false) => conflicts += 1,
+                _ => {
+                    transaction.execute(
+                        "INSERT INTO workspace_route (id, payload) VALUES (1, ?1)
+                         ON CONFLICT (id) DO UPDATE SET payload = excluded.payload",
+                        [&route],
+                    )?;
+                    inserted += 1;
+                }
+            },
         }
     }
     if let Some(panel) = &section.panel {
@@ -1279,27 +1374,48 @@ fn import_settings(
         }
     }
     match (&section.antislop, &existing.antislop) {
-        (Some(incoming), Some(current)) if !replace && incoming == current => duplicates += 1,
-        (Some(_), Some(_)) if !replace => conflicts += 1,
         (None, _) => {}
+        (Some(incoming), Some(current)) if !replace => {
+            if current.enabled == incoming.enabled {
+                duplicates += 1;
+            } else {
+                conflicts += 1;
+            }
+            for track in &incoming.tracks {
+                match current
+                    .tracks
+                    .iter()
+                    .find(|item| item.track_id == track.track_id)
+                {
+                    Some(current) if current == track => duplicates += 1,
+                    Some(_) => conflicts += 1,
+                    None => {
+                        transaction.execute(
+                            "INSERT INTO antislop_track (track_id, title, artist, restored)
+                             VALUES (?1, ?2, ?3, ?4)",
+                            params![track.track_id, track.title, track.artist, track.restored],
+                        )?;
+                        inserted += 1;
+                    }
+                }
+            }
+        }
         (Some(incoming), _) => {
             transaction.execute(
                 "INSERT INTO antislop_setting (singleton, enabled) VALUES (1, ?1)
                  ON CONFLICT (singleton) DO UPDATE SET enabled = excluded.enabled",
                 [incoming.enabled],
             )?;
+            inserted += 1;
             for track in &incoming.tracks {
                 transaction.execute(
-                    "INSERT OR IGNORE INTO antislop_track (track_id, title, artist, restored)
+                    "INSERT INTO antislop_track (track_id, title, artist, restored)
                      VALUES (?1, ?2, ?3, ?4)",
                     params![track.track_id, track.title, track.artist, track.restored],
                 )?;
+                inserted += 1;
             }
-            inserted += 1;
         }
-    }
-    if !section.is_empty() && inserted == 0 && duplicates == 0 && conflicts == 0 {
-        skipped += 1;
     }
     report.push(BackupSectionOutcome {
         name: "settings",
@@ -1402,7 +1518,6 @@ fn import_likes(
     transaction: &Transaction<'_>,
     section: &LikesSection,
     existing: &LikesSection,
-    policy: ImportPolicy,
     report: &mut Vec<BackupSectionOutcome>,
 ) -> Result<()> {
     let mut inserted = 0u64;
@@ -1464,7 +1579,6 @@ fn import_likes(
         )?;
         inserted += 1;
     }
-    let _ = policy;
     report.push(BackupSectionOutcome {
         name: "likes",
         inserted,
@@ -1503,21 +1617,21 @@ fn import_pins(
         })
         .collect();
     for pin in &section.pins {
-        let local_id = match pin.local_playlist_id {
+        let (local_id, object_id) = match pin.local_playlist_id {
             Some(source) => match mapping.get(&source).copied() {
-                Some(id) => Some(id),
+                Some(id) => (Some(id), id.to_string()),
                 None => {
                     skipped += 1;
                     continue;
                 }
             },
-            None => None,
+            None => (None, pin.object_id.clone()),
         };
         let key = (
             pin.kind.as_str(),
             pin.provider.as_str(),
             pin.profile_id.as_str(),
-            pin.object_id.as_str(),
+            object_id.as_str(),
         );
         if policy == ImportPolicy::Merge
             && let Some(existing) = current.get(&key)
@@ -1538,7 +1652,7 @@ fn import_pins(
                 pin.kind,
                 pin.provider,
                 pin.profile_id,
-                pin.object_id,
+                object_id,
                 local_id,
                 pin.title,
                 pin.artwork,
@@ -1569,18 +1683,32 @@ fn import_history(
     transaction: &Transaction<'_>,
     section: &[HistoryRow],
     existing: &[HistoryRow],
+    mapping: &HashMap<i64, i64>,
     policy: ImportPolicy,
     report: &mut Vec<BackupSectionOutcome>,
 ) -> Result<()> {
     let mut inserted = 0u64;
     let mut duplicates = 0u64;
+    let mut skipped = 0u64;
     let current: HashSet<&HistoryRow> = if policy == ImportPolicy::Merge {
         existing.iter().collect()
     } else {
         HashSet::new()
     };
     for entry in section {
-        if current.contains(&entry) {
+        let mut entry = entry.clone();
+        if entry.playlist_kind == "local" {
+            let Some(source) = entry.playlist_id.parse::<i64>().ok() else {
+                skipped += 1;
+                continue;
+            };
+            let Some(mapped) = mapping.get(&source) else {
+                skipped += 1;
+                continue;
+            };
+            entry.playlist_id = mapped.to_string();
+        }
+        if current.contains(&&entry) {
             duplicates += 1;
             continue;
         }
@@ -1609,7 +1737,7 @@ fn import_history(
         inserted,
         duplicates,
         conflicts: 0,
-        skipped: 0,
+        skipped,
     });
     Ok(())
 }
@@ -1675,10 +1803,11 @@ fn import_smart_playlists(
     existing: &[SmartPlaylistRow],
     policy: ImportPolicy,
     report: &mut Vec<BackupSectionOutcome>,
-) -> Result<()> {
+) -> Result<HashMap<i64, i64>> {
     let mut inserted = 0u64;
     let mut duplicates = 0u64;
     let mut conflicts = 0u64;
+    let mut mapping = HashMap::new();
     let current: HashMap<&str, &SmartPlaylistRow> = existing
         .iter()
         .map(|row| (row.name.as_str(), row))
@@ -1688,17 +1817,46 @@ fn import_smart_playlists(
             && let Some(current) = current.get(row.name.as_str())
         {
             if current.rules_version == row.rules_version && current.rules == row.rules {
+                if row.source_id > 0 {
+                    mapping.insert(row.source_id, current.source_id);
+                }
                 duplicates += 1;
             } else {
                 conflicts += 1;
             }
             continue;
         }
-        transaction.execute(
-            "INSERT INTO smart_playlist (name, rules_version, rules) VALUES (?1, ?2, ?3)",
-            params![row.name, row.rules_version, row.rules],
-        )?;
+        let id = if policy == ImportPolicy::Replace && row.source_id > 0 {
+            transaction.execute(
+                "INSERT INTO smart_playlist (id, name, rules_version, rules)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![row.source_id, row.name, row.rules_version, row.rules],
+            )?;
+            row.source_id
+        } else {
+            transaction.execute(
+                "INSERT INTO smart_playlist (name, rules_version, rules) VALUES (?1, ?2, ?3)",
+                params![row.name, row.rules_version, row.rules],
+            )?;
+            transaction.last_insert_rowid()
+        };
+        if row.source_id > 0 {
+            mapping.insert(row.source_id, id);
+        }
         inserted += 1;
+    }
+    if policy == ImportPolicy::Replace {
+        transaction.execute(
+            "UPDATE sqlite_sequence SET seq = COALESCE((SELECT MAX(id) FROM smart_playlist), 0)
+             WHERE name = 'smart_playlist'",
+            [],
+        )?;
+        transaction.execute(
+            "INSERT INTO sqlite_sequence (name, seq)
+             SELECT 'smart_playlist', COALESCE((SELECT MAX(id) FROM smart_playlist), 0)
+             WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'smart_playlist')",
+            [],
+        )?;
     }
     report.push(BackupSectionOutcome {
         name: "smart-playlists",
@@ -1707,7 +1865,7 @@ fn import_smart_playlists(
         conflicts,
         skipped: 0,
     });
-    Ok(())
+    Ok(mapping)
 }
 
 fn import_space(
@@ -1811,10 +1969,72 @@ fn import_space(
 
 fn account_exists(connection: &Connection, provider: &str, profile: &str) -> Result<bool> {
     Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM account WHERE provider = ?1 AND profile_id = ?2)",
+        "SELECT EXISTS(SELECT 1 FROM account_source JOIN account USING (provider, profile_id)
+         WHERE provider = ?1 AND profile_id = ?2
+           AND NOT EXISTS (
+               SELECT 1 FROM music_revoked
+               WHERE provider = account.provider AND profile_id = account.profile_id
+                 AND credential_ref = account.credential_ref
+           ))",
         params![provider, profile],
         |row| row.get(0),
     )?)
+}
+
+fn remap_route(
+    payload: &str,
+    playlists: &HashMap<i64, i64>,
+    smart: &HashMap<i64, i64>,
+) -> Option<String> {
+    let Ok(mut value) = serde_json::from_str(payload) else {
+        return Some(payload.to_owned());
+    };
+    if !remap_route_value(&mut value, playlists, smart) {
+        return None;
+    }
+    serde_json::to_string(&value).ok()
+}
+
+fn remap_route_value(
+    value: &mut Value,
+    playlists: &HashMap<i64, i64>,
+    smart: &HashMap<i64, i64>,
+) -> bool {
+    let Some(route) = value.as_object_mut() else {
+        return true;
+    };
+    if let Some(id) = route.get_mut("SmartPlaylist") {
+        return remap_id(id, smart);
+    }
+    if let Some(target) = route.get_mut("Playlist")
+        && let Some(key) = target.get_mut("key")
+    {
+        return remap_route_key(key, playlists);
+    }
+    if let Some(target) = route.get_mut("LocalTrack")
+        && let Some(key) = target.get_mut("key")
+    {
+        return remap_route_key(key, playlists);
+    }
+    true
+}
+
+fn remap_route_key(key: &mut Value, playlists: &HashMap<i64, i64>) -> bool {
+    match key.get_mut("Local") {
+        Some(id) => remap_id(id, playlists),
+        None => true,
+    }
+}
+
+fn remap_id(value: &mut Value, mapping: &HashMap<i64, i64>) -> bool {
+    let Some(id) = value.as_i64() else {
+        return false;
+    };
+    let Some(mapped) = mapping.get(&id) else {
+        return false;
+    };
+    *value = json!(mapped);
+    true
 }
 
 fn import_recommendations(
@@ -1867,8 +2087,8 @@ fn import_recommendations(
 }
 
 impl Sections {
-    fn compare(&self, existing: &Self) -> Vec<BackupSectionPreview> {
-        vec![
+    fn compare(&self, existing: &Self, policy: ImportPolicy) -> Vec<BackupSectionPreview> {
+        let mut sections = vec![
             compare_settings(&self.settings, &existing.settings),
             compare_playlists(&self.playlists, &existing.playlists),
             compare_likes(&self.likes, &existing.likes),
@@ -1881,7 +2101,14 @@ impl Sections {
                 &self.recommendation_reactions,
                 &existing.recommendation_reactions,
             ),
-        ]
+        ];
+        if policy == ImportPolicy::Replace {
+            for section in &mut sections {
+                section.duplicates = 0;
+                section.conflicts = 0;
+            }
+        }
+        sections
     }
 
     fn validate(&self) -> Result<()> {
@@ -1889,10 +2116,33 @@ impl Sections {
         self.playlists.validate()?;
         self.likes.validate()?;
         self.pins.validate()?;
+        if self.listening_history.len() > 1_000 {
+            return Err(StoreError::BackupInvalid);
+        }
         for row in &self.listening_history {
-            if row.started < 0
-                || row.playlist_id.is_empty()
-                || !matches!(row.playlist_kind.as_str(), "local" | "source" | "station")
+            if row.started < 0 {
+                return Err(StoreError::BackupInvalid);
+            }
+            match row.playlist_kind.as_str() {
+                "local" => {
+                    if !row.provider.is_empty()
+                        || !row.profile_id.is_empty()
+                        || !row.platform.is_empty()
+                        || row.playlist_id.parse::<i64>().is_err()
+                    {
+                        return Err(StoreError::BackupInvalid);
+                    }
+                }
+                "source" | "station" => {
+                    if row.provider.is_empty() || row.platform != row.provider {
+                        return Err(StoreError::BackupInvalid);
+                    }
+                }
+                _ => return Err(StoreError::BackupInvalid),
+            }
+            let stream = matches!(row.source_kind.as_str(), "stream" | "download");
+            if (stream && row.source_provider.is_empty())
+                || (!stream && !row.source_provider.is_empty())
                 || !matches!(
                     row.source_kind.as_str(),
                     "local" | "soloist" | "stream" | "link" | "cache" | "download"
@@ -1900,22 +2150,56 @@ impl Sections {
             {
                 return Err(StoreError::BackupInvalid);
             }
+            serde_json::from_str::<PlaylistTrack>(&row.track)
+                .map_err(|_| StoreError::BackupInvalid)?;
+            if let Some(details) = &row.sound_details {
+                serde_json::from_str::<SoundDetails>(details)
+                    .map_err(|_| StoreError::BackupInvalid)?;
+            }
         }
+        if self.video_history.len() > 512 {
+            return Err(StoreError::BackupInvalid);
+        }
+        let mut video_keys = HashSet::new();
         for row in &self.video_history {
             decode_file_key(&row.file_key)?;
-            if row.position_ms <= 0 || row.saved_at_ms < 0 {
+            if row.position_ms <= 0
+                || row.saved_at_ms < 0
+                || !video_keys.insert(row.file_key.as_str())
+            {
                 return Err(StoreError::BackupInvalid);
             }
         }
+        let mut smart_ids = HashSet::new();
         for row in &self.smart_playlists {
-            if row.name.trim().is_empty() || row.rules_version < 1 {
+            if row.name.trim().is_empty()
+                || row.rules_version != 1
+                || (row.source_id > 0 && !smart_ids.insert(row.source_id))
+            {
                 return Err(StoreError::BackupInvalid);
             }
-            serde_json::from_str::<Value>(&row.rules).map_err(|_| StoreError::BackupInvalid)?;
+            serde_json::from_str::<SmartPlaylistRules>(&row.rules)
+                .map_err(|_| StoreError::BackupInvalid)?;
         }
         self.space.validate()?;
+        let mut identities = HashSet::new();
         for row in &self.recommendation_reactions {
-            if !matches!(row.reaction.as_str(), "more" | "hide") {
+            if !matches!(row.reaction.as_str(), "more" | "hide")
+                || !identities.insert(row.identity.as_str())
+                || serde_json::from_str::<LikeIdentity>(&row.identity).is_err()
+                || row
+                    .artist
+                    .as_ref()
+                    .is_some_and(|artist| row.reaction != "more" || artist.trim().is_empty())
+                || row
+                    .track_title
+                    .as_ref()
+                    .is_some_and(|title| row.reaction != "hide" || title.trim().is_empty())
+                || row
+                    .track_artist
+                    .as_ref()
+                    .is_some_and(|artist| row.reaction != "hide" || artist.trim().is_empty())
+            {
                 return Err(StoreError::BackupInvalid);
             }
         }
@@ -1963,13 +2247,7 @@ impl SettingsSection {
         if let Some(payload) = &self.mini_player {
             let geometry: MiniPlayerGeometry =
                 serde_json::from_str(payload).map_err(|_| StoreError::BackupInvalid)?;
-            if !geometry.width.is_finite()
-                || !geometry.height.is_finite()
-                || geometry.width <= 0.
-                || geometry.height <= 0.
-            {
-                return Err(StoreError::BackupInvalid);
-            }
+            geometry.validate().map_err(|_| StoreError::BackupInvalid)?;
         }
         if let Some(payload) = &self.sound_preferences {
             let preferences: SoundPreferences =
@@ -1998,10 +2276,13 @@ impl SettingsSection {
             }
         }
         if let Some(antislop) = &self.antislop {
+            let mut ids = HashSet::new();
             for track in &antislop.tracks {
                 if track.track_id.is_empty()
+                    || track.track_id.len() > 20
                     || !track.track_id.bytes().all(|byte| byte.is_ascii_digit())
                     || track.track_id.bytes().all(|byte| byte == b'0')
+                    || !ids.insert(track.track_id.as_str())
                 {
                     return Err(StoreError::BackupInvalid);
                 }
@@ -2063,6 +2344,7 @@ impl AppearanceRow {
 impl PlaylistsSection {
     fn validate(&self) -> Result<()> {
         let mut ids = HashSet::new();
+        let mut folders = HashSet::new();
         for playlist in &self.playlists {
             if playlist.source_id <= 0
                 || !ids.insert(playlist.source_id)
@@ -2072,12 +2354,14 @@ impl PlaylistsSection {
                 return Err(StoreError::BackupInvalid);
             }
             if let Some(folder) = &playlist.folder
-                && folder.is_empty()
+                && (folder.is_empty() || !folders.insert(folder.as_str()))
             {
                 return Err(StoreError::BackupInvalid);
             }
+            let mut ordinals = HashSet::new();
             for track in &playlist.tracks {
                 if track.ordinal < 0
+                    || !ordinals.insert(track.ordinal)
                     || track.path.is_empty()
                     || track.added.is_empty()
                     || track.duration.is_some_and(|duration| duration <= 0)
@@ -2092,16 +2376,35 @@ impl PlaylistsSection {
 
 impl LikesSection {
     fn validate(&self) -> Result<()> {
+        let mut favorites = HashSet::new();
         for row in &self.favorites {
-            if !matches!(row.kind.as_str(), "local" | "guest" | "account")
+            let scope_ok = match row.kind.as_str() {
+                "local" => row.provider.is_empty() && row.profile_id.is_empty(),
+                "guest" => !row.provider.is_empty() && row.profile_id.is_empty(),
+                "account" => !row.provider.is_empty() && !row.profile_id.is_empty(),
+                _ => false,
+            };
+            if !scope_ok
                 || row.track_id.is_empty()
+                || !favorites.insert((
+                    row.kind.as_str(),
+                    row.provider.as_str(),
+                    row.profile_id.as_str(),
+                    row.track_id.as_str(),
+                ))
             {
                 return Err(StoreError::BackupInvalid);
             }
         }
+        let mut identities = HashSet::new();
         for row in &self.local {
-            serde_json::from_str::<Value>(&row.identity).map_err(|_| StoreError::BackupInvalid)?;
-            serde_json::from_str::<Value>(&row.payload).map_err(|_| StoreError::BackupInvalid)?;
+            if !identities.insert(row.identity.as_str()) {
+                return Err(StoreError::BackupInvalid);
+            }
+            serde_json::from_str::<LikeIdentity>(&row.identity)
+                .map_err(|_| StoreError::BackupInvalid)?;
+            serde_json::from_str::<PlaylistTrack>(&row.payload)
+                .map_err(|_| StoreError::BackupInvalid)?;
         }
         Ok(())
     }
@@ -2109,12 +2412,32 @@ impl LikesSection {
 
 impl PinsSection {
     fn validate(&self) -> Result<()> {
+        let mut keys = HashSet::new();
         for row in &self.pins {
+            let scope_ok = if row.provider.is_empty() {
+                row.kind == "playlist"
+                    && row.local_playlist_id.is_some()
+                    && row.title.is_none()
+                    && row.object_id.parse::<i64>().is_ok()
+            } else {
+                row.local_playlist_id.is_none()
+                    && row
+                        .title
+                        .as_ref()
+                        .is_some_and(|title| !title.trim().is_empty())
+            };
             if !matches!(
                 row.kind.as_str(),
                 "playlist" | "album" | "artist" | "station"
             ) || row.object_id.is_empty()
                 || row.position < 0
+                || !scope_ok
+                || !keys.insert((
+                    row.kind.as_str(),
+                    row.provider.as_str(),
+                    row.profile_id.as_str(),
+                    row.object_id.as_str(),
+                ))
             {
                 return Err(StoreError::BackupInvalid);
             }
@@ -2125,11 +2448,18 @@ impl PinsSection {
 
 impl SpaceSection {
     fn validate(&self) -> Result<()> {
+        let mut keys = HashSet::new();
         for row in &self.views {
             let kind =
                 space_view::SpaceKind::parse(&row.scope_kind).ok_or(StoreError::BackupInvalid)?;
             if !space_view::valid_key(kind, &row.provider, &row.profile_id)
                 || !space_view::valid_tab(&row.tab)
+                || !keys.insert((
+                    row.scope_kind.as_str(),
+                    row.provider.as_str(),
+                    row.profile_id.as_str(),
+                    row.tab.as_str(),
+                ))
             {
                 return Err(StoreError::BackupInvalid);
             }
@@ -2223,11 +2553,27 @@ fn compare_settings(
             false,
         );
     }
-    compare(
-        incoming.antislop.is_some(),
-        incoming.antislop == existing.antislop,
-        existing.antislop.is_some(),
-    );
+    if let Some(incoming) = &incoming.antislop {
+        total += 1 + incoming.tracks.len() as u64;
+        if let Some(current) = &existing.antislop {
+            if current.enabled == incoming.enabled {
+                duplicates += 1;
+            } else {
+                conflicts += 1;
+            }
+            for track in &incoming.tracks {
+                match current
+                    .tracks
+                    .iter()
+                    .find(|item| item.track_id == track.track_id)
+                {
+                    Some(current) if current == track => duplicates += 1,
+                    Some(_) => conflicts += 1,
+                    None => {}
+                }
+            }
+        }
+    }
     BackupSectionPreview::fresh("settings", total, duplicates, conflicts)
 }
 
@@ -2513,6 +2859,9 @@ fn run_cli(arguments: &[String]) -> Result<String> {
     }
     let command = command.ok_or(StoreError::BackupUnsupported)?;
     let path = path.ok_or(StoreError::BackupUnsupported)?;
+    if replace && command == "export" {
+        return Err(StoreError::BackupUnsupported);
+    }
     let directory = match profile {
         Some(directory) => std::path::PathBuf::from(directory),
         None => Store::profile_directory()?,
@@ -2529,7 +2878,11 @@ fn run_cli(arguments: &[String]) -> Result<String> {
         }
         "preview" => {
             let bytes = read_backup_file(Path::new(&path))?;
-            let preview = store.preview_profile_backup(&bytes)?;
+            let preview = if replace {
+                store.preview_profile_backup_with(&bytes, ImportPolicy::Replace)?
+            } else {
+                store.preview_profile_backup(&bytes)?
+            };
             let response = json!({
                 "format_version": preview.format_version,
                 "schema_version": preview.schema_version,
@@ -2605,6 +2958,20 @@ mod tests {
             .unwrap();
     }
 
+    fn track_json(id: &str) -> String {
+        format!(
+            r#"{{"id":"{id}","title":"Track","artist":"Artist","album":null,"artwork":null,"added":null,"duration":210,"media":null}}"#
+        )
+    }
+
+    fn sound_json() -> &'static str {
+        r#"{"quality":null,"time_to_sound_ms":null,"reason":null}"#
+    }
+
+    fn smart_rules() -> &'static str {
+        r#"{"source":"any","artist":null,"history":"any","liked":"any"}"#
+    }
+
     fn sample_profile(store: &Store, track: &Path) -> i64 {
         let connection = store.connect().unwrap();
         let folder = track.parent().unwrap();
@@ -2619,9 +2986,8 @@ mod tests {
         connection
             .execute(
                 "INSERT INTO liked_local_record (identity, payload)
-                 VALUES ('{\"provider\":null,\"profile\":null,\"id\":\"file\"}',
-                         '{\"liked\":true}')",
-                [],
+                 VALUES ('{\"provider\":null,\"profile\":null,\"id\":\"file\"}', ?1)",
+                [track_json("file")],
             )
             .unwrap();
         connection
@@ -2629,8 +2995,8 @@ mod tests {
                 "INSERT INTO pinned_object
                     (kind, provider, profile_id, object_id, local_playlist_id, title, artwork, link,
                      position)
-                 VALUES ('playlist', '', '', 'local-mix', ?1, NULL, NULL, NULL, 0)",
-                [playlist],
+                 VALUES ('playlist', '', '', ?1, ?2, NULL, NULL, NULL, 0)",
+                params![playlist.to_string(), playlist],
             )
             .unwrap();
         connection
@@ -2647,9 +3013,8 @@ mod tests {
                 "INSERT INTO listening_history
                     (started, playlist_kind, provider, profile_id, playlist_id, platform,
                      source_kind, source_provider, track, sound_details)
-                 VALUES (1700000000, 'local', '', '', 'local-mix', '', 'local', '',
-                         '{\"id\":\"first\"}', NULL)",
-                [],
+                 VALUES (1700000000, 'local', '', '', ?1, '', 'local', '', ?2, NULL)",
+                params![playlist.to_string(), track_json("first")],
             )
             .unwrap();
         connection
@@ -2658,8 +3023,8 @@ mod tests {
                     (started, playlist_kind, provider, profile_id, playlist_id, platform,
                      source_kind, source_provider, track, sound_details)
                  VALUES (1700000100, 'source', 'spotify', 'listener', 'playlist-1', 'spotify',
-                         'stream', 'spotify', '{\"id\":\"second\"}', '{\"bitrate\":320}')",
-                [],
+                         'stream', 'spotify', ?1, ?2)",
+                params![track_json("second"), sound_json()],
             )
             .unwrap();
         let key = [7u8; 32];
@@ -2685,7 +3050,7 @@ mod tests {
             .unwrap();
         connection
             .execute(
-                "INSERT INTO workspace_route (id, payload) VALUES (1, 'library')",
+                "INSERT INTO workspace_route (id, payload) VALUES (1, '\"Home\"')",
                 [],
             )
             .unwrap();
@@ -2756,8 +3121,8 @@ mod tests {
         connection
             .execute(
                 "INSERT INTO smart_playlist (name, rules_version, rules)
-                 VALUES ('Favourites', 1, '{\"source\":\"all\"}')",
-                [],
+                 VALUES ('Favourites', 1, ?1)",
+                [smart_rules()],
             )
             .unwrap();
         connection
@@ -2846,7 +3211,7 @@ mod tests {
         fs::write(&first, b"audio").unwrap();
         fs::write(&second, b"audio").unwrap();
         let source_connection = source.connect().unwrap();
-        insert_playlist(&source_connection, "Shared", &first, "Shared", None);
+        let source_shared = insert_playlist(&source_connection, "Shared", &first, "Shared", None);
         insert_playlist(
             &source_connection,
             "Changed",
@@ -2859,8 +3224,25 @@ mod tests {
                 "INSERT INTO pinned_object
                     (kind, provider, profile_id, object_id, local_playlist_id, title, artwork, link,
                      position)
-                 VALUES ('playlist', '', '', 'source-shared', 1, NULL, NULL, NULL, 0)",
-                [],
+                 VALUES ('playlist', '', '', ?1, ?2, NULL, NULL, NULL, 0)",
+                params![source_shared.to_string(), source_shared],
+            )
+            .unwrap();
+        source_connection
+            .execute(
+                "INSERT INTO listening_history
+                    (started, playlist_kind, provider, profile_id, playlist_id, platform,
+                     source_kind, source_provider, track, sound_details)
+                 VALUES (1700000000, 'local', '', '', ?1, '', 'local', '', ?2, NULL)",
+                params![source_shared.to_string(), track_json("first")],
+            )
+            .unwrap();
+        source_connection
+            .execute(
+                "INSERT INTO workspace_route (id, payload) VALUES (1, ?1)",
+                [format!(
+                    r#"{{"Playlist":{{"key":{{"Local":{source_shared}}},"name":"Shared","artwork":null,"link":null}}}}"#
+                )],
             )
             .unwrap();
         let bytes = source.export_profile_backup().unwrap();
@@ -2904,14 +3286,30 @@ mod tests {
             )
             .unwrap();
         assert_eq!(title, "Target version");
-        let pinned: i64 = target_connection
+        let (pinned, object): (i64, String) = target_connection
             .query_row(
-                "SELECT local_playlist_id FROM pinned_object WHERE object_id = 'source-shared'",
+                "SELECT local_playlist_id, object_id FROM pinned_object",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(pinned, shared);
+        assert_eq!(object, shared.to_string());
+        let history: String = target_connection
+            .query_row("SELECT playlist_id FROM listening_history", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(history, shared.to_string());
+        let route: String = target_connection
+            .query_row(
+                "SELECT payload FROM workspace_route WHERE id = 1",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(pinned, shared);
+        assert!(route.contains(&format!(r#""Local":{shared}"#)));
+        assert!(!route.contains(&format!(r#""Local":{source_shared}"#)));
     }
 
     #[test]
@@ -2984,23 +3382,20 @@ mod tests {
         fs::write(&track, b"audio").unwrap();
         sample_profile(&source, &track);
         let bytes = source.export_profile_backup().unwrap();
-        let mut value: Value = serde_json::from_slice(&bytes).unwrap();
-        let playlists = value["sections"]["playlists"]["playlists"]
-            .as_array_mut()
-            .unwrap();
-        let tracks = playlists[0]["tracks"].as_array_mut().unwrap();
-        let mut duplicate = tracks[0].clone();
-        duplicate["title"] = json!("Duplicate ordinal");
-        tracks.push(duplicate);
-        let sealed = reseal(value);
 
         let target = Store::open(directory.path().join("target")).unwrap();
         let connection = target.connect().unwrap();
         insert_playlist(&connection, "Existing", &track, "Existing", None);
+        connection
+            .execute_batch(
+                "CREATE TRIGGER backup_failure BEFORE INSERT ON favorite_track
+                 BEGIN SELECT RAISE(ABORT, 'forced'); END;",
+            )
+            .unwrap();
         let before = read_sections(&connection).unwrap();
         assert!(
             target
-                .import_profile_backup(&sealed, ImportPolicy::Replace)
+                .import_profile_backup(&bytes, ImportPolicy::Replace)
                 .is_err()
         );
         assert_eq!(read_sections(&connection).unwrap(), before);
@@ -3191,6 +3586,238 @@ mod tests {
             .optional()
             .unwrap();
         assert_eq!(selection, None);
+    }
+
+    #[test]
+    fn a_reordered_archive_with_a_valid_digest_is_accepted() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = Store::open(directory.path().join("source")).unwrap();
+        let track = directory.path().join("first.flac");
+        fs::write(&track, b"audio").unwrap();
+        sample_profile(&source, &track);
+        let bytes = source.export_profile_backup().unwrap();
+        let value: Value = serde_json::from_slice(&bytes).unwrap();
+        let sealed = reseal(reorder(&value));
+        let target = Store::open(directory.path().join("target")).unwrap();
+        assert!(target.preview_profile_backup(&sealed).is_ok());
+    }
+
+    #[test]
+    fn invalid_domain_payloads_are_rejected_before_the_transaction() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = Store::open(directory.path().join("source")).unwrap();
+        let track = directory.path().join("first.flac");
+        fs::write(&track, b"audio").unwrap();
+        sample_profile(&source, &track);
+        let bytes = source.export_profile_backup().unwrap();
+        let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+        value["sections"]["listening_history"][0]["track"] = json!("not-json");
+        let sealed = reseal(value);
+        let target = Store::open(directory.path().join("target")).unwrap();
+        assert!(matches!(
+            target.preview_profile_backup(&sealed),
+            Err(StoreError::BackupInvalid)
+        ));
+        assert!(matches!(
+            target.import_profile_backup(&sealed, ImportPolicy::Replace),
+            Err(StoreError::BackupInvalid)
+        ));
+        let total: i64 = target
+            .connect()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM local_playlist", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(total, 0);
+    }
+
+    #[test]
+    fn an_antislop_id_outside_the_schema_is_rejected() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = Store::open(directory.path().join("source")).unwrap();
+        let connection = source.connect().unwrap();
+        connection
+            .execute(
+                "INSERT INTO antislop_setting (singleton, enabled) VALUES (1, 1)",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO antislop_track (track_id, title, artist, restored)
+                 VALUES ('12345', 'Title', 'Artist', 0)",
+                [],
+            )
+            .unwrap();
+        let bytes = source.export_profile_backup().unwrap();
+        let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+        value["sections"]["settings"]["antislop"]["tracks"][0]["track_id"] =
+            json!("123456789012345678901");
+        let sealed = reseal(value);
+        let target = Store::open(directory.path().join("target")).unwrap();
+        assert!(matches!(
+            target.preview_profile_backup(&sealed),
+            Err(StoreError::BackupInvalid)
+        ));
+    }
+
+    #[test]
+    fn unsafe_local_paths_are_not_probed() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = Store::open(directory.path().join("source")).unwrap();
+        let connection = source.connect().unwrap();
+        insert_playlist(
+            &connection,
+            "Network",
+            Path::new(r"\\server\share\track.flac"),
+            "Network",
+            None,
+        );
+        insert_playlist(
+            &connection,
+            "Device",
+            Path::new(r"\\.\pipe\mediadeka"),
+            "Device",
+            None,
+        );
+        let bytes = source.export_profile_backup().unwrap();
+        let target = Store::open(directory.path().join("target")).unwrap();
+        let preview = target.preview_profile_backup(&bytes).unwrap();
+        assert!(
+            preview
+                .warnings
+                .contains(&BackupWarning::MissingLocalFiles(2))
+        );
+    }
+
+    #[test]
+    fn a_connected_account_is_reported_before_replace() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = Store::open(directory.path().join("source")).unwrap();
+        let bytes = source.export_profile_backup().unwrap();
+        let target = Store::open(directory.path().join("target")).unwrap();
+        target
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO account
+                    (provider, profile_id, display_name, capabilities, credential_ref)
+                 VALUES ('spotify', 'listener', 'Listener', '{}', 'REF')",
+                [],
+            )
+            .unwrap();
+        target
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO account_source (provider, profile_id) VALUES ('spotify', 'listener')",
+                [],
+            )
+            .unwrap();
+        let preview = target
+            .preview_profile_backup_with(&bytes, ImportPolicy::Replace)
+            .unwrap();
+        assert!(
+            preview
+                .warnings
+                .contains(&BackupWarning::ConnectedAccountsAffected(1))
+        );
+    }
+
+    #[test]
+    fn a_route_to_a_missing_playlist_is_skipped_in_merge() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = Store::open(directory.path().join("source")).unwrap();
+        let track = directory.path().join("first.flac");
+        fs::write(&track, b"audio").unwrap();
+        let source_connection = source.connect().unwrap();
+        let playlist = insert_playlist(&source_connection, "Changed", &track, "Source", None);
+        source_connection
+            .execute(
+                "INSERT INTO workspace_route (id, payload) VALUES (1, ?1)",
+                [format!(
+                    r#"{{"Playlist":{{"key":{{"Local":{playlist}}},"name":"Changed","artwork":null,"link":null}}}}"#
+                )],
+            )
+            .unwrap();
+        let bytes = source.export_profile_backup().unwrap();
+        let target = Store::open(directory.path().join("target")).unwrap();
+        let connection = target.connect().unwrap();
+        insert_playlist(&connection, "Changed", &track, "Target", None);
+        let report = target
+            .import_profile_backup(&bytes, ImportPolicy::Merge)
+            .unwrap();
+        let settings = report
+            .sections
+            .iter()
+            .find(|section| section.name == "settings")
+            .unwrap();
+        assert_eq!(settings.skipped, 1);
+        let route: Option<String> = connection
+            .query_row(
+                "SELECT payload FROM workspace_route WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(route, None);
+    }
+
+    #[test]
+    fn replace_preserves_smart_playlist_ids_for_restored_routes() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = Store::open(directory.path().join("source")).unwrap();
+        let connection = source.connect().unwrap();
+        connection
+            .execute(
+                "INSERT INTO smart_playlist (name, rules_version, rules) VALUES ('Favourites', 1, ?1)",
+                [smart_rules()],
+            )
+            .unwrap();
+        let id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO workspace_route (id, payload) VALUES (1, ?1)",
+                [format!(r#"{{"SmartPlaylist":{id}}}"#)],
+            )
+            .unwrap();
+        let bytes = source.export_profile_backup().unwrap();
+        let target = Store::open(directory.path().join("target")).unwrap();
+        target
+            .import_profile_backup(&bytes, ImportPolicy::Replace)
+            .unwrap();
+        let restored: i64 = target
+            .connect()
+            .unwrap()
+            .query_row("SELECT id FROM smart_playlist", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(restored, id);
+        let route: String = target
+            .connect()
+            .unwrap()
+            .query_row(
+                "SELECT payload FROM workspace_route WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(route, format!(r#"{{"SmartPlaylist":{id}}}"#));
+    }
+
+    fn reorder(value: &Value) -> Value {
+        match value {
+            Value::Object(map) => {
+                let mut items: Vec<(&String, &Value)> = map.iter().collect();
+                items.reverse();
+                let mut reversed = serde_json::Map::new();
+                for (key, value) in items {
+                    reversed.insert(key.clone(), reorder(value));
+                }
+                Value::Object(reversed)
+            }
+            Value::Array(items) => Value::Array(items.iter().map(reorder).collect()),
+            other => other.clone(),
+        }
     }
 
     fn reseal(mut value: Value) -> Vec<u8> {

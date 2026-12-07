@@ -64,10 +64,17 @@ Status: Proposed. Требует подтверждения MAIN LEAD как г�
 | Класс | Данные | Правило |
 | --- | --- | --- |
 | Секреты | OAuth refresh/access, cookies, API keys, vault, пароли target | Никогда не синхронизировать; вход и target credentials на каждом устройстве |
-| Синхронизируемые | локальные плейлисты и папки, smart playlists, лайки local/account, закрепления, `space_view`/`space_selection`, настройки без device-local ключей, журнал прослушивания, позиции видео | Append-only журнал и доменные таблицы |
-| Локальные | пути файлов, локальная медиатека, output device, окно, mini-player geometry, display ids, очередь и позиция | Не синхронизировать |
+| Синхронизируемые | локальные плейлисты и папки, smart playlists, лайки local/account, закрепления, `space_view`/`space_selection`, настройки без device-local ключей, журнал прослушивания | Append-only журнал и доменные таблицы |
+| Локальные | пути файлов, локальная медиатека, output device, окно, mini-player geometry, display ids, очередь и позиция, позиции локального видео | Не синхронизировать |
 | Производные | `music_snapshot`, `home_cache`, каталог, обложки, lyrics, genius, статистика, аудиокэш | Пересобрать локально |
 | Площадочные | Spotify/Jellyfin лайки и плейлисты | Источник истины — площадка; только через её API |
+
+Снимок для sync строится не тем же payload, что backup: `SyncProjection`
+исключает локальные пути, `local_playlist_folder`, `mini_player_geometry`,
+identity локальных файлов и device-local ключи настроек. Backup остаётся
+полной пользовательской копией и может содержать пути. Локальные лайки с
+path-based identity не синхронизируются до появления контентного id; это
+явное ограничение MVP.
 
 `space_view` синхронизируется; `space_selection` синхронизируется как
 подсказка, но профильный выбор без действующей привязки на устройстве
@@ -80,11 +87,20 @@ Status: Proposed. Требует подтверждения MAIN LEAD как г�
 CREATE TABLE sync_device (
     device_id TEXT PRIMARY KEY NOT NULL,
     name TEXT NOT NULL,
-    public_key BLOB NOT NULL,
+    signing_public_key BLOB NOT NULL,
+    agreement_public_key BLOB NOT NULL,
     created_at_ms INTEGER NOT NULL,
     last_seen_at_ms INTEGER,
     revoked_at_ms INTEGER,
     epoch INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE sync_identity (
+    entity TEXT NOT NULL,
+    local_id TEXT NOT NULL,
+    sync_id TEXT NOT NULL,
+    PRIMARY KEY (entity, local_id),
+    UNIQUE (entity, sync_id)
 ) STRICT;
 ```
 
@@ -92,6 +108,10 @@ CREATE TABLE sync_device (
   хранится в профиле.
 - Ключ подписи Ed25519 и ключ согласования X25519 создаются на устройстве;
   приватные ключи — только в vault, публичные — в `sync_device`.
+- `sync_id` — стабильный ULID сущности, создаётся при первом включении sync.
+  Локальные AUTOINCREMENT id и path-based identity не попадают в `sync_op`;
+  `sync_identity` связывает их с `sync_id`. Локальные плейлисты, закрепления,
+  smart playlists и папки получают `sync_id` при первом sync.
 - Имя устройства задаёт пользователь; отображаемое имя не является ключом.
 - `epoch` — поколение мастер-ключа; отзыв устройства повышает его.
 
@@ -126,6 +146,13 @@ CREATE TABLE sync_device (
   в открытом виде.
 - Повторная доставка идемпотентна по `op_id`; старые `seq`/`epoch`
   игнорируются.
+- Пакет ограничен по размеру и количеству ops; превышение отклоняется без
+  применения. Код сопряжения ограничен по времени и числу попыток; при
+  превышении устройство требует новый код.
+- Метаданные минимизируются, а размеры пакетов выравниваются, чтобы target не
+  раскрывал точное число треков по длине объекта.
+- Резервная копия профиля не шифруется и не является sync-объектом; её
+  хранение — ответственность пользователя.
 
 ### 6. Версионирование и журнал изменений
 
@@ -137,18 +164,30 @@ CREATE TABLE sync_op (
     entity TEXT NOT NULL,
     entity_id TEXT NOT NULL,
     kind TEXT NOT NULL,
-    payload TEXT NOT NULL,
+    payload BLOB NOT NULL,
+    epoch INTEGER NOT NULL,
     lamport INTEGER NOT NULL,
     created_at_ms INTEGER NOT NULL,
     UNIQUE (device_id, seq)
 ) STRICT;
+CREATE INDEX sync_op_entity ON sync_op (entity, entity_id, lamport);
 
 CREATE TABLE sync_cursor (
-    scope TEXT PRIMARY KEY NOT NULL,
     device_id TEXT NOT NULL,
+    scope TEXT NOT NULL,
     applied_seq INTEGER NOT NULL,
     lamport INTEGER NOT NULL,
-    updated_at_ms INTEGER NOT NULL
+    updated_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (device_id, scope)
+) STRICT;
+
+CREATE TABLE sync_version (
+    entity TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    lamport INTEGER NOT NULL,
+    device_id TEXT NOT NULL,
+    updated_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (entity, entity_id)
 ) STRICT;
 
 CREATE TABLE sync_tombstone (
@@ -159,29 +198,49 @@ CREATE TABLE sync_tombstone (
     device_id TEXT NOT NULL,
     PRIMARY KEY (entity, entity_id)
 ) STRICT;
+
+CREATE TABLE sync_ack (
+    device_id TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    applied_seq INTEGER NOT NULL,
+    lamport INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (device_id, scope)
+) STRICT;
 ```
+
+`payload` — BLOB с ciphertext. `epoch` обязателен, потому что пакет
+отозванного поколения нельзя применять даже при валидной подписи. `sync_ack`
+хранится в зашифрованном реестре target и определяет horizon для compaction.
+Доменные singleton-таблицы не получают колонку `lamport`: версия сущности
+живёт в `sync_version`, а локальная таблица — проекция. Порядок состава
+плейлиста переносится fractional-index строкой в payload; локальный
+`ordinal` пересчитывается.
 
 - `seq` монотонен на устройстве; `lamport` задаёт детерминированный порядок.
 - Применение ops и обновление курсора — одна транзакция `Immediate`.
-- Tombstone хранится не менее 90 дней или до подтверждения всеми активными
-  устройствами; compaction выполняется только по этому условию.
-- Начальная синхронизация — снимок доменных таблиц, затем ops. Снимок
-  строится тем же кодом, что и резервная копия, без секретов и device-local
-  ключей.
+- Tombstone хранится не менее 90 дней и удаляется только при подтверждении
+  всеми активными устройствами через `sync_ack`.
+- Начальная синхронизация — `SyncProjection`, затем ops. `SyncProjection`
+  исключает пути, папки, device-local настройки и path-based identity; это не
+  сериализация backup.
+- Target хранит подписанный манифест с монотонным `generation` и `epoch`.
+  Устройство сравнивает манифест со своим последним значением; уменьшение
+  `generation` или `epoch` считается rollback и требует подтверждения.
 
 ### 7. Разрешение конфликтов
 
 | Сущность | Правило |
 | --- | --- |
-| История прослушивания | Union по `play_id`; дубликат игнорируется |
-| Статистика | Не синхронизируется; пересчитывается из истории |
+| История прослушивания | Union по `play_id`; дубликат игнорируется. `play_id` добавляется в `listening_history` отдельной миграцией и бэкфиллится |
+| Статистика | Не синхронизируется; отдельные агрегаты, пересчёт — вне MVP |
 | Лайк | LWW по `(target, profile)`; площадка — источник истины; локальный intent отдельно |
 | Плейлист (метаданные) | LWW по `lamport`, tie-break `device_id`; удаление — tombstone |
 | Состав плейлиста | Add/remove ops; remove-wins до нового add с большим `lamport`; порядок — fractional index |
 | Smart playlist | LWW по правилам; состав производный |
-| Настройки | LWW по ключу; device-local ключи исключены |
+| Настройки | LWW по ключу через `sync_version`; device-local ключи исключены |
 | `space_view`/pins | LWW; допустимо локальное переопределение |
-| Видео-позиция | LWW по `saved_at_ms`, tie-break `lamport`/`device_id` |
+| Видео-позиция | В MVP не синхронизируется: `file_key` зависит от пути, mtime и размера. Контентный id — отдельная задача |
 | Очередь/позиция | Не синхронизируется; отдельный playback handoff |
 
 Destructive-конфликт (удаление плейлиста, массовое удаление) не применяется
@@ -213,9 +272,11 @@ Destructive-конфликт (удаление плейлиста, массов�
 
 - Появляется второй контур хранения и журнал ops; доменные таблицы остаются
   источником истины для чтения.
-- Нужны миграции под `sync_device`, `sync_op`, `sync_cursor`,
-  `sync_tombstone`; номера 73–76 предлагаются и требуют подтверждения MAIN LEAD
-  в реестре `persistence/database.md`.
+- Нужны миграции под `sync_device`, `sync_identity`, `sync_op`,
+  `sync_cursor`, `sync_version`, `sync_tombstone`, `sync_ack`, плюс
+  `play_id` в `listening_history`. Диапазон 73–79 предлагается; точный список
+  и владелец подтверждаются MAIN LEAD в реестре `persistence/database.md`.
+  Четырёх миграций недостаточно.
 - Android требует локальной БД до подключения; desktop не ждёт Android.
 - E2EE и отзыв устройства добавляют криптографические зависимости; до
   реализации нужен технический аудит крейтов и проверка на Rust 1.100.
@@ -234,7 +295,8 @@ Destructive-конфликт (удаление плейлиста, массов�
 
 ## Open questions
 
-1. Подтверждение MAIN LEAD: номера миграций 73–76 и владелец таблиц sync.
+1. Подтверждение MAIN LEAD: диапазон миграций 73–79, владелец таблиц sync и
+   порядок `play_id` в `listening_history`.
 2. Выбор target-адаптера MVP: WebDAV или S3-совместимый. Требуется техническое
    сравнение крейтов и лицензионный вопрос владельцу.
 3. Нужен ли LAN-транспорт в MVP TIM-102 или достаточно target-адаптера.
