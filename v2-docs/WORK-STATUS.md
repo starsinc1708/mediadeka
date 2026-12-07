@@ -104,14 +104,12 @@ Windows x64.
 | Home | `cargo test --locked --features capture --lib ui::home` | 8 passed |
 | Collections | `cargo test --locked --features capture --lib ui::music::collections` | 33 passed, 1 ignored |
 | Workspace | `cargo test --locked --features capture --lib ui::workspace` | 22 passed, 5 ignored |
-| Библиотечные тесты | `cargo test --locked --features capture --lib` | **1004 passed, 164 ignored** |
+| Библиотечные тесты | `cargo test --locked --features capture --lib` | **1009 passed, 164 ignored** |
 | Xtask | `cargo test --locked -p xtask` | 4 passed |
 | Capture-бинарник | `cargo build --locked --features capture --example capture-window` | pass |
-| Нативный сценарий | `capture-window --home ... combined-1920` | PASS: 1920×1080, 800×400, 800×400@150% |
+| Нативный сценарий | `capture-window --home ... combined-1920` | PARTIAL: кадры 1920/800/800@150 и A11y; provenance `binaryNotOlderThanCommit=false` |
 | Нативный сценарий | `capture-window --library-stage4 ... wide` | PASS: 1920×1080 и 800×400, 5 источников |
-| Docs/comments | `cargo xtask quality --docs --comments` | 86 документов, новых комментариев нет |
-| Architecture/GUI | `cargo xtask quality --architecture --legacy --gui` | pass |
-| Security | `cargo xtask quality --security` | pass; serde_json обновлён до 1.0.157 (RUSTSEC-2026-0649) |
+| Docs/comments | `cargo xtask quality --docs --comments --architecture --legacy --gui --security` | pass |
 | Diff hygiene | `git diff --check` | pass |
 
 Коммиты волны: `e691713e` (переключатель и режимы), `cdd3d2a1` (тесты
