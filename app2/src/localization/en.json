@@ -1200,6 +1200,8 @@
   "search.local": "Searching your library…",
   "search.music": "Search music",
   "search.opening-link": "Opening link…",
+  "search.palette-hint": "↑↓ select · Enter open · Esc close",
+  "search.palette-searching": "Searching your library…",
   "search.recent": "Recent searches",
   "search.refreshing": "Refreshing results…",
   "search.scope-hint": "Search your library by title, or open a public music link.",

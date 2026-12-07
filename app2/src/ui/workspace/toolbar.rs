@@ -79,7 +79,8 @@ impl MainView {
                     .max_w(px(search_width))
                     .capture_key_down(cx.listener(Self::on_search_suggestion_key))
                     .child(search)
-                    .children(self.search_suggestions(window, material, cx)),
+                    .children(self.search_suggestions(window, material, cx))
+                    .children(self.palette_results(window, material, cx)),
             )
             .child(
                 div()
