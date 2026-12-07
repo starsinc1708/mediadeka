@@ -624,8 +624,9 @@ audio analysis (`media.madok-wave`) — 70, search — 71, video — 72.
   ошибка порядка DROP/RENAME ломает существующие привязки.
 - Глобальное объединение записей может скрыть легитимно разные версии, если
   маркеры версии неполны.
-- Supplementary data MusicBrainz нельзя использовать коммерчески без лицензии;
-  граница core/supplementary в полях API не проверена.
+- Использование supplementary data MusicBrainz — `OWNER_REVIEW_REQUIRED`;
+  применимые условия проверяет владелец. Граница core/supplementary в полях
+  API не проверена.
 
 ## Verification
 

@@ -43,20 +43,25 @@ related:
 
 ## Что подготовлено
 
-| Документ | Содержание | Решение |
+| Документ | Содержание | Техническое решение |
 | --- | --- | --- |
-| [recording-recognition.md](recording-recognition.md) | Chromaprint/AcoustID, audfprint, Dejavu, Panako/Olaf, chromaprint-next, audiofp; лицензии, API, приватность, прототип | GO локальный fingerprint; условный GO AcoustID; NO-GO автоподтверждение |
-| [musicscope-composition.md](musicscope-composition.md) | именованные `ScopeSet`, существующая проекция, правила дубликатов, UX, миграция `space_view` | GO именованные наборы; NO-GO каноническая library table и автослияние |
-| [provider-extensions.md](provider-extensions.md) | static adapter, Flacora, WASM, sidecar, native dylib; permissions, credentials, netguard, подпись | NO-GO платформа сейчас; GO static adapter и read-only PoC при 2+ use cases |
-| [device-sync.md](device-sync.md) | private/syncable, export, change log, E2EE, pairing, replay, conflicts, shared room | GO export/import; NO-GO full sync и CRDT всей БД сейчас |
+| [recording-recognition.md](recording-recognition.md) | Chromaprint/AcoustID, audfprint, Dejavu, Panako/Olaf, chromaprint-next, audiofp; заявленные лицензии, API, приватность, прототип | локальный fingerprint технически применим; AcoustID требует решения владельца по правам и приватности; автоподтверждение отклонено технически |
+| [musicscope-composition.md](musicscope-composition.md) | именованные `ScopeSet`, существующая проекция, правила дубликатов, UX, миграция `space_view` | именованные наборы технически применимы; каноническая library table и автослияние отклонены технически |
+| [provider-extensions.md](provider-extensions.md) | static adapter, Flacora, WASM, sidecar, native dylib; permissions, credentials, netguard, подпись | общая платформа сейчас не оправдана; static adapter и read-only PoC при 2+ use cases технически допустимы |
+| [device-sync.md](device-sync.md) | private/syncable, export, change log, E2EE, pairing, replay, conflicts, shared room | export/import технически применим; full sync и CRDT всей БД сейчас отклонены технически |
+
+Заявленные лицензии в документах — непроверенные upstream-факты. Правовой
+статус Chromaprint/AcoustID, AGPL/NC-компонентов и внешних хранилищ —
+`OWNER_REVIEW_REQUIRED`; агенты не делают юридических GO/NO-GO.
 
 ## Ключевые выводы
 
 ### TIM-147
 
-- Chromaprint — LGPL-2.1 в целом, собственный код MIT; AcoustID — отдельный
+- Заявлено: Chromaprint — LGPL-2.1, собственный код MIT; AcoustID — отдельный
   сервис с non-commercial условиями, 3 запроса/с и обязательным
-  пользовательским ключом для lookup с 2027-01-01.
+  пользовательским ключом для lookup с 2027-01-01. Лицензии не проверены
+  владельцем; статус прав — `OWNER_REVIEW_REQUIRED`.
 - 88,2 % поисков AcoustID находят совпадение, но только 30,6 % AcoustID
   связаны с MusicBrainz. Это потолок внешней идентификации.
 - Независимый benchmark: Chromaprint 0,704 при 1 % FPR, 0,006 на +2 полутона,
@@ -127,9 +132,10 @@ related:
 
 ## Риски и blockers
 
-- **Лицензии:** Chromaprint LGPL-2.1; AcoustID non-commercial; база
-  CC BY-SA 3.0; Panako/Olaf AGPL; Navidrome/Jellyfin GPL. Нужен юридический
-  обзор до поставки.
+- **Лицензии:** заявлены Chromaprint LGPL-2.1; AcoustID non-commercial; база
+  CC BY-SA 3.0; Panako/Olaf AGPL; Navidrome/Jellyfin GPL. Это непроверенные
+  upstream-факты. Правовой статус — `OWNER_REVIEW_REQUIRED`; решение принимает
+  владелец, а не агент.
 - **Privacy:** AcoustID требует пользовательский ключ и отправляет
   отпечаток; sync target может быть внешним. Оба сценария требуют явного
   согласия.
@@ -150,7 +156,9 @@ related:
    extensions, scope sets, sync threat model.
 2. Подтвердить, что TIM-147/146/111/140 остаются в последующей волне, а не
    в текущей.
-3. Для TIM-147: юридическое решение по AcoustID и выбор LGPL-пути.
+3. Для TIM-147: передать владельцу вопрос по AcoustID и выбранному пути
+   Chromaprint; агенты фиксируют технические факты, решение по правам за
+   владельцем.
 4. Для TIM-146: согласовать миграцию `space_view` и зависимость от TIM-67.
 5. Для TIM-111: подтвердить gate 2+ use cases; не начинать платформу.
 6. Для TIM-140: выбрать Android local DB и target; начать с export/import.

@@ -29,6 +29,24 @@ related:
 OAuth. Установка, сопряжение и управление локальным Soloist описаны
 отдельно. [Soloist](soloist.md).
 
+## Статус
+
+Spotify — полноценная поддерживаемая интеграция, а не экспериментальная.
+Пользователь авторизует собственный аккаунт Spotify через Client ID приложения
+Mediadeka `65b708073fc0480ea92a077233ca87bd`, OAuth PKCE и loopback redirect;
+каталог, медиатека, плейлисты, лайки, поиск, MusicScope, персонализация и полное
+воспроизведение через Soloist входят в поддерживаемый контур. Регистрация
+собственного приложения и Client ID пользователем не требуется.
+`MEDIADEKA_SPOTIFY_CLIENT_ID` и `MEDIADEKA_SPOTIFY_REDIRECT_URI` остаются
+необязательными override.
+
+Полное воспроизведение сейчас идёт через Soloist. Внутренняя обработка PCM в
+аудиодвижке Mediadeka — отдельная будущая возможность; её отсутствие не меняет
+статус интеграции. Режим квоты используемого Client ID проверяется отдельно и не
+применяется автоматически; если Spotify фактически устанавливает allowlist,
+квоту или организационный доступ, это относится к масштабированию и доступности
+приложения и не понижает статус интеграции.
+
 ## Панель плеера
 
 В настольном меню «Устройство вывода» раздел Spotify Connect запрашивает
@@ -76,10 +94,11 @@ Spotify из профиля приложения. Список отмечает 
 
 Обе команды записи требуют `user-modify-playback-state` и Spotify Premium.
 Новый OAuth-вход запрашивает оба права. Токен, выданный до добавления прав,
-может потребовать повторного пользовательского согласия. В development mode
-действуют требования Spotify к владельцу приложения и списку допущенных
-пользователей. Отказ `403` сообщает о необходимости проверить доступ или
-переподключиться, поскольку точная причина может отличаться. [OAuth scopes](https://developer.spotify.com/documentation/web-api/concepts/scopes), [Quota modes](https://developer.spotify.com/documentation/web-api/concepts/quota-modes), [Spotify Developer Policy](https://developer.spotify.com/policy).
+может потребовать повторного пользовательского согласия. Если отдельный
+тестовый Client ID фактически находится в Development Mode, действуют его
+условия; к штатному Client ID Mediadeka это не применяется автоматически.
+Отказ `403` сообщает о необходимости проверить доступ или переподключиться,
+поскольку точная причина может отличаться. [OAuth scopes](https://developer.spotify.com/documentation/web-api/concepts/scopes), [Quota modes](https://developer.spotify.com/documentation/web-api/concepts/quota-modes), [Spotify Developer Policy](https://developer.spotify.com/policy).
 
 Для каждой команды адаптер сверяет профиль из списка с владельцем OAuth.
 Общий HTTP-агент применяет бюджет Spotify и учитывает `Retry-After`.

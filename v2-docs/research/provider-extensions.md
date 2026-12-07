@@ -44,7 +44,8 @@ related:
 - падение/зависание плагина не ломает остальные источники;
 - подпись, версия API и отзыв;
 - Windows, Linux, macOS;
-- совместимость с MIT-лицензией Mediadeka.
+- техническая совместимость с продуктом; вопросы прав —
+  `OWNER_REVIEW_REQUIRED`.
 
 ## Что уже есть и что мешает
 
@@ -66,10 +67,10 @@ related:
 
 ## Матрица вариантов
 
-| Вариант | Изоляция | Язык плагина | Полный провайдер | Credentials | Лицензия | Стоимость | Риск | Решение |
+| Вариант | Изоляция | Язык плагина | Полный провайдер | Credentials | Заявленная лицензия | Стоимость | Риск | Техническое решение |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Static adapter contract (сейчас) | нет, но код доверенный | Rust | да | в процессе | MIT | низкая | высокое доверие к коду | **оставить для first-party** |
-| Flacora-style manifest + CLI | нет кода в процессе; отдельный executable | манифест + CLI | частично: поиск/загрузка/метаданные | может получить доступ к файлам/сети | GPL-3.0 / MIT conflict | средняя | произвольный executable, нет sandbox | **NO-GO как security model** |
+| Flacora-style manifest + CLI | нет кода в процессе; отдельный executable | манифест + CLI | частично: поиск/загрузка/метаданные | может получить доступ к файлам/сети | заявлено GPL-3.0/MIT; права — `OWNER_REVIEW_REQUIRED` | средняя | произвольный executable, нет sandbox | **NO-GO как security model** |
 | Declarative HTTP connector | нет кода; только шаблон запросов | JSON/YAML | частично: каталог/поиск, без сложной авторизации | host | MIT | низкая | ограниченная выразительность | **пилот для OpenSubsonic-совместимых** |
 | WASM-плагин (Extism/Wasmtime) | да, sandbox + host functions | Rust/Go/JS/Python PDK | ограниченно: метаданные, lyrics, scrobbler, read-only каталог | host proxy, не в плагин | Extism BSD-3, Wasmtime Apache-2.0 | средняя | host API — новая attack surface | **GO только при 2+ use cases** |
 | Out-of-process sidecar | да, отдельный процесс; нужен OS sandbox | любой | да, включая streaming и OAuth | pipe/env, лучше host proxy | зависит от sidecar | высокая | упаковка, lifecycle, IPC, сеть в обход | **условный GO для full provider** |
@@ -275,18 +276,23 @@ OAuth и refresh выполняет host. Плагин получает толь
 - Лицензии плагинов не контролируются; marketplace должен требовать
   SPDX-идентификатор и LICENSE, но ответственность остаётся у пользователя.
 
-## Лицензии
+## Заявленные лицензии
 
-| Компонент | Лицензия | Совместимость | Решение |
+Заявленные лицензии — непроверенные upstream-факты. Правовой статус —
+`OWNER_REVIEW_REQUIRED`; таблица фиксирует техническое использование, а не
+юридическую совместимость.
+
+| Компонент | Заявленная лицензия | Техническое использование | Вопрос владельцу |
 | --- | --- | --- | --- |
-| Extism | BSD-3-Clause | совместимо | GO для PoC |
-| Wasmtime | Apache-2.0 WITH LLVM-exception | совместимо, нужен NOTICE | GO для production host после аудита |
-| Navidrome | GPL-3.0 | несовместимо с копированием кода | reference only |
-| Music Assistant | Apache-2.0 | совместимо, но in-process | reference/идеи |
-| Плагины сообщества | разные | не контролируются | manifest + LICENSE + trust |
+| Extism | BSD-3-Clause | PoC read-only WASM | Подтвердить условия и уведомления |
+| Wasmtime | Apache-2.0 WITH LLVM-exception | production host после аудита | Подтвердить NOTICE и условия |
+| Navidrome | GPL-3.0 | reference only; код не копируется | Допустимо ли использование как reference |
+| Music Assistant | Apache-2.0 | reference/идеи; in-process не копируется | Подтвердить условия |
+| Плагины сообщества | разные | manifest + LICENSE + trust; не контролируются | Определить политику допуска плагинов |
 
 Добавление Wasmtime — значимая зависимость; по директиве нужен ADR и запись
-в `quality/license-audit.md` до реализации.
+в `quality/license-audit.md` до реализации. Заявленная лицензия не становится
+подтверждённой без решения владельца.
 
 ## Оценка ресурсов
 
@@ -304,7 +310,10 @@ OAuth и refresh выполняет host. Плагин получает толь
 
 Оценки — инженерные; сборка Wasmtime/Extism и замер размера не выполнялись.
 
-## Go / No-Go
+## Технические Go / No-Go и права
+
+Решения ниже — технические и архитектурные. Заявленные лицензии и права на
+использование не подтверждены; для них действует `OWNER_REVIEW_REQUIRED`.
 
 - **NO-GO сейчас:** строить общую платформу плагинов. Подтверждён один
   provider use case (новый источник) и один read-only use case; для платформы
@@ -321,7 +330,8 @@ OAuth и refresh выполняет host. Плагин получает толь
 - **NO-GO:** native dylib; Flacora-style произвольный executable как
   security model; in-process JS/Lua-плагины с полным доступом; WASM-плагин
   с raw credentials; автоматическая загрузка/обновление плагинов; полный
-  streaming-провайдер через WASM; копирование кода Navidrome.
+  streaming-провайдер через WASM; копирование кода Navidrome без решения
+  владельца.
 
 ## Критерии приёмки PoC
 
@@ -346,7 +356,8 @@ OAuth и refresh выполняет host. Плагин получает толь
   не измерен.
 - Влияние Wasmtime на размер/время сборки и на macOS notarization не
   проверено.
-- Юридическая модель marketplace и ответственность за плагины не определена.
+- Модель допуска плагинов и ответственность за них — `OWNER_REVIEW_REQUIRED`;
+  агент не выносит юридический вывод.
 - Совместимость с GPUI/executor-моделью: host functions не должны блокировать
   foreground; конкретная интеграция не спроектирована.
 - Реальная стоимость поддержки plugin API (версии, миграции) не измерена.

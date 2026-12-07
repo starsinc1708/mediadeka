@@ -152,8 +152,9 @@ related:
 
 ## Риски
 
-- Юридические: ToS и внутренние API Spotify/Яндекс/YouTube/SoundCloud;
-  нужна отдельная проверка перед публичным релизом.
+- Права: ToS и условия внутренних API Spotify/Яндекс/YouTube/SoundCloud —
+  вопросы владельцу, статус `OWNER_REVIEW_REQUIRED`; агенты не выносят
+  юридический вердикт.
 - Технические: cookies YouTube, `client_id` SoundCloud, librespot и
   Pathfinder могут измениться без предупреждения.
 - Данные: серверная история не должна подменять локальные измерения.

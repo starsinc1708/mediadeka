@@ -26,7 +26,7 @@
 - [Провайдеры](research/provider-matrix.md) — матрица возможностей, авторизации и рисков площадок (TIM-48).
 - [Платформы и устройства](research/platforms.md) — desktop, Android, TV, DLNA, Cast и capability-флаги (TIM-49).
 - [Архитектурный аудит](research/architecture-audit.md) — границы модулей, долги и приоритеты (TIM-63).
-- [Распознавание записей](research/recording-recognition.md) — Chromaprint/AcoustID, альтернативы, лицензии, приватность и локальный прототип (TIM-147).
+- [Распознавание записей](research/recording-recognition.md) — Chromaprint/AcoustID, альтернативы, заявленные лицензии, приватность и локальный прототип (TIM-147).
 - [Пользовательские MusicScope](research/musicscope-composition.md) — именованные наборы источников, дубликаты и UX без второй медиатеки (TIM-146).
 - [Расширения провайдеров](research/provider-extensions.md) — static adapter, Flacora, WASM/sidecar, permissions и credentials (TIM-111).
 - [Синхронизация устройств](research/device-sync.md) — private/syncable, export, threat model, change log и конфликты (TIM-140).
@@ -55,7 +55,7 @@
 - [MusicScope: провайдеры и пространства](media/musicscope-providers.md) — матрица функций, пробелов и переиспользования по источникам.
 - [MusicScope: пространство и аккаунт](media/musicscope.md) — All/Provider/Profile/Local, назначения записи, capabilities, правила смены и ключи хранения.
 - [Madok.Media: анализаторы и волна](media/madok-wave.md) — исследование переносимых идей, SQLite-модель и ADR.
-- [Аудиоанализ](media/audio-analysis.md) — технологии, лицензии, benchmark TIM-133 и контракт TIM-56.
+- [Аудиоанализ](media/audio-analysis.md) — технологии, технические факты, benchmark TIM-133 и контракт TIM-56.
 - [Журнал и статистика прослушивания](media/listening-history.md) — измерения плеера, недели и рейтинги.
 - [Персонализация](media/personalization.md) — контракт отправки, чтений, согласия и durable outbox.
 - [Звук в настольном плеере](media/desktop-sound.md) — выбор источника, аудиоконтракт, выход, переходы, эквалайзер и таймер сна.
@@ -81,7 +81,7 @@
 - [Происхождение бинаря и handoff](quality/artifact-provenance.md) — target worktree, SHA-256, свежесть и продолжение без истории чата.
 - [Аудит резервных stash и ветки wip](quality/backup-audit-2026-12-07.md) — классификация уникальных и устаревших изменений без восстановления.
 - [Стратегия тестирования](quality/testing-strategy.md)
-- [Аудит лицензий](quality/license-audit.md) — анализаторы, модели, FFmpeg/libmpv и Madok.Media: go/no-go и допустимая упаковка.
+- [Аудит компонентов](quality/license-audit.md) — анализаторы, модели, FFmpeg/libmpv и Madok.Media: технические факты, наличие уведомлений/исходников и вопросы владельцу.
 - [Матрица нативных экранов](quality/visual-matrix.md) — 17 классов × 7 состояний, доказательства и инвалидация после 2026-12-03.
 - [Остаточные нативные сценарии](quality/native-scenarios.md) — команды, доказательства и статусы NOT VERIFIED/OPEN на текущей базе.
 - [Базовые показатели производительности](quality/performance-baseline.md) — сценарии и бюджеты #30/#31, evidence и границы доказательств.

@@ -27,19 +27,51 @@ Linear и технический GitHub Issue при наличии, приор�
 API и оборудования — в [сценариях внешней приёмки](quality/external-acceptance.md).
 
 Границы Beta утверждены владельцем 2026-12-07: основной продукт — настольное
-приложение для Windows x64, Linux x64 и macOS arm64; Spotify и аппаратные
-интеграции могут оставаться экспериментальными; Apple Music, TIDAL и Deezer
-переносятся после Beta; Last.fm сохраняет индивидуальное подключение;
-ListenBrainz необязателен; новые платные сервисы не подключаются; первый Beta
-может использовать ручную установку обновлений. Обязательные дефекты упаковки
-ведутся в [TIM-176](https://linear.app/timofey-argus/issue/TIM-176/beta-upakovka-licenzij-i-ishodnikov-libmpvffmpeg-dlya-windows-i-linux)
+приложение для Windows x64, Linux x64 и macOS arm64. Spotify — полноценная
+поддерживаемая интеграция: пользователь авторизует собственный аккаунт через
+Client ID приложения Mediadeka, работают каталог, медиатека, плейлисты, лайки,
+поиск, MusicScope, персонализация и полное воспроизведение через Soloist.
+Ограничения Developer API — отдельный вопрос масштабирования, а не повод
+переводить Spotify в экспериментальный режим или требовать собственный Client
+ID от каждого пользователя. Аппаратные сценарии DLNA/Cast могут оставаться
+экспериментальными; Apple Music, TIDAL и Deezer переносятся после Beta;
+Last.fm сохраняет индивидуальное подключение; ListenBrainz необязателен; новые
+платные сервисы не подключаются; первый Beta может использовать ручную
+установку обновлений. Обязательные дефекты упаковки ведутся в
+[TIM-176](https://linear.app/timofey-argus/issue/TIM-176/beta-upakovka-licenzij-i-ishodnikov-libmpvffmpeg-dlya-windows-i-linux)
 и [TIM-180](https://linear.app/timofey-argus/issue/TIM-180/beta-windows-runtime-vcruntime140-i-minimalnaya-versiya-os)
 и блокируют TIM-66, но не останавливают независимую разработку функций.
 
 Статусы записей — `ACTION_REQUIRED`, `WAITING_FOR_ACCESS`,
 `WAITING_FOR_CREDENTIALS`, `WAITING_FOR_APPROVAL`, `WAITING_FOR_HARDWARE`,
-`READY_FOR_VERIFICATION` и `RESOLVED`. Обновляй карточку Linear и реестр сразу
+`READY_FOR_VERIFICATION`, `OWNER_REVIEW_REQUIRED` и `RESOLVED`. Обновляй
+карточку Linear и реестр сразу
 при изменении состояния. Храни секреты только в защищённом окружении.
+
+## Вопросы по правам использования
+
+`OWNER_REVIEW_REQUIRED` · P1 · не блокирует независимую техническую работу.
+
+Агенты не интерпретируют лицензии и Terms of Use и не выносят юридические
+GO/NO-GO. Владелец проверяет следующие вопросы; технические факты и ссылки —
+в [аудите компонентов](quality/license-audit.md).
+
+1. **libmpv/FFmpeg, Windows и Linux.** Какой комплект уведомлений, лицензий и
+   исходников должен входить в Windows ZIP и Linux DEB; достаточно ли текущей
+   упаковки. Техническая задача — [TIM-176](https://linear.app/timofey-argus/issue/TIM-176/beta-upakovka-licenzij-i-ishodnikov-libmpvffmpeg-dlya-windows-i-linux).
+2. **Linux DEB и FFmpeg Ubuntu.** Какие условия применяются к динамической
+   зависимости от `libav*`, собранных с `--enable-gpl`, и что указывать в
+   release notes.
+3. **Анализаторы и модели.** Допустимо ли использование Aubio, Essentia,
+   MusiCNN/MTG, `bliss-audio` и `rubberband`, и на каких условиях.
+4. **Sonora и `ytmusic-rs`.** Подтвердить происхождение и статус кода в
+   `app2/src/integrations`.
+5. **`THIRD-PARTY-NOTICES`.** Кто утверждает состав и достаточно ли текущих
+   файлов.
+
+Не создавай повторные карточки для этих вопросов. Технические задачи и
+исследования продолжаются; ограничивается только действие, требующее
+подтверждённых прав.
 
 ## Локальный доступ агентов к Linear
 
@@ -246,19 +278,22 @@ Spotify и громкость активного устройства. Выпо�
 аккаунта Spotify Premium, изолированного приёмника и OAuth с правами
 `user-read-playback-state` и `user-modify-playback-state`.
 
-С 2026-12-07 официальная документация Spotify подтверждает: Development Mode
-допускает до 5 авторизованных пользователей и требует Premium у владельца
-приложения; extended quota доступен только организациям. Встроенный client ID
-Mediadeka попадает под это ограничение, пока пользователь не задал собственный
-`MEDIADEKA_SPOTIFY_CLIENT_ID`. Для публичного Beta нужен собственный client ID
-или одобрение Spotify; для закрытого Beta достаточно allowlist.
+Spotify Connect — поддерживаемая функция, а не экспериментальная. Mediadeka
+использует Client ID приложения `65b708073fc0480ea92a077233ca87bd` и OAuth PKCE;
+пользователь авторизует собственный аккаунт через него и не создаёт собственное
+приложение в Spotify Developer Dashboard. `MEDIADEKA_SPOTIFY_CLIENT_ID` и
+`MEDIADEKA_SPOTIFY_REDIRECT_URI` — необязательные override для разработки или
+отдельного приложения. Режим квоты используемого Client ID проверяется отдельно
+и не применяется автоматически; allowlist, квота или организационный доступ
+относятся к масштабированию и доступности приложения, а не к статусу интеграции.
 [Контракт Spotify Connect](integrations/spotify-connect.md) ·
 [Режимы доступа Spotify](https://developer.spotify.com/documentation/web-api/concepts/quota-modes).
 
 1. Указать разрешённый тестовый профиль и устройство, которое можно
    использовать для переноса воспроизведения и изменения громкости.
-2. Войти заново через разрешённое подключение Spotify. При использовании
-   приложения в Development Mode сверить доступ пользователя.
+2. Войти заново через разрешённое подключение Spotify. Если проверяется
+   отдельный тестовый Client ID, сверить его redirect URI и фактический режим
+   квоты; allowlist применяется только к этому тестовому приложению.
 3. Подтвердить обнаружение, перенос, регулировку громкости и обратное
    чтение состояния на тестовом устройстве. Имеющейся подписки достаточно.
 
@@ -299,6 +334,10 @@ LRC при обычном TTML проверен на контролируемы�
 
 [Issue #23](https://github.com/starsinc1708/mediadeka/issues/23) · P1 · WAITING_FOR_ACCESS.
 
+Spotify — поддерживаемая интеграция. Полное воспроизведение сейчас идёт через
+Soloist; внутренняя обработка PCM — будущая возможность и не является условием
+статуса.
+
 В `Cargo.lock` закреплён `quick-xml` 0.41.0, `rsa` отсутствует. `cargo audit`
 с базой RustSec `7a3b44c` не нашёл ни одной из трёх проблем #23. В аудите
 остались 10 предупреждений. Сборки пакетов проверены на `67363af`.
@@ -323,16 +362,18 @@ Soloist, полноформатное воспроизведение с захв
 Spotify на Linux x64 и macOS arm64.
 
 1. Войти в Spotify через Mediadeka на одноразовом профиле каждой проверяемой
-   ОС. На Windows вход и refresh проверены. Для собственного OAuth-приложения
-   в Development Mode добавить аккаунт в список допущенных пользователей
-   и сверить redirect URI с настройками клиента. Штатный адрес
-   `http://127.0.0.1:8989/login`. При входе Mediadeka запрашивает `streaming`,
-   `user-read-private`, `user-read-email` и права медиатеки, включая
-   `user-library-read`. Права `user-read-playback-state` и
-   `user-modify-playback-state` в том же согласии относятся к командам
-   Spotify Connect из [#12](#spotify-connect).
-   Development Mode ограничен пятью пользователями и Premium у владельца
-   приложения; для публичного Beta это отдельное продуктовое решение.
+   ОС. На Windows вход и refresh проверены. Используется Client ID приложения
+   Mediadeka `65b708073fc0480ea92a077233ca87bd`; регистрировать собственный
+   Client ID не требуется. Если проверяется отдельный тестовый Client ID,
+   сверить redirect URI и фактический режим квоты; allowlist применяется только
+   к этому тестовому приложению. Штатный адрес `http://127.0.0.1:8989/login`.
+   При входе Mediadeka запрашивает `streaming`, `user-read-private`,
+   `user-read-email` и права медиатеки, включая `user-library-read`. Права
+   `user-read-playback-state` и `user-modify-playback-state` в том же согласии
+   относятся к командам Spotify Connect из [#12](#spotify-connect).
+   Режим квоты используемого Client ID проверяется отдельно и не предполагает
+   Development Mode автоматически. `MEDIADEKA_SPOTIFY_CLIENT_ID` и
+   `MEDIADEKA_SPOTIFY_REDIRECT_URI` — необязательные override.
    [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) ·
    [Redirect URI](https://developer.spotify.com/documentation/web-api/concepts/redirect_uri).
 2. При необходимости создать личный ключ Soloist, ввести его в мастере
@@ -353,6 +394,10 @@ Spotify на Linux x64 и macOS arm64.
 ## Внутреннее воспроизведение Spotify
 
 [Issue #61](https://github.com/starsinc1708/mediadeka/issues/61) · WAITING_FOR_ACCESS.
+
+Это отдельная будущая возможность. Текущая интеграция Spotify поддерживается
+через OAuth, Web API/Soloist и не зависит от внутренней обработки PCM; отсутствие
+этой возможности не делает существующее воспроизведение экспериментальным.
 
 Доступ зависит от подтверждения Spotify, что настольное приложение
 Mediadeka может передавать полный трек в свой движок и обрабатывать его

@@ -41,9 +41,10 @@ used_by: []
 `Cargo.lock`, схема БД и исходный код. Числа производительности, не
 полученные прогоном, помечены как оценка или `NOT VERIFIED`.
 
-Документ не заменяет юридическое заключение. Лицензионные выводы опираются
-на [аудит лицензий](../quality/license-audit.md) и официальные страницы
-проектов; итоговое решение о поставке остаётся за владельцем.
+Документ фиксирует технические факты и заявленные upstream-лицензии; они не
+проверены владельцем. Правовой статус использования —
+`OWNER_REVIEW_REQUIRED`; итоговое решение о поставке остаётся за владельцем.
+См. [аудит компонентов](../quality/license-audit.md).
 
 ## Проверенное состояние
 
@@ -78,10 +79,11 @@ used_by: []
   `TEXT PRIMARY KEY COLLATE NOCASE` либо нормализоваться до записи и
   чтения; иначе регистр пути создаёт разные ключи.
 - `libmpv` уже входит в поставку всех трёх платформ, но упаковка
-  FFmpeg/libmpv (LGPL/GPL) имеет известные пробелы: Windows ZIP без лицензии и
-  исходников FFmpeg, Linux DEB с GPL-сборкой FFmpeg
-  ([аудит](../quality/license-audit.md#допустимые-варианты-desktop-packaging)).
-  Это отдельный блокер поставки, не зависящий от выбора анализатора.
+  FFmpeg/libmpv имеет известные технические пробелы: Windows ZIP без лицензии и
+  исходников FFmpeg, Linux DEB с GPL-включённой зависимостью FFmpeg
+  ([аудит компонентов](../quality/license-audit.md)).
+  Это технический вопрос и вопрос прав владельца, а не автоматический
+  юридический блокер.
 
 ## Базовые и аудио-зависимые функции
 
@@ -117,38 +119,42 @@ used_by: []
 отдельный процесс, `weights` — данные модели, `reference` — только
 изучение.
 
-| Кандидат | Роль | Лицензия | Платформы | Поставка и размер | CPU/GPU | Вердикт |
+| Кандидат | Роль | Заявленная лицензия (не проверена) | Платформы | Поставка и размер | CPU/GPU | Техническое решение и вопрос владельцу |
 | --- | --- | --- | --- | --- | --- | --- |
-| libmpv decode | PCM из локального файла | LGPL-2.1-or-later | Win/Linux/macOS | уже `bundled`; новый размер 0 | CPU | GO как декодер Stage 0 |
+| libmpv decode | PCM из локального файла | LGPL-2.1-or-later | Win/Linux/macOS | уже `bundled`; новый размер 0 | CPU | технически применимо как декодер Stage 0 |
 | Symphonia 0.6.1 | альтернативный декодер | MPL-2.0 | Win/Linux/macOS | `linked`; ~1 MB | CPU | резерв; Opus/WavPack/HE-AAC не поддержаны |
-| FFmpeg/libav напрямую | декодер | LGPL или GPL по сборке | Win/Linux/macOS | второй интеграционный слой | CPU | NO-GO как новая зависимость |
-| `rustfft` 6.4.1 / `realfft` 3.5.1 | FFT | MIT / Apache-2.0 | Win/Linux/macOS | `linked`; <1 MB | CPU | GO |
-| `rubato` 5.1.0 | ресемплинг | MIT / Apache-2.0 | Win/Linux/macOS | `linked`; <1 MB | CPU | GO |
-| `ebur128` 0.1.11 | громкость LUFS | MIT | Win/Linux/macOS | `linked`; <1 MB | CPU | GO |
-| `fundsp` 0.23.0 | фильтры и DSP | MIT / Apache-2.0 | Win/Linux/macOS | `linked`; ~1–2 MB | CPU | GO, опционально |
-| `nnnoiseless` 0.5.2 | шумоподавление | BSD-3-Clause | Win/Linux/macOS | `linked`; ~1 MB | CPU | GO, опционально |
-| Собственные DSP-примитивы | onset, tempo, chroma, key | MIT | Win/Linux/macOS | `linked`; малый код | CPU | GO для Stage 0 |
-| aubio 0.4.9 | onset/tempo/pitch | GPL-3.0-or-later | Win/Linux/macOS | `linked` или `subprocess` | CPU | NO-GO при линковке |
-| Essentia 2.1-beta | дескрипторы, модели | AGPL-3.0-or-later | Win/Linux/macOS | `bundled`/`subprocess`; десятки MB | CPU | NO-GO в MIT-продукте |
-| bliss-audio 0.14.0 | готовые признаки | GPL-3.0-only | Win/Linux/macOS | `linked` | CPU | NO-GO |
-| rubberband 0.1.5 | time-stretch | GPL-2.0-or-later | Win/Linux/macOS | `linked` | CPU | NO-GO |
-| Chromaprint / AcoustID | fingerprint | LGPL-2.1 (нативная) | Win/Linux/macOS | `bundled`; ~1 MB | CPU | отдельное решение, кандидат |
-| ONNX Runtime | инференс моделей | MIT | Win/Linux/macOS | `bundled`; десятки MB | CPU + GPU EP | GO после закрепления версии |
-| `ort` 2.0.0-rc.15 | обёртка ONNX Runtime | MIT / Apache-2.0 | Win/Linux/macOS | `linked` + native | CPU + GPU EP | GO после закрепления |
-| `tract-onnx` 0.23.11 | чистый Rust ONNX | MIT / Apache-2.0 | Win/Linux/macOS | `linked`; ~2–5 MB | CPU | GO как fallback |
-| `candle-core` 0.11.1 | чистый Rust ML | MIT / Apache-2.0 | Win/Linux/macOS | `linked`; ~5 MB | CPU; CUDA/Metal | GO как fallback |
-| MusicNN / MTG weights | эмбеддинги, теги | CC BY-NC-SA 4.0 | — | `weights` | CPU/GPU | NO-GO для коммерческой поставки |
+| FFmpeg/libav напрямую | декодер | LGPL или GPL по сборке | Win/Linux/macOS | второй интеграционный слой | CPU | технически отклонено как новая зависимость |
+| `rustfft` 6.4.1 / `realfft` 3.5.1 | FFT | MIT / Apache-2.0 | Win/Linux/macOS | `linked`; <1 MB | CPU | технически применимо |
+| `rubato` 5.1.0 | ресемплинг | MIT / Apache-2.0 | Win/Linux/macOS | `linked`; <1 MB | CPU | технически применимо |
+| `ebur128` 0.1.11 | громкость LUFS | MIT | Win/Linux/macOS | `linked`; <1 MB | CPU | технически применимо |
+| `fundsp` 0.23.0 | фильтры и DSP | MIT / Apache-2.0 | Win/Linux/macOS | `linked`; ~1–2 MB | CPU | технически применимо, опционально |
+| `nnnoiseless` 0.5.2 | шумоподавление | BSD-3-Clause | Win/Linux/macOS | `linked`; ~1 MB | CPU | технически применимо, опционально |
+| Собственные DSP-примитивы | onset, tempo, chroma, key | MIT | Win/Linux/macOS | `linked`; малый код | CPU | технически применимо для Stage 0 |
+| aubio 0.4.9 | onset/tempo/pitch | GPL-3.0-or-later | Win/Linux/macOS | `linked` или `subprocess` | CPU | технически возможно; права — `OWNER_REVIEW_REQUIRED` |
+| Essentia 2.1-beta | дескрипторы, модели | AGPL-3.0-or-later | Win/Linux/macOS | `bundled`/`subprocess`; десятки MB | CPU | технически возможно; права — `OWNER_REVIEW_REQUIRED` |
+| bliss-audio 0.14.0 | готовые признаки | GPL-3.0-only | Win/Linux/macOS | `linked` | CPU | технически возможно; права — `OWNER_REVIEW_REQUIRED` |
+| rubberband 0.1.5 | time-stretch | GPL-2.0-or-later | Win/Linux/macOS | `linked` | CPU | технически возможно; права — `OWNER_REVIEW_REQUIRED` |
+| Chromaprint / AcoustID | fingerprint | LGPL-2.1 (нативная) | Win/Linux/macOS | `bundled`; ~1 MB | CPU | технически возможно; права — `OWNER_REVIEW_REQUIRED` |
+| ONNX Runtime | инференс моделей | MIT | Win/Linux/macOS | `bundled`; десятки MB | CPU + GPU EP | технически применимо после закрепления версии |
+| `ort` 2.0.0-rc.15 | обёртка ONNX Runtime | MIT / Apache-2.0 | Win/Linux/macOS | `linked` + native | CPU + GPU EP | технически применимо после закрепления |
+| `tract-onnx` 0.23.11 | чистый Rust ONNX | MIT / Apache-2.0 | Win/Linux/macOS | `linked`; ~2–5 MB | CPU | технически применимо как fallback |
+| `candle-core` 0.11.1 | чистый Rust ML | MIT / Apache-2.0 | Win/Linux/macOS | `linked`; ~5 MB | CPU; CUDA/Metal | технически применимо как fallback |
+| MusicNN / MTG weights | эмбеддинги, теги | CC BY-NC-SA 4.0 | — | `weights` | CPU/GPU | технически возможно; права — `OWNER_REVIEW_REQUIRED` |
 | YAMNet | аудиособытия | Apache-2.0 | Win/Linux/macOS | `weights` + runtime | CPU/GPU | кандидат после проверки checkpoint |
 | PANNs | аудиотеги/эмбеддинги | MIT | Win/Linux/macOS | `weights` + runtime | CPU/GPU | кандидат после проверки checkpoint |
-| Madok.Media | идеи алгоритма | лицензии нет | — | `reference` | — | только чтение, код не копировать |
+| Madok.Media | идеи алгоритма | лицензия не указана | — | `reference` | — | только reference; копирование — `OWNER_REVIEW_REQUIRED` |
+
+Заявленные лицензии не проверены владельцем. Технические решения в таблице не
+являются юридическим GO/NO-GO. Правовой статус использования каждого
+компонента — `OWNER_REVIEW_REQUIRED`; вопросы владельцу фиксируются отдельно.
 
 ### libmpv как декодер
 
 Доказательство: `open_pcm_decode` уже создаёт PCM 48 кГц, stereo, s16,
 с ограничением длительности и отменой; путь используется в штатной
 проверке загрузки, а не только в тесте. Это позволяет переиспользовать
-существующий декодер, но не снимает лицензионный вопрос FFmpeg: libmpv
-наследует существующие GPL/LGPL-пробелы упаковки. Границы: libmpv
+существующий декодер; вопрос прав и упаковки libmpv/FFmpeg остаётся у
+владельца и не решается этим исследованием. Границы: libmpv
 декодирует в файл, а не отдаёт поток; для анализа нужен ограниченный
 временной отрезок и удаление временного файла. Стоимость декодирования и
 размер временного файла на целевых форматах — `NOT VERIFIED`.
@@ -156,24 +162,24 @@ used_by: []
 
 ### FFmpeg/libav напрямую
 
-libav* по умолчанию LGPL-2.1-or-later; `--enable-gpl` переводит сборку в
-GPL, `--enable-nonfree` делает распространение невозможным. libmpv уже
-содержит FFmpeg и используется как единственный декодер. Прямая
-интеграция libav* добавила бы второй декодер, второй набор флагов
-сборки и ещё одну лицензионную границу без выигрыша для Stage 0.
+Заявлено, что libav* по умолчанию LGPL-2.1-or-later; `--enable-gpl` и
+`--enable-nonfree` меняют условия сборки. Это вопрос владельца, а не вывод
+агента. libmpv уже содержит FFmpeg и используется как единственный декодер.
+Прямая интеграция libav* добавила бы второй декодер, второй набор флагов
+сборки и ещё одну техническую границу без выигрыша для Stage 0.
 FFmpeg-фильтры (`ebur128`, `astats`) технически доступны через libmpv, но
 привязывают анализ к строке фильтра, версии сборки и платформенным
 различиям. Для переносимого контракта это хуже собственных DSP-примитивов.
 
 ### Symphonia как резерв
 
-Symphonia — чистый Rust, MPL-2.0, собирается на трёх платформах. По
+Symphonia — чистый Rust; заявлено MPL-2.0, собирается на трёх платформах. По
 официальной таблице поддержки 0.6.1 нет Opus, WavPack и HE-AAC; это
 типичные форматы локальных библиотек. Поэтому Symphonia не заменяет
 libmpv как единственный декодер. Она полезна, если анализ нужно
 изолировать от libmpv или уменьшить зависимость от его сборки. Решение
-принимается по benchmark-критерию покрытия форматов, а не по лицензии:
-обе лицензии допустимы.
+принимается по benchmark-критерию покрытия форматов; заявленные лицензии не
+проверены, права — `OWNER_REVIEW_REQUIRED`.
 
 ### Собственные DSP-примитивы
 
@@ -186,14 +192,14 @@ Stage 0 использует только permissive-крейты и собст�
 
 ### aubio и Essentia
 
-aubio 0.4.9 распространяется по GPL-3.0-or-later; линковка с MIT-кодом
-создаёт комбинированное произведение GPL. Отдельный процесс допустим
-только как aggregate с простым интерфейсом, исходниками и возможностью
-замены, после юридического ревью. Для Stage 0 это лишний бинарник и
-лишняя граница. Essentia 2.1-beta распространяется по AGPL-3.0-or-later;
-поставка в MIT-продукте не допускается, а модели MTG дополнительно
-ограничены CC BY-NC-SA 4.0. Оба варианта используются только как
-исследовательские ориентиры в изолированном стенде, не в поставке.
+Заявлено, что aubio 0.4.9 распространяется по GPL-3.0-or-later. Технически
+возможны линковка или отдельный процесс; отдельный процесс добавляет бинарник
+и границу. Правовой статус — `OWNER_REVIEW_REQUIRED`, решение за владельцем.
+Для Stage 0 это лишний бинарник и лишняя граница. Заявлено, что Essentia
+2.1-beta распространяется по AGPL-3.0-or-later, а модели MTG ограничены
+CC BY-NC-SA 4.0; это непроверенные upstream-факты. Оба варианта используются
+только как исследовательские ориентиры в изолированном стенде, не в поставке;
+допустимость поставки определяет владелец.
 
 ### ONNX Runtime и модели
 
@@ -202,16 +208,18 @@ TensorRT, DirectML, OpenVINO, CoreML, XNNPACK и другие
 ([официальная таблица](https://onnxruntime.ai/docs/execution-providers/),
 проверено 2026-12-07). `ort` — безопасная обёртка, `tract-onnx` и
 `candle` — чистые Rust-варианты без обязательной native-библиотеки.
-Лицензия runtime не решает вопрос весов: MusiCNN/MTG — NO-GO, YAMNet и
-PANNs требуют проверки конкретного checkpoint и условий поставки.
+Лицензия runtime не решает вопрос прав на веса: MusiCNN/MTG —
+`OWNER_REVIEW_REQUIRED`, YAMNet и PANNs требуют проверки конкретного
+checkpoint и условий поставки владельцем.
 GPU-ускорение не является требованием Stage 0: для дескрипторов
 достаточно CPU, а GPU добавляет драйверы, размер и недетерминизм.
 
 ### Fingerprint
 
-Chromaprint как библиотека в целом LGPL-2.1: собственный код MIT, но
-включённые части FFmpeg дают LGPL. Rust-обёртка `chromaprint` 0.2.0
-лицензирована MIT, что не меняет лицензию нативной библиотеки.
+Заявлено, что Chromaprint как библиотека в целом LGPL-2.1: собственный код
+MIT, но включённые части FFmpeg дают LGPL. Rust-обёртка `chromaprint` 0.2.0
+заявлена как MIT, что не меняет заявленную лицензию нативной библиотеки.
+Правовой статус — `OWNER_REVIEW_REQUIRED`.
 Fingerprint не является доказательством издания или версии; по
 [канонической идентичности](../domain/canonical-identity.md#fingerprint-и-similarity)
 он остаётся кандидатом. Сетевой запрос AcoustID отправляет отпечаток
@@ -342,8 +350,8 @@ Fingerprint не является доказательством издания 
    танцевальность, LUFS. Сравнение с эталоном и, как ориентир, с aubio
    или Essentia в изолированном исследовательском стенде.
 4. Повторяемость: три прогона одного билда, сравнение хешей результатов.
-5. Опционально, только после лицензионного согласования: эмбеддинги
-   ONNX Runtime или tract на permissive-весах. Модель и runtime
+5. Опционально, только после решения владельца по правам: эмбеддинги
+   ONNX Runtime или tract на весах с подтверждённым статусом. Модель и runtime
    фиксируются версией и хешем.
 6. Кросс-платформенный прогон: Windows, Linux, macOS на одном корпусе;
    сравнение качества и стоимости, а не только факта сборки.
@@ -577,10 +585,11 @@ track_key TEXT PRIMARY KEY COLLATE NOCASE
   измерено.
 - Поведение на повреждённых и экзотических файлах проверено только
   тестами декодера, не анализатора.
-- Юридическая квалификация GPL-кода в `app2/src/integrations` остаётся
-  отдельным риском по [аудиту](../quality/license-audit.md).
+- Вопрос прав на GPL-код в `app2/src/integrations` остаётся открытым:
+  `OWNER_REVIEW_REQUIRED` по [аудиту](../quality/license-audit.md).
 - Существующая упаковка FFmpeg/libmpv (Windows ZIP, Linux DEB) остаётся
-  блокером поставки; это исследование и ADR её не закрывают.
+  техническим вопросом и вопросом владельца; это исследование и ADR её не
+  закрывают и не выносят юридический вердикт.
 
 ## Открытые критерии выбора
 
@@ -589,7 +598,8 @@ track_key TEXT PRIMARY KEY COLLATE NOCASE
    libmpv.
 3. Назначить владельца benchmark TIM-133 и зафиксировать корпус и целевое
    железо; пороги плана приняты LEAD.
-4. Закрыть упаковку лицензий libmpv/FFmpeg до поставки.
+4. Собрать уведомления и исходники libmpv/FFmpeg; вопрос применимых условий
+   и достаточности — `OWNER_REVIEW_REQUIRED`.
 5. Решить, когда и на каких весах допустим ONNX Runtime.
 6. Решить отдельным ADR вопрос fingerprint/AcoustID.
 7. Утвердить, включает ли продукт анализ по умолчанию после benchmark.
@@ -598,8 +608,8 @@ track_key TEXT PRIMARY KEY COLLATE NOCASE
 
 Внутренние:
 
-- [Аудит лицензий](../quality/license-audit.md) — лицензии и допустимые
-  варианты упаковки, проверка 2026-12-06.
+- [Аудит компонентов](../quality/license-audit.md) — технические факты,
+  упаковка, заявленные лицензии и вопросы владельцу.
 - [Madok.Media](madok-wave.md) — модель SQLite, worker и стоимость.
 - [Звук в настольном плеере](desktop-sound.md) — libmpv и PCM-граница.
 - [Исполнители](../runtime/executors.md) — пулы и ограничения.
@@ -629,4 +639,4 @@ track_key TEXT PRIMARY KEY COLLATE NOCASE
 - [Рекомендации](recommendations.md)
 - [Звук в настольном плеере](desktop-sound.md)
 - [ADR-016](../decisions/ADR-016-audio-analysis.md)
-- [Аудит лицензий](../quality/license-audit.md)
+- [Аудит компонентов](../quality/license-audit.md)

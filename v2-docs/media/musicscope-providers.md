@@ -157,6 +157,14 @@ used_by: []
 | Лайки | Реализовано | `providers/spotify/likes.rs` | Внутренний `/v1/me/library`, не публичный [Save Tracks for Current User](https://developer.spotify.com/documentation/web-api/reference/save-tracks-user); намерение лайка переживает сбой сети. |
 | История площадки | Нет | — | Официальный [Get Recently Played Tracks](https://developer.spotify.com/documentation/web-api/reference/get-recently-played) существует, но не вызывается. Воспроизведение попадает только в локальный журнал. |
 
+Spotify — полноценный основной сервис, а не экспериментальная интеграция.
+OAuth PKCE использует Client ID приложения Mediadeka
+`65b708073fc0480ea92a077233ca87bd`; `MEDIADEKA_SPOTIFY_CLIENT_ID` и
+`MEDIADEKA_SPOTIFY_REDIRECT_URI` остаются необязательными override. Пользователь
+авторизует собственный аккаунт и не создаёт собственное приложение. Режим квоты
+Client ID проверяется отдельно и не применяется автоматически; ограничения API
+не понижают статус сервиса.
+
 ### Яндекс Музыка
 
 | Пространство | Статус | Источник | Ограничение |
