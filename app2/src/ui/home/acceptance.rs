@@ -323,8 +323,7 @@ impl MainView {
         };
         let active = super::FeedSource::active(home);
         let sources = super::FeedSource::available(home);
-        let visible = sources.iter()
-            .filter(|source| self.home.filter.is_none_or(|provider| source.provider == provider))
+        let visible = self.home_visible_sources(&sources).into_iter()
             .map(|source| {
                 let feed = self.home.feeds.get(source, &active, home, refreshing);
                 serde_json::json!({"provider": source.provider.as_str(), "status": feed.status(), "shelves": feed.snapshot().map_or(0, |snapshot| snapshot.home.sections.len()) })

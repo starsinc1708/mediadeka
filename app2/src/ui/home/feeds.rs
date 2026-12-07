@@ -14,7 +14,7 @@ use crate::{
 use super::MainView;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) struct FeedSource {
+pub(in crate::ui) struct FeedSource {
     pub(super) provider: ProviderId,
     pub(super) profile: Option<String>,
 }
@@ -55,6 +55,15 @@ impl FeedSource {
         }
         sources
     }
+}
+
+fn retained_home_space(
+    space: &super::HomeSpace,
+    active: &FeedSource,
+    sources: &[FeedSource],
+) -> Option<super::HomeSpace> {
+    let selected = space.feed()?;
+    (selected != active && !sources.contains(selected)).then_some(super::HomeSpace::All)
 }
 
 #[derive(Default)]
@@ -252,10 +261,8 @@ impl MainView {
             .feeds
             .0
             .retain(|source, _| sources.contains(source));
-        if self.home.filter.is_some_and(|provider| {
-            active.provider != provider && !sources.iter().any(|source| source.provider == provider)
-        }) {
-            self.home.filter = None;
+        if let Some(space) = retained_home_space(&self.home.space, &active, &sources) {
+            self.home.space = space;
         }
         if self.music_page() == super::Page::Home {
             if self.history.needs_load() {
@@ -420,6 +427,39 @@ impl Feeds {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_active_profile_space_survives_source_sync() {
+        let active = FeedSource {
+            provider: ProviderId::Spotify,
+            profile: Some("main".into()),
+        };
+        let other = FeedSource {
+            provider: ProviderId::YandexMusic,
+            profile: Some("other".into()),
+        };
+        let remaining = vec![other.clone()];
+        assert_eq!(
+            retained_home_space(
+                &super::super::HomeSpace::Feed(active.clone()),
+                &active,
+                &remaining
+            ),
+            None
+        );
+        assert_eq!(
+            retained_home_space(&super::super::HomeSpace::Feed(other.clone()), &active, &[]),
+            Some(super::super::HomeSpace::All)
+        );
+        assert_eq!(
+            retained_home_space(&super::super::HomeSpace::Feed(other), &active, &remaining),
+            None
+        );
+        assert_eq!(
+            retained_home_space(&super::super::HomeSpace::All, &active, &remaining),
+            None
+        );
+    }
 
     #[test]
     fn obsolete_feed_removes_only_the_owned_cold_rebind() {

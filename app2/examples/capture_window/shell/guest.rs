@@ -63,22 +63,28 @@ pub(super) async fn capture_routes(
     window.update(cx, |view, window, cx| {
         view.show_local_guest_feed_for_capture(window, cx);
     })?;
-    capture.activate("home-source-toggle", cx)?;
+    capture.activate("home-space-select", cx)?;
     let sources = accessibility(raw, &output.join("guest-source-menu-a11y.json"), cx)?;
     require(
-        node_label(&sources, "home-source-guest") == Some("YouTube Music · Гостевая витрина")
+        node_label(&sources, "home-space-guest")
+            .is_some_and(|label| label.starts_with("YouTube Music · Гостевая витрина"))
             && sources["nodes"].as_object().is_some_and(|nodes| {
                 nodes.values().all(|node| {
                     !node["element_id"]
                         .as_str()
                         .unwrap_or_default()
-                        .starts_with("Name(\"home-source-account-")
+                        .starts_with("Name(\"home-space-account-")
                 })
             }),
         "Меню площадок должно показывать гостевой источник без подключённых аккаунтов.",
     )?;
-    capture.activate("home-source-toggle", cx)?;
-    capture.snapshot(cx)?;
+    let escape = gpui::Keystroke::parse("escape")?;
+    raw.update(cx, |_, window, cx| window.dispatch_keystroke(escape, cx))?;
+    let closed = capture.snapshot(cx)?;
+    require(
+        node(&closed, "home-space-menu").is_none(),
+        "Меню пространства не закрылось после Esc.",
+    )?;
     if scene.width == 800. {
         window.update(cx, |view, _, cx| {
             let origin = view.home_shelf_origin_for_capture();

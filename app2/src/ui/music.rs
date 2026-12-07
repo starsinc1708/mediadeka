@@ -135,7 +135,9 @@ impl MusicUi {
                 .focus_handle()
                 .tab_index(TRACK_LYRICS_ORDER)
                 .tab_stop(true),
-            library_source_select: components::overlay::Select::new(32, cx),
+            library_source_select: components::overlay::Select::new(32, cx)
+                .with_menu_width(320.)
+                .with_trigger_width(184.),
             library_sort_select: components::overlay::Select::new(40, cx),
             collection_menu: collections::CollectionMenu::new(cx),
             object: None,

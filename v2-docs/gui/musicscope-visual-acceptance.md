@@ -42,16 +42,38 @@ DPI, состояния, кадры и деревья доступности н�
 ## Границы
 
 - Приёмка относится к нативному Windows-клиенту, GPUI Direct3D 11.
-- Новый интерфейс `SpaceSwitcher` / `HomeMode` ещё не реализован. Для него
-  сценарий `--musicscope-ux` **NOT IMPLEMENTED**, а все клетки — `NOT VERIFIED`.
+- `SpaceSwitcher` и `HomeModeControl` реализованы в TIM-62. Сценарий
+  `--musicscope-ux` **NOT IMPLEMENTED**; существующий `--home combined`
+  подтверждает переключатель пространства и выбор профиля, но не полную
+  матрицу A01–A20. Клетки, которых нет в новом прогоне, остаются `NOT VERIFIED`.
 - Финальная визуальная приёмка нового UX (PNG + A11y + `report.json` +
-  provenance) перенесена в TIM-62; TIM-50 фиксирует только дизайн-контракт и
-  baseline текущей реализации.
+  provenance) остаётся в TIM-62.
 - Существующие сценарии `--home`, `--shell`, `--library-stage4`,
-  `--music-pages` подтверждают только текущую реализацию и опорную геометрию.
-  Они не превращают предлагаемый макет в `PASS`.
+  `--music-pages` подтверждают только те состояния, которые проверяют.
 - Каталог `app2/target/acceptance/` в Git не входит; пути ниже — локальные
   артефакты машины приёмки.
+
+## Прогон TIM-62: переключатель пространства
+
+| Поле | Значение |
+| --- | --- |
+| База | `425141a2` (`main`) |
+| Ветка | `wave/integration-2026-12-07b` |
+| Target | `app2\target` |
+| Feature flags | `--features capture` |
+| Бинарь | `app2\target\debug\examples\capture-window.exe` |
+| SHA-256 бинаря | `50fe5202635a72f006d332a475ae6d4bb388261c8449e4c01fad2d556216592d` |
+| Размер | 104 319 488 байт |
+| Состояние дерева | чистое; коммит `5edaf147` |
+| Provenance | `app2\target\acceptance\wave-2026-12-07b\artifact-provenance.json`; `binaryNotOlderThanCommit = false`, поэтому клетка `PARTIAL` |
+| Команда | `capture-window --home app2\target\acceptance\wave-2026-12-07b\combined combined-1920` |
+| Окна | 1920×1080, 800×400, 800×400 @ 150% (1200×600 px) |
+| Результат | PARTIAL: PNG и парные A11y JSON сняты; `report.json` и `artifact-provenance.json` не созданы, поэтому клетка не `PASS` |
+
+Сценарий проверяет: закрытый триггер `Пространство · Все`, открытое меню
+`Role::Menu` с пунктами `Role::MenuItem`, выбор профиля Jellyfin, сохранение
+фокуса на триггере и возврат на `All`. Полная матрица A01–A20 и режимы
+`Главная площадки`/`Для вас` требуют отдельного `--musicscope-ux`.
 
 ## Базовый прогон этой ревизии
 

@@ -482,6 +482,7 @@ impl MainView {
                     || tr!("shared-room.choose-profile").into(),
                     |(_, name)| name.clone().into(),
                 ),
+                display: None,
                 enabled: can_select,
             },
             choices,
@@ -676,6 +677,7 @@ impl MainView {
                     },
                     |address| address.to_string().into(),
                 ),
+                display: None,
                 enabled: !addresses.is_empty(),
             },
             addresses

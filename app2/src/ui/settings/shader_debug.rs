@@ -106,6 +106,7 @@ impl MainView {
                         menu: "shader-debug-effects",
                         label: crate::tr!("settings.shader-debug.effect"),
                         value: effect_label.into(),
+                        display: None,
                         enabled: interactive,
                     },
                     DEBUG_EFFECTS
@@ -134,6 +135,7 @@ impl MainView {
                         menu: "shader-debug-passes",
                         label: crate::tr!("settings.shader-debug.view"),
                         value: studio.pass.label().into(),
+                        display: None,
                         enabled: interactive,
                     },
                     DebugPass::ALL

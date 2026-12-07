@@ -98,6 +98,7 @@ impl Samples {
                 menu: "editorial-select-options",
                 label: crate::tr!("settings.menu.lyrics-source"),
                 value: crate::localization::text(VALUES[self.value].1).into(),
+                display: None,
                 enabled: true,
             },
             VALUES

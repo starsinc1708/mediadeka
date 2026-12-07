@@ -114,7 +114,7 @@ public static class MediadekaAuditInput {
     $report = [ordered]@{}
     Invoke-Element (Await { Element $root 'home-settings' } 'Settings unavailable.')
     $null = Await { Element $root 'settings-connections' } 'Connections screen did not open.'
-    if (Element $root 'home-sources') { throw 'Home platform chips remained in Settings.' }
+    if (Element $root 'home-space-header') { throw 'Home space switcher remained in Settings.' }
     $report.settings = @{ sourceSwitcherVisible = $false }
 
     Invoke-Element (Await { Element $root 'home-liked' } 'Liked unavailable.')

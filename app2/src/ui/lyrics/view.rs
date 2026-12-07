@@ -272,6 +272,7 @@ impl LyricsView {
                     .or_else(|| synchronized_label.filter(|_| self.selection == plain_source))
                     .unwrap_or_else(|| source_label(self.selection).to_owned())
                     .into(),
+                display: None,
                 enabled: true,
             },
             choices,

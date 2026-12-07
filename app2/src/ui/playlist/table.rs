@@ -157,6 +157,7 @@ impl MainView {
                 menu: "playlist-sort-options",
                 label: tr!("playlist.sort"),
                 value: self.playlist.sort.label().into(),
+                display: None,
                 enabled: true,
             },
             choices,

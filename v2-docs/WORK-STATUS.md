@@ -9,36 +9,59 @@ sources:
 
 # Состояние работы
 
-`main` — `eb3cfe4f`. Волна 2026-12-07 консолидирована в
-`wave/integration-2026-12-07`; база перед интеграционной записью — `71c9fd86`.
-Интеграционная ревизия — коммит, содержащий эту запись; SHA и номер PR
-фиксируются в Linear после push. Перед возобновлением сверь `git log -1`,
-`git status --porcelain`, worktrees и карточки Linear. История прошлых волн
-остаётся в Git, PR и GitHub Issues и здесь не дублируется.
+`main` — `425141a2` (merge PR #99). Текущая волна — `wave/integration-2026-12-07b`
+от этой базы. Перед возобновлением сверь `git log -1`, `git status --porcelain`,
+worktrees и карточки Linear. История прошлых волн остаётся в Git, PR и GitHub
+Issues и здесь не дублируется.
+
+## Распределение направлений
+
+Разработка разделена на пять независимых чатов. Каждый владеет своими
+worktree, target-каталогом и ветками; MAIN LEAD — единственный владелец
+интеграционной ветки и итогового CI.
+
+| Направление | Карточки | Границы |
+| --- | --- | --- |
+| MAIN LEAD | MusicScope, главная, ListenBrainz, MusicBrainz, рекомендации, аудиоанализ, Fluid Glass, нативная приёмка, Beta, архитектура, миграции, интеграция, CI | этот worktree и `wave/integration-*` |
+| Search & Cache | TIM-57, TIM-92 и зависимости | поиск, FTS, кэш, политика инвалидации |
+| Video Ecosystem | TIM-59 и зависимости | видео, TorrServer, видео-поверхности |
+| Audio Engine | TIM-58 и зависимости | DSP, вывод, аудиотракт вне MusicScope-дескрипторов |
+| Backup & Device Sync | TIM-107, TIM-61 и зависимости | резервное копирование, экспорт, синхронизация устройств |
+
+Владельцы направлений не меняют `.github/workflows/`, общий реестр
+`MIGRATIONS`, Cargo workspace-зависимости, `INDEX.md`, `GRAPH.md`, `SPEC.md`,
+`WORK-STATUS.md` и общие контракты без согласования с LEAD. Изменение общего
+контракта передаётся в связанную карточку Linear и в этот handoff.
+
+Единственный владелец реестра миграций, Cargo-зависимостей и общих контрактов —
+MAIN LEAD. Владельцы направлений присылают проверенные коммиты; LEAD принимает
+их после независимого ревью, проверки зависимостей и совместимости.
+
+Инцидент 2026-12-07: в этом worktree одновременно изменились
+`v2-docs/SPEC.md`, `v2-docs/architecture/module-boundaries.md` и
+`v2-docs/media/local-library.md` (направление Search & Cache, ссылка на
+`local-search.md`). Изменения случайно попали в коммит `5edaf147`, затем
+вынесены обратно коммитом `02950b6e`. Точное содержимое сохранено в ветке
+`wip/search-docs-2026-12-07` на `5edaf147`; владелец Search & Cache должен
+перенести его в свою ветку вместе с `local-search.md`. Этот worktree не
+использовать для чужих правок.
 
 ## Границы волны
 
-- Волна заморожена: новые реализации, поверхности и платные интеграции в неё
-  не добавляются. Единственный владелец интеграционной ветки — LEAD; другие
-  агенты пишут только в свои task-ветки и не используют этот worktree.
-- Принятые исследовательские и дизайнерские материалы остаются `proposed`.
-  Они не создают обязательств текущей волны и не подменяют приёмку.
-- Незавершённые функции не блокируют merge, но не переводятся в `Done`.
-  Работа, критерии и follow-up сохраняются в Linear.
+- Цель волны — работающий и визуально завершённый MusicScope в приложении.
+- Приоритет: приёмка TIM-67/TIM-50, затем TIM-60, TIM-62, TIM-68, TIM-69,
+  TIM-70, TIM-87 по зависимостям.
+- Параллельно и без блокировки merge: TIM-142, TIM-84–86, TIM-56, TIM-74–76,
+  TIM-133, TIM-71, TIM-73, TIM-27, TIM-31, TIM-143, TIM-176, TIM-180, TIM-64.
+- Незавершённые критерии не переводятся в `Done` и не задерживают merge.
+- Beta не публикуется без отдельного указания владельца.
 
 ## Принятые результаты
 
 | Источник | Ревизия | Что принято | Граница |
 | --- | --- | --- | --- |
-| Product Design Lab | `dd99f122` | `gui/future-surfaces-ux.md`, `gui/future-surfaces-concepts.html`; UX-контракты восьми будущих направлений | Только документы; production-код не менялся, HTML не входит в приложение |
-| Advanced Technology Research | `109601aa` | `research/recording-recognition.md`, `musicscope-composition.md`, `provider-extensions.md`, `device-sync.md`, `advanced-technology-handoff.md` | Только документы; код, схемы и миграции не менялись; TIM-147/146/111/140 остаются в Backlog |
-| Release & External QA | `0afacdf2`, содержательная ревизия `1fa62b5c` | `quality/beta-release-readiness.md`, `quality/external-acceptance.md`, обновления `USER-ACTIONS.md` | Только документы; релиз не публиковался, CI не менялся |
-
-Исследовательская ветка содержала один коммит сверх интеграционной базы;
-перенос всей истории не выполнялся. Ветки Release QA и Research слиты
-merge-коммитами `71c9fd86` и `70b32ecc`. Конфликты `INDEX`, `GRAPH`,
-`WORK-STATUS`, `USER-ACTIONS` разрешены вручную; семантика `personalization`,
-`musicscope` и `database` сверена с текущими контрактами.
+| Предыдущая волна | `425141a2` | MusicScope 64/65, ListenBrainz, canonical identity, taste profile, стабилизация, research/UX-документы, Beta-аудит | нативная приёмка и визуальная приёмка оставались открытыми |
+| TIM-62 (эта волна) | `e691713e`, `cdd3d2a1`, `6b6ba27f`, `5edaf147`, `02950b6e`, `bafc1333` | `SpaceSwitcher` в шапке медиатеки, `HomeSpace`/`HomeMode` на главной, ключи `space.*`, `HomeHeader`, обновлённые capture-сценарии, dependency fix; ревью `APPROVED` | Pending, provider-агрегат, `--musicscope-ux` и полная матрица A01–A20 не закрыты |
 
 ## Реестр миграций
 
@@ -47,161 +70,120 @@ merge-коммитами `71c9fd86` и `70b32ecc`. Конфликты `INDEX`, `
   пространства (TIM-67).
 - Зарезервированы и **не добавлены** в код: 66–68 — canonical identity,
   69 — personalization, 70 — audio analysis, 71 — search, 72 — video.
-- Конфликт 70/71 закрыт: 70 остаётся за `media.madok-wave`, 71 — за
-  `research.search-technologies`. Реестр `persistence/database.md` и
-  затронутые спецификации синхронизированы.
-- `taste-profile.md` исправлен: `listening_outbox` — миграция 69, а не 67.
-- Повторных номеров, изменений применённых миграций и несовместимых схем нет:
-  версия — позиция append-only массива, добавление идёт только в конец.
+- Миграции этой волны не добавлялись: `HomeSpace`/`HomeMode` — сеансовое
+  состояние UI, а `space_selection` и `space_view` уже покрывают ключ профиля.
+- Любая новая миграция принимается только через LEAD; номера не переиспользуются,
+  ранее применённые записи не изменяются.
 
 ## Статусы направлений
 
-Сверено по Linear 2026-12-07 и фактическому коду. Статус `Done` означает
-подтверждённые критерии, а не подготовку сценария.
-
 | Направление | Linear | Ветка / worktree | Состояние | Открытый остаток |
 | --- | --- | --- | --- | --- |
-| MusicScope | TIM-67 → TIM-68/69/70 | `task/TIM-67-space-completion` · `wave-musicscope` | In Review; код и миграции 64/65 влиты, ревью APPROVED; источник сохраняется при смене вкладки (`d5d5ac43`) | Нативная оконная приёмка переключения источника, рестарта и фильтра журнала — NOT VERIFIED |
-| GUI | TIM-50 → TIM-62 | `task/TIM-50-space-ux-completion` · `wave-gui` | In Review; дизайн-контракт влит | Финальная визуальная приёмка в TIM-62 |
-| ListenBrainz | TIM-71, TIM-72 | `task/TIM-71-72-listenbrainz` · `wave-listenbrainz` | TIM-71 In Review, TIM-72 Done | Живой сервис — NOT VERIFIED; durable executor и UI согласия — follow-up |
-| MusicBrainz | TIM-73 | `task/TIM-73-canonical-identity` · `wave-musicbrainz` | In Review; локальный слой и тесты влиты | UI Ambiguous/Conflict, album-page ReleaseTrackMbid (миграция 66), живой MusicBrainz |
-| Recommendation | TIM-83, TIM-142 | `task/TIM-83-142-recommendations` · `wave-recommendation` | TIM-83 Done; TIM-142 In Review | Подключение к реальным подборкам и online recall |
-| Audio | TIM-44, TIM-133 | `task/TIM-44-133-audio-analysis` · `wave-audio-research` | TIM-44 Done как исследование; TIM-133 In Progress | Benchmark на реальном корпусе не выполнен |
-| Stabilization | TIM-27, TIM-31, TIM-32, TIM-143 | `task/TIM-27-31-32-stabilization` · `wave-stabilization` | TIM-27 и TIM-31 возвращены в In Review; TIM-32 Done как аудит; TIM-143 возвращена в In Review | Нативные сценарии N01, N02/N03/N08–N16 — NOT VERIFIED |
-| Research | TIM-45–49, TIM-63 | `task/TIM-45-49-63-research` · `wave-research` | TIM-45/46/47/48/49/63 Done | Реализация исследований — отдельные карточки |
-| Advanced research | TIM-147/146/111/140 | `task/TIM-147-146-111-140-research` | Backlog; документы приняты | ADR, права/приватность, номера миграций, Android DB |
-| Beta | TIM-52 → TIM-66 → TIM-126 | `task/TIM-52-beta-release-audit` · `wave-release` | TIM-52 In Review; TIM-66 Backlog, заблокирован TIM-176/180 | Кандидат, чистая установка, обновление/откат, release notes, приёмка TIM-126 |
-
-`Done` в этой волне: TIM-32 (аудит матрицы), TIM-44 (исследование), TIM-45,
-TIM-46, TIM-47, TIM-48, TIM-49, TIM-63, TIM-72, TIM-83. Остальные статусы
-соответствуют таблице. TIM-143, TIM-27, TIM-31 и TIM-73 не считались
-завершёнными без нативных доказательств или UI-приёмки.
-
-## Принимаемый объём и исключения
-
-- Принимается: код и тесты MusicScope 64/65, ListenBrainz client/consent,
-  canonical identity layer, taste profile, стабилизация настроек и контраста;
-  все исследовательские и UX-документы; Beta-аудит и внешние сценарии.
-- Не объявляется завершённым и не задерживает merge: нативная приёмка TIM-67,
-  TIM-27, TIM-31, TIM-143; визуальная приёмка TIM-50/TIM-62; живой
-  ListenBrainz и executor TIM-71; UI/миграции TIM-73; benchmark TIM-133;
-  реализация TIM-147/146/111/140; релиз-кандидат TIM-52/TIM-66/TIM-126.
-- Ветки и worktrees этих направлений сохраняются до merge и последующей
-  очистки; пользовательские данные, `wip/backup-2026-12-04`, stash и
-  `refs/backup/stash-0…8` не затрагиваются.
-
-## Права и лицензии
-
-- Политика закреплена в [AGENTS.md](../AGENTS.md), [LEAD-PROTOCOL](LEAD-PROTOCOL.md)
-  и проектных Skills: агенты не интерпретируют лицензии и Terms of Use, не
-  выносят юридические GO/NO-GO и не меняют продуктовое видение.
-- [Аудит компонентов](quality/license-audit.md) переработан в технический
-  документ: заявленные лицензии — непроверенные upstream-факты, правовой статус
-  `OWNER_REVIEW_REQUIRED`, вопросы владельцу вынесены отдельно.
-- Вопросы по упаковке libmpv/FFmpeg, Linux-зависимости, анализаторам, Sonora и
-  `THIRD-PARTY-NOTICES` добавлены в
-  [USER-ACTIONS](USER-ACTIONS.md#вопросы-по-правам-использования). Технические
-  задачи TIM-176/TIM-180 остаются, юридические выводы не делаются.
-- Spotify сохраняется как основная интеграция; экспериментальный статус и
-  исключение из Beta не вводятся.
-
-## Решения по Beta
-
-Утверждены владельцем 2026-12-07 и зафиксированы в
-[готовности Beta](quality/beta-release-readiness.md):
-
-- основной продукт — настольное приложение; платформы — Windows x64,
-  Linux x64, macOS arm64 после подтверждения пакетов;
-- Spotify — полноценная поддерживаемая интеграция наравне с другими основными
-  сервисами: OAuth PKCE в аккаунт пользователя через Client ID
-  `65b708073fc0480ea92a077233ca87bd`, каталог, медиатека, плейлисты, лайки,
-  поиск, MusicScope, навигация, персонализация и полное воспроизведение через
-  Soloist (живая приёмка — `NOT VERIFIED`). `MEDIADEKA_SPOTIFY_CLIENT_ID` и
-  `MEDIADEKA_SPOTIFY_REDIRECT_URI`
-  остаются необязательными override; собственное приложение пользователю не
-  требуется. Режим квоты используемого Client ID проверяется отдельно и не
-  применяется автоматически; ограничения API — вопрос масштабирования, а не
-  экспериментальный статус. Внутренняя обработка PCM — будущая возможность,
-  не условие текущего статуса;
-- аппаратные сценарии DLNA/Cast могут оставаться экспериментальными;
-  Apple Music, TIDAL и Deezer — после Beta; Last.fm — индивидуальное
-  подключение; ListenBrainz необязателен;
-- новые платные сервисы не подключаются; интеграции, не входящие в Beta, не
-  блокируют выпуск;
-- первый Beta может использовать ручную установку обновлений и проверку
-  SHA-256;
-- обязательные дефекты упаковки — [TIM-176](https://linear.app/timofey-argus/issue/TIM-176/beta-upakovka-licenzij-i-ishodnikov-libmpvffmpeg-dlya-windows-i-linux)
-  (лицензии/исходники libmpv/FFmpeg) и
-  [TIM-180](https://linear.app/timofey-argus/issue/TIM-180/beta-windows-runtime-vcruntime140-i-minimalnaya-versiya-os)
-  (VCRUNTIME140 и минимальная версия Windows). Обе блокируют TIM-66 и не
-  останавливают независимую разработку функций.
+| MusicScope UI | TIM-62, TIM-68 | `wave/integration-2026-12-07b` · этот worktree | Переключатель пространства в медиатеке и главной реализован; нативный capture PASS на 1920/800/800@150 | Полная матрица A01–A20, `--musicscope-ux`, Pending/static A11y, provider-агрегат |
+| Главная | TIM-69/70, TIM-87 | там же | `HomeMode` Overview/Service/ForYou, сеансовое хранение, default по профилю | Интеллектуальная главная TIM-87 и полная приёмка режимов |
+| MusicScope core | TIM-67 | там же | Код и миграции 64/65 влиты; переключение сохраняет очередь | Нативная приёмка переключения источника, рестарта и фильтра журнала |
+| UX | TIM-50 | там же | Дизайн-контракт принят; ключи `space.*` введены | Финальная визуальная приёмка TIM-62 |
+| Capabilities | TIM-60 | не начато | `SpaceCapabilities` уже вычисляется и используется в home-фильтре | Показ гейтов в меню/действиях, приёмка |
+| Recommendations | TIM-142, TIM-84–86 | отдельные task-ветки | TIM-83 Done; TIM-142 In Review | Подключение к реальным подборкам и online recall |
+| ListenBrainz | TIM-71 | отдельная task-ветка | In Review | Живой сервис, durable executor, UI согласия |
+| MusicBrainz | TIM-73 | отдельная task-ветка | In Review; локальный слой влит | UI Ambiguous/Conflict, ReleaseTrackMbid, живой сервис |
+| Audio | TIM-56, TIM-74–76, TIM-133 | отдельная task-ветка | TIM-44 Done как исследование | Benchmark на реальном корпусе, дескрипторы |
+| Stabilization | TIM-27, TIM-31, TIM-143 | отдельная task-ветка | In Review | Нативные сценарии N01–N16 |
+| Beta | TIM-176, TIM-180, TIM-64, TIM-52, TIM-66, TIM-126 | отдельная task-ветка | TIM-66 заблокирован TIM-176/180 | Упаковка, runtime, release notes, кандидат |
 
 ## Выполненные проверки
 
-Ревизия — `wave/integration-2026-12-07` после слияния Research и Release QA.
-`CARGO_TARGET_DIR=C:\git\mediadeka-open\app2\target`, Rust 1.100.0,
-feature `capture`, Windows x64.
+Ревизия — рабочее дерево от `425141a2`. `CARGO_TARGET_DIR` —
+`C:\git\mediadeka-open\app2\target`, Rust 1.100.0, feature `capture`,
+Windows x64.
 
 | Проверка | Команда | Результат |
 | --- | --- | --- |
 | Форматирование | `cargo fmt --all --check` | pass |
 | Clippy | `cargo clippy --all-targets --locked --features capture -- -D warnings` | pass |
-| Библиотечные тесты | `cargo test --locked --features capture --lib` | **1002 passed, 164 ignored** |
-| Storage/migrations | `cargo test --locked --features capture --lib storage::tests` | 21 passed, 2 ignored |
-| Space view | `cargo test --locked --features capture --lib storage::space_view` | 7 passed |
-| Identity | `cargo test --locked --features capture --lib music::identity` | 11 passed |
-| Taste profile | `cargo test --locked --features capture --lib music::recommendations::taste` | 23 passed |
-| ListenBrainz | `cargo test --locked --features capture --lib integrations::listenbrainz` | 21 passed |
-| Personalization | `cargo test --locked --features capture --lib integrations::personalization` | 10 passed |
-| Settings | `cargo test --locked --features capture --lib ui::settings` | 3 passed, 1 ignored |
-| Controls | `cargo test --locked --features capture --lib ui::design_system::controls` | 1 passed |
+| Home | `cargo test --locked --features capture --lib ui::home` | 8 passed |
+| Collections | `cargo test --locked --features capture --lib ui::music::collections` | 33 passed, 1 ignored |
+| Workspace | `cargo test --locked --features capture --lib ui::workspace` | 22 passed, 5 ignored |
+| Библиотечные тесты | `cargo test --locked --features capture --lib` | **1009 passed, 164 ignored** |
 | Xtask | `cargo test --locked -p xtask` | 4 passed |
-| Docs/comments | `cargo xtask quality --docs --comments` | 86 документов, комментариев нет |
-| Architecture | `cargo xtask quality --architecture` | pass |
-| Security | `cargo xtask quality --security` | pass; cargo audit: 0 уязвимостей, 10 разрешённых предупреждений |
-| Legacy/GUI | `cargo xtask quality --legacy --gui` | pass |
-| Защита `main` | `gh api repos/starsinc1708/mediadeka/branches/main/protection` | strict `check`, `linux-x64`, `macos-arm64`; force push, deletion и bypass запрещены |
+| Capture-бинарник | `cargo build --locked --features capture --example capture-window` | pass |
+| Нативный сценарий | `capture-window --home ... combined-1920` | PARTIAL: кадры 1920/800/800@150 и A11y; provenance `binaryNotOlderThanCommit=false` |
+| Нативный сценарий | `capture-window --library-stage4 ... wide` | PASS: 1920×1080 и 800×400, 5 источников |
+| Нативный сценарий | `capture-window --shell ... --guest-routes-only` | PASS: меню пространства закрывается Escape, 1920 и 800 |
+| Полный CI | PR [#100](https://github.com/starsinc1708/mediadeka/pull/100) | ожидается Windows/Linux/macOS |
+| Docs/comments | `cargo xtask quality --docs --comments --architecture --legacy --gui --security` | pass |
 | Diff hygiene | `git diff --check` | pass |
 
-Полный кроссплатформенный CI Windows/Linux/macOS запускается один раз на PR
-этой ветки в `main`; локальные проверки выше относятся к итоговому дереву до
-push. Нативные прогоны, требующие рабочего аудиовыхода, GUI-сессии или
-оборудования, остаются NOT VERIFIED и не выдаются за PASS.
+Коммиты волны: `e691713e` (переключатель и режимы), `cdd3d2a1` (тесты
+режимов), `6b6ba27f` (serde_json), `3f4b50cf` (handoff), `5edaf147`
+(исправления ревью), `f4d51e11` (provenance-запись). Независимое ревью
+`e691713e` вернуло `CHANGES_REQUESTED`; исправления отправлены на повторное
+ревью `5edaf147`. До нового вердикта критерии не объявляются принятыми.
+
+Нативные кадры: `app2\target\acceptance\wave-2026-12-07b\combined\`. Сценарий
+подтверждает закрытый и открытый переключатель, выбор профиля Jellyfin,
+сохранение фокуса и возврат на `All`; полная матрица MusicScope остаётся
+`NOT VERIFIED`.
 
 ## Замечания независимого ревью
 
-Неблокирующие остатки, зафиксированные для следующих задач:
+Первое ревью `e691713e` — `CHANGES_REQUESTED` (B1–B6). Исправления в
+`5edaf147`: активный профиль сохраняется, `All` считает общий итог, `Обзор` —
+кнопка вне `TabList`, счётчик остаётся в доступном имени, namespace
+`library-space-*`, скрипты и capture переведены на `home-space-*`.
+Повторное ревью `5edaf147` потребовало закрыть меню Escape в `shell/guest.rs`;
+исправление и финальное подтверждение — `bafc1333`, вердикт `APPROVED`.
+PR — [#100](https://github.com/starsinc1708/mediadeka/pull/100). Известные
+остатки:
 
-- History-фильтр использует `Role::CheckBox` для одиночного выбора, а element id
-  и подпись не различают профили одного провайдера; добавить radio-семантику и
-  profile id в TIM-67/TIM-143.
-- Durable outbox и миграция 69 остаются моделью; неудачная отправка после
-  постановки в очередь не повторяется — TIM-71.
-- `music::identity` и `taste` собраны и покрыты тестами, но не подключены к
-  продуктовым путям; подключение — TIM-73/TIM-83/TIM-142.
-- Contrast-тест покрывает 4 из 8 фиксированных палитр; `Auto`-акцент из
-  обложки не ограничен порогом — отдельная проверка в TIM-31/визуальной
-  приёмке.
-- Запись `space_selection` при занятой БД не повторяется; значение исправляется
-  только при следующем явном выборе источника — низкий риск, TIM-67.
+- `Select` не поддерживает `Home`/`End`, `Alt+↓` и буквенный поиск из
+  контракта TIM-62; Pending для синхронной смены пространства не реализован.
+- Provider-агрегат остаётся видом и не имеет отдельного ключа; переключатель
+  выбирает профиль, поэтому два профиля одной площадки различаются только в
+  меню и неразличимы в строке трека.
+- `space.scope`, `space.open-all`, `space.open-profile`, `space.add-folder`,
+  `space.open-settings`, `space.empty.spotify`, `space.empty.yandex`,
+  `space.unavailable.provider`, `space.service-unknown` добавлены, но ещё не
+  используются в UI.
+- `home-*` source chip ряд заменён dropdown; `check-welcome.ps1`,
+  `shell/guest.rs`, `catalog_ux.rs` и `check-gui-audit-routes.ps1` переведены на
+  `home-space-*`, но нативный прогон `check-welcome.ps1` с реальными аккаунтами
+  не выполнялся — результат остаётся `NOT VERIFIED`.
+- Единственный проверенный capture-сценарий — `--home combined` и
+  `--library-stage4`; отдельный `--musicscope-ux` не создан.
+
+## Linear
+
+В окружении этой сессии нет доступного Linear MCP/CLI и `LINEAR_API_KEY`,
+поэтому карточки не обновлялись автоматически. Ожидают синхронизации:
+
+- TIM-62: `In Progress` → результат `SpaceSwitcher`/`HomeMode`/`space.*`,
+  коммит и пакет capture-артефактов; остаток — Pending/static A11y и
+  `--musicscope-ux`.
+- TIM-68: переключатель пространства в шапке медиатеки; остаток — полная
+  приёмка меню и нескольких профилей.
+- TIM-69/70: режимы главной и сеансовое состояние; остаток — приёмка режимов и
+  сервисной главной на реальном профиле.
+- TIM-50: дизайн-контракт закрыт, финальная визуальная приёмка остаётся в
+  TIM-62.
+- TIM-67: нативная приёмка переключения источника и рестарта остаётся
+  `NOT VERIFIED` до отдельного прогона.
 
 ## Следующие задачи
 
-1. **Видимый MusicScope:** TIM-68, TIM-69, TIM-70, TIM-62.
-2. **Интеллектуальная главная:** TIM-84, TIM-85, TIM-86, TIM-87.
-3. **Аудиоанализ:** TIM-56, TIM-74, TIM-75, TIM-76.
-4. **Подготовка Beta:** TIM-52, TIM-64, TIM-66, TIM-126, TIM-176, TIM-180.
-5. **Пост-Beta и исследования:** TIM-147/146/111/140 после ADR и решений по
-   правам, приватности и Android DB.
-
-Перед стартом каждой карточки сверь статус, зависимости, `ready-for-agent` и
-активных исполнителей в Linear; не назначай повторно выполняемые задачи. Для
-TIM-143, TIM-27, TIM-31 и TIM-73 сначала закрой нативные/UI критерии, затем
-переводи в `Done`.
+1. Создать `--musicscope-ux` и закрыть матрицу A01–A20.
+2. Довести Pending/static/keyboard-контракт `SpaceSwitcher`.
+3. TIM-60: показать `SpaceCapabilities` в меню и действиях.
+4. TIM-87 после TIM-84–86; затем TIM-56/TIM-74–76.
+5. Принять коммиты Search & Cache, Video, Audio Engine, Backup & Sync после
+   независимого ревью.
+6. Итоговый Windows/Linux/macOS CI — один раз после консолидации объёма.
+7. После merge — локальная Windows x64 Release Snapshot-сборка с runtime-
+   библиотеками, без публикации GitHub Release.
 
 ## Очистка после merge
 
-Удалить только завершённые временные ветки, worktrees и target-каталоги волны
-после подтверждённого merge и проверки удалённого `main`. Сохранить
+Удалять только завершённые временные ветки, worktrees и target-каталоги волны
+после подтверждённого merge и проверки удалённого `main`. Сохранять
 `wip/backup-2026-12-04`, stash-записи, `refs/backup/stash-0…8`, `flac/` и
 пользовательские данные. Beta автоматически не публиковать.

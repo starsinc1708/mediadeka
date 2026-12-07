@@ -22,11 +22,62 @@ use crate::{
 
 use super::{
     MainView,
-    components::{Activate, button},
+    components::{Activate, button, overlay::Select},
     design_system::adaptive_layout::{AdaptiveContent, LayoutBand},
     workspace::Page,
 };
 use feeds::{Feed, FeedSource, Feeds};
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum HomeSpace {
+    All,
+    Local,
+    Feed(FeedSource),
+}
+
+impl HomeSpace {
+    pub(super) fn is_all(&self) -> bool {
+        matches!(self, Self::All)
+    }
+
+    pub(super) fn is_local(&self) -> bool {
+        matches!(self, Self::Local)
+    }
+
+    pub(super) fn feed(&self) -> Option<&FeedSource> {
+        match self {
+            Self::Feed(source) => Some(source),
+            Self::All | Self::Local => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum HomeMode {
+    Overview,
+    Service,
+    ForYou,
+}
+
+impl HomeMode {
+    pub(super) const ALL: [Self; 3] = [Self::Overview, Self::Service, Self::ForYou];
+
+    pub(super) const fn id(self) -> &'static str {
+        match self {
+            Self::Overview => "home-mode-overview",
+            Self::Service => "home-mode-service",
+            Self::ForYou => "home-mode-for-you",
+        }
+    }
+
+    pub(super) const fn label_key(self) -> &'static str {
+        match self {
+            Self::Overview => "catalog.overview",
+            Self::Service => "home.service-home",
+            Self::ForYou => "home.for-you",
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Layout {
@@ -84,8 +135,10 @@ pub(super) struct HomeUi {
     shelf_pages: BTreeMap<(ProviderId, usize), usize>,
     shelf_turns: BTreeMap<(ProviderId, usize), shelf_motion::ShelfTurn>,
     shelf_tabs: BTreeMap<(ProviderId, usize), usize>,
-    sources_open: bool,
-    filter: Option<ProviderId>,
+    space: HomeSpace,
+    modes: BTreeMap<HomeSpace, HomeMode>,
+    space_select: Select,
+    mode_select: Select,
     feeds: Feeds,
     resume: Option<gpui::Task<()>>,
     mix: mix::MixUi,
@@ -136,8 +189,14 @@ impl HomeUi {
             shelf_pages: BTreeMap::new(),
             shelf_turns: BTreeMap::new(),
             shelf_tabs: BTreeMap::new(),
-            sources_open: false,
-            filter: None,
+            space: HomeSpace::All,
+            modes: BTreeMap::new(),
+            space_select: Select::new(20, cx)
+                .with_menu_width(320.)
+                .with_trigger_width(184.),
+            mode_select: Select::new(21, cx)
+                .with_menu_width(224.)
+                .with_trigger_width(120.),
             feeds: Feeds::default(),
             resume: None,
             mix: mix::MixUi::default(),
@@ -157,7 +216,8 @@ impl HomeUi {
             self.shelf_pages.clear();
             self.shelf_tabs.clear();
         } else {
-            self.sources_open = false;
+            self.space_select.reset();
+            self.mode_select.reset();
             self.resume = None;
             self.mix.clear();
         }
@@ -203,14 +263,79 @@ impl MainView {
         };
         let active = FeedSource::active(home);
         let sources = FeedSource::available(home);
-        let visible: Vec<_> = sources
-            .iter()
-            .filter(|source| {
-                self.home
-                    .filter
-                    .is_none_or(|current| current == source.provider)
-            })
-            .collect();
+        let visible = self.home_visible_sources(&sources);
+        let mode = self.home_mode(home);
+        let heading = fluid::heading(layout);
+        let header = self.home_header(
+            sources::HomeHeader {
+                home,
+                active: &active,
+                sources: &sources,
+                visible: &visible,
+                mode,
+                refreshing,
+            },
+            heading,
+            window,
+            cx,
+        );
+        if self.home.space.is_local() {
+            return div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(layout.section_gap()))
+                .child(header)
+                .child(self.home_library_intro(layout, cx))
+                .into_any_element();
+        }
+        if mode == HomeMode::ForYou {
+            let for_you = self.home_for_you(&visible, &active, home, refreshing, layout, cx);
+            return div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(layout.section_gap()))
+                .child(header)
+                .when(for_you.is_none(), |page| {
+                    page.child(crate::ui::components::content_state::empty_state(
+                        "home-for-you-empty",
+                        crate::tr!("home.feeds-empty"),
+                        Some(crate::tr!("home.for-you")),
+                        guise::IconName::Sparkles,
+                        cx,
+                    ))
+                })
+                .children(for_you)
+                .into_any_element();
+        }
+        if mode == HomeMode::Service {
+            let content = visible.first().map_or_else(
+                || {
+                    crate::ui::components::content_state::empty_state(
+                        "home-service-empty",
+                        crate::tr!("home.feed-empty"),
+                        None,
+                        guise::IconName::Disc3,
+                        cx,
+                    )
+                    .into_any_element()
+                },
+                |source| {
+                    let feed = self.home.feeds.get(source, &active, home, refreshing);
+                    self.music_content(home, FeedContext::new(source, false), feed, layout, cx)
+                        .into_any_element()
+                },
+            );
+            return div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(layout.section_gap()))
+                .child(header)
+                .child(content)
+                .into_any_element();
+        }
         let listening::Listening {
             spotlight,
             continuation,
@@ -233,7 +358,8 @@ impl MainView {
                 .into_any_element()
         } else {
             let feeds = visible
-                .into_iter()
+                .iter()
+                .copied()
                 .map(|source| {
                     (
                         FeedContext::new(source, true),
@@ -244,8 +370,6 @@ impl MainView {
             self.combined_music_content(home, feeds, layout, cx)
                 .into_any_element()
         };
-        let heading = fluid::heading(layout);
-        let header = self.source_row(home, &active, &sources, refreshing, heading, cx);
         let show_intro = spotlight.is_none();
         let has_listening = spotlight.is_some() || continuation.is_some();
         let listening =
@@ -284,6 +408,58 @@ impl MainView {
             .child(content)
             .into_any_element()
     }
+
+    pub(super) fn home_visible_sources<'a>(
+        &self,
+        sources: &'a [FeedSource],
+    ) -> Vec<&'a FeedSource> {
+        match &self.home.space {
+            HomeSpace::All => sources.iter().collect(),
+            HomeSpace::Local => Vec::new(),
+            HomeSpace::Feed(selected) => sources
+                .iter()
+                .filter(|source| *source == selected)
+                .collect(),
+        }
+    }
+
+    pub(super) fn home_mode(&self, home: &crate::state::HomeView) -> HomeMode {
+        resolve_home_mode(
+            self.home.modes.get(&self.home.space).copied(),
+            &self.home.space,
+            self.service_home_supported(home),
+            self.for_you_supported(),
+        )
+    }
+
+    pub(super) fn service_home_supported(&self, home: &crate::state::HomeView) -> bool {
+        self.home
+            .space
+            .feed()
+            .is_some_and(|source| source.profile.is_some())
+            && home.session.space_capabilities().home == crate::state::SpaceSupport::Yes
+    }
+
+    pub(super) fn for_you_supported(&self) -> bool {
+        if !matches!(self.home.space, HomeSpace::All | HomeSpace::Feed(_)) {
+            return false;
+        }
+        self.state.home_view().is_some_and(|(home, _)| {
+            let sources = FeedSource::available(home);
+            self.home_visible_sources(&sources)
+                .into_iter()
+                .any(|source| {
+                    source.profile.is_some()
+                        && matches!(
+                            source.provider,
+                            ProviderId::Spotify
+                                | ProviderId::YandexMusic
+                                | ProviderId::YouTubeMusic
+                                | ProviderId::SoundCloud
+                        )
+                })
+        })
+    }
 }
 
 fn open_track(
@@ -310,4 +486,98 @@ fn openable(provider: ProviderId, item: &HomeItem) -> bool {
             item.id.as_str(),
             "spotify:collection:tracks" | "browse:VLLM"
         )
+}
+
+fn resolve_home_mode(
+    stored: Option<HomeMode>,
+    space: &HomeSpace,
+    service: bool,
+    for_you: bool,
+) -> HomeMode {
+    match stored {
+        Some(HomeMode::Overview) => HomeMode::Overview,
+        Some(HomeMode::Service) if service => HomeMode::Service,
+        Some(HomeMode::ForYou) if for_you => HomeMode::ForYou,
+        Some(_) => HomeMode::Overview,
+        None if space.feed().is_some_and(|source| source.profile.is_some()) && service => {
+            HomeMode::Service
+        }
+        None => HomeMode::Overview,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source(provider: ProviderId, profile: Option<&str>) -> FeedSource {
+        FeedSource {
+            provider,
+            profile: profile.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn home_space_distinguishes_all_local_and_profiles_of_one_provider() {
+        let first = source(ProviderId::Spotify, Some("first"));
+        let second = source(ProviderId::Spotify, Some("second"));
+        let all = HomeSpace::All;
+        let local = HomeSpace::Local;
+        assert!(all.is_all());
+        assert!(local.is_local());
+        assert_eq!(HomeSpace::Feed(first.clone()).feed(), Some(&first));
+        assert_ne!(HomeSpace::Feed(first), HomeSpace::Feed(second));
+        assert!(!HomeSpace::Feed(source(ProviderId::Spotify, Some("first"))).is_all());
+    }
+
+    #[test]
+    fn home_mode_ids_and_label_keys_are_stable() {
+        assert_eq!(HomeMode::Overview.id(), "home-mode-overview");
+        assert_eq!(HomeMode::Service.label_key(), "home.service-home");
+        assert_eq!(HomeMode::ForYou.label_key(), "home.for-you");
+        assert_eq!(HomeMode::ALL.len(), 3);
+    }
+
+    #[test]
+    fn a_profile_defaults_to_service_home_and_all_defaults_to_overview() {
+        let profile = HomeSpace::Feed(source(ProviderId::Spotify, Some("main")));
+        assert_eq!(
+            resolve_home_mode(None, &profile, true, true),
+            HomeMode::Service
+        );
+        assert_eq!(
+            resolve_home_mode(None, &HomeSpace::All, true, true),
+            HomeMode::Overview
+        );
+        assert_eq!(
+            resolve_home_mode(None, &HomeSpace::Local, true, true),
+            HomeMode::Overview
+        );
+        assert_eq!(
+            resolve_home_mode(None, &profile, false, true),
+            HomeMode::Overview
+        );
+    }
+
+    #[test]
+    fn an_explicit_overview_survives_the_profile_default() {
+        let profile = HomeSpace::Feed(source(ProviderId::Spotify, Some("main")));
+        assert_eq!(
+            resolve_home_mode(Some(HomeMode::Overview), &profile, true, true),
+            HomeMode::Overview
+        );
+    }
+
+    #[test]
+    fn an_unavailable_mode_falls_back_to_overview() {
+        let profile = HomeSpace::Feed(source(ProviderId::Spotify, Some("main")));
+        assert_eq!(
+            resolve_home_mode(Some(HomeMode::Service), &profile, false, true),
+            HomeMode::Overview
+        );
+        assert_eq!(
+            resolve_home_mode(Some(HomeMode::ForYou), &HomeSpace::Local, true, false),
+            HomeMode::Overview
+        );
+    }
 }

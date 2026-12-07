@@ -41,7 +41,7 @@ impl MainView {
         layout: Layout,
         cx: &Context<Self>,
     ) -> Listening {
-        let local = self.home.filter.is_none();
+        let local = self.home.space.is_all();
         let in_scope = |key| source_visible(key, visible, local);
         let mut sections = Vec::new();
         let unfinished: Vec<_> = self
