@@ -1,6 +1,6 @@
 use std::{
     io::{BufRead, BufReader, Write},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
     process::Command,
     sync::{
         Arc,
@@ -66,9 +66,7 @@ impl Fixture {
                 let observed = observed.clone();
                 let seen = Arc::clone(&seen);
                 workers.push(thread::spawn(move || {
-                    stream
-                        .set_read_timeout(Some(Duration::from_secs(3)))
-                        .unwrap();
+                    prepare_accepted_stream(&stream);
                     let mut stream = BufReader::new(stream);
                     let mut target = String::new();
                     stream.read_line(&mut target).unwrap();
@@ -128,6 +126,35 @@ impl Fixture {
     fn count(&self) -> usize {
         self.count.load(Ordering::Relaxed)
     }
+}
+
+fn prepare_accepted_stream(stream: &TcpStream) {
+    stream.set_nonblocking(false).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+}
+
+#[test]
+fn accepted_stream_waits_for_delayed_request_headers() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (accepted, _) = listener.accept().unwrap();
+    prepare_accepted_stream(&accepted);
+    let (started, reading) = mpsc::channel();
+    let worker = thread::spawn(move || {
+        let mut reader = BufReader::new(accepted);
+        let mut target = String::new();
+        started.send(()).unwrap();
+        reader.read_line(&mut target).map(|_| target)
+    });
+    reading.recv_timeout(Duration::from_secs(3)).unwrap();
+    thread::sleep(Duration::from_millis(100));
+    let sent = client.write_all(b"GET /users/7/likes/tracks HTTP/1.1\r\n");
+    let target = worker.join().unwrap().unwrap();
+    assert!(sent.is_ok());
+    assert_eq!(target, "GET /users/7/likes/tracks HTTP/1.1\r\n");
 }
 
 impl Drop for Fixture {
