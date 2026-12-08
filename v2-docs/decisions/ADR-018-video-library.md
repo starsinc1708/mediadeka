@@ -157,8 +157,9 @@ TIM-81; живые Jellyfin/TorrServer сценарии — NOT VERIFIED.
 - `hwdec=auto-safe` с отчётом по `hwdec-current`/`hwdec-interop` после первого
   кадра;
 - app-level fullscreen, Ambilight как визуальный эффект с `reduce_motion`;
-- запись `video_playback_state`, `video_watch_event` и `local_video_resume`
-  из плеера, восстановление позиции и дорожек после перезапуска;
+- запись `video_playback_state`, `video_watch_event` и для гостя —
+  `local_video_resume` из плеера, восстановление позиции и дорожек после
+  перезапуска; прогресс и история привязаны к активному профилю;
 - остановка музыкального тракта до открытия видео и тест владения выходом.
 
 Остаток — визуальная приёмка Ambilight, индикатор «просмотрено» на карточке,

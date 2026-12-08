@@ -182,7 +182,10 @@ impl Checkpoint {
     }
 
     pub(crate) fn save_to(&self, store: &Store) -> Result<(), StoreError> {
-        store.save_video_position(&self.key, self.position_ms)?;
+        let guest = self.scope.provider.is_empty() && self.scope.profile_id.is_empty();
+        if guest {
+            store.save_video_position(&self.key, self.position_ms)?;
+        }
         let Some(item) = &self.item else {
             return Ok(());
         };

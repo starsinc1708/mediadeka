@@ -518,6 +518,11 @@ fn hardware_decode_is_only_active_with_a_confirmed_backend() {
 }
 
 #[test]
+fn hardware_starts_pending_until_the_first_frame() {
+    assert_eq!(Snapshot::default().hardware, HardwareDecode::Pending);
+}
+
+#[test]
 fn finished_episode_clears_resume_and_records_completion() {
     let profile = tempfile::tempdir().unwrap();
     let folder = profile.path().join("show");
@@ -739,6 +744,132 @@ fn selected_external_subtitle_is_not_persisted() {
     assert_eq!(checkpoint.subtitle_track.as_deref(), Some("1"));
 }
 
+#[test]
+fn playback_scope_does_not_leak_through_legacy_resume_or_history() {
+    let profile = tempfile::tempdir().unwrap();
+    let folder = profile.path().join("show");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("Show S01E01.mkv"), b"first").unwrap();
+    std::fs::write(folder.join("Show S01E02.mkv"), b"second").unwrap();
+    let store = Store::open(profile.path().join("profile")).unwrap();
+    let locator = folder.to_string_lossy().into_owned();
+    let source = crate::video::Source::local_folder(
+        crate::video::SourceId::stable(&[&locator]),
+        &folder,
+        "Show",
+    )
+    .unwrap();
+    let source_id = store.upsert_video_source(&source).unwrap();
+    let scan = crate::video::scan_folder(&source_id, &folder).unwrap();
+    store.apply_video_scan(&source_id, &scan).unwrap();
+    let items = scan
+        .files
+        .iter()
+        .map(|file| {
+            (
+                file,
+                store
+                    .video_playback_item(file.resume_key.as_bytes())
+                    .unwrap()
+                    .unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let checkpoint = |file: &crate::video::ScannedVideo,
+                      scope: PlaybackScope,
+                      position_ms: u64,
+                      started_at_ms: u64| Checkpoint {
+        key: *file.resume_key.as_bytes(),
+        position_ms,
+        watched_ms: position_ms,
+        duration_ms: 60_000,
+        ended: false,
+        audio_track: None,
+        subtitle_track: None,
+        item: Some(
+            store
+                .video_playback_item(file.resume_key.as_bytes())
+                .unwrap()
+                .unwrap(),
+        ),
+        scope,
+        started_at_ms,
+    };
+    checkpoint(items[0].0, PlaybackScope::default(), 30_000, 1_000)
+        .save_to(&store)
+        .unwrap();
+    checkpoint(
+        items[1].0,
+        PlaybackScope::new("plex", "profile-1"),
+        20_000,
+        2_000,
+    )
+    .save_to(&store)
+    .unwrap();
+
+    let guest = store.video_continue("", "").unwrap();
+    assert_eq!(guest.len(), 1, "{guest:?}");
+    assert_eq!(guest[0].video, items[0].1.video);
+    let account = store.video_continue("plex", "profile-1").unwrap();
+    assert_eq!(account.len(), 1, "{account:?}");
+    assert_eq!(account[0].video, items[1].1.video);
+    assert_eq!(store.video_history("", "").unwrap().len(), 1);
+    assert_eq!(store.video_history("plex", "profile-1").unwrap().len(), 1);
+    assert_eq!(
+        store
+            .video_position(items[0].0.resume_key.as_bytes())
+            .unwrap(),
+        30_000
+    );
+    assert_eq!(
+        store
+            .video_position(items[1].0.resume_key.as_bytes())
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn saving_the_same_checkpoint_twice_keeps_one_history_event() {
+    let profile = tempfile::tempdir().unwrap();
+    let folder = profile.path().join("library");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("Simple S01E01.mkv"), b"video").unwrap();
+    let store = Store::open(profile.path().join("profile")).unwrap();
+    let locator = folder.to_string_lossy().into_owned();
+    let source = crate::video::Source::local_folder(
+        crate::video::SourceId::stable(&[&locator]),
+        &folder,
+        "Simple",
+    )
+    .unwrap();
+    let source_id = store.upsert_video_source(&source).unwrap();
+    let scan = crate::video::scan_folder(&source_id, &folder).unwrap();
+    store.apply_video_scan(&source_id, &scan).unwrap();
+    let file = &scan.files[0];
+    let item = store
+        .video_playback_item(file.resume_key.as_bytes())
+        .unwrap()
+        .unwrap();
+    let checkpoint = Checkpoint {
+        key: *file.resume_key.as_bytes(),
+        position_ms: 12_000,
+        watched_ms: 12_000,
+        duration_ms: 60_000,
+        ended: false,
+        audio_track: None,
+        subtitle_track: None,
+        item: Some(item),
+        scope: PlaybackScope::default(),
+        started_at_ms: 1_000,
+    };
+    checkpoint.save_to(&store).unwrap();
+    checkpoint.save_to(&store).unwrap();
+    let history = store.video_history("", "").unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].position_ms, 12_000);
+}
+
 fn wait_until(session: &Session, what: &str, done: impl Fn(&Snapshot) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while !done(&session.snapshot()) {
@@ -859,6 +990,12 @@ fn bundled_mpv_advances_to_the_next_episode_and_records_completion() {
         .find(|file| file.locator.ends_with("S01E01.mkv"))
         .unwrap()
         .clone();
+    let second = scan
+        .files
+        .iter()
+        .find(|file| file.locator.ends_with("S01E02.mkv"))
+        .unwrap()
+        .clone();
     let first_key = *first.resume_key.as_bytes();
     store.save_video_position(&first_key, 3_000).unwrap();
 
@@ -894,6 +1031,17 @@ fn bundled_mpv_advances_to_the_next_episode_and_records_completion() {
     let completed = episodes.iter().find(|episode| episode.number == 1).unwrap();
     assert!(completed.completed, "{episodes:?}");
     assert_eq!(store.video_position(&first_key).unwrap(), 0);
+    let history = store.video_history("", "").unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].video, first.id.as_str());
+    assert!(history[0].completed);
+    let checkpoint = session.checkpoint_on_quit().unwrap();
+    checkpoint.save_to(&store).unwrap();
+    let history = store.video_history("", "").unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].video, second.id.as_str());
+    assert!(!history[0].completed);
+    assert!(history[1].completed);
 
     let finished = session.shutdown();
     let deadline = Instant::now() + Duration::from_secs(8);

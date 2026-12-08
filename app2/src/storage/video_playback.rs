@@ -51,7 +51,10 @@ pub(crate) struct WatchProgress {
     pub completed: bool,
 }
 
+#[cfg(not(test))]
 const WATCH_HISTORY_LIMIT: i64 = 10_000;
+#[cfg(test)]
+const WATCH_HISTORY_LIMIT: i64 = 3;
 
 impl Store {
     pub(crate) fn video_playback_item(
@@ -202,7 +205,12 @@ impl Store {
             "INSERT INTO video_watch_event
                 (provider, profile_id, video_id, title_id, episode_id, started_at_ms,
                  ended_at_ms, position_ms, duration_ms, completed)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
+             WHERE NOT EXISTS (
+                SELECT 1 FROM video_watch_event
+                WHERE provider = ?1 AND profile_id = ?2 AND video_id = ?3
+                  AND started_at_ms = ?6
+             )",
             params![
                 provider,
                 profile_id,
@@ -730,6 +738,41 @@ mod resume_tests {
     }
 
     #[test]
+    fn watch_history_evicts_the_oldest_event_at_the_limit() {
+        let fixture = Fixture::new();
+        let first = fixture.episode(1, 1);
+        for started_at_ms in [1_000, 2_000, 3_000, 4_000] {
+            fixture
+                .store
+                .record_video_watch(
+                    &first,
+                    "",
+                    "",
+                    &watch(started_at_ms, started_at_ms, 60_000, false),
+                )
+                .unwrap();
+        }
+        let history = fixture.store.video_history("", "").unwrap();
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[0].started_at_ms, 4_000);
+        assert_eq!(history[2].started_at_ms, 2_000);
+    }
+
+    #[test]
+    fn repeated_watch_record_for_one_session_is_idempotent() {
+        let fixture = Fixture::new();
+        let first = fixture.episode(1, 1);
+        for _ in 0..2 {
+            fixture
+                .store
+                .record_video_watch(&first, "", "", &watch(1_000, 30_000, 60_000, false))
+                .unwrap();
+        }
+        let history = fixture.store.video_history("", "").unwrap();
+        assert_eq!(history.len(), 1);
+    }
+
+    #[test]
     fn renamed_file_keeps_progress_through_playback_state() {
         let root = tempfile::tempdir().unwrap();
         let profile = root.path().join("profile");
@@ -744,6 +787,7 @@ mod resume_tests {
         let scan = scan_folder(&source_id, &folder).unwrap();
         store.apply_video_scan(&source_id, &scan).unwrap();
         let first = &scan.files[0];
+        let title = first.title_id.clone();
         let old_key = *first.resume_key.as_bytes();
         let item = store.video_playback_item(&old_key).unwrap().unwrap();
         store
@@ -764,15 +808,16 @@ mod resume_tests {
         std::fs::rename(&original, &renamed).unwrap();
         let scan = scan_folder(&source_id, &folder).unwrap();
         store.apply_video_scan(&source_id, &scan).unwrap();
-        let moved = &scan.files[0];
-        let moved_key = *moved.resume_key.as_bytes();
+        assert_eq!(scan.files.len(), 1);
+        let moved_key = *scan.files[0].resume_key.as_bytes();
         assert_ne!(old_key, moved_key);
-        assert_eq!(store.video_position(&moved_key).unwrap(), 0);
-        let moved_item = store.video_playback_item(&moved_key).unwrap().unwrap();
-        let resume = store
-            .video_playback_resume(&moved_item, "", "")
-            .unwrap()
-            .unwrap();
-        assert_eq!(resume.position_ms, 42_000);
+        let detail = store.video_detail(&title, "", "").unwrap().unwrap();
+        let position = detail
+            .seasons
+            .iter()
+            .flat_map(|season| season.episodes.iter())
+            .find(|episode| episode.number == 1)
+            .map(|episode| episode.position_ms);
+        assert_eq!(position, Some(42_000));
     }
 }

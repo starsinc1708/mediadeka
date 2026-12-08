@@ -289,37 +289,41 @@ impl Store {
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut statement = connection.prepare(
-            "SELECT i.id, i.title_id, t.name, i.episode_id, e.name,
-                    s.number, e.number, t.poster_uri, r.position_ms, 0, r.saved_at_ms
-             FROM local_video_resume r
-             JOIN video_item i ON i.resume_key = r.file_key AND i.availability = 'available'
-             JOIN video_title t ON t.id = i.title_id
-             LEFT JOIN video_episode e ON e.id = i.episode_id
-             LEFT JOIN video_season s ON s.id = e.season_id
-             WHERE r.position_ms > 0 AND NOT EXISTS (
-                SELECT 1 FROM video_playback_state p
-                WHERE p.video_id = i.id AND p.provider = ?1 AND p.profile_id = ?2
-             )
-             ORDER BY r.saved_at_ms DESC",
-        )?;
-        let legacy = statement
-            .query_map([provider, profile_id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, Option<i64>>(5)?,
-                    row.get::<_, Option<i64>>(6)?,
-                    row.get::<_, Option<String>>(7)?,
-                    row.get::<_, i64>(8)?,
-                    row.get::<_, i64>(9)?,
-                    row.get::<_, i64>(10)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let legacy = if provider.is_empty() && profile_id.is_empty() {
+            let mut statement = connection.prepare(
+                "SELECT i.id, i.title_id, t.name, i.episode_id, e.name,
+                        s.number, e.number, t.poster_uri, r.position_ms, 0, r.saved_at_ms
+                 FROM local_video_resume r
+                 JOIN video_item i ON i.resume_key = r.file_key AND i.availability = 'available'
+                 JOIN video_title t ON t.id = i.title_id
+                 LEFT JOIN video_episode e ON e.id = i.episode_id
+                 LEFT JOIN video_season s ON s.id = e.season_id
+                 WHERE r.position_ms > 0 AND NOT EXISTS (
+                    SELECT 1 FROM video_playback_state p
+                    WHERE p.video_id = i.id AND p.provider = ?1 AND p.profile_id = ?2
+                 )
+                 ORDER BY r.saved_at_ms DESC",
+            )?;
+            statement
+                .query_map([provider, profile_id], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, Option<i64>>(5)?,
+                        row.get::<_, Option<i64>>(6)?,
+                        row.get::<_, Option<String>>(7)?,
+                        row.get::<_, i64>(8)?,
+                        row.get::<_, i64>(9)?,
+                        row.get::<_, i64>(10)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
         let mut seen = HashSet::new();
         let mut entries = Vec::new();
         for row in rows.into_iter().chain(legacy) {
