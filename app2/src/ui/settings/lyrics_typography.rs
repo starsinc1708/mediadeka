@@ -106,7 +106,7 @@ impl MainView {
 
         div()
             .id("settings-lyrics-controls")
-            .tab_index(699)
+            .tab_index(1_090)
             .tab_group()
             .tab_stop(false)
             .flex()

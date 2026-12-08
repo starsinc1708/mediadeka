@@ -151,87 +151,73 @@ impl MainView {
                         )
                         .child(self.settings_shortcuts(&anchors, cx)),
                 )
-                .child(self.language_settings(interactive, cx))
                 .child(
                     div()
                         .flex()
-                        .gap(gap)
-                        .items_start()
-                        .when(compact, |columns| columns.flex_col())
-                        .child(self.connection_services(
-                            home,
-                            interactive,
-                            compact,
-                            self.settings_section_heading(0, section_size, &anchors[0], cx),
-                            cx,
-                        ))
+                        .flex_col()
+                        .gap(px(space::MD))
                         .child(
                             div()
+                                .id("settings-general")
+                                .accessibility_id("settings-general")
+                                .role(Role::Heading)
+                                .text_size(px(section_size))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(crate::tr!("settings.general")),
+                        )
+                        .child(self.language_settings(interactive, cx)),
+                )
+                .child(
+                    self.settings_section(0, section_size, compact, &anchors[0], cx)
+                        .child(self.connection_services(home, interactive, compact, cx))
+                        .child(self.genius_settings(interactive, cx)),
+                )
+                .child(
+                    self.settings_section(1, section_size, compact, &anchors[1], cx)
+                        .child(self.local_folder_settings(interactive, cx))
+                        .child(self.sound_download_settings(interactive, cx))
+                        .child(artwork_cache::section(interactive, glass, cx))
+                        .child(catalog_cache::section(interactive, glass, cx))
+                        .child(
+                            div()
+                                .id("settings-library-preferences")
+                                .accessibility_id("settings-library-preferences")
+                                .role(Role::Group)
+                                .aria_label(crate::tr!("settings.library-preferences"))
                                 .w_full()
-                                .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .gap(px(if compact { 16. } else { 24. }))
-                                .when(!compact, |column| column.flex_1())
-                                .child(self.settings_section_heading(
-                                    1,
-                                    section_size,
-                                    &anchors[1],
-                                    cx,
-                                ))
-                                .child(self.antislop_settings(interactive, cx))
-                                .child(self.local_folder_settings(interactive, cx))
-                                .child(self.lyrics_typography_settings(interactive, cx))
-                                .child(self.sound_download_settings(interactive, cx))
-                                .child(artwork_cache::section(interactive, glass, cx))
-                                .child(catalog_cache::section(interactive, glass, cx))
+                                .gap(px(space::MD))
+                                .border_t_1()
+                                .border_color(palette.border())
+                                .pt(px(space::LG))
+                                .child(
+                                    div()
+                                        .role(Role::Heading)
+                                        .text_size(px(text::CARD_TITLE))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(crate::tr!("settings.library-preferences")),
+                                )
                                 .child(self.like_settings(home, interactive, cx))
-                                .child(self.genius_settings(interactive, cx))
+                                .child(self.antislop_settings(interactive, cx))
                                 .child(self.suppression_settings(interactive, cx)),
                         ),
                 )
                 .child(
-                    div()
-                        .border_t_1()
-                        .border_color(palette.border())
-                        .pt(px(if compact { 14. } else { 24. }))
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .child(self.settings_section_heading(2, section_size, &anchors[2], cx))
+                    self.settings_section(2, section_size, compact, &anchors[2], cx)
                         .child(self.listening_integration_settings(interactive, cx)),
                 )
                 .child(
-                    div()
-                        .border_t_1()
-                        .border_color(palette.border())
-                        .pt(px(if compact { 14. } else { 24. }))
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .child(self.settings_section_heading(3, section_size, &anchors[3], cx))
-                        .child(self.appearance_settings(compact, window, cx)),
+                    self.settings_section(3, section_size, compact, &anchors[3], cx)
+                        .child(self.appearance_settings(compact, window, cx))
+                        .child(self.lyrics_typography_settings(interactive, cx)),
                 )
                 .child(
-                    div()
-                        .border_t_1()
-                        .border_color(palette.border())
-                        .pt(px(if compact { 14. } else { 24. }))
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .child(self.settings_section_heading(4, section_size, &anchors[4], cx))
+                    self.settings_section(4, section_size, compact, &anchors[4], cx)
                         .child(self.sound_settings(interactive, cx)),
                 )
                 .child(
-                    div()
-                        .border_t_1()
-                        .border_color(palette.border())
-                        .pt(px(if compact { 14. } else { 24. }))
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .child(self.settings_section_heading(5, section_size, &anchors[5], cx))
+                    self.settings_section(5, section_size, compact, &anchors[5], cx)
                         .child(backup::Section { interactive, glass }),
                 )
                 .child(updates::Section {
@@ -240,6 +226,26 @@ impl MainView {
                     heading_size: section_size,
                 }),
         )
+    }
+
+    fn settings_section(
+        &self,
+        index: usize,
+        heading_size: f32,
+        compact: bool,
+        anchor: &SectionOffset,
+        cx: &Context<Self>,
+    ) -> Div {
+        div()
+            .w_full()
+            .min_w_0()
+            .border_t_1()
+            .border_color(theme(cx).border())
+            .pt(px(if compact { space::MD } else { space::LG }))
+            .flex()
+            .flex_col()
+            .gap(px(space::MD))
+            .child(self.settings_section_heading(index, heading_size, anchor, cx))
     }
 
     fn settings_save_status(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
@@ -415,7 +421,6 @@ impl MainView {
         home: &HomeView,
         interactive: bool,
         compact: bool,
-        heading: Stateful<Div>,
         cx: &Context<Self>,
     ) -> Div {
         let glass = self.glass_controls(cx);
@@ -425,8 +430,6 @@ impl MainView {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .when(!compact, |column| column.flex_1())
-            .child(heading)
             .when(home.accounts.is_empty(), |column| {
                 column.child(empty_state(
                     "settings-accounts-empty",

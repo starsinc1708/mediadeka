@@ -227,7 +227,7 @@ impl MainView {
                 .accessibility_id("settings-antislop")
                 .role(Role::Group)
                 .aria_label(label)
-                .tab_index(699)
+                .tab_index(720)
                 .tab_group()
                 .tab_stop(false)
                 .w_full()
