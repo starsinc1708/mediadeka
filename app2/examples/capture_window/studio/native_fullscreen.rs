@@ -11,9 +11,9 @@ use windows_sys::Win32::{
     Foundation::{HWND, RECT},
     Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
     UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
-        SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-        SetWindowPos,
+        GWL_EXSTYLE, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
+        IsWindowVisible, SW_HIDE, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowLongW, SetWindowPos, ShowWindow, WS_EX_NOACTIVATE,
     },
 };
 
@@ -44,7 +44,20 @@ pub(super) async fn verify(
 ) -> gpui::Result<()> {
     let raw: AnyWindowHandle = window.into();
     let hwnd = raw.update(cx, |_, window, _| hwnd(window))??;
-    let result = verify_hidden_fullscreen(window, scene, hwnd, output, cx).await;
+    let mut cleanup_error = None;
+    let result = async {
+        let guard = CloakedWindow::show(hwnd)?;
+        let initial = rect(hwnd)?;
+        let result = verify_hidden_fullscreen(window, scene, &guard, initial, output, cx).await;
+        if result.is_err() {
+            cleanup_error = restore_after_failure(raw, &guard, initial, cx)
+                .await
+                .err()
+                .map(|error| format!("{error:#}"));
+        }
+        result
+    }
+    .await;
     if let Err(error) = &result {
         let fullscreen = raw.update(cx, |_, window, _| window.is_fullscreen()).ok();
         let window_rect = rect(hwnd).ok();
@@ -52,7 +65,9 @@ pub(super) async fn verify(
             output.join("native-fullscreen-blocker.json"),
             serde_json::to_vec_pretty(&json!({
                 "error": format!("{error:#}"),
+                "cleanup_error": cleanup_error,
                 "fullscreen_after_cleanup": fullscreen,
+                "foreground_after_cleanup": unsafe { GetForegroundWindow() == hwnd },
                 "window_rect_after_cleanup": window_rect,
             }))?,
         )?;
@@ -63,13 +78,13 @@ pub(super) async fn verify(
 async fn verify_hidden_fullscreen(
     window: WindowHandle<MainView>,
     scene: Scene,
-    hwnd: HWND,
+    guard: &CloakedWindow,
+    initial: [i32; 4],
     output: &Path,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     let raw: AnyWindowHandle = window.into();
-    let guard = CloakedWindow::show(hwnd)?;
-    let initial = rect(hwnd)?;
+    let hwnd = guard.0;
     let monitor = monitor_rect(hwnd)?;
     require(
         initial != monitor,
@@ -117,6 +132,7 @@ async fn verify_hidden_fullscreen(
     let before = playback(window, cx)?;
     let before_position = position(&before)?;
 
+    guard.verify_cloak()?;
     key(raw, "ctrl-l", cx)?;
     wait(
         cx,
@@ -187,6 +203,7 @@ async fn verify_hidden_fullscreen(
         output.join("native-fullscreen.json"),
         serde_json::to_vec_pretty(&json!({
             "cloaked_by_application": true,
+            "no_activate_style": true,
             "foreground": false,
             "initial_rect": initial,
             "fullscreen_monitor_rect": monitor,
@@ -206,6 +223,39 @@ async fn verify_hidden_fullscreen(
         "Нативный Windows Fullscreen вошёл и вышел на скрытом DWM окне. Фокус и воспроизведение сохранены."
     );
     Ok(())
+}
+
+async fn restore_after_failure(
+    raw: AnyWindowHandle,
+    guard: &CloakedWindow,
+    initial: [i32; 4],
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let fullscreen = raw.update(cx, |_, window, _| window.is_fullscreen())?;
+    let restore = if fullscreen {
+        key(raw, "escape", cx)
+    } else {
+        Ok(())
+    };
+    if guard.is_foreground() {
+        unsafe { ShowWindow(guard.0, SW_HIDE) };
+    }
+    restore?;
+    if fullscreen {
+        wait(
+            cx,
+            "аварийное восстановление окна после Fullscreen",
+            |cx| {
+                let fullscreen = raw.update(cx, |_, window, _| window.is_fullscreen())?;
+                Ok((!fullscreen && rect(guard.0)? == initial).then_some(()))
+            },
+        )
+        .await?;
+    }
+    require(
+        !guard.is_foreground(),
+        "Не удалось снять foreground capture HWND.",
+    )
 }
 
 fn reveal_track(
@@ -321,6 +371,12 @@ impl CloakedWindow {
             pid == std::process::id() && unsafe { IsWindowVisible(hwnd) == 0 },
             "Полноэкранная проверка требует собственное скрытое окно.",
         )?;
+        let style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) };
+        unsafe { SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE as i32) };
+        require(
+            no_activate(hwnd),
+            "Win32 не установила WS_EX_NOACTIVATE на capture HWND.",
+        )?;
         let enabled = 1_i32;
         let result = unsafe {
             dwm_set(
@@ -351,6 +407,10 @@ impl CloakedWindow {
     }
 
     fn verify_cloak(&self) -> gpui::Result<()> {
+        require(
+            no_activate(self.0),
+            "Capture HWND потеряло WS_EX_NOACTIVATE.",
+        )?;
         let mut flags = 0_u32;
         let result = unsafe {
             dwm_get(
@@ -365,10 +425,11 @@ impl CloakedWindow {
             flags & DWM_CLOAKED_APP != 0,
             &format!("DWM не подтвердил app cloak, flags={flags:#x}."),
         )?;
-        require(
-            unsafe { GetForegroundWindow() != self.0 },
-            "Cloaked HWND получило foreground.",
-        )
+        require(!self.is_foreground(), "Cloaked HWND получило foreground.")
+    }
+
+    fn is_foreground(&self) -> bool {
+        unsafe { GetForegroundWindow() == self.0 }
     }
 }
 
@@ -376,8 +437,16 @@ impl Drop for CloakedWindow {
     fn drop(&mut self) {
         // The GPUI host is closed by the caller directly after the scenario.
         // App cloak remains set until that window is destroyed.
-        set_visibility(self.0, SWP_HIDEWINDOW);
+        if self.is_foreground() {
+            unsafe { ShowWindow(self.0, SW_HIDE) };
+        } else {
+            set_visibility(self.0, SWP_HIDEWINDOW);
+        }
     }
+}
+
+fn no_activate(hwnd: HWND) -> bool {
+    (unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } & WS_EX_NOACTIVATE as i32) != 0
 }
 
 fn set_visibility(hwnd: HWND, action: u32) -> bool {

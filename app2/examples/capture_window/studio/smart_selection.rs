@@ -4,7 +4,7 @@ use gpui::{AnyWindowHandle, AsyncApp, WindowHandle};
 use mediadeka::MainView;
 use serde_json::{Value, json};
 
-use super::{Scene, focus, frame, key, named, node, press, require, snapshot, wait};
+use super::{Scene, focus, focused, frame, key, named, node, press, require, snapshot, wait};
 
 const ROWS: [&str; 2] = ["library-row-0", "library-row-1"];
 const SELECTION: &str = "library-selection-count";
@@ -72,16 +72,7 @@ pub(super) async fn verify(
         "локальное назначение в меню плейлистов",
         |cx| {
             let tree = snapshot(raw, cx)?;
-            let target = tree["nodes"].as_object().and_then(|nodes| {
-                nodes.values().find_map(|node| {
-                    let element = node["element_id"].as_str()?;
-                    let id = element
-                        .strip_prefix("Name(\"library-selection-playlist-")?
-                        .strip_suffix("\")")?;
-                    id.parse::<i64>().ok().map(|_| element.to_owned())
-                })
-            });
-            Ok(target)
+            Ok(local_destination(&tree).map(str::to_owned))
         },
     )
     .await?;
@@ -90,8 +81,9 @@ pub(super) async fn verify(
     check_selected(&opened)?;
     require(
         nodes(&opened, MENU) == 1
-            && node(&opened, MENU).is_some_and(|menu| menu["aria"]["role"] == "Menu"),
-        "Команда «В плейлист» должна открыть одно меню назначений.",
+            && local_destination(&opened) == Some(destination.as_str())
+            && focused(&opened) == Some(destination.as_str()),
+        "Команда «В плейлист» должна открыть одно меню с доступным для фокуса назначением.",
     )?;
     unchanged(view, &original, "Открытие меню", cx)?;
 
@@ -126,6 +118,18 @@ pub(super) async fn verify(
         }))?,
     )?;
     Ok(())
+}
+
+fn local_destination(tree: &Value) -> Option<&str> {
+    let menu = node(tree, MENU).filter(|menu| menu["aria"]["role"] == "Menu")?;
+    menu["children"].as_array()?.iter().find_map(|child| {
+        let target = &tree["nodes"][child.as_str()?];
+        let element = target["element_id"].as_str()?;
+        let playlist = element
+            .strip_prefix("Name(\"library-selection-playlist-")?
+            .strip_suffix("\")")?;
+        (playlist.parse::<i64>().is_ok() && target["aria"]["role"] == "Button").then_some(element)
+    })
 }
 
 fn check_selected(tree: &Value) -> gpui::Result<()> {
