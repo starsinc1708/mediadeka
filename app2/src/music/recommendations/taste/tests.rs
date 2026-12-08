@@ -469,3 +469,69 @@ fn a_skipped_recording_is_not_a_discovery_candidate() {
     let recommendations = recommend(&profile, &pool, Shelf::Discovery, 10);
     assert!(!ids(&recommendations).contains(&"skipped"));
 }
+
+#[test]
+fn tim_142_offline_ranking_baseline() {
+    let mut events = vec![
+        with_genres(like("a-like", "Alpha"), &["Rock"]),
+        with_genres(minutes_ago(play("a-play", "Alpha"), 1), &["Rock"]),
+        with_genres(play("a-play", "Alpha"), &["Rock"]),
+        with_genres(play("b-play", "Beta"), &["Jazz"]),
+    ];
+    let pool = [
+        candidate("z-unrelated", "Unknown"),
+        genre_candidate("d-new", "Delta", &["Rock"]),
+        genre_candidate("c-new", "Gamma", &["Rock"]),
+        genre_candidate("b-new", "Beta", &["Jazz"]),
+        genre_candidate("a-second", "Alpha", &["Rock"]),
+        genre_candidate("a-play", "Alpha", &["Rock"]),
+        genre_candidate("a-new", "Alpha", &["Rock"]),
+        genre_candidate("a-like", "Alpha", &["Rock"]),
+        genre_candidate("a-hidden", "Alpha", &["Rock"]),
+    ];
+    let before_feedback = TasteProfile::build(&events, NOW);
+    let genre_before = recommend(&before_feedback, &pool, Shelf::Genre, pool.len());
+    assert!(ids(&genre_before).contains(&"a-hidden"));
+    assert!(ids(&genre_before).contains(&"d-new"));
+
+    events.extend([hide("a-hidden", "Alpha"), skip("d-skip", "Delta")]);
+    let profile = TasteProfile::build(&events, NOW);
+    let genre_after = recommend(&profile, &pool, Shelf::Genre, pool.len());
+    assert_eq!(ids(&genre_after), ["a-new", "a-second", "b-new", "c-new"]);
+
+    for (shelf, expected) in [
+        (Shelf::SimilarArtists, &["a-new", "a-second", "b-new"][..]),
+        (Shelf::Genre, &["a-new", "a-second", "b-new"][..]),
+        (Shelf::Repeat, &["a-play", "a-like"][..]),
+        (Shelf::Discovery, &["a-new", "a-second", "b-new"][..]),
+    ] {
+        let recommendations = recommend(&profile, &pool, shelf, 3);
+        assert_eq!(ids(&recommendations), expected);
+        assert!(recommendations.iter().all(|item| !item.reasons.is_empty()));
+    }
+
+    events.push(days_ago(
+        event(TasteEventKind::PreferArtist, "prefer-gamma", "Gamma"),
+        1,
+    ));
+    let preferred = TasteProfile::build(&events, NOW);
+    assert_eq!(
+        ids(&recommend(&preferred, &pool, Shelf::Discovery, 3)),
+        ["c-new", "a-new", "a-second"]
+    );
+
+    let empty = TasteProfile::build(&[], NOW);
+    assert!(recommend(&empty, &pool, Shelf::Discovery, 3).is_empty());
+    let eligible = pool
+        .into_iter()
+        .filter(|item| !matches!(item.id.as_str(), "a-hidden" | "d-new"))
+        .collect::<Vec<_>>();
+    let fallback = cold_start(&eligible, 3);
+    assert_eq!(ids(&fallback), ["a-like", "a-new", "a-play"]);
+    assert!(
+        fallback
+            .iter()
+            .all(|item| item.reasons == [Reason::ColdStart])
+    );
+    assert!(cold_start(&[], 3).is_empty());
+}
