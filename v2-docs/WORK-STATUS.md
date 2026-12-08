@@ -9,15 +9,58 @@ sources:
 
 # Состояние работы
 
-`main` — `18716f8e` (PR #107, docs; до него PR #106 — `9c7af040`).
-CI Windows/Linux/macOS на PR #106 и #107 зелёный, Main merge verification — success.
-Волны `e` и `f` влиты и проверены: миграции 66/67 активны, 1098 lib-тестов
-(165 ignored), снапшот `dist/snapshot-9c7af040`.
-Волна `g` — `wave/integration-2026-12-08g` от `18716f8e`, worktree
-`C:\git\mediadeka-integration-c`. Task-worktrees: `C:\git\mediadeka-g-search`,
-`-g-video`, `-g-audio`, `-g-backup`, `-g-music`.
-Перед возобновлением сверь `git log -1`, `git status --porcelain`, worktrees и
-карточки Linear.
+Волна G завершена: [PR #108](https://github.com/starsinc1708/mediadeka/pull/108)
+влит в `main` как `f6a04a3208cce8cb4554d2f6db9d2095401370b5`.
+Windows/Linux/macOS CI и
+[Main merge verification](https://github.com/starsinc1708/mediadeka/actions/runs/47981620016)
+прошли. Активны миграции 1–68. Снапшот волны G — `dist/snapshot-f6a04a32`.
+
+Это база интеграции Acceptance & Consolidation. Итоговый merge SHA и
+состояние `main` определяются по GitHub и фиксируются в Linear по итогам
+PR. Перед возобновлением сверь удалённый `main`, `git status --porcelain`,
+worktrees и карточки Linear. Волну H не начинать.
+
+## Acceptance & Consolidation
+
+Проверены все 18 исходных карточек `In Review`. Дельта приёмки —
+`dddf492760e8dc2edbd30f7e9a79861e7eb5d854`,
+`task/acceptance-review-backlog`, worktree `C:\git\mediadeka-acceptance`,
+изолированный `app2/target`. В этом же PR ведутся код и handoff.
+
+| Состояние по результатам аудита | Карточки |
+| --- | --- |
+| Собственные критерии приняты, `Done` после merge и проверки | TIM-27, TIM-142, TIM-143 |
+| Остаются `In Review` | TIM-31 — визуальные проверки; TIM-67 — сквозной нативный MusicScope; TIM-93 — аппаратный тракт; TIM-158 — собственные критерии и TIM-108 |
+| `Todo` | TIM-79, TIM-80 |
+| `Backlog` | TIM-61, TIM-68, TIM-71, TIM-73, TIM-78, TIM-92, TIM-95, TIM-96, TIM-110 |
+
+До интеграции: 151 карточка, 34 Done, 7 In Review, 2 In Progress,
+4 Todo, 104 Backlog. После подтверждённого закрытия трёх карточек ожидаются
+37 Done и 4 In Review; остальные числа проверяются по Linear.
+
+Исправлены сохранение и общий Retry языка/интеграций, изоляция фильтров
+MusicScope и очистка устаревших видов при disconnect/reconnect, подписи
+профилей History, стабильная геометрия массового меню smart-плейлиста и
+загрузка локальных назначений, возврат viewport после Win32 fullscreen,
+блокировка редактирования EQ на неподдерживаемом тракте и при bypass,
+а также завышенная формулировка подтверждения bit-perfect. TIM-142 получил
+воспроизводимый офлайн-базис и критерии оценки.
+
+Нативные доказательства сохранены вне worktree:
+`%LOCALAPPDATA%\Temp\opencode\mediadeka-acceptance-f6a04a32`.
+TIM-27 — `8222de7e-settings-save`; TIM-142 — `tim_142_offline_ranking_baseline`;
+TIM-143 — `dddf4927-native-fullscreen-801x401`,
+`dddf4927-fullscreen-private-desktop` и `dddf4927-smart-selection-*`.
+Для TIM-143 использовались скрытые тестовые окна и `ao=null`; широкий
+fullscreen принят на отдельном Win32 desktop. Полный lib-прогон 1167/0/171
+на `8222de7e` является историческим; итоговые результаты относятся к SHA
+интеграционного PR.
+
+Внешние действия см. в [USER-ACTIONS](USER-ACTIONS.md): TIM-73 — публичный
+контакт MusicBrainz и ограниченная проба API; TIM-93 — изолированный WASAPI
+Exclusive и цифровой захват. ADR-019 остаётся `proposed`, TIM-102
+заблокирован. После merge — локальный Windows x64 Release Snapshot и smoke;
+Beta не публикуется. Следующие задачи автоматически не назначаются.
 
 ## Политика CI и handoff
 
@@ -162,7 +205,7 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
 - Слитые ветки и worktree волн e/f удалены; сохранены `wip/backup-2026-12-04`,
   stash-записи и пользовательские данные.
 
-## Волна 2026-12-08g (в работе)
+## Волна 2026-12-08g (влита в main, исторический handoff)
 
 - База `18716f8e`; ветка `wave/integration-2026-12-08g`, worktree
   `C:\git\mediadeka-integration-c`. Task-worktrees волны: `g-search`, `g-video`,
@@ -279,7 +322,7 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
 - Порядок append-only сохраняется: новые записи добавляет только MAIN LEAD
   после согласования номера.
 
-## Статусы направлений
+## Статусы направлений до Acceptance & Consolidation
 
 | Направление | Linear | Состояние | Открытый остаток |
 | --- | --- | --- | --- |
@@ -346,7 +389,7 @@ Windows x64.
 и на PR #103 (`wave/integration-2026-12-07d`) в `main`. Локальные прогоны
 выше относятся к итоговому дереву до push.
 
-## Linear
+## Linear до завершения волны G
 
 - `TIM-107`, `TIM-58`, `TIM-93`, `TIM-94`, `TIM-59`, `TIM-57`, `TIM-92`,
   `TIM-61`, `TIM-140` остаются `In Review`; `Done` — только после приёмки
@@ -354,7 +397,7 @@ Windows x64.
 - `TIM-80` остаётся `Backlog` до решения о слоте 67.
 - Ссылки на PR, merge SHA, проверки и сохранённый WIP добавить после merge.
 
-## Следующие задачи
+## Зависимости по историческому handoff (не назначены)
 
 1. Video: TIM-80 после решения по слоту 67, затем TIM-81/110, TIM-95/160/96/121.
 2. Audio: TIM-108/109/158/159/120; аппаратная приёмка exclusive/bit-perfect.
@@ -377,7 +420,7 @@ Windows x64.
 - Остаток: GUI-страница настроек поверх готового API; TIM-102/103/123/163 не
   начаты до подтверждения ADR.
 
-## Очистка после merge
+## Историческая очистка после волны d
 
 После merge `wave/integration-2026-12-07d` в `main` удалить task-ветки и
 worktrees четырёх направлений, `docs/wave-2026-12-07b-postmerge` и
