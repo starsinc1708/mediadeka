@@ -63,7 +63,11 @@ fn native_playlist_uses_prefetched_snapshot() {
     struct AccountGuard<'a>(&'a Store);
     impl Drop for AccountGuard<'_> {
         fn drop(&mut self) {
-            let _ = self.0.disconnect_account(SOURCE, PROFILE, || Some(()));
+            thread::scope(|scope| {
+                let _ = scope
+                    .spawn(|| self.0.disconnect_account(SOURCE, PROFILE, || Some(())))
+                    .join();
+            });
         }
     }
     let _account = AccountGuard(&store);
