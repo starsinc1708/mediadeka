@@ -26,10 +26,12 @@ use crate::{
     },
 };
 
+use crate::ui::EQ_PLOT_INSET;
+
 const HEIGHT: f32 = 190.0;
 const GAIN_LIMIT: f64 = 12.0;
 const NODE: f32 = 24.0;
-const INSET: f32 = NODE * 0.5 + 2.0;
+const INSET: f32 = EQ_PLOT_INSET;
 const DOT: f32 = 12.0;
 const RATIO: f64 = PLOT_MAX_HZ / PLOT_MIN_HZ;
 

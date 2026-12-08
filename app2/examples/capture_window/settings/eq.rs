@@ -12,7 +12,7 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, PlatformInput, Point, ScrollDelta, ScrollWheelEvent,
     WindowHandle, point, px,
 };
-use mediadeka::MainView;
+use mediadeka::{EQ_PLOT_INSET, MainView};
 use serde_json::{Value, json};
 
 use super::{POLL, Scene, accessibility, activate_control, draw, fail, node, open_settings};
@@ -28,6 +28,8 @@ const BANDS: [(f64, f64, f64); 5] = [
     (20_000., -12., 1.),
 ];
 const PRESETS: [&str; 2] = ["Тёплый", "Студия"];
+const EQ_NODE: f64 = 24.0;
+const EQ_MARGIN: f64 = EQ_PLOT_INSET as f64 - EQ_NODE * 0.5;
 const SAVED: &str = "Сцена G";
 const PROFILE_ENV: &str = "MEDIADEKA_EQ_REOPEN_PROFILE";
 const DEVICE_A: (&str, &str) = ("wasapi/lab-main", "Студийные наушники");
@@ -789,15 +791,23 @@ fn check_nodes(frame: &Value) -> gpui::Result<()> {
         ))
         .into());
     }
-    if (geometry.axis_left - geometry.left - 14.).abs() > 0.5
-        || (geometry.axis_top - geometry.top - 14.).abs() > 0.5
-        || (geometry.left + geometry.width - geometry.axis_left - geometry.axis_width - 14.).abs()
+    if (geometry.axis_left - geometry.left - EQ_PLOT_INSET as f64).abs() > 0.5
+        || (geometry.axis_top - geometry.top - EQ_PLOT_INSET as f64).abs() > 0.5
+        || (geometry.left + geometry.width
+            - geometry.axis_left
+            - geometry.axis_width
+            - EQ_PLOT_INSET as f64)
+            .abs()
             > 0.5
-        || (geometry.top + geometry.height - geometry.axis_top - geometry.axis_height - 14.).abs()
+        || (geometry.top + geometry.height
+            - geometry.axis_top
+            - geometry.axis_height
+            - EQ_PLOT_INSET as f64)
+            .abs()
             > 0.5
     {
         return Err(io::Error::other(format!(
-            "Ось не имеет внутреннего отступ 14 DIP: {:?}",
+            "Ось не имеет внутреннего отступа {EQ_PLOT_INSET} DIP: {:?}",
             state["plot"]
         ))
         .into());
@@ -828,7 +838,7 @@ fn check_nodes(frame: &Value) -> gpui::Result<()> {
             node["width"].as_f64().unwrap_or_default(),
             node["height"].as_f64().unwrap_or_default(),
         );
-        if (node_width - 24.).abs() > 0.75 || (node_height - 24.).abs() > 0.75 {
+        if (node_width - EQ_NODE).abs() > 0.75 || (node_height - EQ_NODE).abs() > 0.75 {
             return Err(io::Error::other(format!(
                 "Узел {band} не 24×24: {node_width}×{node_height}."
             ))
@@ -856,12 +866,14 @@ fn check_nodes(frame: &Value) -> gpui::Result<()> {
             ))
             .into());
         }
-        let edge_margin = |margin: f64| (0.5..=3.0).contains(&margin);
+        let min_margin = 0.5;
+        let max_margin = EQ_MARGIN + 1.0;
+        let edge_margin = |margin: f64| (min_margin..=max_margin).contains(&margin);
         if frequency_hz <= 20.000_001 {
             let margin = node_left - geometry.left;
             if !edge_margin(margin) {
                 return Err(io::Error::other(format!(
-                    "Узел {band} на 20 Гц имеет запас слева {margin} DIP вместо 0,5–3 DIP."
+                    "Узел {band} на 20 Гц имеет запас слева {margin} DIP вместо {min_margin}–{max_margin} DIP."
                 ))
                 .into());
             }
@@ -870,7 +882,7 @@ fn check_nodes(frame: &Value) -> gpui::Result<()> {
             let margin = geometry.left + geometry.width - node_left - node_width;
             if !edge_margin(margin) {
                 return Err(io::Error::other(format!(
-                    "Узел {band} на 20 кГц имеет запас справа {margin} DIP вместо 0,5–3 DIP."
+                    "Узел {band} на 20 кГц имеет запас справа {margin} DIP вместо {min_margin}–{max_margin} DIP."
                 ))
                 .into());
             }
@@ -879,7 +891,7 @@ fn check_nodes(frame: &Value) -> gpui::Result<()> {
             let margin = node_top - geometry.top;
             if !edge_margin(margin) {
                 return Err(io::Error::other(format!(
-                    "Узел {band} на +12 дБ имеет запас сверху {margin} DIP вместо 0,5–3 DIP."
+                    "Узел {band} на +12 дБ имеет запас сверху {margin} DIP вместо {min_margin}–{max_margin} DIP."
                 ))
                 .into());
             }
@@ -888,7 +900,7 @@ fn check_nodes(frame: &Value) -> gpui::Result<()> {
             let margin = geometry.top + geometry.height - node_top - node_height;
             if !edge_margin(margin) {
                 return Err(io::Error::other(format!(
-                    "Узел {band} на −12 дБ имеет запас снизу {margin} DIP вместо 0,5–3 DIP."
+                    "Узел {band} на −12 дБ имеет запас снизу {margin} DIP вместо {min_margin}–{max_margin} DIP."
                 ))
                 .into());
             }

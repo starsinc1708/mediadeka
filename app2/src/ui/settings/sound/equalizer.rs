@@ -825,21 +825,44 @@ impl MainView {
 
 #[cfg(test)]
 mod tests {
+    use gpui::{App, AppContext as _, TestAppContext};
+    use guise::TextInput;
+
     use super::eq_plot::{frequency_fraction, gain_fraction};
-    use super::{preamp_db, profile_from_fields};
+    use super::{EqEditor, preamp_db};
+
+    fn editor_with(cx: &mut App, preamp: &str, rows: &[[&str; 3]]) -> EqEditor {
+        EqEditor {
+            name: cx.new(TextInput::new),
+            preamp: cx.new(|cx| TextInput::new(cx).value(preamp)),
+            bands: rows
+                .iter()
+                .map(|row| {
+                    std::array::from_fn(|index| cx.new(|cx| TextInput::new(cx).value(row[index])))
+                })
+                .collect(),
+            focus: (0..12).map(|_| cx.focus_handle()).collect(),
+            active: rows.len(),
+            selected: None,
+            drag: super::eq_plot::BandDrag::default(),
+            import: None,
+        }
+    }
 
     #[test]
     fn empty_preamp_reaches_read_profile_with_bands_intact() {
-        let fields = [
-            ["120".to_owned(), "6".to_owned(), "1".to_owned()],
-            ["1000".to_owned(), "3".to_owned(), "1.2".to_owned()],
-        ];
-        let preset = profile_from_fields("", &fields).expect("empty preamp is zero");
-        assert_eq!(preset.preamp_db, 0.0);
-        assert_eq!(preset.bands.len(), 2);
-        assert_eq!(preset.bands[0].frequency_hz, 120.0);
-        assert_eq!(preset.bands[0].gain_db, 6.0);
-        assert_eq!(preset.bands[1].q, 1.2);
+        let context = TestAppContext::single();
+        context.update(|cx| {
+            let editor = editor_with(cx, "", &[["120", "6", "1"], ["1000", "3", "1.2"]]);
+            let preset = editor
+                .read_profile(cx)
+                .expect("empty preamp is zero and bands stay intact");
+            assert_eq!(preset.preamp_db, 0.0);
+            assert_eq!(preset.bands.len(), 2);
+            assert_eq!(preset.bands[0].frequency_hz, 120.0);
+            assert_eq!(preset.bands[0].gain_db, 6.0);
+            assert_eq!(preset.bands[1].q, 1.2);
+        });
     }
 
     #[test]
