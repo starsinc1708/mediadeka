@@ -314,7 +314,9 @@ impl MainView {
         let Some(tab) = self.music_page().library_tab() else {
             return;
         };
-        if !ticket.is_current(self.music.collections.space_generation, tab, &key) {
+        if !ticket.is_current(self.music.collections.space_generation, tab, &key)
+            || !self.space_key_connected(&key)
+        {
             return;
         }
         self.music.collections.space_ready = true;
@@ -711,10 +713,26 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.show_music_page(Page::Tracks, window, cx);
-        if self.music.collections.location.sources != [Scope::Local] {
-            self.change_library_filters(|location| location.sources = vec![Scope::Local], cx);
+        self.change_library_view(
+            |location| location.sources = vec![Scope::Local],
+            Some(SpaceView {
+                group: Some(group),
+                ..SpaceView::default()
+            }),
+            cx,
+        );
+    }
+
+    pub(in crate::ui) fn fall_back_from_disconnected_space(
+        &mut self,
+        key: &SpaceKey,
+        cx: &mut Context<Self>,
+    ) {
+        if self.music_page().library_tab().is_some()
+            && &SpaceKey::from_sources(&self.music.collections.location.sources) == key
+        {
+            self.change_library_filters(|location| location.sources.clear(), cx);
         }
-        self.change_library_filters(|location| location.group = Some(group), cx);
     }
 
     fn play_local_album_track(&mut self, selected: &PlaylistTrack, cx: &mut Context<Self>) -> bool {

@@ -502,10 +502,9 @@ impl MainView {
                 Screen::Home(home)
             ) if home.switch_issue.is_none()
         ) || request.reconnected_provider().is_some();
-        let disconnected = match (self.state.screen(), &screen) {
-            (Screen::Pending(Intent::Disconnect(provider)), Screen::Home(_)) => Some(*provider),
-            _ => None,
-        };
+        let disconnected = matches!(&screen, Screen::Home(_))
+            .then(|| request.disconnect_target())
+            .flatten();
         let modal_provider = if self.is_settings_login() {
             self.login.as_ref().map(Connection::provider)
         } else {
@@ -515,7 +514,8 @@ impl MainView {
         if !self.state.finish(request, screen) {
             return;
         }
-        if let Some(provider) = disconnected {
+        if let Some((provider, profile)) = disconnected {
+            self.discard_disconnected_space(provider, profile, cx);
             self.remove_account_favorites(provider, cx);
             self.forget_account_playlists(provider, None, cx);
         }

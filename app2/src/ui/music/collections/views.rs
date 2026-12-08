@@ -1111,6 +1111,48 @@ mod tests {
     }
 
     #[test]
+    fn opening_a_local_group_ignores_queued_library_filters() {
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut cx, |view, window, cx| {
+                show_guest_workspace(view, cx);
+                let tab = LibraryTab::Tracks;
+                view.workspace.routes.push(Route::Library(tab));
+                view.open_music_route(cx);
+                view.music.request.take();
+                view.persist_space_view(
+                    SpaceKey::from_sources(&[Scope::Local]),
+                    tab,
+                    SpaceView {
+                        query: "unrelated".into(),
+                        sort: LibrarySort::Title,
+                        downloaded: true,
+                        group: None,
+                    },
+                );
+
+                let group = LibraryGroup::Artist("selected".into());
+                view.open_library_group(group.clone(), window, cx);
+                let location = view.library_location(cx);
+                assert_eq!(location.sources, vec![Scope::Local]);
+                assert_eq!(
+                    SpaceView::from_location(&location),
+                    SpaceView {
+                        group: Some(group),
+                        ..SpaceView::default()
+                    }
+                );
+                assert!(view.space_view_ready());
+                assert!(view.music.collections.space_restore.is_none());
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn a_restored_space_selection_opens_the_last_library_source_once() {
         let mut cx = TestAppContext::single();
         let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {

@@ -436,6 +436,16 @@ impl Request {
         self.intent == Intent::Startup
     }
 
+    pub(crate) fn disconnect_target(&self) -> Option<(ProviderId, &str)> {
+        if matches!(self.intent, Intent::Disconnect(_)) {
+            self.selected_account
+                .as_ref()
+                .map(|(provider, profile)| (*provider, profile.as_str()))
+        } else {
+            None
+        }
+    }
+
     fn new(
         intent: Intent,
         selected_account: Option<(ProviderId, String)>,

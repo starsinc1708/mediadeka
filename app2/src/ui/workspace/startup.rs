@@ -134,6 +134,27 @@ impl Startup {
             .and_then(|pending| serde_json::from_str(&pending.payload).ok())
     }
 
+    fn discard_space(&mut self, key: &SpaceKey) {
+        self.pending_space_views
+            .retain(|pending| &pending.key != key);
+        if self
+            .writing_space_view
+            .as_ref()
+            .is_some_and(|writing| &writing.key == key)
+        {
+            self.writing_space_view = None;
+        }
+        for selection in [
+            &mut self.pending_space_selection,
+            &mut self.restored_space_selection,
+            &mut self.last_space_selection,
+        ] {
+            if selection.as_ref() == Some(key) {
+                *selection = None;
+            }
+        }
+    }
+
     pub(in crate::ui) fn restore_space_selection(
         &mut self,
         selection: Option<(crate::storage::SpaceKind, String, String)>,
@@ -319,6 +340,9 @@ impl MainView {
         tab: LibraryTab,
         view: SpaceView,
     ) {
+        if !self.space_key_connected(&key) {
+            return;
+        }
         let Ok(payload) = serde_json::to_string(&view) else {
             return;
         };
@@ -337,7 +361,24 @@ impl MainView {
         key: &SpaceKey,
         tab: LibraryTab,
     ) -> Option<SpaceView> {
-        self.workspace.startup.pending_space_view(key, tab)
+        self.space_key_connected(key)
+            .then(|| self.workspace.startup.pending_space_view(key, tab))
+            .flatten()
+    }
+
+    pub(in crate::ui) fn discard_disconnected_space(
+        &mut self,
+        provider: crate::providers::ProviderId,
+        profile: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let key = SpaceKey {
+            kind: crate::storage::SpaceKind::Profile,
+            provider: provider.as_str().to_owned(),
+            profile_id: profile.to_owned(),
+        };
+        self.workspace.startup.discard_space(&key);
+        self.fall_back_from_disconnected_space(&key, cx);
     }
 
     #[cfg(test)]
@@ -352,15 +393,20 @@ impl MainView {
         self.workspace.startup.restored_space_selection.take()
     }
 
-    pub(in crate::ui) fn persist_space_selection(&mut self, key: SpaceKey) {
-        let connected = key.kind != crate::storage::SpaceKind::Profile
+    pub(in crate::ui) fn space_key_connected(&self, key: &SpaceKey) -> bool {
+        key.kind != crate::storage::SpaceKind::Profile
             || self.state.home_view().is_some_and(|(home, _)| {
                 home.accounts.iter().any(|account| {
                     account.provider.as_str() == key.provider
                         && account.profile.id == key.profile_id
                 })
-            });
-        let key = if connected { key } else { SpaceKey::all() };
+            })
+    }
+
+    pub(in crate::ui) fn persist_space_selection(&mut self, key: SpaceKey) {
+        if !self.space_key_connected(&key) {
+            return;
+        }
         if self.workspace.startup.last_space_selection.as_ref() == Some(&key) {
             return;
         }
