@@ -83,12 +83,25 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     align_panel(window, raw, scene, false, cx).await?;
 
     let archive = directory.join("Mediadeka.mediadeka-backup");
+    let ignored = directory.join("ignored.mediadeka-backup");
     let mut evidence = json!({ "scene": scene.name });
     evidence["empty"] = frame(window, raw, scene, &directory, "backup-empty", cx)?;
 
-    window.update(cx, |view, _, cx| {
-        view.export_backup_for_capture(archive.clone(), cx)
+    let busy = window.update(cx, |view, _, cx| {
+        view.export_backup_for_capture(archive.clone(), cx);
+        view.export_backup_for_capture(ignored.clone(), cx);
+        view.backup_state_for_capture(cx)
     })?;
+    if busy["operation"]["busy"] != json!(true) {
+        return Err(io::Error::other("Повторный экспорт не заблокирован занятостью.").into());
+    }
+    if busy["operation"]["progress"].is_null() {
+        return Err(io::Error::other("Экспорт не показал состояние занятости.").into());
+    }
+    evidence["busy"] = json!({
+        "busy": busy["operation"]["busy"].clone(),
+        "progress": busy["operation"]["progress"].clone(),
+    });
     wait_backup(
         window,
         raw,
@@ -98,6 +111,13 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
         |state| state["outcome"].is_string() && state["busy"] == json!(false),
     )
     .await?;
+    if !archive.is_file() {
+        return Err(io::Error::other("Экспорт не создал архив.").into());
+    }
+    if ignored.exists() {
+        return Err(io::Error::other("Повторный экспорт создал второй архив.").into());
+    }
+    evidence["archive"] = archive_evidence(&archive)?;
     evidence["exported"] = frame(window, raw, scene, &directory, "backup-exported", cx)?;
 
     window.update(cx, |view, _, cx| {
@@ -138,6 +158,81 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     align_panel(window, raw, scene, true, cx).await?;
     evidence["warning"] = frame(window, raw, scene, &directory, "backup-warning", cx)?;
 
+    let junk = directory.join("broken.mediadeka-backup");
+    fs::write(&junk, b"not a backup")?;
+    window.update(cx, |view, _, cx| {
+        view.open_backup_for_capture(junk.clone(), false, cx)
+    })?;
+    wait_backup(
+        window,
+        raw,
+        scene,
+        "ошибка чтения архива",
+        cx,
+        |state| state["error"].is_string() && state["busy"] == json!(false),
+    )
+    .await?;
+    align_panel(window, raw, scene, true, cx).await?;
+    let broken = frame(window, raw, scene, &directory, "backup-error", cx)?;
+    if broken["state"]["operation"]["preview"].is_object()
+        || broken["state"]["operation"]["archive"] != json!(false)
+        || broken["import"] != json!(false)
+        || broken["error"]
+            .as_str()
+            .is_none_or(|error| error.is_empty())
+    {
+        return Err(io::Error::other(
+            "Ошибка чтения оставила прежний архив, предпросмотр или импорт.",
+        )
+        .into());
+    }
+    evidence["broken"] = broken;
+
+    window.update(cx, |view, _, cx| {
+        view.open_backup_for_capture(archive.clone(), false, cx)
+    })?;
+    wait_backup(
+        window,
+        raw,
+        scene,
+        "предпросмотр после ошибки",
+        cx,
+        |state| state["preview"].is_object() && state["busy"] == json!(false),
+    )
+    .await?;
+
+    window.update(cx, |view, _, cx| view.import_backup_for_capture(cx))?;
+    let merged = wait_backup(
+        window,
+        raw,
+        scene,
+        "слияние архива",
+        cx,
+        |state| {
+            state["busy"] == json!(false)
+                && state["outcome"]
+                    .as_str()
+                    .is_some_and(|outcome| outcome.contains("Перезапустите"))
+        },
+    )
+    .await?;
+    align_panel(window, raw, scene, true, cx).await?;
+    evidence["merged"] = frame(window, raw, scene, &directory, "backup-merged", cx)?;
+    evidence["merged"]["outcome"] = merged["operation"]["outcome"].clone();
+
+    window.update(cx, |view, _, cx| {
+        view.open_backup_for_capture(archive.clone(), false, cx)
+    })?;
+    wait_backup(
+        window,
+        raw,
+        scene,
+        "повторный предпросмотр архива",
+        cx,
+        |state| state["preview"].is_object() && state["busy"] == json!(false),
+    )
+    .await?;
+    align_panel(window, raw, scene, true, cx).await?;
     window.update(cx, |view, _, cx| {
         view.set_backup_replace_for_capture(true, cx)
     })?;
@@ -177,6 +272,36 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
         }
     }
 
+    window.update(cx, |view, _, cx| view.cancel_backup_for_capture(cx))?;
+    let cancelled = wait_backup(
+        window,
+        raw,
+        scene,
+        "отмена замены",
+        cx,
+        |state| {
+            state["confirm"] == json!(false)
+                && state["busy"] == json!(false)
+                && state["preview"].is_object()
+        },
+    )
+    .await?;
+    if cancelled["operation"]["outcome"].is_string() {
+        return Err(io::Error::other("Отмена замены всё равно импортировала архив.").into());
+    }
+    align_panel(window, raw, scene, true, cx).await?;
+    evidence["cancel"] = frame(window, raw, scene, &directory, "backup-cancel", cx)?;
+
+    window.update(cx, |view, _, cx| view.import_backup_for_capture(cx))?;
+    wait_backup(
+        window,
+        raw,
+        scene,
+        "повторное подтверждение замены",
+        cx,
+        |state| state["confirm"] == json!(true),
+    )
+    .await?;
     window.update(cx, |view, _, cx| view.import_backup_for_capture(cx))?;
     wait_backup(
         window,
@@ -195,22 +320,6 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     align_panel(window, raw, scene, true, cx).await?;
     evidence["imported"] = frame(window, raw, scene, &directory, "backup-outcome", cx)?;
 
-    let junk = directory.join("broken.mediadeka-backup");
-    fs::write(&junk, b"not a backup")?;
-    window.update(cx, |view, _, cx| {
-        view.open_backup_for_capture(junk.clone(), false, cx)
-    })?;
-    wait_backup(
-        window,
-        raw,
-        scene,
-        "ошибка чтения архива",
-        cx,
-        |state| state["error"].is_string() && state["busy"] == json!(false),
-    )
-    .await?;
-    align_panel(window, raw, scene, true, cx).await?;
-    evidence["broken"] = frame(window, raw, scene, &directory, "backup-error", cx)?;
     window.update(cx, |view, _, cx| {
         view.set_home_scroll_offset_for_capture(100_000., cx)
     })?;
@@ -224,6 +333,46 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     println!("{}: {}", scene.name, directory.display());
     raw.update(cx, |_, window, _| window.remove_window())?;
     Ok(())
+}
+
+fn archive_evidence(path: &Path) -> gpui::Result<Value> {
+    let text = fs::read_to_string(path)?;
+    let value: Value = serde_json::from_str(&text)?;
+    let digest = value["integrity"]["digest"].as_str().unwrap_or_default();
+    if value["format"] != json!("mediadeka-profile-backup")
+        || value["format_version"] != json!(2)
+        || value["integrity"]["algorithm"] != json!("sha256")
+        || digest.len() != 64
+        || !digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(io::Error::other("Экспортированный архив не соответствует формату.").into());
+    }
+    let lowered = text.to_ascii_lowercase();
+    for marker in [
+        "credential_ref",
+        "refresh_token",
+        "access_token",
+        "cookie",
+        "vault",
+        "secret",
+    ] {
+        if lowered.contains(marker) {
+            return Err(io::Error::other(format!(
+                "В экспортированном архиве найдено секретное поле {marker}."
+            ))
+            .into());
+        }
+    }
+    let sections = value["sections"].as_object().cloned().unwrap_or_default();
+    Ok(json!({
+        "bytes": text.len(),
+        "format": value["format"].clone(),
+        "format_version": value["format_version"].clone(),
+        "schema_version": value["schema_version"].clone(),
+        "digest": digest,
+        "sections": sections.keys().cloned().collect::<Vec<_>>(),
+        "credential_markers": false,
+    }))
 }
 
 fn frame(
@@ -246,7 +395,7 @@ fn frame(
             .map(str::to_owned)
             .or_else(|| state["operation"]["error"].as_str().map(str::to_owned)),
         "progress": label(&tree, "settings-backup-progress"),
-        "report": node(&tree, "settings-backup-section").is_some(),
+        "import": node(&tree, "settings-backup-import").is_some(),
         "replace": aria(&tree, "settings-backup-replace"),
         "merge": aria(&tree, "settings-backup-merge"),
     }))

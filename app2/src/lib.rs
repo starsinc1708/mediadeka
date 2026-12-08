@@ -48,6 +48,8 @@ pub fn run_linux_soundcloud_browser_helper() -> Result<(), String> {
 
 #[cfg(feature = "capture")]
 pub use appearance::GlassPalette;
+#[cfg(all(windows, feature = "capture"))]
+pub use ui::EQ_PLOT_INSET;
 #[cfg(all(windows, feature = "capture", feature = "embedded-dxbc"))]
 pub use ui::d3d11_fallback_sample_for_capture;
 #[cfg(all(feature = "capture", windows))]

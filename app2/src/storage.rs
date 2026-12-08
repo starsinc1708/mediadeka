@@ -34,6 +34,7 @@ mod sound_preferences;
 mod space_view;
 mod vault;
 mod video_library;
+mod video_playback;
 mod video_resume;
 mod workspace;
 
@@ -101,7 +102,12 @@ pub(crate) use smart_playlists::{
 
 pub(crate) use sound_cache::staging::{AudioStaging, MAX_STAGED_AUDIO_BYTES};
 pub(crate) use space_view::SpaceKind;
-pub(crate) use video_library::{ContinueRow, VideoDetail, VideoSourceRow, VideoTitleRow};
+pub(crate) use video_library::{
+    ContinueRow, VideoDetail, VideoHistoryRow, VideoSourceRow, VideoTitleRow,
+};
+pub(crate) use video_playback::{
+    NextEpisode, PlaybackItem, PlaybackProgress, PlaybackResume, PlaybackTracks, WatchProgress,
+};
 
 const DATABASE: &str = "mediadeka.sqlite3";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(3);
@@ -259,6 +265,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[history::SPACE_INDEX_MIGRATION],
     &[local_search::MIGRATION],
     &[crate::video::MIGRATION],
+    &[local_search::METADATA_MIGRATION],
 ];
 
 #[derive(Clone, Debug)]

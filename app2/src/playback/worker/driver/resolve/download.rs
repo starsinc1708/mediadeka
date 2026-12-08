@@ -166,7 +166,7 @@ impl Plan {
             .sound_partial_directory()
             .map_err(|error| error.to_string())?;
         let mut jobs = Vec::new();
-        for provider in downloads::PROVIDERS {
+        for provider in downloads::providers() {
             if !self
                 .store
                 .sound_download_enabled(provider)

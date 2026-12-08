@@ -70,6 +70,7 @@ pub(super) enum Event {
     Duration(Option<f64>),
     Seekable(bool),
     VideoAspect(Option<f64>),
+    HardwareChanged,
     Eof(bool),
     CommandError(String),
     Volume(f64),
@@ -473,7 +474,7 @@ fn valid_header_name(name: &str) -> bool {
 }
 
 impl Mpv {
-    fn integer(&self, name: &CStr) -> Result<i64, String> {
+    pub(super) fn integer(&self, name: &CStr) -> Result<i64, String> {
         let mut output = 0_i64;
         // FORMAT_INT64 requires writable i64 storage for the duration of the call.
         let result = unsafe {
@@ -720,6 +721,7 @@ fn property(change: &PropertyEvent) -> Event {
         b"duration" => Event::Duration(change.double()),
         b"seekable" => Event::Seekable(flag()),
         b"video-out-params/aspect" => Event::VideoAspect(change.double()),
+        b"hwdec-current" => Event::HardwareChanged,
         b"eof-reached" => Event::Eof(flag()),
         b"volume" => change.double().map_or(Event::Other, Event::Volume),
         b"audio-device-list" => Event::Devices,

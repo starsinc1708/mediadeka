@@ -21,12 +21,14 @@ sources:
   - app2/src/ui/home/sources.rs
   - app2/src/ui/workspace/routes.rs
   - app2/src/ui/workspace/startup.rs
+  - app2/src/ui/workspace/toolbar.rs
   - app2/src/ui/history.rs
   - app2/src/ui/history/jobs.rs
   - app2/src/ui/history/fluid.rs
   - app2/src/ui/music.rs
   - app2/src/ui/music/collections.rs
   - app2/src/ui/music/collections/filters.rs
+  - app2/src/ui/components/overlay.rs
   - app2/src/storage.rs
   - app2/src/storage/history.rs
   - app2/src/storage/home_cache.rs
@@ -170,6 +172,28 @@ pub(crate) enum SpaceKind {
     Local,
     Profile,
 }
+
+pub(crate) struct ProviderCapabilities {
+    pub home: bool,
+    pub search: bool,
+    pub collections: bool,
+    pub track_radio: bool,
+    pub station: bool,
+    pub recommendations: bool,
+    pub like_read: bool,
+    pub like_write: bool,
+    pub playlist_append: bool,
+    pub original_download: bool,
+    pub server_history: bool,
+    pub scrobble: bool,
+    pub guest_home: bool,
+    pub profile_selection: bool,
+    pub device_code: bool,
+}
+
+impl ProviderId {
+    pub(crate) const fn capabilities(self) -> ProviderCapabilities;
+}
 ```
 
 `SpaceKind` принадлежит слою хранения и отличает вид `All` от `Local` на
@@ -182,20 +206,42 @@ pub(crate) enum SpaceKind {
 `ActiveSession::scope` возвращает `None` для гостя: у гостевой главной нет
 профиля и нет долговечного `Scope`. Гость не становится `Scope::Local`.
 
-`SpaceCapabilities` вычисляется из действующих гейтов и не сохраняется:
-сохранённые `Capabilities` в `account` описывают только вход и профиль.
+`ProviderCapabilities` — декларативная матрица возможностей адаптера в
+`app2/src/model/provider.rs`. Она является единственным источником истины для
+перечисленных ниже гейтов: `SpaceCapabilities` и `Session::Capabilities`
+выводятся из неё, а функции `recommendations::radio::has_track_radio`,
+`likes::supports_like_write`, `playlist_edit::supports_append`,
+`downloads::providers()` и `music::station` делегируют в матрицу. Часть полей
+(`search`, `collections`, `like_read`, `server_history`, `scrobble`) —
+декларативные метаданные: они описывают фактическую возможность адаптера, но
+не управляют отдельным UI-гейтом. `guest_home` подключён к выбору гостевой
+витрины, `recommendations` — к режиму «Для вас», `station` — к станциям.
+Точечные перечисления площадок остаются там, где важен не флаг, а конкретный
+адаптер: подписи и порядок полок (`ui/home/content/shelf.rs`) и распознавание
+персональных миксов (`providers::personal_mix`). Поэтому новая площадка
+по-прежнему требует адаптера и этих презентационных правок, а не только строки
+матрицы. `SpaceCapabilities` не сохраняется и вычисляется из матрицы и
+действующих гейтов сеанса; сохранённые `Capabilities` в `account` описывают
+только вход и профиль.
 
 ## Capabilities
 
 | Поле | Источник истины | Текущее значение |
 | --- | --- | --- |
-| `home` | `Capabilities.home` (`app2/src/providers.rs`) | `true` для всех сессий |
-| `track_radio` | `music::recommendations::radio::has_track_radio` | Spotify, Яндекс Музыка, SoundCloud |
-| `like_write` | `music::likes::destinations_for_recordings` | все профили, кроме OpenSubsonic |
-| `playlist_append` | `providers::playlist_edit::supports_append` | Spotify, Яндекс Музыка, YouTube Music, Jellyfin |
-| `original_download` | `providers::downloads::PROVIDERS` | Jellyfin, SoundCloud |
-| `profile_selection` | `Capabilities.profile_selection` | YouTube Music |
-| `device_code` | `Capabilities.device_code` | Яндекс Музыка, Jellyfin |
+| `home` | `ProviderCapabilities.home` + `Capabilities.home` сеанса | `true` для всех сессий |
+| `track_radio` | `ProviderCapabilities.track_radio` | Spotify, Яндекс Музыка, SoundCloud |
+| `like_write` | `ProviderCapabilities.like_write` | все профили, кроме OpenSubsonic |
+| `playlist_append` | `ProviderCapabilities.playlist_append` | Spotify, Яндекс Музыка, YouTube Music, Jellyfin |
+| `original_download` | `ProviderCapabilities.original_download` | Jellyfin, SoundCloud |
+| `profile_selection` | `ProviderCapabilities.profile_selection` + сеанс | YouTube Music |
+| `device_code` | `ProviderCapabilities.device_code` + сеанс | Яндекс Музыка, Jellyfin |
+
+Матрица `ProviderCapabilities` также объявляет `search`, `collections`,
+`station`, `recommendations`, `like_read`, `server_history`, `scrobble` и
+`guest_home`. Из них гейтами сейчас являются `recommendations` (режим «Для
+вас»), `station` (станции) и `guest_home` (гостевая витрина). Остальные поля —
+декларативные метаданные адаптера; они не скрывают экраны и не заменяют
+проверки конкретного действия.
 
 Правила:
 
@@ -203,6 +249,11 @@ pub(crate) enum SpaceKind {
   Возможность, не подтверждённая кодом, остаётся `Unknown`, а не `Yes`. Гость
   получает `Unknown` для `track_radio`: гостевой главной достаточно
   подтверждённой домашней ленты, отдельного гостевого радио в коде нет.
+- `scrobble` объявлен `false` для всех встроенных адаптеров: provider-native
+  скробблинга в них нет. Last.fm и ListenBrainz работают отдельно в
+  `integrations/scrobble.rs` и `submission.rs` и в эту матрицу не входят.
+  `server_history` отмечает чтение серверных полок истории (YouTube Music,
+  SoundCloud), а не отдельный маршрут журнала.
 - Фактическая доступность уточняется в момент действия: `writable` проверяет
   владельца и права плейлиста, `StreamOffer` — конкретный трек. Эти проверки не
   заменяются флагом пространства.
@@ -265,6 +316,19 @@ pub(crate) enum SpaceKind {
   profile_id, tab)`. Payload — JSON `SpaceView`: `query`, `sort`,
   `downloaded`, `group`. `sources`, позиция прокрутки и очередь в payload не
   входят.
+- Позиция прокрутки запоминается в памяти сеанса по `SpaceKey` при уходе из
+  пространства и восстанавливается по якорю строки при возврате. Она не пишется
+  в SQLite: после перезапуска действуют `space_selection` и `space_view`, а
+  список открывается сверху. Счётчики пространства считаются по паре
+  `(provider, profile)`, поэтому два профиля одной площадки не показывают общий
+  счётчик.
+- Все пространства читают одну медиатеку и одну проекцию. `All` объединяет
+  строки по подтверждённой идентичности: общий трек двух профилей показывается
+  один раз, а профильные площадки Jellyfin/OpenSubsonic не смешиваются.
+  Отдельных копий таблиц, индексов или журналов на пространство не создаётся.
+- Сводка медиатеки хранит `scope_counts` по `(provider, profile)` и отдельный
+  `visible_providers`, который считает площадки, а не профили. Во вкладке это
+  подпись «N площадок»; профильная детализация доступна в переключателе.
 - Последний выбранный источник хранится отдельно в `space_selection` одной
   строкой по тем же CHECK-правилам, что `space_view`. Выбор сохраняется при
   смене источника и в общем пути сохранения `Route` при закрытии приложения,
@@ -333,6 +397,13 @@ Pending(target) --failure/cancel--> Idle(space) + issue
    пространства: у него ещё нет подтверждённой привязки.
 7. Смена выбранного источника в медиатеке — локальное изменение вида. Она не
    трогает `startup`, credentials и очередь; перестраивается только проекция.
+8. Переключатель пространства доступен в шапке главной, в шапке медиатеки, из
+   панели инструментов рабочего пространства (на экранах без встроенного
+   переключателя) и по `Ctrl+Shift+S`. Все точки входа открывают один и тот же
+   `overlay::Select` текущего экрана; второй overlay не создаётся. На главной
+   открывается `home-space-select`, на библиотечных маршрутах —
+   `library-source-select`, на остальных экранах действие переходит в медиатеку
+   и открывает её переключатель.
 
 ## Владение асинхронными задачами
 
@@ -472,7 +543,9 @@ CREATE INDEX listening_history_space
    `change_library_filters`; профили одной площадки различаются `profile_id`,
    а `Provider` остаётся видом и не получает собственного ключа. Пространство
    главной — сеансовое `HomeSpace` в `HomeUi`: оно фильтрует видимые ленты и не
-   пишет `space_selection`, `startup` или очередь.
+   пишет `space_selection`, `startup` или очередь. Позиция прокрутки
+   запоминается в памяти по `SpaceKey` и восстанавливается при возврате;
+   счётчики строятся по паре `(provider, profile)`. Выполнено.
 5. Очистка `space_view` и связанных строк при явном отключении профиля; при
    отзыве строки сохраняются для повторного входа того же профиля. Выполнено
    для явного отключения. Выбор источника, указывающий на отключённый профиль,
@@ -574,7 +647,8 @@ flowchart LR
 - Чтение каталога и плейлистов гостевым YouTube Music без аккаунта —
   NOT VERIFIED; подтверждена только гостевая главная.
 - Восстановление позиции строки после перезапуска не реализовано; последний
-  выбранный источник восстанавливается из `space_selection`.
+  выбранный источник восстанавливается из `space_selection`, а позиция строки
+  запоминается только в пределах сеанса.
 - Серверная история и серверные рекомендации у Jellyfin, OpenSubsonic и
   Яндекс Музыки — NOT VERIFIED; в коде вызовов нет.
 
@@ -585,9 +659,22 @@ flowchart LR
 `storage::history::tests` (фильтр журнала), `state::tests`,
 `ui::workspace::routes::tests`,
 `ui::music::collections::views::tests::switching_library_space_keeps_current_track_and_queue`,
+`ui::music::collections::views::tests::switching_space_restores_the_previous_scroll_position`,
+`ui::music::collections::views::tests::the_global_space_action_opens_the_library_switcher`,
+`ui::music::collections::views::tests::the_space_action_does_not_navigate_while_disconnecting`,
+`ui::music::collections::views::tests::the_toolbar_space_button_focuses_the_history_filter`,
+`ui::music::collections::views::tests::the_space_menu_handles_home_end_and_down_keys`,
 `ui::music::collections::views::tests::a_restored_space_selection_opens_the_last_library_source_once`,
-`ui::music::collections::views::tests::library_updates_from_an_unknown_profile_are_ignored`
-и `ui::history::space_filter_tests`. Очистка `space_view` при отключении профиля
-покрыта `disconnecting_a_profile_removes_only_its_space_views`. Нативное
-переключение пространства, восстановление источника в запущенном окне и
-компактный фильтр журнала визуально не проверялись.
+`ui::music::collections::views::tests::library_updates_from_an_unknown_profile_are_ignored`,
+`ui::music::collections::filters::tests::the_all_space_uses_the_total_not_the_local_count`,
+`music::library::tests::all_space_keeps_two_profiles_of_one_provider_apart`,
+`music::library::tests::all_space_shows_a_shared_track_once_with_both_profiles`,
+`model::provider::tests::declared_capabilities_match_the_gated_matrix`,
+`providers::downloads::tests::download_providers_keep_the_product_order`,
+`ui::components::overlay::tests::menu_typeahead_matches_a_profile_segment` и
+`ui::components::overlay::tests::menu_typeahead_skips_disabled_rows_and_wraps`.
+`ui::history::space_filter_tests` проверяет журнал по пространству. Очистка
+`space_view` при отключении профиля покрыта
+`disconnecting_a_profile_removes_only_its_space_views`. Нативное переключение
+пространства, восстановление источника в запущенном окне и компактный фильтр
+журнала визуально не проверялись.

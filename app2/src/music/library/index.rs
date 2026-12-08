@@ -390,8 +390,8 @@ pub(crate) struct LibraryIndex {
 pub(crate) struct LibraryResults {
     #[cfg(test)]
     pub visible: Vec<usize>,
-    pub counts: BTreeMap<Option<ProviderId>, usize>,
-    pub visible_sources: usize,
+    pub scope_counts: BTreeMap<Scope, usize>,
+    pub visible_providers: usize,
     pub unfiltered: usize,
     pub downloaded: usize,
     pub first_added: Option<i64>,
@@ -456,19 +456,18 @@ impl LibraryGeneration {
             downloaded,
             sort.projection_key(),
         )?;
-        let mut counts = BTreeMap::new();
-        for (provider, count) in summary.counts {
-            let provider = if provider.is_empty() {
-                None
+        let mut scope_counts = BTreeMap::new();
+        for ((provider, profile), count) in summary.counts {
+            let scope = if provider.is_empty() {
+                Scope::Local
             } else {
-                Some(
-                    ProviderId::ALL
-                        .into_iter()
-                        .find(|value| value.as_str() == provider)
-                        .ok_or(StoreError::InvalidData)?,
-                )
+                let provider = ProviderId::ALL
+                    .into_iter()
+                    .find(|value| value.as_str() == provider)
+                    .ok_or(StoreError::InvalidData)?;
+                Scope::Provider { provider, profile }
             };
-            counts.insert(provider, count);
+            scope_counts.insert(scope, count);
         }
         Ok(Self {
             index,
@@ -481,8 +480,8 @@ impl LibraryGeneration {
             results: LibraryResults {
                 #[cfg(test)]
                 visible: Vec::new(),
-                counts,
-                visible_sources: summary.visible_sources,
+                scope_counts,
+                visible_providers: summary.visible_providers,
                 unfiltered: summary.unfiltered,
                 downloaded: summary.downloaded,
                 first_added: summary.first_added,
@@ -724,7 +723,7 @@ impl LibraryIndex {
             }
             result.unfiltered += 1;
             for source in row.scopes() {
-                *result.counts.entry(source.provider()).or_default() += 1;
+                *result.scope_counts.entry(source.clone()).or_default() += 1;
             }
             if !scopes.is_empty() && !row.scopes().any(|source| scopes.contains(source)) {
                 continue;
@@ -734,7 +733,7 @@ impl LibraryIndex {
             providers.extend(row.scopes().filter_map(Scope::provider));
             result.first_added = result.first_added.into_iter().chain(row.added).min();
         }
-        result.visible_sources = providers.len();
+        result.visible_providers = providers.len();
         result.visible.sort_by(|&a, &b| {
             let left = &self.rows[a];
             let right = &self.rows[b];

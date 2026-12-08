@@ -5,7 +5,13 @@ use url::Url;
 
 use super::{Credentials, ProviderId, jellyfin, soundcloud, transport::check_cancelled};
 
-pub(crate) const PROVIDERS: [ProviderId; 2] = [ProviderId::Jellyfin, ProviderId::SoundCloud];
+pub(crate) const DOWNLOAD_ORDER: [ProviderId; 2] = [ProviderId::Jellyfin, ProviderId::SoundCloud];
+
+pub(crate) fn providers() -> impl Iterator<Item = ProviderId> {
+    DOWNLOAD_ORDER
+        .into_iter()
+        .filter(|provider| provider.capabilities().original_download)
+}
 
 // The signed URL and account headers stay in memory and must not be logged or persisted.
 pub(crate) struct DownloadCandidate {
@@ -82,4 +88,17 @@ pub(super) fn format_hint(value: &str) -> Option<String> {
             | "wv"
     )
     .then_some(format)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn download_providers_keep_the_product_order() {
+        assert_eq!(
+            providers().collect::<Vec<_>>(),
+            vec![ProviderId::Jellyfin, ProviderId::SoundCloud]
+        );
+    }
 }

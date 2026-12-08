@@ -449,14 +449,7 @@ impl MainView {
             self.home_visible_sources(&sources)
                 .into_iter()
                 .any(|source| {
-                    source.profile.is_some()
-                        && matches!(
-                            source.provider,
-                            ProviderId::Spotify
-                                | ProviderId::YandexMusic
-                                | ProviderId::YouTubeMusic
-                                | ProviderId::SoundCloud
-                        )
+                    source.profile.is_some() && source.provider.capabilities().recommendations
                 })
         })
     }

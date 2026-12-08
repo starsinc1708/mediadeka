@@ -4,14 +4,14 @@ use guise::{Button, Chip, Size, Variant, theme};
 #[cfg(feature = "capture")]
 use crate::providers::ProviderId;
 use crate::{
-    providers::downloads::PROVIDERS,
+    providers::downloads,
     storage::{LocalChange, Store, StoreError},
     ui::{MainView, assets::provider_mark, components::heading, music::status},
 };
 
 #[derive(Default)]
 pub(in crate::ui) struct SoundDownloadSettings {
-    enabled: Option<[bool; PROVIDERS.len()]>,
+    enabled: Option<Vec<bool>>,
     error: Option<String>,
     task: Option<Task<()>>,
     pub(in crate::ui) saving: bool,
@@ -32,22 +32,23 @@ impl MainView {
             return;
         }
         settings.error = None;
-        let previous = settings.enabled;
+        let previous = settings.enabled.clone();
         settings.saving = changed.is_some() && previous.is_some();
         settings.task = Some(cx.spawn(async move |view, cx| {
             let result = crate::runtime::database()
                 .spawn(move || {
                     let store = Store::open_default()?;
+                    let providers = downloads::providers().collect::<Vec<_>>();
                     if let Some((index, mut enabled)) = changed.zip(previous) {
                         enabled[index] = !enabled[index];
                         store.write_local_change(LocalChange::SoundDownload(
-                            PROVIDERS[index],
+                            providers[index],
                             enabled[index],
                         ))?;
                         return Ok(enabled);
                     }
-                    let mut enabled = [false; PROVIDERS.len()];
-                    for (index, provider) in PROVIDERS.into_iter().enumerate() {
+                    let mut enabled = vec![false; providers.len()];
+                    for (index, provider) in providers.into_iter().enumerate() {
                         enabled[index] = store.sound_download_enabled(provider)?;
                     }
                     Ok::<_, StoreError>(enabled)
@@ -81,7 +82,7 @@ impl MainView {
                     .text_color(theme(cx).dimmed())
                     .child(crate::tr!("settings.downloads.description")),
             )
-            .when_some(settings.enabled, |group, enabled| {
+            .when_some(settings.enabled.as_ref(), |group, enabled| {
                 group.child(
                     div()
                         .flex()
@@ -90,27 +91,36 @@ impl MainView {
                         .when(!interactive || settings.task.is_some(), |row| {
                             row.opacity(0.6)
                         })
-                        .children(PROVIDERS.into_iter().zip(enabled).enumerate().map(
-                            |(index, (provider, checked))| {
-                                Chip::new(
-                                    format!("settings-audio-download-{}", provider.as_str()),
-                                    provider.display_name(),
-                                )
-                                .accessible_name(crate::trf!(
-                                    "settings.downloads.provider",
-                                    provider = provider.display_name()
-                                ))
-                                .left_section(provider_mark(provider, 14.))
-                                .size(Size::Sm)
-                                .tab_order(700 + index as isize)
-                                .checked(checked)
-                                .when(interactive, |chip| {
-                                    chip.on_change(cx.listener(move |view, _, _, cx| {
-                                        view.update_sound_download_settings(Some(index), cx);
-                                    }))
-                                })
-                            },
-                        )),
+                        .children(
+                            downloads::providers()
+                                .zip(enabled.iter().copied())
+                                .enumerate()
+                                .map(|(index, (provider, checked))| {
+                                    Chip::new(
+                                        format!("settings-audio-download-{}", provider.as_str()),
+                                        provider.display_name(),
+                                    )
+                                    .accessible_name(crate::trf!(
+                                        "settings.downloads.provider",
+                                        provider = provider.display_name()
+                                    ))
+                                    .left_section(provider_mark(provider, 14.))
+                                    .size(Size::Sm)
+                                    .tab_order(700 + index as isize)
+                                    .checked(checked)
+                                    .when(
+                                        interactive,
+                                        |chip| {
+                                            chip.on_change(cx.listener(move |view, _, _, cx| {
+                                                view.update_sound_download_settings(
+                                                    Some(index),
+                                                    cx,
+                                                );
+                                            }))
+                                        },
+                                    )
+                                }),
+                        ),
                 )
             });
         #[cfg(feature = "capture")]
@@ -161,8 +171,8 @@ impl MainView {
         if settings.task.is_some() {
             return None;
         }
-        let index = PROVIDERS.iter().position(|&id| id == provider)?;
-        Some(settings.enabled?[index])
+        let index = downloads::providers().position(|id| id == provider)?;
+        Some(settings.enabled.as_ref()?[index])
     }
 
     pub fn toggle_sound_download_for_capture(
@@ -170,7 +180,7 @@ impl MainView {
         provider: ProviderId,
         cx: &mut Context<Self>,
     ) {
-        if let Some(index) = PROVIDERS.iter().position(|&id| id == provider) {
+        if let Some(index) = downloads::providers().position(|id| id == provider) {
             self.update_sound_download_settings(Some(index), cx);
         }
     }

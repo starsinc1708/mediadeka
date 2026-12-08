@@ -88,6 +88,7 @@ pub use workspace::seed_local_search_capture;
 const TITLE: &str = "Mediadeka";
 const INITIAL_SIZE: (f32, f32) = (1100., 700.);
 const MIN_SIZE: (f32, f32) = (800., 400.);
+pub const EQ_PLOT_INSET: f32 = 24.0 * 0.5 + 2.0;
 const TITLEBAR_HEIGHT: f32 = 41.;
 /// How long the boot splash stays on screen before the shell takes over.
 /// Long enough for the splash frame to be presented, short enough to be
@@ -106,6 +107,7 @@ actions!(
         FocusPageSearch,
         OpenLocalVideo,
         ToggleListening,
+        OpenSpaceSwitcher,
         MovePinUp,
         MovePinDown
     ]
@@ -327,6 +329,7 @@ fn open_window(
         KeyBinding::new("ctrl-f", FocusPageSearch, None),
         KeyBinding::new("ctrl-o", OpenLocalVideo, None),
         KeyBinding::new("ctrl-l", ToggleListening, None),
+        KeyBinding::new("ctrl-shift-s", OpenSpaceSwitcher, None),
         KeyBinding::new("alt-up", MovePinUp, Some(PIN_KEY_CONTEXT)),
         KeyBinding::new("alt-down", MovePinDown, Some(PIN_KEY_CONTEXT)),
     ]);
@@ -639,7 +642,7 @@ impl MainView {
             music: MusicUi::new(cx),
             station: station::StationUi::default(),
             autoplay: autoplay::AutoplayUi::default(),
-            history: HistoryUi::default(),
+            history: HistoryUi::new(cx),
             panel: RightPanel::new(window, cx),
             lyrics,
             listening: Listening::new(cx),
@@ -1110,6 +1113,9 @@ impl Render for MainView {
             }))
             .on_action(cx.listener(|this, _: &ToggleListening, window, cx| {
                 this.toggle_listening(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenSpaceSwitcher, window, cx| {
+                this.open_space_switcher(window, cx);
             }))
             .relative()
             .size_full()

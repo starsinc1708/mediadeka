@@ -567,6 +567,10 @@ impl Playback {
             .or_else(|| self.current()?.track.duration.map(f64::from))
     }
 
+    pub(crate) fn internal_audio_device(&self) -> &str {
+        &self.frame.device
+    }
+
     pub(crate) fn volume(&self) -> f64 {
         self.frame.volume
     }

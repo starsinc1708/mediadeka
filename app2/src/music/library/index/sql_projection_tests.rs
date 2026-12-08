@@ -80,13 +80,14 @@ fn assert_equal_queries(index: &LibraryIndex, queries: &[Query<'_>]) {
             total: expected.visible.len(),
             unfiltered: expected.unfiltered,
             counts: expected
-                .counts
+                .scope_counts
                 .iter()
-                .map(|(provider, &count)| {
-                    (provider.map_or("", ProviderId::as_str).to_owned(), count)
+                .map(|(scope, &count)| {
+                    let (provider, profile) = scope_fields(scope);
+                    ((provider.to_owned(), profile.to_owned()), count)
                 })
                 .collect(),
-            visible_sources: expected.visible_sources,
+            visible_providers: expected.visible_providers,
             downloaded: expected.downloaded,
             first_added: expected.first_added,
         };

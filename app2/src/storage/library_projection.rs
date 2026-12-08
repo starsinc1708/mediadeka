@@ -77,10 +77,10 @@ const RANK_QUERY: &str = "
 ";
 
 const COUNTS: &str = "
-    SELECT provider, count(*) FROM (
+    SELECT provider, profile, count(*) FROM (
         SELECT DISTINCT member.row_id, member.provider, member.profile
         FROM eligible_row JOIN library_member AS member USING (row_id)
-    ) GROUP BY provider
+    ) GROUP BY provider, profile
 ";
 
 const TOTALS: &str = "
@@ -88,7 +88,7 @@ const TOTALS: &str = "
     FROM ranked_row JOIN library_row AS row USING (row_id)
 ";
 
-const PROVIDERS: &str = "
+const PROVIDER_COUNT: &str = "
     SELECT count(DISTINCT member.provider)
     FROM ranked_row JOIN library_member AS member USING (row_id)
     WHERE member.provider <> ''
@@ -123,8 +123,8 @@ pub(crate) struct ProjectionMember<'a> {
 pub(crate) struct ProjectionSummary {
     pub total: usize,
     pub unfiltered: usize,
-    pub counts: BTreeMap<String, usize>,
-    pub visible_sources: usize,
+    pub counts: BTreeMap<(String, String), usize>,
+    pub visible_providers: usize,
     pub downloaded: usize,
     pub first_added: Option<i64>,
 }
@@ -209,7 +209,12 @@ impl LibraryProjection {
         let counts = self
             .0
             .prepare(COUNTS)?
-            .query_map([], |row| Ok((row.get(0)?, rank_value(row, 1)?)))?
+            .query_map([], |row| {
+                Ok((
+                    (row.get::<_, String>(0)?, row.get::<_, String>(1)?),
+                    rank_value(row, 2)?,
+                ))
+            })?
             .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
         let (total, downloaded, first_added) = self.0.query_row(TOTALS, [], |row| {
             Ok((rank_value(row, 0)?, rank_value(row, 1)?, row.get(2)?))
@@ -224,7 +229,9 @@ impl LibraryProjection {
             counts,
             downloaded,
             first_added,
-            visible_sources: self.0.query_row(PROVIDERS, [], |row| rank_value(row, 0))?,
+            visible_providers: self
+                .0
+                .query_row(PROVIDER_COUNT, [], |row| rank_value(row, 0))?,
         })
     }
 
