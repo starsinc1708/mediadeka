@@ -29,11 +29,12 @@ use crate::{
 const HEIGHT: f32 = 190.0;
 const GAIN_LIMIT: f64 = 12.0;
 const NODE: f32 = 24.0;
+const INSET: f32 = NODE * 0.5 + 2.0;
 const DOT: f32 = 12.0;
 const RATIO: f64 = PLOT_MAX_HZ / PLOT_MIN_HZ;
 
 #[cfg(all(windows, feature = "capture"))]
-type Geometry = (Bounds<Pixels>, Vec<(usize, Bounds<Pixels>)>);
+type Geometry = (Bounds<Pixels>, Bounds<Pixels>, Vec<(usize, Bounds<Pixels>)>);
 
 #[cfg(all(windows, feature = "capture"))]
 thread_local! {
@@ -43,7 +44,7 @@ thread_local! {
 #[cfg(all(windows, feature = "capture"))]
 pub(super) fn geometry_for_capture() -> Value {
     let geometry = GEOMETRY.with(|slot| slot.borrow().clone());
-    let Some((plot, mut nodes)) = geometry else {
+    let Some((plot, axis, mut nodes)) = geometry else {
         return Value::Null;
     };
     nodes.sort_by_key(|(index, _)| *index);
@@ -52,13 +53,22 @@ pub(super) fn geometry_for_capture() -> Value {
         "top": f32::from(plot.origin.y),
         "width": f32::from(plot.size.width),
         "height": f32::from(plot.size.height),
-        "nodes": nodes.into_iter().map(|(index, bounds)| json!({
-            "band": index,
-            "left": f32::from(bounds.origin.x),
-            "top": f32::from(bounds.origin.y),
-            "width": f32::from(bounds.size.width),
-            "height": f32::from(bounds.size.height),
-        })).collect::<Vec<_>>(),
+        "axis": {
+            "left": f32::from(axis.origin.x),
+            "top": f32::from(axis.origin.y),
+            "width": f32::from(axis.size.width),
+            "height": f32::from(axis.size.height),
+        },
+        "nodes": nodes.into_iter().map(|(index, bounds)| {
+            let outer = bounds.inset(px(-1.));
+            json!({
+                "band": index,
+                "left": f32::from(outer.origin.x),
+                "top": f32::from(outer.origin.y),
+                "width": f32::from(outer.size.width),
+                "height": f32::from(outer.size.height),
+            })
+        }).collect::<Vec<_>>(),
     })
 }
 
@@ -188,30 +198,39 @@ pub(super) fn plot(
         .flat;
     let painted = bands.to_vec();
     let nodes = bands.to_vec();
-    let plot = div()
-        .id("eq-plot")
-        .role(Role::Group)
-        .aria_label(crate::tr!("settings.eq-plot"))
-        .relative()
-        .w_full()
-        .h(px(HEIGHT))
-        .rounded(px(radius::CONTROL))
-        .border_1()
-        .border_color(theme::surface_border())
-        .bg(face)
-        .overflow_hidden()
+    let bounds = canvas(
+        move |_bounds, _, _| {
+            #[cfg(all(windows, feature = "capture"))]
+            GEOMETRY.with(|slot| {
+                let mut slot = slot.borrow_mut();
+                match slot.as_mut() {
+                    Some((plot, _, nodes)) => {
+                        *plot = _bounds;
+                        nodes.clear();
+                    }
+                    None => *slot = Some((_bounds, _bounds, Vec::new())),
+                }
+            });
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .inset_0();
+    let axis = div()
+        .id("eq-axis")
+        .absolute()
+        .inset(px(INSET))
         .child(
             canvas(
-                |_, _, _| (),
-                move |bounds, _, window, _| {
+                move |_bounds, _, _| {
                     #[cfg(all(windows, feature = "capture"))]
                     GEOMETRY.with(|slot| {
-                        let mut slot = slot.borrow_mut();
-                        match slot.as_mut() {
-                            Some((plot, _)) => *plot = bounds,
-                            None => *slot = Some((bounds, Vec::new())),
+                        if let Some((_, axis, _)) = slot.borrow_mut().as_mut() {
+                            *axis = _bounds;
                         }
                     });
+                },
+                move |bounds, (), window, _| {
                     for fraction in [0., 0.25, 0.5, 0.75, 1.] {
                         let mut line = bounds;
                         line.origin.y += (bounds.size.height - px(1.)) * fraction;
@@ -255,7 +274,21 @@ pub(super) fn plot(
                 cx,
             )
         }));
-    drag.clone().bind(plot, on_edit, cx)
+    let axis = drag.clone().bind(axis, on_edit, cx);
+    div()
+        .id("eq-plot")
+        .role(Role::Group)
+        .aria_label(crate::tr!("settings.eq-plot"))
+        .relative()
+        .w_full()
+        .h(px(HEIGHT))
+        .rounded(px(radius::CONTROL))
+        .border_1()
+        .border_color(theme::surface_border())
+        .bg(face)
+        .overflow_hidden()
+        .child(bounds)
+        .child(axis)
 }
 
 fn node(
@@ -308,7 +341,7 @@ fn node(
         canvas(
             move |bounds, _, _| {
                 GEOMETRY.with(|slot| {
-                    if let Some((_, nodes)) = slot.borrow_mut().as_mut() {
+                    if let Some((_, _, nodes)) = slot.borrow_mut().as_mut() {
                         nodes.retain(|(slot, _)| *slot != index);
                         nodes.push((index, bounds));
                     }
