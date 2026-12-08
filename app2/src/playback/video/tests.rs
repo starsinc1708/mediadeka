@@ -827,6 +827,24 @@ fn playback_scope_does_not_leak_through_legacy_resume_or_history() {
             .unwrap(),
         0
     );
+
+    let playback = |scope: PlaybackScope| Playback {
+        settings: PlaybackSettings {
+            scope,
+            ..Default::default()
+        },
+        key: *items[0].0.resume_key.as_bytes(),
+        item: Some(items[0].1.clone()),
+        ..Default::default()
+    };
+    let mut account = playback(PlaybackScope::new("plex", "profile-1"));
+    account.prepare_resume(&store).unwrap();
+    assert_eq!(account.snapshot.position_ms, 0);
+    assert_eq!(account.checkpoint(false).position_ms, 0);
+    let mut guest = playback(PlaybackScope::default());
+    guest.prepare_resume(&store).unwrap();
+    assert_eq!(guest.snapshot.position_ms, 30_000);
+    assert_eq!(guest.checkpoint(false).position_ms, 30_000);
 }
 
 #[test]

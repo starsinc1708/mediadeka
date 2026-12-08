@@ -479,11 +479,7 @@ impl Playback {
         self.item = store
             .video_playback_item(&key)
             .map_err(|error| error.to_string())?;
-        let resume = self.stored_resume(&store)?;
-        self.pending_tracks = resume
-            .as_ref()
-            .map(|resume| resume.tracks.clone())
-            .unwrap_or_default();
+        self.prepare_resume(&store)?;
         self.next = match &self.item {
             Some(item) => store
                 .next_video_episode(&item.video)
@@ -491,12 +487,6 @@ impl Playback {
             None => None,
         };
         self.snapshot.next = self.next.as_ref().map(next_info);
-        self.snapshot.position_ms = resume_position(
-            resume.as_ref(),
-            store
-                .video_position(&key)
-                .map_err(|error| error.to_string())?,
-        );
         let mpv = if network {
             Mpv::open_torrserver_video()?
         } else {
@@ -579,6 +569,26 @@ impl Playback {
                 .map_err(|error| error.to_string()),
             None => Ok(None),
         }
+    }
+
+    fn legacy_position(&self, store: &Store) -> Result<u64, String> {
+        if self.settings.scope.provider.is_empty() && self.settings.scope.profile_id.is_empty() {
+            store
+                .video_position(&self.key)
+                .map_err(|error| error.to_string())
+        } else {
+            Ok(0)
+        }
+    }
+
+    fn prepare_resume(&mut self, store: &Store) -> Result<(), String> {
+        let resume = self.stored_resume(store)?;
+        self.pending_tracks = resume
+            .as_ref()
+            .map(|resume| resume.tracks.clone())
+            .unwrap_or_default();
+        self.snapshot.position_ms = resume_position(resume.as_ref(), self.legacy_position(store)?);
+        Ok(())
     }
 
     fn refresh(&mut self, mpv: &Mpv) {
@@ -669,20 +679,6 @@ impl Playback {
         self.checkpoint(true)
             .save_to(store)
             .map_err(|error| error.to_string())?;
-        let resume = store
-            .video_playback_resume(
-                &next.item,
-                &self.settings.scope.provider,
-                &self.settings.scope.profile_id,
-            )
-            .map_err(|error| error.to_string())?;
-        let position = resume_position(
-            resume.as_ref(),
-            store
-                .video_position(&next.resume_key)
-                .map_err(|error| error.to_string())?,
-        );
-        self.pending_tracks = resume.map(|resume| resume.tracks).unwrap_or_default();
         self.next = store
             .next_video_episode(&next.item.video)
             .map_err(|error| error.to_string())?;
@@ -702,7 +698,6 @@ impl Playback {
         self.hardware_sampled = false;
         self.hardware_dirty = false;
         self.snapshot.status = Status::Loading;
-        self.snapshot.position_ms = position;
         self.snapshot.duration_ms = 0;
         self.snapshot.paused = true;
         self.snapshot.seekable = false;
@@ -714,7 +709,8 @@ impl Playback {
         self.snapshot.hardware = HardwareDecode::Pending;
         self.snapshot.notice = None;
         self.snapshot.checkpoint = None;
-        load(mpv, &next.locator, position)?;
+        self.prepare_resume(store)?;
+        load(mpv, &next.locator, self.snapshot.position_ms)?;
         mpv.set_option(c"pause", c"no")?;
         Ok(())
     }
