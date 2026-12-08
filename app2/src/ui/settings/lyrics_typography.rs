@@ -141,7 +141,14 @@ impl MainView {
                     .child(crate::tr!("settings.lyrics.title")),
             );
         #[cfg(feature = "capture")]
-        let section = section.span(0x4c59524943535459);
+        let section = section.relative().child(
+            gpui::canvas(
+                |_, _, _| (),
+                |bounds, (), window, _| window.with_paint_span(0x4c59524943535459, bounds, |_| {}),
+            )
+            .absolute()
+            .size_full(),
+        );
         section
             .child(
                 choice_group(
