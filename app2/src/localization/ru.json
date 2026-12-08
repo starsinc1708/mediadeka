@@ -1200,6 +1200,7 @@
   "search.local": "Ищем в медиатеке…",
   "search.music": "Поиск музыки",
   "search.opening-link": "Открываем ссылку…",
+  "search.palette-selected": "Выбран результат: {title} · {index} из {total}",
   "search.palette-hint": "↑↓ выбор · Enter открыть · Esc закрыть",
   "search.palette-searching": "Ищем в медиатеке…",
   "search.recent": "Недавние запросы",
