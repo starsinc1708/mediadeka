@@ -43,14 +43,20 @@ fmt и strict all-target Clippy PASS. Architecture/GUI/docs/comments PASS
 Первый полный прогон выявил старое ожидание TorrServer в музыкальном toolbar:
 тест адаптирован к согласованной видимости только в Video, без снятия проверок.
 
-Повтор на `f29e6923`: Clippy PASS, lib **1183/1/171**. Новый loopback-тест
+Промежуточный повтор на `f29e6923`: Clippy PASS, lib **1183/1/171**. Новый loopback-тест
 Яндекса упал на чтении заголовков с WinSock `WouldBlock` (10035):
 accepted socket у nonblocking listener не возвращён в blocking mode.
 Это дефект фикстуры, не основание ослаблять retry/таймауты или объявлять
-последний прогон зелёным. API-исполнитель готовит точечное исправление;
-после него обязателен повтор. Первый anchored settings capture подтвердил
+последний прогон зелёным. Исправление `d5046163` → `e5f84c09` возвращает
+accepted socket в blocking mode; delayed-header reproducer подтвердил
+ошибку до исправления, после — 5 целевых тестов и 20 контролируемых
+прогонов без падений. На итоговом коде `bc8c3e6d`: **1185 pass / 0 fail /
+171 ignored**, strict all-target Clippy и architecture/GUI/docs/comments PASS.
+Первый anchored settings capture подтвердил
 видимость форм на wide, но оборвался в compact Appearance; диагностический
-повтор с сохранённым stderr выполняется отдельно от полного lib-прогона.
+повтор со stderr выявил float-погрешность на 150% (55,999878 против 56 DIP).
+`bc8c3e6d` ставит измеренный anchor на `space::XS` внутрь viewport;
+строгие проверки containment не ослаблены.
 
 Нативные доказательства:
 
@@ -72,8 +78,12 @@ accepted socket у nonblocking listener не возвращён в blocking mode
   без потери очереди/профиля. Независимо приняты ограниченные кадры entry,
   Appearance, typography, jumps, validation. Last.fm/ListenBrainz form
   PNG были offscreen: tree-presence не является доказательством; исправление
-  capture `01422028` переносит позиционирование на измеренные anchors и
-  проверяет геометрию полей. Центральная пересъёмка обязательна.
+  capture `01422028` → `5558ed28` переносит позиционирование на измеренные
+  anchors и проверяет геометрию полей. Финальный
+  `polish-final-settings-visible` на чистом `bc8c3e6d` прошёл три размера:
+  PNG/tree содержат видимые формы и `capture_geometry`. Capture EXE SHA-256
+  `d963643d895b0780902064510b42d77675823b4879602e422ca846d6ee80ca7b`;
+  независимая проверка последних шести form-пар назначена.
 - Production `polish-production-eefeac40`: реальный EXE, все перечисленные
   гостевые страницы, global return и resize 800×400; не только фикстуры.
   Отдельный `polish-release-smoke-eefeac40`: UIA Window, Windows close, exit 0.
@@ -88,8 +98,8 @@ Rust 1.100.0, release, только `embedded-dxbc`, `working_tree_dirty=false`.
 Фактический стенд имеет RX 6600M, а не целевую RTX 3060; GPU/display
 performance на RTX не подтверждена.
 
-Следующие конечные действия: завершить проверку form capture, финальные
-гейты и независимую сверку, один интеграционный PR с Windows/Linux/macOS CI;
+Следующие конечные действия: дождаться независимой сверки form capture,
+один интеграционный PR `wave/product-polish-1` с Windows/Linux/macOS CI;
 не считать его влитым или волну законченной до проверки GitHub. После merge
 пересобрать snapshot на merge SHA и повторить smoke.
 
