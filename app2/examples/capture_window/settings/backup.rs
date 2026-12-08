@@ -158,6 +158,49 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     align_panel(window, raw, scene, true, cx).await?;
     evidence["warning"] = frame(window, raw, scene, &directory, "backup-warning", cx)?;
 
+    let junk = directory.join("broken.mediadeka-backup");
+    fs::write(&junk, b"not a backup")?;
+    window.update(cx, |view, _, cx| {
+        view.open_backup_for_capture(junk.clone(), false, cx)
+    })?;
+    wait_backup(
+        window,
+        raw,
+        scene,
+        "ошибка чтения архива",
+        cx,
+        |state| state["error"].is_string() && state["busy"] == json!(false),
+    )
+    .await?;
+    align_panel(window, raw, scene, true, cx).await?;
+    let broken = frame(window, raw, scene, &directory, "backup-error", cx)?;
+    if broken["state"]["operation"]["preview"].is_object()
+        || broken["state"]["operation"]["archive"] != json!(false)
+        || broken["import"] != json!(false)
+        || broken["error"]
+            .as_str()
+            .is_none_or(|error| error.is_empty())
+    {
+        return Err(io::Error::other(
+            "Ошибка чтения оставила прежний архив, предпросмотр или импорт.",
+        )
+        .into());
+    }
+    evidence["broken"] = broken;
+
+    window.update(cx, |view, _, cx| {
+        view.open_backup_for_capture(archive.clone(), false, cx)
+    })?;
+    wait_backup(
+        window,
+        raw,
+        scene,
+        "предпросмотр после ошибки",
+        cx,
+        |state| state["preview"].is_object() && state["busy"] == json!(false),
+    )
+    .await?;
+
     window.update(cx, |view, _, cx| view.import_backup_for_capture(cx))?;
     let merged = wait_backup(
         window,
@@ -277,29 +320,6 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     align_panel(window, raw, scene, true, cx).await?;
     evidence["imported"] = frame(window, raw, scene, &directory, "backup-outcome", cx)?;
 
-    let junk = directory.join("broken.mediadeka-backup");
-    fs::write(&junk, b"not a backup")?;
-    window.update(cx, |view, _, cx| {
-        view.open_backup_for_capture(junk.clone(), false, cx)
-    })?;
-    wait_backup(
-        window,
-        raw,
-        scene,
-        "ошибка чтения архива",
-        cx,
-        |state| state["error"].is_string() && state["busy"] == json!(false),
-    )
-    .await?;
-    align_panel(window, raw, scene, true, cx).await?;
-    let broken = frame(window, raw, scene, &directory, "backup-error", cx)?;
-    if broken["state"]["operation"]["preview"].is_object() {
-        return Err(io::Error::other(
-            "Ошибка чтения оставила прежний архив доступным для импорта.",
-        )
-        .into());
-    }
-    evidence["broken"] = broken;
     window.update(cx, |view, _, cx| {
         view.set_home_scroll_offset_for_capture(100_000., cx)
     })?;
@@ -375,7 +395,7 @@ fn frame(
             .map(str::to_owned)
             .or_else(|| state["operation"]["error"].as_str().map(str::to_owned)),
         "progress": label(&tree, "settings-backup-progress"),
-        "report": node(&tree, "settings-backup-section").is_some(),
+        "import": node(&tree, "settings-backup-import").is_some(),
         "replace": aria(&tree, "settings-backup-replace"),
         "merge": aria(&tree, "settings-backup-merge"),
     }))

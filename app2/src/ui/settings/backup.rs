@@ -650,6 +650,7 @@ impl Operation {
             "outcome": self.outcome.clone(),
             "replace": self.replace,
             "confirm": self.confirm,
+            "archive": self.archive.is_some(),
             "preview": self.preview.as_ref().map(|preview| json!({
                 "format_version": preview.format_version,
                 "schema_version": preview.schema_version,

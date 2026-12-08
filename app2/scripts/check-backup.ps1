@@ -74,7 +74,9 @@ foreach ($name in @('1440x900', '800x400')) {
 
     Need (![string]::IsNullOrWhiteSpace($report.broken.state.operation.error)) "${name}: a damaged archive showed no error."
     Need ($null -eq $report.broken.state.operation.preview) "${name}: a damaged archive left a stale preview for import."
-    Need ($report.broken.report -eq $false) "${name}: a damaged archive still shows the import report."
+    Need ($report.broken.state.operation.archive -eq $false) "${name}: a damaged archive kept the previous archive loaded."
+    Need ($report.broken.import -eq $false) "${name}: a damaged archive still offers the import action."
+    Need (![string]::IsNullOrWhiteSpace($report.broken.error)) "${name}: the damaged archive frame exposes no error text."
 
     foreach ($frame in @(
             'backup-empty', 'backup-exported', 'backup-report', 'backup-warning',
