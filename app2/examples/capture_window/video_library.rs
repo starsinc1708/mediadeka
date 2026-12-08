@@ -227,6 +227,7 @@ async fn capture(scene: Scene, mode: Mode, output: &Path, cx: &mut AsyncApp) -> 
                     rail * scale,
                     name,
                     scene.width <= 800.,
+                    scale,
                 )?);
             }
             posters.sort_by_key(|poster| poster["top"].as_u64().unwrap_or(0));
@@ -613,6 +614,7 @@ fn measure_posters(
     content_left: f32,
     name: &str,
     compact: bool,
+    scale: f32,
 ) -> gpui::Result<Vec<Value>> {
     let mut measured = Vec::new();
     for poster in poster_regions(frame, viewport, compact) {
@@ -630,10 +632,11 @@ fn measure_posters(
             .into());
         }
         let width = poster.width();
+        let width_dip = width as f32 / scale;
         let width_ok = if compact {
-            (48..=120).contains(&width)
+            (48. ..=120.).contains(&width_dip)
         } else {
-            (140..=156).contains(&width)
+            (140. ..=156.).contains(&width_dip)
         };
         if !width_ok {
             return Err(io::Error::other(format!(
@@ -641,12 +644,12 @@ fn measure_posters(
             ))
             .into());
         }
-        let caption_bottom = poster.bottom + 34;
+        let caption_bottom = poster.bottom + (34. * scale).round() as u32;
         let full = caption_bottom + 2 <= viewport.bottom;
         let caption = pixels::Region {
             area: 0,
             left: poster.left,
-            top: poster.bottom + 3,
+            top: poster.bottom + (3. * scale).round() as u32,
             right: poster.right,
             bottom: caption_bottom,
         };
