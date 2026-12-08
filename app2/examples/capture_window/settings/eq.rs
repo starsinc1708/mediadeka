@@ -244,8 +244,8 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
         return Err(io::Error::other(format!("Нет предупреждения о клиппинге: {editable}")).into());
     }
     let tree = read_tree(&directory.join("eq-editor.json"))?;
-    if node(&tree, "eq-bypassed").is_some() {
-        return Err(io::Error::other("Обход DSP показан у редактируемого эквалайзера.").into());
+    if node(&tree, "eq-bypassed").is_some() || node(&tree, "eq-unsupported").is_some() {
+        return Err(io::Error::other("Редактируемый эквалайзер помечен недоступным.").into());
     }
     for id in ["eq-preamp", "eq-1-hz", "eq-1-db", "eq-1-q"] {
         if node(&tree, id).is_none() {
@@ -318,16 +318,12 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     let bypassed = frame(window, raw, scene, &directory, "eq-bypassed", cx)?;
     check_nodes(&bypassed)?;
     let tree = read_tree(&directory.join("eq-bypassed.json"))?;
-    if node(&tree, "eq-bypassed").is_none() {
+    if node(&tree, "eq-bypassed").is_none() || node(&tree, "eq-unsupported").is_some() {
         return Err(io::Error::other("Bit-perfect не показал обход DSP.").into());
     }
     if node(&tree, "eq-preamp").is_some() || node(&tree, "eq-1-hz").is_some() {
         return Err(io::Error::other("Обход DSP оставил редактируемые поля.").into());
     }
-    require_read_only(
-        &tree,
-        &["eq-save-preset", "eq-import-file", "eq-import-autoeq"],
-    )?;
     if bypassed["nodes"].as_array().is_none_or(|nodes| {
         nodes
             .iter()
@@ -348,6 +344,38 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     if count_presets(&tree) != PRESETS.len() {
         return Err(io::Error::other("Обход DSP потерял ряд пресетов.").into());
     }
+    require_read_only(&tree)?;
+
+    if first {
+        for bypassed in [true, false] {
+            edit(window, bypassed, cx)?;
+            window.update(cx, |view, _, cx| {
+                view.clear_equalizer_output_for_capture(cx)
+            })?;
+            scroll_plot_into_view(window, raw, scene, height + 8., cx).await?;
+            let name = if bypassed {
+                "eq-unsupported-bit-perfect"
+            } else {
+                "eq-unsupported"
+            };
+            let unsupported = frame(window, raw, scene, &directory, name, cx)?;
+            check_nodes(&unsupported)?;
+            let tree = read_tree(&directory.join(format!("{name}.json")))?;
+            if node(&tree, "eq-unsupported").is_none()
+                || node(&tree, "eq-bypassed").is_some()
+                || node(&tree, "eq-preamp").is_some()
+                || node(&tree, "eq-1-hz").is_some()
+                || node(&tree, "eq-add-band").is_some()
+                || count_presets(&tree) != PRESETS.len()
+                || unsupported["state"]["curve"] != readonly["state"]["curve"]
+            {
+                return Err(
+                    io::Error::other(format!("Неверное состояние маршрута: {name}.")).into(),
+                );
+            }
+            require_read_only(&tree)?;
+        }
+    }
 
     let evidence = json!({
         "scene": scene.name,
@@ -362,6 +390,7 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
         "imported": imported,
         "bypassed": bypassed,
         "readonly": readonly,
+        "unsupported": first.then_some(["eq-unsupported-bit-perfect.json", "eq-unsupported.json"]),
         "bands_frame": bands,
         "controls": controls,
     });
@@ -693,18 +722,41 @@ fn preset_index(node: &Value) -> Option<usize> {
         .ok()
 }
 
-fn require_read_only(tree: &Value, ids: &[&str]) -> gpui::Result<()> {
-    for id in ids {
-        let Some(button) = node(tree, id) else {
-            continue;
-        };
-        let clickable = button["aria"]["on_action"]
+fn require_read_only(tree: &Value) -> gpui::Result<()> {
+    for id in [
+        "eq-new-preset",
+        "eq-delete-preset",
+        "eq-save-preset",
+        "eq-import-file",
+        "eq-import-autoeq",
+    ] {
+        if node(tree, id).is_none() {
+            return Err(io::Error::other(format!("В дереве доступности нет {id}.")).into());
+        }
+    }
+    let nodes = tree["nodes"]
+        .as_object()
+        .ok_or_else(|| io::Error::other("Нет дерева доступности эквалайзера."))?;
+    for control in nodes.values().filter(|node| {
+        node["element_id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("Name(\"eq-") || id.starts_with("NamedInteger(\"eq-"))
+    }) {
+        if control["aria"]["on_action"]
             .as_array()
-            .is_some_and(|actions| actions.iter().any(|action| action == "Click"));
-        if clickable {
-            return Err(
-                io::Error::other(format!("Bit-perfect оставил действие у {id}: {button}")).into(),
-            );
+            .is_some_and(|actions| {
+                actions.iter().any(|action| {
+                    matches!(
+                        action.as_str(),
+                        Some("Click" | "Increment" | "Decrement" | "SetValue")
+                    )
+                })
+            })
+        {
+            return Err(io::Error::other(format!(
+                "EQ оставил действие в режиме чтения: {control}"
+            ))
+            .into());
         }
     }
     Ok(())

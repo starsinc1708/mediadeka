@@ -271,48 +271,40 @@ impl MainView {
     ) -> Div {
         let editor = &self.sound_settings.editor;
         let equalizer = &preferences.equalizer;
-        let bypassed = preferences.output_mode.bypasses_dsp();
-        let editable = enabled && !bypassed;
-        let mode = if bypassed {
-            eq_plot::Mode::Bypassed
-        } else if enabled {
-            eq_plot::Mode::Editable
-        } else {
-            eq_plot::Mode::Locked
-        };
+        let output = self.player_snapshot.equalizer_output.as_ref();
+        let mode = eq_plot::Mode::for_output(preferences.output_mode, output.is_some(), enabled);
+        let editable = mode.editable();
+        let notice = mode.notice();
         let profile = editor.read_profile(cx).unwrap_or_else(EqPreset::flat);
         let peak = eq_response::peak_db(&profile.bands) + profile.preamp_db;
-        let output = self.player_snapshot.equalizer_output.as_ref();
         let assigned = output.and_then(|output| equalizer.preset_for(&output.id));
         let output_id = output.map(|output| output.id.as_str());
         let selected = editor
             .selected
             .as_ref()
             .filter(|name| equalizer.presets.contains_key(*name));
-        let title = match output {
-            Some(output) => format!(
-                "{} · {}",
-                output.label,
-                assigned.unwrap_or(crate::tr!("settings.eq-off"))
-            ),
-            None => crate::tr!("settings.eq-local-output").into(),
-        };
-
         div()
             .flex()
             .flex_col()
             .gap(px(space::SM))
             .child(heading(crate::tr!("settings.eq-title"), 18.))
-            .child(
-                div()
-                    .id("eq-output")
-                    .accessibility_id("eq-output")
-                    .role(Role::Status)
-                    .aria_label(title.clone())
-                    .text_size(px(text::METADATA))
-                    .text_color(theme(cx).dimmed())
-                    .child(title),
-            )
+            .when_some(output, |section, output| {
+                let title = format!(
+                    "{} · {}",
+                    output.label,
+                    assigned.unwrap_or(crate::tr!("settings.eq-off"))
+                );
+                section.child(
+                    div()
+                        .id("eq-output")
+                        .accessibility_id("eq-output")
+                        .role(Role::Status)
+                        .aria_label(title.clone())
+                        .text_size(px(text::METADATA))
+                        .text_color(theme(cx).dimmed())
+                        .child(title),
+                )
+            })
             .child(
                 div()
                     .id("eq-presets")
@@ -331,11 +323,13 @@ impl MainView {
                                 name.clone(),
                                 1_113 + index as isize,
                                 Some(selected == Some(&name)),
-                                enabled,
+                                editable,
                             )
-                            .when(enabled, |row| {
+                            .when(editable, |row| {
                                 row.on_activate(cx.listener(move |view, _, _, cx| {
-                                    view.edit_equalizer(Some(name.clone()), preset.clone(), cx);
+                                    if view.can_edit_equalizer() {
+                                        view.edit_equalizer(Some(name.clone()), preset.clone(), cx);
+                                    }
                                 }))
                             })
                         },
@@ -347,11 +341,13 @@ impl MainView {
                             crate::tr!("settings.eq-new"),
                             1_126,
                             None,
-                            enabled,
+                            editable,
                         )
-                        .when(enabled, |row| {
+                        .when(editable, |row| {
                             row.on_activate(cx.listener(|view, _, _, cx| {
-                                view.edit_equalizer(None, EqPreset::flat(), cx);
+                                if view.can_edit_equalizer() {
+                                    view.edit_equalizer(None, EqPreset::flat(), cx);
+                                }
                             }))
                         }),
                     ),
@@ -378,7 +374,7 @@ impl MainView {
                     .text_color(theme(cx).dimmed())
                     .child(crate::tr!("settings.eq-axis")),
             )
-            .when(peak > 0.0 && !bypassed, |section| {
+            .when(peak > 0.0 && notice.is_none(), |section| {
                 let peak = crate::localization::active().decimal(peak, 1);
                 section.child(div().w_full().text_size(px(text::METADATA)).child(
                     crate::ui::music::status(
@@ -387,12 +383,15 @@ impl MainView {
                     ),
                 ))
             })
-            .when(bypassed, |section| {
-                section.child(div().w_full().text_size(px(text::METADATA)).child(
-                    crate::ui::music::status("eq-bypassed", crate::tr!("settings.eq-bypassed")),
-                ))
+            .when_some(notice, |section, (id, message)| {
+                section.child(
+                    div()
+                        .w_full()
+                        .text_size(px(text::METADATA))
+                        .child(crate::ui::music::status(id, message)),
+                )
             })
-            .when(interactive && !bypassed, |section| {
+            .when(interactive && notice.is_none(), |section| {
                 section
                     .child(
                         div()
@@ -430,14 +429,16 @@ impl MainView {
                                     crate::tr!("settings.eq-add-band"),
                                     1_170,
                                     None,
-                                    enabled && editor.active < MAX_BANDS,
+                                    editable && editor.active < MAX_BANDS,
                                 )
                                 .when(
-                                    enabled && editor.active < MAX_BANDS,
+                                    editable && editor.active < MAX_BANDS,
                                     |row| {
                                         row.on_activate(cx.listener(|view, _, _, cx| {
-                                            view.sound_settings.editor.add_band(cx);
-                                            cx.notify();
+                                            if view.can_edit_equalizer() {
+                                                view.sound_settings.editor.add_band(cx);
+                                                cx.notify();
+                                            }
                                         }))
                                     },
                                 ),
@@ -449,14 +450,16 @@ impl MainView {
                                     crate::tr!("settings.eq-remove-band"),
                                     1_171,
                                     None,
-                                    enabled && editor.active > 1,
+                                    editable && editor.active > 1,
                                 )
                                 .when(
-                                    enabled && editor.active > 1,
+                                    editable && editor.active > 1,
                                     |row| {
                                         row.on_activate(cx.listener(|view, _, _, cx| {
-                                            view.sound_settings.editor.remove_band();
-                                            cx.notify();
+                                            if view.can_edit_equalizer() {
+                                                view.sound_settings.editor.remove_band();
+                                                cx.notify();
+                                            }
                                         }))
                                     },
                                 ),
@@ -479,6 +482,9 @@ impl MainView {
                         )
                         .when(editable, |row| {
                             row.on_activate(cx.listener(|view, _, _, cx| {
+                                if !view.can_edit_equalizer() {
+                                    return;
+                                }
                                 let imported = cx
                                     .read_from_clipboard()
                                     .and_then(|item| item.text())
@@ -530,9 +536,9 @@ impl MainView {
                                 crate::tr!("settings.eq-delete"),
                                 1_174,
                                 None,
-                                enabled,
+                                editable,
                             )
-                            .when(enabled, |row| {
+                            .when(editable, |row| {
                                 row.on_activate(cx.listener(move |view, _, _, cx| {
                                     view.delete_equalizer_preset(&name, cx);
                                 }))
@@ -553,9 +559,9 @@ impl MainView {
                                     crate::tr!("settings.eq-assign"),
                                     1_175,
                                     None,
-                                    enabled,
+                                    editable,
                                 )
-                                .when(enabled, |row| {
+                                .when(editable, |row| {
                                     row.on_activate(cx.listener(move |view, _, _, cx| {
                                         view.assign_equalizer(&output, Some(name.clone()), cx);
                                     }))
@@ -572,9 +578,9 @@ impl MainView {
                                 crate::tr!("settings.eq-disable"),
                                 1_176,
                                 None,
-                                enabled,
+                                editable,
                             )
-                            .when(enabled, |row| {
+                            .when(editable, |row| {
                                 row.on_activate(cx.listener(move |view, _, _, cx| {
                                     view.assign_equalizer(&output, None, cx);
                                 }))
@@ -582,6 +588,24 @@ impl MainView {
                         )
                     }),
             )
+    }
+
+    fn editable_equalizer_preferences(&self) -> Option<&SoundPreferences> {
+        self.sound_settings
+            .preferences
+            .as_ref()
+            .filter(|preferences| {
+                eq_plot::Mode::for_output(
+                    preferences.output_mode,
+                    self.player_snapshot.equalizer_output.is_some(),
+                    self.sound_settings.controls_enabled(),
+                )
+                .editable()
+            })
+    }
+
+    fn can_edit_equalizer(&self) -> bool {
+        self.editable_equalizer_preferences().is_some()
     }
 
     fn edit_equalizer(
@@ -596,12 +620,15 @@ impl MainView {
     }
 
     fn edit_equalizer_band(&mut self, index: usize, band: EqBand, cx: &mut Context<Self>) {
+        if !self.can_edit_equalizer() {
+            return;
+        }
         self.sound_settings.editor.set_band(index, band, cx);
         cx.notify();
     }
 
     fn import_equalizer_file(&mut self, cx: &mut Context<Self>) {
-        if self.sound_settings.editor.import.is_some() {
+        if !self.can_edit_equalizer() || self.sound_settings.editor.import.is_some() {
             return;
         }
         let paths = cx.prompt_for_paths(PathPromptOptions {
@@ -617,9 +644,14 @@ impl MainView {
                 .and_then(Result::ok)
                 .flatten()
                 .and_then(|paths| paths.into_iter().next());
-            let text = path.and_then(|path| std::fs::read_to_string(path).ok());
+            let text = crate::runtime::disk()
+                .spawn(move || path.and_then(|path| std::fs::read_to_string(path).ok()))
+                .await;
             let _ = view.update(cx, |view, cx| {
                 view.sound_settings.editor.import = None;
+                if !view.can_edit_equalizer() {
+                    return;
+                }
                 let imported =
                     text.is_some_and(|text| view.sound_settings.editor.import(&text, cx));
                 view.sound_settings.error =
@@ -631,7 +663,7 @@ impl MainView {
     }
 
     fn save_equalizer_preset(&mut self, cx: &mut Context<Self>) {
-        let Some(mut preferences) = self.sound_settings.preferences.clone() else {
+        let Some(mut preferences) = self.editable_equalizer_preferences().cloned() else {
             return;
         };
         let editor = &self.sound_settings.editor;
@@ -647,7 +679,7 @@ impl MainView {
     }
 
     fn delete_equalizer_preset(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some(mut preferences) = self.sound_settings.preferences.clone() else {
+        let Some(mut preferences) = self.editable_equalizer_preferences().cloned() else {
             return;
         };
         preferences.equalizer.presets.remove(name);
@@ -659,7 +691,15 @@ impl MainView {
     }
 
     fn assign_equalizer(&mut self, output: &str, preset: Option<String>, cx: &mut Context<Self>) {
-        let Some(mut preferences) = self.sound_settings.preferences.clone() else {
+        if self
+            .player_snapshot
+            .equalizer_output
+            .as_ref()
+            .is_none_or(|device| device.id != output)
+        {
+            return;
+        }
+        let Some(mut preferences) = self.editable_equalizer_preferences().cloned() else {
             return;
         };
         if let Some(preset) = preset {
@@ -717,6 +757,11 @@ impl MainView {
             id: id.to_owned(),
             label: label.to_owned(),
         });
+        cx.notify();
+    }
+
+    pub fn clear_equalizer_output_for_capture(&mut self, cx: &mut Context<Self>) {
+        self.player_snapshot.equalizer_output = None;
         cx.notify();
     }
 

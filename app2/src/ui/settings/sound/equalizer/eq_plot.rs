@@ -81,11 +81,36 @@ pub(super) enum Mode {
     Editable,
     Locked,
     Bypassed,
+    Unsupported,
 }
 
 impl Mode {
-    fn editable(self) -> bool {
+    pub(super) fn for_output(
+        output_mode: crate::playback::OutputMode,
+        local_output: bool,
+        enabled: bool,
+    ) -> Self {
+        if !local_output {
+            Self::Unsupported
+        } else if output_mode.bypasses_dsp() {
+            Self::Bypassed
+        } else if enabled {
+            Self::Editable
+        } else {
+            Self::Locked
+        }
+    }
+
+    pub(super) fn editable(self) -> bool {
         self == Self::Editable
+    }
+
+    pub(super) fn notice(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Bypassed => Some(("eq-bypassed", crate::tr!("settings.eq-bypassed"))),
+            Self::Unsupported => Some(("eq-unsupported", crate::tr!("settings.eq-unsupported"))),
+            Self::Editable | Self::Locked => None,
+        }
     }
 }
 
@@ -276,7 +301,7 @@ pub(super) fn plot(
                 cx,
             )
         }));
-    let axis = drag.clone().bind(axis, on_edit, cx);
+    let axis = axis.when(mode.editable(), |axis| drag.clone().bind(axis, on_edit, cx));
     div()
         .id("eq-plot")
         .role(Role::Group)
@@ -315,8 +340,8 @@ fn node(
         .aria_numeric_value(band.gain_db)
         .aria_numeric_value_step(0.5)
         .aria_orientation(Orientation::Vertical)
-        .when(mode == Mode::Bypassed, |node| {
-            node.aria_description(crate::tr!("settings.eq-bypassed"))
+        .when_some(mode.notice(), |node, (_, message)| {
+            node.aria_description(message)
         })
         .absolute()
         .left(relative(frequency_fraction(band.frequency_hz)))
