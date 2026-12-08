@@ -1437,7 +1437,7 @@
   "settings.normalization-description": "loudnorm levels quiet and loud tracks in real time and changes dynamics. Off keeps ReplayGain as the only level control.",
   "settings.off-short": "Off",
   "settings.output-bit-perfect": "Bit-perfect",
-  "settings.output-bit-perfect-confirmed": "The output path confirmed bit-perfect playback.",
+  "settings.output-bit-perfect-confirmed": "Software conditions for bit-perfect playback are met. The physical output signal was not measured.",
   "settings.output-bit-perfect-unavailable": "The output path did not confirm bit-perfect playback.",
   "settings.output-exclusive": "Exclusive",
   "settings.output-exclusive-confirmed": "libmpv accepted exclusive mode for this output.",

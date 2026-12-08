@@ -1272,3 +1272,44 @@ fn local_folder_scan_upserts_incrementally_into_video_tables() {
     assert_eq!(outcome.missing, 1);
     assert!(store.video_titles(TitleKind::Movie).unwrap().is_empty());
 }
+
+#[test]
+#[ignore = "TIM-80 filesystem probe and SQLite timing for 10k synthetic files"]
+fn local_video_catalog_ten_thousand_files() {
+    use std::time::Instant;
+
+    const SIZE: usize = 10_000;
+    let profile = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    for group in 0..100 {
+        let folder = library.path().join(format!("Group {group}"));
+        std::fs::create_dir(&folder).unwrap();
+        for index in 0..100 {
+            let movie = folder.join(format!("Fixture movie {} (2024).mkv", group * 100 + index));
+            std::fs::write(movie, b"catalog fixture").unwrap();
+        }
+    }
+    let store = crate::storage::Store::open(profile.path()).unwrap();
+    let source = Source::local_folder(
+        SourceId::stable(&["catalog-bench"]),
+        library.path(),
+        "Catalog bench",
+    )
+    .unwrap();
+    let id = store.upsert_video_source(&source).unwrap();
+    for (phase, expected_added, expected_unchanged) in [("first", SIZE, 0), ("repeat", 0, SIZE)] {
+        let start = Instant::now();
+        let mut scan = scan_folder(&id, library.path()).unwrap();
+        cache_posters(&mut scan, &profile.path().join("video-posters")).unwrap();
+        let filesystem = start.elapsed();
+        assert_eq!(scan.files.len(), SIZE);
+        let start = Instant::now();
+        let outcome = store.apply_video_scan(&id, &scan).unwrap();
+        let persistence = start.elapsed();
+        assert_eq!(outcome.added, expected_added);
+        assert_eq!(outcome.unchanged, expected_unchanged);
+        eprintln!(
+            "video-catalog {SIZE} {phase}: filesystem {filesystem:?}, SQLite {persistence:?}"
+        );
+    }
+}

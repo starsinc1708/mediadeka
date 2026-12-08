@@ -266,6 +266,8 @@ flowchart TD
     recommendations --> database
     recommendations --> executors
     recommendations --> tasteProfile
+    tasteProfile -.- listenBrainz
+    tasteProfile -.- madokWave
     musicScope --> model
     musicScope --> provider
     musicScope --> navigation

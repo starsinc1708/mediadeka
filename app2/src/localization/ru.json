@@ -1437,7 +1437,7 @@
   "settings.normalization-description": "loudnorm выравнивает тихие и громкие треки в реальном времени и меняет динамику. В положении «выкл.» единственным регулятором уровня остаётся ReplayGain.",
   "settings.off-short": "Выкл.",
   "settings.output-bit-perfect": "Bit-perfect",
-  "settings.output-bit-perfect-confirmed": "Тракт вывода подтвердил bit-perfect воспроизведение.",
+  "settings.output-bit-perfect-confirmed": "Программные условия bit-perfect соблюдены. Сигнал на физическом выходе не измерялся.",
   "settings.output-bit-perfect-unavailable": "Тракт вывода не подтвердил bit-perfect воспроизведение.",
   "settings.output-exclusive": "Эксклюзивный",
   "settings.output-exclusive-confirmed": "libmpv принял эксклюзивный режим для этого выхода.",
