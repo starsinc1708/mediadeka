@@ -215,7 +215,7 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
   плейлисты/лайки/видео/очередь/Android вне MVP. Миграции 74–80. TIM-102
   заблокирован до повторного APPROVED; решение записано в TIM-61.
 - Backup & Sync (TIM-107, TIM-61): ветка `task/TIM-107-61-backup` (tip
-  `186eeaa2`) — GUI-приёмка `check-backup.ps1` на temp-профилях 1440×900 и
+  `47351c43`, ревью APPROVED; предыдущий tip `186eeaa2`) — GUI-приёмка `check-backup.ps1` на temp-профилях 1440×900 и
   800×400: экспорт, занятость, preview/Merge, Replace с подтверждением и
   отменой, повреждённый архив, отсутствие credentials, rollback. Найден и
   исправлен stale preview после ошибки чтения. `storage::backup` — 26 passed,
@@ -231,7 +231,7 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
 | Направление | Ветка | Tip | Состояние |
 | --- | --- | --- | --- |
 | Search TIM-181/79 | `task/TIM-181-search-fix`, `task/TIM-79-search-a11y` | `e0a07864`, `cf6d1e9d` | влито в волну (`0b672a7f`, `55ddb67d`); TIM-181 APPROVED, TIM-79 live-статус подтверждён |
-| Backup TIM-107/61 | `task/TIM-107-61-backup` | `186eeaa2` | принято с CHANGES_REQUESTED: regression-тест stale preview, диапазон 74–80, security-раздел, device_id |
+| Backup TIM-107/61 | `task/TIM-107-61-backup` | `47351c43` | APPROVED, влито (`2983ffab`): приёмка GUI, stale preview, диапазон 74–80, security-раздел, device_id |
 | Audio TIM-158 | `task/TIM-158-audio` | `ea9dc656` | исправлен пустой preamp и обрезка; OS-level drag 0→7 дБ; правки: тест через `read_profile`, запас 150% DPI |
 | Music TIM-60/68/69 | `task/TIM-60-68-69-music` | `09590d11` | матрица capabilities, глобальный переключатель, All; правки: History, docs, typeahead, likes |
 | Video TIM-80/95/110 | `task/TIM-80-95-110-video` | `aa6cc6b8` | fallback, постерный кэш, История/Локальные, компактная сетка; правки: прогресс, постер после скана, fallback, security |
@@ -357,7 +357,7 @@ Windows x64.
 - Ревью: **APPROVED** для `11c021f2`; merge-разрешение `66e7023e` проверяется
   отдельно.
 - TIM-61/140: `decisions/ADR-019-device-sync.md` (proposed); нужны
-  подтверждение MAIN LEAD, диапазон миграций 73–79 и решения по target/LAN.
+  подтверждение MAIN LEAD, диапазон миграций 74–80 и решения по target/LAN.
 - Остаток: GUI-страница настроек поверх готового API; TIM-102/103/123/163 не
   начаты до подтверждения ADR.
 
