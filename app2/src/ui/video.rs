@@ -1,16 +1,22 @@
 use crate::{tr, trf};
 
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use gpui::{
-    App, AppContext, Bounds, Context, Entity, FocusHandle, PathPromptOptions, PromptLevel, Role,
-    Subscription, Task, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle,
-    WindowOptions, div, prelude::*, px, rgb, size,
+    App, AppContext, Bounds, Context, Div, Entity, FocusHandle, Hsla, PathPromptOptions,
+    PromptLevel, Role, Subscription, Task, TitlebarOptions, WeakEntity, Window, WindowBounds,
+    WindowHandle, WindowOptions, div, linear_color_stop, linear_gradient, prelude::*, px, rgb,
+    size,
 };
 use guise::{VideoFrame, VideoView};
 
 use crate::playback::video::{
-    Checkpoint, Command, PlaybackError, Session, Snapshot, Status,
+    ChapterInfo, Checkpoint, Command, HardwareDecode, PlaybackError, Session, Snapshot, Status,
+    TrackInfo, TrackKind,
     source::{TorrServerStream, VideoSource},
 };
 
@@ -201,6 +207,10 @@ struct VideoWindow {
     busy: bool,
     save_error: Option<String>,
     quit_save: Option<Subscription>,
+    ambient: Arc<Mutex<Option<u32>>>,
+    tint: Option<u32>,
+    ambilight: bool,
+    subtitle_picker: Option<Task<()>>,
 }
 
 impl VideoWindow {
@@ -255,7 +265,14 @@ impl VideoWindow {
     ) -> Self {
         let picture = cx.new(|cx| VideoView::new(cx).background(rgb(0)).placeholder(""));
         let feed = picture.update(cx, VideoView::feed);
+        let ambient = Arc::new(Mutex::new(None));
+        let sampled = Arc::clone(&ambient);
         let publish = move |frame: crate::playback::video::Frame| {
+            if let Some(tint) = ambient_tint(&frame.bgra) {
+                *sampled
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tint);
+            }
             if let Some(frame) = VideoFrame::bgra(frame.width, frame.height, frame.bgra) {
                 feed.send(frame);
             }
@@ -332,6 +349,10 @@ impl VideoWindow {
             busy: false,
             save_error: None,
             quit_save: Some(quit_save),
+            ambient,
+            tint: None,
+            ambilight: false,
+            subtitle_picker: None,
         }
     }
 
@@ -340,12 +361,24 @@ impl VideoWindow {
             return false;
         };
         let status = playback.snapshot();
+        let tint = if self.ambilight {
+            *self
+                .ambient
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        } else {
+            None
+        };
+        if tint != self.tint {
+            self.tint = tint;
+            cx.notify();
+        }
         if status == self.status {
             return true;
         }
         self.status = status;
         cx.notify();
-        match self.status.status {
+        match self.status.status.clone() {
             Status::Stopped(Some(checkpoint)) => {
                 self.save_and_close(checkpoint, window, cx);
                 false
@@ -367,7 +400,7 @@ impl VideoWindow {
             return true;
         }
         if !self.closing {
-            if let Status::Stopped(Some(checkpoint)) = self.status.status {
+            if let Status::Stopped(Some(checkpoint)) = self.status.status.clone() {
                 self.save_and_close(checkpoint, window, cx);
             } else if self.send(Command::Close, cx) {
                 self.closing = true;
@@ -417,6 +450,56 @@ impl VideoWindow {
     fn seek(&mut self, seconds: f64, cx: &mut Context<Self>) {
         self.send(Command::Seek((seconds * 1000.).round() as u64), cx);
     }
+
+    fn select_audio(&mut self, id: Option<i64>, cx: &mut Context<Self>) {
+        self.send(Command::SelectAudio(id), cx);
+    }
+
+    fn select_subtitle(&mut self, id: Option<i64>, cx: &mut Context<Self>) {
+        self.send(Command::SelectSubtitle(id), cx);
+    }
+
+    fn seek_chapter(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.send(Command::SeekChapter(index), cx);
+    }
+
+    fn toggle_ambilight(&mut self, cx: &mut Context<Self>) {
+        self.ambilight = !self.ambilight;
+        if !self.ambilight {
+            self.tint = None;
+        } else {
+            self.tint = *self
+                .ambient
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        cx.notify();
+    }
+
+    fn add_subtitle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.subtitle_picker.is_some() {
+            return;
+        }
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(tr!("video.add-subtitle").into()),
+        });
+        self.subtitle_picker = Some(cx.spawn_in(window, async move |view, cx| {
+            let result = paths.await;
+            let _ = view.update_in(cx, |view, _, cx| {
+                view.subtitle_picker = None;
+                let selected = result
+                    .map_err(|error| error.to_string())
+                    .and_then(|result| result.map_err(|error| error.to_string()))
+                    .map(|paths| paths.and_then(|paths| paths.into_iter().next()));
+                if let Ok(Some(path)) = selected {
+                    view.send(Command::AddSubtitle(path), cx);
+                }
+            });
+        }));
+    }
 }
 
 impl Render for VideoWindow {
@@ -441,12 +524,164 @@ impl Render for VideoWindow {
                 Status::Loading => Some(tr!("video.loading").to_owned()),
                 Status::Error(error) => Some(video_error_label(error)),
                 _ => self
-                    .save_error
+                    .status
+                    .notice
                     .as_ref()
-                    .map(|error| trf!("video.save-error", error))
+                    .map(|error| trf!("video.subtitle-error", error = error.as_str()))
+                    .or_else(|| {
+                        self.save_error
+                            .as_ref()
+                            .map(|error| trf!("video.save-error", error))
+                    })
                     .or_else(|| self.busy.then(|| tr!("video.busy").to_owned())),
             }
         };
+        let ambient = self
+            .ambilight
+            .then_some(self.tint)
+            .flatten()
+            .filter(|_| !cx.reduce_motion());
+        let background = ambient.map_or_else(
+            || {
+                linear_gradient(
+                    180.,
+                    linear_color_stop(Hsla::from(rgb(tokens::CANVAS)).alpha(1.), 0.),
+                    linear_color_stop(Hsla::from(rgb(tokens::CANVAS)).alpha(1.), 1.),
+                )
+            },
+            |tint| {
+                linear_gradient(
+                    180.,
+                    linear_color_stop(Hsla::from(rgb(tint)).alpha(0.55), 0.),
+                    linear_color_stop(Hsla::from(rgb(tokens::CANVAS)).alpha(1.), 0.9),
+                )
+            },
+        );
+        let audio: Vec<TrackInfo> = self
+            .status
+            .tracks
+            .iter()
+            .filter(|track| track.kind == TrackKind::Audio)
+            .cloned()
+            .collect();
+        let subtitles: Vec<TrackInfo> = self
+            .status
+            .tracks
+            .iter()
+            .filter(|track| track.kind == TrackKind::Subtitle)
+            .cloned()
+            .collect();
+        let mut details = div().flex().flex_col().gap(px(space::XS)).px(px(space::SM));
+        if ready && !audio.is_empty() {
+            let mut row = detail_row(tr!("video.audio-track"));
+            for (index, track) in audio.iter().enumerate() {
+                let id = track.id;
+                row = row.child(
+                    track_button(
+                        ("video-audio", index),
+                        track_label(track),
+                        track.selected,
+                        10 + index as isize,
+                    )
+                    .on_activate(cx.listener(move |view, _, _, cx| {
+                        view.select_audio(Some(id), cx);
+                    })),
+                );
+            }
+            details = details.child(row);
+        }
+        if ready && !subtitles.is_empty() {
+            let mut row = detail_row(tr!("video.subtitle-track"));
+            row = row.child(
+                track_button(
+                    ("video-subtitle", usize::MAX),
+                    tr!("video.track-off").to_owned(),
+                    self.status.subtitle.is_none(),
+                    40,
+                )
+                .on_activate(cx.listener(|view, _, _, cx| view.select_subtitle(None, cx))),
+            );
+            for (index, track) in subtitles.iter().enumerate() {
+                let id = track.id;
+                row = row.child(
+                    track_button(
+                        ("video-subtitle", index),
+                        track_label(track),
+                        track.selected,
+                        41 + index as isize,
+                    )
+                    .on_activate(cx.listener(move |view, _, _, cx| {
+                        view.select_subtitle(Some(id), cx);
+                    })),
+                );
+            }
+            row = row.child(
+                track_button(
+                    ("video-subtitle", usize::MAX - 1),
+                    tr!("video.add-subtitle").to_owned(),
+                    false,
+                    60,
+                )
+                .on_activate(cx.listener(|view, _, window, cx| {
+                    view.add_subtitle(window, cx);
+                })),
+            );
+            details = details.child(row);
+        }
+        if ready && !self.status.chapters.is_empty() {
+            let mut row = detail_row(tr!("video.chapters"));
+            for (index, chapter) in self.status.chapters.iter().enumerate() {
+                row = row.child(
+                    track_button(
+                        ("video-chapter", index),
+                        chapter_label(chapter),
+                        false,
+                        70 + index as isize,
+                    )
+                    .on_activate(cx.listener(move |view, _, _, cx| {
+                        view.seek_chapter(index, cx);
+                    })),
+                );
+            }
+            details = details.child(row);
+        }
+        let mut summary = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(space::SM))
+            .px(px(space::SM))
+            .text_size(px(text::CAPTION))
+            .text_color(secondary());
+        if ready {
+            if let Some(label) = hardware_label(&self.status.hardware) {
+                summary = summary.child(div().id("video-hardware").role(Role::Status).child(label));
+            }
+            if let Some(next) = &self.status.next {
+                summary = summary.child(div().id("video-next-episode").role(Role::Status).child(
+                    trf!(
+                        "video.next-episode",
+                        number = next.number,
+                        name = next.name.as_str()
+                    ),
+                ));
+            }
+        }
+        summary = summary.child(
+            track_button(
+                ("video-ambilight", 0),
+                tr!("video.ambilight").to_owned(),
+                self.ambilight,
+                200,
+            )
+            .on_activate(cx.listener(|view, _, _, cx| {
+                view.toggle_ambilight(cx);
+            })),
+        );
+        if self.ambilight && cx.reduce_motion() {
+            summary = summary.child(tr!("video.ambilight-reduced").to_owned());
+        }
+
         div()
             .id("local-video")
             .size_full()
@@ -455,7 +690,7 @@ impl Render for VideoWindow {
             .track_focus(&self.focus)
             .font_family(tokens::FONT)
             .text_color(primary())
-            .bg(rgb(tokens::CANVAS))
+            .bg(background)
             .on_action(cx.listener(|_, _: &Tab, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &ShiftTab, window, cx| window.focus_prev(cx)))
             .on_action(cx.listener(|view, _: &Escape, window, cx| {
@@ -472,6 +707,8 @@ impl Render for VideoWindow {
                     .overflow_hidden()
                     .child(self.picture.clone()),
             )
+            .child(details)
+            .child(summary)
             .children(message.map(|message| {
                 div()
                     .id("video-status")
@@ -562,6 +799,94 @@ impl Render for VideoWindow {
     }
 }
 
+fn detail_row(label: &'static str) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(space::XS))
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(text::CAPTION))
+                .text_color(secondary())
+                .child(label),
+        )
+}
+
+fn track_button(
+    id: (&'static str, usize),
+    label: String,
+    selected: bool,
+    order: isize,
+) -> gpui::Stateful<gpui::Div> {
+    button(id, label.clone(), order)
+        .flex_none()
+        .h(px(control_size::XS))
+        .px(px(space::XS))
+        .rounded(px(radius::CONTROL))
+        .text_size(px(text::CAPTION))
+        .when(selected, |control| control.bg(rgb(tokens::ACTIVE)))
+        .hover(|style| style.bg(rgb(tokens::HOVER)))
+        .child(label)
+}
+
+fn track_label(track: &TrackInfo) -> String {
+    let mut label = track
+        .title
+        .clone()
+        .or_else(|| track.lang.clone())
+        .unwrap_or_else(|| trf!("video.track-number", number = track.id));
+    if let Some(codec) = &track.codec {
+        label.push_str(&format!(" · {codec}"));
+    }
+    if track.external {
+        label.push_str(&format!(" · {}", tr!("video.external-track")));
+    }
+    label
+}
+
+fn chapter_label(chapter: &ChapterInfo) -> String {
+    chapter.title.clone().unwrap_or_else(|| {
+        trf!(
+            "video.chapter",
+            number = u64::try_from(chapter.index + 1).unwrap_or(u64::MAX)
+        )
+    })
+}
+
+fn hardware_label(hardware: &HardwareDecode) -> Option<String> {
+    match hardware {
+        HardwareDecode::Pending => None,
+        HardwareDecode::Unavailable => Some(tr!("video.hardware-off").to_owned()),
+        HardwareDecode::Active { decoder, interop } => Some(match interop {
+            Some(interop) => trf!(
+                "video.hardware-on-interop",
+                decoder = decoder.as_str(),
+                interop = interop.as_str()
+            ),
+            None => trf!("video.hardware-on", decoder = decoder.as_str()),
+        }),
+    }
+}
+
+fn ambient_tint(bgra: &[u8]) -> Option<u32> {
+    let pixels = bgra.len() / 4;
+    if pixels == 0 {
+        return None;
+    }
+    let stride = pixels.div_ceil(256).max(1);
+    let (mut red, mut green, mut blue, mut count) = (0_u64, 0_u64, 0_u64, 0_u64);
+    for index in (0..pixels).step_by(stride) {
+        let offset = index * 4;
+        blue += u64::from(bgra[offset]);
+        green += u64::from(bgra[offset + 1]);
+        red += u64::from(bgra[offset + 2]);
+        count += 1;
+    }
+    Some(((red / count) as u32) << 16 | ((green / count) as u32) << 8 | ((blue / count) as u32))
+}
+
 fn video_button(id: &'static str, label: &'static str, order: isize) -> gpui::Stateful<gpui::Div> {
     button(id, label, order)
         .flex_none()
@@ -571,4 +896,20 @@ fn video_button(id: &'static str, label: &'static str, order: isize) -> gpui::St
         .text_size(px(text::BODY))
         .hover(|style| style.bg(rgb(tokens::HOVER)))
         .child(label)
+}
+
+#[cfg(test)]
+mod tint_tests {
+    use super::*;
+
+    #[test]
+    fn ambient_tint_averages_the_frame_and_rejects_empty_input() {
+        let bgra = [0_u8, 0, 255, 255, 255, 0, 0, 255];
+        assert_eq!(ambient_tint(&bgra), Some(0x7f007f));
+        assert_eq!(ambient_tint(&[]), None);
+        assert_eq!(
+            ambient_tint(&[10, 20, 30, 255, 10, 20, 30, 255]),
+            Some(0x1e140a)
+        );
+    }
 }

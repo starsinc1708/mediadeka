@@ -14,10 +14,12 @@ sources:
   - app2/src/playback/worker/driver.rs
   - app2/src/playback/worker/driver/equalizer.rs
   - app2/src/playback/worker/driver/transition.rs
+  - app2/src/playback/video.rs
   - app2/src/storage/sound_preferences.rs
   - app2/src/ui/settings/sound.rs
   - app2/src/ui/settings/sound/equalizer.rs
   - app2/src/ui/player.rs
+  - app2/src/ui/video.rs
 depends_on:
   - media.desktop-sound
   - decision.desktop-audio-input
@@ -29,6 +31,7 @@ related:
   - decision.audio-output-modes
   - research.audio-dsp
   - media.audio-analysis
+  - media.video-library
 ---
 
 # Аудиотракт настольного плеера
@@ -190,6 +193,42 @@ libmpv владеет микшированием каналов (`audio-channels
 `PlaybackCapabilities` публикует независимые флаги `AudioSupport`:
 `Unknown`, `Unavailable` или `Available`. Значение относится к активному
 выходу и не переносится на другой backend.
+
+## Владение выходом при видео
+
+В приложении один внутренний аудиовыход. Его владелец меняется явно, а не
+делится между музыкальным и видеоплеером.
+
+```mermaid
+sequenceDiagram
+    participant UI as MainView
+    participant Music as Музыкальный Playback
+    participant Video as Окно видео (libmpv)
+    UI->>Music: suspend_for_video()
+    Music->>Music: Command::StopForVideo, mpv = None
+    Music-->>UI: Result<Option<f64>, String>
+    UI->>Video: open только после подтверждения
+    Video-->>UI: release_video() при закрытии
+    Music->>Music: video_holds_audio = false
+```
+
+- `Playback::suspend_for_video` выставляет `video_holds_audio`, отправляет
+  `Command::StopForVideo` и освобождает `mpv` воркера звука. Позиция
+  музыкальной очереди сохраняется.
+- Окно видео открывается только после подтверждения остановки. Ошибка
+  остановки — отдельное сообщение `video.stop-audio-error`, видео не
+  стартует.
+- Пока видео владеет звуком, `toggle_pause`, громкость, выбор устройства,
+  смена режима вывода и продолжение очереди музыкального тракта инертны:
+  второй звук не запускается. `release_video` возвращает владение после
+  закрытия окна видео.
+- Второй экземпляр libmpv не создаётся: видео и музыка используют один
+  движок по очереди, сведение остаётся единственным исключением на время
+  перехода.
+- Проверка `playback::tests::video_audio_hold_blocks_volume_and_device_commands`
+  фиксирует инертность музыкального тракта, нативный сценарий
+  `ui::video::tests::native_local_video_restores_after_close` — остановку
+  музыки, отсутствие её параллельного звучания и восстановление позиции.
 
 ## Режимы вывода
 

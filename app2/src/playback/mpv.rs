@@ -473,7 +473,7 @@ fn valid_header_name(name: &str) -> bool {
 }
 
 impl Mpv {
-    fn integer(&self, name: &CStr) -> Result<i64, String> {
+    pub(super) fn integer(&self, name: &CStr) -> Result<i64, String> {
         let mut output = 0_i64;
         // FORMAT_INT64 requires writable i64 storage for the duration of the call.
         let result = unsafe {
