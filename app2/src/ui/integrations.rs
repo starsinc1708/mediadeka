@@ -193,7 +193,9 @@ impl Integrations {
             return;
         }
         self.preferences_validation_error = preferences.validate().err();
-        if self.preferences_validation_error.is_some() || self.preferences == preferences {
+        if self.preferences_validation_error.is_some()
+            || (self.preferences == preferences && self.pending_preferences.is_none())
+        {
             cx.notify();
             return;
         }
