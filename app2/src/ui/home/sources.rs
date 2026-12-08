@@ -1,13 +1,10 @@
-use gpui::{
-    AnyElement, Context, Div, IntoElement, Role, SharedString, Window, div, prelude::*, px,
-};
+use gpui::{AnyElement, Context, Div, IntoElement, Role, Window, div, prelude::*, px};
 use guise::{Button, Size, Variant};
 
 use crate::{
     providers::ProviderId,
     state::HomeView,
     ui::{
-        assets::provider_mark,
         components::overlay::{SelectChoice, SelectLabel},
         design_system::controls::ControlVariant,
     },
@@ -18,7 +15,6 @@ use super::{FeedSource, HomeMode, HomeSpace, MainView};
 pub(super) struct HomeHeader<'a> {
     pub home: &'a HomeView,
     pub active: &'a FeedSource,
-    pub sources: &'a [FeedSource],
     pub visible: &'a [&'a FeedSource],
     pub mode: HomeMode,
     pub refreshing: bool,
@@ -35,7 +31,6 @@ impl MainView {
         let HomeHeader {
             home,
             active,
-            sources,
             visible,
             mode,
             refreshing,
@@ -81,7 +76,7 @@ impl MainView {
                             }),
                     ),
             )
-            .child(self.home_actions(home, sources, visible, refreshing, cx))
+            .child(self.home_actions(home, visible, refreshing, cx))
     }
 
     pub(in crate::ui) fn home_sidebar_space_switcher(
@@ -354,7 +349,6 @@ impl MainView {
     fn home_actions(
         &self,
         home: &HomeView,
-        sources: &[FeedSource],
         visible: &[&FeedSource],
         refreshing: bool,
         cx: &Context<Self>,
@@ -373,31 +367,6 @@ impl MainView {
             .flex_wrap()
             .items_center()
             .gap(px(6.))
-            .children(
-                ProviderId::ALL
-                    .into_iter()
-                    .filter(|provider| !sources.iter().any(|source| source.provider == *provider))
-                    .enumerate()
-                    .map(|(index, provider)| {
-                        let id = SharedString::from(format!("home-connect-{}", provider.as_str()));
-                        let label = crate::trf!(
-                            "home.provider-sign-in",
-                            provider = provider.display_name()
-                        );
-                        ControlVariant::TextAction
-                            .text_button(
-                                Button::new(id, label)
-                                    .variant(Variant::Subtle)
-                                    .left_section(provider_mark(provider, 16.).into_any_element())
-                                    .size(Size::Xs)
-                                    .tab_order(22 + index as isize),
-                                glass,
-                            )
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.open_provider_recovery(provider, window, cx);
-                            }))
-                    }),
-            )
             .child(
                 ControlVariant::TextAction
                     .text_button(

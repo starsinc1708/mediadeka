@@ -90,6 +90,18 @@ pub(in crate::ui) struct VideoLibrary {
 }
 
 impl VideoLibrary {
+    fn receive(&mut self, requested: Option<&TitleId>, data: VideoLibraryData) {
+        self.sources = data.sources;
+        self.movies = data.movies;
+        self.series = data.series;
+        self.continue_watching = data.continue_watching;
+        self.history = data.history;
+        if self.title.as_ref().map(|(id, _)| id) == requested {
+            self.detail = data.detail;
+        }
+        self.error = None;
+    }
+
     #[cfg(test)]
     pub(in crate::ui) fn route(&self) -> VideoRoute {
         match &self.title {
@@ -159,6 +171,7 @@ impl MainView {
         }
         let (provider, profile) = self.video_scope();
         let detail = self.video_library.title.as_ref().map(|(id, _)| id.clone());
+        let requested = detail.clone();
         self.video_library.loading = true;
         self.video_library.reload = false;
         cx.notify();
@@ -219,13 +232,7 @@ impl MainView {
                 view.video_library.loading = false;
                 match result {
                     Ok(data) => {
-                        view.video_library.sources = data.sources;
-                        view.video_library.movies = data.movies;
-                        view.video_library.series = data.series;
-                        view.video_library.continue_watching = data.continue_watching;
-                        view.video_library.history = data.history;
-                        view.video_library.detail = data.detail;
-                        view.video_library.error = None;
+                        view.video_library.receive(requested.as_ref(), data);
                     }
                     Err(error) => view.video_library.error = Some(error),
                 }
@@ -457,6 +464,9 @@ impl MainView {
             .id("video-navigation")
             .role(Role::Group)
             .aria_label(tr!("video.library.title"))
+            .tab_index(11)
+            .tab_group()
+            .tab_stop(false)
             .flex()
             .flex_col()
             .gap(px(gap))
@@ -499,7 +509,7 @@ impl MainView {
                     let selected = self.video_library.section == section;
                     crate::ui::design_system::controls::ControlVariant::TextAction
                         .paint(
-                            button(("video-section", index), label, 12 + index as isize)
+                            button(("video-section", index), label, index as isize)
                                 .aria_toggled(if selected {
                                     gpui::accesskit::Toggled::True
                                 } else {
@@ -1474,6 +1484,34 @@ mod tests {
 
     fn id(value: &str) -> TitleId {
         TitleId::stable(&[value])
+    }
+
+    #[test]
+    fn late_video_detail_does_not_replace_a_sidebar_section() {
+        let requested = id("movie");
+        let mut library = VideoLibrary::default();
+        library.section = VideoSection::Movies;
+        let data = VideoLibraryData {
+            sources: Vec::new(),
+            movies: Vec::new(),
+            series: Vec::new(),
+            continue_watching: Vec::new(),
+            history: Vec::new(),
+            detail: Some(VideoDetail {
+                id: requested.clone(),
+                kind: TitleKind::Movie,
+                name: "Abandoned movie".into(),
+                year: None,
+                overview: None,
+                poster_uri: None,
+                backdrop_uri: None,
+                seasons: Vec::new(),
+                videos: Vec::new(),
+            }),
+        };
+        library.receive(Some(&requested), data);
+        assert!(library.detail.is_none());
+        assert_eq!(library.route(), VideoRoute::Library(VideoSection::Movies));
     }
 
     #[test]

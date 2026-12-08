@@ -271,7 +271,6 @@ impl MainView {
             sources::HomeHeader {
                 home,
                 active: &active,
-                sources: &sources,
                 visible: &visible,
                 mode,
                 refreshing,
