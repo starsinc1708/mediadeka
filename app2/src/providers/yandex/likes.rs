@@ -9,6 +9,9 @@ use crate::providers::{
 
 use super::{PROVIDER, api_endpoint, auth::confirm_profile, get, numeric_id};
 
+#[cfg(all(test, windows))]
+mod tests;
+
 pub(in crate::providers) fn contains(
     credentials: &Credentials,
     profile: &Profile,
