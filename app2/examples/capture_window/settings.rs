@@ -1111,7 +1111,7 @@ async fn capture_listening_settings(
     draw(raw, scene, None, cx)?;
 
     if !restore {
-        let tree = integration_frame(window, scene, output, "default", 0., cx)?;
+        let tree = integration_frame(window, scene, output, "default", "settings-discord", cx)?;
         require_discord_id(&tree, DISCORD_BUILT_IN_ID)?;
         for id in [DISCORD, LASTFM, LISTENBRAINZ] {
             require_switch(&tree, id, false)?;
@@ -1119,16 +1119,37 @@ async fn capture_listening_settings(
 
         activate_control(raw, DISCORD, cx)?;
         wait_for_preferences(window, cx).await?;
-        let tree = integration_frame(window, scene, output, "discord-enabled", 0., cx)?;
+        let tree = integration_frame(
+            window,
+            scene,
+            output,
+            "discord-enabled",
+            "settings-discord",
+            cx,
+        )?;
         require_switch(&tree, DISCORD, true)?;
         require_discord_id(&tree, DISCORD_BUILT_IN_ID)?;
 
         submit_discord_id(window, scene, "42", cx).await?;
-        let tree = integration_frame(window, scene, output, "discord-override", 0., cx)?;
+        let tree = integration_frame(
+            window,
+            scene,
+            output,
+            "discord-override",
+            "settings-discord",
+            cx,
+        )?;
         require_discord_id(&tree, "42")?;
         activate_control(raw, "settings-discord-use-default", cx)?;
         wait_for_preferences(window, cx).await?;
-        let tree = integration_frame(window, scene, output, "discord-reset", 0., cx)?;
+        let tree = integration_frame(
+            window,
+            scene,
+            output,
+            "discord-reset",
+            "settings-discord",
+            cx,
+        )?;
         require_switch(&tree, DISCORD, true)?;
         require_discord_id(&tree, DISCORD_BUILT_IN_ID)?;
         let field = require_node(&tree, "settings-discord-application-id")?;
@@ -1142,7 +1163,14 @@ async fn capture_listening_settings(
 
         activate_control(raw, LASTFM, cx)?;
         wait_for_preferences(window, cx).await?;
-        let tree = integration_frame(window, scene, output, "lastfm-enabled", 0., cx)?;
+        let tree = integration_frame(
+            window,
+            scene,
+            output,
+            "lastfm-enabled",
+            "settings-lastfm",
+            cx,
+        )?;
         require_switch(&tree, DISCORD, true)?;
         require_switch(&tree, LASTFM, true)?;
         require_switch(&tree, LISTENBRAINZ, false)?;
@@ -1159,7 +1187,7 @@ async fn capture_listening_settings(
         }
     }
 
-    let tree = integration_frame(window, scene, output, "configured", 0., cx)?;
+    let tree = integration_frame(window, scene, output, "configured", "settings-discord", cx)?;
     require_discord_id(&tree, "42")?;
     require_switch(&tree, LASTFM, false)?;
     for id in [
@@ -1177,7 +1205,7 @@ async fn capture_listening_settings(
         return Err(io::Error::other("ListenBrainz не объясняет ожидание подключения.").into());
     }
     if scene.height < 500. {
-        integration_frame(window, scene, output, "discord", 225., cx)?;
+        integration_frame(window, scene, output, "discord", "settings-discord", cx)?;
     }
 
     const MASKED_DRAFT: &str = "draft-mask-check";
@@ -1190,17 +1218,13 @@ async fn capture_listening_settings(
             view.enter_scrobble_drafts_for_capture(MASKED_DRAFT, cx)
         })?;
         draw(raw, scene, None, cx)?;
-        let from_bottom = if scene.height < 500. && service == "lastfm" {
-            125.
-        } else {
-            0.
-        };
+        let target = format!("settings-{service}-form");
         let tree = integration_frame(
             window,
             scene,
             output,
             &format!("{service}-form"),
-            from_bottom,
+            &target,
             cx,
         )?;
         if service == "listenbrainz" {
@@ -1298,16 +1322,86 @@ fn integration_frame(
     scene: Scene,
     output: &Path,
     state: &str,
-    from_bottom: f32,
+    target: &str,
     cx: &mut AsyncApp,
 ) -> gpui::Result<Value> {
-    window.update(cx, |view, _, cx| {
-        view.reveal_listening_integrations_for_capture(from_bottom, cx)
-    })?;
     let raw = AnyWindowHandle::from(window);
+    draw(raw, scene, None, cx)?;
+    let revealed = window.update(cx, |view, window, cx| {
+        view.reveal_listening_integrations_for_capture(target, window, cx)
+    })?;
+    if !revealed {
+        return Err(io::Error::other(format!("Не измерена область интеграции {target}.")).into());
+    }
+    draw(raw, scene, None, cx)?;
+    let tree = raw
+        .update(cx, |_, window, _| window.debug_a11y_tree_json())?
+        .ok_or_else(|| io::Error::other("GPUI не построил дерево интеграций."))?;
+    let tree: Value = serde_json::from_str(&tree)?;
+    let fields: &[(&str, &str)] = match target {
+        "settings-discord" => &[("settings-discord-application-id", "TextInput")],
+        "settings-lastfm" => &[(LASTFM, "Switch")],
+        "settings-listenbrainz" => &[(LISTENBRAINZ, "Switch")],
+        "settings-lastfm-form" => &[
+            ("settings-lastfm-key", "PasswordInput"),
+            ("settings-lastfm-secret", "PasswordInput"),
+        ],
+        "settings-listenbrainz-form" => &[("settings-listenbrainz-token", "PasswordInput")],
+        _ => {
+            return Err(
+                io::Error::other(format!("Неизвестная область интеграции {target}.")).into(),
+            );
+        }
+    };
+    let viewport = window.update(cx, |view, _, _| view.home_scroll_bounds_for_capture())?;
+    let mut geometry = Vec::new();
+    for &(id, role) in fields {
+        let field = require_node(&tree, id)?;
+        if field["aria"]["role"] != role {
+            return Err(io::Error::other(format!("Неверная роль поля {id}: {field}.")).into());
+        }
+        let measured = if role == "Switch" { target } else { id };
+        let bounds = window
+            .update(cx, |view, window, _| {
+                view.listening_integration_bounds_for_capture(measured, window)
+            })?
+            .ok_or_else(|| io::Error::other(format!("Не измерено поле {id}.")))?;
+        if bounds.size.width <= gpui::px(0.)
+            || bounds.size.height <= gpui::px(0.)
+            || bounds.left() < viewport.left()
+            || bounds.right() > viewport.right()
+            || bounds.top() < viewport.top()
+            || bounds.bottom() > viewport.bottom()
+        {
+            return Err(io::Error::other(format!(
+                "Поле {id} вне области настроек над плеером: {bounds:?}, viewport {viewport:?}."
+            ))
+            .into());
+        }
+        geometry.push(serde_json::json!({
+            "id": id,
+            "role": role,
+            "measured_target": measured,
+            "bounds": [
+                f32::from(bounds.left()), f32::from(bounds.top()),
+                f32::from(bounds.right()), f32::from(bounds.bottom()),
+            ],
+        }));
+    }
     let name = format!("integrations-{}-{state}", scene.name);
     draw(raw, scene, Some(&output.join(format!("{name}.png"))), cx)?;
-    accessibility(raw, &output.join(format!("{name}-a11y.json")), cx)
+    let path = output.join(format!("{name}-a11y.json"));
+    let mut tree = accessibility(raw, &path, cx)?;
+    tree["capture_geometry"] = serde_json::json!({
+        "target": target,
+        "viewport": [
+            f32::from(viewport.left()), f32::from(viewport.top()),
+            f32::from(viewport.right()), f32::from(viewport.bottom()),
+        ],
+        "fields": geometry,
+    });
+    fs::write(path, serde_json::to_vec_pretty(&tree)?)?;
+    Ok(tree)
 }
 
 fn require_node<'a>(tree: &'a Value, id: &str) -> gpui::Result<&'a Value> {

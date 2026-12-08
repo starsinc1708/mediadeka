@@ -161,6 +161,15 @@ impl MainView {
         let has_override = preferences.discord_application_id_override().is_some();
         let app_id = preferences.effective_discord_application_id();
         let glass = self.glass_controls(cx);
+        let field = div()
+            .flex_1()
+            .min_w(px(150.))
+            .max_w(px(310.))
+            .child(self.integration_controls.discord_id.clone());
+        #[cfg(feature = "capture")]
+        let field = field.relative().children(integration_capture_marker(
+            "settings-discord-application-id",
+        ));
         service_group("settings-discord", "Discord Rich Presence", cx)
             .child(self.integration_switch(
                 ("settings-discord-enabled", "Discord Rich Presence", 730),
@@ -183,13 +192,7 @@ impl MainView {
                     .items_center()
                     .flex_wrap()
                     .gap(px(8.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(150.))
-                            .max_w(px(310.))
-                            .child(self.integration_controls.discord_id.clone()),
-                    )
+                    .child(field)
                     .child(
                         action(
                             "settings-discord-save",
@@ -440,15 +443,40 @@ impl MainView {
     fn integration_link_form(&self, service: Service) -> Div {
         let controls = &self.integration_controls;
         let fields = match service {
-            Service::LastFm => [Some(&controls.lastfm_key), Some(&controls.lastfm_secret)],
-            Service::ListenBrainz => [Some(&controls.listenbrainz_token), None],
+            Service::LastFm => [
+                Some(("settings-lastfm-key", &controls.lastfm_key)),
+                Some(("settings-lastfm-secret", &controls.lastfm_secret)),
+            ],
+            Service::ListenBrainz => [
+                Some(("settings-listenbrainz-token", &controls.listenbrainz_token)),
+                None,
+            ],
         };
-        div()
+        let form = div()
             .flex()
             .flex_col()
             .gap(px(6.))
             .max_w(px(310.))
-            .children(fields.into_iter().flatten().cloned())
+            .children(fields.into_iter().flatten().map(|(_id, field)| {
+                #[cfg(feature = "capture")]
+                {
+                    div()
+                        .relative()
+                        .child(field.clone())
+                        .children(integration_capture_marker(_id))
+                        .into_any_element()
+                }
+                #[cfg(not(feature = "capture"))]
+                field.clone().into_any_element()
+            }));
+        #[cfg(feature = "capture")]
+        let form = form
+            .relative()
+            .children(integration_capture_marker(match service {
+                Service::LastFm => "settings-lastfm-form",
+                Service::ListenBrainz => "settings-listenbrainz-form",
+            }));
+        form
     }
 
     fn open_integration_link(
@@ -584,14 +612,28 @@ impl MainView {
 
     pub fn reveal_listening_integrations_for_capture(
         &self,
-        from_bottom: f32,
+        target: &str,
+        window: &Window,
         cx: &mut Context<Self>,
-    ) {
-        self.scroll.set_offset(gpui::point(
-            px(0.),
-            (-self.scroll.max_offset().y + px(from_bottom)).min(px(0.)),
-        ));
-        cx.notify();
+    ) -> bool {
+        let Some(bounds) = self.listening_integration_bounds_for_capture(target, window) else {
+            return false;
+        };
+        let viewport = self.scroll.bounds();
+        let scroll = bounds.top() - viewport.top() - self.scroll.offset().y;
+        self.set_home_scroll_offset_for_capture(f32::from(scroll), cx);
+        true
+    }
+
+    pub fn listening_integration_bounds_for_capture(
+        &self,
+        target: &str,
+        window: &Window,
+    ) -> Option<gpui::Bounds<gpui::Pixels>> {
+        let (_, span) = INTEGRATION_CAPTURE_SPANS
+            .iter()
+            .find(|(id, _)| *id == target)?;
+        window.rendered_span(*span)
     }
 
     pub fn listening_integrations_busy_for_capture(&self, cx: &Context<Self>) -> bool {
@@ -626,7 +668,7 @@ impl MainView {
 }
 
 fn service_group(id: &'static str, name: &'static str, cx: &Context<MainView>) -> Stateful<Div> {
-    div()
+    let group = div()
         .id(id)
         .accessibility_id(id)
         .role(Role::Group)
@@ -637,7 +679,41 @@ fn service_group(id: &'static str, name: &'static str, cx: &Context<MainView>) -
         .py(px(10.))
         .border_t_1()
         .border_color(theme(cx).border())
-        .text_size(px(13.))
+        .text_size(px(13.));
+    #[cfg(feature = "capture")]
+    let group = group.relative().children(integration_capture_marker(id));
+    group
+}
+
+#[cfg(feature = "capture")]
+const INTEGRATION_CAPTURE_SPANS: [(&str, u64); 9] = [
+    ("settings-discord", 0x494e544700),
+    ("settings-lastfm", 0x494e544701),
+    ("settings-listenbrainz", 0x494e544702),
+    ("settings-lastfm-form", 0x494e544703),
+    ("settings-listenbrainz-form", 0x494e544704),
+    ("settings-discord-application-id", 0x494e544705),
+    ("settings-lastfm-key", 0x494e544706),
+    ("settings-lastfm-secret", 0x494e544707),
+    ("settings-listenbrainz-token", 0x494e544708),
+];
+
+#[cfg(feature = "capture")]
+fn integration_capture_marker(id: &'static str) -> Option<impl IntoElement> {
+    let (_, span) = INTEGRATION_CAPTURE_SPANS
+        .iter()
+        .find(|(target, _)| *target == id)?;
+    let span = *span;
+    Some(
+        gpui::canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| window.with_paint_span(span, bounds, |_| {}),
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full(),
+    )
 }
 
 fn action(
