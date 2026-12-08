@@ -9,7 +9,9 @@ sources:
   - app2/src/video/model.rs
   - app2/src/video/identity.rs
   - app2/src/playback/video.rs
+  - app2/src/playback/mpv/video.rs
   - app2/src/storage/video_resume.rs
+  - app2/src/storage/video_playback.rs
 depends_on:
   - media.video-library
   - media.local-video
@@ -144,9 +146,24 @@ TIM-80/TIM-95/TIM-110 добавили локальный вертикальны
 размера и ключа, экраны `Обзор/Фильмы/Сериалы/Продолжить/История/
 Локальные файлы`, «Продолжить», синхронизация денормализованных связей,
 сохранение каталога при недоступном источнике и компактную сетку 800×400.
-Внешние метаданные и постеры, Jellyfin-видео, TorrServer-каталог, плеерные
-дорожки и субтитры остаются за TIM-81/TIM-96; живые Jellyfin/TorrServer
-сценарии — NOT VERIFIED.
+Внешние метаданные и постеры, Jellyfin-видео и TorrServer-каталог остаются за
+TIM-81; живые Jellyfin/TorrServer сценарии — NOT VERIFIED.
+
+На базе волны `2026-12-08g` реализован TIM-96 в рамках того же libmpv:
+
+- перечисление и выбор audio/subtitle дорожек, внешние субтитры, главы и
+  переход по главе;
+- автопереход к следующему эпизоду с сохранением завершённого состояния;
+- `hwdec=auto-safe` с отчётом по `hwdec-current`/`hwdec-interop` после первого
+  кадра;
+- app-level fullscreen, Ambilight как визуальный эффект с `reduce_motion`;
+- запись `video_playback_state`, `video_watch_event` и для гостя —
+  `local_video_resume` из плеера, восстановление позиции и дорожек после
+  перезапуска; прогресс и история привязаны к активному профилю;
+- остановка музыкального тракта до открытия видео и тест владения выходом.
+
+Остаток — визуальная приёмка Ambilight, индикатор «просмотрено» на карточке,
+аппаратные проверки `hwdec` вне Windows x64.
 
 ## Related
 

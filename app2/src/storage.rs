@@ -34,6 +34,7 @@ mod sound_preferences;
 mod space_view;
 mod vault;
 mod video_library;
+mod video_playback;
 mod video_resume;
 mod workspace;
 
@@ -103,6 +104,9 @@ pub(crate) use sound_cache::staging::{AudioStaging, MAX_STAGED_AUDIO_BYTES};
 pub(crate) use space_view::SpaceKind;
 pub(crate) use video_library::{
     ContinueRow, VideoDetail, VideoHistoryRow, VideoSourceRow, VideoTitleRow,
+};
+pub(crate) use video_playback::{
+    NextEpisode, PlaybackItem, PlaybackProgress, PlaybackResume, PlaybackTracks, WatchProgress,
 };
 
 const DATABASE: &str = "mediadeka.sqlite3";

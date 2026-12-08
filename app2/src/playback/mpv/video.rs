@@ -1,9 +1,10 @@
 use std::{
-    ffi::{CStr, c_int, c_void},
+    ffi::{CStr, CString, c_int, c_void},
     ptr::{self, NonNull},
 };
 
-use super::{FORMAT_DOUBLE, FORMAT_FLAG, Mpv, VIDEO_POSITION_REQUEST};
+use super::{FORMAT_DOUBLE, FORMAT_FLAG, FORMAT_NONE, Mpv, VIDEO_POSITION_REQUEST};
+use crate::playback::video::{ChapterInfo, HardwareDecode, TrackInfo, TrackKind};
 
 const API_TYPE: c_int = 1;
 const SW_SIZE: c_int = 17;
@@ -58,15 +59,16 @@ impl Mpv {
 
     fn open_video_with(network: bool) -> Result<Self, String> {
         let protocols = if network {
-            c"format_whitelist=[avi,matroska,mov,mpeg,mpegts,ogg],protocol_whitelist=[http,tcp]"
+            c"format_whitelist=[ass,avi,matroska,microdvd,mov,mpeg,mpegts,mpl2,ogg,sami,srt,stl,subviewer,subviewer1,vplayer,webvtt],protocol_whitelist=[http,tcp]"
         } else {
-            c"format_whitelist=[avi,matroska,mov,mpeg,mpegts,ogg],protocol_whitelist=file"
+            c"format_whitelist=[ass,avi,matroska,microdvd,mov,mpeg,mpegts,mpl2,ogg,sami,srt,stl,subviewer,subviewer1,vplayer,webvtt],protocol_whitelist=file"
         };
         let mut options = vec![
             (c"vid", c"auto"),
             (c"vo", c"libmpv"),
             (c"pause", c"yes"),
             (c"keep-open", c"yes"),
+            (c"hwdec", c"auto-safe"),
             (c"audio-fallback-to-null", c"yes"),
             (c"autoload-files", c"no"),
             (c"access-references", c"no"),
@@ -86,6 +88,7 @@ impl Mpv {
             (c"duration", FORMAT_DOUBLE),
             (c"seekable", FORMAT_FLAG),
             (c"eof-reached", FORMAT_FLAG),
+            (c"hwdec-current", FORMAT_NONE),
             (c"video-out-params/aspect", FORMAT_DOUBLE),
         ] {
             mpv.check(unsafe {
@@ -110,6 +113,97 @@ impl Mpv {
                 FORMAT_DOUBLE,
             )
         })
+    }
+
+    pub(in crate::playback) fn video_tracks(&self) -> Vec<TrackInfo> {
+        let count = self.integer(c"track-list/count").unwrap_or(0);
+        let mut tracks = Vec::new();
+        for index in 0..count {
+            let Some(kind) =
+                self.track_property(index, "type")
+                    .and_then(|kind| match kind.as_str() {
+                        "audio" => Some(TrackKind::Audio),
+                        "sub" => Some(TrackKind::Subtitle),
+                        _ => None,
+                    })
+            else {
+                continue;
+            };
+            if self.track_flag(index, "albumart").unwrap_or(false) {
+                continue;
+            }
+            let Some(id) = self.track_integer(index, "id") else {
+                continue;
+            };
+            tracks.push(TrackInfo {
+                id,
+                kind,
+                title: self.track_property(index, "title"),
+                lang: self.track_property(index, "lang"),
+                codec: self.track_property(index, "codec"),
+                selected: self.track_flag(index, "selected").unwrap_or(false),
+                external: self.track_flag(index, "external").unwrap_or(false),
+                default: self.track_flag(index, "default").unwrap_or(false),
+            });
+        }
+        tracks
+    }
+
+    pub(in crate::playback) fn video_chapters(&self) -> Vec<ChapterInfo> {
+        let count = self.integer(c"chapter-list/count").unwrap_or(0);
+        (0..count)
+            .filter_map(|index| {
+                let name = CString::new(format!("chapter-list/{index}/time")).ok()?;
+                let time = self.double(&name)?;
+                Some(ChapterInfo {
+                    index: (index as usize),
+                    title: self.chapter_property(index, "title"),
+                    position_ms: (time.max(0.) * 1000.).round() as u64,
+                })
+            })
+            .collect()
+    }
+
+    pub(in crate::playback) fn hardware_decode(&self) -> HardwareDecode {
+        HardwareDecode::report(
+            self.string(c"hwdec-current").as_deref(),
+            self.string(c"hwdec-interop").as_deref(),
+        )
+    }
+
+    pub(in crate::playback) fn select_track(
+        &self,
+        name: &CStr,
+        id: Option<i64>,
+    ) -> Result<(), String> {
+        match id {
+            Some(id) => self.set(name, &id.to_string()),
+            None => self.set_option(name, c"no"),
+        }
+    }
+
+    pub(in crate::playback) fn add_subtitle(&self, path: &str) -> Result<(), String> {
+        self.command(&["sub-add", path, "select"])
+    }
+
+    fn track_property(&self, index: i64, field: &str) -> Option<String> {
+        let name = CString::new(format!("track-list/{index}/{field}")).ok()?;
+        self.string(&name)
+    }
+
+    fn track_integer(&self, index: i64, field: &str) -> Option<i64> {
+        let name = CString::new(format!("track-list/{index}/{field}")).ok()?;
+        self.integer(&name).ok()
+    }
+
+    fn track_flag(&self, index: i64, field: &str) -> Option<bool> {
+        let name = CString::new(format!("track-list/{index}/{field}")).ok()?;
+        self.flag(&name)
+    }
+
+    fn chapter_property(&self, index: i64, field: &str) -> Option<String> {
+        let name = CString::new(format!("chapter-list/{index}/{field}")).ok()?;
+        self.string(&name)
     }
 }
 

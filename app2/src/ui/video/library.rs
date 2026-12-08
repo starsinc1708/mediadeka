@@ -133,7 +133,7 @@ impl VideoLibrary {
 }
 
 impl MainView {
-    fn video_scope(&self) -> (String, String) {
+    pub(in crate::ui) fn video_scope(&self) -> (String, String) {
         match self.state.home_view().map(|(view, _)| &view.session) {
             Some(ActiveSession::Account {
                 provider, profile, ..
