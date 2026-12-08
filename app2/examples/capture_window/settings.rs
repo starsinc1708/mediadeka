@@ -305,7 +305,15 @@ async fn capture_save_retry(output: &Path, profile: &Path, cx: &mut AsyncApp) ->
     database.execute_batch("DROP TRIGGER reject_preferences;")?;
     submit_discord_id(window, scene, "42", cx).await?;
     activate_control(raw, SAVE_RETRY, cx)?;
-    wait_for_preferences(window, cx).await?;
+    settings_save_frame(
+        window,
+        scene,
+        output,
+        "settings-save-retry-keeps-confirmed-id",
+        SAVE_FAILED,
+        cx,
+    )
+    .await?;
     require_saved_discord_id(&database, "42")?;
     require_language_rejections(&database, 3)?;
 
