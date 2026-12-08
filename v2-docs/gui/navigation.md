@@ -35,6 +35,7 @@ depends_on:
   - persistence.database
   - architecture.module-boundaries
   - media.smart-playlists
+  - media.video-library
 used_by: []
 ---
 

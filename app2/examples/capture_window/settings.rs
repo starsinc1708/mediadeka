@@ -247,7 +247,14 @@ async fn capture_save_retry(output: &Path, profile: &Path, cx: &mut AsyncApp) ->
     require_saved_discord_id(&database, "41")?;
     submit_discord_id(window, scene, "invalid", cx).await?;
     settings_save_frame(window, scene, output, SAVE_FAILED, SAVE_FAILED, cx).await?;
-    let errors = integration_frame(window, scene, output, "validation-and-storage", 0., cx)?;
+    let errors = integration_frame(
+        window,
+        scene,
+        output,
+        "validation-and-storage",
+        "settings-discord",
+        cx,
+    )?;
     require_node(&errors, "settings-discord-id-error")?;
     require_node(&errors, "settings-integrations-error")?;
 

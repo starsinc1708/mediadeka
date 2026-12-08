@@ -206,6 +206,7 @@ flowchart TD
     navigation --> database
     navigation --> boundaries
     navigation --> smartPlaylists
+    navigation --> videoLibrary
     localization --> boundaries
     localization --> database
     localization --> shutdown
