@@ -294,7 +294,8 @@ impl MainView {
             .map(|(home, _)| &home.accounts)
             .cloned()
             .unwrap_or_default();
-        let selected = self.music.collections.location.sources.first().cloned();
+        let sources = &self.music.collections.location.sources;
+        let selected = (sources.len() == 1).then(|| sources[0].clone());
         let initial = match selected {
             None => 0,
             Some(Scope::Local) => 1,
@@ -312,13 +313,13 @@ impl MainView {
             .open_from(initial, None, window, cx);
     }
 
-    pub(super) fn library_space_switcher(
+    pub(in crate::ui) fn library_space_switcher(
         &self,
         window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let library = &self.music.collections;
-        let selected = library.location.sources.first();
+        let selected = (library.location.sources.len() == 1).then(|| &library.location.sources[0]);
         let accounts = self
             .state
             .home_view()
@@ -359,14 +360,18 @@ impl MainView {
                 id,
             ));
         }
-        let value = selected
-            .and_then(|scope| {
-                spaces
-                    .iter()
-                    .find(|(candidate, _, _)| candidate.as_ref() == Some(scope))
-                    .map(|(_, label, _)| label.clone())
-            })
-            .unwrap_or_else(|| crate::tr!("action.all").to_owned());
+        let value = if library.location.sources.len() > 1 {
+            crate::trf!("space.multiple", count = library.location.sources.len())
+        } else {
+            selected
+                .and_then(|scope| {
+                    spaces
+                        .iter()
+                        .find(|(candidate, _, _)| candidate.as_ref() == Some(scope))
+                        .map(|(_, label, _)| label.clone())
+                })
+                .unwrap_or_else(|| crate::tr!("action.all").to_owned())
+        };
         let choices = spaces
             .iter()
             .map(|(scope, label, id)| {
@@ -374,7 +379,7 @@ impl MainView {
                 SelectChoice::new(
                     id.clone(),
                     format!("{label} · {count}"),
-                    scope.as_ref() == selected,
+                    scope.as_slice() == library.location.sources.as_slice(),
                 )
             })
             .collect();
@@ -398,7 +403,7 @@ impl MainView {
                 |view| &mut view.music.library_source_select,
                 move |view, index, _, cx| {
                     let scope = &scopes[index];
-                    if view.music.collections.location.sources.first() != scope.as_ref() {
+                    if view.music.collections.location.sources.as_slice() != scope.as_slice() {
                         view.change_library_filters(
                             |location| {
                                 location.sources = scope.iter().cloned().collect();

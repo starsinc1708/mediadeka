@@ -41,28 +41,44 @@ pub(super) async fn get(operation: Operation, rejected: Option<String>) -> Optio
         Operation::Artist => &ARTIST,
         Operation::Album { .. } => &ALBUM,
     };
-    let cached = slot.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    let reusable = cached.filter(|hash| rejected.as_ref() != Some(&hash.value));
-    if let Some(hash) = reusable
-        .as_ref()
-        .filter(|hash| hash.when.elapsed() < MAX_AGE)
-    {
-        return Some(hash.value.clone());
+    get_with(slot, rejected, move || discover(operation)).await
+}
+
+async fn get_with(
+    slot: &'static Mutex<Option<Discovered>>,
+    rejected: Option<String>,
+    discover: impl FnOnce() -> Option<String> + Send + 'static,
+) -> Option<String> {
+    if let Some(hash) = reusable(slot, &rejected).filter(|hash| hash.when.elapsed() < MAX_AGE) {
+        return Some(hash.value);
     }
 
-    // Discovery reads public assets only. No Spotify authorization enters this client.
-    if let Some(value) = run_discovery(move || discover(operation))
-        .await
-        .flatten()
-        .filter(|value| rejected.as_ref() != Some(value))
-    {
-        *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(Discovered {
-            when: Instant::now(),
-            value: value.clone(),
-        });
-        return Some(value);
-    }
-    reusable.map(|hash| hash.value)
+    run_discovery(move || {
+        let reusable = reusable(slot, &rejected);
+        if let Some(hash) = reusable
+            .as_ref()
+            .filter(|hash| hash.when.elapsed() < MAX_AGE)
+        {
+            return Some(hash.value.clone());
+        }
+        if let Some(value) = discover().filter(|value| rejected.as_ref() != Some(value)) {
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(Discovered {
+                when: Instant::now(),
+                value: value.clone(),
+            });
+            return Some(value);
+        }
+        reusable.map(|hash| hash.value)
+    })
+    .await
+    .flatten()
+}
+
+fn reusable(slot: &Mutex<Option<Discovered>>, rejected: &Option<String>) -> Option<Discovered> {
+    slot.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+        .filter(|hash| rejected.as_ref() != Some(&hash.value))
 }
 
 async fn run_discovery<T: Send + 'static>(
@@ -167,7 +183,89 @@ fn valid_digest(hash: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
+
+    #[tokio::test]
+    async fn queued_hash_read_reuses_the_completed_discovery() {
+        static SLOT: Mutex<Option<Discovered>> = Mutex::new(None);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let (release, blocked) = std::sync::mpsc::channel();
+        let first_calls = Arc::clone(&calls);
+        let first = tokio::spawn(get_with(&SLOT, None, move || {
+            first_calls.fetch_add(1, Ordering::Relaxed);
+            entered.send(()).unwrap();
+            blocked.recv_timeout(Duration::from_secs(3)).unwrap();
+            Some("ab".repeat(32))
+        }));
+        started.await.unwrap();
+        let second_calls = Arc::clone(&calls);
+        let second = get_with(&SLOT, None, move || {
+            second_calls.fetch_add(1, Ordering::Relaxed);
+            Some("ab".repeat(32))
+        });
+        tokio::pin!(second);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), &mut second)
+                .await
+                .is_err()
+        );
+        release.send(()).unwrap();
+        assert_eq!(first.await.unwrap(), Some("ab".repeat(32)));
+        assert_eq!(second.await, Some("ab".repeat(32)));
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn cancelled_hash_reader_still_publishes_its_discovery() {
+        static SLOT: Mutex<Option<Discovered>> = Mutex::new(None);
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let (release, blocked) = std::sync::mpsc::channel();
+        let first = tokio::spawn(get_with(&SLOT, None, move || {
+            entered.send(()).unwrap();
+            blocked.recv_timeout(Duration::from_secs(3)).unwrap();
+            Some("cd".repeat(32))
+        }));
+        started.await.unwrap();
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+        let second = get_with(&SLOT, None, || {
+            panic!("the completed blocking discovery must publish before releasing its permit")
+        });
+        tokio::pin!(second);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), &mut second)
+                .await
+                .is_err()
+        );
+        release.send(()).unwrap();
+        assert_eq!(second.await, Some("cd".repeat(32)));
+    }
+
+    #[tokio::test]
+    async fn hash_refresh_preserves_only_non_rejected_stale_fallbacks() {
+        static SLOT: Mutex<Option<Discovered>> = Mutex::new(None);
+        *SLOT.lock().unwrap() = Some(Discovered {
+            when: Instant::now() - MAX_AGE,
+            value: "ef".repeat(32),
+        });
+        assert_eq!(get_with(&SLOT, None, || None).await, Some("ef".repeat(32)));
+        assert!(
+            get_with(&SLOT, Some("ef".repeat(32)), || Some("ef".repeat(32)))
+                .await
+                .is_none()
+        );
+        assert_eq!(
+            get_with(&SLOT, Some("ef".repeat(32)), || Some("ab".repeat(32))).await,
+            Some("ab".repeat(32))
+        );
+        assert_eq!(
+            get_with(&SLOT, Some("ef".repeat(32)), || panic!("reuse fresh hash")).await,
+            Some("ab".repeat(32))
+        );
+    }
 
     #[tokio::test]
     async fn cancelling_discovery_keeps_its_slot_until_the_reader_exits() {

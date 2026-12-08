@@ -9,6 +9,113 @@ sources:
 
 # Состояние работы
 
+## Product Polish — активная ограниченная итерация
+
+Владелец остановил новые крупные функции; волну H не начинать.
+Актуальные `origin/main` и PR #109 подтверждены:
+`7f2fa93dd1ea7a7be00180c179ad25d6f19770e7`, merge verification PASS.
+Linear проверен через Windows Credential Manager `Mediadeka.Linear` и GraphQL:
+workspace `timofey-argus`, team `my-projs`/TIM, 11 проектов с меткой Mediadeka;
+исходно 151 карточка, 37 Done / 4 In Review / 2 In Progress / 4 Todo / 104 Backlog.
+TIM-68, TIM-122 и TIM-172 назначены ограниченными частями в In Progress;
+крупные карточки не закрываются. Остатки TIM-92/30/141 сохраняются.
+
+MAIN LEAD: `task/product-polish`, `C:\git\mediadeka-polish`,
+`CARGO_TARGET_DIR=C:\git\mediadeka-polish\app2\target`, Rust 1.100.0.
+Все временные доказательства — `%LOCALAPPDATA%\Temp\opencode\polish-*`.
+Используется private Win32 desktop без `SwitchDesktop`, изолированные профили,
+без пользовательских credentials. Первые три explore-агента не работали
+из-за лимита OpenCode Go; повторные исполнители явно используют
+`openai/gpt-6.1-sol`. Ruflo MCP в доступном каталоге инструментов отсутствует.
+
+| Направление | Владелец / ветка | Выполнено и остаток |
+| --- | --- | --- |
+| Reliability | API Sol, `task/polish-api`, отдельный `mediadeka-polish-api/app2/target` | `e6ecbbd5` → `37ff02e0`: повтор discovery после semaphore и немедленный retry Web API `QUOTA_EXCEEDED`. `0ca97a89`/`257b8048` → `e93a94d9`/`9490b4f5`: общий Flight полного списка лайков Яндекса по профилю/отпечатку гранта. Baseline/патч: discovery 2→1, quota 3→1 попытки; Яндекс 2→1 HTTP на пересекающуюся пару разных треков. Provider-тесты автора 220/0/57, 4 новых loopback-сценария; оба source-review APPROVED. Live-сценарии открыты. |
+| UX / GUI settings | Settings Sol, `task/polish-settings` | `e6e3d99d` принят как `0b60c50d`: General, Genius в Connections, typography в Appearance, Library & storage, последовательные полноширинные секции, ключи данных сохранены. На интеграции найден и исправлен отсутствующий `id` перед `role` у нового heading; окончательное ревью/нативные кадры открыты. |
+| Навигация / фильтры | MAIN LEAD | `01e03fca`/`1a5d5ba5`: глобальные tabs и существующие selectors в рейке, видео-навигация вместо музыкальной, возврат музыкального `PageState`, устранение двойного чтения видеотеки. Три регрессии фильтров/Space: baseline 23 pass / 3 fail, patched 26 pass; routes 20 pass. Ревью нашло поздний video-detail и конфликт Tab: regression сначала FAIL, затем исправлен; GUI source-review APPROVED `1a5d5ba5`. Убраны дубли sign-in CTA главной, не подключения. |
+| Performance | Performance Sol | Только source-supported кандидаты: preload recovery до первого окна, повтор projection при возврате, offscreen scroll-fade pass. Не оптимизированы без замеров. Частоты кадров, RAM/VRAM и live-трафик NOT VERIFIED. |
+| Exploratory QA / review | Независимый QA Sol | Нашёл три подтверждённые регрессии фильтров. Source-review настроек APPROVED исходного SHA, не нативная приёмка. После финального diff требуется повтор. |
+
+Интеграционные локальные проверки на чистом `eefeac40`: Rust 1.100.0,
+`capture,embedded-dxbc`, lib **1184 pass / 0 fail / 171 ignored**,
+fmt и strict all-target Clippy PASS. Architecture/GUI/docs/comments PASS
+(95 документов; финальный docs-diff проверяется повторно перед PR).
+Первый полный прогон выявил старое ожидание TorrServer в музыкальном toolbar:
+тест адаптирован к согласованной видимости только в Video, без снятия проверок.
+
+Промежуточный повтор на `f29e6923`: Clippy PASS, lib **1183/1/171**. Новый loopback-тест
+Яндекса упал на чтении заголовков с WinSock `WouldBlock` (10035):
+accepted socket у nonblocking listener не возвращён в blocking mode.
+Это дефект фикстуры, не основание ослаблять retry/таймауты или объявлять
+последний прогон зелёным. Исправление `d5046163` → `e5f84c09` возвращает
+accepted socket в blocking mode; delayed-header reproducer подтвердил
+ошибку до исправления, после — 5 целевых тестов и 20 контролируемых
+прогонов без падений. На итоговом коде `bc8c3e6d`: **1185 pass / 0 fail /
+171 ignored**, strict all-target Clippy и architecture/GUI/docs/comments PASS.
+Первый anchored settings capture подтвердил
+видимость форм на wide, но оборвался в compact Appearance; диагностический
+повтор со stderr выявил float-погрешность на 150% (55,999878 против 56 DIP).
+`bc8c3e6d` ставит измеренный anchor на `space::XS` внутрь viewport;
+строгие проверки containment не ослаблены.
+
+Нативные доказательства:
+
+- Baseline production: `polish-baseline-native-settled`, обычный гостевой
+  вход, Home/History/Tracks/Albums/Artists/Playlists/Settings/Video.
+  Ранние чёрные кадры остаются INCONCLUSIVE; helper исправлен: точный HWND
+  Mediadeka и ожидание готовности, а не первый `MainWindowHandle`.
+- `polish-before-video`: baseline 1440×900 и 800×400.
+- `polish-final-video`: `eefeac40`, capture EXE
+  `b1b74a0e34a642a5165fed0591b48877564b4e5da0a6a7c3bf64f67a94fa07c8`;
+  независимая ограниченная приёмка трёх размеров, Tab/Enter и возврата
+  открытого сериала. Первоначальный 150% прогон не принят из-за px/DIP в harness.
+- `polish-final-video-dpi`: `30aa16b4`, только исправление единиц harness,
+  EXE `d5cc6c9afb2d34f6c7da9920629de57bd7f4cffe5904d0a5a06fb50407d91fa1`;
+  четыре размера, включая 800×400 DIP / 144 DPI, PASS. Независимый QA
+  подтвердил ограниченную 150% пробу; постер 138 px = 92 DIP, ratio 2:3.
+- `polish-final-settings`: `eefeac40`, 1920×1080 и 800×400 при 96/144 DPI;
+  Tab/Enter, Escape/focus restore, сохранение typography, очистка обложек
+  без потери очереди/профиля. Независимо приняты ограниченные кадры entry,
+  Appearance, typography, jumps, validation. Last.fm/ListenBrainz form
+  PNG были offscreen: tree-presence не является доказательством; исправление
+  capture `01422028` → `5558ed28` переносит позиционирование на измеренные
+  anchors и проверяет геометрию полей. Финальный
+  `polish-final-settings-visible` на чистом `bc8c3e6d` прошёл три размера:
+  PNG/tree содержат видимые формы и `capture_geometry`. Capture EXE SHA-256
+  `d963643d895b0780902064510b42d77675823b4879602e422ca846d6ee80ca7b`;
+  независимый QA APPROVED всех шести form-пар (два сервиса × три размера),
+  включая PasswordInput, маскирование, фокус и strict containment.
+- Production `polish-production-eefeac40`: реальный EXE, все перечисленные
+  гостевые страницы, global return и resize 800×400; не только фикстуры.
+  Отдельный `polish-release-smoke-eefeac40`: UIA Window, Windows close, exit 0.
+
+Предварительный **локальный snapshot ветки**, не Beta и не merge `main`:
+`C:\git\mediadeka-polish\dist\snapshot-eefeac40`.
+EXE `Mediadeka-0.2.1-preview-windows-x64\mediadeka.exe`, SHA-256
+`82ad03cafa556802f97dbe772287204f0e2f12f6acb62041f813178376d992b6`;
+ZIP SHA-256 `6cc5653468e715ad75db76456da105fc44302de0eef07f6df8f5b48f030929ce`.
+Rust 1.100.0, release, только `embedded-dxbc`, `working_tree_dirty=false`.
+Манифесты, полные логи и environment inventory лежат рядом с `polish-*`.
+Фактический стенд имеет RX 6600M, а не целевую RTX 3060; GPU/display
+performance на RTX не подтверждена.
+
+Локальная приёмка ограниченного пакета и source-review завершены; это не
+завершение всех трёх Polish-итераций. Следующее конечное действие —
+один интеграционный PR `wave/product-polish-1` с Windows/Linux/macOS CI;
+не считать его влитым или волну законченной до проверки GitHub. После merge
+пересобрать snapshot на merge SHA и повторить smoke.
+
+Остаток полировки: нормализованная безопасная HTTP-телеметрия отсутствует
+(текущие счётчики агрегатные; librespot/Soloist/WebView не покрыты общим ureq),
+live-замеры и полная причинность ошибок владельца NOT VERIFIED. Требуется
+явно разрешённый изолированный профиль Spotify/Яндекса; не копировать
+пользовательский vault. Далее — cache-first/SWR и повторные открытия,
+организация полок Home/меню, полная согласованность фильтров и измеренное
+профилирование. Из source-QA остался существующий конфликт Tab индексов
+connection/primary в Settings при нескольких аккаунтах, не проверенный гостем.
+TIM-68/92/122/172 целиком не закрывать, TIM-31/67 не считать принятыми по этим
+ограниченным кадрам. Новые крупные функции и волну H не начинать.
+
 Волна G завершена: [PR #108](https://github.com/starsinc1708/mediadeka/pull/108)
 влит в `main` как `f6a04a3208cce8cb4554d2f6db9d2095401370b5`.
 Windows/Linux/macOS CI и

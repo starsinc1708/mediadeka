@@ -70,7 +70,7 @@ impl MainView {
             };
             glass
                 .paint_enabled(
-                    button(id, label, 25 + index as isize)
+                    button(id, label, 26 + index as isize)
                         .role(Role::RadioButton)
                         .aria_selected(selected)
                         .aria_toggled(if selected {
@@ -109,7 +109,7 @@ impl MainView {
                     .id("settings-language-heading")
                     .accessibility_id("settings-language-heading")
                     .role(Role::Heading)
-                    .text_size(px(text::SECTION_TITLE))
+                    .text_size(px(18.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )

@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::{Scene, fail, native_dpi_change, pixels, render_image};
 
 const POSTER_RATIO: f32 = 2. / 3.;
-const SCENES: [Scene; 2] = [
+const SCENES: [Scene; 4] = [
     Scene {
         name: "1440x900",
         width: 1440.,
@@ -25,6 +25,20 @@ const SCENES: [Scene; 2] = [
         width: 800.,
         height: 400.,
         dpi: 96,
+        reduced: true,
+    },
+    Scene {
+        name: "1920x1080",
+        width: 1920.,
+        height: 1080.,
+        dpi: 96,
+        reduced: true,
+    },
+    Scene {
+        name: "800x400-150",
+        width: 800.,
+        height: 400.,
+        dpi: 144,
         reduced: true,
     },
 ];
@@ -121,9 +135,8 @@ async fn capture(scene: Scene, mode: Mode, output: &Path, cx: &mut AsyncApp) -> 
             .timer(Duration::from_millis(80))
             .await;
     }
-    window.update(cx, |view, window, cx| {
-        view.show_video_library_for_capture(window, cx)
-    })?;
+    shot(raw, scene, None, cx)?;
+    super::home::activate_control(raw, "app-section-video", cx)?;
 
     let scale = scene.dpi as f32 / 96.;
     let rail = window
@@ -214,6 +227,7 @@ async fn capture(scene: Scene, mode: Mode, output: &Path, cx: &mut AsyncApp) -> 
                     rail * scale,
                     name,
                     scene.width <= 800.,
+                    scale,
                 )?);
             }
             posters.sort_by_key(|poster| poster["top"].as_u64().unwrap_or(0));
@@ -401,6 +415,46 @@ async fn capture(scene: Scene, mode: Mode, output: &Path, cx: &mut AsyncApp) -> 
             }
         }
     }
+    let before = window.update(cx, |view, _, _| view.video_library_for_capture())?;
+    super::home::activate_control(raw, "app-section-music", cx)?;
+    shot(raw, scene, Some(&directory.join("global-music.png")), cx)?;
+    let music_tree =
+        super::sound::accessibility(raw, &directory.join("global-music-a11y.json"), cx)?;
+    if !selected_global_tab(&music_tree, "app-section-music")
+        || selected_global_tab(&music_tree, "app-section-video")
+    {
+        return Err(io::Error::other("Музыкальная вкладка не отразила выбранный раздел.").into());
+    }
+    super::home::activate_control(raw, "app-section-video", cx)?;
+    let returned = wait_library(
+        window,
+        raw,
+        scene,
+        "возврат глобальной вкладкой в видео",
+        |state| {
+            state["loading"] == json!(false)
+                && state["title_open"] == before["title_open"]
+                && state["section"] == before["section"]
+        },
+        cx,
+    )
+    .await?;
+    shot(
+        raw,
+        scene,
+        Some(&directory.join("global-video-return.png")),
+        cx,
+    )?;
+    let video_tree =
+        super::sound::accessibility(raw, &directory.join("global-video-return-a11y.json"), cx)?;
+    if !selected_global_tab(&video_tree, "app-section-video")
+        || selected_global_tab(&video_tree, "app-section-music")
+    {
+        return Err(io::Error::other("Видео-вкладка не восстановила выбранный раздел.").into());
+    }
+    evidence["global_sections"] = json!({
+        "keyboard_tab_enter": true, "before": before, "returned": returned,
+    });
     fs::write(
         directory.join("video.json"),
         serde_json::to_vec_pretty(&evidence)?,
@@ -408,6 +462,19 @@ async fn capture(scene: Scene, mode: Mode, output: &Path, cx: &mut AsyncApp) -> 
     println!("{}: {evidence}", scene.name);
     raw.update(cx, |_, window, _| window.remove_window())?;
     Ok(())
+}
+
+fn selected_global_tab(tree: &Value, id: &str) -> bool {
+    let expected = format!("Name({id:?})");
+    tree["nodes"]
+        .as_object()
+        .into_iter()
+        .flat_map(|nodes| nodes.values())
+        .any(|node| {
+            node["element_id"] == expected
+                && node["aria"]["role"] == "Tab"
+                && node["aria"]["selected"] == true
+        })
 }
 
 fn mode_name(mode: Mode) -> &'static str {
@@ -547,6 +614,7 @@ fn measure_posters(
     content_left: f32,
     name: &str,
     compact: bool,
+    scale: f32,
 ) -> gpui::Result<Vec<Value>> {
     let mut measured = Vec::new();
     for poster in poster_regions(frame, viewport, compact) {
@@ -564,10 +632,11 @@ fn measure_posters(
             .into());
         }
         let width = poster.width();
+        let width_dip = width as f32 / scale;
         let width_ok = if compact {
-            (48..=120).contains(&width)
+            (48. ..=120.).contains(&width_dip)
         } else {
-            (140..=156).contains(&width)
+            (140. ..=156.).contains(&width_dip)
         };
         if !width_ok {
             return Err(io::Error::other(format!(
@@ -575,12 +644,12 @@ fn measure_posters(
             ))
             .into());
         }
-        let caption_bottom = poster.bottom + 34;
+        let caption_bottom = poster.bottom + (34. * scale).round() as u32;
         let full = caption_bottom + 2 <= viewport.bottom;
         let caption = pixels::Region {
             area: 0,
             left: poster.left,
-            top: poster.bottom + 3,
+            top: poster.bottom + (3. * scale).round() as u32,
             right: poster.right,
             bottom: caption_bottom,
         };

@@ -161,7 +161,6 @@ impl MainView {
                                 .flex_none()
                                 .items_center()
                                 .gap(px(8.))
-                                .child(self.library_space_switcher(window, cx))
                                 .when(tab == LibraryTab::Playlists, |actions| {
                                     actions
                                         .child(self.local_playlist_toolbar(cx))

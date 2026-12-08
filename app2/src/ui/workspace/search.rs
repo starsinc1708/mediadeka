@@ -875,7 +875,7 @@ mod tests {
             MainView::new(window, cx, false, Some(true), Appearance::default())
         });
         window
-            .update(&mut context, |view, _, cx| {
+            .update(&mut context, |view, window, cx| {
                 let startup = view.state.begin(Intent::Startup);
                 assert!(view.state.finish(
                     &startup,
@@ -886,6 +886,7 @@ mod tests {
                         switch_issue: None,
                     })
                 ));
+                view.show_video_page(window, cx);
                 cx.notify();
             })
             .unwrap();
@@ -918,6 +919,17 @@ mod tests {
             assert!(matches!(view.workspace.routes.current(), Route::Search { query, .. } if query == "ordinary search"));
             assert!(!view.local_video.opening_or_open());
         }).unwrap();
+        window
+            .update(&mut context, |view, window, cx| {
+                view.show_video_page(window, cx);
+            })
+            .unwrap();
+        context.run_until_parked();
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), &context);
+        let button = visual
+            .debug_bounds("open-torrserver-video")
+            .unwrap()
+            .center();
         visual.simulate_click(button, gpui::Modifiers::default());
         window.update(&mut context, |view, _, cx| {
             assert!(view.workspace.search.torrserver_input);

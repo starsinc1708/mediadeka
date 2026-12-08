@@ -192,6 +192,7 @@ impl HomeUi {
             space: HomeSpace::All,
             modes: BTreeMap::new(),
             space_select: Select::new(20, cx)
+                .in_sidebar()
                 .with_menu_width(320.)
                 .with_trigger_width(184.),
             mode_select: Select::new(21, cx)
@@ -270,7 +271,6 @@ impl MainView {
             sources::HomeHeader {
                 home,
                 active: &active,
-                sources: &sources,
                 visible: &visible,
                 mode,
                 refreshing,

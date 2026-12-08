@@ -827,6 +827,7 @@ pub(in crate::ui) struct Select {
     order: isize,
     menu_width: f32,
     trigger_width: Option<f32>,
+    sidebar: bool,
     cursor: Option<usize>,
     return_focus: Option<FocusHandle>,
     #[cfg(feature = "capture")]
@@ -851,6 +852,7 @@ impl Select {
             order,
             menu_width: 240.,
             trigger_width: None,
+            sidebar: false,
             cursor: None,
             return_focus: None,
             #[cfg(feature = "capture")]
@@ -869,6 +871,11 @@ impl Select {
     /// label, so neighbouring commands do not shift.
     pub(in crate::ui) fn with_trigger_width(mut self, width: f32) -> Self {
         self.trigger_width = Some(width);
+        self
+    }
+
+    pub(in crate::ui) fn in_sidebar(mut self) -> Self {
+        self.sidebar = true;
         self
     }
 
@@ -982,16 +989,38 @@ impl Select {
             .count();
         let display = label.display.unwrap_or_else(|| label.value.clone());
         let name = format!("{} · {}", label.label, label.value);
-        let trigger = select_trigger_with_display(
-            label.trigger,
-            name,
-            display,
-            self.order,
-            opened,
-            material,
-            cx,
-        );
-        let trigger = if let Some(width) = self.trigger_width {
+        let geometry = crate::ui::fluid_glass::Geometry::for_window(window);
+        let rail = geometry.rail();
+        let compact = self.sidebar && geometry.compact();
+        let trigger = if compact {
+            ControlVariant::SelectTrigger.paint(
+                button(label.trigger, name.clone(), self.order)
+                    .aria_expanded(opened)
+                    .size(px(tokens::size::SM))
+                    .justify_center()
+                    .tooltip(guise::tooltip(name))
+                    .child(Icon::new(IconName::Library).pixel_size(px(18.))),
+                material,
+                ControlState {
+                    expanded: opened,
+                    ..Default::default()
+                },
+            )
+        } else {
+            select_trigger_with_display(
+                label.trigger,
+                name,
+                display,
+                self.order,
+                opened,
+                material,
+                cx,
+            )
+        };
+        let trigger = if self.sidebar && !compact {
+            let width = (rail - 2. * space::LG).max(tokens::size::SM);
+            trigger.w(px(width)).min_w_0()
+        } else if !compact && let Some(width) = self.trigger_width {
             trigger.w(px(width)).min_w(px(width)).justify_start()
         } else {
             trigger
@@ -1113,7 +1142,7 @@ impl Select {
                                     picker.cursor = Some(next);
                                 }
                             }
-                            "enter"
+                            "enter" | "space"
                                 if picker.menu.is_focused(window)
                                     && enabled.get(cursor) == Some(&true) =>
                             {

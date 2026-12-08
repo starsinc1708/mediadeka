@@ -1,13 +1,28 @@
-use std::sync::atomic::AtomicBool;
+use std::{
+    collections::HashSet,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::providers::{
     Credentials, ErrorKind, Profile, ProviderError,
-    transport::{agent, check_cancelled, fetch, invalid_response},
+    transport::{Flight, agent, check_cancelled, fetch, invalid_response},
 };
 
 use super::{PROVIDER, api_endpoint, auth::confirm_profile, get, numeric_id};
+
+#[cfg(all(test, windows))]
+mod tests;
+
+static LIKED_LIST: Flight<LikedListKey, Arc<HashSet<String>>> = Flight::new();
+
+#[derive(Clone, Eq, PartialEq)]
+struct LikedListKey {
+    profile: String,
+    grant: [u8; 32],
+}
 
 pub(in crate::providers) fn contains(
     credentials: &Credentials,
@@ -23,19 +38,29 @@ pub(in crate::providers) fn contains(
         return Err(invalid_response(PROVIDER));
     };
     check_cancelled(cancelled)?;
-    let data = get(
-        &agent(),
-        &format!("/users/{user}/likes/tracks"),
-        access_token,
-        Some(cancelled),
-    )?;
-    let tracks = data["result"]["library"]["tracks"]
-        .as_array()
-        .ok_or_else(|| invalid_response(PROVIDER))?;
+    let key = LikedListKey {
+        profile: user.clone(),
+        grant: Sha256::digest(access_token.as_bytes()).into(),
+    };
+    let tracks = LIKED_LIST.run(&key, Some(cancelled), || {
+        let data = get(
+            &agent(),
+            &format!("/users/{user}/likes/tracks"),
+            access_token,
+            Some(cancelled),
+        )?;
+        check_cancelled(cancelled)?;
+        let tracks = data["result"]["library"]["tracks"]
+            .as_array()
+            .ok_or_else(|| invalid_response(PROVIDER))?
+            .iter()
+            .filter_map(|track| numeric_id(&track["id"]))
+            .collect();
+        Ok(Arc::new(tracks))
+    })?;
+    check_cancelled(cancelled)?;
     let id = crate::model::reference::yandex_track_id(id);
-    Ok(tracks
-        .iter()
-        .any(|track| numeric_id(&track["id"]).as_deref() == Some(id)))
+    Ok(tracks.contains(id))
 }
 
 pub(in crate::providers) fn set(

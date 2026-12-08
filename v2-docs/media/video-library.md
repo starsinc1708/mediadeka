@@ -31,6 +31,7 @@ related:
   - gui.future-surfaces-ux
   - cache.architecture
 used_by:
+  - gui.navigation
   - gui.future-surfaces-ux
 ---
 

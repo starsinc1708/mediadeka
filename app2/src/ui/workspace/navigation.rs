@@ -6,14 +6,14 @@ use gpui::{
     Context, Div, FontWeight, Role, Stateful, Window, WindowControlArea, accesskit::Toggled, div,
     prelude::*, px, rgb,
 };
-use guise::Icon;
+use guise::{Icon, IconName};
 
 use crate::{
     state::HomeView,
     ui::{
         MainView,
         assets::mark,
-        components::{Activate, button, fluid_selection_marker},
+        components::{Activate, button, fluid_selection_marker, paint_section_tab},
         design_system::controls::{ControlState, ControlVariant},
         fluid_glass::tokens::{self as fluid, radius, space, text},
     },
@@ -24,7 +24,7 @@ use crate::ui::theme::playlist::metrics::{CONTROL, CONTROL_SMALL, GAP, NAV_INSET
 #[cfg(feature = "capture")]
 use crate::ui::theme::playlist::metrics::{NAV_COMPACT, NAV_WIDTH};
 pub(super) use layout::SidebarLayout;
-use layout::{Destination, PRIMARY, SETTINGS, VIDEO};
+use layout::{Destination, PRIMARY, SETTINGS};
 
 const FULL_NAV_TOP_PADDING: f32 = 14.;
 const FULL_NAV_LINK_MARGIN: f32 = 20.;
@@ -102,6 +102,8 @@ impl MainView {
         let workspace = self.workspace_layout(window);
         let inset = crate::ui::fluid_glass::Geometry::for_window(window).inset();
         let mut top = inset + layout.titlebar_height();
+        top += fluid::size::SM + space::SM;
+        top += fluid::size::SM + space::SM;
         if layout == SidebarLayout::Full {
             top += FULL_NAV_TOP_PADDING + FULL_NAV_LINK_MARGIN;
         }
@@ -123,6 +125,7 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let compact = layout.compact;
+        let video = self.workspace.routes.video_section();
         let sidebar = if self.has_full_fluid_navigation(layout, window) {
             SidebarLayout::Full
         } else if self.has_pins()
@@ -161,7 +164,9 @@ impl MainView {
                         .child("Mediadeka"),
                 )
             });
-        let pinned = self.pinned_group(compact, !dense, cx);
+        let pinned = (!video)
+            .then(|| self.pinned_group(compact, !dense, cx))
+            .flatten();
         div()
             .id("home-navigation")
             .accessibility_id("home-navigation")
@@ -176,77 +181,232 @@ impl MainView {
             .pr(px(trailing_inset))
             .when(full, |nav| nav.pt(px(FULL_NAV_TOP_PADDING)))
             .child(brand)
-            .child(
-                div()
-                    .relative()
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .gap(px(sidebar.gap()))
-                    .when(full, |links| links.mt(px(FULL_NAV_LINK_MARGIN)))
-                    .children(self.sidebar_highlight(sidebar, window, cx))
-                    .children(PRIMARY.into_iter().enumerate().map(|(index, link)| {
-                        self.music_nav_link(link, 12 + index as isize, compact, sidebar, cx)
-                    }))
-                    .when(full, |links| {
-                        links
-                            .child(section_label(crate::tr!("navigation.library")))
-                            .child(
-                                div()
-                                    .id("studio-library-links")
-                                    .role(Role::Group)
-                                    .aria_label(crate::tr!("navigation.library"))
-                                    .tab_index(15)
-                                    .tab_group()
-                                    .tab_stop(false)
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(sidebar.gap()))
-                                    .children(sidebar.library().iter().copied().enumerate().map(
-                                        |(index, link)| {
-                                            self.music_nav_link(
-                                                link,
-                                                index as isize,
-                                                compact,
-                                                sidebar,
-                                                cx,
-                                            )
-                                        },
-                                    )),
-                            )
-                    })
-                    .when(!full, |links| {
-                        links.child(library_separator(compact, sidebar)).children(
-                            sidebar
-                                .library()
-                                .iter()
-                                .copied()
-                                .enumerate()
-                                .map(|(index, link)| {
+            .child(self.global_section_tabs(compact, cx))
+            .when(!video, |nav| {
+                nav.child(
+                    div()
+                        .h(px(fluid::size::SM))
+                        .flex_none()
+                        .mt(px(space::SM))
+                        .mb(px(space::SM))
+                        .children(self.sidebar_space_switcher(home, compact, window, cx)),
+                )
+            })
+            .when(video, |nav| {
+                nav.child(
+                    self.video_sidebar(
+                        compact,
+                        if compact {
+                            fluid::NAV_DENSE_ROW
+                        } else {
+                            sidebar.row()
+                        },
+                        if compact {
+                            fluid::NAV_DENSE_GAP
+                        } else {
+                            sidebar.gap()
+                        },
+                        cx,
+                    )
+                    .mt(px(space::SM))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll(),
+                )
+            })
+            .when(!video, |nav| {
+                nav.child(
+                    div()
+                        .id("music-navigation-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .relative()
+                                .flex_none()
+                                .flex()
+                                .flex_col()
+                                .gap(px(sidebar.gap()))
+                                .when(full, |links| links.mt(px(FULL_NAV_LINK_MARGIN)))
+                                .children(self.sidebar_highlight(sidebar, window, cx))
+                                .children(PRIMARY.into_iter().enumerate().map(|(index, link)| {
                                     self.music_nav_link(
                                         link,
-                                        15 + index as isize,
+                                        12 + index as isize,
                                         compact,
                                         sidebar,
                                         cx,
                                     )
+                                }))
+                                .when(full, |links| {
+                                    links
+                                        .child(section_label(crate::tr!("navigation.library")))
+                                        .child(
+                                            div()
+                                                .id("studio-library-links")
+                                                .role(Role::Group)
+                                                .aria_label(crate::tr!("navigation.library"))
+                                                .tab_index(15)
+                                                .tab_group()
+                                                .tab_stop(false)
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(sidebar.gap()))
+                                                .children(
+                                                    sidebar
+                                                        .library()
+                                                        .iter()
+                                                        .copied()
+                                                        .enumerate()
+                                                        .map(|(index, link)| {
+                                                            self.music_nav_link(
+                                                                link,
+                                                                index as isize,
+                                                                compact,
+                                                                sidebar,
+                                                                cx,
+                                                            )
+                                                        }),
+                                                ),
+                                        )
+                                })
+                                .when(!full, |links| {
+                                    links.child(library_separator(compact, sidebar)).children(
+                                        sidebar.library().iter().copied().enumerate().map(
+                                            |(index, link)| {
+                                                self.music_nav_link(
+                                                    link,
+                                                    15 + index as isize,
+                                                    compact,
+                                                    sidebar,
+                                                    cx,
+                                                )
+                                            },
+                                        ),
+                                    )
                                 }),
                         )
-                    })
-                    .when(full, |links| {
-                        links.child(section_label(crate::tr!("navigation.video")))
-                    })
-                    .child(self.music_nav_link(VIDEO, 24, compact, sidebar, cx)),
-            )
-            .when_some(pinned, |nav, pinned| nav.child(pinned))
-            .when(!self.has_pins(), |nav| nav.child(div().flex_1().min_h_0()))
-            .when(full && home.is_some(), |nav| {
-                nav.child(section_label(crate::tr!("navigation.connections")))
+                        .when_some(pinned, |nav, pinned| nav.child(pinned))
+                        .when(!self.has_pins(), |nav| nav.child(div().flex_1().min_h_0()))
+                        .when(full && home.is_some(), |nav| {
+                            nav.child(section_label(crate::tr!("navigation.connections")))
+                        })
+                        .child(self.accounts_card(home, compact, cx)),
+                )
             })
-            .child(self.accounts_card(home, compact, cx))
             .child(div().h(px(GAP)).flex_none())
             .child(self.music_nav_link(SETTINGS, 19, compact, sidebar, cx))
             .pb(px(if dense { GAP } else { outer_inset }))
+    }
+
+    fn global_section_tabs(&self, compact: bool, cx: &Context<Self>) -> Stateful<Div> {
+        let video = self.workspace.routes.video_section();
+        let material = self.glass_controls(cx);
+        div()
+            .id("app-sections")
+            .role(Role::TabList)
+            .aria_label(crate::tr!("navigation.sections"))
+            .h(px(fluid::size::SM))
+            .flex_none()
+            .flex()
+            .gap(px(space::XS))
+            .children(
+                [
+                    (
+                        "app-section-music",
+                        crate::tr!("navigation.music"),
+                        IconName::Music2,
+                        false,
+                    ),
+                    (
+                        "app-section-video",
+                        crate::tr!("navigation.video"),
+                        IconName::Video,
+                        true,
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(index, (id, label, glyph, target_video))| {
+                    let selected = video == target_video;
+                    paint_section_tab(
+                        button(id, label, 6 + index as isize)
+                            .role(Role::Tab)
+                            .aria_selected(selected)
+                            .h_full()
+                            .flex_1()
+                            .min_w_0()
+                            .justify_center()
+                            .gap(px(space::XS))
+                            .when(compact, |tab| tab.tooltip(guise::tooltip(label))),
+                        material,
+                        selected,
+                    )
+                    .child(Icon::new(glyph).pixel_size(px(16.)))
+                    .when(!compact, |tab| tab.child(label))
+                    .on_activate(cx.listener(move |view, _, window, cx| {
+                        if view.is_settings_login() || view.disconnecting() {
+                            return;
+                        }
+                        if target_video {
+                            if view.music_page() != Page::Video {
+                                view.show_video_page(window, cx);
+                            }
+                        } else if view.workspace.routes.video_section() {
+                            view.remember_page_state(cx);
+                            view.workspace.routes.resume_music();
+                            view.show_route(window, cx);
+                        }
+                    }))
+                }),
+            )
+    }
+
+    fn sidebar_space_switcher(
+        &self,
+        home: Option<&HomeView>,
+        compact: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        if self.music_page() == Page::Home
+            && let Some(home) = home
+        {
+            return Some(self.home_sidebar_space_switcher(home, window, cx));
+        }
+        if self.music_page().library_tab().is_some() {
+            return Some(self.library_space_switcher(window, cx).into_any_element());
+        }
+        if self.is_settings_login() || self.disconnecting() {
+            return None;
+        }
+        Some(
+            ControlVariant::TextAction
+                .paint(
+                    button("open-space-switcher", crate::tr!("space.label"), 10)
+                        .debug_selector(|| "open-space-switcher".into())
+                        .h(px(fluid::size::SM))
+                        .gap(px(space::XS))
+                        .rounded(px(radius::CONTROL))
+                        .when(compact, |control| {
+                            control
+                                .size(px(fluid::size::SM))
+                                .justify_center()
+                                .tooltip(guise::tooltip(crate::tr!("space.label")))
+                        })
+                        .child(Icon::new(IconName::Library).pixel_size(px(18.)))
+                        .when(!compact, |control| control.child(crate::tr!("space.label"))),
+                    self.glass_controls(cx),
+                    Default::default(),
+                )
+                .on_activate(cx.listener(|view, _, window, cx| {
+                    view.open_space_switcher(window, cx);
+                }))
+                .into_any_element(),
+        )
     }
 
     fn sidebar_highlight(

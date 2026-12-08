@@ -12,6 +12,25 @@ use crate::{
 };
 
 impl MainView {
+    #[cfg(feature = "capture")]
+    pub fn reveal_lyrics_typography_for_capture(
+        &self,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(bounds) = window.rendered_span(0x4c59524943535459) else {
+            return false;
+        };
+        let target = if window.viewport_size().height < px(500.) {
+            84.
+        } else {
+            140.
+        };
+        let scroll = bounds.top() - px(target) - self.scroll.offset().y;
+        self.set_home_scroll_offset_for_capture(f32::from(scroll), cx);
+        true
+    }
+
     pub(super) fn lyrics_typography_settings(
         &self,
         interactive: bool,
@@ -104,9 +123,9 @@ impl MainView {
                 })
             });
 
-        div()
+        let section = div()
             .id("settings-lyrics-controls")
-            .tab_index(699)
+            .tab_index(1_090)
             .tab_group()
             .tab_stop(false)
             .flex()
@@ -120,7 +139,17 @@ impl MainView {
                     .text_size(px(18.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(crate::tr!("settings.lyrics.title")),
+            );
+        #[cfg(feature = "capture")]
+        let section = section.relative().child(
+            gpui::canvas(
+                |_, _, _| (),
+                |bounds, (), window, _| window.with_paint_span(0x4c59524943535459, bounds, |_| {}),
             )
+            .absolute()
+            .size_full(),
+        );
+        section
             .child(
                 choice_group(
                     "settings-lyrics-font",

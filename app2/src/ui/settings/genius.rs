@@ -33,7 +33,7 @@ impl GeniusSettings {
                 .placeholder(crate::tr!("settings.genius.token-placeholder"))
                 .password(true)
                 .max_length(2_000)
-                .tab_order(720)
+                .tab_order(80)
         });
         Self {
             token,
@@ -163,7 +163,7 @@ impl MainView {
                                         .variant(Variant::Default),
                                         glass,
                                     )
-                                    .tab_order(721)
+                                    .tab_order(81)
                                     .disabled(!interactive || busy)
                                     .on_click(cx.listener(|view, _, _, cx| {
                                         view.submit_genius_settings(cx);
@@ -181,7 +181,7 @@ impl MainView {
                                             .variant(Variant::Default),
                                             glass,
                                         )
-                                        .tab_order(722)
+                                        .tab_order(82)
                                         .disabled(!interactive || busy)
                                         .on_click(cx.listener(|view, _, _, cx| {
                                             view.genius_settings.token.update(cx, |input, cx| {
@@ -214,7 +214,7 @@ impl MainView {
                                     .variant(Variant::Default),
                                     glass,
                                 )
-                                .tab_order(720)
+                                .tab_order(80)
                                 .disabled(!interactive || busy)
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.load_genius_settings(cx);
