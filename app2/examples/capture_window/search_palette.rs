@@ -208,6 +208,25 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
             io::Error::other(format!("Выбрана {selected} строка палитры вместо одной")).into(),
         );
     }
+    let status = status_node(&tree)
+        .ok_or_else(|| io::Error::other("Палитра не объявила live-статус выбранной строки"))?;
+    let row_count = results["rows"].as_array().map_or(0, Vec::len);
+    let selected_title = results["rows"]
+        .as_array()
+        .and_then(|rows| rows.get(2))
+        .and_then(|row| row["title"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    let status_label = status["aria"]["label"].as_str().unwrap_or_default();
+    if selected_title.is_empty()
+        || !status_label.contains(&selected_title)
+        || !status_label.contains(&row_count.to_string())
+    {
+        return Err(io::Error::other(format!(
+            "Live-статус палитры не совпал с выбранной строкой: {status}"
+        ))
+        .into());
+    }
     for pair in moves.windows(2) {
         let step = pair[1]["top"].as_u64().unwrap_or(0) as i64
             - pair[0]["top"].as_u64().unwrap_or(0) as i64;
@@ -247,6 +266,7 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
         "groups": groups,
         "rows": results["rows"],
         "a11y_rows": options.len(),
+        "a11y_status": status,
         "selection": moves,
         "escape": { "focused": focused(window, cx)?, "state": after },
     });
@@ -266,6 +286,18 @@ fn press(raw: AnyWindowHandle, key: &str, cx: &mut AsyncApp) -> gpui::Result<()>
         window.draw(cx).clear(cx);
     })?;
     Ok(())
+}
+
+fn status_node(tree: &Value) -> Option<Value> {
+    tree["nodes"]
+        .as_object()?
+        .values()
+        .find(|node| {
+            node["element_id"]
+                .as_str()
+                .is_some_and(|id| id.contains("workspace-search-palette-status"))
+        })
+        .cloned()
 }
 
 fn option_nodes(tree: &Value) -> Vec<Value> {

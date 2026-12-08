@@ -607,6 +607,29 @@ impl MainView {
                     .child(crate::tr!("search.palette-hint")),
             );
         }
+        if let Some(index) = palette.highlighted
+            && let Some(row) = palette.rows.get(index)
+        {
+            let label = crate::trf!(
+                "search.palette-selected",
+                title = row.title.as_str(),
+                index = index + 1,
+                total = palette.rows.len()
+            );
+            list = list.child(
+                div()
+                    .id("workspace-search-palette-status")
+                    .accessibility_id("workspace-search-palette-status")
+                    .role(Role::Status)
+                    .aria_label(label.clone())
+                    .flex_none()
+                    .px(px(space::SM))
+                    .pt(px(space::XS))
+                    .text_size(px(text::CAPTION))
+                    .text_color(secondary())
+                    .child(label),
+            );
+        }
         let panel = div()
             .id("workspace-search-palette-panel")
             .accessibility_id("workspace-search-palette-panel")
