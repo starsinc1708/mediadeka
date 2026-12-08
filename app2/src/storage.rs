@@ -259,6 +259,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[history::SPACE_INDEX_MIGRATION],
     &[local_search::MIGRATION],
     &[crate::video::MIGRATION],
+    &[local_search::METADATA_MIGRATION],
 ];
 
 #[derive(Clone, Debug)]

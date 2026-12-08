@@ -77,8 +77,7 @@ fn local_library_ordering_and_lookup_use_declared_indexes() {
          ORDER BY added, playlist_id, ordinal",
     );
     assert!(
-        ranked.contains("local_playlist_track_added")
-            || ranked.contains("local_playlist_track_path"),
+        ranked.contains("local_playlist_track_canonical"),
         "{ranked}"
     );
     let lookup = plan(
@@ -86,7 +85,11 @@ fn local_library_ordering_and_lookup_use_declared_indexes() {
         "SELECT path, playlist_id FROM local_playlist_track
          WHERE path = 'C:/music/one.flac' ORDER BY added, playlist_id, ordinal LIMIT 1",
     );
-    assert!(lookup.contains("local_playlist_track_path"), "{lookup}");
+    assert!(
+        lookup.contains("local_playlist_track_canonical"),
+        "{lookup}"
+    );
+    assert!(!lookup.contains("TEMP B-TREE"), "{lookup}");
 }
 
 #[test]
