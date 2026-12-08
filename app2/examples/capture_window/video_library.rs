@@ -143,30 +143,29 @@ async fn capture(scene: Scene, mode: Mode, output: &Path, cx: &mut AsyncApp) -> 
                 cx,
             )
             .await?;
-            shot(raw, scene, Some(&directory.join("video-empty.png")), cx)?;
             let empty = render_image(raw, scene, cx)?;
+            empty.save(directory.join("video-empty.png"))?;
             let viewport = library_viewport(window, scale, cx)?;
             let ink = pixels::ink_count(&empty, viewport, 140);
-            let posters = poster_regions(
-                &empty,
-                pixels::Region {
-                    area: 0,
-                    left: 0,
-                    top: 0,
-                    right: empty.width() - 1,
-                    bottom: empty.height() - 1,
-                },
-                false,
-            );
             if ink < 200 {
                 return Err(io::Error::other(format!(
                     "Пустое состояние «Видео» не нарисовало текст: {ink} пикселей в {viewport:?}"
                 ))
                 .into());
             }
-            if !posters.is_empty() {
+            let tree =
+                super::sound::accessibility(raw, &directory.join("video-empty-a11y.json"), cx)?;
+            if !card_nodes(&tree).is_empty()
+                || !state["error"].is_null()
+                || state["title_open"] != json!(false)
+                || state["movies"] != json!([])
+                || state["series"] != json!([])
+                || state["folders"] != json!([])
+                || state["continue"] != json!(0)
+                || state["history"] != json!(0)
+            {
                 return Err(io::Error::other(format!(
-                    "В пустой медиатеке появились карточки: {posters:?}"
+                    "Пустая медиатека показала карточки или неверное состояние: {state}"
                 ))
                 .into());
             }

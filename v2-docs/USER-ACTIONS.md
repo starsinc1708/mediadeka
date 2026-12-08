@@ -610,7 +610,7 @@ TIM-158, TIM-159, TIM-109 · **READY_FOR_VERIFICATION** · P2.
 какие устройства можно занять и отключить в отдельной сессии.
 Сборка для проверки уже интегрированного тракта:
 `dist/snapshot-f6a04a32/Mediadeka-0.2.1-preview-windows-x64/mediadeka.exe`,
-SHA-256 `04d2b130e8010633b66049d408e1a0d0770ec8d8d29c9defb0abcbbc20ec34af9`.
+SHA-256 `04d2b130e8010633b66049d408e1a0d0770ec8d8d29c9defb0acbbc20ec34af9`.
 
 В отдельном профиле на синтетическом PCM 44,1/48/96 кГц пройти
 Shared → Exclusive → BitPerfect. Зафиксировать фактический endpoint, режим
