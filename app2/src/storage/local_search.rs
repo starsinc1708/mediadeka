@@ -102,6 +102,8 @@ pub(in crate::storage) const METADATA_MIGRATION: &str =
     "DROP TRIGGER IF EXISTS local_track_search_after_insert;
 DROP TRIGGER IF EXISTS local_track_search_after_update;
 DROP TRIGGER IF EXISTS local_track_search_after_delete;
+CREATE INDEX local_playlist_track_canonical
+    ON local_playlist_track(path, added, playlist_id, ordinal);
 DELETE FROM local_track_search;
 DELETE FROM local_track_search_fuzzy;
 DELETE FROM local_track_search_doc;
@@ -580,6 +582,119 @@ mod tests {
                 })
                 .unwrap(),
             1
+        );
+        assert_eq!(
+            connection
+                .query_row("SELECT COUNT(*) FROM local_track_search_fuzzy", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn duplicate_path_metadata_follows_a_new_representative_and_ignores_removals() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        playlist(&store, 1, "One");
+        playlist(&store, 2, "Two");
+        let path = "C:/audio/repeated.flac";
+        track(&store, 1, 0, path, "Ёлка", "2026-12-02");
+        track(&store, 2, 0, path, "Яблоко", "2026-12-01");
+        assert_eq!(
+            titles(
+                store
+                    .local_library_fts_matches(&SearchQuery::parse("яблоко").unwrap(), 10)
+                    .unwrap()
+            ),
+            vec!["Яблоко".to_owned()]
+        );
+
+        store
+            .connect()
+            .unwrap()
+            .execute(
+                "UPDATE local_playlist_track SET added = '2026-11-30' WHERE playlist_id = 1",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            titles(
+                store
+                    .local_library_fts_matches(&SearchQuery::parse("елка").unwrap(), 10)
+                    .unwrap()
+            ),
+            vec!["Ёлка".to_owned()]
+        );
+        assert!(
+            titles(
+                store
+                    .local_library_fts_matches(&SearchQuery::parse("яблоко").unwrap(), 10)
+                    .unwrap()
+            )
+            .is_empty()
+        );
+
+        store
+            .connect()
+            .unwrap()
+            .execute("DELETE FROM local_playlist_track WHERE playlist_id = 2", [])
+            .unwrap();
+        assert_eq!(
+            titles(
+                store
+                    .local_library_fts_matches(&SearchQuery::parse("елка").unwrap(), 10)
+                    .unwrap()
+            ),
+            vec!["Ёлка".to_owned()]
+        );
+        let connection = store.connect().unwrap();
+        for table in [
+            "local_track_search_doc",
+            "local_track_search",
+            "local_track_search_fuzzy",
+        ] {
+            assert_eq!(
+                connection
+                    .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .unwrap(),
+                1,
+                "{table}"
+            );
+        }
+    }
+
+    #[test]
+    fn duplicate_paths_before_the_fts_migration_are_repaired() {
+        let directory = tempfile::tempdir().unwrap();
+        {
+            let store = Store::versioned_fixture(directory.path(), 65).unwrap();
+            playlist(&store, 1, "One");
+            playlist(&store, 2, "Two");
+            let path = "C:/audio/repeated.flac";
+            track(&store, 1, 0, path, "Ёлка", "2026-12-02");
+            track(&store, 2, 0, path, "Яблоко", "2026-12-01");
+        }
+
+        let store = Store::open(directory.path()).unwrap();
+        assert_eq!(
+            titles(
+                store
+                    .local_library_fts_matches(&SearchQuery::parse("яблоко").unwrap(), 10)
+                    .unwrap()
+            ),
+            vec!["Яблоко".to_owned()]
+        );
+        assert!(
+            titles(
+                store
+                    .local_library_fts_matches(&SearchQuery::parse("елка").unwrap(), 10)
+                    .unwrap()
+            )
+            .is_empty()
         );
     }
 

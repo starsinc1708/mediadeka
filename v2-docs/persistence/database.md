@@ -276,7 +276,7 @@ journal_mode = WAL;
 | 65 | `media.musicscope-scope` | индекс `listening_history(provider, profile_id, started DESC)` | implemented (TIM-67) |
 | 66 | `media.local-search` | FTS5 `local_track_search`, `local_track_search_fuzzy`, дедуплицирующая таблица `local_track_search_doc` и триггеры | implemented |
 | 67 | `media.video-library` | `video_source`, `video_title`, `video_external_id`, `video_season`, `video_episode`, `video_item`, `video_match`, `video_merge`, `video_playback_state`, `video_watch_event`, `video_collection`, `video_collection_item` | implemented |
-| 68 | `media.local-search` | пересборка `local_track_search_doc` и FTS, модель метаданных дублирующегося пути (TIM-181) | implemented |
+| 68 | `media.local-search` | пересборка `local_track_search_doc` и FTS, индекс `local_playlist_track_canonical`, модель метаданных дублирующегося пути (TIM-181) | implemented (wave G) |
 | 69–71 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
 | 72 | `media.personalization` | `listening_outbox` | proposed |
 | 73 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
@@ -311,11 +311,14 @@ identity, personalization и аудиоанализа сдвинуты на 69�
 
 FTS5 компилируется в bundled-сборке `libsqlite3-sys`
 (`SQLITE_ENABLE_FTS5` включён по умолчанию); миграция 66 наполняет индекс из
-`local_playlist_track` и держит его триггерами, поэтому код поиска
-переключается на `local_track_search` без изменения вызовов. Строка индекса
-адресуется `rowid` из `local_track_search_doc` (`path` — первичный ключ), а не
-поиском по `path`: удаление и обновление записи идут по `rowid`, поэтому
-массовый импорт не деградирует квадратично на дублях одного пути. Модель видео
+`local_playlist_track`, миграция 68 пересоздаёт триггеры и пересобирает индекс
+для модели метаданных представителя, поэтому код поиска переключается на
+`local_track_search` без изменения вызовов. Строка индекса адресуется `rowid`
+из `local_track_search_doc` (`path` — первичный ключ), а не поиском по `path`:
+удаление и обновление записи идут по `rowid`. Композитный индекс
+`local_playlist_track_canonical(path, added, playlist_id, ordinal)` выбирает
+представителя одним seek без временного B-tree, поэтому массовый импорт с
+дублями одного пути не деградирует квадратично. Модель видео
 реализована в `app2/src/video` (TIM-59); её таблицы и инварианты описаны в
 [видеомедиатеке](../media/video-library.md).
 `local_video_resume` не расширяется и не перестраивается: новый слой
