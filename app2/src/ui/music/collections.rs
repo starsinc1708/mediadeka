@@ -723,7 +723,7 @@ impl MainView {
         );
     }
 
-    pub(in crate::ui) fn fall_back_from_disconnected_space(
+    pub(in crate::ui) fn discard_disconnected_library_view(
         &mut self,
         key: &SpaceKey,
         cx: &mut Context<Self>,
@@ -733,6 +733,7 @@ impl MainView {
         {
             self.change_library_filters(|location| location.sources.clear(), cx);
         }
+        self.music.collections.space_scroll.remove(key);
     }
 
     fn play_local_album_track(&mut self, selected: &PlaylistTrack, cx: &mut Context<Self>) -> bool {

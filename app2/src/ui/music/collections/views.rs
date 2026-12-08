@@ -1153,6 +1153,103 @@ mod tests {
     }
 
     #[test]
+    fn back_after_reconnecting_does_not_restore_the_disconnected_profile_view() {
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut cx, |view, window, cx| {
+                let provider = ProviderId::Jellyfin;
+                let accounts = ["first", "second"].map(|id| AccountSummary {
+                    provider,
+                    profile: Profile {
+                        id: id.into(),
+                        name: id.into(),
+                    },
+                });
+                show_workspace_with_accounts(view, accounts.to_vec(), cx);
+                for (tab, account) in [LibraryTab::Albums, LibraryTab::Tracks]
+                    .into_iter()
+                    .zip(accounts.iter().rev())
+                {
+                    let scope = Scope::Provider {
+                        provider,
+                        profile: account.profile.id.clone(),
+                    };
+                    let key = SpaceKey::from_sources(std::slice::from_ref(&scope));
+                    let scroll = LibraryScroll {
+                        offset: ListOffset {
+                            item_ix: 7,
+                            offset_in_item: px(2.),
+                        },
+                        row: None,
+                    };
+                    view.remember_space_scroll(key, scroll.clone());
+                    view.workspace.routes.push(Route::Library(tab));
+                    view.workspace
+                        .routes
+                        .remember(PageState::Library(LibraryLocation {
+                            sources: vec![scope],
+                            query: account.profile.id.clone(),
+                            scroll,
+                            sort: LibrarySort::Title,
+                            downloaded: true,
+                            ready: true,
+                            ..Default::default()
+                        }));
+                }
+                view.workspace.routes.push(Route::Settings);
+
+                show_workspace_with_accounts(view, vec![accounts[1].clone()], cx);
+                view.discard_disconnected_space(provider, "first", cx);
+                let first = SpaceKey::from_sources(&[Scope::Provider {
+                    provider,
+                    profile: "first".into(),
+                }]);
+                let second = SpaceKey::from_sources(&[Scope::Provider {
+                    provider,
+                    profile: "second".into(),
+                }]);
+                assert!(!view.music.collections.space_scroll.contains_key(&first));
+                assert_eq!(
+                    view.music.collections.space_scroll[&second].offset.item_ix,
+                    7
+                );
+
+                show_workspace_with_accounts(view, accounts.into(), cx);
+                view.step_workspace_route(false, window, cx);
+                assert!(matches!(
+                    view.workspace.routes.current(),
+                    Route::Library(LibraryTab::Tracks)
+                ));
+                assert!(!view.space_view_ready());
+                let location = view.library_location(cx);
+                assert!(location.sources.is_empty());
+                assert_eq!(location.scroll.offset.item_ix, 0);
+                assert_eq!(SpaceView::from_location(&location), SpaceView::default());
+                view.capture_space_view(cx);
+                assert!(
+                    view.pending_space_view(&first, LibraryTab::Tracks)
+                        .is_none()
+                );
+
+                view.step_workspace_route(false, window, cx);
+                assert!(matches!(
+                    view.workspace.routes.current(),
+                    Route::Library(LibraryTab::Albums)
+                ));
+                let location = view.library_location(cx);
+                assert!(location.ready);
+                assert_eq!(location.sources, second.to_sources());
+                assert_eq!(location.query, "second");
+                assert_eq!(location.scroll.offset.item_ix, 7);
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn a_restored_space_selection_opens_the_last_library_source_once() {
         let mut cx = TestAppContext::single();
         let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {

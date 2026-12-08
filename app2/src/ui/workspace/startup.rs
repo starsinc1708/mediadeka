@@ -5,15 +5,13 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Task, Window};
 
 use crate::{
+    music::library::Scope,
     state::Intent,
     storage::{LocalChange, Store},
 };
 
 use super::super::connections::ConnectionWorker;
 use super::{LibraryTab, MainView, Route, SpaceKey, SpaceView};
-
-#[cfg(all(test, windows, feature = "capture"))]
-mod tests;
 
 #[derive(Clone)]
 struct PendingSpaceView {
@@ -51,55 +49,6 @@ pub(super) struct Startup {
 
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 const SHUTDOWN_LOCAL_GRACE: Duration = Duration::from_secs(7);
-
-#[cfg(test)]
-mod space_view_tests {
-    use super::*;
-
-    #[test]
-    fn the_latest_queued_or_in_flight_view_is_visible_by_key_and_tab() {
-        let mut startup = Startup::default();
-        let key = SpaceKey::all();
-        let tab = LibraryTab::Tracks;
-        let pending = |query| PendingSpaceView {
-            key: key.clone(),
-            tab,
-            payload: format!(r#"{{"query":"{query}"}}"#),
-        };
-        startup.pending_space_views.push(pending("writing"));
-        assert!(matches!(
-            startup.pending_write(),
-            Some(WorkspaceWrite::SpaceView(_))
-        ));
-        assert_eq!(
-            startup.pending_space_view(&key, tab).unwrap().query,
-            "writing"
-        );
-
-        startup.pending_space_views.push(pending("queued"));
-        assert_eq!(
-            startup.pending_space_view(&key, tab).unwrap().query,
-            "queued"
-        );
-        assert!(
-            startup
-                .pending_space_view(&key, LibraryTab::Albums)
-                .is_none()
-        );
-        let local = SpaceKey::from_sources(&[crate::music::library::Scope::Local]);
-        assert!(startup.pending_space_view(&local, tab).is_none());
-        assert!(matches!(
-            startup.pending_write(),
-            Some(WorkspaceWrite::SpaceView(_))
-        ));
-        assert_eq!(
-            startup.pending_space_view(&key, tab).unwrap().query,
-            "queued"
-        );
-        assert!(startup.pending_write().is_none());
-        assert!(startup.pending_space_view(&key, tab).is_none());
-    }
-}
 
 impl Startup {
     #[cfg(test)]
@@ -372,13 +321,14 @@ impl MainView {
         profile: &str,
         cx: &mut Context<Self>,
     ) {
-        let key = SpaceKey {
-            kind: crate::storage::SpaceKind::Profile,
-            provider: provider.as_str().to_owned(),
-            profile_id: profile.to_owned(),
+        let scope = Scope::Provider {
+            provider,
+            profile: profile.to_owned(),
         };
+        let key = SpaceKey::from_sources(std::slice::from_ref(&scope));
         self.workspace.startup.discard_space(&key);
-        self.fall_back_from_disconnected_space(&key, cx);
+        self.workspace.routes.discard_library_scope(&scope);
+        self.discard_disconnected_library_view(&key, cx);
     }
 
     #[cfg(test)]
@@ -635,5 +585,57 @@ impl MainView {
             cx.background_executor().timer(SHUTDOWN_GRACE).await;
             let _ = view.update(cx, |view, cx| view.finish_shutdown_grace(cx));
         }));
+    }
+}
+
+#[cfg(all(test, windows, feature = "capture"))]
+mod tests;
+
+#[cfg(test)]
+mod space_view_tests {
+    use super::*;
+
+    #[test]
+    fn the_latest_queued_or_in_flight_view_is_visible_by_key_and_tab() {
+        let mut startup = Startup::default();
+        let key = SpaceKey::all();
+        let tab = LibraryTab::Tracks;
+        let pending = |query| PendingSpaceView {
+            key: key.clone(),
+            tab,
+            payload: format!(r#"{{"query":"{query}"}}"#),
+        };
+        startup.pending_space_views.push(pending("writing"));
+        assert!(matches!(
+            startup.pending_write(),
+            Some(WorkspaceWrite::SpaceView(_))
+        ));
+        assert_eq!(
+            startup.pending_space_view(&key, tab).unwrap().query,
+            "writing"
+        );
+
+        startup.pending_space_views.push(pending("queued"));
+        assert_eq!(
+            startup.pending_space_view(&key, tab).unwrap().query,
+            "queued"
+        );
+        assert!(
+            startup
+                .pending_space_view(&key, LibraryTab::Albums)
+                .is_none()
+        );
+        let local = SpaceKey::from_sources(&[Scope::Local]);
+        assert!(startup.pending_space_view(&local, tab).is_none());
+        assert!(matches!(
+            startup.pending_write(),
+            Some(WorkspaceWrite::SpaceView(_))
+        ));
+        assert_eq!(
+            startup.pending_space_view(&key, tab).unwrap().query,
+            "queued"
+        );
+        assert!(startup.pending_write().is_none());
+        assert!(startup.pending_space_view(&key, tab).is_none());
     }
 }
