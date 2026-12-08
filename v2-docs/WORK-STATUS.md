@@ -83,7 +83,8 @@ accepted socket в blocking mode; delayed-header reproducer подтвердил
   `polish-final-settings-visible` на чистом `bc8c3e6d` прошёл три размера:
   PNG/tree содержат видимые формы и `capture_geometry`. Capture EXE SHA-256
   `d963643d895b0780902064510b42d77675823b4879602e422ca846d6ee80ca7b`;
-  независимая проверка последних шести form-пар назначена.
+  независимый QA APPROVED всех шести form-пар (два сервиса × три размера),
+  включая PasswordInput, маскирование, фокус и strict containment.
 - Production `polish-production-eefeac40`: реальный EXE, все перечисленные
   гостевые страницы, global return и resize 800×400; не только фикстуры.
   Отдельный `polish-release-smoke-eefeac40`: UIA Window, Windows close, exit 0.
@@ -98,7 +99,8 @@ Rust 1.100.0, release, только `embedded-dxbc`, `working_tree_dirty=false`.
 Фактический стенд имеет RX 6600M, а не целевую RTX 3060; GPU/display
 performance на RTX не подтверждена.
 
-Следующие конечные действия: дождаться независимой сверки form capture,
+Локальная приёмка ограниченного пакета и source-review завершены; это не
+завершение всех трёх Polish-итераций. Следующее конечное действие —
 один интеграционный PR `wave/product-polish-1` с Windows/Linux/macOS CI;
 не считать его влитым или волну законченной до проверки GitHub. После merge
 пересобрать snapshot на merge SHA и повторить smoke.
