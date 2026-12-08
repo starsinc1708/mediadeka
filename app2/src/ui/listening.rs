@@ -7,7 +7,12 @@ use gpui::{
     AccessibleAction, ClickEvent, Context, Div, FocusHandle, FontWeight, Role, Stateful, Task,
     Window, WindowControlArea, div, point, prelude::*, px, rgb,
 };
+#[cfg(windows)]
+use gpui::{Pixels, Size, Subscription};
 use guise::{Icon, IconName};
+
+#[cfg(windows)]
+use super::workspace::{LibraryLocation, Route, SpaceView};
 
 use super::{
     MainView,
@@ -53,6 +58,8 @@ pub(super) struct Listening {
     tab_slide: Option<Slide>,
     artwork_motion: Option<HeroMotion>,
     reveal_frames: Option<Task<()>>,
+    #[cfg(windows)]
+    library_restore: Option<Subscription>,
     #[cfg(feature = "capture")]
     artwork_sample: Option<std::time::Duration>,
     #[cfg(feature = "capture")]
@@ -64,6 +71,15 @@ struct Session {
     previous_focus: Option<FocusHandle>,
     fullscreen_entered: bool,
     lyrics_requested: bool,
+    #[cfg(windows)]
+    library: Option<WindowedLibrary>,
+}
+
+#[cfg(windows)]
+struct WindowedLibrary {
+    selection: (u64, std::time::Instant),
+    location: LibraryLocation,
+    viewport: Size<Pixels>,
 }
 
 impl Listening {
@@ -76,6 +92,8 @@ impl Listening {
             tab_slide: None,
             artwork_motion: None,
             reveal_frames: None,
+            #[cfg(windows)]
+            library_restore: None,
             #[cfg(feature = "capture")]
             artwork_sample: None,
             #[cfg(feature = "capture")]
@@ -224,12 +242,27 @@ impl MainView {
                 Some(self.listening.tab_focus(mode).clone())
             }
             (Some(mode), None) => {
+                #[cfg(windows)]
+                self.listening.library_restore.take();
                 let fullscreen_entered = allow_fullscreen && !window.is_fullscreen();
+                #[cfg(windows)]
+                let library = (fullscreen_entered
+                    && matches!(
+                        self.workspace.routes.current(),
+                        Route::Library(_) | Route::SmartPlaylist(_)
+                    ))
+                .then(|| WindowedLibrary {
+                    selection: self.workspace.routes.selection(),
+                    location: self.library_location(cx),
+                    viewport: window.viewport_size(),
+                });
                 self.listening.session = Some(Session {
                     mode,
                     previous_focus: window.focused(cx),
                     fullscreen_entered,
                     lyrics_requested: lyrics,
+                    #[cfg(windows)]
+                    library,
                 });
                 if fullscreen_entered {
                     window.toggle_fullscreen();
@@ -238,6 +271,12 @@ impl MainView {
             }
             (None, _) => self.listening.session.take().map(|session| {
                 if session.fullscreen_entered && window.is_fullscreen() {
+                    #[cfg(windows)]
+                    if let Some(library) = session.library
+                        && library.viewport != window.viewport_size()
+                    {
+                        self.restore_library_after_fullscreen(library, window, cx);
+                    }
                     window.toggle_fullscreen();
                 }
                 session.previous_focus.unwrap_or_else(|| self.focus.clone())
@@ -263,6 +302,37 @@ impl MainView {
             window.focus(&focus, cx);
         }
         cx.notify();
+    }
+
+    #[cfg(windows)]
+    fn restore_library_after_fullscreen(
+        &mut self,
+        library: WindowedLibrary,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        self.listening.library_restore =
+            Some(cx.observe_window_bounds(window, move |view, window, cx| {
+                if std::time::Instant::now() > deadline
+                    || view.workspace.routes.selection() != library.selection
+                {
+                    view.listening.library_restore.take();
+                    return;
+                }
+                if window.is_fullscreen() || window.viewport_size() != library.viewport {
+                    return;
+                }
+                view.listening.library_restore.take();
+                let current = view.library_location(cx);
+                if current.sources == library.location.sources
+                    && SpaceView::from_location(&current)
+                        == SpaceView::from_location(&library.location)
+                {
+                    view.restore_library_scroll_on_layout(library.location.scroll.clone());
+                    cx.notify();
+                }
+            }));
     }
 
     #[cfg(feature = "capture")]

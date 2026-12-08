@@ -615,7 +615,7 @@ impl Playback {
     pub(crate) fn equalizer_output(&self) -> Option<AudioDevice> {
         if self.video_holds_audio
             || self.frame.renderer.is_some()
-            || self.playback_capabilities().equalizer == AudioSupport::Unavailable
+            || matches!(self.playback_mode(), Some(PlaybackMode::External(_)))
         {
             return None;
         }

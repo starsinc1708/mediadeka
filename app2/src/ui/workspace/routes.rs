@@ -473,6 +473,17 @@ impl Routes {
         self.history[self.position].state = state;
     }
 
+    pub(super) fn discard_library_scope(&mut self, scope: &Scope) {
+        for entry in &mut self.history {
+            if let PageState::Library(location) = &mut entry.state
+                && location.sources.contains(scope)
+            {
+                location.retain_current_sources(|source| source != scope);
+                SpaceView::default().apply(location);
+            }
+        }
+    }
+
     pub(in crate::ui) fn push(&mut self, route: Route) {
         if !self.current().same_destination(&route) {
             let inherited_sources = matches!(route, Route::Library(_))

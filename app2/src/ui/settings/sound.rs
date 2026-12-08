@@ -53,6 +53,10 @@ impl SoundSettings {
     pub(in crate::ui) fn is_saving(&self) -> bool {
         self.saving
     }
+
+    fn controls_enabled(&self) -> bool {
+        self.task.is_none() && self.pending.is_none()
+    }
 }
 
 enum Work {
@@ -156,7 +160,7 @@ impl MainView {
 
     pub(super) fn sound_settings(&self, interactive: bool, cx: &Context<Self>) -> Div {
         let settings = &self.sound_settings;
-        let enabled = interactive && settings.task.is_none() && settings.pending.is_none();
+        let enabled = interactive && settings.controls_enabled();
         let glass = self.glass_controls(cx);
         div()
             .flex()

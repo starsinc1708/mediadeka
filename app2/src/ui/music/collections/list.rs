@@ -384,6 +384,13 @@ impl Library {
 }
 
 impl MainView {
+    #[cfg(windows)]
+    pub(in crate::ui) fn restore_library_scroll_on_layout(&mut self, position: LibraryScroll) {
+        let library = &mut self.music.collections;
+        library.list.restoring_layout = true;
+        library.set_pending_scroll(position);
+    }
+
     fn library_scrolled(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.active_collection_tab().is_none() {
             return;
@@ -1589,6 +1596,15 @@ impl MainView {
 
     pub fn liked_viewport_for_capture(&self) -> gpui::Bounds<Pixels> {
         self.music.collections.list.state.viewport_bounds()
+    }
+
+    pub fn smart_column_top_for_capture(&self) -> Option<Pixels> {
+        self.music
+            .collections
+            .list
+            .state
+            .bounds_for_item(0)
+            .map(|header| header.bottom() - px(COLUMN_HEADER_HEIGHT))
     }
 
     pub fn library_scroll_bounds_for_capture(&self) -> (gpui::Bounds<Pixels>, f32, f32) {

@@ -79,7 +79,9 @@ impl MainView {
                 .then_some(place.offset);
                 self.open_playlist(target, cx);
             }
-            Route::Library(LibraryTab::Playlists) => self.refresh_local_playlists(cx),
+            Route::Library(LibraryTab::Playlists) | Route::SmartPlaylist(_) => {
+                self.refresh_local_playlists(cx);
+            }
             _ => {}
         }
     }

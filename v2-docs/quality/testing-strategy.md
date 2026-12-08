@@ -28,6 +28,7 @@ sources:
   - app2/examples/capture_window/silent_player/porcelain.rs
   - app2/examples/capture_window/silent_player/volume.rs
   - app2/examples/capture_window/settings.rs
+  - app2/src/ui/settings/language.rs
   - app2/examples/capture_window/settings/antislop.rs
   - app2/src/music/recommendations/antislop/tests.rs
   - app2/src/music/station/tests.rs
@@ -84,6 +85,7 @@ sources:
   - app2/src/ui/design_system/icons.rs
   - app2/src/ui/settings/appearance.rs
   - app2/src/ui/music/collections/views.rs
+  - app2/src/ui/workspace/startup.rs
   - scripts/Check-Desktop-Release.sh
 depends_on:
   - cache.architecture
@@ -283,6 +285,21 @@ PCM-файл без вывода звука на аудиоустройство.
 
 ## Язык настольного интерфейса
 
+- Нативный сценарий Windows `capture-window --settings-save <кадры>`
+  ([N01](native-scenarios.md#инвентаризация)) использует временный профиль
+  и SQLite-триггеры отказа записи языка и настроек интеграций. Сценарий
+  проверяет отдельные сообщения при невалидном ID и отказе БД и общий повтор
+  обеих подсистем. Одноразовый барьер `capture` удерживает повтор записи языка
+  до обращения к SQLite. Сценарий подтверждает запись нового ID интеграции
+  и снимает `settings-save-saving` без преждевременного `settings-save-saved`;
+  после снятия барьера проверяет приоритет оставшегося отказа. Если после
+  сбоя интеграций пользователь повторно отправляет уже сохранённый ID, этот
+  выбор заменяет предыдущую неудачную запись; общий Retry не меняет ID.
+  Второй процесс
+  открывает тот же временный профиль и проверяет английский интерфейс и
+  последний ID. Оба окна скрыты. Доказательства — PNG, дерево доступности
+  и проверки записанных значений в SQLite.
+
 - На Windows из `app2/` собрать
   `cargo build --locked --features capture --example capture-window`.
   Поместить `libmpv-2.dll` из настольной сборки рядом с `capture-window.exe`.
@@ -422,7 +439,11 @@ PCM-файл без вывода звука на аудиоустройство.
   `switching_library_space_keeps_current_track_and_queue` подтверждает, что
   смена источника медиатеки не меняет текущую запись и очередь;
   `an_unsettled_space_view_is_not_captured` — что вид не записывается до
-  завершения восстановления.
+  завершения восстановления. Сценарий Profile A → новый Profile B → Profile A
+  проверяет значения по умолчанию, возврат к ещё не записанному виду и
+  отбрасывание ответа предыдущего пространства. Тест очереди записи проверяет
+  приоритет нового ожидающего вида над выполняемой записью для того же ключа
+  и вкладки.
 - `storage::query_plan_tests` проверяет `EXPLAIN QUERY PLAN` горячих запросов,
   а также `foreign_keys=ON` и WAL. Репрезентативный сценарий на 10 000
   локальных треках запускается отдельно:

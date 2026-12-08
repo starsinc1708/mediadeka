@@ -256,3 +256,85 @@ fn local_library_hundred_thousand_tracks() {
     assert_eq!(tracks.len(), 100_000);
     assert!(!matches.is_empty());
 }
+
+#[test]
+#[ignore = "TIM-78 production saved search on 10k and 50k fixture tracks"]
+fn saved_search_ten_and_fifty_thousand_tracks() {
+    use std::{cell::Cell, env, process::Command, sync::atomic::AtomicBool, time::Instant};
+
+    const TEST: &str = "storage::query_plan_tests::saved_search_ten_and_fifty_thousand_tracks";
+    const CHILD: &str = "MEDIADEKA_SAVED_SEARCH_BENCH_CHILD";
+    let Some(profile) = env::var_os(CHILD) else {
+        let profile = tempfile::tempdir().unwrap();
+        let status = Command::new(env::current_exe().unwrap())
+            .args([TEST, "--exact", "--ignored", "--nocapture"])
+            .env(CHILD, profile.path())
+            .env(crate::profile::OVERRIDE, profile.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    };
+    assert_eq!(env::var_os(crate::profile::OVERRIDE), Some(profile));
+    let store = Store::open_default().unwrap();
+    let connection = store.connect().unwrap();
+    connection
+        .execute(
+            "INSERT INTO local_playlist (name) VALUES ('search bench')",
+            [],
+        )
+        .unwrap();
+    let mut seeded = 0;
+    let cancelled = AtomicBool::new(false);
+    for size in [10_000, 50_000] {
+        connection
+            .execute(
+                "WITH RECURSIVE ids(id) AS (
+                     SELECT ?1 + 1 UNION ALL SELECT id + 1 FROM ids WHERE id < ?2
+                 )
+                 INSERT INTO local_playlist_track
+                     (playlist_id, ordinal, path, title, artist, album, duration, added)
+                 SELECT 1, id, 'C:/fixture/' || id || '.flac',
+                        CASE WHEN id = 1 THEN 'Ёлка' ELSE 'Track ' || id END,
+                        'Artist ' || (id % 100), 'Album ' || (id % 500), 180, '2026-01-01'
+                 FROM ids",
+                [seeded, size],
+            )
+            .unwrap();
+        seeded = size;
+        assert_eq!(store.local_library_search_len().unwrap(), size as usize);
+        for (query, expect_results) in [
+            ("track 9999", Some(true)),
+            ("елка", Some(true)),
+            ("elka", Some(true)),
+            ("елкаа", None),
+            ("absent fixture title", Some(false)),
+        ] {
+            let mut samples = Vec::new();
+            for _ in 0..5 {
+                let start = Instant::now();
+                let local_batch = Cell::new(None);
+                crate::music::library::search_saved(
+                    crate::model::ObjectKind::Track,
+                    query,
+                    &cancelled,
+                    |batch| {
+                        assert!(batch.len() <= 30);
+                        assert!(
+                            local_batch
+                                .replace(Some((batch.len(), start.elapsed())))
+                                .is_none()
+                        );
+                    },
+                )
+                .unwrap();
+                let sample = local_batch.get().unwrap();
+                if let Some(expected) = expect_results {
+                    assert_eq!(sample.0 > 0, expected, "{size} records, {query}");
+                }
+                samples.push(sample);
+            }
+            eprintln!("saved-search {size} {query:?} (rows, time to local batch): {samples:?}");
+        }
+    }
+}

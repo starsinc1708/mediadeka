@@ -18,7 +18,8 @@ use crate::{
 
 pub(in crate::ui) struct Integrations {
     preferences: Preferences,
-    preferences_error: Option<PreferencesError>,
+    preferences_validation_error: Option<InvalidDiscordId>,
+    preferences_storage_error: Option<String>,
     preferences_task: Option<Task<()>>,
     pending_preferences: Option<Preferences>,
     saved: bool,
@@ -30,18 +31,9 @@ pub(in crate::ui) struct Integrations {
     _delivery_task: Task<()>,
 }
 
-enum PreferencesError {
+enum LoadPreferencesError {
     Validation(InvalidDiscordId),
     Storage(String),
-}
-
-impl PreferencesError {
-    fn message(&self) -> &str {
-        match self {
-            Self::Validation(error) => error.message(),
-            Self::Storage(error) => error,
-        }
-    }
 }
 
 impl Integrations {
@@ -59,7 +51,8 @@ impl Integrations {
         });
         let mut this = Self {
             preferences: Preferences::default(),
-            preferences_error: None,
+            preferences_validation_error: None,
+            preferences_storage_error: None,
             preferences_task: None,
             pending_preferences: None,
             saved: false,
@@ -77,6 +70,9 @@ impl Integrations {
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
+        if self.preferences_busy() || self.pending_preferences.is_some() {
+            return;
+        }
         self.initialized = false;
         self.saved = false;
         for row in &mut self.rows {
@@ -88,14 +84,15 @@ impl Integrations {
                     let store = Store::open_default();
                     let preferences = store
                         .as_ref()
-                        .map_err(|error| PreferencesError::Storage(error.to_string()))
+                        .map_err(|error| LoadPreferencesError::Storage(error.to_string()))
                         .and_then(|store| {
-                            let mut preferences = store
-                                .listening_preferences()
-                                .map_err(|error| PreferencesError::Storage(error.to_string()))?;
+                            let mut preferences =
+                                store.listening_preferences().map_err(|error| {
+                                    LoadPreferencesError::Storage(error.to_string())
+                                })?;
                             preferences
                                 .validate()
-                                .map_err(PreferencesError::Validation)?;
+                                .map_err(LoadPreferencesError::Validation)?;
                             Ok(preferences)
                         });
                     let accounts = Service::ALL.map(|service| {
@@ -113,9 +110,15 @@ impl Integrations {
                 match preferences {
                     Ok(preferences) => {
                         this.preferences = preferences;
-                        this.preferences_error = None;
+                        this.preferences_storage_error = None;
                     }
-                    Err(error) => this.preferences_error = Some(error),
+                    Err(LoadPreferencesError::Validation(error)) => {
+                        this.preferences_storage_error = None;
+                        this.preferences_validation_error = Some(error);
+                    }
+                    Err(LoadPreferencesError::Storage(error)) => {
+                        this.preferences_storage_error = Some(error);
+                    }
                 }
                 for (row, account) in this.rows.iter_mut().zip(accounts) {
                     match account {
@@ -152,7 +155,7 @@ impl Integrations {
     }
 
     pub(in crate::ui) fn save_failed(&self) -> bool {
-        matches!(self.preferences_error, Some(PreferencesError::Storage(_)))
+        self.preferences_storage_error.is_some()
     }
 
     pub(in crate::ui) fn saved(&self) -> bool {
@@ -163,20 +166,22 @@ impl Integrations {
         if self.preferences_busy() {
             return;
         }
-        let failed = self.save_failed();
         if let Some(preferences) = self.pending_preferences.clone() {
-            self.preferences_error = None;
-            self.set_preferences(preferences, cx);
-        } else if failed {
+            self.persist_preferences(preferences, cx);
+        } else if self.save_failed() {
             self.load(cx);
+            cx.notify();
         }
-        cx.notify();
     }
 
-    pub(in crate::ui) fn preferences_error(&self) -> Option<&str> {
-        self.preferences_error
+    pub(in crate::ui) fn preferences_validation_error(&self) -> Option<&'static str> {
+        self.preferences_validation_error
             .as_ref()
-            .map(PreferencesError::message)
+            .map(InvalidDiscordId::message)
+    }
+
+    pub(in crate::ui) fn preferences_storage_error(&self) -> Option<&str> {
+        self.preferences_storage_error.as_deref()
     }
 
     pub(in crate::ui) fn set_preferences(
@@ -187,15 +192,17 @@ impl Integrations {
         if self.preferences_busy() {
             return;
         }
-        self.preferences_error = preferences
-            .validate()
-            .err()
-            .map(PreferencesError::Validation);
-        if self.preferences_error.is_some() || self.preferences == preferences {
-            self.pending_preferences = None;
+        self.preferences_validation_error = preferences.validate().err();
+        if self.preferences_validation_error.is_some()
+            || (self.preferences == preferences && self.pending_preferences.is_none())
+        {
             cx.notify();
             return;
         }
+        self.persist_preferences(preferences, cx);
+    }
+
+    fn persist_preferences(&mut self, preferences: Preferences, cx: &mut Context<Self>) {
         self.pending_preferences = Some(preferences.clone());
         self.saved = false;
         self.preferences_task = Some(cx.spawn(async move |this, cx| {
@@ -213,12 +220,11 @@ impl Integrations {
                     Ok(saved) => {
                         this.preferences = saved;
                         this.pending_preferences = None;
+                        this.preferences_storage_error = None;
                         this.saved = true;
                         this.apply_preferences();
                     }
-                    Err(error) => {
-                        this.preferences_error = Some(PreferencesError::Storage(error.to_string()))
-                    }
+                    Err(error) => this.preferences_storage_error = Some(error.to_string()),
                 }
                 cx.notify();
             });

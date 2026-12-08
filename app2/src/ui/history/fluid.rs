@@ -180,15 +180,31 @@ impl MainView {
             .home_view()
             .into_iter()
             .flat_map(|(home, _)| &home.accounts);
-        let scopes: Vec<Option<Scope>> = [None, Some(Scope::Local)]
-            .into_iter()
-            .chain(accounts.map(|account| {
+        let scopes = [
+            (
+                None,
+                "history-space-all".to_owned(),
+                tr!("action.all").to_owned(),
+            ),
+            (
+                Some(Scope::Local),
+                "history-space-local".to_owned(),
+                tr!("library.on-computer").to_owned(),
+            ),
+        ]
+        .into_iter()
+        .chain(accounts.map(|account| {
+            let provider = account.provider;
+            let profile = &account.profile;
+            (
                 Some(Scope::Provider {
-                    provider: account.provider,
-                    profile: account.profile.id.clone(),
-                })
-            }))
-            .collect();
+                    provider,
+                    profile: profile.id.clone(),
+                }),
+                format!("history-space-{}-{}", provider.as_str(), profile.id),
+                format!("{} · {}", provider.display_name(), profile.name),
+            )
+        }));
         let controls = self.glass_controls(cx);
         let mut row = div()
             .id("history-space-filter")
@@ -199,17 +215,9 @@ impl MainView {
             .flex_wrap()
             .items_center()
             .gap(px(4.));
-        for (index, scope) in scopes.into_iter().enumerate() {
+        for (index, (scope, id, label)) in scopes.enumerate() {
             let active = selected == scope;
             let is_all = scope.is_none();
-            let id = match &scope {
-                None => "history-space-all".to_owned(),
-                Some(Scope::Local) => "history-space-local".to_owned(),
-                Some(Scope::Provider { provider, .. }) => {
-                    format!("history-space-{}", provider.as_str())
-                }
-            };
-            let label = history_scope_label(scope.as_ref());
             let target = scope;
             let mut choice = button(id, label.clone(), SPACE_FILTER_ORDER + index as isize)
                 .role(Role::CheckBox)
@@ -234,14 +242,6 @@ impl MainView {
             );
         }
         row.into_any_element()
-    }
-}
-
-fn history_scope_label(scope: Option<&Scope>) -> String {
-    match scope {
-        None => tr!("action.all").to_owned(),
-        Some(Scope::Local) => tr!("library.on-computer").to_owned(),
-        Some(Scope::Provider { provider, .. }) => provider.display_name().to_owned(),
     }
 }
 

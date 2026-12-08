@@ -140,9 +140,16 @@ impl MainView {
             .child(self.discord_settings(preferences, can_change_preferences, cx))
             .child(self.scrobbler_settings(Service::LastFm, interactive, cx))
             .child(self.scrobbler_settings(Service::ListenBrainz, interactive, cx))
-            .when_some(integrations.preferences_error(), |section, error| {
-                section.child(status("settings-integrations-error", error.to_owned()))
-            })
+            .when_some(
+                integrations.preferences_validation_error(),
+                |section, error| section.child(status("settings-discord-id-error", error)),
+            )
+            .when_some(
+                integrations.preferences_storage_error(),
+                |section, error| {
+                    section.child(status("settings-integrations-error", error.to_owned()))
+                },
+            )
     }
 
     fn discord_settings(
@@ -591,10 +598,18 @@ impl MainView {
         self.integrations.read(cx).preferences_busy()
     }
 
-    pub fn enter_discord_id_for_capture(&self, id: &str, cx: &mut Context<Self>) {
+    pub fn enter_discord_id_for_capture(
+        &self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.integration_controls
             .discord_id
-            .update(cx, |field, cx| field.set_text(id, cx));
+            .update(cx, |field, cx| {
+                field.focus(window, cx);
+                field.set_text(id, cx);
+            });
     }
 
     pub fn enter_scrobble_drafts_for_capture(&self, text: &str, cx: &mut Context<Self>) {

@@ -206,6 +206,7 @@ mod tests {
         assert_eq!(bypassed.bit_perfect, Available);
         assert_eq!(bypassed.dsp, Unavailable);
         assert_eq!(bypassed.equalizer, Unavailable);
+        assert!(playback.equalizer_output().is_some());
         assert_eq!(bypassed.crossfade, Unavailable);
         assert!(!playback.can_set_volume());
         assert_eq!(playback.output_mode, OutputMode::BitPerfect);
@@ -223,6 +224,7 @@ mod tests {
         assert_eq!(delegate.volume, Available);
         assert_eq!(delegate.fft, Unavailable);
         assert_eq!(delegate.equalizer, Unavailable);
+        assert!(playback.equalizer_output().is_none());
         assert_eq!(delegate.device_selection, Unavailable);
         assert_eq!(delegate.lossless, Unknown);
         assert!(!playback.can_select_device());
@@ -230,6 +232,7 @@ mod tests {
 
         playback.apply_output_mode(OutputMode::BitPerfect);
         assert!(!playback.bit_perfect());
+        assert!(playback.equalizer_output().is_none());
         assert!(playback.can_set_volume());
         playback.apply_output_mode(OutputMode::Shared);
 
@@ -237,6 +240,7 @@ mod tests {
             volume: false,
         }));
         assert_eq!(playback.playback_capabilities().volume, Unavailable);
+        assert!(playback.equalizer_output().is_none());
         assert!(playback.can_select_device());
         assert!(!playback.can_set_volume());
 
@@ -245,5 +249,8 @@ mod tests {
             playback.playback_capabilities(),
             PlaybackCapabilities::default()
         );
+        assert!(playback.equalizer_output().is_some());
+        playback.frame.renderer = Some("dlna:renderer".into());
+        assert!(playback.equalizer_output().is_none());
     }
 }

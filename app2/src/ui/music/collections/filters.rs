@@ -228,6 +228,15 @@ impl MainView {
         change: impl FnOnce(&mut LibraryLocation),
         cx: &mut Context<Self>,
     ) {
+        self.change_library_view(change, None, cx);
+    }
+
+    pub(super) fn change_library_view(
+        &mut self,
+        change: impl FnOnce(&mut LibraryLocation),
+        explicit_view: Option<SpaceView>,
+        cx: &mut Context<Self>,
+    ) {
         let tab = self.music_page().library_tab();
         let was_ready = self.music.collections.space_ready;
         let before = tab.map(|tab| {
@@ -259,14 +268,18 @@ impl MainView {
             self.persist_space_selection(key.clone());
             self.restore_space_scroll(&key);
             self.persist_workspace_route(cx);
+        }
+        if let Some(view) = explicit_view {
+            self.music.collections.space_restore = None;
+            self.set_space_view(view, cx);
+            self.music.collections.space_ready = true;
+        } else if key_changed && let Some(tab) = tab {
+            self.request_space_view_restore(tab, cx);
         } else {
             self.music.collections.space_ready = true;
         }
         self.rebuild_active_library(cx);
         self.reset_list_prefetch(cx);
-        if key_changed && let Some(tab) = tab {
-            self.request_space_view_restore(tab, cx);
-        }
         cx.notify();
     }
 
