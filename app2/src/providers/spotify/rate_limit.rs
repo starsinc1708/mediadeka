@@ -15,6 +15,7 @@ use super::PROVIDER;
 use transport::{current_priority, display_delay, retry_delay, with_budget};
 
 const CODE_RETRY_WINDOW: Duration = Duration::from_secs(60);
+const ERROR_BODY_LIMIT: u64 = 64 * 1024;
 
 pub(super) static ACCOUNTS: Cooldown = Cooldown::new();
 pub(super) static FEED: Cooldown = Cooldown::new();
@@ -90,6 +91,7 @@ struct Limit {
     status: StatusCode,
     observed: Instant,
     delay: Duration,
+    quota_exceeded: bool,
 }
 
 impl Limit {
@@ -98,6 +100,12 @@ impl Limit {
     }
 
     fn error(&self) -> ProviderError {
+        if self.quota_exceeded {
+            return ProviderError::new(
+                ErrorKind::Network,
+                format!("{} (QUOTA_EXCEEDED)", self.step.limit_message(self.status)),
+            );
+        }
         self.step.error(self.status, self.remaining())
     }
 }
@@ -118,9 +126,19 @@ impl Cooldown {
         (!limit.remaining().is_zero()).then_some(*limit)
     }
 
-    fn observe(&self, step: Step, status: StatusCode, headers: &HeaderMap) -> Option<Limit> {
+    fn observe(
+        &self,
+        step: Step,
+        status: StatusCode,
+        headers: &HeaderMap,
+        quota_exceeded: bool,
+    ) -> Option<Limit> {
         let delay = retry_delay(status, headers, SystemTime::now())?;
         let mut current = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let quota_exceeded = quota_exceeded
+            || current
+                .as_ref()
+                .is_some_and(|limit| limit.quota_exceeded && !limit.remaining().is_zero());
         if current
             .as_ref()
             .is_none_or(|limit| delay >= limit.remaining())
@@ -130,7 +148,10 @@ impl Cooldown {
                 status,
                 observed: Instant::now(),
                 delay,
+                quota_exceeded,
             });
+        } else if let Some(limit) = current.as_mut() {
+            limit.quota_exceeded = quota_exceeded;
         }
         *current
     }
@@ -148,7 +169,7 @@ impl Cooldown {
         status: StatusCode,
         headers: &HeaderMap,
     ) -> Option<ProviderError> {
-        self.observe(step, status, headers)
+        self.observe(step, status, headers, false)
             .map(|limit| limit.error())
     }
 
@@ -175,6 +196,9 @@ impl Cooldown {
                     return Ok(response);
                 }
                 Attempt::Limited(limit) => {
+                    if limit.quota_exceeded {
+                        return Err(limit.error());
+                    }
                     if matches!(step, Step::LikeWrite)
                         && limit.status == StatusCode::TOO_MANY_REQUESTS
                     {
@@ -241,7 +265,7 @@ impl Cooldown {
         if let Some(limit) = self.active() {
             return Ok(Attempt::Limited(limit));
         }
-        let response = match with_budget(PROVIDER, current_priority(), cancelled, request)? {
+        let mut response = match with_budget(PROVIDER, current_priority(), cancelled, request)? {
             Ok(response) => response,
             Err(error) => {
                 if matches!(step, Step::LikeWrite)
@@ -253,6 +277,7 @@ impl Cooldown {
                         status: StatusCode::TOO_MANY_REQUESTS,
                         observed,
                         delay: retry_at.saturating_duration_since(observed),
+                        quota_exceeded: false,
                     }));
                 }
                 return Err(transport::network(PROVIDER, error));
@@ -261,13 +286,27 @@ impl Cooldown {
         if response.status() != StatusCode::TOO_MANY_REQUESTS {
             return Ok(Attempt::Response(response));
         }
+        let quota_exceeded =
+            matches!(step, Step::Library | Step::LikeWrite) && quota_exceeded(&mut response);
         Ok(
-            match self.observe(step, response.status(), response.headers()) {
+            match self.observe(step, response.status(), response.headers(), quota_exceeded) {
                 Some(limit) => Attempt::Limited(limit),
                 None => Attempt::Response(response),
             },
         )
     }
+}
+
+fn quota_exceeded(response: &mut Response<Body>) -> bool {
+    let reader = crate::telemetry::api_body(
+        response
+            .body_mut()
+            .with_config()
+            .limit(ERROR_BODY_LIMIT)
+            .reader(),
+    );
+    serde_json::from_reader::<_, serde_json::Value>(reader)
+        .is_ok_and(|body| body["error"]["reason"].as_str() == Some("QUOTA_EXCEEDED"))
 }
 
 #[cfg(test)]
@@ -468,6 +507,157 @@ mod tests {
             .unwrap_err();
         assert!(
             matches!(error.kind, ErrorKind::RateLimited { retry_at } if retry_at >= before + Duration::from_secs(51))
+        );
+    }
+
+    fn quota_reply() -> Response<Body> {
+        let mut response = reply(StatusCode::TOO_MANY_REQUESTS, "1");
+        *response.body_mut() = Body::builder().data(
+            br#"{"error":{"status":429,"message":"Too many requests","reason":"QUOTA_EXCEEDED"}}"#
+                .to_vec(),
+        );
+        response
+    }
+
+    #[test]
+    fn quota_exceeded_library_read_is_not_retried() {
+        let cooldown = Cooldown::new();
+        let requests = Cell::new(0);
+        let error = cooldown
+            .call_retryable(Step::Library, &AtomicBool::new(false), || {
+                requests.set(requests.get() + 1);
+                Ok(quota_reply())
+            })
+            .unwrap_err();
+        assert_eq!(requests.get(), 1);
+        assert_eq!(error.kind, ErrorKind::Network);
+        assert!(error.message.contains("QUOTA_EXCEEDED"));
+    }
+
+    #[test]
+    fn quota_exceeded_like_is_not_scheduled_as_a_timed_rate_limit() {
+        let cooldown = Cooldown::new();
+        let requests = Cell::new(0);
+        let error = cooldown
+            .call_retryable(Step::LikeWrite, &AtomicBool::new(false), || {
+                requests.set(requests.get() + 1);
+                Ok(quota_reply())
+            })
+            .unwrap_err();
+        assert_eq!(requests.get(), 1);
+        assert_eq!(error.kind, ErrorKind::Network);
+        assert!(error.message.contains("QUOTA_EXCEEDED"));
+        let blocked = cooldown
+            .call_retryable(Step::LikeWrite, &AtomicBool::new(false), || {
+                panic!("a quota response must remain classified during its cooldown")
+            })
+            .unwrap_err();
+        assert_eq!(blocked.kind, ErrorKind::Network);
+        assert!(blocked.message.contains("QUOTA_EXCEEDED"));
+    }
+
+    #[test]
+    fn ordinary_and_unreadable_429_bodies_keep_the_timed_rate_limit() {
+        for body in [
+            r#"{"error":{"reason":"OTHER_REASON"}}"#.to_owned(),
+            r#"{"error":{"reason":"quota_exceeded"}}"#.to_owned(),
+            "invalid-json".to_owned(),
+            format!(
+                "{}{}",
+                " ".repeat(ERROR_BODY_LIMIT as usize),
+                r#"{"error":{"reason":"QUOTA_EXCEEDED"}}"#
+            ),
+        ] {
+            let cooldown = Cooldown::new();
+            let error = cooldown
+                .call_retryable(Step::LikeWrite, &AtomicBool::new(false), || {
+                    let mut response = reply(StatusCode::TOO_MANY_REQUESTS, "90");
+                    *response.body_mut() = Body::builder().data(body.as_bytes().to_vec());
+                    Ok(response)
+                })
+                .unwrap_err();
+            assert!(matches!(error.kind, ErrorKind::RateLimited { .. }));
+            assert!(!error.message.contains("QUOTA_EXCEEDED"));
+        }
+    }
+
+    #[test]
+    fn quota_without_retry_after_uses_local_cooldown_without_claiming_a_reset_time() {
+        let cooldown = Cooldown::new();
+        let error = cooldown
+            .call_retryable(Step::LikeWrite, &AtomicBool::new(false), || {
+                let mut response = quota_reply();
+                response.headers_mut().remove(RETRY_AFTER);
+                Ok(response)
+            })
+            .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Network);
+        assert!(error.message.contains("QUOTA_EXCEEDED"));
+        let limit = cooldown.active().unwrap();
+        assert_eq!(limit.delay, DEFAULT_DELAY);
+        assert!(!error.message.contains(&display_delay(DEFAULT_DELAY)));
+        cooldown.0.lock().unwrap().as_mut().unwrap().observed = Instant::now() - DEFAULT_DELAY;
+        let response = cooldown
+            .call_retryable(Step::LikeWrite, &AtomicBool::new(false), || {
+                Ok(reply(StatusCode::NO_CONTENT, "0"))
+            })
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    }
+
+    #[test]
+    fn quota_response_over_http_blocks_a_following_like_without_another_wire_request() {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+            thread,
+        };
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!(
+            "http://{}/v1/me/library/contains",
+            listener.local_addr().unwrap()
+        );
+        let server_listener = listener.try_clone().unwrap();
+        let server = thread::spawn(move || {
+            let (stream, _) = server_listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert_ne!(stream.read_line(&mut headers).unwrap(), 0);
+            }
+            let body = r#"{"error":{"status":429,"reason":"QUOTA_EXCEEDED"}}"#;
+            write!(
+                stream.get_mut(),
+                "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let cooldown = Cooldown::new();
+        let agent = transport::agent();
+        let error = cooldown
+            .call_retryable(Step::Library, &AtomicBool::new(false), || {
+                agent.get(&url).call()
+            })
+            .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Network);
+        assert!(error.message.contains("QUOTA_EXCEEDED"));
+        server.join().unwrap();
+        let blocked = cooldown
+            .call_retryable(Step::LikeWrite, &AtomicBool::new(false), || {
+                panic!("quota must block the next library operation before HTTP")
+            })
+            .unwrap_err();
+        assert_eq!(blocked.kind, ErrorKind::Network);
+        assert!(blocked.message.contains("QUOTA_EXCEEDED"));
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
         );
     }
 
