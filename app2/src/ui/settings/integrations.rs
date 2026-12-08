@@ -620,7 +620,10 @@ impl MainView {
             return false;
         };
         let viewport = self.scroll.bounds();
-        let scroll = bounds.top() - viewport.top() - self.scroll.offset().y;
+        let scroll = bounds.top()
+            - viewport.top()
+            - px(crate::ui::fluid_glass::tokens::space::XS)
+            - self.scroll.offset().y;
         self.set_home_scroll_offset_for_capture(f32::from(scroll), cx);
         true
     }

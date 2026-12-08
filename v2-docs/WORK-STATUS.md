@@ -43,6 +43,15 @@ fmt и strict all-target Clippy PASS. Architecture/GUI/docs/comments PASS
 Первый полный прогон выявил старое ожидание TorrServer в музыкальном toolbar:
 тест адаптирован к согласованной видимости только в Video, без снятия проверок.
 
+Повтор на `f29e6923`: Clippy PASS, lib **1183/1/171**. Новый loopback-тест
+Яндекса упал на чтении заголовков с WinSock `WouldBlock` (10035):
+accepted socket у nonblocking listener не возвращён в blocking mode.
+Это дефект фикстуры, не основание ослаблять retry/таймауты или объявлять
+последний прогон зелёным. API-исполнитель готовит точечное исправление;
+после него обязателен повтор. Первый anchored settings capture подтвердил
+видимость форм на wide, но оборвался в compact Appearance; диагностический
+повтор с сохранённым stderr выполняется отдельно от полного lib-прогона.
+
 Нативные доказательства:
 
 - Baseline production: `polish-baseline-native-settled`, обычный гостевой
