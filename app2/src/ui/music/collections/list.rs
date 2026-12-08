@@ -384,6 +384,13 @@ impl Library {
 }
 
 impl MainView {
+    #[cfg(windows)]
+    pub(in crate::ui) fn restore_library_scroll_on_layout(&mut self, position: LibraryScroll) {
+        let library = &mut self.music.collections;
+        library.list.restoring_layout = true;
+        library.set_pending_scroll(position);
+    }
+
     fn library_scrolled(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.active_collection_tab().is_none() {
             return;

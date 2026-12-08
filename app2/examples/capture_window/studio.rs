@@ -315,6 +315,9 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
                         || only.as_deref().is_none_or(|name| name == scene.name)
                 })
                 .collect();
+            if scenes.is_empty() {
+                failure = Some(format!("Неизвестная сцена захвата: {only:?}"));
+            }
             for &scene in &scenes {
                 if let Err(error) =
                     capture(scene, &output.join(scene.name), checks, &profile_path, cx).await

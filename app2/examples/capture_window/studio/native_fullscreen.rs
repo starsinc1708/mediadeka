@@ -11,9 +11,10 @@ use windows_sys::Win32::{
     Foundation::{HWND, RECT},
     Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
     UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
-        IsWindowVisible, SW_HIDE, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowLongW, SetWindowPos, ShowWindow, WS_EX_NOACTIVATE,
+        GWL_EXSTYLE, GetClientRect, GetForegroundWindow, GetWindowLongW, GetWindowRect,
+        GetWindowThreadProcessId, IsWindowVisible, SW_HIDE, SWP_HIDEWINDOW, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowLongW, SetWindowPos,
+        ShowWindow, WS_EX_NOACTIVATE,
     },
 };
 
@@ -86,6 +87,7 @@ async fn verify_hidden_fullscreen(
     let raw: AnyWindowHandle = window.into();
     let hwnd = guard.0;
     let monitor = monitor_rect(hwnd)?;
+    verify_windowed_client(raw, hwnd, scene, cx)?;
     require(
         initial != monitor,
         "Начальное окно уже совпадает с границами монитора.",
@@ -198,6 +200,55 @@ async fn verify_hidden_fullscreen(
             "Escape изменил положение списка или видимой строки: {before_viewport} -> {restored_viewport}."
         ),
     )?;
+    verify_windowed_client(raw, hwnd, scene, cx)?;
+    press(raw, &named("library-jump-current"), cx)?;
+    let row_id = named(&track);
+    let row_focus = wait(
+        cx,
+        "фокус виртуализированной строки",
+        |cx| {
+            let tree = snapshot(raw, cx)?;
+            if focused(&tree) == Some(row_id.as_str()) {
+                raw.update(cx, |_, window, cx| window.focused(cx))
+            } else {
+                Ok(None)
+            }
+        },
+    )
+    .await?;
+    save_frame(raw, output, "row-focused", cx)?;
+    key(raw, "ctrl-l", cx)?;
+    wait(
+        cx,
+        "полноэкранный режим из строки",
+        |cx| {
+            guard.verify_cloak()?;
+            let fullscreen = raw.update(cx, |_, window, _| window.is_fullscreen())?;
+            Ok((fullscreen && rect(hwnd)? == monitor).then_some(()))
+        },
+    )
+    .await?;
+    key(raw, "escape", cx)?;
+    wait(
+        cx,
+        "восстановление фокуса строки после Escape",
+        |cx| {
+            guard.verify_cloak()?;
+            let fullscreen = raw.update(cx, |_, window, _| window.is_fullscreen())?;
+            if fullscreen || rect(hwnd)? != initial {
+                return Ok(None);
+            }
+            let tree = snapshot(raw, cx)?;
+            let focus = raw.update(cx, |_, window, cx| window.focused(cx))?;
+            Ok(
+                (focus.as_ref() == Some(&row_focus) && focused(&tree) == Some(row_id.as_str()))
+                    .then_some(()),
+            )
+        },
+    )
+    .await?;
+    verify_windowed_client(raw, hwnd, scene, cx)?;
+    let restored_row = save_frame(raw, output, "row-restored", cx)?;
     guard.verify_cloak()?;
     fs::write(
         output.join("native-fullscreen.json"),
@@ -212,6 +263,7 @@ async fn verify_hidden_fullscreen(
                 "windowed": focused(&tree),
                 "fullscreen": focused(&entered),
                 "restored": focused(&restored),
+                "virtualized_row_restored": focused(&restored_row),
             },
             "virtualized_track": track,
             "wheel_events": wheel_events,
@@ -223,6 +275,31 @@ async fn verify_hidden_fullscreen(
         "Нативный Windows Fullscreen вошёл и вышел на скрытом DWM окне. Фокус и воспроизведение сохранены."
     );
     Ok(())
+}
+
+fn verify_windowed_client(
+    raw: AnyWindowHandle,
+    hwnd: HWND,
+    scene: Scene,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let mut bounds = RECT::default();
+    if unsafe { GetClientRect(hwnd, &mut bounds) } == 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    let scale = raw.update(cx, |_, window, _| window.scale_factor())?;
+    let expected_scale = scene.dpi as f32 / 96.;
+    let dimensions = (bounds.right - bounds.left, bounds.bottom - bounds.top);
+    let expected = (
+        (scene.width * expected_scale).round() as i32,
+        (scene.height * expected_scale).round() as i32,
+    );
+    require(
+        dimensions == expected && (scale - expected_scale).abs() < f32::EPSILON,
+        &format!(
+            "Клиент HWND: {dimensions:?} при {scale}, ожидалось {expected:?} при {expected_scale}."
+        ),
+    )
 }
 
 async fn restore_after_failure(
