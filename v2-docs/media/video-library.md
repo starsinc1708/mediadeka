@@ -852,7 +852,8 @@ pub fn file_resume_key(canonical: &Path, size: u64, modified_nanos: u128) -> Res
   локальный постер — единственный источник изображения до решения по TIM-81.
 - Фактические Jellyfin-видео DTO, `PlaybackInfo` и поток — TIM-81.
 - TorrServer-каталог и управление раздачами — TIM-81.
-- Стоимость probe 10 000 файлов — TIM-80.
+- Обход 10 000 синтетических файлов измерен. Декодирование, чтение постеров
+  и повторный скан с наполненной историей в этот замер не входят.
 - Внешние TMDb/TVDB условия и коммерческая применимость —
   `OWNER_REVIEW_REQUIRED`, решение владельца.
 
@@ -860,6 +861,11 @@ pub fn file_resume_key(canonical: &Path, size: u64, modified_nanos: u128) -> Res
 
 - `video::tests::local_folder_scan_upserts_incrementally_into_video_tables`
   проверяет инкрементальную индексацию, «Продолжить» и удаление файла.
+- `cargo test --locked --features capture,embedded-dxbc --lib local_video_catalog_ten_thousand_files -- --ignored --nocapture`
+  измеряет дисковый обход, разбор имён и запись в SQLite. На `1377049f`
+  (Windows 11, Ryzen 7 9700X, debug) первый скан занял 3,25 с обхода и
+  907 мс записи; повторный — 3,18 с и 58 мс, 10 000 прежних записей
+  остались неизменными. Файлы-заглушки не проигрываются.
 - `video::tests::local_name_parsing_uses_folder_fallback_without_inventing_metadata`
   проверяет production-форму стема: `S01E01` и `01` в служебной папке дают
   «Без названия», а не исходный стем или число; год и сезон не выдумываются.
