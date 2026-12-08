@@ -432,6 +432,18 @@ impl PlayerBar {
         self.playback.position()
     }
 
+    pub(super) fn video_audio_settings(&self) -> (String, f64) {
+        (
+            self.playback.internal_audio_device().to_owned(),
+            self.playback.volume(),
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn video_holds_audio(&self) -> bool {
+        self.playback.video_holds_audio()
+    }
+
     pub(super) fn current_sound_source(&self) -> Option<SoundSource> {
         self.playback.sound_source().copied()
     }

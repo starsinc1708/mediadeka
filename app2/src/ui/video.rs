@@ -8,15 +8,15 @@ use std::{
 
 use gpui::{
     App, AppContext, Bounds, Context, Div, Entity, FocusHandle, Hsla, PathPromptOptions,
-    PromptLevel, Role, Subscription, Task, TitlebarOptions, WeakEntity, Window, WindowBounds,
-    WindowHandle, WindowOptions, div, linear_color_stop, linear_gradient, prelude::*, px, rgb,
-    size,
+    PromptLevel, Role, ScrollHandle, Subscription, Task, TitlebarOptions, WeakEntity, Window,
+    WindowBounds, WindowHandle, WindowOptions, div, linear_color_stop, linear_gradient, prelude::*,
+    px, rgb, size,
 };
 use guise::{VideoFrame, VideoView};
 
 use crate::playback::video::{
-    ChapterInfo, Checkpoint, Command, HardwareDecode, PlaybackError, Session, Snapshot, Status,
-    TrackInfo, TrackKind,
+    ChapterInfo, Checkpoint, Command, HardwareDecode, NoticeKind, PlaybackError, PlaybackScope,
+    PlaybackSettings, Session, Snapshot, Status, TrackInfo, TrackKind,
     source::{TorrServerStream, VideoSource},
 };
 
@@ -58,12 +58,7 @@ impl LocalVideo {
 
 impl MainView {
     pub(super) fn choose_local_video(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.local_video.window.is_some_and(|handle| {
-            handle
-                .update(cx, |_, window, _| window.activate_window())
-                .is_ok()
-        }) || self.local_video.picker.is_some()
-        {
+        if self.video_open_blocked(cx) {
             return;
         }
         if self.video_blocked_by_room(window, cx) {
@@ -111,15 +106,18 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_video_source(VideoSource::TorrServer(stream), window, cx);
+    }
+
+    fn video_open_blocked(&mut self, cx: &mut Context<Self>) -> bool {
         if self.local_video.window.is_some_and(|handle| {
             handle
                 .update(cx, |_, window, _| window.activate_window())
                 .is_ok()
-        }) || self.local_video.picker.is_some()
-        {
-            return;
+        }) {
+            return true;
         }
-        self.open_video_source(VideoSource::TorrServer(stream), window, cx);
+        self.local_video.picker.is_some()
     }
 
     fn video_blocked_by_room(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -136,9 +134,19 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.video_open_blocked(cx) {
+            return;
+        }
         if self.video_blocked_by_room(window, cx) {
             return;
         }
+        let (provider, profile_id) = self.video_scope();
+        let (audio_device, volume) = self.player.read(cx).video_audio_settings();
+        let settings = PlaybackSettings {
+            scope: PlaybackScope::new(provider, profile_id),
+            audio_device: Some(audio_device),
+            volume: Some(volume),
+        };
         let (handoff, stopped) = self.player.update(cx, PlayerBar::suspend_for_video);
         self.autoplay_player_changed(cx);
         self.local_video.picker = Some(cx.spawn_in(window, async move |view, cx| {
@@ -154,7 +162,7 @@ impl MainView {
                 let opened = stopped.and_then(|position| {
                     view.player
                         .update(cx, |bar, cx| bar.finish_video_suspend(position, cx));
-                    VideoWindow::open(source, view.player.downgrade(), handoff, cx)
+                    VideoWindow::open(source, view.player.downgrade(), handoff, settings, cx)
                         .map_err(|error| error.to_string())
                 });
                 match opened {
@@ -211,6 +219,8 @@ struct VideoWindow {
     tint: Option<u32>,
     ambilight: bool,
     subtitle_picker: Option<Task<()>>,
+    details_scroll: ScrollHandle,
+    window_title: String,
 }
 
 impl VideoWindow {
@@ -218,6 +228,7 @@ impl VideoWindow {
         source: VideoSource,
         player: WeakEntity<PlayerBar>,
         handoff: u64,
+        settings: PlaybackSettings,
         cx: &mut App,
     ) -> gpui::Result<WindowHandle<Self>> {
         let title = match &source {
@@ -226,13 +237,14 @@ impl VideoWindow {
                 .and_then(|name| name.to_str())
                 .unwrap_or(tr!("video.local-title")),
             VideoSource::TorrServer(_) => "TorrServer",
-        };
+        }
+        .to_owned();
         let bounds = Bounds::centered(None, size(px(880.), px(560.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(520.), px(310.))),
             titlebar: Some(TitlebarOptions {
-                title: Some(title.to_owned().into()),
+                title: Some(title.clone().into()),
                 ..Default::default()
             }),
             ..Default::default()
@@ -252,7 +264,7 @@ impl VideoWindow {
             options
         };
         cx.open_window(options, move |window, cx| {
-            cx.new(|cx| Self::new(source, player, handoff, window, cx))
+            cx.new(|cx| Self::new(source, player, handoff, settings, title, window, cx))
         })
     }
 
@@ -260,6 +272,8 @@ impl VideoWindow {
         source: VideoSource,
         player: WeakEntity<PlayerBar>,
         handoff: u64,
+        settings: PlaybackSettings,
+        title: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -278,8 +292,8 @@ impl VideoWindow {
             }
         };
         let backend = match source {
-            VideoSource::File(path) => Session::open(path, publish),
-            VideoSource::TorrServer(stream) => Session::open_torrserver(stream, publish),
+            VideoSource::File(path) => Session::open(path, settings, publish),
+            VideoSource::TorrServer(stream) => Session::open_torrserver(stream, settings, publish),
         };
         let mut status = Snapshot::default();
         let playback = match backend {
@@ -353,6 +367,8 @@ impl VideoWindow {
             tint: None,
             ambilight: false,
             subtitle_picker: None,
+            details_scroll: ScrollHandle::default(),
+            window_title: title,
         }
     }
 
@@ -361,6 +377,12 @@ impl VideoWindow {
             return false;
         };
         let status = playback.snapshot();
+        if let Some(title) = status.title.as_deref()
+            && title != self.window_title
+        {
+            self.window_title = title.to_owned();
+            window.set_window_title(title);
+        }
         let tint = if self.ambilight {
             *self
                 .ambient
@@ -380,7 +402,7 @@ impl VideoWindow {
         cx.notify();
         match self.status.status.clone() {
             Status::Stopped(Some(checkpoint)) => {
-                self.save_and_close(checkpoint, window, cx);
+                self.save_and_close(*checkpoint, window, cx);
                 false
             }
             Status::Stopped(None) => {
@@ -401,7 +423,7 @@ impl VideoWindow {
         }
         if !self.closing {
             if let Status::Stopped(Some(checkpoint)) = self.status.status.clone() {
-                self.save_and_close(checkpoint, window, cx);
+                self.save_and_close(*checkpoint, window, cx);
             } else if self.send(Command::Close, cx) {
                 self.closing = true;
                 cx.notify();
@@ -527,7 +549,7 @@ impl Render for VideoWindow {
                     .status
                     .notice
                     .as_ref()
-                    .map(|error| trf!("video.subtitle-error", error = error.as_str()))
+                    .map(notice_label)
                     .or_else(|| {
                         self.save_error
                             .as_ref()
@@ -571,7 +593,15 @@ impl Render for VideoWindow {
             .filter(|track| track.kind == TrackKind::Subtitle)
             .cloned()
             .collect();
-        let mut details = div().flex().flex_col().gap(px(space::XS)).px(px(space::SM));
+        let mut details = div()
+            .id("video-details")
+            .flex()
+            .flex_col()
+            .gap(px(space::XS))
+            .px(px(space::SM))
+            .max_h(px(96.))
+            .overflow_y_scroll()
+            .track_scroll(&self.details_scroll);
         if ready && !audio.is_empty() {
             let mut row = detail_row(tr!("video.audio-track"));
             for (index, track) in audio.iter().enumerate() {
@@ -590,30 +620,32 @@ impl Render for VideoWindow {
             }
             details = details.child(row);
         }
-        if ready && !subtitles.is_empty() {
+        if ready {
             let mut row = detail_row(tr!("video.subtitle-track"));
-            row = row.child(
-                track_button(
-                    ("video-subtitle", usize::MAX),
-                    tr!("video.track-off").to_owned(),
-                    self.status.subtitle.is_none(),
-                    40,
-                )
-                .on_activate(cx.listener(|view, _, _, cx| view.select_subtitle(None, cx))),
-            );
-            for (index, track) in subtitles.iter().enumerate() {
-                let id = track.id;
+            if !subtitles.is_empty() {
                 row = row.child(
                     track_button(
-                        ("video-subtitle", index),
-                        track_label(track),
-                        track.selected,
-                        41 + index as isize,
+                        ("video-subtitle", usize::MAX),
+                        tr!("video.track-off").to_owned(),
+                        self.status.subtitle.is_none(),
+                        40,
                     )
-                    .on_activate(cx.listener(move |view, _, _, cx| {
-                        view.select_subtitle(Some(id), cx);
-                    })),
+                    .on_activate(cx.listener(|view, _, _, cx| view.select_subtitle(None, cx))),
                 );
+                for (index, track) in subtitles.iter().enumerate() {
+                    let id = track.id;
+                    row = row.child(
+                        track_button(
+                            ("video-subtitle", index),
+                            track_label(track),
+                            track.selected,
+                            41 + index as isize,
+                        )
+                        .on_activate(cx.listener(move |view, _, _, cx| {
+                            view.select_subtitle(Some(id), cx);
+                        })),
+                    );
+                }
             }
             row = row.child(
                 track_button(
@@ -826,9 +858,24 @@ fn track_button(
         .px(px(space::XS))
         .rounded(px(radius::CONTROL))
         .text_size(px(text::CAPTION))
+        .aria_selected(selected)
         .when(selected, |control| control.bg(rgb(tokens::ACTIVE)))
         .hover(|style| style.bg(rgb(tokens::HOVER)))
         .child(label)
+}
+
+fn notice_label(notice: &crate::playback::video::Notice) -> String {
+    match notice.kind {
+        NoticeKind::Audio => trf!(
+            "video.audio-track-error",
+            error = notice.message.as_deref().unwrap_or_default()
+        ),
+        NoticeKind::Subtitle => trf!(
+            "video.subtitle-error",
+            error = notice.message.as_deref().unwrap_or_default()
+        ),
+        NoticeKind::UnsupportedSubtitle => tr!("video.subtitle-stream-unsupported").to_owned(),
+    }
 }
 
 fn track_label(track: &TrackInfo) -> String {
@@ -896,6 +943,73 @@ fn video_button(id: &'static str, label: &'static str, order: isize) -> gpui::St
         .text_size(px(text::BODY))
         .hover(|style| style.bg(rgb(tokens::HOVER)))
         .child(label)
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use std::time::{Duration, Instant};
+
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::appearance::Appearance;
+
+    #[test]
+    fn a_second_open_is_blocked_and_closing_releases_audio_once() {
+        let mut context = TestAppContext::single();
+        let window = context.add_window(|window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        let path = std::env::temp_dir().join("mediadeka-video-guard.mkv");
+        window
+            .update(&mut context, |view, window, cx| {
+                view.open_selected_video(path.clone(), window, cx);
+                assert!(view.local_video.picker.is_some());
+                view.open_selected_video(path.clone(), window, cx);
+                assert!(view.local_video.picker.is_some());
+                assert!(view.player.read(cx).video_holds_audio());
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while Instant::now() < deadline {
+            context.run_until_parked();
+            if window
+                .update(&mut context, |view, _, _| view.local_video.window.is_some())
+                .unwrap_or(false)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let handle = window
+            .update(&mut context, |view, _, _| view.local_video.window)
+            .unwrap()
+            .expect("video window");
+        window
+            .update(&mut context, |view, window, cx| {
+                view.open_selected_video(path, window, cx);
+                assert!(view.player.read(cx).video_holds_audio());
+            })
+            .unwrap();
+        handle
+            .update(&mut context, |_, window, _| window.remove_window())
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            context.run_until_parked();
+            let held = window
+                .update(&mut context, |view, _, cx| {
+                    view.player.read(cx).video_holds_audio()
+                })
+                .unwrap();
+            if !held {
+                break;
+            }
+            assert!(Instant::now() < deadline, "audio was not released");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 #[cfg(test)]

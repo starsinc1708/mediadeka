@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use gpui::{
     App, Bounds, Corners, IntoElement, ObjectFit, Pixels, RenderImage, SharedString, Styled,
-    Window, canvas,
+    StyledImage, Window, canvas,
 };
 
 use crate::providers::soundcloud_card_artwork;
@@ -19,6 +19,15 @@ const RESPONSE_LIMIT: u64 = 1024 * 1024;
 
 pub(in crate::ui) fn remote(url: &str, circular: bool, card: bool) -> impl IntoElement {
     remote_rounded(url, circular, Pixels::ZERO, card)
+}
+
+pub(in crate::ui) fn local(path: &std::path::Path) -> impl IntoElement {
+    gpui::img(path.to_path_buf())
+        .object_fit(ObjectFit::Cover)
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
 }
 
 pub(in crate::ui) fn remote_rounded(

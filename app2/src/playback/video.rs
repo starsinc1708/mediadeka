@@ -1,4 +1,5 @@
 use std::{
+    ffi::CStr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
@@ -8,8 +9,11 @@ use std::{
 use async_channel::{Receiver, Sender, TryRecvError};
 
 use crate::{
-    storage::{NextEpisode, PlaybackItem, PlaybackProgress, PlaybackTracks, Store, StoreError},
-    video::{PlaybackState, Progress, ProgressPolicy, progress},
+    storage::{
+        NextEpisode, PlaybackItem, PlaybackProgress, PlaybackResume, PlaybackTracks, Store,
+        StoreError,
+    },
+    video::{PlaybackState, Progress, ProgressPolicy, now_ms, progress},
 };
 
 use super::{
@@ -40,7 +44,7 @@ pub(crate) enum Status {
     Loading,
     Ready,
     Error(PlaybackError),
-    Stopped(Option<Checkpoint>),
+    Stopped(Option<Box<Checkpoint>>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +63,28 @@ impl From<String> for PlaybackError {
     fn from(error: String) -> Self {
         Self::Backend(error)
     }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct PlaybackScope {
+    pub provider: String,
+    pub profile_id: String,
+}
+
+impl PlaybackScope {
+    pub(crate) fn new(provider: impl Into<String>, profile_id: impl Into<String>) -> Self {
+        Self {
+            provider: provider.into(),
+            profile_id: profile_id.into(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct PlaybackSettings {
+    pub scope: PlaybackScope,
+    pub audio_device: Option<String>,
+    pub volume: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,13 +124,12 @@ pub(crate) enum HardwareDecode {
 }
 
 impl HardwareDecode {
-    pub(crate) fn report(
-        current: Option<&str>,
-        active: Option<bool>,
-        interop: Option<&str>,
-    ) -> Self {
+    pub(crate) fn report(current: Option<&str>, interop: Option<&str>) -> Self {
         let decoder = current.unwrap_or_default().trim();
-        if decoder.is_empty() || decoder == "no" || active == Some(false) {
+        let requested = decoder == "no"
+            || decoder.is_empty()
+            || matches!(decoder, "auto" | "auto-safe" | "auto-copy" | "yes" | "copy");
+        if requested {
             return Self::Unavailable;
         }
         Self::Active {
@@ -115,6 +140,19 @@ impl HardwareDecode {
                 .map(str::to_owned),
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoticeKind {
+    Audio,
+    Subtitle,
+    UnsupportedSubtitle,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Notice {
+    pub kind: NoticeKind,
+    pub message: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,6 +172,8 @@ pub(crate) struct Checkpoint {
     audio_track: Option<String>,
     subtitle_track: Option<String>,
     item: Option<PlaybackItem>,
+    scope: PlaybackScope,
+    started_at_ms: u64,
 }
 
 impl Checkpoint {
@@ -141,7 +181,7 @@ impl Checkpoint {
         self.save_to(&Store::open_default()?)
     }
 
-    fn save_to(&self, store: &Store) -> Result<(), StoreError> {
+    pub(crate) fn save_to(&self, store: &Store) -> Result<(), StoreError> {
         store.save_video_position(&self.key, self.position_ms)?;
         let Some(item) = &self.item else {
             return Ok(());
@@ -155,7 +195,26 @@ impl Checkpoint {
                 subtitle: self.subtitle_track.clone(),
             },
         };
-        store.save_video_playback(item, "", "", &progress)
+        store.save_video_playback(
+            item,
+            &self.scope.provider,
+            &self.scope.profile_id,
+            &progress,
+        )?;
+        if self.duration_ms > 0 {
+            store.record_video_watch(
+                item,
+                &self.scope.provider,
+                &self.scope.profile_id,
+                &crate::storage::WatchProgress {
+                    started_at_ms: self.started_at_ms,
+                    position_ms: self.watched_ms,
+                    duration_ms: self.duration_ms,
+                    completed: progress.completed,
+                },
+            )?;
+        }
+        Ok(())
     }
 
     fn finished(&self, item: &PlaybackItem) -> bool {
@@ -189,7 +248,8 @@ pub(crate) struct Snapshot {
     pub subtitle: Option<i64>,
     pub hardware: HardwareDecode,
     pub next: Option<NextEpisodeInfo>,
-    pub notice: Option<String>,
+    pub notice: Option<Notice>,
+    pub title: Option<String>,
     checkpoint: Option<Checkpoint>,
 }
 
@@ -209,6 +269,7 @@ impl Default for Snapshot {
             hardware: HardwareDecode::Pending,
             next: None,
             notice: None,
+            title: None,
             checkpoint: None,
         }
     }
@@ -233,20 +294,33 @@ pub(crate) struct Session {
 impl Session {
     pub(crate) fn open(
         path: PathBuf,
+        settings: PlaybackSettings,
         frame: impl FnMut(Frame) + Send + 'static,
     ) -> std::io::Result<Self> {
-        Self::spawn(VideoSource::File(path), Store::open_default, frame)
+        Self::spawn(
+            VideoSource::File(path),
+            settings,
+            Store::open_default,
+            frame,
+        )
     }
 
     pub(crate) fn open_torrserver(
         stream: TorrServerStream,
+        settings: PlaybackSettings,
         frame: impl FnMut(Frame) + Send + 'static,
     ) -> std::io::Result<Self> {
-        Self::spawn(VideoSource::TorrServer(stream), Store::open_default, frame)
+        Self::spawn(
+            VideoSource::TorrServer(stream),
+            settings,
+            Store::open_default,
+            frame,
+        )
     }
 
     fn spawn(
         source: VideoSource,
+        settings: PlaybackSettings,
         open_store: impl FnOnce() -> Result<Store, StoreError> + Send + 'static,
         frame: impl FnMut(Frame) + Send + 'static,
     ) -> std::io::Result<Self> {
@@ -261,6 +335,7 @@ impl Session {
                 let mut playback = Playback::default();
                 playback.snapshot.status = match playback.run(
                     source,
+                    settings,
                     open_store,
                     &receiver,
                     |state| {
@@ -270,7 +345,7 @@ impl Session {
                     },
                     frame,
                 ) {
-                    Ok(checkpoint) => Status::Stopped(checkpoint),
+                    Ok(checkpoint) => Status::Stopped(checkpoint.map(Box::new)),
                     Err(error) => Status::Error(error),
                 };
                 receiver.close();
@@ -306,7 +381,7 @@ impl Session {
         let snapshot = self.snapshot();
         match snapshot.status {
             Status::Ready => snapshot.checkpoint,
-            Status::Stopped(checkpoint) => checkpoint,
+            Status::Stopped(checkpoint) => checkpoint.map(|checkpoint| *checkpoint),
             _ => None,
         }
     }
@@ -323,9 +398,16 @@ struct Playback {
     item: Option<PlaybackItem>,
     next: Option<NextEpisode>,
     pending_tracks: PlaybackTracks,
+    settings: PlaybackSettings,
+    network: bool,
+    started_at_ms: u64,
+    entry_id: Option<i64>,
     needs_refresh: bool,
     restore_tracks: bool,
     advance_pending: bool,
+    first_frame: bool,
+    hardware_sampled: bool,
+    hardware_dirty: bool,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -360,6 +442,7 @@ impl Playback {
     fn run(
         &mut self,
         source: VideoSource,
+        settings: PlaybackSettings,
         open_store: impl FnOnce() -> Result<Store, StoreError>,
         receiver: &Receiver<Command>,
         mut publish: impl FnMut(&Snapshot),
@@ -385,17 +468,19 @@ impl Playback {
                 )
             }
         };
+        self.settings = settings;
+        self.network = network;
+        self.started_at_ms = now_ms();
         let store = open_store().map_err(|error| error.to_string())?;
         self.key = key;
         self.item = store
             .video_playback_item(&key)
             .map_err(|error| error.to_string())?;
-        self.pending_tracks = match &self.item {
-            Some(item) => store
-                .video_playback_tracks(item, "", "")
-                .map_err(|error| error.to_string())?,
-            None => PlaybackTracks::default(),
-        };
+        let resume = self.stored_resume(&store)?;
+        self.pending_tracks = resume
+            .as_ref()
+            .map(|resume| resume.tracks.clone())
+            .unwrap_or_default();
         self.next = match &self.item {
             Some(item) => store
                 .next_video_episode(&item.video)
@@ -403,15 +488,19 @@ impl Playback {
             None => None,
         };
         self.snapshot.next = self.next.as_ref().map(next_info);
-        self.snapshot.position_ms = store
-            .video_position(&key)
-            .map_err(|error| error.to_string())?;
+        self.snapshot.position_ms = resume_position(
+            resume.as_ref(),
+            store
+                .video_position(&key)
+                .map_err(|error| error.to_string())?,
+        );
         let mpv = if network {
             Mpv::open_torrserver_video()?
         } else {
             Mpv::open_video()?
         };
         let mut video = SoftwareVideo::new(&mpv)?;
+        apply_audio(&mpv, &self.settings);
         load(&mpv, &input, self.snapshot.position_ms)?;
         let deadline = Instant::now()
             + if network {
@@ -456,8 +545,14 @@ impl Playback {
                     height,
                     bgra,
                 });
+                self.first_frame = true;
                 self.snapshot.status = Status::Ready;
                 self.update_checkpoint();
+            }
+            if self.first_frame && (!self.hardware_sampled || self.hardware_dirty) {
+                self.snapshot.hardware = mpv.hardware_decode();
+                self.hardware_sampled = true;
+                self.hardware_dirty = false;
             }
             if self.snapshot.status == Status::Loading && Instant::now() >= deadline {
                 return Err(PlaybackError::FrameTimeout);
@@ -467,6 +562,19 @@ impl Playback {
                 previous = self.snapshot.clone();
             }
             thread::sleep(next_tick.saturating_duration_since(Instant::now()));
+        }
+    }
+
+    fn stored_resume(&self, store: &Store) -> Result<Option<PlaybackResume>, String> {
+        match &self.item {
+            Some(item) => store
+                .video_playback_resume(
+                    item,
+                    &self.settings.scope.provider,
+                    &self.settings.scope.profile_id,
+                )
+                .map_err(|error| error.to_string()),
+            None => Ok(None),
         }
     }
 
@@ -481,18 +589,22 @@ impl Playback {
         }
         self.snapshot.tracks = mpv.video_tracks();
         self.snapshot.chapters = mpv.video_chapters();
-        self.snapshot.hardware = mpv.hardware_decode();
         self.snapshot.audio = selected(&self.snapshot.tracks, TrackKind::Audio);
         self.snapshot.subtitle = selected(&self.snapshot.tracks, TrackKind::Subtitle);
     }
 
     fn restore(&mut self, mpv: &Mpv) {
+        let tracks = mpv.video_tracks();
         let audio = self
             .pending_tracks
             .audio
             .as_deref()
             .and_then(track_id)
-            .filter(|id| mpv.video_tracks().iter().any(|track| track.id == *id));
+            .filter(|id| {
+                tracks
+                    .iter()
+                    .any(|track| track.id == *id && track.kind == TrackKind::Audio)
+            });
         if let Some(id) = audio {
             let _ = mpv.select_track(c"aid", Some(id));
         }
@@ -501,7 +613,11 @@ impl Playback {
             .subtitle
             .as_deref()
             .and_then(track_id)
-            .filter(|id| mpv.video_tracks().iter().any(|track| track.id == *id));
+            .filter(|id| {
+                tracks
+                    .iter()
+                    .any(|track| track.id == *id && track.kind == TrackKind::Subtitle)
+            });
         if let Some(id) = subtitle {
             let _ = mpv.select_track(c"sid", Some(id));
         }
@@ -516,6 +632,11 @@ impl Playback {
 
     fn checkpoint(&self, ended: bool) -> Checkpoint {
         let ended = ended || self.snapshot.ended;
+        let external = self
+            .snapshot
+            .tracks
+            .iter()
+            .any(|track| track.kind == TrackKind::Subtitle && track.selected && track.external);
         Checkpoint {
             key: self.key,
             position_ms: if ended { 0 } else { self.snapshot.position_ms },
@@ -527,8 +648,14 @@ impl Playback {
             duration_ms: self.snapshot.duration_ms,
             ended,
             audio_track: self.snapshot.audio.map(|id| id.to_string()),
-            subtitle_track: self.snapshot.subtitle.map(|id| id.to_string()),
+            subtitle_track: if external {
+                None
+            } else {
+                self.snapshot.subtitle.map(|id| id.to_string())
+            },
             item: self.item.clone(),
+            scope: self.settings.scope.clone(),
+            started_at_ms: self.started_at_ms,
         }
     }
 
@@ -539,23 +666,38 @@ impl Playback {
         self.checkpoint(true)
             .save_to(store)
             .map_err(|error| error.to_string())?;
-        let position = store
-            .video_position(&next.resume_key)
+        let resume = store
+            .video_playback_resume(
+                &next.item,
+                &self.settings.scope.provider,
+                &self.settings.scope.profile_id,
+            )
             .map_err(|error| error.to_string())?;
-        self.pending_tracks = store
-            .video_playback_tracks(&next.item, "", "")
-            .map_err(|error| error.to_string())?;
+        let position = resume_position(
+            resume.as_ref(),
+            store
+                .video_position(&next.resume_key)
+                .map_err(|error| error.to_string())?,
+        );
+        self.pending_tracks = resume.map(|resume| resume.tracks).unwrap_or_default();
         self.next = store
             .next_video_episode(&next.item.video)
             .map_err(|error| error.to_string())?;
         self.snapshot.next = self.next.as_ref().map(next_info);
+        self.snapshot.title = Some(next.name.clone());
         self.item = Some(next.item.clone());
         self.key = next.resume_key;
+        self.started_at_ms = now_ms();
         self.loaded = false;
+        self.entry_id = None;
         self.seek_phase = SeekPhase::Idle;
         self.queued_seek = None;
         self.needs_refresh = false;
         self.restore_tracks = false;
+        self.advance_pending = false;
+        self.first_frame = false;
+        self.hardware_sampled = false;
+        self.hardware_dirty = false;
         self.snapshot.status = Status::Loading;
         self.snapshot.position_ms = position;
         self.snapshot.duration_ms = 0;
@@ -597,16 +739,7 @@ impl Playback {
                 Ok(())
             }
             Command::AddSubtitle(path) => {
-                let path = path.to_str().ok_or(crate::tr!("video.invalid-path"))?;
-                match mpv.add_subtitle(path) {
-                    Ok(()) => {
-                        self.snapshot.notice = None;
-                        self.snapshot.tracks = mpv.video_tracks();
-                        self.snapshot.subtitle =
-                            selected(&self.snapshot.tracks, TrackKind::Subtitle);
-                    }
-                    Err(error) => self.snapshot.notice = Some(error),
-                }
+                self.add_subtitle(mpv, path);
                 Ok(())
             }
             Command::SeekChapter(index) => {
@@ -622,18 +755,48 @@ impl Playback {
         }
     }
 
-    fn apply_track(
-        &mut self,
-        mpv: &Mpv,
-        property: &std::ffi::CStr,
-        id: Option<i64>,
-        kind: TrackKind,
-    ) {
-        self.snapshot.notice = mpv.select_track(property, id).err();
+    fn apply_track(&mut self, mpv: &Mpv, property: &CStr, id: Option<i64>, kind: TrackKind) {
+        self.snapshot.notice = mpv.select_track(property, id).err().map(|error| Notice {
+            kind: match kind {
+                TrackKind::Audio => NoticeKind::Audio,
+                TrackKind::Subtitle => NoticeKind::Subtitle,
+            },
+            message: Some(error),
+        });
         self.snapshot.tracks = mpv.video_tracks();
         match kind {
             TrackKind::Audio => self.snapshot.audio = selected(&self.snapshot.tracks, kind),
             TrackKind::Subtitle => self.snapshot.subtitle = selected(&self.snapshot.tracks, kind),
+        }
+    }
+
+    fn add_subtitle(&mut self, mpv: &Mpv, path: PathBuf) {
+        if self.network {
+            self.snapshot.notice = Some(Notice {
+                kind: NoticeKind::UnsupportedSubtitle,
+                message: None,
+            });
+            return;
+        }
+        let Some(path) = path.to_str() else {
+            self.snapshot.notice = Some(Notice {
+                kind: NoticeKind::Subtitle,
+                message: Some(crate::tr!("video.invalid-path").to_owned()),
+            });
+            return;
+        };
+        match mpv.add_subtitle(path) {
+            Ok(()) => {
+                self.snapshot.notice = None;
+                self.snapshot.tracks = mpv.video_tracks();
+                self.snapshot.subtitle = selected(&self.snapshot.tracks, TrackKind::Subtitle);
+            }
+            Err(error) => {
+                self.snapshot.notice = Some(Notice {
+                    kind: NoticeKind::Subtitle,
+                    message: Some(error),
+                });
+            }
         }
     }
 
@@ -654,6 +817,7 @@ impl Playback {
 
     fn event(&mut self, event: Event) -> Result<Option<SeekAction>, PlaybackError> {
         match event {
+            Event::Start(id) => self.entry_id = Some(id),
             Event::Loaded => {
                 self.loaded = true;
                 self.needs_refresh = true;
@@ -663,15 +827,17 @@ impl Playback {
                 result: Err(error), ..
             }
             | Event::CommandError(error) => return Err(error.into()),
-            Event::End { result: Ok(()), .. } => {
+            Event::End { id, result: Ok(()) } if self.loaded && self.entry_id == Some(id) => {
                 self.snapshot.ended = true;
                 self.advance_pending = true;
             }
+            Event::End { result: Ok(()), .. } => {}
             Event::UnexpectedStop | Event::Overflow => {
                 return Err(PlaybackError::EngineStopped);
             }
             Event::Paused(paused) => self.snapshot.paused = paused,
             Event::AudioChanged => self.needs_refresh = true,
+            Event::HardwareChanged => self.hardware_dirty = true,
             Event::Seek if self.seek_phase == SeekPhase::AwaitingSeek => {
                 self.seek_phase = SeekPhase::AwaitingRestart;
             }
@@ -696,7 +862,7 @@ impl Playback {
             Event::Seekable(seekable) => self.snapshot.seekable = seekable,
             Event::Eof(ended) => {
                 self.snapshot.ended = ended;
-                if ended {
+                if ended && self.loaded {
                     self.advance_pending = true;
                 }
             }
@@ -704,6 +870,24 @@ impl Playback {
             _ => {}
         }
         Ok(None)
+    }
+}
+
+fn apply_audio(mpv: &Mpv, settings: &PlaybackSettings) {
+    if let Some(device) = settings.audio_device.as_deref().filter(|d| !d.is_empty()) {
+        let _ = mpv.set(c"audio-device", device);
+    }
+    if let Some(volume) = settings.volume.filter(|volume| volume.is_finite()) {
+        let _ = mpv.set(c"volume", &format!("{:.0}", volume.clamp(0., 1.) * 100.));
+    }
+}
+
+fn resume_position(resume: Option<&PlaybackResume>, legacy: u64) -> u64 {
+    match resume {
+        Some(resume) if resume.completed => 0,
+        Some(resume) if resume.duration_ms > 0 && resume.position_ms >= resume.duration_ms => 0,
+        Some(resume) if resume.position_ms > 0 => resume.position_ms,
+        _ => legacy,
     }
 }
 

@@ -3,7 +3,7 @@ use std::{
     ptr::{self, NonNull},
 };
 
-use super::{FORMAT_DOUBLE, FORMAT_FLAG, Mpv, VIDEO_POSITION_REQUEST};
+use super::{FORMAT_DOUBLE, FORMAT_FLAG, FORMAT_NONE, Mpv, VIDEO_POSITION_REQUEST};
 use crate::playback::video::{ChapterInfo, HardwareDecode, TrackInfo, TrackKind};
 
 const API_TYPE: c_int = 1;
@@ -88,6 +88,7 @@ impl Mpv {
             (c"duration", FORMAT_DOUBLE),
             (c"seekable", FORMAT_FLAG),
             (c"eof-reached", FORMAT_FLAG),
+            (c"hwdec-current", FORMAT_NONE),
             (c"video-out-params/aspect", FORMAT_DOUBLE),
         ] {
             mpv.check(unsafe {
@@ -166,7 +167,6 @@ impl Mpv {
     pub(in crate::playback) fn hardware_decode(&self) -> HardwareDecode {
         HardwareDecode::report(
             self.string(c"hwdec-current").as_deref(),
-            self.flag(c"hwdec-active"),
             self.string(c"hwdec-interop").as_deref(),
         )
     }

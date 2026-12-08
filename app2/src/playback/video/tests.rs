@@ -423,6 +423,7 @@ fn unix_network_video_uses_relay_and_confirms_seek() {
     let profile_path = profile.path().to_owned();
     let session = Session::spawn(
         VideoSource::TorrServer(stream),
+        PlaybackSettings::default(),
         move || Store::open(&profile_path),
         move |_| {
             seen.fetch_add(1, Ordering::Relaxed);
@@ -489,26 +490,26 @@ fn unix_network_video_uses_relay_and_confirms_seek() {
 #[test]
 fn hardware_decode_is_only_active_with_a_confirmed_backend() {
     assert_eq!(
-        HardwareDecode::report(None, None, None),
+        HardwareDecode::report(None, None),
         HardwareDecode::Unavailable
     );
     assert_eq!(
-        HardwareDecode::report(Some("no"), Some(false), None),
+        HardwareDecode::report(Some("no"), None),
         HardwareDecode::Unavailable
     );
     assert_eq!(
-        HardwareDecode::report(Some("d3d11va"), Some(false), Some("")),
+        HardwareDecode::report(Some("auto-safe"), Some("")),
         HardwareDecode::Unavailable
     );
     assert_eq!(
-        HardwareDecode::report(Some("d3d11va"), Some(true), Some("auto")),
+        HardwareDecode::report(Some("d3d11va"), Some("auto")),
         HardwareDecode::Active {
             decoder: "d3d11va".into(),
             interop: Some("auto".into())
         }
     );
     assert_eq!(
-        HardwareDecode::report(Some("videotoolbox"), None, None),
+        HardwareDecode::report(Some("videotoolbox"), None),
         HardwareDecode::Active {
             decoder: "videotoolbox".into(),
             interop: None
@@ -558,11 +559,20 @@ fn finished_episode_clears_resume_and_records_completion() {
         audio_track: tracks.audio.clone(),
         subtitle_track: tracks.subtitle.clone(),
         item: Some(item.clone()),
+        scope: PlaybackScope::default(),
+        started_at_ms: 0,
     };
     finished.save_to(&store).unwrap();
     assert_eq!(store.video_position(&finished.key).unwrap(), 0);
     assert!(store.video_continue("", "").unwrap().is_empty());
-    assert_eq!(store.video_playback_tracks(&item, "", "").unwrap(), tracks);
+    assert_eq!(
+        store
+            .video_playback_resume(&item, "", "")
+            .unwrap()
+            .unwrap()
+            .tracks,
+        tracks
+    );
     let detail = store
         .video_detail(&episode.title_id, "", "")
         .unwrap()
@@ -574,6 +584,10 @@ fn finished_episode_clears_resume_and_records_completion() {
         .find(|stored| stored.number == 1)
         .unwrap();
     assert!(stored.completed);
+    let history = store.video_history("", "").unwrap();
+    assert_eq!(history.len(), 1);
+    assert!(history[0].completed);
+    assert_eq!(history[0].position_ms, 60_000);
 
     let second = scan
         .files
@@ -594,12 +608,135 @@ fn finished_episode_clears_resume_and_records_completion() {
             title: second.title_id.clone(),
             episode: second.episode_id.clone(),
         }),
+        scope: PlaybackScope::default(),
+        started_at_ms: 0,
     };
     in_progress.save_to(&store).unwrap();
     let rows = store.video_continue("", "").unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].position_ms, 30_000);
     assert_eq!(rows[0].duration_ms, 60_000);
+}
+
+#[test]
+fn resume_prefers_state_over_legacy() {
+    let legacy = 12_000;
+    assert_eq!(resume_position(None, legacy), legacy);
+    let state = PlaybackResume {
+        position_ms: 0,
+        duration_ms: 60_000,
+        completed: false,
+        tracks: PlaybackTracks::default(),
+    };
+    assert_eq!(resume_position(Some(&state), legacy), legacy);
+    let state = PlaybackResume {
+        position_ms: 42_000,
+        duration_ms: 60_000,
+        completed: false,
+        tracks: PlaybackTracks::default(),
+    };
+    assert_eq!(resume_position(Some(&state), legacy), 42_000);
+    let completed = PlaybackResume {
+        position_ms: 60_000,
+        duration_ms: 60_000,
+        completed: true,
+        tracks: PlaybackTracks::default(),
+    };
+    assert_eq!(resume_position(Some(&completed), legacy), 0);
+    let stale = PlaybackResume {
+        position_ms: 90_000,
+        duration_ms: 60_000,
+        completed: false,
+        tracks: PlaybackTracks::default(),
+    };
+    assert_eq!(resume_position(Some(&stale), legacy), 0);
+}
+
+#[test]
+fn stale_end_events_do_not_advance_the_new_file() {
+    let mut playback = ready();
+    playback.loaded = true;
+    playback.entry_id = Some(2);
+    playback
+        .event(Event::End {
+            id: 1,
+            result: Ok(()),
+        })
+        .unwrap();
+    assert!(!playback.advance_pending);
+    playback.entry_id = None;
+    playback
+        .event(Event::End {
+            id: 1,
+            result: Ok(()),
+        })
+        .unwrap();
+    assert!(!playback.advance_pending);
+    playback.entry_id = Some(2);
+    playback
+        .event(Event::End {
+            id: 2,
+            result: Ok(()),
+        })
+        .unwrap();
+    assert!(playback.advance_pending);
+
+    playback.advance_pending = false;
+    playback.loaded = false;
+    playback.event(Event::Eof(true)).unwrap();
+    assert!(!playback.advance_pending);
+
+    playback.loaded = true;
+    playback.event(Event::Eof(true)).unwrap();
+    assert!(playback.advance_pending);
+}
+
+#[test]
+fn selected_external_subtitle_is_not_persisted() {
+    let mut playback = ready();
+    playback.snapshot.tracks = vec![
+        TrackInfo {
+            id: 1,
+            kind: TrackKind::Audio,
+            title: None,
+            lang: Some("rus".into()),
+            codec: None,
+            selected: true,
+            external: false,
+            default: true,
+        },
+        TrackInfo {
+            id: 1,
+            kind: TrackKind::Subtitle,
+            title: None,
+            lang: Some("rus".into()),
+            codec: None,
+            selected: false,
+            external: false,
+            default: false,
+        },
+        TrackInfo {
+            id: 2,
+            kind: TrackKind::Subtitle,
+            title: Some("External".into()),
+            lang: None,
+            codec: None,
+            selected: true,
+            external: true,
+            default: false,
+        },
+    ];
+    playback.snapshot.audio = Some(1);
+    playback.snapshot.subtitle = Some(2);
+    let checkpoint = playback.checkpoint(false);
+    assert_eq!(checkpoint.audio_track.as_deref(), Some("1"));
+    assert_eq!(checkpoint.subtitle_track, None);
+
+    playback.snapshot.tracks[2].selected = false;
+    playback.snapshot.tracks[1].selected = true;
+    playback.snapshot.subtitle = Some(1);
+    let checkpoint = playback.checkpoint(false);
+    assert_eq!(checkpoint.subtitle_track.as_deref(), Some("1"));
 }
 
 fn wait_until(session: &Session, what: &str, done: impl Fn(&Snapshot) -> bool) {
@@ -633,8 +770,13 @@ fn bundled_mpv_lists_tracks_chapters_and_adds_external_subtitles() {
     let profile = directory.path().join("profile");
     std::fs::create_dir_all(&profile).unwrap();
     let open = profile.clone();
-    let session =
-        Session::spawn(VideoSource::File(media), move || Store::open(&open), |_| {}).unwrap();
+    let session = Session::spawn(
+        VideoSource::File(media),
+        PlaybackSettings::default(),
+        move || Store::open(&open),
+        |_| {},
+    )
+    .unwrap();
     wait_until(&session, "video ready", |snapshot| {
         snapshot.status == Status::Ready && !snapshot.tracks.is_empty()
     });
@@ -723,6 +865,7 @@ fn bundled_mpv_advances_to_the_next_episode_and_records_completion() {
     let open = profile.clone();
     let session = Session::spawn(
         VideoSource::File(std::path::PathBuf::from(&first.locator)),
+        PlaybackSettings::default(),
         move || Store::open(&open),
         |_| {},
     )
@@ -759,6 +902,212 @@ fn bundled_mpv_advances_to_the_next_episode_and_records_completion() {
     }
     assert!(finished.is_closed());
     println!("first episode completed and next episode started from its saved position");
+}
+
+#[test]
+#[ignore = "requires bundled libmpv, FFmpeg and software video rendering"]
+fn bundled_mpv_adds_external_subtitles_without_embedded_tracks_and_drops_them_on_reopen() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("library");
+    std::fs::create_dir_all(&folder).unwrap();
+    let media = folder.join("Simple.mkv");
+    generate_episode(&media);
+    let external = root.path().join("external.srt");
+    std::fs::write(
+        &external,
+        "1\n00:00:00,000 --> 00:00:05,000\nВнешний текст\n",
+    )
+    .unwrap();
+    let profile = root.path().join("profile");
+    std::fs::create_dir_all(&profile).unwrap();
+    let store = Store::open(&profile).unwrap();
+    store.use_guest(|| Some(())).unwrap();
+    let locator = folder.to_string_lossy().into_owned();
+    let source = crate::video::Source::local_folder(
+        crate::video::SourceId::stable(&[&locator]),
+        &folder,
+        "Library",
+    )
+    .unwrap();
+    let source_id = store.upsert_video_source(&source).unwrap();
+    let scan = crate::video::scan_folder(&source_id, &folder).unwrap();
+    store.apply_video_scan(&source_id, &scan).unwrap();
+    let item = store
+        .video_playback_item(scan.files[0].resume_key.as_bytes())
+        .unwrap()
+        .unwrap();
+    let open = profile.clone();
+    let session = Session::spawn(
+        VideoSource::File(media.clone()),
+        PlaybackSettings::default(),
+        move || Store::open(&open),
+        |_| {},
+    )
+    .unwrap();
+    wait_until(&session, "video without subtitles", |snapshot| {
+        snapshot.status == Status::Ready && !snapshot.tracks.is_empty()
+    });
+    assert!(
+        !session
+            .snapshot()
+            .tracks
+            .iter()
+            .any(|track| track.kind == TrackKind::Subtitle)
+    );
+    assert!(!matches!(
+        session.snapshot().hardware,
+        HardwareDecode::Pending
+    ));
+    assert!(session.send(Command::AddSubtitle(external)));
+    wait_until(
+        &session,
+        "external subtitle without embedded ones",
+        |snapshot| {
+            snapshot
+                .tracks
+                .iter()
+                .any(|track| track.kind == TrackKind::Subtitle && track.external && track.selected)
+        },
+    );
+    let external_id = session.snapshot().subtitle.unwrap();
+    thread::sleep(VIDEO_TICK * 4);
+    let checkpoint = session.checkpoint_on_quit().unwrap();
+    checkpoint.save_to(&store).unwrap();
+    let resume = store.video_playback_resume(&item, "", "").unwrap().unwrap();
+    assert_eq!(resume.tracks.subtitle, None);
+    let finished = session.shutdown();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !finished.is_closed() && Instant::now() < deadline {
+        thread::sleep(VIDEO_TICK);
+    }
+
+    let open = profile.clone();
+    let reopened = Session::spawn(
+        VideoSource::File(media),
+        PlaybackSettings::default(),
+        move || Store::open(&open),
+        |_| {},
+    )
+    .unwrap();
+    wait_until(
+        &reopened,
+        "reopened without external subtitle",
+        |snapshot| snapshot.status == Status::Ready && !snapshot.tracks.is_empty(),
+    );
+    assert_ne!(reopened.snapshot().subtitle, Some(external_id));
+    assert!(reopened.snapshot().subtitle.is_none());
+    let finished = reopened.shutdown();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !finished.is_closed() && Instant::now() < deadline {
+        thread::sleep(VIDEO_TICK);
+    }
+    println!("external subtitle added without embedded tracks and not restored by id");
+}
+
+#[test]
+#[ignore = "requires bundled libmpv, FFmpeg and software video rendering"]
+fn bundled_mpv_three_episodes_do_not_skip_after_stale_end_events() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("show");
+    std::fs::create_dir_all(&folder).unwrap();
+    for (number, name) in [(1, "First"), (2, "Second"), (3, "Third")] {
+        generate_episode(&folder.join(format!("Show S01E0{number} {name}.mkv")));
+    }
+    let profile = root.path().join("profile");
+    std::fs::create_dir_all(&profile).unwrap();
+    let store = Store::open(&profile).unwrap();
+    store.use_guest(|| Some(())).unwrap();
+    let locator = folder.to_string_lossy().into_owned();
+    let source = crate::video::Source::local_folder(
+        crate::video::SourceId::stable(&[&locator]),
+        &folder,
+        "Show",
+    )
+    .unwrap();
+    let source_id = store.upsert_video_source(&source).unwrap();
+    let scan = crate::video::scan_folder(&source_id, &folder).unwrap();
+    store.apply_video_scan(&source_id, &scan).unwrap();
+    let first = scan
+        .files
+        .iter()
+        .find(|file| file.locator.ends_with("S01E01 First.mkv"))
+        .unwrap()
+        .clone();
+    let title = first.title_id.clone();
+    store
+        .save_video_position(first.resume_key.as_bytes(), 3_000)
+        .unwrap();
+
+    let open = profile.clone();
+    let session = Session::spawn(
+        VideoSource::File(std::path::PathBuf::from(&first.locator)),
+        PlaybackSettings::default(),
+        move || Store::open(&open),
+        |_| {},
+    )
+    .unwrap();
+    wait_until(&session, "first episode resumed", |snapshot| {
+        snapshot.status == Status::Ready
+            && snapshot.duration_ms >= 5_000
+            && snapshot.position_ms.abs_diff(3_000) <= 400
+    });
+    assert_eq!(
+        session.snapshot().next.as_ref().map(|next| next.number),
+        Some(2)
+    );
+    assert!(session.send(Command::TogglePause));
+    assert!(session.send(Command::Seek(5_900)));
+    wait_until(&session, "second episode started", |snapshot| {
+        snapshot.status == Status::Ready
+            && snapshot.title.as_deref() == Some("Second")
+            && snapshot.next.as_ref().map(|next| next.number) == Some(3)
+    });
+    thread::sleep(Duration::from_millis(600));
+    let snapshot = session.snapshot();
+    assert_eq!(snapshot.title.as_deref(), Some("Second"));
+    assert_eq!(snapshot.next.as_ref().map(|next| next.number), Some(3));
+
+    let detail = store.video_detail(&title, "", "").unwrap().unwrap();
+    let episodes = detail
+        .seasons
+        .iter()
+        .flat_map(|season| season.episodes.iter())
+        .collect::<Vec<_>>();
+    assert!(
+        episodes
+            .iter()
+            .find(|episode| episode.number == 1)
+            .unwrap()
+            .completed
+    );
+    assert!(
+        !episodes
+            .iter()
+            .find(|episode| episode.number == 2)
+            .unwrap()
+            .completed
+    );
+    assert!(
+        !episodes
+            .iter()
+            .find(|episode| episode.number == 3)
+            .unwrap()
+            .completed
+    );
+    assert_eq!(
+        store
+            .video_position(scan.files[1].resume_key.as_bytes())
+            .unwrap(),
+        0
+    );
+
+    let finished = session.shutdown();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !finished.is_closed() && Instant::now() < deadline {
+        thread::sleep(VIDEO_TICK);
+    }
+    assert!(finished.is_closed());
+    println!("three episodes: first completed, second playing, third untouched");
 }
 
 fn ffmpeg(arguments: &[&std::ffi::OsStr]) {

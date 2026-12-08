@@ -1,4 +1,4 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::video::{EpisodeId, TitleId, VideoId, now_ms};
 
@@ -35,6 +35,24 @@ pub(crate) struct PlaybackProgress {
     pub tracks: PlaybackTracks,
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct PlaybackResume {
+    pub position_ms: u64,
+    pub duration_ms: u64,
+    pub completed: bool,
+    pub tracks: PlaybackTracks,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct WatchProgress {
+    pub started_at_ms: u64,
+    pub position_ms: u64,
+    pub duration_ms: u64,
+    pub completed: bool,
+}
+
+const WATCH_HISTORY_LIMIT: i64 = 10_000;
+
 impl Store {
     pub(crate) fn video_playback_item(
         &self,
@@ -69,33 +87,6 @@ impl Store {
                 .transpose()
                 .map_err(|_| StoreError::InvalidData)?,
         }))
-    }
-
-    pub(crate) fn video_playback_tracks(
-        &self,
-        item: &PlaybackItem,
-        provider: &str,
-        profile_id: &str,
-    ) -> Result<PlaybackTracks> {
-        let connection = self.connect()?;
-        let row = connection
-            .query_row(
-                "SELECT audio_track, subtitle_track FROM video_playback_state
-                 WHERE video_id = ?1 AND provider = ?2 AND profile_id = ?3",
-                params![item.video.as_str(), provider, profile_id],
-                |row| {
-                    Ok((
-                        row.get::<_, Option<String>>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                    ))
-                },
-            )
-            .optional()?;
-        let (audio, subtitle) = row.unwrap_or_default();
-        Ok(PlaybackTracks {
-            audio: audio.filter(|value| valid_track(value)),
-            subtitle: subtitle.filter(|value| valid_track(value)),
-        })
     }
 
     pub(crate) fn save_video_playback(
@@ -147,6 +138,94 @@ impl Store {
                 now_ms() as i64,
             ],
         )?;
+        Ok(())
+    }
+
+    pub(crate) fn video_playback_resume(
+        &self,
+        item: &PlaybackItem,
+        provider: &str,
+        profile_id: &str,
+    ) -> Result<Option<PlaybackResume>> {
+        let connection = self.connect()?;
+        let row = connection
+            .query_row(
+                "SELECT position_ms, duration_ms, completed, audio_track, subtitle_track
+                 FROM video_playback_state
+                 WHERE video_id = ?1 AND provider = ?2 AND profile_id = ?3",
+                params![item.video.as_str(), provider, profile_id],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, bool>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((position_ms, duration_ms, completed, audio, subtitle)) = row else {
+            return Ok(None);
+        };
+        Ok(Some(PlaybackResume {
+            position_ms: u64::try_from(position_ms).map_err(|_| StoreError::InvalidData)?,
+            duration_ms: u64::try_from(duration_ms).map_err(|_| StoreError::InvalidData)?,
+            completed,
+            tracks: PlaybackTracks {
+                audio: audio.filter(|value| valid_track(value)),
+                subtitle: subtitle.filter(|value| valid_track(value)),
+            },
+        }))
+    }
+
+    pub(crate) fn record_video_watch(
+        &self,
+        item: &PlaybackItem,
+        provider: &str,
+        profile_id: &str,
+        watch: &WatchProgress,
+    ) -> Result<()> {
+        if provider.is_empty() != profile_id.is_empty() || watch.duration_ms == 0 {
+            return Err(StoreError::InvalidData);
+        }
+        let ended_at = now_ms().max(watch.started_at_ms);
+        let started_at_ms =
+            i64::try_from(watch.started_at_ms).map_err(|_| StoreError::InvalidData)?;
+        let position_ms = i64::try_from(watch.position_ms.min(watch.duration_ms))
+            .map_err(|_| StoreError::InvalidData)?;
+        let duration_ms = i64::try_from(watch.duration_ms).map_err(|_| StoreError::InvalidData)?;
+        let ended_at_ms = i64::try_from(ended_at).map_err(|_| StoreError::InvalidData)?;
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute(
+            "INSERT INTO video_watch_event
+                (provider, profile_id, video_id, title_id, episode_id, started_at_ms,
+                 ended_at_ms, position_ms, duration_ms, completed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                provider,
+                profile_id,
+                item.video.as_str(),
+                item.title.as_str(),
+                item.episode.as_ref().map(EpisodeId::as_str),
+                started_at_ms,
+                ended_at_ms,
+                position_ms,
+                duration_ms,
+                watch.completed,
+            ],
+        )?;
+        transaction.execute(
+            "DELETE FROM video_watch_event
+             WHERE provider = ?1 AND profile_id = ?2 AND id NOT IN (
+                SELECT id FROM video_watch_event
+                WHERE provider = ?1 AND profile_id = ?2
+                ORDER BY started_at_ms DESC, id DESC LIMIT ?3
+             )",
+            params![provider, profile_id, WATCH_HISTORY_LIMIT],
+        )?;
+        transaction.commit()?;
         Ok(())
     }
 
@@ -235,22 +314,22 @@ mod tests {
         }
     }
 
-    struct Fixture {
-        _profile: tempfile::TempDir,
-        store: Store,
-        title: TitleId,
-        source: SourceId,
+    pub(super) struct Fixture {
+        pub(super) _profile: tempfile::TempDir,
+        pub(super) store: Store,
+        pub(super) title: TitleId,
+        pub(super) source: SourceId,
     }
 
     impl Fixture {
-        fn key(season: u16, number: u16) -> [u8; 32] {
+        pub(super) fn key(season: u16, number: u16) -> [u8; 32] {
             let mut key = [0_u8; 32];
             key[0] = season as u8;
             key[1] = number as u8;
             key
         }
 
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let profile = tempfile::tempdir().unwrap();
             let store = Store::open(profile.path()).unwrap();
             let title = TitleId::for_title(TitleKind::Series, &["show"]);
@@ -271,7 +350,7 @@ mod tests {
             }
         }
 
-        fn episode(&self, season: u16, number: u16) -> PlaybackItem {
+        pub(super) fn episode(&self, season: u16, number: u16) -> PlaybackItem {
             let season_id = SeasonId::for_season(&self.title, season);
             let episode = EpisodeId::for_episode(&self.title, season, number);
             let locator = format!("C:/fixture/S{season:02}E{number:02}.mkv");
@@ -407,7 +486,12 @@ mod tests {
             .save_video_playback(&first, "", "", &progress(42_000, 60_000, false, &tracks))
             .unwrap();
         assert_eq!(
-            fixture.store.video_playback_tracks(&first, "", "").unwrap(),
+            fixture
+                .store
+                .video_playback_resume(&first, "", "")
+                .unwrap()
+                .unwrap()
+                .tracks,
             tracks
         );
         let continue_rows = fixture.store.video_continue("", "").unwrap();
@@ -470,5 +554,225 @@ mod tests {
             )
             .unwrap();
         assert_eq!((position, duration), (60_000, 60_000));
+    }
+}
+
+#[cfg(test)]
+mod resume_tests {
+    use crate::video::{Source, SourceId, scan_folder};
+
+    use super::tests::Fixture;
+
+    fn watch(
+        started_at_ms: u64,
+        position_ms: u64,
+        duration_ms: u64,
+        completed: bool,
+    ) -> WatchProgress {
+        WatchProgress {
+            started_at_ms,
+            position_ms,
+            duration_ms,
+            completed,
+        }
+    }
+    use super::*;
+
+    #[test]
+    fn state_only_progress_is_read_and_legacy_is_ignored_when_state_exists() {
+        let fixture = Fixture::new();
+        let first = fixture.episode(1, 1);
+        assert_eq!(
+            fixture.store.video_playback_resume(&first, "", "").unwrap(),
+            None
+        );
+        fixture
+            .store
+            .save_video_playback(
+                &first,
+                "",
+                "",
+                &PlaybackProgress {
+                    position_ms: 42_000,
+                    duration_ms: 60_000,
+                    completed: false,
+                    tracks: PlaybackTracks::default(),
+                },
+            )
+            .unwrap();
+        let resume = fixture.store.video_playback_resume(&first, "", "").unwrap();
+        assert_eq!(resume.unwrap().position_ms, 42_000);
+        fixture
+            .store
+            .save_video_position(&Fixture::key(1, 1), 11_000)
+            .unwrap();
+        let resume = fixture.store.video_playback_resume(&first, "", "").unwrap();
+        assert_eq!(resume.unwrap().position_ms, 42_000);
+        assert_eq!(
+            fixture.store.video_position(&Fixture::key(1, 1)).unwrap(),
+            11_000
+        );
+    }
+
+    #[test]
+    fn legacy_progress_is_the_fallback_and_completed_state_clears_resume() {
+        let fixture = Fixture::new();
+        let first = fixture.episode(1, 1);
+        fixture
+            .store
+            .save_video_position(&Fixture::key(1, 1), 12_345)
+            .unwrap();
+        assert_eq!(
+            fixture.store.video_playback_resume(&first, "", "").unwrap(),
+            None
+        );
+        fixture
+            .store
+            .save_video_playback(
+                &first,
+                "",
+                "",
+                &PlaybackProgress {
+                    position_ms: 60_000,
+                    duration_ms: 60_000,
+                    completed: true,
+                    tracks: PlaybackTracks::default(),
+                },
+            )
+            .unwrap();
+        let resume = fixture.store.video_playback_resume(&first, "", "").unwrap();
+        assert!(resume.unwrap().completed);
+    }
+
+    #[test]
+    fn account_scope_keeps_progress_and_history_apart() {
+        let fixture = Fixture::new();
+        let first = fixture.episode(1, 1);
+        fixture
+            .store
+            .save_video_playback(
+                &first,
+                "plex",
+                "profile-1",
+                &PlaybackProgress {
+                    position_ms: 30_000,
+                    duration_ms: 60_000,
+                    completed: false,
+                    tracks: PlaybackTracks::default(),
+                },
+            )
+            .unwrap();
+        assert!(
+            fixture
+                .store
+                .video_playback_resume(&first, "", "")
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            fixture
+                .store
+                .video_playback_resume(&first, "plex", "profile-1")
+                .unwrap()
+                .unwrap()
+                .position_ms,
+            30_000
+        );
+        assert!(fixture.store.video_continue("", "").unwrap().is_empty());
+        assert_eq!(
+            fixture
+                .store
+                .video_continue("plex", "profile-1")
+                .unwrap()
+                .len(),
+            1
+        );
+
+        fixture
+            .store
+            .record_video_watch(
+                &first,
+                "plex",
+                "profile-1",
+                &watch(1_000, 30_000, 60_000, false),
+            )
+            .unwrap();
+        let history = fixture.store.video_history("plex", "profile-1").unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].position_ms, 30_000);
+        assert!(!history[0].completed);
+        assert!(fixture.store.video_history("", "").unwrap().is_empty());
+        assert!(
+            fixture
+                .store
+                .record_video_watch(&first, "plex", "", &watch(1_000, 30_000, 60_000, false))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn watch_history_is_ordered_newest_first() {
+        let fixture = Fixture::new();
+        let first = fixture.episode(1, 1);
+        let second = fixture.episode(1, 2);
+        fixture
+            .store
+            .record_video_watch(&first, "", "", &watch(1_000, 10_000, 60_000, false))
+            .unwrap();
+        fixture
+            .store
+            .record_video_watch(&second, "", "", &watch(2_000, 20_000, 60_000, false))
+            .unwrap();
+        let history = fixture.store.video_history("", "").unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].video, second.video.as_str());
+        assert_eq!(history[1].video, first.video.as_str());
+    }
+
+    #[test]
+    fn renamed_file_keeps_progress_through_playback_state() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        let folder = root.path().join("show");
+        std::fs::create_dir_all(&folder).unwrap();
+        let original = folder.join("Show S01E01.mkv");
+        std::fs::write(&original, b"first").unwrap();
+        let store = Store::open(&profile).unwrap();
+        let locator = folder.to_string_lossy().into_owned();
+        let source = Source::local_folder(SourceId::stable(&[&locator]), &folder, "Show").unwrap();
+        let source_id = store.upsert_video_source(&source).unwrap();
+        let scan = scan_folder(&source_id, &folder).unwrap();
+        store.apply_video_scan(&source_id, &scan).unwrap();
+        let first = &scan.files[0];
+        let old_key = *first.resume_key.as_bytes();
+        let item = store.video_playback_item(&old_key).unwrap().unwrap();
+        store
+            .save_video_playback(
+                &item,
+                "",
+                "",
+                &PlaybackProgress {
+                    position_ms: 42_000,
+                    duration_ms: 60_000,
+                    completed: false,
+                    tracks: PlaybackTracks::default(),
+                },
+            )
+            .unwrap();
+
+        let renamed = folder.join("Show S01E01 Renamed.mkv");
+        std::fs::rename(&original, &renamed).unwrap();
+        let scan = scan_folder(&source_id, &folder).unwrap();
+        store.apply_video_scan(&source_id, &scan).unwrap();
+        let moved = &scan.files[0];
+        let moved_key = *moved.resume_key.as_bytes();
+        assert_ne!(old_key, moved_key);
+        assert_eq!(store.video_position(&moved_key).unwrap(), 0);
+        let moved_item = store.video_playback_item(&moved_key).unwrap().unwrap();
+        let resume = store
+            .video_playback_resume(&moved_item, "", "")
+            .unwrap()
+            .unwrap();
+        assert_eq!(resume.position_ms, 42_000);
     }
 }

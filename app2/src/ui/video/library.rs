@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, Context, Div, FontWeight, Role, ScrollHandle, Window, div, prelude::*, px,
@@ -7,9 +7,12 @@ use gpui::{
 
 use crate::{
     state::ActiveSession,
-    storage::{ContinueRow, Store, VideoDetail, VideoSourceRow, VideoTitleRow},
+    storage::{ContinueRow, Store, VideoDetail, VideoHistoryRow, VideoSourceRow, VideoTitleRow},
     tr, trf,
-    video::{Source, SourceId, TitleId, TitleKind, VideoSection, scan_folder},
+    video::{
+        ScanError, Source, SourceId, TitleId, TitleKind, VideoSection, cache_posters,
+        prune_posters, scan_folder,
+    },
 };
 
 #[cfg(test)]
@@ -23,13 +26,35 @@ use super::super::{
 };
 
 const POSTER_WIDTH: f32 = 150.;
+const COMPACT_VIEWPORT: f32 = 300.;
+const COMPACT_MIN_WIDTH: f32 = 36.;
 const CARD_ORDER: isize = 40;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CardSizing {
+    width: f32,
+    compact: bool,
+}
+
+fn card_sizing(viewport_height: f32) -> CardSizing {
+    let compact = viewport_height < COMPACT_VIEWPORT;
+    if !compact {
+        return CardSizing {
+            width: POSTER_WIDTH,
+            compact: false,
+        };
+    }
+    let reserve = text::CAPTION + space::XS + text::CARD_TITLE + space::XS + space::SM;
+    let width = ((viewport_height - reserve) / 1.5).clamp(COMPACT_MIN_WIDTH, POSTER_WIDTH);
+    CardSizing { width, compact }
+}
 
 struct VideoLibraryData {
     sources: Vec<VideoSourceRow>,
     movies: Vec<VideoTitleRow>,
     series: Vec<VideoTitleRow>,
     continue_watching: Vec<ContinueRow>,
+    history: Vec<VideoHistoryRow>,
     detail: Option<VideoDetail>,
 }
 
@@ -40,6 +65,7 @@ pub(in crate::ui) struct VideoLibrary {
     movies: Vec<VideoTitleRow>,
     series: Vec<VideoTitleRow>,
     continue_watching: Vec<ContinueRow>,
+    history: Vec<VideoHistoryRow>,
     sources: Vec<VideoSourceRow>,
     detail: Option<VideoDetail>,
     scroll: ScrollHandle,
@@ -94,7 +120,7 @@ impl VideoLibrary {
 }
 
 impl MainView {
-    fn video_scope(&self) -> (String, String) {
+    pub(in crate::ui) fn video_scope(&self) -> (String, String) {
         match self.state.home_view().map(|(view, _)| &view.session) {
             Some(ActiveSession::Account {
                 provider, profile, ..
@@ -136,6 +162,9 @@ impl MainView {
                     let continue_watching = store
                         .video_continue(&provider, &profile)
                         .map_err(|error| error.to_string())?;
+                    let history = store
+                        .video_history(&provider, &profile)
+                        .map_err(|error| error.to_string())?;
                     let detail = match detail {
                         Some(id) => store
                             .video_detail(&id, &provider, &profile)
@@ -147,6 +176,7 @@ impl MainView {
                         movies,
                         series,
                         continue_watching,
+                        history,
                         detail,
                     })
                 })
@@ -159,6 +189,7 @@ impl MainView {
                         view.video_library.movies = data.movies;
                         view.video_library.series = data.series;
                         view.video_library.continue_watching = data.continue_watching;
+                        view.video_library.history = data.history;
                         view.video_library.detail = data.detail;
                         view.video_library.error = None;
                     }
@@ -250,34 +281,87 @@ impl MainView {
         self.video_library.error = None;
         cx.notify();
         cx.spawn_in(window, async move |view, cx| {
+            enum ScanRun {
+                Done,
+                Unavailable,
+            }
             let scan_source = source.clone();
             let scan_root = PathBuf::from(&source.location);
             let scanned = crate::runtime::disk()
-                .spawn(move || {
-                    scan_folder(&scan_source.id, &scan_root).map_err(|error| error.to_string())
-                })
+                .spawn(move || scan_folder(&scan_source.id, &scan_root))
                 .await;
             let result = match scanned {
-                Err(error) => Err(error),
-                Ok(scan) => {
+                Ok(mut scan) => {
+                    let cache_directory = match Store::profile_directory() {
+                        Ok(directory) => directory.join("video-posters"),
+                        Err(error) => {
+                            let _ = view.update_in(cx, |view, _, cx| {
+                                view.video_library.busy = false;
+                                view.video_library.error = Some(error.to_string());
+                                cx.notify();
+                            });
+                            return;
+                        }
+                    };
+                    let poster_directory = cache_directory.clone();
+                    let cached = crate::runtime::disk()
+                        .spawn(move || cache_posters(&mut scan, &poster_directory).map(|()| scan))
+                        .await;
+                    match cached {
+                        Err(error) => Err(error.to_string()),
+                        Ok(scan) => {
+                            let source = source.clone();
+                            let outcome = crate::runtime::database()
+                                .spawn(move || -> Result<Vec<String>, String> {
+                                    let store =
+                                        Store::open_default().map_err(|error| error.to_string())?;
+                                    let id = store
+                                        .upsert_video_source(&source)
+                                        .map_err(|error| error.to_string())?;
+                                    store
+                                        .apply_video_scan(&id, &scan)
+                                        .map_err(|error| error.to_string())?;
+                                    store.video_poster_keys().map_err(|error| error.to_string())
+                                })
+                                .await;
+                            match outcome {
+                                Ok(keys) => {
+                                    let _ = crate::runtime::disk()
+                                        .spawn(move || {
+                                            let _ = prune_posters(&cache_directory, &keys);
+                                        })
+                                        .await;
+                                    Ok(ScanRun::Done)
+                                }
+                                Err(error) => Err(error),
+                            }
+                        }
+                    }
+                }
+                Err(ScanError::RootUnavailable(_)) => {
+                    let source = source.clone();
                     crate::runtime::database()
                         .spawn(move || -> Result<(), String> {
                             let store = Store::open_default().map_err(|error| error.to_string())?;
-                            let id = store
-                                .upsert_video_source(&source)
-                                .map_err(|error| error.to_string())?;
                             store
-                                .apply_video_scan(&id, &scan)
+                                .mark_video_source_unreachable(&source.id)
                                 .map_err(|error| error.to_string())?;
                             Ok(())
                         })
                         .await
+                        .map(|()| ScanRun::Unavailable)
                 }
+                Err(ScanError::Io(error)) => Err(error.to_string()),
             };
             let _ = view.update_in(cx, |view, _, cx| {
                 view.video_library.busy = false;
                 match result {
-                    Ok(()) => view.load_video_library(cx),
+                    Ok(ScanRun::Done) => view.load_video_library(cx),
+                    Ok(ScanRun::Unavailable) => {
+                        view.video_library.error =
+                            Some(tr!("video.library.source-unavailable").to_owned());
+                        view.load_video_library(cx);
+                    }
                     Err(error) => {
                         view.video_library.error = Some(error);
                         cx.notify();
@@ -295,7 +379,15 @@ impl MainView {
         self.open_selected_video(PathBuf::from(locator), window, cx);
     }
 
-    pub(in crate::ui) fn video_library_view(&self, margin: f32, cx: &Context<Self>) -> AnyElement {
+    pub(in crate::ui) fn video_library_view(
+        &self,
+        margin: f32,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let measured = f32::from(self.video_library.scroll.bounds().size.height);
+        let fallback = f32::from(window.viewport_size().height) * 0.45;
+        let sizing = card_sizing(if measured > 0. { measured } else { fallback });
         div()
             .id("video-library")
             .role(Role::Group)
@@ -314,7 +406,7 @@ impl MainView {
                     .overflow_y_scroll()
                     .track_scroll(&self.video_library.scroll)
                     .px(px(margin))
-                    .child(self.video_library_body(cx)),
+                    .child(self.video_library_body(sizing, cx)),
             )
             .into_any_element()
     }
@@ -333,7 +425,8 @@ impl MainView {
                 (VideoSection::Movies, tr!("video.library.movies")),
                 (VideoSection::Series, tr!("video.library.series")),
                 (VideoSection::Continue, tr!("video.library.continue")),
-                (VideoSection::Folders, tr!("video.library.folders")),
+                (VideoSection::History, tr!("video.library.history")),
+                (VideoSection::Folders, tr!("video.library.local-files")),
             ]
             .into_iter()
             .enumerate()
@@ -428,7 +521,7 @@ impl MainView {
             })
     }
 
-    fn video_library_body(&self, cx: &Context<Self>) -> AnyElement {
+    fn video_library_body(&self, sizing: CardSizing, cx: &Context<Self>) -> AnyElement {
         let library = &self.video_library;
         if let Some(detail) = &library.detail {
             return self.video_detail_body(detail, cx).into_any_element();
@@ -449,7 +542,11 @@ impl MainView {
                 let mut body = div()
                     .flex()
                     .flex_col()
-                    .gap(px(space::SECTION))
+                    .gap(px(if sizing.compact {
+                        space::MD
+                    } else {
+                        space::SECTION
+                    }))
                     .pb(px(space::BLOCK));
                 if !library.continue_watching.is_empty() {
                     body = body.child(self.video_continue_block(cx));
@@ -458,6 +555,7 @@ impl MainView {
                     body = body.child(self.video_title_section(
                         tr!("video.library.movies"),
                         TitleKind::Movie,
+                        sizing,
                         cx,
                     ));
                 }
@@ -465,6 +563,7 @@ impl MainView {
                     body = body.child(self.video_title_section(
                         tr!("video.library.series"),
                         TitleKind::Series,
+                        sizing,
                         cx,
                     ));
                 }
@@ -478,26 +577,37 @@ impl MainView {
                 body.into_any_element()
             }
             VideoSection::Movies => self
-                .video_title_section(tr!("video.library.movies"), TitleKind::Movie, cx)
+                .video_title_section(tr!("video.library.movies"), TitleKind::Movie, sizing, cx)
                 .into_any_element(),
             VideoSection::Series => self
-                .video_title_section(tr!("video.library.series"), TitleKind::Series, cx)
+                .video_title_section(tr!("video.library.series"), TitleKind::Series, sizing, cx)
                 .into_any_element(),
             VideoSection::Continue => self.video_continue_block(cx).into_any_element(),
+            VideoSection::History => self.video_history_block(cx).into_any_element(),
             VideoSection::Folders => self.video_folders(cx).into_any_element(),
         }
     }
 
-    fn video_title_section(&self, label: &'static str, kind: TitleKind, cx: &Context<Self>) -> Div {
+    fn video_title_section(
+        &self,
+        label: &'static str,
+        kind: TitleKind,
+        sizing: CardSizing,
+        cx: &Context<Self>,
+    ) -> Div {
         let rows = self.video_library.title_rows(kind);
         let section = div()
             .flex()
             .flex_col()
-            .gap(px(space::MD))
-            .pt(px(space::LG))
+            .gap(px(if sizing.compact { space::XS } else { space::MD }))
+            .when(!sizing.compact, |section| section.pt(px(space::LG)))
             .child(
                 div()
-                    .text_size(px(text::SECTION_TITLE))
+                    .text_size(px(if sizing.compact {
+                        text::CAPTION
+                    } else {
+                        text::SECTION_TITLE
+                    }))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(label),
             );
@@ -513,7 +623,7 @@ impl MainView {
             div().flex().flex_wrap().gap(px(space::LG)).children(
                 rows.iter()
                     .enumerate()
-                    .map(|(index, row)| self.video_title_card(row, kind, index, cx)),
+                    .map(|(index, row)| self.video_title_card(row, kind, index, sizing, cx)),
             ),
         )
     }
@@ -523,6 +633,7 @@ impl MainView {
         row: &VideoTitleRow,
         kind: TitleKind,
         index: usize,
+        sizing: CardSizing,
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = row.id.clone();
@@ -533,7 +644,7 @@ impl MainView {
             .next()
             .map(|character| character.to_uppercase().to_string())
             .unwrap_or_default();
-        let poster = div()
+        let mut poster = div()
             .w_full()
             .aspect_ratio(2. / 3.)
             .rounded(px(radius::CONTROL))
@@ -541,27 +652,31 @@ impl MainView {
             .bg(rgb(tokens::ELEVATED))
             .flex()
             .items_center()
-            .justify_center()
-            .when_some(
-                row.poster_uri
-                    .as_deref()
-                    .filter(|uri| uri.starts_with("http")),
-                |poster, uri| poster.child(artwork::remote(uri, false, true)),
-            )
-            .child(
-                div()
-                    .text_size(px(40.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(tokens::ACCENT))
-                    .child(initial),
-            );
+            .justify_center();
+        match row.poster_uri.as_deref() {
+            Some(uri) if uri.starts_with("http") => {
+                poster = poster.child(artwork::remote(uri, false, true));
+            }
+            Some(uri) => {
+                poster = poster.child(artwork::local(Path::new(uri)));
+            }
+            None => {
+                poster = poster.child(
+                    div()
+                        .text_size(px(40.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(tokens::ACCENT))
+                        .child(initial),
+                );
+            }
+        }
         let (element, order) = if kind == TitleKind::Movie {
             ("video-movie", CARD_ORDER + index as isize)
         } else {
             ("video-series", CARD_ORDER + 100 + index as isize)
         };
-        button((element, index), name.clone(), order)
-            .w(px(POSTER_WIDTH))
+        let mut card = button((element, index), name.clone(), order)
+            .w(px(sizing.width))
             .flex()
             .flex_col()
             .gap(px(space::XS))
@@ -572,17 +687,132 @@ impl MainView {
                     .font_weight(FontWeight::MEDIUM)
                     .truncate()
                     .child(name),
-            )
-            .child(
+            );
+        if !sizing.compact {
+            card = card.child(
                 div()
                     .text_size(px(text::CAPTION))
                     .text_color(secondary())
                     .child(year),
+            );
+        }
+        card.on_activate(cx.listener(move |view, _, _, cx| {
+            view.open_video_title(id.clone(), kind, cx);
+        }))
+        .into_any_element()
+    }
+
+    fn video_history_block(&self, cx: &Context<Self>) -> Div {
+        let entries = &self.video_library.history;
+        let block = div()
+            .flex()
+            .flex_col()
+            .gap(px(space::SM))
+            .pt(px(space::LG))
+            .child(
+                div()
+                    .text_size(px(text::SECTION_TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr!("video.library.history")),
+            );
+        if entries.is_empty() {
+            return block.child(
+                div()
+                    .text_size(px(text::BODY))
+                    .text_color(secondary())
+                    .child(tr!("video.library.empty-history")),
+            );
+        }
+        block.child(
+            div().flex().flex_col().gap(px(space::SM)).children(
+                entries
+                    .iter()
+                    .enumerate()
+                    .map(|(index, entry)| self.video_history_row(entry, index, cx)),
+            ),
+        )
+    }
+
+    fn video_history_row(
+        &self,
+        entry: &VideoHistoryRow,
+        index: usize,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let title = entry.title.clone();
+        let kind = if entry.episode.is_some() {
+            TitleKind::Series
+        } else {
+            TitleKind::Movie
+        };
+        let detail = match (entry.season, entry.number) {
+            (Some(season), Some(number)) => trf!(
+                "video.library.episode-label",
+                season = season,
+                number = number
+            ),
+            _ => entry.episode_name.clone().unwrap_or_default(),
+        };
+        let trailing = if entry.completed {
+            tr!("video.library.watched").to_owned()
+        } else {
+            trf!(
+                "video.library.stopped-at",
+                position = position_label(entry.position_ms)
             )
-            .on_activate(cx.listener(move |view, _, _, cx| {
-                view.open_video_title(id.clone(), kind, cx);
-            }))
-            .into_any_element()
+        };
+        button(
+            ("video-history", index),
+            entry.title_name.clone(),
+            65 + index as isize,
+        )
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(space::MD))
+        .p(px(space::SM))
+        .rounded(px(radius::CONTROL))
+        .bg(rgb(tokens::SURFACE))
+        .hover(|row| row.bg(rgb(tokens::HOVER)))
+        .child(
+            div()
+                .w(px(40.))
+                .aspect_ratio(2. / 3.)
+                .rounded(px(radius::THUMB))
+                .bg(rgb(tokens::ELEVATED)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(space::XS))
+                .child(
+                    div()
+                        .text_size(px(text::BODY))
+                        .font_weight(FontWeight::MEDIUM)
+                        .truncate()
+                        .child(entry.title_name.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(px(text::CAPTION))
+                        .text_color(secondary())
+                        .truncate()
+                        .child(detail),
+                ),
+        )
+        .child(
+            div()
+                .text_size(px(text::CAPTION))
+                .text_color(secondary())
+                .child(trailing),
+        )
+        .on_activate(cx.listener(move |view, _, _, cx| {
+            view.open_video_title(title.clone(), kind, cx);
+        }))
+        .into_any_element()
     }
 
     fn video_continue_block(&self, cx: &Context<Self>) -> Div {
@@ -828,7 +1058,7 @@ impl MainView {
                 div()
                     .text_size(px(text::SECTION_TITLE))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(tr!("video.library.folders")),
+                    .child(tr!("video.library.local-files")),
             );
         if sources.is_empty() {
             return block.child(
@@ -869,7 +1099,16 @@ impl MainView {
                                     .text_color(secondary())
                                     .truncate()
                                     .child(source.location.clone()),
-                            ),
+                            )
+                            .when(source.unreachable, |column| {
+                                column.child(
+                                    div()
+                                        .text_size(px(text::CAPTION))
+                                        .text_color(rgb(tokens::ERROR))
+                                        .truncate()
+                                        .child(tr!("video.library.unreachable")),
+                                )
+                            }),
                     )
                     .child(
                         button(
@@ -907,7 +1146,9 @@ pub fn seed_video_folder_capture(
     let store = Store::open(profile)?;
     store.use_guest(|| Some(()))?;
     let id = store.upsert_video_source(&source)?;
-    store.apply_video_scan(&id, &scan_folder(&id, folder)?)?;
+    let mut scan = scan_folder(&id, folder)?;
+    cache_posters(&mut scan, &profile.join("video-posters"))?;
+    store.apply_video_scan(&id, &scan)?;
     Ok(())
 }
 
@@ -987,9 +1228,14 @@ impl MainView {
             "folders": library
                 .sources
                 .iter()
-                .map(|row| serde_json::json!({ "name": row.name, "location": row.location }))
+                .map(|row| serde_json::json!({
+                    "name": row.name,
+                    "location": row.location,
+                    "unreachable": row.unreachable
+                }))
                 .collect::<Vec<_>>(),
             "continue": library.continue_watching.len(),
+            "history": library.history.len(),
             "detail": library.detail.as_ref().map(|detail| {
                 serde_json::json!({
                     "name": detail.name,
@@ -1137,5 +1383,24 @@ mod tests {
         assert_eq!(progress_label(0, 0), "");
         assert_eq!(progress_label(65_000, 3_725_000), "1:05 / 62:05");
         assert!(remaining_label(60_000, 3_600_000).contains("59"));
+    }
+
+    #[test]
+    fn compact_cards_fit_the_scroll_viewport_without_clipping() {
+        for viewport in [100., 160., 220., 299.] {
+            let sizing = card_sizing(viewport);
+            assert!(sizing.compact, "{viewport}");
+            let poster_height = sizing.width * 1.5;
+            let card_height = poster_height + text::CARD_TITLE + space::XS + space::SM;
+            let section_label = text::CAPTION + space::XS;
+            assert!(
+                card_height + section_label <= viewport,
+                "viewport {viewport}: card {card_height} + label {section_label}"
+            );
+            assert!((sizing.width / poster_height - 2. / 3.).abs() < 1e-3);
+        }
+        let full = card_sizing(640.);
+        assert!(!full.compact);
+        assert_eq!(full.width, POSTER_WIDTH);
     }
 }

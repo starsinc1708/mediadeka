@@ -204,7 +204,13 @@ async fn capture(scene: Scene, mode: Mode, output: &Path, cx: &mut AsyncApp) -> 
                 let frame = render_image(raw, scene, cx)?;
                 frame.save(directory.join(name))?;
                 println!("{}: {}", scene.name, directory.join(name).display());
-                posters.extend(measure_posters(&frame, viewport, rail * scale, name)?);
+                posters.extend(measure_posters(
+                    &frame,
+                    viewport,
+                    rail * scale,
+                    name,
+                    scene.width <= 800.,
+                )?);
             }
             posters.sort_by_key(|poster| poster["top"].as_u64().unwrap_or(0));
             posters.dedup_by_key(|poster| poster["top"].as_u64().unwrap_or(0));
@@ -222,6 +228,12 @@ async fn capture(scene: Scene, mode: Mode, output: &Path, cx: &mut AsyncApp) -> 
             if scene.width > 800. && full < 1 {
                 return Err(io::Error::other(format!(
                     "Сетка не показала ни одного постера 2:3 целиком: {posters:?}"
+                ))
+                .into());
+            }
+            if scene.width <= 800. && full < 1 {
+                return Err(io::Error::other(format!(
+                    "Компактная сетка обрезала единственную доступную карточку: {posters:?}"
                 ))
                 .into());
             }
@@ -271,6 +283,25 @@ async fn capture(scene: Scene, mode: Mode, output: &Path, cx: &mut AsyncApp) -> 
             .await?;
             shot(raw, scene, Some(&directory.join("video-folders.png")), cx)?;
             evidence["folders"] = folders["folders"].clone();
+
+            window.update(cx, |view, _, cx| {
+                view.select_video_section_for_capture(VideoSection::History, cx)
+            })?;
+            let history = wait_library(
+                window,
+                raw,
+                scene,
+                "вкладку «История»",
+                |state| {
+                    state["loading"] == json!(false)
+                        && state["section"] == json!("history")
+                        && state["history"] == json!(0)
+                },
+                cx,
+            )
+            .await?;
+            shot(raw, scene, Some(&directory.join("video-history.png")), cx)?;
+            evidence["history"] = history["history"].clone();
 
             window.update(cx, |view, _, cx| {
                 view.select_video_section_for_capture(VideoSection::Movies, cx)
@@ -455,7 +486,7 @@ fn poster_regions(frame: &image::RgbaImage, viewport: pixels::Region) -> Vec<pix
             let filled = region.area as f32 / (region.width() * region.height()) as f32;
             if filled < 0.85
                 || region.height() < 60
-                || region.width() < 100
+                || region.width() < 48
                 || region.left < viewport.left
                 || region.right > viewport.right
                 || region.top < viewport.top
@@ -476,6 +507,7 @@ fn measure_posters(
     viewport: pixels::Region,
     content_left: f32,
     name: &str,
+    compact: bool,
 ) -> gpui::Result<Vec<Value>> {
     let mut measured = Vec::new();
     for poster in poster_regions(frame, viewport) {
@@ -492,10 +524,15 @@ fn measure_posters(
             ))
             .into());
         }
-        if !(140..=156).contains(&poster.width()) {
+        let width = poster.width();
+        let width_ok = if compact {
+            (48..=120).contains(&width)
+        } else {
+            (140..=156).contains(&width)
+        };
+        if !width_ok {
             return Err(io::Error::other(format!(
-                "{name}: ширина постера {} пикселей вместо 150",
-                poster.width()
+                "{name}: ширина постера {width} пикселей вне ожидаемого диапазона"
             ))
             .into());
         }
@@ -511,7 +548,6 @@ fn measure_posters(
         if full && (ratio - POSTER_RATIO).abs() > 0.02 {
             return Err(io::Error::other(format!(
                 "{name}: постер {width}×{height} имеет соотношение {ratio:.3} вместо 0.667",
-                width = poster.width(),
                 height = poster.height(),
             ))
             .into());
@@ -526,7 +562,7 @@ fn measure_posters(
             "frame": name,
             "left": poster.left,
             "top": poster.top,
-            "width": poster.width(),
+            "width": width,
             "visible_height": poster.height(),
             "ratio": round(ratio),
             "full": full,

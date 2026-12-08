@@ -1,8 +1,11 @@
 use std::{
-    fs,
-    path::Path,
+    collections::HashSet,
+    fmt, fs, io,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+use sha2::{Digest, Sha256};
 
 use crate::trf;
 
@@ -18,6 +21,24 @@ const RELEASE_TAGS: [&str; 13] = [
     "2160p", "1080p", "720p", "480p", "4k", "bluray", "brrip", "webrip", "webdl", "web-dl", "x264",
     "x265", "hevc",
 ];
+
+const GENERIC_FOLDERS: [&str; 9] = [
+    "season",
+    "сезон",
+    "video",
+    "видео",
+    "videos",
+    "movies",
+    "фильмы",
+    "downloads",
+    "загрузки",
+];
+
+const POSTER_EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+
+const POSTER_NAMES: [&str; 3] = ["poster", "folder", "cover"];
+
+pub const POSTER_URI_PREFIX: &str = "video-poster://";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ParsedName {
@@ -45,6 +66,8 @@ pub struct ScannedVideo {
     pub size_bytes: u64,
     pub modified_at_ms: u64,
     pub resume_key: ResumeKey,
+    pub poster: Option<PathBuf>,
+    pub poster_uri: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -52,7 +75,41 @@ pub struct FolderScan {
     pub files: Vec<ScannedVideo>,
 }
 
-pub fn scan_folder(source: &SourceId, root: &Path) -> std::io::Result<FolderScan> {
+#[derive(Debug)]
+pub enum ScanError {
+    RootUnavailable(io::Error),
+    Io(io::Error),
+}
+
+impl ScanError {
+    pub fn is_root_unavailable(&self) -> bool {
+        matches!(self, Self::RootUnavailable(_))
+    }
+}
+
+impl fmt::Display for ScanError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::RootUnavailable(error) | Self::Io(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for ScanError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::RootUnavailable(error) | Self::Io(error) => Some(error),
+        }
+    }
+}
+
+impl From<io::Error> for ScanError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+pub fn scan_folder(source: &SourceId, root: &Path) -> Result<FolderScan, ScanError> {
     let mut files = Vec::new();
     let mut pending = vec![root.to_path_buf()];
     while let Some(directory) = pending.pop() {
@@ -62,7 +119,7 @@ pub fn scan_folder(source: &SourceId, root: &Path) -> std::io::Result<FolderScan
                 let _ = error;
                 continue;
             }
-            Err(error) => return Err(error),
+            Err(error) => return Err(ScanError::RootUnavailable(error)),
         };
         for entry in entries.flatten() {
             let name = entry.file_name();
@@ -79,7 +136,7 @@ pub fn scan_folder(source: &SourceId, root: &Path) -> std::io::Result<FolderScan
             if !kind.is_file() || !is_video(&entry.path()) {
                 continue;
             }
-            if let Some(video) = scanned_video(source, &entry.path()) {
+            if let Some(video) = scanned_video(source, root, &entry.path()) {
                 files.push(video);
             }
         }
@@ -98,13 +155,15 @@ fn is_video(path: &Path) -> bool {
         })
 }
 
-fn scanned_video(source: &SourceId, path: &Path) -> Option<ScannedVideo> {
+fn scanned_video(source: &SourceId, root: &Path, path: &Path) -> Option<ScannedVideo> {
     let canonical = fs::canonicalize(path).ok()?;
     let metadata = fs::metadata(&canonical).ok()?;
     let modified = metadata.modified().ok()?;
     let modified_nanos = modified.duration_since(UNIX_EPOCH).ok()?.as_nanos();
     let locator = canonical.to_string_lossy().into_owned();
-    let parsed = parse_name(path.file_stem()?.to_str()?);
+    let folders = parent_folders(path, root);
+    let folder_names = folders.iter().map(String::as_str).collect::<Vec<_>>();
+    let parsed = parse_name_with_folders(path.file_stem()?.to_str()?, &folder_names);
     let title_id = TitleId::for_title(
         parsed.kind,
         &[&title_key(&parsed.title), &year_key(parsed.year)],
@@ -131,18 +190,173 @@ fn scanned_video(source: &SourceId, path: &Path) -> Option<ScannedVideo> {
         size_bytes: metadata.len(),
         modified_at_ms: u64::try_from(modified_nanos / 1_000_000).unwrap_or(u64::MAX),
         resume_key: file_resume_key(&canonical, metadata.len(), modified_nanos),
+        poster: poster_source(path, root),
+        poster_uri: None,
     })
 }
 
-pub fn parse_name(stem: &str) -> ParsedName {
-    if let Some((title, season, episode, remainder)) = episode_marker(stem) {
-        let (mut title, year) = split_year(&title);
-        if title.is_empty() {
-            title = clean(stem).unwrap_or_else(|| stem.to_owned());
+fn parent_folders(path: &Path, root: &Path) -> Vec<String> {
+    let mut folders = Vec::new();
+    let mut current = path.parent();
+    while let Some(directory) = current {
+        if let Some(name) = directory.file_name().and_then(|name| name.to_str()) {
+            folders.push(name.to_owned());
         }
+        if directory == root || folders.len() >= 16 {
+            break;
+        }
+        current = directory.parent();
+    }
+    folders
+}
+
+fn poster_source(path: &Path, root: &Path) -> Option<PathBuf> {
+    let stem = path.file_stem()?.to_str()?;
+    let mut directory = path.parent();
+    let mut own_directory = true;
+    while let Some(current) = directory {
+        if own_directory {
+            for extension in POSTER_EXTENSIONS {
+                let candidate = current.join(format!("{stem}.{extension}"));
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        for name in POSTER_NAMES {
+            for extension in POSTER_EXTENSIONS {
+                let candidate = current.join(format!("{name}.{extension}"));
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        if current == root {
+            break;
+        }
+        own_directory = false;
+        directory = current.parent();
+    }
+    None
+}
+
+pub fn cache_posters(scan: &mut FolderScan, cache_dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(cache_dir)?;
+    for file in &mut scan.files {
+        file.poster_uri = None;
+        let Some(source) = file.poster.take() else {
+            continue;
+        };
+        let Ok(bytes) = fs::read(&source) else {
+            continue;
+        };
+        if bytes.is_empty() {
+            continue;
+        }
+        let extension = source
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_else(|| "bin".to_owned());
+        let mut digest = Sha256::new();
+        digest.update(&bytes);
+        let hash = digest
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let key = format!("{hash}.{extension}");
+        let target = cache_dir.join(&key);
+        if !target.is_file() {
+            let temporary = cache_dir.join(format!("{key}.tmp"));
+            fs::write(&temporary, &bytes)?;
+            fs::rename(&temporary, &target)?;
+        }
+        file.poster_uri = Some(format!("{POSTER_URI_PREFIX}{key}"));
+    }
+    Ok(())
+}
+
+pub fn prune_posters(cache_dir: &Path, keep: &[String]) -> io::Result<usize> {
+    let keep = keep.iter().map(String::as_str).collect::<HashSet<&str>>();
+    let mut removed = 0;
+    let entries = match fs::read_dir(cache_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if keep.contains(name) {
+            continue;
+        }
+        if fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+pub fn parse_name(stem: &str) -> ParsedName {
+    let parsed = parse_stem(stem);
+    ParsedName {
+        kind: parsed.kind,
+        title: parsed.title.unwrap_or_else(|| stem.to_owned()),
+        year: parsed.year,
+        season: parsed.season,
+        episode: parsed.episode,
+        episode_name: parsed.episode_name,
+    }
+}
+
+pub fn parse_name_with_folders(stem: &str, folders: &[&str]) -> ParsedName {
+    let parsed = parse_stem(stem);
+    let folder = folders.iter().find_map(|folder| {
+        let (title, year) = split_year(folder);
+        title
+            .filter(|title| is_usable_title(title))
+            .map(|title| (title, year))
+    });
+    let title = parsed
+        .title
+        .clone()
+        .filter(|title| is_usable_title(title))
+        .or_else(|| folder.as_ref().map(|(title, _)| title.clone()))
+        .or(parsed.title)
+        .unwrap_or_else(|| stem.to_owned());
+    ParsedName {
+        kind: parsed.kind,
+        title,
+        year: parsed
+            .year
+            .or_else(|| folder.as_ref().and_then(|(_, year)| *year)),
+        season: parsed.season,
+        episode: parsed.episode,
+        episode_name: parsed.episode_name,
+    }
+}
+
+struct ParsedStem {
+    kind: TitleKind,
+    title: Option<String>,
+    year: Option<u16>,
+    season: Option<u16>,
+    episode: Option<u16>,
+    episode_name: String,
+}
+
+fn parse_stem(stem: &str) -> ParsedStem {
+    if let Some((title, season, episode, remainder)) = episode_marker(stem) {
+        let (title, year) = split_year(&title);
         let fallback = trf!("video.episode-name", episode);
         let episode_name = clean(&remainder);
-        return ParsedName {
+        return ParsedStem {
             kind: TitleKind::Series,
             title,
             year,
@@ -151,11 +365,8 @@ pub fn parse_name(stem: &str) -> ParsedName {
             episode_name: episode_name.unwrap_or(fallback),
         };
     }
-    let (mut title, year) = split_year(stem);
-    if title.is_empty() {
-        title = stem.to_owned();
-    }
-    ParsedName {
+    let (title, year) = split_year(stem);
+    ParsedStem {
         kind: TitleKind::Movie,
         title,
         year,
@@ -163,6 +374,18 @@ pub fn parse_name(stem: &str) -> ParsedName {
         episode: None,
         episode_name: String::new(),
     }
+}
+
+fn is_usable_title(title: &str) -> bool {
+    if !title.chars().any(char::is_alphabetic) {
+        return false;
+    }
+    let first = title
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    !GENERIC_FOLDERS.contains(&first.as_str())
 }
 
 fn episode_marker(stem: &str) -> Option<(String, u16, u16, String)> {
@@ -227,7 +450,7 @@ fn episode_marker(stem: &str) -> Option<(String, u16, u16, String)> {
     None
 }
 
-fn split_year(value: &str) -> (String, Option<u16>) {
+fn split_year(value: &str) -> (Option<String>, Option<u16>) {
     let bytes = value.as_bytes();
     let mut index = 0;
     while index + 4 <= bytes.len() {
@@ -244,17 +467,14 @@ fn split_year(value: &str) -> (String, Option<u16>) {
                 title.push_str(&value[..index]);
                 title.push(' ');
                 title.push_str(&value[end..]);
-                return (
-                    clean(&title).unwrap_or_else(|| clean(value).unwrap_or_default()),
-                    Some(year),
-                );
+                return (clean(&title).or_else(|| clean(value)), Some(year));
             }
             index = end;
             continue;
         }
         index += 1;
     }
-    (clean(value).unwrap_or_default(), None)
+    (clean(value), None)
 }
 
 fn clean(value: &str) -> Option<String> {
