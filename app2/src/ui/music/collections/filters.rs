@@ -259,14 +259,14 @@ impl MainView {
             self.persist_space_selection(key.clone());
             self.restore_space_scroll(&key);
             self.persist_workspace_route(cx);
+            if let Some(tab) = tab {
+                self.request_space_view_restore(tab, cx);
+            }
         } else {
             self.music.collections.space_ready = true;
         }
         self.rebuild_active_library(cx);
         self.reset_list_prefetch(cx);
-        if key_changed && let Some(tab) = tab {
-            self.request_space_view_restore(tab, cx);
-        }
         cx.notify();
     }
 

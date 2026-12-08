@@ -220,23 +220,27 @@ mod tests {
     use crate::{
         appearance::Appearance,
         music::library::{
-            Entry, EntryAction, EntryId, EntryKey, LibraryGroup, LikeChange, Scope, source_entries,
+            Entry, EntryAction, EntryId, EntryKey, LibraryGroup, LibrarySort, LikeChange, Scope,
+            source_entries,
         },
         music::likes::Subject,
         playlist::{PlaylistKey, PlaylistTrack},
         providers::{
-            Home, HomeItem, ProviderId,
+            Home, HomeItem, Profile, ProviderId,
             collections::{Collection, SavedItem},
         },
         state::{ActiveSession, HomeContent, HomeView, Intent, Screen},
-        storage::{LocalPlaylistSummary, Snapshot},
+        storage::{AccountSummary, LocalPlaylistSummary, Snapshot},
         ui::{
             OpenSpaceSwitcher,
             likes::Gesture,
             music::collections::{CollectionUpdate, Source},
             music::detail::hero_motion::cover_span,
             playlist::popup::MenuKind,
-            workspace::{LibraryLocation, LibraryScroll, PageState, Route},
+            workspace::{
+                LibraryLocation, LibraryScroll, PageState, Route, SpaceKey, SpaceView,
+                SpaceViewTicket,
+            },
         },
     };
 
@@ -311,6 +315,14 @@ mod tests {
     }
 
     fn show_guest_workspace(view: &mut MainView, cx: &mut Context<MainView>) {
+        show_workspace_with_accounts(view, Vec::new(), cx);
+    }
+
+    fn show_workspace_with_accounts(
+        view: &mut MainView,
+        accounts: Vec<AccountSummary>,
+        cx: &mut Context<MainView>,
+    ) {
         let request = view.state.begin(Intent::Startup);
         view.state.finish(
             &request,
@@ -321,7 +333,7 @@ mod tests {
                     items: Vec::new(),
                     sections: Vec::new(),
                 })),
-                accounts: Vec::new(),
+                accounts,
                 switch_issue: None,
             }),
         );
@@ -1018,6 +1030,82 @@ mod tests {
                 view.music.collections.space_ready = true;
                 view.capture_space_view(cx);
                 assert_eq!(view.pending_space_view_count(), 1);
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn switching_to_a_fresh_profile_uses_defaults_and_returning_restores_the_queued_view() {
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut cx, |view, _, cx| {
+                let provider = ProviderId::Jellyfin;
+                let accounts = ["first", "second"]
+                    .map(|id| AccountSummary {
+                        provider,
+                        profile: Profile {
+                            id: id.into(),
+                            name: id.into(),
+                        },
+                    })
+                    .into();
+                show_workspace_with_accounts(view, accounts, cx);
+                let first = Scope::Provider {
+                    provider,
+                    profile: "first".into(),
+                };
+                let second = Scope::Provider {
+                    provider,
+                    profile: "second".into(),
+                };
+                let tab = LibraryTab::Tracks;
+                let first_view = SpaceView {
+                    query: "first-only".into(),
+                    sort: LibrarySort::Title,
+                    downloaded: true,
+                    group: None,
+                };
+                let mut location = LibraryLocation {
+                    sources: vec![first.clone()],
+                    ready: true,
+                    ..Default::default()
+                };
+                first_view.clone().apply(&mut location);
+                view.workspace.routes.push(Route::Library(tab));
+                view.workspace.routes.remember(PageState::Library(location));
+                view.open_music_route(cx);
+                view.music.request.take();
+
+                let second_key = SpaceKey::from_sources(std::slice::from_ref(&second));
+                view.change_library_filters(|location| location.sources = vec![second], cx);
+                assert!(!view.space_view_ready());
+                assert_eq!(
+                    SpaceView::from_location(&view.library_location(cx)),
+                    SpaceView::default()
+                );
+                let ticket = SpaceViewTicket {
+                    generation: view.music.collections.space_generation,
+                    tab,
+                    key: second_key,
+                };
+                view.finish_space_view_restore(ticket.clone(), None, cx);
+                assert!(view.space_view_ready());
+                assert_eq!(
+                    SpaceView::from_location(&view.library_location(cx)),
+                    SpaceView::default()
+                );
+
+                view.change_library_filters(|location| location.sources = vec![first], cx);
+                assert!(view.space_view_ready());
+                view.finish_space_view_restore(ticket, Some("{}".into()), cx);
+                assert_eq!(
+                    SpaceView::from_location(&view.library_location(cx)),
+                    first_view
+                );
             })
             .unwrap();
     }

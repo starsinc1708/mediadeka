@@ -84,6 +84,7 @@ sources:
   - app2/src/ui/design_system/icons.rs
   - app2/src/ui/settings/appearance.rs
   - app2/src/ui/music/collections/views.rs
+  - app2/src/ui/workspace/startup.rs
   - scripts/Check-Desktop-Release.sh
 depends_on:
   - cache.architecture
@@ -422,7 +423,11 @@ PCM-файл без вывода звука на аудиоустройство.
   `switching_library_space_keeps_current_track_and_queue` подтверждает, что
   смена источника медиатеки не меняет текущую запись и очередь;
   `an_unsettled_space_view_is_not_captured` — что вид не записывается до
-  завершения восстановления.
+  завершения восстановления. Сценарий Profile A → новый Profile B → Profile A
+  проверяет значения по умолчанию, возврат к ещё не записанному виду и
+  отбрасывание ответа предыдущего пространства. Тест очереди записи проверяет
+  приоритет нового ожидающего вида над выполняемой записью для того же ключа
+  и вкладки.
 - `storage::query_plan_tests` проверяет `EXPLAIN QUERY PLAN` горячих запросов,
   а также `foreign_keys=ON` и WAL. Репрезентативный сценарий на 10 000
   локальных треках запускается отдельно:

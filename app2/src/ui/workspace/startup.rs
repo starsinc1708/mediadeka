@@ -15,6 +15,7 @@ use super::{LibraryTab, MainView, Route, SpaceKey, SpaceView};
 #[cfg(all(test, windows, feature = "capture"))]
 mod tests;
 
+#[derive(Clone)]
 struct PendingSpaceView {
     key: SpaceKey,
     tab: LibraryTab,
@@ -38,6 +39,7 @@ pub(super) struct Startup {
     last_space_selection: Option<SpaceKey>,
     pending_space_selection: Option<SpaceKey>,
     pending_space_views: Vec<PendingSpaceView>,
+    writing_space_view: Option<PendingSpaceView>,
     writer: Option<Task<()>>,
     first_action: Option<Duration>,
     #[cfg(feature = "capture")]
@@ -50,6 +52,55 @@ pub(super) struct Startup {
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 const SHUTDOWN_LOCAL_GRACE: Duration = Duration::from_secs(7);
 
+#[cfg(test)]
+mod space_view_tests {
+    use super::*;
+
+    #[test]
+    fn the_latest_queued_or_in_flight_view_is_visible_by_key_and_tab() {
+        let mut startup = Startup::default();
+        let key = SpaceKey::all();
+        let tab = LibraryTab::Tracks;
+        let pending = |query| PendingSpaceView {
+            key: key.clone(),
+            tab,
+            payload: format!(r#"{{"query":"{query}"}}"#),
+        };
+        startup.pending_space_views.push(pending("writing"));
+        assert!(matches!(
+            startup.pending_write(),
+            Some(WorkspaceWrite::SpaceView(_))
+        ));
+        assert_eq!(
+            startup.pending_space_view(&key, tab).unwrap().query,
+            "writing"
+        );
+
+        startup.pending_space_views.push(pending("queued"));
+        assert_eq!(
+            startup.pending_space_view(&key, tab).unwrap().query,
+            "queued"
+        );
+        assert!(
+            startup
+                .pending_space_view(&key, LibraryTab::Albums)
+                .is_none()
+        );
+        let local = SpaceKey::from_sources(&[crate::music::library::Scope::Local]);
+        assert!(startup.pending_space_view(&local, tab).is_none());
+        assert!(matches!(
+            startup.pending_write(),
+            Some(WorkspaceWrite::SpaceView(_))
+        ));
+        assert_eq!(
+            startup.pending_space_view(&key, tab).unwrap().query,
+            "queued"
+        );
+        assert!(startup.pending_write().is_none());
+        assert!(startup.pending_space_view(&key, tab).is_none());
+    }
+}
+
 impl Startup {
     #[cfg(test)]
     pub(in crate::ui) fn pending_space_view_count(&self) -> usize {
@@ -57,6 +108,7 @@ impl Startup {
     }
 
     fn pending_write(&mut self) -> Option<WorkspaceWrite> {
+        self.writing_space_view = None;
         self.pending_route
             .take()
             .map(WorkspaceWrite::Route)
@@ -66,9 +118,20 @@ impl Startup {
                     .map(WorkspaceWrite::Selection)
             })
             .or_else(|| {
-                (!self.pending_space_views.is_empty())
-                    .then(|| WorkspaceWrite::SpaceView(self.pending_space_views.remove(0)))
+                (!self.pending_space_views.is_empty()).then(|| {
+                    let view = self.pending_space_views.remove(0);
+                    self.writing_space_view = Some(view.clone());
+                    WorkspaceWrite::SpaceView(view)
+                })
             })
+    }
+
+    fn pending_space_view(&self, key: &SpaceKey, tab: LibraryTab) -> Option<SpaceView> {
+        self.pending_space_views
+            .iter()
+            .chain(self.writing_space_view.as_ref())
+            .find(|pending| &pending.key == key && pending.tab == tab)
+            .and_then(|pending| serde_json::from_str(&pending.payload).ok())
     }
 
     pub(in crate::ui) fn restore_space_selection(
@@ -267,6 +330,14 @@ impl MainView {
             .startup
             .pending_space_views
             .push(PendingSpaceView { key, tab, payload });
+    }
+
+    pub(in crate::ui) fn pending_space_view(
+        &self,
+        key: &SpaceKey,
+        tab: LibraryTab,
+    ) -> Option<SpaceView> {
+        self.workspace.startup.pending_space_view(key, tab)
     }
 
     #[cfg(test)]

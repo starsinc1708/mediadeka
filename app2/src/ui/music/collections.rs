@@ -236,14 +236,14 @@ impl MainView {
         self.music.collections.init(location, cx);
         self.music.collections.space_ready = self.music.collections.location.ready;
         self.music.collections.library_pages = Some(Default::default());
+        if !self.music.collections.space_ready {
+            self.request_space_view_restore(tab, cx);
+        }
         if let Some(kind) = tab.collection_kind() {
             self.music.collection_views.load(kind, cx);
         }
         self.load_music_collections(tab, cx);
         self.sync_library_local_playlists(cx);
-        if !self.music.collections.space_ready {
-            self.request_space_view_restore(tab, cx);
-        }
     }
 
     pub(in crate::ui) fn space_view_ready(&self) -> bool {
@@ -276,6 +276,13 @@ impl MainView {
         let key = SpaceKey::from_sources(&self.music.collections.location.sources);
         let generation = self.music.collections.space_generation.wrapping_add(1);
         self.music.collections.space_generation = generation;
+        self.music.collections.space_restore = None;
+        if let Some(saved) = self.pending_space_view(&key, tab) {
+            self.set_space_view(saved, cx);
+            self.music.collections.space_ready = true;
+            return;
+        }
+        self.set_space_view(SpaceView::default(), cx);
         let ticket = SpaceViewTicket {
             generation,
             tab,
@@ -290,35 +297,41 @@ impl MainView {
                 })
                 .await;
             let _ = view.update(cx, |view, cx| {
-                let key = SpaceKey::from_sources(&view.music.collections.location.sources);
-                let Some(tab) = view.music_page().library_tab() else {
-                    return;
-                };
-                if !ticket.is_current(view.music.collections.space_generation, tab, &key) {
-                    return;
+                if let Ok(saved) = result {
+                    view.finish_space_view_restore(ticket, saved, cx);
                 }
-                let Ok(saved) = result else {
-                    return;
-                };
-                view.music.collections.space_ready = true;
-                let Some(saved) = SpaceView::decode(saved) else {
-                    return;
-                };
-                view.apply_space_view(saved, cx);
             });
         }));
     }
 
-    fn apply_space_view(&mut self, saved: SpaceView, cx: &mut Context<Self>) {
-        let query = saved.query.clone();
-        saved.apply(&mut self.music.collections.location);
+    fn finish_space_view_restore(
+        &mut self,
+        ticket: SpaceViewTicket,
+        saved: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let key = SpaceKey::from_sources(&self.music.collections.location.sources);
+        let Some(tab) = self.music_page().library_tab() else {
+            return;
+        };
+        if !ticket.is_current(self.music.collections.space_generation, tab, &key) {
+            return;
+        }
         self.music.collections.space_ready = true;
+        if let Some(saved) = SpaceView::decode(saved) {
+            self.set_space_view(saved, cx);
+            self.rebuild_active_library(cx);
+            self.reset_list_prefetch(cx);
+            cx.notify();
+        }
+    }
+
+    fn set_space_view(&mut self, saved: SpaceView, cx: &mut Context<Self>) {
+        saved.apply(&mut self.music.collections.location);
+        let query = &self.music.collections.location.query;
         self.music
             .filter
-            .update(cx, |field, cx| field.set_text(&query, cx));
-        self.rebuild_active_library(cx);
-        self.reset_list_prefetch(cx);
-        cx.notify();
+            .update(cx, |field, cx| field.set_text(query, cx));
     }
 
     pub(in crate::ui) fn open_smart_collection(&mut self, cx: &mut Context<Self>) {
@@ -698,19 +711,10 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.show_music_page(Page::Tracks, window, cx);
-        self.change_library_filters(
-            |location| {
-                location.group = Some(group);
-                location.sources = vec![Scope::Local];
-            },
-            cx,
-        );
-        self.music.collections.space_generation =
-            self.music.collections.space_generation.wrapping_add(1);
-        self.music.collections.space_ready = true;
-        self.rebuild_active_library(cx);
-        self.reset_list_prefetch(cx);
-        cx.notify();
+        if self.music.collections.location.sources != [Scope::Local] {
+            self.change_library_filters(|location| location.sources = vec![Scope::Local], cx);
+        }
+        self.change_library_filters(|location| location.group = Some(group), cx);
     }
 
     fn play_local_album_track(&mut self, selected: &PlaylistTrack, cx: &mut Context<Self>) -> bool {
