@@ -12,6 +12,7 @@ flowchart TD
     database[persistence.database]
     profileBackup[persistence.profile-backup]
     deviceSyncDecision[decision.device-sync]
+    deviceSyncReview[decision.device-sync-review]
     pendingLike[decision.pending-like-intent]
     cache[cache.architecture]
     provider[integrations.provider-contract]
@@ -87,6 +88,7 @@ flowchart TD
     musicscopeComposition[research.musicscope-composition]
     providerExtensions[research.provider-extensions]
     deviceSync[research.device-sync]
+    deviceSyncResolution[research.device-sync-resolution]
     advancedTechnologyHandoff[research.advanced-technology-handoff]
 
     overview --> boundaries
@@ -414,6 +416,19 @@ flowchart TD
     deviceSync --> listeningRoom
     deviceSync --> listeningHistory
     deviceSync --> musicScopeScope
+    deviceSyncReview --> deviceSyncDecision
+    deviceSyncReview --> deviceSync
+    deviceSyncReview --> profileBackup
+    deviceSyncReview --> database
+    deviceSyncReview --> credentials
+    deviceSyncReview --> listeningRoom
+    deviceSyncReview --> listeningHistory
+    deviceSyncReview --> smartPlaylists
+    deviceSyncResolution --> deviceSyncReview
+    deviceSyncResolution --> deviceSyncDecision
+    deviceSyncResolution --> deviceSync
+    deviceSyncResolution --> profileBackup
+    deviceSyncResolution --> credentials
     advancedTechnologyHandoff --> recordingRecognition
     advancedTechnologyHandoff --> musicscopeComposition
     advancedTechnologyHandoff --> providerExtensions

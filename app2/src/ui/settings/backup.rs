@@ -152,7 +152,11 @@ impl Operation {
                         operation.preview = Some(preview);
                     }
                     Ok(None) => {}
-                    Err(error) => operation.error = Some(error),
+                    Err(error) => {
+                        operation.archive = None;
+                        operation.preview = None;
+                        operation.error = Some(error);
+                    }
                 }
                 cx.notify();
             });
@@ -600,6 +604,12 @@ impl MainView {
         Self::backup_operation_for_capture(cx, |operation, cx| operation.import(cx));
     }
 
+    pub fn cancel_backup_for_capture(&mut self, cx: &mut Context<Self>) {
+        Self::backup_operation_for_capture(cx, |operation, _| {
+            operation.confirm = false;
+        });
+    }
+
     pub fn backup_state_for_capture(&self, cx: &App) -> Value {
         let operation = CAPTURE
             .with(|slot| slot.borrow().clone())
@@ -640,6 +650,7 @@ impl Operation {
             "outcome": self.outcome.clone(),
             "replace": self.replace,
             "confirm": self.confirm,
+            "archive": self.archive.is_some(),
             "preview": self.preview.as_ref().map(|preview| json!({
                 "format_version": preview.format_version,
                 "schema_version": preview.schema_version,

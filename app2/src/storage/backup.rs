@@ -4433,6 +4433,108 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn cli_export_preview_import_round_trip_and_argument_guards() {
+        let directory = tempfile::tempdir().unwrap();
+        let source_directory = directory.path().join("source");
+        let target_directory = directory.path().join("target");
+        let source = Store::open(&source_directory).unwrap();
+        let track = directory.path().join("first.flac");
+        fs::write(&track, b"audio").unwrap();
+        sample_profile(&source, &track);
+        let archive = directory.path().join("copy.mediadeka-backup");
+        let archive_text = archive.to_string_lossy().into_owned();
+        let source_text = source_directory.to_string_lossy().into_owned();
+        let target_text = target_directory.to_string_lossy().into_owned();
+
+        let exported = run_cli(&[
+            "export".to_owned(),
+            archive_text.clone(),
+            "--profile".to_owned(),
+            source_text,
+        ])
+        .unwrap();
+        let exported: Value = serde_json::from_str(&exported).unwrap();
+        assert_eq!(exported["command"], json!("export"));
+        assert_eq!(exported["partial"], json!(false));
+        assert!(archive.is_file());
+        assert!(!directory.path().join("copy.mediadeka-backup.part").exists());
+
+        let previewed = run_cli(&[
+            "preview".to_owned(),
+            archive_text.clone(),
+            "--profile".to_owned(),
+            target_text.clone(),
+        ])
+        .unwrap();
+        let previewed: Value = serde_json::from_str(&previewed).unwrap();
+        assert!(previewed["incoming"].as_u64().unwrap() > 0);
+        assert_eq!(previewed["conflicts"], json!(0));
+        assert!(
+            previewed["sections"]
+                .as_array()
+                .is_some_and(|rows| !rows.is_empty())
+        );
+
+        let report = run_cli(&[
+            "import".to_owned(),
+            archive_text.clone(),
+            "--profile".to_owned(),
+            target_text.clone(),
+        ])
+        .unwrap();
+        let report: Value = serde_json::from_str(&report).unwrap();
+        assert_eq!(report["policy"], json!("merge"));
+        assert_eq!(report["restart_required"], json!(true));
+
+        let target = Store::open(&target_directory).unwrap();
+        assert_eq!(
+            read_sections(&target.connect().unwrap()).unwrap(),
+            read_sections(&source.connect().unwrap()).unwrap()
+        );
+
+        assert!(matches!(
+            run_cli(&[
+                "export".to_owned(),
+                archive_text.clone(),
+                "--replace".to_owned(),
+                "--profile".to_owned(),
+                target_text.clone(),
+            ]),
+            Err(StoreError::BackupUnsupported)
+        ));
+        assert!(matches!(
+            run_cli(&[
+                "preview".to_owned(),
+                archive_text,
+                "--partial".to_owned(),
+                "--profile".to_owned(),
+                target_text,
+            ]),
+            Err(StoreError::BackupUnsupported)
+        ));
+    }
+
+    #[test]
+    fn saving_twice_replaces_the_archive_without_partial_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("profile")).unwrap();
+        let track = directory.path().join("first.flac");
+        fs::write(&track, b"audio").unwrap();
+        sample_profile(&store, &track);
+        let path = directory.path().join("copy.mediadeka-backup");
+        store.save_profile_backup(&path).unwrap();
+        store.save_profile_backup(&path).unwrap();
+        assert!(path.is_file());
+        assert!(!directory.path().join("copy.mediadeka-backup.part").exists());
+        let reader = Store::open(directory.path().join("reader")).unwrap();
+        assert!(
+            reader
+                .preview_profile_backup(&fs::read(&path).unwrap())
+                .is_ok()
+        );
+    }
+
     fn reorder(value: &Value) -> Value {
         match value {
             Value::Object(map) => {
