@@ -162,14 +162,15 @@ pub struct Session {
 impl Session {
     fn new(profile: Profile, credentials: Credentials) -> Self {
         let provider = credentials.provider();
+        let capabilities = provider.capabilities();
         Self {
             provider,
             profile,
             credentials,
             capabilities: Capabilities {
-                home: true,
-                profile_selection: provider == ProviderId::YouTubeMusic,
-                device_code: matches!(provider, ProviderId::YandexMusic | ProviderId::Jellyfin),
+                home: capabilities.home,
+                profile_selection: capabilities.profile_selection,
+                device_code: capabilities.device_code,
             },
         }
     }
@@ -177,6 +178,9 @@ impl Session {
 
 pub(crate) fn personal_mix(home: &Home, provider: ProviderId, index: usize) -> bool {
     use ProviderId as P;
+    if !provider.capabilities().recommendations {
+        return false;
+    }
     home.items.get(index).is_some_and(|item| match provider {
         P::Spotify | P::YouTubeMusic => home.sections.iter().any(|section| {
             (section.personal

@@ -232,7 +232,7 @@ impl LibraryLocation {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(in crate::ui) struct SpaceKey {
     pub(in crate::ui) kind: SpaceKind,
     pub(in crate::ui) provider: String,
@@ -331,7 +331,7 @@ impl SpaceViewTicket {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(in crate::ui) struct LibraryScroll {
     pub(in crate::ui) offset: ListOffset,
     pub(in crate::ui) row: Option<EntryKey>,

@@ -229,6 +229,10 @@ impl Library {
         LibraryScroll { offset, row }
     }
 
+    pub(super) fn set_pending_scroll(&mut self, scroll: LibraryScroll) {
+        self.list.pending = Some(scroll);
+    }
+
     pub(super) fn install_projected_results(
         &mut self,
         results: LibraryResults,
@@ -1607,9 +1611,14 @@ impl MainView {
             "tracks": library.row_len(),
             "downloaded": library.results.downloaded,
             "first_added": library.results.first_added,
-            "counts": library.results.counts.iter().map(|(source, count)|
-                (source.map_or("local", crate::providers::ProviderId::as_str), *count)
-            ).collect::<std::collections::BTreeMap<_, _>>(),
+            "counts": library.results.scope_counts.iter().map(|(scope, count)| {
+                let key = match scope {
+                    Scope::Local => "local".to_owned(),
+                    Scope::Provider { provider, profile } =>
+                        format!("{}:{profile}", provider.as_str()),
+                };
+                (key, *count)
+            }).collect::<std::collections::BTreeMap<_, _>>(),
             "query": library.location.query,
             "sources": library.location.sources.iter().map(Scope::label).collect::<Vec<_>>(),
             "only_downloaded": library.location.downloaded,

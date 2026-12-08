@@ -1151,6 +1151,97 @@ mod tests {
             .unwrap();
     }
 
+    #[test]
+    fn switching_space_restores_the_previous_scroll_position() {
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        let raw = AnyWindowHandle::from(window);
+        window
+            .update(&mut cx, |view, _, cx| {
+                show_guest_workspace(view, cx);
+                view.workspace
+                    .routes
+                    .push(Route::Library(LibraryTab::Tracks));
+                view.open_music_route(cx);
+                view.music.request.take();
+                assert!(view.receive_library_update(
+                    LibraryTab::Tracks,
+                    CollectionUpdate::Local(fixture_tracks()),
+                    cx,
+                ));
+                view.rebuild_active_library(cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        raw.update(&mut cx, |_, window, cx| {
+            window.dispatch_event(library_paging_scroll().to_platform_input(), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let saved = window
+            .update(&mut cx, |view, _, _| view.music.collections.scroll())
+            .unwrap();
+        assert!(saved.offset.item_ix > 1, "{saved:?}");
+        assert!(saved.row.is_some());
+        window
+            .update(&mut cx, |view, _, cx| {
+                view.change_library_filters(|location| location.sources = vec![Scope::Local], cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        window
+            .update(&mut cx, |view, _, _| {
+                assert_eq!(view.music.collections.location.sources, vec![Scope::Local]);
+                assert_eq!(view.music.collections.scroll().offset.item_ix, 0);
+            })
+            .unwrap();
+        window
+            .update(&mut cx, |view, _, cx| {
+                view.change_library_filters(|location| location.sources.clear(), cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        window
+            .update(&mut cx, |view, _, _| {
+                let restored = view.music.collections.scroll();
+                assert_eq!(restored.row, saved.row);
+                assert_eq!(restored.offset.item_ix, saved.offset.item_ix);
+                assert_eq!(restored.offset.offset_in_item, saved.offset.offset_in_item);
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn the_global_space_action_opens_the_library_switcher() {
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut cx, |view, window, cx| {
+                show_guest_workspace(view, cx);
+                view.workspace
+                    .routes
+                    .push(Route::Library(LibraryTab::Tracks));
+                view.open_music_route(cx);
+                view.music.request.take();
+                assert!(!view.music.library_source_select.is_open());
+                view.open_space_switcher(window, cx);
+                assert!(view.music.library_source_select.is_open());
+            })
+            .unwrap();
+    }
+
     fn fixture_tracks() -> Vec<Entry> {
         let tracks = (0..800)
             .map(|id| PlaylistTrack {

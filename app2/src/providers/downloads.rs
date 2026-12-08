@@ -5,7 +5,11 @@ use url::Url;
 
 use super::{Credentials, ProviderId, jellyfin, soundcloud, transport::check_cancelled};
 
-pub(crate) const PROVIDERS: [ProviderId; 2] = [ProviderId::Jellyfin, ProviderId::SoundCloud];
+pub(crate) fn providers() -> impl Iterator<Item = ProviderId> {
+    ProviderId::ALL
+        .into_iter()
+        .filter(|provider| provider.capabilities().original_download)
+}
 
 // The signed URL and account headers stay in memory and must not be logged or persisted.
 pub(crate) struct DownloadCandidate {

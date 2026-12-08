@@ -25,10 +25,7 @@ pub(crate) enum Seed {
 }
 
 pub(crate) fn has_track_radio(provider: ProviderId) -> bool {
-    matches!(
-        provider,
-        ProviderId::YandexMusic | ProviderId::SoundCloud | ProviderId::Spotify
-    )
+    provider.capabilities().track_radio
 }
 
 pub(crate) fn start(

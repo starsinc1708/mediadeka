@@ -919,6 +919,11 @@ impl Select {
         window.focus(&self.trigger, cx);
     }
 
+    #[cfg(test)]
+    pub(in crate::ui) fn is_open(&self) -> bool {
+        self.cursor.is_some()
+    }
+
     pub(in crate::ui) fn close(&mut self, window: &mut Window, cx: &mut App) -> bool {
         if self.cursor.take().is_some() {
             if let Some(origin) = self.return_focus.take() {
@@ -953,6 +958,10 @@ impl Select {
             .or_else(|| choices.iter().position(|choice| choice.enabled))
             .unwrap_or(0);
         let count = choices.len();
+        let labels = choices
+            .iter()
+            .map(|choice| choice.label.to_string())
+            .collect::<Vec<_>>();
         let enabled = choices
             .iter()
             .map(|choice| choice.enabled)
@@ -989,6 +998,19 @@ impl Select {
                         cx.notify();
                     }),
                 )
+            })
+            .when(label.enabled, |trigger| {
+                trigger.on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key != "down" {
+                        return;
+                    }
+                    let picker = state(view);
+                    if picker.cursor.is_none() && count > 0 {
+                        picker.open_from(initial, None, window, cx);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
             })
             .when(!label.enabled, |trigger| {
                 trigger
@@ -1071,12 +1093,32 @@ impl Select {
                                     picker.cursor = Some(next);
                                 }
                             }
+                            "home" => {
+                                if let Some(next) = enabled.iter().position(|enabled| *enabled) {
+                                    picker.cursor = Some(next);
+                                }
+                            }
+                            "end" => {
+                                if let Some(next) = enabled.iter().rposition(|enabled| *enabled) {
+                                    picker.cursor = Some(next);
+                                }
+                            }
                             "enter"
                                 if picker.menu.is_focused(window)
                                     && enabled.get(cursor) == Some(&true) =>
                             {
                                 picker.close(window, cx);
                                 key_choose(view, cursor, window, cx);
+                            }
+                            key if key.chars().count() == 1
+                                && !event.keystroke.modifiers.modified() =>
+                            {
+                                let typed = key.to_lowercase();
+                                if let Some(next) =
+                                    typeahead_enabled(&labels, &enabled, cursor, &typed)
+                                {
+                                    picker.cursor = Some(next);
+                                }
                             }
                             _ => return,
                         }
@@ -1157,6 +1199,26 @@ impl Select {
     }
 }
 
+fn typeahead_enabled(
+    labels: &[String],
+    enabled: &[bool],
+    current: usize,
+    typed: &str,
+) -> Option<usize> {
+    let count = labels.len();
+    if count == 0 || typed.is_empty() {
+        return None;
+    }
+    let start = current.min(count - 1);
+    for step in 1..=count {
+        let index = (start + step) % count;
+        if enabled[index] && labels[index].to_lowercase().starts_with(typed) {
+            return Some(index);
+        }
+    }
+    None
+}
+
 fn next_enabled(enabled: &[bool], current: usize, forward: bool) -> Option<usize> {
     let count = enabled.len();
     if count == 0 || !enabled.iter().any(|enabled| *enabled) {
@@ -1180,6 +1242,18 @@ fn next_enabled(enabled: &[bool], current: usize, forward: bool) -> Option<usize
 mod tests {
     use super::*;
     use gpui::{point, px, size};
+
+    #[test]
+    fn menu_typeahead_skips_disabled_rows_and_wraps() {
+        let labels = ["All", "Spotify", "Yandex", "Local"]
+            .map(str::to_owned)
+            .to_vec();
+        let enabled = [true, true, false, true];
+        assert_eq!(typeahead_enabled(&labels, &enabled, 0, "s"), Some(1));
+        assert_eq!(typeahead_enabled(&labels, &enabled, 1, "y"), None);
+        assert_eq!(typeahead_enabled(&labels, &enabled, 1, "l"), Some(3));
+        assert_eq!(typeahead_enabled(&labels, &enabled, 3, "a"), Some(0));
+    }
 
     #[test]
     fn menu_cursor_skips_disabled_rows_in_both_directions() {

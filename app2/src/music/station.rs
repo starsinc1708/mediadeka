@@ -66,7 +66,7 @@ pub(crate) fn start(key: &PlaylistKey, cancelled: &AtomicBool) -> Result<Feed, S
     else {
         return Err(StationError::InvalidTarget);
     };
-    if !matches!(provider, ProviderId::YandexMusic | ProviderId::SoundCloud) {
+    if !provider.capabilities().station {
         return Err(StationError::Provider(unsupported()));
     }
     let credentials =

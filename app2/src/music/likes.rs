@@ -151,7 +151,7 @@ pub(crate) fn timestamp_ms() -> i64 {
 }
 
 pub(crate) fn supports_like_write(provider: ProviderId) -> bool {
-    provider != ProviderId::OpenSubsonic
+    provider.capabilities().like_write
 }
 
 pub(crate) fn destinations(store: &Store, subject: &Subject) -> Result<Vec<Destination>, String> {

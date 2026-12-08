@@ -23,7 +23,7 @@ pub(super) const SELECTION_MIGRATION: &str = "CREATE TABLE space_selection (
            (scope_kind = 'profile' AND provider <> '' AND profile_id <> ''))
 ) STRICT;";
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum SpaceKind {
     All,

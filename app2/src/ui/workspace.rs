@@ -632,6 +632,28 @@ impl MainView {
         }
     }
 
+    pub(in crate::ui) fn open_space_switcher(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let page = self.music_page();
+        if page == Page::Home {
+            if self.state.home_view().is_some() {
+                self.open_home_space_switcher(window, cx);
+            } else {
+                self.show_music_page(Page::Tracks, window, cx);
+                self.open_library_space_switcher(window, cx);
+            }
+        } else if page.library_tab().is_some() {
+            self.open_library_space_switcher(window, cx);
+        } else {
+            self.show_music_page(Page::Tracks, window, cx);
+            self.open_library_space_switcher(window, cx);
+        }
+        cx.notify();
+    }
+
     fn show_route_with(&mut self, immediate: bool, cx: &mut Context<Self>) {
         self.close_playlist_visibility();
         self.music.reset_selects();

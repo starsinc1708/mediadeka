@@ -3,6 +3,7 @@ id: media.musicscope-providers
 status: proposed
 type: architecture
 sources:
+  - app2/src/model/provider.rs
   - app2/src/providers.rs
   - app2/src/providers/catalog.rs
   - app2/src/providers/collections.rs
@@ -127,10 +128,21 @@ used_by: []
   плюс гостевой YouTube Music (`app2/src/ui/home/feeds.rs`). Чип площадки
   фильтрует полки, а не переключает оболочку.
 - `Capabilities { home, profile_selection, device_code }` в
-  `app2/src/providers.rs` описывает только вход и профиль, но не функции
-  каталога. Возможности функций определяются отдельно:
+  `app2/src/providers.rs` описывает только вход и профиль. Статические
+  возможности адаптера объявлены декларативно в
+  `ProviderId::capabilities()` (`app2/src/model/provider.rs`): `home`, `search`,
+  `collections`, `track_radio`, `station`, `recommendations`, `like_read`,
+  `like_write`, `playlist_append`, `original_download`, `server_history`,
+  `scrobble`, `guest_home`, `profile_selection`, `device_code`. Гейты
   `playlist_edit::supports_append`, `recommendations::radio::has_track_radio`,
-  `providers::personal_mix`.
+  `likes::supports_like_write`, `downloads::PROVIDERS`, `music::station` и
+  режим «Для вас» читают эту матрицу, поэтому UI не перечисляет площадки по
+  имени. Добавление площадки — новая строка матрицы и адаптер, без правок
+  экранов.
+- Матрица не заменяет проверку действия: `writable`, `StreamOffer` и права
+  конкретного плейлиста проверяются отдельно. `scrobble = false` для всех
+  встроенных адаптеров: вызовов скробблинга в коде нет. `server_history`
+  отмечает серверные полки истории, а не отдельный маршрут.
 - Маршрутные фильтры хранятся в `LibraryLocation` (`app2/src/ui/workspace/routes.rs`):
   `query`, `sources: Vec<Scope>`, `sort`, `downloaded`, `group`. `Scope` — это
   `Local` либо `Provider { provider, profile }`. Состояние входит в `PageState`

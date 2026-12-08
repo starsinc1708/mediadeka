@@ -17,7 +17,7 @@ use crate::{
         soloist::Preparation,
     },
     playlist::PlaylistKey,
-    providers::{self, ProviderId},
+    providers::ProviderId,
     storage::Store,
 };
 
@@ -113,7 +113,7 @@ fn original_job(
     else {
         return None;
     };
-    if !providers::downloads::PROVIDERS.contains(provider) {
+    if !provider.capabilities().original_download {
         return None;
     }
     let candidate = Candidate::AlbumDownload {

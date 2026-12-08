@@ -161,9 +161,9 @@ fn confirmed_recordings_share_one_row_and_keep_the_earliest_known_date() {
     let summary = index.project(&[], None, "", false, LibrarySort::Recent);
     assert_eq!(summary.visible.len(), 2);
     assert_eq!(summary.visible_sources, 3);
-    assert_eq!(summary.counts[&Some(spotify)], 1);
-    assert_eq!(summary.counts[&Some(yandex)], 1);
-    assert_eq!(summary.counts[&Some(soundcloud)], 1);
+    assert_eq!(scope_count(&summary, spotify, "sample"), 1);
+    assert_eq!(scope_count(&summary, yandex, "sample"), 1);
+    assert_eq!(scope_count(&summary, soundcloud, "sample"), 1);
     let merged = &index.rows[summary.visible[1]];
     assert_eq!(merged.added, summary.first_added);
     assert_eq!(merged.scopes().count(), 2);
@@ -316,7 +316,7 @@ fn local_folder_files_supply_the_downloaded_and_saved_groups() {
     );
     assert_eq!(result.visible.len(), 1);
     assert_eq!(result.downloaded, 1);
-    assert_eq!(result.counts[&None], 1);
+    assert_eq!(result.scope_counts[&Scope::Local], 1);
     let playlists = store.local_playlists().unwrap();
     assert_eq!(playlists.len(), 2);
     assert!(
@@ -451,7 +451,10 @@ fn live_spotify_unified_library() {
         );
         let index = LibraryIndex::build([entries], &MatchLinks::default());
         let projection = index.project(&[], None, "", false, LibrarySort::Recent);
-        assert_eq!(projection.counts[&Some(ProviderId::Spotify)], cached.len());
+        assert_eq!(
+            provider_count(&projection, ProviderId::Spotify),
+            cached.len()
+        );
         println!(
             "{kind:?}: {} Spotify library entries, persisted and projected",
             cached.len()
@@ -503,7 +506,7 @@ fn probe_jellyfin(store: &Store, cancelled: &AtomicBool, playlist: &str) -> Resu
         let index = LibraryIndex::build([rows], &MatchLinks::default());
         let projection = index.project(&[], None, "", false, LibrarySort::Recent);
         assert_eq!(
-            projection.counts[&Some(ProviderId::Jellyfin)],
+            provider_count(&projection, ProviderId::Jellyfin),
             projection.visible.len()
         );
         println!(
@@ -512,4 +515,100 @@ fn probe_jellyfin(store: &Store, cancelled: &AtomicBool, playlist: &str) -> Resu
         );
     }
     Ok(())
+}
+
+#[test]
+fn all_space_keeps_two_profiles_of_one_provider_apart() {
+    let provider = ProviderId::Jellyfin;
+    let track = |id: &str, title: &str| PlaylistTrack {
+        id: id.into(),
+        title: title.into(),
+        artist: "Artist".into(),
+        artists: Vec::new(),
+        artist_credits: Vec::new(),
+        album_ref: None,
+        album: Some("Album".into()),
+        artwork: None,
+        added: None,
+        duration: None,
+        media: None,
+    };
+    let first = source_entries(
+        provider,
+        "first",
+        Collection::Liked(vec![track("first-1", "First track")]),
+    );
+    let second = source_entries(
+        provider,
+        "second",
+        Collection::Liked(vec![track("second-1", "Second track")]),
+    );
+    let index = LibraryIndex::build([first.into(), second.into()], &MatchLinks::default());
+    let all = index.project(&[], None, "", false, LibrarySort::Title);
+    assert_eq!(all.visible.len(), 2);
+    assert_eq!(all.visible_sources, 1);
+    assert_eq!(scope_count(&all, provider, "first"), 1);
+    assert_eq!(scope_count(&all, provider, "second"), 1);
+
+    let only_second = index.project(
+        &[Scope::Provider {
+            provider,
+            profile: "second".into(),
+        }],
+        None,
+        "",
+        false,
+        LibrarySort::Title,
+    );
+    assert_eq!(only_second.visible.len(), 1);
+    assert_eq!(
+        index.rows[only_second.visible[0]].entry(&[]).title,
+        "Second track"
+    );
+}
+
+#[test]
+fn all_space_shows_a_shared_track_once_with_both_profiles() {
+    let provider = ProviderId::Spotify;
+    let track = PlaylistTrack {
+        id: "spotify-shared".into(),
+        title: "Shared track".into(),
+        artist: "Artist".into(),
+        artists: Vec::new(),
+        artist_credits: Vec::new(),
+        album_ref: None,
+        album: Some("Album".into()),
+        artwork: None,
+        added: None,
+        duration: None,
+        media: None,
+    };
+    let first = source_entries(provider, "first", Collection::Liked(vec![track.clone()]));
+    let second = source_entries(provider, "second", Collection::Liked(vec![track]));
+    let index = LibraryIndex::build([first.into(), second.into()], &MatchLinks::default());
+    let all = index.project(&[], None, "", false, LibrarySort::Title);
+    assert_eq!(all.visible.len(), 1);
+    assert_eq!(index.rows[all.visible[0]].scopes().count(), 2);
+    assert_eq!(scope_count(&all, provider, "first"), 1);
+    assert_eq!(scope_count(&all, provider, "second"), 1);
+}
+
+fn scope_count(results: &LibraryResults, provider: ProviderId, profile: &str) -> usize {
+    results
+        .scope_counts
+        .get(&Scope::Provider {
+            provider,
+            profile: profile.to_owned(),
+        })
+        .copied()
+        .unwrap_or_default()
+}
+
+fn provider_count(results: &LibraryResults, provider: ProviderId) -> usize {
+    results
+        .scope_counts
+        .iter()
+        .filter(|(scope, _)| scope.provider() == Some(provider))
+        .map(|(_, count)| *count)
+        .sum()
 }

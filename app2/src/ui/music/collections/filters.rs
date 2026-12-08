@@ -237,6 +237,7 @@ impl MainView {
                 SpaceView::from_location(&self.music.collections.location),
             )
         });
+        let before_scroll = self.music.collections.scroll();
         let library = &mut self.music.collections;
         library.change_filters(change);
         let key_changed = before
@@ -245,6 +246,9 @@ impl MainView {
         self.music.collections.space_generation =
             self.music.collections.space_generation.wrapping_add(1);
         if key_changed {
+            if let Some((_, key, _)) = before.as_ref() {
+                self.remember_space_scroll(key.clone(), before_scroll);
+            }
             if was_ready && let Some((tab, key, view)) = before {
                 self.persist_space_view(key, tab, view);
             }
@@ -252,7 +256,8 @@ impl MainView {
             library.location.scroll = Default::default();
             library.space_ready = false;
             let key = SpaceKey::from_sources(&library.location.sources);
-            self.persist_space_selection(key);
+            self.persist_space_selection(key.clone());
+            self.restore_space_scroll(&key);
             self.persist_workspace_route(cx);
         } else {
             self.music.collections.space_ready = true;
@@ -263,6 +268,35 @@ impl MainView {
             self.request_space_view_restore(tab, cx);
         }
         cx.notify();
+    }
+
+    pub(in crate::ui) fn open_library_space_switcher(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let accounts = self
+            .state
+            .home_view()
+            .map(|(home, _)| &home.accounts)
+            .cloned()
+            .unwrap_or_default();
+        let selected = self.music.collections.location.sources.first().cloned();
+        let initial = match selected {
+            None => 0,
+            Some(Scope::Local) => 1,
+            Some(Scope::Provider { provider, profile }) => {
+                2 + accounts
+                    .iter()
+                    .position(|account| {
+                        account.provider == provider && account.profile.id == profile
+                    })
+                    .unwrap_or_default()
+            }
+        };
+        self.music
+            .library_source_select
+            .open_from(initial, None, window, cx);
     }
 
     pub(super) fn library_space_switcher(
@@ -489,11 +523,9 @@ fn scope_label(scope: &Scope) -> &'static str {
 }
 
 fn space_count(scope: Option<&Scope>, results: &crate::music::library::LibraryResults) -> usize {
-    if scope.is_none() {
-        results.unfiltered
-    } else {
-        let provider = scope.and_then(Scope::provider);
-        results.counts.get(&provider).copied().unwrap_or_default()
+    match scope {
+        None => results.unfiltered,
+        Some(scope) => results.scope_counts.get(scope).copied().unwrap_or_default(),
     }
 }
 
@@ -507,8 +539,14 @@ mod tests {
             unfiltered: 40,
             ..Default::default()
         };
-        results.counts.insert(None, 7);
-        results.counts.insert(Some(ProviderId::Spotify), 33);
+        results.scope_counts.insert(Scope::Local, 7);
+        results.scope_counts.insert(
+            Scope::Provider {
+                provider: ProviderId::Spotify,
+                profile: "main".into(),
+            },
+            33,
+        );
         assert_eq!(space_count(None, &results), 40);
         assert_eq!(space_count(Some(&Scope::Local), &results), 7);
         assert_eq!(
@@ -520,6 +558,16 @@ mod tests {
                 &results
             ),
             33
+        );
+        assert_eq!(
+            space_count(
+                Some(&Scope::Provider {
+                    provider: ProviderId::Spotify,
+                    profile: "other".into(),
+                }),
+                &results
+            ),
+            0
         );
     }
 }
