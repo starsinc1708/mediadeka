@@ -97,6 +97,7 @@ impl EqEditor {
                 TextInput::new(cx)
                     .id("eq-preamp")
                     .label(crate::tr!("settings.eq-preamp"))
+                    .value("0")
                     .size(Size::Sm)
                     .max_length(8)
                     .tab_order(1_130)
@@ -210,25 +211,41 @@ impl EqEditor {
     }
 
     fn read_profile(&self, cx: &App) -> Option<EqPreset> {
-        let preamp_db = number(&self.preamp.read(cx).text())?;
-        let mut bands = Vec::with_capacity(self.active);
-        for fields in &self.bands[..self.active] {
-            let mut values = [0.0; 3];
-            for (index, field) in fields.iter().enumerate() {
-                values[index] = number(&field.read(cx).text())?;
-            }
-            bands.push(EqBand {
-                frequency_hz: values[0],
-                gain_db: values[1],
-                q: values[2],
-            });
-        }
-        Some(EqPreset { preamp_db, bands })
+        let fields: Vec<[String; 3]> = self.bands[..self.active]
+            .iter()
+            .map(|fields| std::array::from_fn(|index| fields[index].read(cx).text()))
+            .collect();
+        profile_from_fields(&self.preamp.read(cx).text(), &fields)
     }
+}
+
+fn profile_from_fields(preamp: &str, fields: &[[String; 3]]) -> Option<EqPreset> {
+    let preamp_db = preamp_db(preamp)?;
+    let mut bands = Vec::with_capacity(fields.len());
+    for fields in fields {
+        let mut values = [0.0; 3];
+        for (index, text) in fields.iter().enumerate() {
+            values[index] = number(text)?;
+        }
+        bands.push(EqBand {
+            frequency_hz: values[0],
+            gain_db: values[1],
+            q: values[2],
+        });
+    }
+    Some(EqPreset { preamp_db, bands })
 }
 
 fn number(text: &str) -> Option<f64> {
     text.trim().replace(',', ".").parse::<f64>().ok()
+}
+
+fn preamp_db(text: &str) -> Option<f64> {
+    if text.trim().is_empty() {
+        Some(0.0)
+    } else {
+        number(text)
+    }
 }
 
 fn band_parameter_label(index: usize) -> &'static str {
@@ -690,6 +707,75 @@ impl MainView {
         self.edit_equalizer(selected, preset, cx);
     }
 
+    pub fn set_equalizer_output_for_capture(
+        &mut self,
+        id: &str,
+        label: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.player_snapshot.equalizer_output = Some(crate::playback::AudioDevice {
+            id: id.to_owned(),
+            label: label.to_owned(),
+        });
+        cx.notify();
+    }
+
+    pub fn focus_equalizer_band_for_capture(
+        &mut self,
+        index: usize,
+        window: &mut gpui::Window,
+        cx: &mut App,
+    ) -> bool {
+        let Some(handle) = self.sound_settings.editor.focus.get(index).cloned() else {
+            return false;
+        };
+        window.focus(&handle, cx);
+        handle.is_focused(window)
+    }
+
+    pub fn save_equalizer_preset_for_capture(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.sound_settings
+            .editor
+            .name
+            .update(cx, |field, cx| field.set_text(name, cx));
+        self.save_equalizer_preset(cx);
+    }
+
+    pub fn select_equalizer_preset_for_capture(
+        &mut self,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(preset) = self
+            .sound_settings
+            .preferences
+            .as_ref()
+            .and_then(|preferences| preferences.equalizer.presets.get(name))
+            .cloned()
+        else {
+            return false;
+        };
+        self.edit_equalizer(Some(name.to_owned()), preset, cx);
+        true
+    }
+
+    pub fn assign_equalizer_for_capture(
+        &mut self,
+        output: &str,
+        preset: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.assign_equalizer(output, preset, cx);
+    }
+
+    pub fn import_equalizer_for_capture(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let imported = self.sound_settings.editor.import(text, cx);
+        self.sound_settings.error =
+            (!imported).then(|| crate::tr!("settings.eq-autoeq-failed").to_string());
+        cx.notify();
+        imported
+    }
+
     pub fn equalizer_state_for_capture(&self, cx: &App) -> Value {
         let preferences = self.sound_settings.preferences.as_ref();
         let editor = &self.sound_settings.editor;
@@ -699,6 +785,7 @@ impl MainView {
         let peak = profile
             .as_ref()
             .map(|profile| eq_response::peak_db(&profile.bands) + profile.preamp_db);
+        let output = self.player_snapshot.equalizer_output.as_ref();
         json!({
             "ready": preferences.is_some(),
             "bypassed": bypassed,
@@ -717,7 +804,15 @@ impl MainView {
             "presets": preferences.map(|preferences| {
                 preferences.equalizer.presets.keys().cloned().collect::<Vec<_>>()
             }),
+            "preset_profiles": preferences.map(|preferences| &preferences.equalizer.presets),
+            "outputs": preferences.map(|preferences| &preferences.equalizer.outputs),
+            "output": output.map(|output| json!({ "id": output.id, "label": output.label })),
+            "assigned": output.and_then(|output| {
+                preferences.and_then(|preferences| preferences.equalizer.preset_for(&output.id))
+            }),
             "selected": editor.selected,
+            "saving": self.sound_settings.saving,
+            "pending": self.sound_settings.pending.is_some(),
             "peak_db": peak,
             "clipping": peak.is_some_and(|peak| peak > 0.),
             "curve": profile.as_ref().map(|profile| {
@@ -730,7 +825,54 @@ impl MainView {
 
 #[cfg(test)]
 mod tests {
+    use gpui::{App, AppContext as _, TestAppContext};
+    use guise::TextInput;
+
     use super::eq_plot::{frequency_fraction, gain_fraction};
+    use super::{EqEditor, preamp_db};
+
+    fn editor_with(cx: &mut App, preamp: &str, rows: &[[&str; 3]]) -> EqEditor {
+        EqEditor {
+            name: cx.new(TextInput::new),
+            preamp: cx.new(|cx| TextInput::new(cx).value(preamp)),
+            bands: rows
+                .iter()
+                .map(|row| {
+                    std::array::from_fn(|index| cx.new(|cx| TextInput::new(cx).value(row[index])))
+                })
+                .collect(),
+            focus: (0..12).map(|_| cx.focus_handle()).collect(),
+            active: rows.len(),
+            selected: None,
+            drag: super::eq_plot::BandDrag::default(),
+            import: None,
+        }
+    }
+
+    #[test]
+    fn empty_preamp_reaches_read_profile_with_bands_intact() {
+        let context = TestAppContext::single();
+        context.update(|cx| {
+            let editor = editor_with(cx, "", &[["120", "6", "1"], ["1000", "3", "1.2"]]);
+            let preset = editor
+                .read_profile(cx)
+                .expect("empty preamp is zero and bands stay intact");
+            assert_eq!(preset.preamp_db, 0.0);
+            assert_eq!(preset.bands.len(), 2);
+            assert_eq!(preset.bands[0].frequency_hz, 120.0);
+            assert_eq!(preset.bands[0].gain_db, 6.0);
+            assert_eq!(preset.bands[1].q, 1.2);
+        });
+    }
+
+    #[test]
+    fn empty_preamp_means_zero_instead_of_flat_plot() {
+        assert_eq!(preamp_db(""), Some(0.0));
+        assert_eq!(preamp_db("   "), Some(0.0));
+        assert_eq!(preamp_db("0"), Some(0.0));
+        assert_eq!(preamp_db("-6,5"), Some(-6.5));
+        assert_eq!(preamp_db("nope"), None);
+    }
 
     #[test]
     fn plot_axes_are_logarithmic_in_frequency_and_linear_in_gain() {

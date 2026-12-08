@@ -9,17 +9,29 @@ pub(crate) const PLOT_POINTS: usize = 160;
 const SAMPLE_RATE: f64 = 48_000.0;
 
 pub(crate) fn magnitude_db(bands: &[EqBand], frequency_hz: f64) -> f64 {
+    magnitude_db_at(bands, frequency_hz, SAMPLE_RATE)
+}
+
+pub(crate) fn magnitude_db_at(bands: &[EqBand], frequency_hz: f64, sample_rate: f64) -> f64 {
     bands
         .iter()
-        .map(|band| band_db(*band, frequency_hz, SAMPLE_RATE))
+        .map(|band| band_db(*band, frequency_hz, sample_rate))
         .sum()
 }
 
 pub(crate) fn curve(bands: &[EqBand], points: usize) -> impl Iterator<Item = f64> + '_ {
+    curve_at(bands, points, SAMPLE_RATE)
+}
+
+pub(crate) fn curve_at(
+    bands: &[EqBand],
+    points: usize,
+    sample_rate: f64,
+) -> impl Iterator<Item = f64> + '_ {
     let ratio = PLOT_MAX_HZ / PLOT_MIN_HZ;
     (0..points).map(move |index| {
         let fraction = index as f64 / (points.max(2) - 1) as f64;
-        magnitude_db(bands, PLOT_MIN_HZ * ratio.powf(fraction))
+        magnitude_db_at(bands, PLOT_MIN_HZ * ratio.powf(fraction), sample_rate)
     })
 }
 
@@ -104,5 +116,42 @@ mod tests {
         assert!(points.iter().all(|value| value.is_finite()));
         assert!(points[0] > 11.0);
         assert!(points[PLOT_POINTS - 1] < 1.0);
+    }
+
+    #[test]
+    fn peaking_gain_holds_at_44100_48000_and_96000() {
+        for sample_rate in [44_100.0, 48_000.0, 96_000.0] {
+            for (frequency_hz, gain_db, q) in [
+                (20.0, 12.0, 1.0),
+                (1_000.0, 6.0, 1.2),
+                (20_000.0, -12.0, 1.0),
+            ] {
+                let bands = [band(frequency_hz, gain_db, q)];
+                assert!(
+                    (magnitude_db_at(&bands, frequency_hz, sample_rate) - gain_db).abs() < 1e-6,
+                    "{frequency_hz} Hz at {sample_rate} Hz did not reach {gain_db} dB"
+                );
+                for frequency in [20.0, 100.0, 1_000.0, 10_000.0, 20_000.0] {
+                    assert!(
+                        magnitude_db_at(&bands, frequency, sample_rate).is_finite(),
+                        "{frequency_hz} Hz band is not finite at {frequency} Hz and {sample_rate} Hz"
+                    );
+                }
+            }
+            let flat = EqBand::default_bands();
+            assert!(magnitude_db_at(&flat, 500.0, sample_rate).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn curve_uses_the_documented_48_khz_reference_grid() {
+        let bands = [band(20_000.0, 12.0, 1.0)];
+        let curve: Vec<f64> = super::curve(&bands, PLOT_POINTS).collect();
+        let reference: Vec<f64> = curve_at(&bands, PLOT_POINTS, 48_000.0).collect();
+        assert_eq!(curve, reference);
+        let low_rate: Vec<f64> = curve_at(&bands, PLOT_POINTS, 44_100.0).collect();
+        assert_ne!(curve, low_rate);
+        assert!(low_rate.iter().all(|value| value.is_finite()));
+        assert!(curve_at(&bands, PLOT_POINTS, 96_000.0).all(|value| value.is_finite()));
     }
 }

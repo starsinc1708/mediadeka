@@ -88,6 +88,7 @@ pub use workspace::seed_local_search_capture;
 const TITLE: &str = "Mediadeka";
 const INITIAL_SIZE: (f32, f32) = (1100., 700.);
 const MIN_SIZE: (f32, f32) = (800., 400.);
+pub const EQ_PLOT_INSET: f32 = 24.0 * 0.5 + 2.0;
 const TITLEBAR_HEIGHT: f32 = 41.;
 /// How long the boot splash stays on screen before the shell takes over.
 /// Long enough for the splash frame to be presented, short enough to be
