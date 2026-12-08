@@ -1,13 +1,15 @@
 use std::{
     collections::HashSet,
-    fmt, fs, io,
+    fmt, fs,
+    io::{self, Cursor, Read},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use image::ImageFormat;
 use sha2::{Digest, Sha256};
 
-use crate::trf;
+use crate::{tr, trf};
 
 use super::{
     EpisodeId, ResumeKey, SeasonId, SourceId, TitleId, TitleKind, VideoId, file_resume_key,
@@ -22,23 +24,58 @@ const RELEASE_TAGS: [&str; 13] = [
     "x265", "hevc",
 ];
 
-const GENERIC_FOLDERS: [&str; 9] = [
+const GENERIC_FOLDERS: [&str; 20] = [
     "season",
     "сезон",
+    "series",
+    "сериалы",
+    "tv",
+    "shows",
+    "show",
     "video",
-    "видео",
     "videos",
+    "видео",
+    "movie",
     "movies",
     "фильмы",
+    "кино",
+    "films",
     "downloads",
     "загрузки",
+    "media",
+    "медиа",
+    "медиатека",
 ];
 
 const POSTER_EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
 
 const POSTER_NAMES: [&str; 3] = ["poster", "folder", "cover"];
 
+const MAX_POSTER_BYTES: u64 = 8 * 1024 * 1024;
+
+const MAX_POSTER_EDGE: u32 = 12_000;
+
 pub const POSTER_URI_PREFIX: &str = "video-poster://";
+
+pub fn valid_poster_key(key: &str) -> bool {
+    let Some((hash, extension)) = key.split_once('.') else {
+        return false;
+    };
+    hash.len() == 64
+        && hash
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        && POSTER_EXTENSIONS.contains(&extension)
+}
+
+fn poster_format(extension: &str) -> Option<ImageFormat> {
+    match extension {
+        "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
+        "png" => Some(ImageFormat::Png),
+        "webp" => Some(ImageFormat::WebP),
+        _ => None,
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ParsedName {
@@ -210,6 +247,10 @@ fn parent_folders(path: &Path, root: &Path) -> Vec<String> {
     folders
 }
 
+fn poster_candidate(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file())
+}
+
 fn poster_source(path: &Path, root: &Path) -> Option<PathBuf> {
     let stem = path.file_stem()?.to_str()?;
     let mut directory = path.parent();
@@ -218,7 +259,7 @@ fn poster_source(path: &Path, root: &Path) -> Option<PathBuf> {
         if own_directory {
             for extension in POSTER_EXTENSIONS {
                 let candidate = current.join(format!("{stem}.{extension}"));
-                if candidate.is_file() {
+                if poster_candidate(&candidate) {
                     return Some(candidate);
                 }
             }
@@ -226,7 +267,7 @@ fn poster_source(path: &Path, root: &Path) -> Option<PathBuf> {
         for name in POSTER_NAMES {
             for extension in POSTER_EXTENSIONS {
                 let candidate = current.join(format!("{name}.{extension}"));
-                if candidate.is_file() {
+                if poster_candidate(&candidate) {
                     return Some(candidate);
                 }
             }
@@ -247,17 +288,53 @@ pub fn cache_posters(scan: &mut FolderScan, cache_dir: &Path) -> io::Result<()> 
         let Some(source) = file.poster.take() else {
             continue;
         };
-        let Ok(bytes) = fs::read(&source) else {
-            continue;
-        };
-        if bytes.is_empty() {
-            continue;
-        }
         let extension = source
             .extension()
             .and_then(|extension| extension.to_str())
             .map(str::to_ascii_lowercase)
-            .unwrap_or_else(|| "bin".to_owned());
+            .unwrap_or_default();
+        let Some(expected) = poster_format(&extension) else {
+            continue;
+        };
+        let Ok(metadata) = fs::symlink_metadata(&source) else {
+            continue;
+        };
+        if !metadata.file_type().is_file() || metadata.len() > MAX_POSTER_BYTES {
+            continue;
+        }
+        let Ok(handle) = fs::File::open(&source) else {
+            continue;
+        };
+        let mut bytes = Vec::new();
+        if handle
+            .take(MAX_POSTER_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .is_err()
+            || bytes.is_empty()
+            || bytes.len() as u64 > MAX_POSTER_BYTES
+        {
+            continue;
+        }
+        let Ok(format) = image::guess_format(&bytes) else {
+            continue;
+        };
+        if format != expected {
+            continue;
+        }
+        let Ok(reader) = image::ImageReader::new(Cursor::new(&bytes)).with_guessed_format() else {
+            continue;
+        };
+        let Ok((width, height)) = reader.into_dimensions() else {
+            continue;
+        };
+        if width == 0
+            || height == 0
+            || width > MAX_POSTER_EDGE
+            || height > MAX_POSTER_EDGE
+            || u64::from(width) * u64::from(height) > 64_000_000
+        {
+            continue;
+        }
         let mut digest = Sha256::new();
         digest.update(&bytes);
         let hash = digest
@@ -266,6 +343,9 @@ pub fn cache_posters(scan: &mut FolderScan, cache_dir: &Path) -> io::Result<()> 
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
         let key = format!("{hash}.{extension}");
+        if !valid_poster_key(&key) {
+            continue;
+        }
         let target = cache_dir.join(&key);
         if !target.is_file() {
             let temporary = cache_dir.join(format!("{key}.tmp"));
@@ -293,7 +373,7 @@ pub fn prune_posters(cache_dir: &Path, keep: &[String]) -> io::Result<usize> {
         let Some(name) = name.to_str() else {
             continue;
         };
-        if keep.contains(name) {
+        if !valid_poster_key(name) || keep.contains(name) {
             continue;
         }
         if fs::remove_file(entry.path()).is_ok() {
@@ -328,8 +408,7 @@ pub fn parse_name_with_folders(stem: &str, folders: &[&str]) -> ParsedName {
         .clone()
         .filter(|title| is_usable_title(title))
         .or_else(|| folder.as_ref().map(|(title, _)| title.clone()))
-        .or(parsed.title)
-        .unwrap_or_else(|| stem.to_owned());
+        .unwrap_or_else(|| tr!("video.library.untitled").to_owned());
     ParsedName {
         kind: parsed.kind,
         title,

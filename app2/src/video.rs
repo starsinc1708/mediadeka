@@ -23,7 +23,7 @@ pub use progress::{
 };
 pub use scan::{
     FolderScan, POSTER_URI_PREFIX, ParsedName, ScanError, ScannedVideo, cache_posters, now_ms,
-    parse_name, parse_name_with_folders, prune_posters, scan_folder,
+    parse_name, parse_name_with_folders, prune_posters, scan_folder, valid_poster_key,
 };
 
 use std::path::Path;

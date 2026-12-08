@@ -2004,5 +2004,6 @@
   "video.library.series": "Сериалы",
   "video.library.series-kind": "Сериал",
   "video.library.title": "Видео",
-  "video.library.unavailable": "Файл недоступен."
+  "video.library.unavailable": "Файл недоступен.",
+  "video.library.untitled": "Без названия"
 }

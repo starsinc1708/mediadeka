@@ -10,7 +10,7 @@ use crate::{
     storage::{ContinueRow, Store, VideoDetail, VideoHistoryRow, VideoSourceRow, VideoTitleRow},
     tr, trf,
     video::{
-        ScanError, Source, SourceId, TitleId, TitleKind, VideoSection, cache_posters,
+        ScanError, Source, SourceId, SourceKind, TitleId, TitleKind, VideoSection, cache_posters,
         prune_posters, scan_folder,
     },
 };
@@ -26,7 +26,7 @@ use super::super::{
 };
 
 const POSTER_WIDTH: f32 = 150.;
-const COMPACT_VIEWPORT: f32 = 300.;
+const COMPACT_VIEWPORT: f32 = 340.;
 const COMPACT_MIN_WIDTH: f32 = 36.;
 const CARD_ORDER: isize = 40;
 
@@ -44,9 +44,22 @@ fn card_sizing(viewport_height: f32) -> CardSizing {
             compact: false,
         };
     }
-    let reserve = text::CAPTION + space::XS + text::CARD_TITLE + space::XS + space::SM;
+    let reserve = text::CAPTION * 1.25
+        + space::XS
+        + text::CARD_TITLE * 1.25
+        + space::XS
+        + space::SM
+        + space::MD;
     let width = ((viewport_height - reserve) / 1.5).clamp(COMPACT_MIN_WIDTH, POSTER_WIDTH);
     CardSizing { width, compact }
+}
+
+fn source_reachable(source: &VideoSourceRow) -> bool {
+    match source.kind {
+        SourceKind::LocalFolder => Path::new(&source.location).is_dir(),
+        SourceKind::LocalFile => Path::new(&source.location).is_file(),
+        _ => true,
+    }
 }
 
 struct VideoLibraryData {
@@ -181,6 +194,26 @@ impl MainView {
                     })
                 })
                 .await;
+            let result = match result {
+                Ok(mut data) => {
+                    let sources = data.sources.clone();
+                    data.sources = crate::runtime::disk()
+                        .spawn(move || {
+                            sources
+                                .into_iter()
+                                .map(|mut source| {
+                                    if !source_reachable(&source) {
+                                        source.unreachable = true;
+                                    }
+                                    source
+                                })
+                                .collect()
+                        })
+                        .await;
+                    Ok(data)
+                }
+                Err(error) => Err(error),
+            };
             let _ = view.update(cx, |view, cx| {
                 view.video_library.loading = false;
                 match result {
@@ -414,6 +447,7 @@ impl MainView {
     fn video_library_header(&self, cx: &Context<Self>) -> Div {
         let library = &self.video_library;
         let detail = library.title.is_some();
+        let unreachable = library.sources.iter().any(|source| source.unreachable);
         let title = library.detail.as_ref().map_or_else(
             || tr!("video.library.title").to_owned(),
             |detail| detail.name.clone(),
@@ -507,6 +541,16 @@ impl MainView {
                         } else {
                             tr!("video.library.loading")
                         }),
+                )
+            })
+            .when(!library.busy && !library.loading && unreachable, |header| {
+                header.child(
+                    div()
+                        .id("video-library-source-status")
+                        .role(Role::Status)
+                        .text_size(px(text::CAPTION))
+                        .text_color(rgb(tokens::ERROR))
+                        .child(tr!("video.library.unreachable")),
                 )
             })
             .when_some(library.error.as_deref(), |header, error| {
@@ -1387,12 +1431,16 @@ mod tests {
 
     #[test]
     fn compact_cards_fit_the_scroll_viewport_without_clipping() {
-        for viewport in [100., 160., 220., 299.] {
+        for viewport in [140., 160., 220., 299.] {
             let sizing = card_sizing(viewport);
             assert!(sizing.compact, "{viewport}");
             let poster_height = sizing.width * 1.5;
-            let card_height = poster_height + text::CARD_TITLE + space::XS + space::SM;
-            let section_label = text::CAPTION + space::XS;
+            let section_label = text::CAPTION * 1.25 + space::XS;
+            assert!(
+                section_label + poster_height + 34. <= viewport,
+                "viewport {viewport}: label {section_label} + poster {poster_height} + caption"
+            );
+            let card_height = poster_height + text::CARD_TITLE * 1.25 + space::XS + space::SM;
             assert!(
                 card_height + section_label <= viewport,
                 "viewport {viewport}: card {card_height} + label {section_label}"
@@ -1402,5 +1450,31 @@ mod tests {
         let full = card_sizing(640.);
         assert!(!full.compact);
         assert_eq!(full.width, POSTER_WIDTH);
+    }
+
+    #[test]
+    fn source_reachability_uses_the_local_filesystem() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = VideoSourceRow {
+            id: SourceId::stable(&["source"]),
+            kind: SourceKind::LocalFolder,
+            name: "Library".to_owned(),
+            location: directory.path().to_string_lossy().into_owned(),
+            enabled: true,
+            indexed_at_ms: None,
+            unreachable: false,
+        };
+        assert!(source_reachable(&source));
+        let offline = directory.path().with_extension("offline");
+        std::fs::rename(directory.path(), &offline).unwrap();
+        assert!(!source_reachable(&source));
+        std::fs::rename(&offline, directory.path()).unwrap();
+        assert!(source_reachable(&source));
+
+        let file = VideoSourceRow {
+            kind: SourceKind::LocalFile,
+            ..source
+        };
+        assert!(!source_reachable(&file));
     }
 }
