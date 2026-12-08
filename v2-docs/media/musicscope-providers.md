@@ -266,8 +266,11 @@ Client ID проверяется отдельно и не применяется
    `app2/src/ui/workspace/navigation/layout.rs`.
 2. **Каталог и поиск.** Переиспользовать `providers::catalog::search`,
    `providers::catalog::read`, `providers::playlists::read_playlist` и
-   `music::search_cache`. Новый провайдер подключается адаптером, без правок
-   экранов; внешние DTO остаются внутри адаптера.
+   `music::search_cache`. Экран каталога и поиска не требует отдельных правок:
+   новый провайдер подключается адаптером, внешние DTO остаются внутри
+   адаптера. Login-формы и presentation-перечисления требуют правок:
+   `ui/home/content/shelf.rs`, `providers::personal_mix` и
+   `downloads::DOWNLOAD_ORDER` перечисляют конкретные площадки.
 3. **Медиатека.** Переиспользовать `providers::collections::{read, Collection,
    CollectionKind}` и проекцию `music::library::index`. Вкладки, сортировка,
    фильтр источников, «Только скачанные», группировка и восстановление позиции
