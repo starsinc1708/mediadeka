@@ -70,7 +70,7 @@ impl MainView {
         let summary = || {
             crate::trf!(
                 "library.summary",
-                sources = counted(library.results.visible_sources, "count.source"),
+                sources = counted(library.results.visible_providers, "count.source"),
                 downloaded =
                     crate::localization::active().integer(library.results.downloaded as u64),
                 added = date_label(library.results.first_added),

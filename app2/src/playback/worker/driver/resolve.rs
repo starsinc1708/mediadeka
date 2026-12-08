@@ -967,7 +967,7 @@ impl<'a> Decision<'a> {
             return Ok(None);
         }
         if !uncensored
-            && providers::downloads::PROVIDERS.contains(&provider)
+            && provider.capabilities().original_download
             && !self.downloads.contains(&candidate)
             && !self.rejected(&Candidate::Download(provider))
             && !self.rejected(&Candidate::AlbumDownload {

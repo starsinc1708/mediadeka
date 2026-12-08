@@ -43,7 +43,8 @@ use crate::{
         MainView,
         fluid_glass::PageAtmosphere,
         workspace::{
-            LibraryLocation, LibraryTab, Page, PageState, SpaceKey, SpaceView, SpaceViewTicket,
+            LibraryLocation, LibraryScroll, LibraryTab, Page, PageState, SpaceKey, SpaceView,
+            SpaceViewTicket,
         },
     },
 };
@@ -81,6 +82,7 @@ pub(super) struct Library {
     space_generation: u64,
     space_ready: bool,
     space_restore: Option<Task<()>>,
+    space_scroll: BTreeMap<SpaceKey, LibraryScroll>,
 }
 
 impl LibraryTab {
@@ -246,6 +248,24 @@ impl MainView {
 
     pub(in crate::ui) fn space_view_ready(&self) -> bool {
         self.music.collections.space_ready
+    }
+
+    pub(super) fn remember_space_scroll(&mut self, key: SpaceKey, scroll: LibraryScroll) {
+        self.music.collections.space_scroll.insert(key, scroll);
+    }
+
+    pub(super) fn restore_space_scroll(&mut self, key: &SpaceKey) -> bool {
+        let scroll = self
+            .music
+            .collections
+            .space_scroll
+            .get(key)
+            .cloned()
+            .unwrap_or_default();
+        let remembered = self.music.collections.space_scroll.contains_key(key);
+        self.music.collections.location.scroll = scroll.clone();
+        self.music.collections.set_pending_scroll(scroll);
+        remembered
     }
 
     pub(in crate::ui) fn request_space_view_restore(

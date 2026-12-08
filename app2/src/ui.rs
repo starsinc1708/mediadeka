@@ -106,6 +106,7 @@ actions!(
         FocusPageSearch,
         OpenLocalVideo,
         ToggleListening,
+        OpenSpaceSwitcher,
         MovePinUp,
         MovePinDown
     ]
@@ -327,6 +328,7 @@ fn open_window(
         KeyBinding::new("ctrl-f", FocusPageSearch, None),
         KeyBinding::new("ctrl-o", OpenLocalVideo, None),
         KeyBinding::new("ctrl-l", ToggleListening, None),
+        KeyBinding::new("ctrl-shift-s", OpenSpaceSwitcher, None),
         KeyBinding::new("alt-up", MovePinUp, Some(PIN_KEY_CONTEXT)),
         KeyBinding::new("alt-down", MovePinDown, Some(PIN_KEY_CONTEXT)),
     ]);
@@ -639,7 +641,7 @@ impl MainView {
             music: MusicUi::new(cx),
             station: station::StationUi::default(),
             autoplay: autoplay::AutoplayUi::default(),
-            history: HistoryUi::default(),
+            history: HistoryUi::new(cx),
             panel: RightPanel::new(window, cx),
             lyrics,
             listening: Listening::new(cx),
@@ -1110,6 +1112,9 @@ impl Render for MainView {
             }))
             .on_action(cx.listener(|this, _: &ToggleListening, window, cx| {
                 this.toggle_listening(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenSpaceSwitcher, window, cx| {
+                this.open_space_switcher(window, cx);
             }))
             .relative()
             .size_full()

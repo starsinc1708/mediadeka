@@ -24,13 +24,7 @@ pub(crate) struct Playlist {
 }
 
 pub(crate) fn supports_append(provider: ProviderId) -> bool {
-    matches!(
-        provider,
-        ProviderId::Spotify
-            | ProviderId::YandexMusic
-            | ProviderId::YouTubeMusic
-            | ProviderId::Jellyfin
-    )
+    provider.capabilities().playlist_append
 }
 
 pub(crate) fn writable(

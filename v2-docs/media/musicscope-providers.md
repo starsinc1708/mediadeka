@@ -3,6 +3,7 @@ id: media.musicscope-providers
 status: proposed
 type: architecture
 sources:
+  - app2/src/model/provider.rs
   - app2/src/providers.rs
   - app2/src/providers/catalog.rs
   - app2/src/providers/collections.rs
@@ -124,13 +125,32 @@ used_by: []
 - Профили Jellyfin и OpenSubsonic ограничены сервером: ID включает адрес
   сервера и пользователя. Это же правило действует для доменных ссылок.
 - Аккаунтов может быть несколько. Главная строит источники как все аккаунты
-  плюс гостевой YouTube Music (`app2/src/ui/home/feeds.rs`). Чип площадки
-  фильтрует полки, а не переключает оболочку.
+  плюс гостевую витрину площадки с `guest_home` (сейчас YouTube Music,
+  `app2/src/ui/home/feeds.rs`). Чип площадки фильтрует полки, а не переключает
+  оболочку.
 - `Capabilities { home, profile_selection, device_code }` в
-  `app2/src/providers.rs` описывает только вход и профиль, но не функции
-  каталога. Возможности функций определяются отдельно:
+  `app2/src/providers.rs` описывает только вход и профиль. Статические
+  возможности адаптера объявлены декларативно в
+  `ProviderId::capabilities()` (`app2/src/model/provider.rs`): `home`, `search`,
+  `collections`, `track_radio`, `station`, `recommendations`, `like_read`,
+  `like_write`, `playlist_append`, `original_download`, `server_history`,
+  `scrobble`, `guest_home`, `profile_selection`, `device_code`. Гейты
   `playlist_edit::supports_append`, `recommendations::radio::has_track_radio`,
-  `providers::personal_mix`.
+  `likes::supports_like_write`, `downloads::providers()`, `music::station` и
+  режим «Для вас» читают матрицу. `search`, `collections`, `like_read`,
+  `server_history` и `scrobble` остаются декларативными метаданными, а не
+  отдельными гейтами UI.
+- Точечные перечисления площадок сохраняются в презентационных местах:
+  подписи и порядок полок (`ui/home/content/shelf.rs`), распознавание
+  персональных миксов (`providers::personal_mix`) и продуктовый порядок
+  загрузок (`downloads::DOWNLOAD_ORDER`). Поэтому новая площадка требует
+  адаптера и этих правок, а не только новой строки матрицы.
+- Матрица не заменяет проверку действия: `writable`, `StreamOffer` и права
+  конкретного плейлиста проверяются отдельно. `scrobble = false` для всех
+  встроенных адаптеров: provider-native скробблинга нет; Last.fm и
+  ListenBrainz работают отдельно в `integrations/scrobble.rs` и
+  `submission.rs` и в матрицу не входят. `server_history` отмечает серверные
+  полки истории, а не отдельный маршрут.
 - Маршрутные фильтры хранятся в `LibraryLocation` (`app2/src/ui/workspace/routes.rs`):
   `query`, `sources: Vec<Scope>`, `sort`, `downloaded`, `group`. `Scope` — это
   `Local` либо `Provider { provider, profile }`. Состояние входит в `PageState`
@@ -246,8 +266,11 @@ Client ID проверяется отдельно и не применяется
    `app2/src/ui/workspace/navigation/layout.rs`.
 2. **Каталог и поиск.** Переиспользовать `providers::catalog::search`,
    `providers::catalog::read`, `providers::playlists::read_playlist` и
-   `music::search_cache`. Новый провайдер подключается адаптером, без правок
-   экранов; внешние DTO остаются внутри адаптера.
+   `music::search_cache`. Экран каталога и поиска не требует отдельных правок:
+   новый провайдер подключается адаптером, внешние DTO остаются внутри
+   адаптера. Login-формы и presentation-перечисления требуют правок:
+   `ui/home/content/shelf.rs`, `providers::personal_mix` и
+   `downloads::DOWNLOAD_ORDER` перечисляют конкретные площадки.
 3. **Медиатека.** Переиспользовать `providers::collections::{read, Collection,
    CollectionKind}` и проекцию `music::library::index`. Вкладки, сортировка,
    фильтр источников, «Только скачанные», группировка и восстановление позиции

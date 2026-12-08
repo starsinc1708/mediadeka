@@ -25,7 +25,7 @@ use crate::ui::{
     window_controls,
 };
 
-use super::WorkspaceLayout;
+use super::{Page, WorkspaceLayout};
 
 impl MainView {
     pub(super) fn music_toolbar(
@@ -71,6 +71,7 @@ impl MainView {
                     .child(self.history_button(false, cx))
                     .child(self.history_button(true, cx)),
             )
+            .children(self.global_space_button(cx))
             .child(
                 div()
                     .relative()
@@ -108,6 +109,46 @@ impl MainView {
                     .child(self.torrserver_video_button(cx)),
             )
             .child(window_controls(window, cx))
+    }
+
+    fn global_space_button(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let page = self.music_page();
+        if self.is_settings_login()
+            || self.disconnecting()
+            || page == Page::Home
+            || page.library_tab().is_some()
+        {
+            return None;
+        }
+        Some(
+            div()
+                .debug_selector(|| "open-space-switcher".into())
+                .child(
+                    control(
+                        "open-space-switcher",
+                        crate::tr!("space.label"),
+                        IconName::Library,
+                        10,
+                        true,
+                        false,
+                        false,
+                    )
+                    .size(Size::Md)
+                    .radius(Size::Sm)
+                    .variant(Variant::Subtle)
+                    .color(secondary())
+                    .pixel_size(px(size::SM))
+                    .glyph_size(px(18.))
+                    .surface_style(
+                        ControlVariant::GhostIcon
+                            .surface(self.glass_controls(cx), ControlState::default()),
+                    )
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.open_space_switcher(window, cx);
+                    })),
+                )
+                .into_any_element(),
+        )
     }
 
     fn local_video_button(&self, cx: &Context<Self>) -> guise::ActionIcon {

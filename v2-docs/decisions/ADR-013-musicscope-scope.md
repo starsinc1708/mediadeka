@@ -84,7 +84,7 @@ Status: Accepted
    профиля отменяются и удаляются.
 7. **Capabilities — производные.** `SpaceCapabilities` вычисляется из
    действующих гейтов (`has_track_radio`, `supports_append`,
-   `destinations_for_recordings`, `downloads::PROVIDERS`) и не сохраняется.
+   `destinations_for_recordings`, `downloads::providers()`) и не сохраняется.
    `Yes` ставится только при наличии гейта; иначе `Unknown`.
 
 Введённые типы и ключи:

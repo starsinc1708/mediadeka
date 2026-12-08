@@ -89,6 +89,28 @@ impl MainView {
             .child(self.home_actions(home, sources, visible, refreshing, cx))
     }
 
+    pub(in crate::ui) fn open_home_space_switcher(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((home, _)) = self.state.home_view() else {
+            return;
+        };
+        let sources = FeedSource::available(home);
+        let initial = match &self.home.space {
+            HomeSpace::All => 0,
+            HomeSpace::Local => 1,
+            HomeSpace::Feed(selected) => {
+                2 + sources
+                    .iter()
+                    .position(|source| source == selected)
+                    .unwrap_or_default()
+            }
+        };
+        self.home.space_select.open_from(initial, None, window, cx);
+    }
+
     fn home_space_switch(
         &self,
         home: &HomeView,

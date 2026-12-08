@@ -23,7 +23,7 @@ impl FeedSource {
     pub(super) fn active(home: &HomeView) -> Self {
         match &home.session {
             ActiveSession::Guest => Self {
-                provider: ProviderId::YouTubeMusic,
+                provider: guest_provider(),
                 profile: None,
             },
             ActiveSession::Account {
@@ -44,17 +44,22 @@ impl FeedSource {
                 profile: Some(account.profile.id.clone()),
             })
             .collect();
-        if !sources
-            .iter()
-            .any(|source| source.provider == ProviderId::YouTubeMusic)
-        {
+        let guest = guest_provider();
+        if !sources.iter().any(|source| source.provider == guest) {
             sources.push(Self {
-                provider: ProviderId::YouTubeMusic,
+                provider: guest,
                 profile: None,
             });
         }
         sources
     }
+}
+
+fn guest_provider() -> ProviderId {
+    ProviderId::ALL
+        .into_iter()
+        .find(|provider| provider.capabilities().guest_home)
+        .unwrap_or(ProviderId::YouTubeMusic)
 }
 
 fn retained_home_space(

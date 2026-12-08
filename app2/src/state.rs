@@ -17,11 +17,8 @@ use std::sync::{
 };
 
 use crate::{
-    music::{library::Scope, likes, recommendations::radio},
-    providers::{
-        Capabilities, ErrorKind, Profile, ProviderError, ProviderId, Session, downloads,
-        playlist_edit,
-    },
+    music::library::Scope,
+    providers::{Capabilities, ErrorKind, Profile, ProviderError, ProviderId, Session},
     storage::{Account, AccountSummary, CacheScope, Snapshot, Startup, Store, StoreError},
 };
 
@@ -632,15 +629,18 @@ impl ActiveSession {
                 provider,
                 capabilities,
                 ..
-            } => SpaceCapabilities {
-                home: support(capabilities.home),
-                track_radio: support(radio::has_track_radio(*provider)),
-                like_write: support(likes::supports_like_write(*provider)),
-                playlist_append: support(playlist_edit::supports_append(*provider)),
-                original_download: support(downloads::PROVIDERS.contains(provider)),
-                profile_selection: capabilities.profile_selection,
-                device_code: capabilities.device_code,
-            },
+            } => {
+                let declared = provider.capabilities();
+                SpaceCapabilities {
+                    home: support(capabilities.home && declared.home),
+                    track_radio: support(declared.track_radio),
+                    like_write: support(declared.like_write),
+                    playlist_append: support(declared.playlist_append),
+                    original_download: support(declared.original_download),
+                    profile_selection: capabilities.profile_selection && declared.profile_selection,
+                    device_code: capabilities.device_code && declared.device_code,
+                }
+            }
         }
     }
 }
