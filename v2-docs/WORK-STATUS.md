@@ -232,10 +232,10 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
 | --- | --- | --- | --- |
 | Search TIM-181/79 | `task/TIM-181-search-fix`, `task/TIM-79-search-a11y` | `e0a07864`, `cf6d1e9d` | влито в волну (`0b672a7f`, `55ddb67d`); TIM-181 APPROVED, TIM-79 live-статус подтверждён |
 | Backup TIM-107/61 | `task/TIM-107-61-backup` | `47351c43` | APPROVED, влито (`2983ffab`): приёмка GUI, stale preview, диапазон 74–80, security-раздел, device_id |
-| Audio TIM-158 | `task/TIM-158-audio` | `ea9dc656` | исправлен пустой preamp и обрезка; OS-level drag 0→7 дБ; правки: тест через `read_profile`, запас 150% DPI |
-| Music TIM-60/68/69 | `task/TIM-60-68-69-music` | `09590d11` | матрица capabilities, глобальный переключатель, All; правки: History, docs, typeahead, likes |
-| Video TIM-80/95/110 | `task/TIM-80-95-110-video` | `aa6cc6b8` | fallback, постерный кэш, История/Локальные, компактная сетка; правки: прогресс, постер после скана, fallback, security |
-| Player TIM-96 | `task/TIM-96-video-player` | `995f22e9` | дорожки/субтитры/главы, next episode, hwdec, Ambilight, Continue Watching; на ревью |
+| Audio TIM-158 | `task/TIM-158-audio` | `81a8170d` | APPROVED, влито (`4432a1f3`): отступ 14 DIP/запас 2 DIP, пустой preamp=0, тест через `read_profile`, OS-level drag 0→7.2 дБ |
+| Music TIM-60/68/69 | `task/TIM-60-68-69-music` | `6dc01670` | APPROVED, влито (`8bff6cf6`): матрица capabilities, глобальный переключатель, History/typeahead/likes, All |
+| Video TIM-80/95/110 | `task/TIM-80-95-110-video` | `8b4edbb3` | APPROVED, влито (`395ecc36`): single-copy прогресс, постер после скана, fallback, security, compact caption |
+| Player TIM-96 | `task/TIM-96-video-player` | `f7f1bbe9` | APPROVED, влито (`ab66fd9b`): дорожки/субтитры/главы, next episode, hwdec, Ambilight, guest-only resume, Continue Watching |
 | TIM-141 | — | — | debug-замеры: 10k 23.6/19.9 мс, 100k 244/197 мс; release/50k/RAM впереди |
 
 - Все направления используют отдельные worktree/target; тяжёлые сборки
