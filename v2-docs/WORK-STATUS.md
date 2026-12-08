@@ -9,15 +9,24 @@ sources:
 
 # Состояние работы
 
-`main` — `9c7af040` (PR #106; до него PR #105 — `2d734562`, PR #104 — `69e6c3b2`).
-CI Windows/Linux/macOS на PR #106 зелёный, Main merge verification — success,
-дерево merge-коммита совпадает с проверенным деревом PR.
-Волны `e` и `f` влиты. Активные направления следующей волны `g`: продолжение
-видеокаталога (metadata/poster caching, экраны History/Local, TIM-96 плеер),
-Sync MVP после ADR-019, интеллектуальная главная и рекомендации.
-Worktree интеграции — `C:\git\mediadeka-integration-c` (detached на main).
+`main` — `18716f8e` (PR #107, docs; до него PR #106 — `9c7af040`).
+CI Windows/Linux/macOS на PR #106 и #107 зелёный, Main merge verification — success.
+Волны `e` и `f` влиты и проверены: миграции 66/67 активны, 1098 lib-тестов
+(165 ignored), снапшот `dist/snapshot-9c7af040`.
+Волна `g` — `wave/integration-2026-12-08g` от `18716f8e`, worktree
+`C:\git\mediadeka-integration-c`. Task-worktrees: `C:\git\mediadeka-g-search`,
+`-g-video`, `-g-audio`, `-g-backup`, `-g-music`.
 Перед возобновлением сверь `git log -1`, `git status --porcelain`, worktrees и
 карточки Linear.
+
+## Политика CI и handoff
+
+После волны f отдельный postmerge docs-PR не создаётся: `WORK-STATUS`, handoff
+и мелкие обновления документов входят в следующую функциональную волну.
+Merge SHA, ссылки на PR, CI и снапшоты фиксируются в Linear сразу после merge.
+Полный CI запускается одним PR волны в `main`; task-ветки в ветку волны проходят
+локальные целевые проверки и независимое ревью. `skip-ci`, обход branch
+protection и ослабление обязательных проверок не используются.
 
 ## Распределение направлений
 
@@ -153,14 +162,80 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
 - Слитые ветки и worktree волн e/f удалены; сохранены `wip/backup-2026-12-04`,
   stash-записи и пользовательские данные.
 
+## Волна 2026-12-08g (в работе)
+
+- База `18716f8e`; ветка `wave/integration-2026-12-08g`, worktree
+  `C:\git\mediadeka-integration-c`. Task-worktrees волны: `g-search`, `g-video`,
+  `g-audio`, `g-backup`, `g-music`.
+- Направления:
+  | Направление | Ветка | Worktree | Карточки |
+  | --- | --- | --- | --- |
+  | MAIN LEAD / Music | `task/TIM-60-68-69-music` | `C:\git\mediadeka-g-music` | TIM-60, TIM-68, TIM-69, TIM-67 |
+  | Search & Cache | `task/TIM-181-search-fix` | `C:\git\mediadeka-g-search` | TIM-181, TIM-78/79, TIM-141 |
+  | Video Ecosystem | `task/TIM-80-95-110-video` | `C:\git\mediadeka-g-video` | TIM-80, TIM-95, TIM-110; TIM-96 следующим |
+  | Audio Engine | `task/TIM-158-audio` | `C:\git\mediadeka-g-audio` | TIM-158, TIM-159, TIM-109 |
+  | Backup & Sync | `task/TIM-107-61-backup` | `C:\git\mediadeka-g-backup` | TIM-107, TIM-61, TIM-140, TIM-102 после ADR-019 |
+- TIM-181: дефект метаданных дублирующегося пути исправлен миграцией 68.
+  Модель — одна запись на путь, метаданные представителя по
+  `(added, playlist_id, ordinal)`, совпадающего с `occurrence = 1` в результатах;
+  триггеры пересчитывают документ и обе FTS-таблицы на insert/update/delete,
+  включая смену `path`. Тесты `duplicate_path_*` и
+  `metadata_migration_repairs_duplicate_paths_from_version_67` — 5 passed.
+  Ветка `task/TIM-181-search-fix`, коммиты `e9c9ec50`, `76b7d2b7`.
+  Карточка восстановлена в Linear (UTF-8, проект Smart Search & Collections).
+- Независимая приёмка (Acceptance Lead, база `18716f8e`): TIM-50 и TIM-94
+  закрыты по собственному DoD с доказательствами в комментариях; TIM-107 (Done)
+  подтверждён, закрытие не преждевременное. Остальные `In Review` требуют
+  доработки или нативных прогонов, вердикты зафиксированы в Linear.
+- Повреждённые комментарии Linear (`????`) в TIM-78/79/80/95/158/107 — след
+  старой записи; GraphQL с явным UTF-8 проходит round-trip (проверено). Тела
+  нужно переотправить, исходный текст утрачен на стороне записи.
+- TIM-181 после независимого ревью: добавлен композитный индекс
+  `local_playlist_track_canonical(path, added, playlist_id, ordinal)`, иначе
+  выбор представителя на дублях шёл через temp B-tree (10k — 17 с). После
+  индекса 10k-тест — 0.9–1.1 с, lookup использует covering index без temp
+  B-tree; query plan test требует именно `local_playlist_track_canonical` и
+  отсутствие `TEMP B-TREE`. Добавлены тесты на смену представителя через
+  `added`, удаление неканонического дубля, fixture версии 65 → 66 → 68 и
+  прикладной `UPDATE … FROM temp.import_track` при пересканировании папки.
+  Миграция 68 ни разу не применялась к сохранённому профилю: default-профиль
+  `%LOCALAPPDATA%\Mediadeka\app2` имеет `user_version = 67`, тесты используют
+  temp-каталоги, поэтому индекс добавлен в ещё не выпущенную 68 без нарушения
+  append-only. Полный lib-набор — 1104 passed, 0 failed, 165 ignored.
+- TIM-79: вместо неработающего в закреплённой версии GPUI
+  `aria-activedescendant` (фокус остаётся в поле, список — сосед) добавлен
+  live-регион `Role::Status` `workspace-search-palette-status`, объявляющий
+  выбранную строку и позицию; capture-сценарий проверяет совпадение с выбранной
+  строкой. Команды/действия палитры остаются открытыми.
+- ADR-019: независимые Security Reviewer и Architect дали
+  **CHANGES_REQUESTED**. Утверждён MVP-1: 2 desktop, один `space_id`,
+  `FolderTarget` с иммутабельными объектами первым транспортом, pairing bundle
+  + код + SAS, epoch 1 без ротации, синхронизация только `smart_playlist`,
+  provider `pinned_object`, `interface_language`; history/локальные
+  плейлисты/лайки/видео/очередь/Android вне MVP. Миграции 74–80. TIM-102
+  заблокирован до повторного APPROVED; решение записано в TIM-61.
+- Backup & Sync (TIM-107, TIM-61): ветка `task/TIM-107-61-backup` (tip
+  `186eeaa2`) — GUI-приёмка `check-backup.ps1` на temp-профилях 1440×900 и
+  800×400: экспорт, занятость, preview/Merge, Replace с подтверждением и
+  отменой, повреждённый архив, отсутствие credentials, rollback. Найден и
+  исправлен stale preview после ошибки чтения. `storage::backup` — 26 passed,
+  `sync_local_transport` — 5 passed, fmt/clippy/docs gates pass. ADR-019 пакет
+  и дельта MAIN LEAD готовы, ADR остаётся proposed; TIM-102 ждёт повторного
+  APPROVED.
+- Удалены подтверждённо интегрированные ветки `docs/wave-e-postmerge`,
+  `docs/wave-f-postmerge`, `wave/integration-2026-12-07e`,
+  `wave/integration-2026-12-07f`.
+
 ## Реестр миграций
 
-- `MIGRATIONS` в `app2/src/storage.rs` содержит **67** записей; версия профиля —
-  67.
+- `MIGRATIONS` в `app2/src/storage.rs` содержит **68** записей; версия профиля —
+  68.
 - Реализованы 63–65: `space_view`, `space_selection`, индекс журнала; **66** —
-  FTS5 `local_track_search` (+trigram, триггеры); **67** — таблицы видеокаталога.
-- Резервы сдвинуты: 68–70 — canonical identity, 71 — personalization
-  (`listening_outbox`), 72 — audio analysis (`media.madok-wave`), 73–79 —
+  FTS5 `local_track_search` (+trigram, триггеры); **67** — таблицы видеокаталога;
+  **68** — пересборка `local_track_search_doc`/FTS и триггеры модели метаданных
+  дублирующегося пути (TIM-181).
+- Резервы сдвинуты: 69–71 — canonical identity, 72 — personalization
+  (`listening_outbox`), 73 — audio analysis (`media.madok-wave`), 74–80 —
   `media.device-sync` (ADR-019, proposed).
 - Перераспределение 2026-12-07: ни один номер 66–72 не был применён ни к одному
   сохранённому профилю (максимум — 65), технических зависимостей между

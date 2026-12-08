@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    model::SearchQuery,
     music::library::read_local_library,
     playback::SoundSource,
     playlist::{Media, PlaylistKey},
@@ -203,6 +204,47 @@ fn incremental_removals_resolve_a_symlinked_ancestor() {
         .unwrap();
     let kept = folder.join("Kept.wav").canonicalize().unwrap();
     assert_eq!(cached, [kept.to_str().unwrap()]);
+}
+
+#[test]
+fn folder_title_change_refreshes_the_search_index() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("Music");
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("Track.wav");
+    write_titled_track(&file, "Old title");
+    let cancelled = AtomicBool::new(false);
+    let store = Store::open(directory.path().join("profile")).unwrap();
+    let (id, _) = store
+        .connect_local_folder(&folder, &cancelled, |_| {})
+        .unwrap();
+    let search = |query: &str| {
+        let mut titles = store
+            .local_library_fts_matches(&SearchQuery::parse(query).unwrap(), 10)
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|(_, track)| track.title)
+            .collect::<Vec<_>>();
+        titles.sort();
+        titles
+    };
+    assert_eq!(search("old"), ["Old title"]);
+
+    write_titled_track(&file, "Fresh title");
+    assert!(matches!(
+        store
+            .apply_local_folder_changes(
+                id,
+                &folder,
+                &HashMap::from([(file, FolderChange::Updated)]),
+                &cancelled,
+            )
+            .unwrap(),
+        FolderScan::Changed
+    ));
+    assert_eq!(search("fresh"), ["Fresh title"]);
+    assert!(search("old").is_empty());
 }
 
 #[test]

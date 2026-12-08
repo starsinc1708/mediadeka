@@ -98,6 +98,147 @@ BEGIN
       AND NOT EXISTS (SELECT 1 FROM local_playlist_track WHERE path = OLD.path);
 END;";
 
+pub(in crate::storage) const METADATA_MIGRATION: &str =
+    "DROP TRIGGER IF EXISTS local_track_search_after_insert;
+DROP TRIGGER IF EXISTS local_track_search_after_update;
+DROP TRIGGER IF EXISTS local_track_search_after_delete;
+CREATE INDEX local_playlist_track_canonical
+    ON local_playlist_track(path, added, playlist_id, ordinal);
+DELETE FROM local_track_search;
+DELETE FROM local_track_search_fuzzy;
+DELETE FROM local_track_search_doc;
+INSERT INTO local_track_search_doc (path, title, artist, album)
+SELECT path, title, artist, album FROM (
+    SELECT path,
+           mediadeka_search_normalize(title) AS title,
+           mediadeka_search_normalize(artist) AS artist,
+           mediadeka_search_normalize(COALESCE(album, '')) AS album,
+           ROW_NUMBER() OVER (
+               PARTITION BY path ORDER BY added, playlist_id, ordinal
+           ) AS occurrence
+    FROM local_playlist_track
+)
+WHERE occurrence = 1;
+INSERT INTO local_track_search (rowid, title, artist, album, path)
+SELECT rowid, title, artist, album, path FROM local_track_search_doc;
+INSERT INTO local_track_search_fuzzy (rowid, title, artist, album, path)
+SELECT rowid, title, artist, album, path FROM local_track_search_doc;
+CREATE TRIGGER local_track_search_after_insert AFTER INSERT ON local_playlist_track
+BEGIN
+    INSERT INTO local_track_search_doc (path, title, artist, album)
+    SELECT path, title, artist, album FROM (
+        SELECT path,
+               mediadeka_search_normalize(title) AS title,
+               mediadeka_search_normalize(artist) AS artist,
+               mediadeka_search_normalize(COALESCE(album, '')) AS album
+        FROM local_playlist_track
+        WHERE path = NEW.path
+        ORDER BY added, playlist_id, ordinal
+        LIMIT 1
+    )
+    WHERE 1
+    ON CONFLICT(path) DO UPDATE
+    SET title = excluded.title, artist = excluded.artist, album = excluded.album;
+    DELETE FROM local_track_search
+    WHERE rowid = (SELECT rowid FROM local_track_search_doc WHERE path = NEW.path);
+    INSERT INTO local_track_search (rowid, title, artist, album, path)
+    SELECT rowid, title, artist, album, path
+    FROM local_track_search_doc WHERE path = NEW.path;
+    DELETE FROM local_track_search_fuzzy
+    WHERE rowid = (SELECT rowid FROM local_track_search_doc WHERE path = NEW.path);
+    INSERT INTO local_track_search_fuzzy (rowid, title, artist, album, path)
+    SELECT rowid, title, artist, album, path
+    FROM local_track_search_doc WHERE path = NEW.path;
+END;
+CREATE TRIGGER local_track_search_after_update
+AFTER UPDATE OF path, title, artist, album, added, playlist_id, ordinal ON local_playlist_track
+BEGIN
+    DELETE FROM local_track_search
+    WHERE rowid = (SELECT rowid FROM local_track_search_doc WHERE path = OLD.path);
+    DELETE FROM local_track_search_fuzzy
+    WHERE rowid = (SELECT rowid FROM local_track_search_doc WHERE path = OLD.path);
+    DELETE FROM local_track_search_doc
+    WHERE path = OLD.path
+      AND NOT EXISTS (SELECT 1 FROM local_playlist_track WHERE path = OLD.path);
+    INSERT INTO local_track_search_doc (path, title, artist, album)
+    SELECT path, title, artist, album FROM (
+        SELECT path,
+               mediadeka_search_normalize(title) AS title,
+               mediadeka_search_normalize(artist) AS artist,
+               mediadeka_search_normalize(COALESCE(album, '')) AS album
+        FROM local_playlist_track
+        WHERE path = OLD.path
+        ORDER BY added, playlist_id, ordinal
+        LIMIT 1
+    )
+    WHERE 1
+    ON CONFLICT(path) DO UPDATE
+    SET title = excluded.title, artist = excluded.artist, album = excluded.album;
+    INSERT INTO local_track_search (rowid, title, artist, album, path)
+    SELECT rowid, title, artist, album, path
+    FROM local_track_search_doc WHERE path = OLD.path;
+    INSERT INTO local_track_search_fuzzy (rowid, title, artist, album, path)
+    SELECT rowid, title, artist, album, path
+    FROM local_track_search_doc WHERE path = OLD.path;
+    DELETE FROM local_track_search
+    WHERE rowid = (SELECT rowid FROM local_track_search_doc WHERE path = NEW.path);
+    DELETE FROM local_track_search_fuzzy
+    WHERE rowid = (SELECT rowid FROM local_track_search_doc WHERE path = NEW.path);
+    DELETE FROM local_track_search_doc
+    WHERE path = NEW.path
+      AND NOT EXISTS (SELECT 1 FROM local_playlist_track WHERE path = NEW.path);
+    INSERT INTO local_track_search_doc (path, title, artist, album)
+    SELECT path, title, artist, album FROM (
+        SELECT path,
+               mediadeka_search_normalize(title) AS title,
+               mediadeka_search_normalize(artist) AS artist,
+               mediadeka_search_normalize(COALESCE(album, '')) AS album
+        FROM local_playlist_track
+        WHERE path = NEW.path
+        ORDER BY added, playlist_id, ordinal
+        LIMIT 1
+    )
+    WHERE 1
+    ON CONFLICT(path) DO UPDATE
+    SET title = excluded.title, artist = excluded.artist, album = excluded.album;
+    INSERT INTO local_track_search (rowid, title, artist, album, path)
+    SELECT rowid, title, artist, album, path
+    FROM local_track_search_doc WHERE path = NEW.path;
+    INSERT INTO local_track_search_fuzzy (rowid, title, artist, album, path)
+    SELECT rowid, title, artist, album, path
+    FROM local_track_search_doc WHERE path = NEW.path;
+END;
+CREATE TRIGGER local_track_search_after_delete AFTER DELETE ON local_playlist_track
+BEGIN
+    DELETE FROM local_track_search
+    WHERE rowid = (SELECT rowid FROM local_track_search_doc WHERE path = OLD.path);
+    DELETE FROM local_track_search_fuzzy
+    WHERE rowid = (SELECT rowid FROM local_track_search_doc WHERE path = OLD.path);
+    DELETE FROM local_track_search_doc
+    WHERE path = OLD.path
+      AND NOT EXISTS (SELECT 1 FROM local_playlist_track WHERE path = OLD.path);
+    INSERT INTO local_track_search_doc (path, title, artist, album)
+    SELECT path, title, artist, album FROM (
+        SELECT path,
+               mediadeka_search_normalize(title) AS title,
+               mediadeka_search_normalize(artist) AS artist,
+               mediadeka_search_normalize(COALESCE(album, '')) AS album
+        FROM local_playlist_track
+        WHERE path = OLD.path
+        ORDER BY added, playlist_id, ordinal
+        LIMIT 1
+    )
+    WHERE 1
+    ON CONFLICT(path) DO UPDATE
+    SET title = excluded.title, artist = excluded.artist, album = excluded.album;
+    INSERT INTO local_track_search (rowid, title, artist, album, path)
+    SELECT rowid, title, artist, album, path
+    FROM local_track_search_doc WHERE path = OLD.path;
+    INSERT INTO local_track_search_fuzzy (rowid, title, artist, album, path)
+    SELECT rowid, title, artist, album, path
+    FROM local_track_search_doc WHERE path = OLD.path;
+END;";
+
 const RANKED: &str = "WITH ranked AS (
         SELECT path, title, artist, album, duration, added, playlist_id, ordinal,
                ROW_NUMBER() OVER (
@@ -379,5 +520,351 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn duplicate_path_keeps_the_metadata_of_the_search_result_row() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        playlist(&store, 1, "One");
+        playlist(&store, 2, "Two");
+        track(&store, 1, 0, "C:/audio/repeated.flac", "Ёлка", "2026-12-02");
+        track(
+            &store,
+            2,
+            0,
+            "C:/audio/repeated.flac",
+            "Яблоко",
+            "2026-12-01",
+        );
+
+        assert_eq!(
+            titles(
+                store
+                    .local_library_fts_matches(&SearchQuery::parse("яблоко").unwrap(), 10)
+                    .unwrap()
+            ),
+            vec!["Яблоко".to_owned()]
+        );
+        assert!(
+            titles(
+                store
+                    .local_library_fts_matches(&SearchQuery::parse("елка").unwrap(), 10)
+                    .unwrap()
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            titles(Some(
+                store
+                    .local_library_fuzzy_matches(
+                        &SearchQuery::parse("яблоко").unwrap(),
+                        10,
+                        &HashSet::new()
+                    )
+                    .unwrap()
+            )),
+            vec!["Яблоко".to_owned()]
+        );
+        let connection = store.connect().unwrap();
+        assert_eq!(
+            connection
+                .query_row("SELECT COUNT(*) FROM local_track_search_doc", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            connection
+                .query_row("SELECT COUNT(*) FROM local_track_search", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            connection
+                .query_row("SELECT COUNT(*) FROM local_track_search_fuzzy", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn duplicate_path_metadata_follows_a_new_representative_and_ignores_removals() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        playlist(&store, 1, "One");
+        playlist(&store, 2, "Two");
+        let path = "C:/audio/repeated.flac";
+        track(&store, 1, 0, path, "Ёлка", "2026-12-02");
+        track(&store, 2, 0, path, "Яблоко", "2026-12-01");
+        assert_eq!(
+            titles(
+                store
+                    .local_library_fts_matches(&SearchQuery::parse("яблоко").unwrap(), 10)
+                    .unwrap()
+            ),
+            vec!["Яблоко".to_owned()]
+        );
+
+        store
+            .connect()
+            .unwrap()
+            .execute(
+                "UPDATE local_playlist_track SET added = '2026-11-30' WHERE playlist_id = 1",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            titles(
+                store
+                    .local_library_fts_matches(&SearchQuery::parse("елка").unwrap(), 10)
+                    .unwrap()
+            ),
+            vec!["Ёлка".to_owned()]
+        );
+        assert!(
+            titles(
+                store
+                    .local_library_fts_matches(&SearchQuery::parse("яблоко").unwrap(), 10)
+                    .unwrap()
+            )
+            .is_empty()
+        );
+
+        store
+            .connect()
+            .unwrap()
+            .execute("DELETE FROM local_playlist_track WHERE playlist_id = 2", [])
+            .unwrap();
+        assert_eq!(
+            titles(
+                store
+                    .local_library_fts_matches(&SearchQuery::parse("елка").unwrap(), 10)
+                    .unwrap()
+            ),
+            vec!["Ёлка".to_owned()]
+        );
+        let connection = store.connect().unwrap();
+        for table in [
+            "local_track_search_doc",
+            "local_track_search",
+            "local_track_search_fuzzy",
+        ] {
+            assert_eq!(
+                connection
+                    .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .unwrap(),
+                1,
+                "{table}"
+            );
+        }
+    }
+
+    #[test]
+    fn duplicate_paths_before_the_fts_migration_are_repaired() {
+        let directory = tempfile::tempdir().unwrap();
+        {
+            let store = Store::versioned_fixture(directory.path(), 65).unwrap();
+            playlist(&store, 1, "One");
+            playlist(&store, 2, "Two");
+            let path = "C:/audio/repeated.flac";
+            track(&store, 1, 0, path, "Ёлка", "2026-12-02");
+            track(&store, 2, 0, path, "Яблоко", "2026-12-01");
+        }
+
+        let store = Store::open(directory.path()).unwrap();
+        assert_eq!(
+            titles(
+                store
+                    .local_library_fts_matches(&SearchQuery::parse("яблоко").unwrap(), 10)
+                    .unwrap()
+            ),
+            vec!["Яблоко".to_owned()]
+        );
+        assert!(
+            titles(
+                store
+                    .local_library_fts_matches(&SearchQuery::parse("елка").unwrap(), 10)
+                    .unwrap()
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn duplicate_path_metadata_follows_add_remove_update_and_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = "C:/audio/repeated.flac";
+        {
+            let store = Store::open(directory.path()).unwrap();
+            playlist(&store, 1, "One");
+            playlist(&store, 2, "Two");
+            track(&store, 1, 0, path, "Ёлка", "2026-12-02");
+            track(&store, 2, 0, path, "Яблоко", "2026-12-01");
+
+            store
+                .connect()
+                .unwrap()
+                .execute(
+                    "DELETE FROM local_playlist_track WHERE playlist_id = 2 AND ordinal = 0",
+                    [],
+                )
+                .unwrap();
+            assert_eq!(
+                titles(
+                    store
+                        .local_library_fts_matches(&SearchQuery::parse("елка").unwrap(), 10)
+                        .unwrap()
+                ),
+                vec!["Ёлка".to_owned()]
+            );
+            assert!(
+                titles(
+                    store
+                        .local_library_fts_matches(&SearchQuery::parse("яблоко").unwrap(), 10)
+                        .unwrap()
+                )
+                .is_empty()
+            );
+
+            store
+                .connect()
+                .unwrap()
+                .execute(
+                    "UPDATE local_playlist_track SET title = 'Сосна' WHERE playlist_id = 1",
+                    [],
+                )
+                .unwrap();
+            assert_eq!(
+                titles(
+                    store
+                        .local_library_fts_matches(&SearchQuery::parse("сосна").unwrap(), 10)
+                        .unwrap()
+                ),
+                vec!["Сосна".to_owned()]
+            );
+        }
+
+        let store = Store::open(directory.path()).unwrap();
+        assert_eq!(
+            titles(
+                store
+                    .local_library_fts_matches(&SearchQuery::parse("сосна").unwrap(), 10)
+                    .unwrap()
+            ),
+            vec!["Сосна".to_owned()]
+        );
+
+        store
+            .connect()
+            .unwrap()
+            .execute(
+                "UPDATE local_playlist_track SET path = 'C:/audio/moved.flac' WHERE playlist_id = 1",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            titles(
+                store
+                    .local_library_fts_matches(&SearchQuery::parse("сосна").unwrap(), 10)
+                    .unwrap()
+            ),
+            vec!["Сосна".to_owned()]
+        );
+        let connection = store.connect().unwrap();
+        assert_eq!(
+            connection
+                .query_row("SELECT COUNT(*) FROM local_track_search_doc", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            connection
+                .query_row("SELECT path FROM local_track_search_doc", [], |row| row
+                    .get::<_, String>(
+                    0
+                ))
+                .unwrap(),
+            "C:/audio/moved.flac"
+        );
+    }
+
+    #[test]
+    fn metadata_migration_repairs_duplicate_paths_from_version_67() {
+        let directory = tempfile::tempdir().unwrap();
+        {
+            let store = Store::versioned_fixture(directory.path(), 67).unwrap();
+            playlist(&store, 1, "One");
+            playlist(&store, 2, "Two");
+            track(&store, 1, 0, "C:/audio/repeated.flac", "Ёлка", "2026-12-02");
+            track(
+                &store,
+                2,
+                0,
+                "C:/audio/repeated.flac",
+                "Яблоко",
+                "2026-12-01",
+            );
+            let connection = store.connect().unwrap();
+            assert_eq!(
+                connection
+                    .query_row("SELECT title FROM local_track_search_doc", [], |row| {
+                        row.get::<_, String>(0)
+                    })
+                    .unwrap(),
+                crate::model::normalized_search("Ёлка")
+            );
+        }
+
+        let store = Store::open(directory.path()).unwrap();
+        assert_eq!(
+            titles(
+                store
+                    .local_library_fts_matches(&SearchQuery::parse("яблоко").unwrap(), 10)
+                    .unwrap()
+            ),
+            vec!["Яблоко".to_owned()]
+        );
+        assert!(
+            titles(
+                store
+                    .local_library_fts_matches(&SearchQuery::parse("елка").unwrap(), 10)
+                    .unwrap()
+            )
+            .is_empty()
+        );
+    }
+
+    fn playlist(store: &Store, id: i64, name: &str) {
+        store
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO local_playlist (id, name) VALUES (?1, ?2)",
+                params![id, name],
+            )
+            .unwrap();
+    }
+
+    fn track(store: &Store, playlist_id: i64, ordinal: i64, path: &str, title: &str, added: &str) {
+        store
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO local_playlist_track
+                 (playlist_id, ordinal, path, title, artist, album, added)
+                 VALUES (?1, ?2, ?3, ?4, 'Artist', 'Album', ?5)",
+                params![playlist_id, ordinal, path, title, added],
+            )
+            .unwrap();
     }
 }
