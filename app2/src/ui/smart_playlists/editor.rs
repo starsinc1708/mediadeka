@@ -299,12 +299,16 @@ impl MainView {
             .join(" · ");
         div()
             .flex()
-            .flex_wrap()
+            .min_w_0()
             .items_center()
             .gap(px(8.))
             .when(!summary.is_empty(), |row| {
                 row.child(
                     div()
+                        .id("smart-playlist-rule-summary")
+                        .min_w_0()
+                        .truncate()
+                        .tooltip(guise::tooltip(summary.clone()))
                         .text_size(px(13.))
                         .text_color(secondary())
                         .child(summary),

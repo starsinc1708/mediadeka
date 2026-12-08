@@ -54,6 +54,8 @@ mod queue;
 mod readability;
 #[path = "studio/resize.rs"]
 mod resize;
+#[path = "studio/smart_selection.rs"]
+mod smart_selection;
 #[path = "studio/transition.rs"]
 mod transition;
 #[path = "studio/visibility_power.rs"]
@@ -178,6 +180,7 @@ enum Checks {
     EntityNavigation,
     SpatialMotion,
     NativeFullscreen,
+    SmartSelection,
     ListeningTabs { high_contrast: bool },
     PlayerLayout,
     QueueMotion,
@@ -190,7 +193,7 @@ enum Checks {
 pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> {
     let usage = || {
         io::Error::other(
-            "--fluid-glass <каталог кадров> [--controls | --high-contrast | --details [--high-contrast] | --collapsing-hero [--high-contrast] | --collections | --entity-navigation | --spatial-motion | --native-fullscreen | --listening-tabs [--high-contrast] | --player-layout | --queue-motion | --track-motion | --audio | --appearance | --visual | --performance [--extended]]",
+            "--fluid-glass <каталог кадров> [--controls | --high-contrast | --details [--high-contrast] | --collapsing-hero [--high-contrast] | --collections | --entity-navigation | --spatial-motion | --native-fullscreen | --smart-selection | --listening-tabs [--high-contrast] | --player-layout | --queue-motion | --track-motion | --audio | --appearance | --visual | --performance [--extended]]",
         )
     };
     let output = args.next().map(PathBuf::from).ok_or_else(usage)?;
@@ -213,6 +216,9 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
         Some(flag) if flag == "--spatial-motion" && args.next().is_none() => Checks::SpatialMotion,
         Some(flag) if flag == "--native-fullscreen" && args.next().is_none() => {
             Checks::NativeFullscreen
+        }
+        Some(flag) if flag == "--smart-selection" && args.next().is_none() => {
+            Checks::SmartSelection
         }
         Some(flag) if flag == "--player-layout" && args.next().is_none() => Checks::PlayerLayout,
         Some(flag) if flag == "--queue-motion" && args.next().is_none() => Checks::QueueMotion,
@@ -259,6 +265,9 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
     // This process owns the profile and proxy configuration. Set them before it starts GPUI.
     unsafe {
         env::set_var("MEDIADEKA_PROFILE_DIR", profile.path());
+        if matches!(checks, Checks::NativeFullscreen | Checks::SmartSelection) {
+            env::set_var("MEDIADEKA_LOCALIZATION_CAPTURE", "1");
+        }
         if matches!(checks, Checks::Performance(_)) {
             env::set_var("MEDIADEKA_GLASS_QUALITY", "high");
             env::remove_var("MEDIADEKA_GLASS_EFFECTS");
@@ -290,7 +299,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
                 Checks::PlayerLayout => &PLAYER_LAYOUT_SCENES,
                 Checks::CollapsingHero { .. } => &HERO_SCENES,
                 Checks::Audio | Checks::Performance(_) => &SCENES[..1],
-                Checks::NativeFullscreen => &VISUAL_SCENES[3..4],
+                Checks::NativeFullscreen | Checks::SmartSelection => &VISUAL_SCENES[3..5],
                 _ => &SCENES,
             };
             let scenes: Vec<Scene> = pool
@@ -439,6 +448,7 @@ async fn flow(
                     | Checks::Visual
                     | Checks::Collections
                     | Checks::EntityNavigation
+                    | Checks::SmartSelection
                     | Checks::CollapsingHero { .. }
             ) || queue_candidate(&tree).is_some();
             Ok((ready && playable).then_some(()))
@@ -474,7 +484,10 @@ async fn flow(
         return transition::verify(window, scene, output, cx).await;
     }
     if checks == Checks::NativeFullscreen {
-        return native_fullscreen::verify(window, output, cx).await;
+        return native_fullscreen::verify(window, scene, output, cx).await;
+    }
+    if checks == Checks::SmartSelection {
+        return smart_selection::verify(window, scene, output, cx).await;
     }
     if matches!(checks, Checks::ListeningTabs { .. }) {
         return listening_tabs::verify(window, scene, output, high_contrast, cx).await;

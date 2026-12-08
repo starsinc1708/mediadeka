@@ -1,6 +1,9 @@
 use std::{ffi::c_void, fs, io, path::Path};
 
-use gpui::{AnyWindowHandle, AsyncApp, Window, WindowHandle};
+use gpui::{
+    AnyWindowHandle, AsyncApp, InputEvent as _, ScrollDelta, ScrollWheelEvent, Window,
+    WindowHandle, point, px,
+};
 use mediadeka::MainView;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::{Value, json};
@@ -14,12 +17,16 @@ use windows_sys::Win32::{
     },
 };
 
-use super::{key, named, node, node_label, press, require, snapshot, wait};
+use super::{
+    Scene, accessibility, focus, focused, key, named, node, node_label, press, require, snapshot,
+    wait,
+};
 
 const DWMWA_CLOAK: u32 = 13;
 const DWMWA_CLOAKED: u32 = 14;
 const DWM_CLOAKED_APP: u32 = 1;
 const TRACK: &str = "Свет в переходе";
+const RETURN_FOCUS: &str = "library-tab-tracks";
 
 #[link(name = "dwmapi")]
 unsafe extern "system" {
@@ -31,12 +38,13 @@ unsafe extern "system" {
 
 pub(super) async fn verify(
     window: WindowHandle<MainView>,
+    scene: Scene,
     output: &Path,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     let raw: AnyWindowHandle = window.into();
     let hwnd = raw.update(cx, |_, window, _| hwnd(window))??;
-    let result = verify_hidden_fullscreen(window, hwnd, output, cx).await;
+    let result = verify_hidden_fullscreen(window, scene, hwnd, output, cx).await;
     if let Err(error) = &result {
         let fullscreen = raw.update(cx, |_, window, _| window.is_fullscreen()).ok();
         let window_rect = rect(hwnd).ok();
@@ -54,6 +62,7 @@ pub(super) async fn verify(
 
 async fn verify_hidden_fullscreen(
     window: WindowHandle<MainView>,
+    scene: Scene,
     hwnd: HWND,
     output: &Path,
     cx: &mut AsyncApp,
@@ -72,24 +81,39 @@ async fn verify_hidden_fullscreen(
         Ok(())
     })??;
 
-    let tree = snapshot(raw, cx)?;
-    let prefix = format!("Слушать · {TRACK} · ");
-    let track = tree["nodes"]
-        .as_object()
-        .and_then(|nodes| {
-            nodes.values().find_map(|node| {
-                let id = node["element_id"].as_str()?;
-                let title = node["aria"]["label"].as_str()?;
-                (id.starts_with("Name(\"library-row-") && title.starts_with(&prefix)).then_some(id)
+    let rank = wait(
+        cx,
+        "локальная запись в проекции медиатеки",
+        |cx| {
+            window.update(cx, |view, _, _| {
+                view.library_rank_of_title_for_capture(TRACK)
             })
-        })
-        .ok_or_else(|| io::Error::other(format!("Нет локальной композиции «{TRACK}».")))?;
-    press(raw, track, cx)?;
+        },
+    )
+    .await?;
+    let track = format!("library-row-{rank}");
+    let initial_viewport = viewport(window, rank, cx)?;
+    let wheel_events = reveal_track(window, rank, &track, cx)?;
+    require(
+        scene.width >= 1000. || wheel_events > 0,
+        "Компактный сценарий должен достичь строки прокруткой.",
+    )?;
+    press(raw, &named(&track), cx)?;
     super::sound(window, TRACK, cx).await?;
-    key(raw, "ctrl-k", cx)?;
+    focus(raw, &named(RETURN_FOCUS), cx)?;
+    let tree = save_frame(raw, output, "windowed", cx)?;
     let original_focus = raw.update(cx, |_, window, cx| window.focused(cx))?;
-    require(original_focus.is_some(), "Перед входом нет фокуса GPUI.")?;
-    save_frame(raw, output, "windowed", cx)?;
+    require(
+        original_focus.is_some() && focused(&tree) == Some(named(RETURN_FOCUS).as_str()),
+        "Перед входом клавиатурный фокус должен быть на вкладке «Треки».",
+    )?;
+    let before_viewport = viewport(window, rank, cx)?;
+    require(
+        before_viewport["row_visible"] == true
+            && (wheel_events == 0
+                || before_viewport["offset_dip"] != initial_viewport["offset_dip"]),
+        "Перед входом прокрутка должна оставить строку в видимом окне списка.",
+    )?;
     let before = playback(window, cx)?;
     let before_position = position(&before)?;
 
@@ -108,18 +132,19 @@ async fn verify_hidden_fullscreen(
         },
     )
     .await?;
-    let entered = snapshot(raw, cx)?;
+    let full = advance(window, before_position, cx).await?;
+    let entered = save_frame(raw, output, "native-fullscreen", cx)?;
     require(
         node(&entered, "listening-fullscreen").is_some(),
         "Нет иммерсивного представления.",
     )?;
     let entered_focus = raw.update(cx, |_, window, cx| window.focused(cx))?;
     require(
-        entered_focus.is_some() && entered_focus != original_focus,
+        entered_focus.is_some()
+            && entered_focus != original_focus
+            && focused(&entered) == Some(named("listening-fullscreen").as_str()),
         "Вход не перенёс фокус GPUI.",
     )?;
-    let full = advance(window, before_position, cx).await?;
-    save_frame(raw, output, "native-fullscreen", cx)?;
     press(raw, &named("listening-text"), cx)?;
     save_frame(raw, output, "native-fullscreen-lyrics", cx)?;
     let before_exit = playback(window, cx)?;
@@ -140,14 +165,23 @@ async fn verify_hidden_fullscreen(
         },
     )
     .await?;
-    let restored = snapshot(raw, cx)?;
+    let after = advance(window, leaving_position, cx).await?;
+    let restored = save_frame(raw, output, "restored", cx)?;
     let restored_focus = raw.update(cx, |_, window, cx| window.focused(cx))?;
     require(
-        restored_focus == original_focus && node(&restored, "listening-fullscreen").is_none(),
+        restored_focus == original_focus
+            && focused(&restored) == Some(named(RETURN_FOCUS).as_str())
+            && node(&restored, "listening-fullscreen").is_none()
+            && node(&restored, "lyrics-fullscreen").is_none(),
         "Escape не восстановил фокус или оставил полноэкранное представление.",
     )?;
-    let after = advance(window, leaving_position, cx).await?;
-    save_frame(raw, output, "restored", cx)?;
+    let restored_viewport = viewport(window, rank, cx)?;
+    require(
+        restored_viewport == before_viewport && node(&restored, &track).is_some(),
+        &format!(
+            "Escape изменил положение списка или видимой строки: {before_viewport} -> {restored_viewport}."
+        ),
+    )?;
     guard.verify_cloak()?;
     fs::write(
         output.join("native-fullscreen.json"),
@@ -157,7 +191,14 @@ async fn verify_hidden_fullscreen(
             "initial_rect": initial,
             "fullscreen_monitor_rect": monitor,
             "restored_rect": rect(hwnd)?,
-            "focus_moved_and_restored": true,
+            "focus": {
+                "windowed": focused(&tree),
+                "fullscreen": focused(&entered),
+                "restored": focused(&restored),
+            },
+            "virtualized_track": track,
+            "wheel_events": wheel_events,
+            "viewport": { "initial": initial_viewport, "windowed": before_viewport, "restored": restored_viewport },
             "playback": { "before": before, "fullscreen": full, "before_exit": before_exit, "restored": after }
         }))?,
     )?;
@@ -165,6 +206,54 @@ async fn verify_hidden_fullscreen(
         "Нативный Windows Fullscreen вошёл и вышел на скрытом DWM окне. Фокус и воспроизведение сохранены."
     );
     Ok(())
+}
+
+fn reveal_track(
+    window: WindowHandle<MainView>,
+    rank: usize,
+    track: &str,
+    cx: &mut AsyncApp,
+) -> gpui::Result<usize> {
+    let raw = AnyWindowHandle::from(window);
+    let prefix = format!("Слушать · {TRACK} · ");
+    const WHEEL_LIMIT: usize = 16;
+    for wheels in 0..=WHEEL_LIMIT {
+        let tree = snapshot(raw, cx)?;
+        if viewport(window, rank, cx)?["row_visible"] == true
+            && node_label(&tree, track).is_some_and(|label| label.starts_with(&prefix))
+        {
+            return Ok(wheels);
+        }
+        if wheels < WHEEL_LIMIT {
+            let position =
+                window.update(cx, |view, _, _| view.liked_viewport_for_capture().center())?;
+            super::control_feedback::events(
+                raw,
+                [ScrollWheelEvent {
+                    position,
+                    delta: ScrollDelta::Pixels(point(px(0.), px(-48.))),
+                    ..Default::default()
+                }
+                .to_platform_input()],
+                cx,
+            )?;
+        }
+    }
+    Err(io::Error::other(format!("Строка «{TRACK}» недоступна после прокрутки.")).into())
+}
+
+fn viewport(window: WindowHandle<MainView>, rank: usize, cx: &mut AsyncApp) -> gpui::Result<Value> {
+    window.update(cx, |view, window, _| {
+        let (bounds, offset, _) = view.library_scroll_bounds_for_capture();
+        let row = view.library_track_geometry_for_capture(rank, window).map(|(row, _)| row);
+        let dip = f32::from;
+        json!({
+            "bounds_dip": [dip(bounds.left()), dip(bounds.top()), dip(bounds.size.width), dip(bounds.size.height)],
+            "offset_dip": offset,
+            "row_visible": row.is_some_and(|row| bounds.contains(&row.center())),
+            "row_top_dip": row.map(|row| dip(row.top())),
+        })
+    })
 }
 
 fn playback(window: WindowHandle<MainView>, cx: &mut AsyncApp) -> gpui::Result<Value> {
@@ -211,13 +300,14 @@ fn save_frame(
     output: &Path,
     name: &str,
     cx: &mut AsyncApp,
-) -> gpui::Result<()> {
+) -> gpui::Result<Value> {
     raw.update(cx, |_, window, cx| {
+        window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         window.render_to_image()
     })??
     .save(output.join(format!("{name}.png")))?;
-    Ok(())
+    accessibility(raw, &output.join(format!("{name}-a11y.json")), cx)
 }
 
 struct CloakedWindow(HWND);

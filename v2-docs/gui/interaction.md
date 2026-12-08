@@ -53,7 +53,10 @@ sources:
   - app2/src/ui/music/collections/sync.rs
   - app2/src/ui/music/collections/header.rs
   - app2/src/ui/music/collections/acceptance.rs
+  - app2/src/ui/smart_playlists.rs
+  - app2/src/ui/smart_playlists/editor.rs
   - app2/examples/capture_window/liked.rs
+  - app2/examples/capture_window/studio/smart_selection.rs
   - app2/src/ui/panel/queue_motion.rs
   - app2/src/ui/components/track_row.rs
   - app2/src/storage/playlists/membership.rs
@@ -230,6 +233,10 @@ Enter в поле отправляет форму. Если обязательн
   снятия выбора инструменты возвращаются на прежнее место. Панель «В плейлист»
   открывается поверх полосы заголовков столбцов и не участвует в потоке
   шапки, поэтому строки не сдвигаются.
+- В умном плейлисте команды выбора занимают тот же слот, что краткое описание
+  правил и команды редактирования. Название и число треков остаются видимыми.
+  Шапка виртуального списка сохраняет высоту при выборе строк и открытии
+  общего меню назначений поверх столбцов.
 - Массовые действия идут по выбранным записям и сообщают частичный успех
   счётчиком «N из M». Очередь принимает разрешаемые записи. «Сохранить в
   избранное» ставит лайк локально и на площадках по умолчанию из настроек

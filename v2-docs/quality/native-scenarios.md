@@ -8,6 +8,7 @@ sources:
   - app2/examples/capture_window/player.rs
   - app2/examples/capture_window/studio.rs
   - app2/examples/capture_window/studio/native_fullscreen.rs
+  - app2/examples/capture_window/studio/smart_selection.rs
   - app2/examples/capture_window/studio/details/album/atmosphere.rs
   - app2/scripts/check-native-e2e.ps1
   - app2/scripts/check-window.ps1
@@ -60,7 +61,7 @@ used_by: []
 | N05 | Контраст атмосферы альбома | `.\target\debug\examples\capture-window.exe --fluid-glass target\acceptance\matrix-details --details`; `--details --high-contrast` | `palette-geometry.json`: покадровый `secondary_contrast`, `minimum_secondary_contrast_at_title >= 4.5`, `text_pixels_in_sampled_rows = 0` | NOT VERIFIED: проба `HERO_PROBE` из `stash@{2}` не перенесена, текущая функция не исключает текст и кромку |
 | N06 | Альбом: ошибка загрузки объекта | `.\target\debug\examples\capture-window.exe --fluid-glass target\acceptance\matrix-details --details`; отдельный сценарий отказа БД отсутствует | PNG + A11y ошибки | OPEN (C08/S4): старый кадр `gate-details2` до 5774bd83 |
 | N07 | Мини-плеер: три режима, загрузка, пустой трек, фокус | `.\target\debug\examples\capture-window.exe --player target\acceptance\matrix-player` | `mini-{wide,compact,minimal}.png`, `mini-modes.json`, A11y | OPEN (C12/S1,S2,S3,S6,S7): кадры до 929680c3 |
-| N08 | Настоящий Win32 Fullscreen на 801×401 | `.\target\debug\examples\capture-window.exe --fluid-glass target\acceptance\matrix-fullscreen --native-fullscreen` | `native-fullscreen.png`, `native-fullscreen-lyrics.png`, `native-fullscreen.json` | NOT VERIFIED на `eb3cfe4f`; исторический PASS (`fluid-glass-5`) |
+| N08 | Win32 Fullscreen на 801×401 и 1279×719 (TIM-143) | `.\target\debug\examples\capture-window.exe --fluid-glass target\acceptance\matrix-fullscreen --native-fullscreen` | `windowed`, `native-fullscreen`, `native-fullscreen-lyrics`, `restored`: PNG + A11y. `native-fullscreen.json`: колесо GPUI до видимой строки, границы Win32, фокус вкладки «Треки», viewport и позиция libmpv (`ao=null`) до/после. | NOT VERIFIED: baseline `f6a04a32` на 801×401 остановился до входа в fullscreen — нужная строка была вне отрисованного окна списка. |
 | N09 | Перенос окна между мониторами с разным DPI | Ручной сценарий: перетащить окно 800×400 между мониторами 100 % и 150 %, затем открыть настройки и плеер | Кадры до/после, отчёт DPI и геометрии | NOT VERIFIED: автоматического сценария нет |
 | N10 | Полный PowerShell UI Automation | `pwsh -File scripts/check-playlist-window.ps1`; `pwsh -File scripts/check-sonora-controls.ps1` | `target/acceptance/playlist-page/`, `target/acceptance/sonora-controls/uia/` | NOT VERIFIED: сценарии не перезапускались на текущей ревизии |
 | N11 | Smoke окна и закрытие процесса | `pwsh -File scripts/check-window.ps1` | `window-uia.json`, код выхода процесса | NOT VERIFIED в этой ветке |
@@ -69,6 +70,7 @@ used_by: []
 | N14 | Физический D3D11 device loss и TDR | Отдельный стенд с управляемым reset и фиксацией `DeviceRemovedReason` | Журнал драйвера, `DeviceRemovedReason`, кадр после восстановления | NOT VERIFIED: синтетический fallback не является доказательством |
 | N15 | 10 000 локальных треков в UI | `cargo test --locked --features capture --lib local_library_ten_thousand_tracks -- --ignored --nocapture` | Отчёт времени и памяти, кадры прокрутки | NOT VERIFIED в этой ветке |
 | N16 | Монитор локальных папок и импорт | `.\target\debug\examples\capture-window.exe --library-stage4 target\acceptance\matrix-library wide` | Кадры, A11y, журнал наблюдателя | NOT VERIFIED в этой ветке |
+| N17 | Шапка и множественный выбор умного плейлиста на 801×401 и 1279×719 (TIM-143) | `.\target\debug\examples\capture-window.exe --fluid-glass target\acceptance\matrix-smart-selection --smart-selection` | PNG + A11y `smart-selection-*` и `smart-selection.json`: две строки по Tab/Space, одно меню по Enter, прежняя геометрия столбцов и первой строки после открытия, закрытия и Escape. | NOT VERIFIED: требуется прогон на собранной ревизии. |
 
 ## Границы
 

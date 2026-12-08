@@ -1,6 +1,6 @@
 use gpui::{
-    App, Context, Div, FontWeight, Pixels, Role, Window, accesskit::Live, div, prelude::*, px,
-    relative,
+    App, Context, Div, FontWeight, Pixels, Role, Stateful, Window, accesskit::Live, deferred, div,
+    prelude::*, px, relative,
 };
 use guise::{Button, Icon, IconName, Size, Variant};
 
@@ -187,21 +187,7 @@ impl MainView {
                             self.is_tracks_table()
                                 && library.selection_len() > 0
                                 && library.selection_playlists_open,
-                            |row| {
-                                row.child(
-                                    overlay::menu_surface(
-                                        self.selection_playlist_panel(cx),
-                                        controls,
-                                    )
-                                    .absolute()
-                                    .top(relative(1.))
-                                    .left_0()
-                                    .right_0()
-                                    .border_1()
-                                    .p(px(8.))
-                                    .shadow_lg(),
-                                )
-                            },
+                            |row| row.child(self.selection_playlist_overlay(cx)),
                         ),
                 )
             })
@@ -356,20 +342,30 @@ impl MainView {
         let library = &self.music.collections;
         let count = library.row_len();
         let loading = self.music_request_pending() || library.projection_loading();
+        let selection = (library.selection_len() > 0).then(|| {
+            div()
+                .relative()
+                .w_full()
+                .child(self.selection_actions(cx))
+                .when(library.selection_playlists_open, |actions| {
+                    actions.child(
+                        deferred(
+                            self.selection_playlist_overlay(cx)
+                                .max_h(px(128.))
+                                .overflow_y_scroll()
+                                .occlude(),
+                        )
+                        .priority(1),
+                    )
+                })
+        });
         div()
             .flex()
             .flex_col()
             .pt(px(12.))
             .gap(px(8.))
-            .child(self.smart_playlist_detail(track_count(count), window, cx))
+            .child(self.smart_playlist_detail(track_count(count), selection, window, cx))
             .children(self.library_jump_control(29, cx))
-            .when(library.selection_len() > 0, |header| {
-                header.child(self.selection_actions(cx))
-            })
-            .when(
-                library.selection_len() > 0 && library.selection_playlists_open,
-                |header| header.child(self.selection_playlist_panel(cx)),
-            )
             .children(self.collection_status(LibraryTab::Tracks, cx))
             .when(
                 self.smart_playlist().is_some()
@@ -704,6 +700,17 @@ impl MainView {
                 .tab_order(44)
                 .on_click(cx.listener(|view, _, _, cx| view.selection_clear(cx))),
             )
+    }
+
+    fn selection_playlist_overlay(&self, cx: &Context<Self>) -> Stateful<Div> {
+        overlay::menu_surface(self.selection_playlist_panel(cx), self.glass_controls(cx))
+            .absolute()
+            .top(relative(1.))
+            .left_0()
+            .right_0()
+            .border_1()
+            .p(px(8.))
+            .shadow_lg()
     }
 
     fn selection_playlist_panel(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {

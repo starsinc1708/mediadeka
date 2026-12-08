@@ -12,6 +12,7 @@ use crate::storage::{SmartHistory, SmartPlaylist, SmartPlaylistRules, Store, Sto
 use super::{
     MainView,
     design_system::controls::ControlVariant,
+    fluid_glass::tokens::size,
     music::{heading, status},
     workspace::{LibraryTab, Route},
 };
@@ -335,6 +336,7 @@ impl MainView {
     pub(in crate::ui) fn smart_playlist_detail(
         &self,
         count_label: String,
+        selection: Option<Div>,
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
@@ -358,7 +360,16 @@ impl MainView {
                     }),
             )
             .when_some(playlist, |header, playlist| {
-                header.child(self.smart_detail_actions(playlist, cx))
+                header.child(
+                    div()
+                        .h(px(size::SM))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .child(
+                            selection.unwrap_or_else(|| self.smart_detail_actions(playlist, cx)),
+                        ),
+                )
             })
             .when(self.smart_playlists.read.is_some(), |header| {
                 header.child(status("smart-playlist-loading", tr!("playlist.loading")))

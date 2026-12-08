@@ -1591,6 +1591,15 @@ impl MainView {
         self.music.collections.list.state.viewport_bounds()
     }
 
+    pub fn smart_column_top_for_capture(&self) -> Option<Pixels> {
+        self.music
+            .collections
+            .list
+            .state
+            .bounds_for_item(0)
+            .map(|header| header.bottom() - px(COLUMN_HEADER_HEIGHT))
+    }
+
     pub fn library_scroll_bounds_for_capture(&self) -> (gpui::Bounds<Pixels>, f32, f32) {
         let surface = ScrollSurface::VirtualList(self.music.collections.list.state.clone());
         (
