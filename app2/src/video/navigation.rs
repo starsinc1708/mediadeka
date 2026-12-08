@@ -7,15 +7,17 @@ pub enum VideoSection {
     Movies,
     Series,
     Continue,
+    History,
     Folders,
 }
 
 impl VideoSection {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Overview,
         Self::Movies,
         Self::Series,
         Self::Continue,
+        Self::History,
         Self::Folders,
     ];
 
@@ -25,6 +27,7 @@ impl VideoSection {
             Self::Movies => "movies",
             Self::Series => "series",
             Self::Continue => "continue",
+            Self::History => "history",
             Self::Folders => "folders",
         }
     }
@@ -35,6 +38,7 @@ impl VideoSection {
             "movies" => Some(Self::Movies),
             "series" => Some(Self::Series),
             "continue" => Some(Self::Continue),
+            "history" => Some(Self::History),
             "folders" => Some(Self::Folders),
             _ => None,
         }

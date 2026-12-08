@@ -21,7 +21,10 @@ pub use progress::{
     ContinueEntry, PlaybackState, Progress, ProgressPolicy, WatchEvent, WatchHistory,
     continue_watching, next_episode, progress,
 };
-pub use scan::{FolderScan, ParsedName, ScannedVideo, now_ms, parse_name, scan_folder};
+pub use scan::{
+    FolderScan, POSTER_URI_PREFIX, ParsedName, ScanError, ScannedVideo, cache_posters, now_ms,
+    parse_name, parse_name_with_folders, prune_posters, scan_folder, valid_poster_key,
+};
 
 use std::path::Path;
 

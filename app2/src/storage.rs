@@ -101,7 +101,9 @@ pub(crate) use smart_playlists::{
 
 pub(crate) use sound_cache::staging::{AudioStaging, MAX_STAGED_AUDIO_BYTES};
 pub(crate) use space_view::SpaceKind;
-pub(crate) use video_library::{ContinueRow, VideoDetail, VideoSourceRow, VideoTitleRow};
+pub(crate) use video_library::{
+    ContinueRow, VideoDetail, VideoHistoryRow, VideoSourceRow, VideoTitleRow,
+};
 
 const DATABASE: &str = "mediadeka.sqlite3";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(3);

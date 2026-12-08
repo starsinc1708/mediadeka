@@ -91,7 +91,10 @@ fn write_fixtures(folder: &Path) -> io::Result<()> {
     fs::write(
         folder.join("Северный ветер S01E01 Первый снег.mkv"),
         b"fixture",
-    )
+    )?;
+    image::RgbaImage::from_pixel(2, 3, image::Rgba([40, 220, 40, 255]))
+        .save(folder.join("poster.png"))
+        .map_err(|error| io::Error::other(error.to_string()))
 }
 
 async fn capture(scene: Scene, mode: Mode, output: &Path, cx: &mut AsyncApp) -> gpui::Result<()> {
@@ -153,6 +156,7 @@ async fn capture(scene: Scene, mode: Mode, output: &Path, cx: &mut AsyncApp) -> 
                     right: empty.width() - 1,
                     bottom: empty.height() - 1,
                 },
+                false,
             );
             if ink < 200 {
                 return Err(io::Error::other(format!(
@@ -189,6 +193,7 @@ async fn capture(scene: Scene, mode: Mode, output: &Path, cx: &mut AsyncApp) -> 
             .await?;
             evidence["overview"] = overview.clone();
             evidence["posters"] = json!([]);
+            wait_poster_visible(raw, scene, cx).await?;
             let frame = render_image(raw, scene, cx)?;
             let viewport = library_viewport(window, scale, cx)?;
             drop(frame);
@@ -204,7 +209,13 @@ async fn capture(scene: Scene, mode: Mode, output: &Path, cx: &mut AsyncApp) -> 
                 let frame = render_image(raw, scene, cx)?;
                 frame.save(directory.join(name))?;
                 println!("{}: {}", scene.name, directory.join(name).display());
-                posters.extend(measure_posters(&frame, viewport, rail * scale, name)?);
+                posters.extend(measure_posters(
+                    &frame,
+                    viewport,
+                    rail * scale,
+                    name,
+                    scene.width <= 800.,
+                )?);
             }
             posters.sort_by_key(|poster| poster["top"].as_u64().unwrap_or(0));
             posters.dedup_by_key(|poster| poster["top"].as_u64().unwrap_or(0));
@@ -222,6 +233,12 @@ async fn capture(scene: Scene, mode: Mode, output: &Path, cx: &mut AsyncApp) -> 
             if scene.width > 800. && full < 1 {
                 return Err(io::Error::other(format!(
                     "Сетка не показала ни одного постера 2:3 целиком: {posters:?}"
+                ))
+                .into());
+            }
+            if scene.width <= 800. && full < 1 {
+                return Err(io::Error::other(format!(
+                    "Компактная сетка обрезала единственную доступную карточку: {posters:?}"
                 ))
                 .into());
             }
@@ -271,6 +288,25 @@ async fn capture(scene: Scene, mode: Mode, output: &Path, cx: &mut AsyncApp) -> 
             .await?;
             shot(raw, scene, Some(&directory.join("video-folders.png")), cx)?;
             evidence["folders"] = folders["folders"].clone();
+
+            window.update(cx, |view, _, cx| {
+                view.select_video_section_for_capture(VideoSection::History, cx)
+            })?;
+            let history = wait_library(
+                window,
+                raw,
+                scene,
+                "вкладку «История»",
+                |state| {
+                    state["loading"] == json!(false)
+                        && state["section"] == json!("history")
+                        && state["history"] == json!(0)
+                },
+                cx,
+            )
+            .await?;
+            shot(raw, scene, Some(&directory.join("video-history.png")), cx)?;
+            evidence["history"] = history["history"].clone();
 
             window.update(cx, |view, _, cx| {
                 view.select_video_section_for_capture(VideoSection::Movies, cx)
@@ -382,6 +418,35 @@ fn mode_name(mode: Mode) -> &'static str {
     }
 }
 
+async fn wait_poster_visible(
+    raw: AnyWindowHandle,
+    scene: Scene,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let frame = render_image(raw, scene, cx)?;
+        let green = frame
+            .pixels()
+            .filter(|pixel| {
+                let [red, green, blue, _] = pixel.0;
+                green > 150
+                    && i16::from(green) - i16::from(red) > 60
+                    && i16::from(green) - i16::from(blue) > 60
+            })
+            .count();
+        if green > 100 {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::other("Постер из локального кэша не отрисовался.").into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+    }
+}
+
 async fn wait_library(
     window: WindowHandle<MainView>,
     raw: AnyWindowHandle,
@@ -436,7 +501,11 @@ fn library_viewport(
     })
 }
 
-fn poster_regions(frame: &image::RgbaImage, viewport: pixels::Region) -> Vec<pixels::Region> {
+fn poster_regions(
+    frame: &image::RgbaImage,
+    viewport: pixels::Region,
+    compact: bool,
+) -> Vec<pixels::Region> {
     let mut counts: std::collections::HashMap<[u8; 3], usize> = std::collections::HashMap::new();
     for y in (0..frame.height()).step_by(2) {
         for x in (0..frame.width()).step_by(2) {
@@ -447,15 +516,17 @@ fn poster_regions(frame: &image::RgbaImage, viewport: pixels::Region) -> Vec<pix
     let mut candidates: Vec<([u8; 3], usize)> = counts.into_iter().collect();
     candidates.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
     let mut posters = Vec::new();
-    for (color, count) in candidates.into_iter().take(6) {
-        if count < 2_000 {
+    let min_width = if compact { 48 } else { 140 };
+    let min_area = if compact { 1_500 } else { 8_000 };
+    for (color, count) in candidates.into_iter().take(64) {
+        if count < 300 {
             break;
         }
-        for region in pixels::color_regions(frame, color, 0, 8_000) {
+        for region in pixels::color_regions(frame, color, 160, min_area) {
             let filled = region.area as f32 / (region.width() * region.height()) as f32;
             if filled < 0.85
                 || region.height() < 60
-                || region.width() < 100
+                || region.width() < min_width
                 || region.left < viewport.left
                 || region.right > viewport.right
                 || region.top < viewport.top
@@ -476,9 +547,10 @@ fn measure_posters(
     viewport: pixels::Region,
     content_left: f32,
     name: &str,
+    compact: bool,
 ) -> gpui::Result<Vec<Value>> {
     let mut measured = Vec::new();
-    for poster in poster_regions(frame, viewport) {
+    for poster in poster_regions(frame, viewport, compact) {
         let ratio = poster.ratio();
         if (poster.left as f32) < content_left - 2. {
             return Err(io::Error::other(format!(
@@ -492,26 +564,31 @@ fn measure_posters(
             ))
             .into());
         }
-        if !(140..=156).contains(&poster.width()) {
+        let width = poster.width();
+        let width_ok = if compact {
+            (48..=120).contains(&width)
+        } else {
+            (140..=156).contains(&width)
+        };
+        if !width_ok {
             return Err(io::Error::other(format!(
-                "{name}: ширина постера {} пикселей вместо 150",
-                poster.width()
+                "{name}: ширина постера {width} пикселей вне ожидаемого диапазона"
             ))
             .into());
         }
-        let full = poster.bottom + 2 <= viewport.bottom;
+        let caption_bottom = poster.bottom + 34;
+        let full = caption_bottom + 2 <= viewport.bottom;
         let caption = pixels::Region {
             area: 0,
             left: poster.left,
             top: poster.bottom + 3,
             right: poster.right,
-            bottom: poster.bottom + 34,
+            bottom: caption_bottom,
         };
         let ink = pixels::ink_count(frame, caption, 120);
         if full && (ratio - POSTER_RATIO).abs() > 0.02 {
             return Err(io::Error::other(format!(
                 "{name}: постер {width}×{height} имеет соотношение {ratio:.3} вместо 0.667",
-                width = poster.width(),
                 height = poster.height(),
             ))
             .into());
@@ -526,10 +603,11 @@ fn measure_posters(
             "frame": name,
             "left": poster.left,
             "top": poster.top,
-            "width": poster.width(),
+            "width": width,
             "visible_height": poster.height(),
             "ratio": round(ratio),
             "full": full,
+            "caption_bottom": caption_bottom,
             "caption_ink": ink,
         }));
     }

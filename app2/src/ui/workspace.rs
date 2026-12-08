@@ -294,7 +294,7 @@ impl MainView {
                 )
                 .into_any_element(),
             Page::History => self.history_view(margin, window, cx).into_any_element(),
-            Page::Video => self.video_library_view(margin, cx),
+            Page::Video => self.video_library_view(margin, window, cx),
             _ => self
                 .music_viewport(
                     home.filter(|_| page != Page::Home || !startup_loading),

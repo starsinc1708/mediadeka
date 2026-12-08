@@ -1976,6 +1976,13 @@
   "video.library.back": "Back",
   "video.library.choose-folder": "Choose a folder with videos",
   "video.library.continue": "Continue",
+  "video.library.empty-history": "No watch history yet.",
+  "video.library.history": "History",
+  "video.library.local-files": "Local files",
+  "video.library.source-unavailable": "The source is unavailable. The catalog is preserved and will refresh when the folder is reachable again.",
+  "video.library.stopped-at": "Stopped at {position}",
+  "video.library.unreachable": "The source is unavailable.",
+  "video.library.watched": "Watched",
   "video.library.empty": "No videos yet",
   "video.library.empty-continue": "Nothing to continue watching.",
   "video.library.empty-folders": "No folders connected yet.",
@@ -1998,5 +2005,6 @@
   "video.library.series": "Series",
   "video.library.series-kind": "Series",
   "video.library.title": "Video",
-  "video.library.unavailable": "The file is unavailable."
+  "video.library.unavailable": "The file is unavailable.",
+  "video.library.untitled": "Untitled"
 }
