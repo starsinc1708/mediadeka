@@ -1489,8 +1489,10 @@ mod tests {
     #[test]
     fn late_video_detail_does_not_replace_a_sidebar_section() {
         let requested = id("movie");
-        let mut library = VideoLibrary::default();
-        library.section = VideoSection::Movies;
+        let mut library = VideoLibrary {
+            section: VideoSection::Movies,
+            ..Default::default()
+        };
         let data = VideoLibraryData {
             sources: Vec::new(),
             movies: Vec::new(),
