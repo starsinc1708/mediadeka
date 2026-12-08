@@ -208,7 +208,7 @@ used_by: []
 | 85 | C13 | S1 | PASS | `fix67-appearance/1920x1080/settings-appearance-1920x1080.png` + `settings-appearance-1920x1080.json` | Настройки сняты после 1ba90581; A11y содержит язык, подключения, библиотеку, интеграции и оформление. | E17 |
 | 86 | C13 | S2 | OPEN | — | Нет кадра и дерева загрузки настроек/подключений. |  |
 | 87 | C13 | S3 | OPEN | `fix67-appearance/1920x1080/settings-appearance-1920x1080.json` (`settings-accounts-empty`) | Пустые подключения видны, но это не пустая страница настроек; отдельное состояние не снято. |  |
-| 88 | C13 | S4 | OPEN | — | Статусы `settings-save-failed` и ошибки языка/интеграций не сняты после 929680c3. Общий статус теперь агрегирует `language_settings` и `integrations`, а кнопка повтора вызывает все отказавшие записи; нативный кадр с принудительным отказом хранилища всё ещё отсутствует. |  |
+| 88 | C13 | S4 | OPEN | — | Статусы `settings-save-failed` и ошибки языка/интеграций: требуется нативный прогон [N01](native-scenarios.md#инвентаризация) с принудительным отказом хранилища и общим повтором. |  |
 | 89 | C13 | S5 | OPEN | — | Офлайн/частичные интеграции не сняты после изменения сохранения. |  |
 | 90 | C13 | S6 | PASS | `fix67-appearance/800x400/settings-appearance-800x400.png` + `settings-appearance-800x400.json`; `fix67-appearance/800x400-150pct/settings-appearance-800x400-150pct.png` + `settings-appearance-800x400-150pct.json` | Настройки сняты в минимальном окне 800×400 при 96 и 150% DPI; A11y подтверждает доступность контролов. | E18 |
 | 91 | C13 | S7 | PASS | `fix67-appearance/1920x1080/editorial-menu-open.png` + `editorial-menu-open-a11y.json` | Меню оформления проверено клавиатурой после 1ba90581; A11y фиксирует возврат фокуса. | E19 |

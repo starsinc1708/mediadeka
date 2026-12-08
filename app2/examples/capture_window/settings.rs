@@ -67,6 +67,9 @@ const LYRICS_FONTS: [&str; 3] = ["default", "system-sans", "serif"];
 const LYRICS_SIZES: [&str; 3] = ["small", "standard", "large"];
 const UNCENSORED_PROFILE: &str = "MEDIADEKA_SETTINGS_UNCENSORED_REOPEN_PROFILE";
 const UNCENSORED_SWITCH: &str = "settings-prefer-uncensored";
+const SAVE_FAILED: &str = "settings-save-failed";
+const SAVE_RETRY: &str = "settings-save-retry";
+const SAVE_SAVED: &str = "settings-save-saved";
 
 pub(super) fn host_sonora_gallery() -> gpui::Result<()> {
     let profile = tempfile::tempdir()?;
@@ -127,6 +130,171 @@ pub(super) fn run(output: PathBuf, high_contrast: bool) -> gpui::Result<()> {
         })
         .detach();
     });
+    Ok(())
+}
+
+pub(super) fn run_save_retry(output: PathBuf) -> gpui::Result<()> {
+    fs::create_dir_all(&output)?;
+    let profile = tempfile::tempdir()?;
+    unsafe { env::set_var("MEDIADEKA_PROFILE_DIR", profile.path()) };
+    mediadeka::application()
+        .with_quit_mode(gpui::QuitMode::LastWindowClosed)
+        .run(move |cx| {
+            cx.spawn(async move |cx| {
+                if let Err(error) = capture_save_retry(&output, profile.path(), cx).await {
+                    fail(error);
+                }
+            })
+            .detach();
+        });
+    Ok(())
+}
+
+async fn capture_save_retry(output: &Path, profile: &Path, cx: &mut AsyncApp) -> gpui::Result<()> {
+    const REJECT_PREFERENCES: &str = "
+        CREATE TRIGGER reject_preferences BEFORE INSERT ON listening_preferences
+        BEGIN SELECT RAISE(ABORT, 'capture preferences rejection'); END;";
+    let scene = SETTINGS_SCENES[0];
+    let window = open_settings(scene, false, false, cx).await?;
+    let raw = AnyWindowHandle::from(window);
+    window.update(cx, |view, _, cx| {
+        view.load_listening_integrations_for_capture(cx)
+    })?;
+    wait_for_preferences(window, cx).await?;
+    let database = rusqlite::Connection::open(profile.join("mediadeka.sqlite3"))?;
+
+    submit_discord_id(window, scene, "41", cx).await?;
+    require_saved_discord_id(&database, "41")?;
+    database.execute_batch(REJECT_PREFERENCES)?;
+    submit_discord_id(window, scene, "42", cx).await?;
+    require_saved_discord_id(&database, "41")?;
+    submit_discord_id(window, scene, "invalid", cx).await?;
+    settings_save_frame(window, scene, output, SAVE_FAILED, SAVE_FAILED, cx).await?;
+    let errors = integration_frame(window, scene, output, "validation-and-storage", 0., cx)?;
+    require_node(&errors, "settings-discord-id-error")?;
+    require_node(&errors, "settings-integrations-error")?;
+
+    window.update(cx, |view, _, cx| {
+        view.set_home_scroll_offset_for_capture(0., cx)
+    })?;
+    database.execute_batch(
+        "CREATE TRIGGER reject_language BEFORE INSERT ON interface_language
+         BEGIN SELECT RAISE(ABORT, 'capture language rejection'); END;",
+    )?;
+    activate_control(raw, "settings-language-en", cx)?;
+    let failed = settings_save_frame(
+        window,
+        scene,
+        output,
+        "settings-save-both-failed",
+        SAVE_FAILED,
+        cx,
+    )
+    .await?;
+    require_node(&failed, "settings-language-error")?;
+
+    database.execute_batch("DROP TRIGGER reject_preferences;")?;
+    activate_control(raw, SAVE_RETRY, cx)?;
+    wait_for_preferences(window, cx).await?;
+    let partial = settings_save_frame(
+        window,
+        scene,
+        output,
+        "settings-save-partial",
+        SAVE_FAILED,
+        cx,
+    )
+    .await?;
+    require_node(&partial, "settings-language-error")?;
+    require_node(&partial, "settings-discord-id-error")?;
+    if node(&partial, "settings-integrations-error").is_some() {
+        return Err(io::Error::other("GPUI: повтор не снял ошибку записи интеграций.").into());
+    }
+    require_saved_discord_id(&database, "42")?;
+    let language_rejections: u32 = database.query_row(
+        "SELECT count(*) FROM invalid_local_change WHERE json_extract(payload, '$.change') = 'interface-language'",
+        [],
+        |row| row.get(0),
+    )?;
+    if language_rejections != 2 {
+        return Err(io::Error::other("Общий повтор не запустил обе записи.").into());
+    }
+
+    database.execute_batch(REJECT_PREFERENCES)?;
+    submit_discord_id(window, scene, "43", cx).await?;
+    require_saved_discord_id(&database, "42")?;
+    database.execute_batch("DROP TRIGGER reject_preferences; DROP TRIGGER reject_language;")?;
+    submit_discord_id(window, scene, "44", cx).await?;
+    require_saved_discord_id(&database, "44")?;
+    activate_control(raw, SAVE_RETRY, cx)?;
+    let saved = settings_save_frame(window, scene, output, SAVE_SAVED, SAVE_SAVED, cx).await?;
+    require_discord_id(&saved, "44")?;
+    require_saved_discord_id(&database, "44")?;
+    let language: String =
+        database.query_row("SELECT language_tag FROM interface_language", [], |row| {
+            row.get(0)
+        })?;
+    if language != "en" {
+        return Err(io::Error::other("Общий повтор не сохранил выбранный язык.").into());
+    }
+    raw.update(cx, |_, window, _| window.remove_window())?;
+    Ok(())
+}
+
+async fn settings_save_frame(
+    window: WindowHandle<MainView>,
+    scene: Scene,
+    output: &Path,
+    artifact: &str,
+    expected: &str,
+    cx: &mut AsyncApp,
+) -> gpui::Result<Value> {
+    let raw = AnyWindowHandle::from(window);
+    window.update(cx, |view, _, cx| {
+        view.set_home_scroll_offset_for_capture(0., cx)
+    })?;
+    let path = output.join(format!("{artifact}-a11y.json"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+        let tree = accessibility(raw, &path, cx)?;
+        let rejected = expected == SAVE_FAILED;
+        if let Some(status) = node(&tree, expected) {
+            if status["aria"]["role"] != "Status"
+                || node(&tree, SAVE_RETRY).is_some() != rejected
+                || node(&tree, if rejected { SAVE_SAVED } else { SAVE_FAILED }).is_some()
+            {
+                return Err(io::Error::other("GPUI: конфликт общих состояний сохранения.").into());
+            }
+            draw(
+                raw,
+                scene,
+                Some(&output.join(format!("{artifact}.png"))),
+                cx,
+            )?;
+            return accessibility(raw, &path, cx);
+        }
+        if Instant::now() >= deadline {
+            return Err(
+                io::Error::other(format!("GPUI: не появилось состояние {expected}.")).into(),
+            );
+        }
+        cx.background_executor().timer(POLL).await;
+    }
+}
+
+fn require_saved_discord_id(database: &rusqlite::Connection, expected: &str) -> gpui::Result<()> {
+    let actual: String = database.query_row(
+        "SELECT json_extract(payload, '$.discord_application_id') FROM listening_preferences",
+        [],
+        |row| row.get(0),
+    )?;
+    if actual != expected {
+        return Err(io::Error::other(format!(
+            "SQLite: сохранён ID Discord {actual}, ожидался {expected}."
+        ))
+        .into());
+    }
     Ok(())
 }
 
@@ -817,7 +985,7 @@ async fn capture_listening_settings(
         require_switch(&tree, DISCORD, true)?;
         require_discord_id(&tree, DISCORD_BUILT_IN_ID)?;
 
-        save_discord_override(window, scene, cx).await?;
+        submit_discord_id(window, scene, "42", cx).await?;
         let tree = integration_frame(window, scene, output, "discord-override", 0., cx)?;
         require_discord_id(&tree, "42")?;
         activate_control(raw, "settings-discord-use-default", cx)?;
@@ -832,7 +1000,7 @@ async fn capture_listening_settings(
         {
             return Err(io::Error::other("GPUI: сброс ID Discord не вернул фокус в поле.").into());
         }
-        save_discord_override(window, scene, cx).await?;
+        submit_discord_id(window, scene, "42", cx).await?;
 
         activate_control(raw, LASTFM, cx)?;
         wait_for_preferences(window, cx).await?;
@@ -943,15 +1111,14 @@ async fn capture_listening_settings(
     Ok(())
 }
 
-async fn save_discord_override(
+async fn submit_discord_id(
     window: WindowHandle<MainView>,
     scene: Scene,
+    id: &str,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     let raw = AnyWindowHandle::from(window);
-    window.update(cx, |view, _, cx| {
-        view.enter_discord_id_for_capture("42", cx)
-    })?;
+    window.update(cx, |view, _, cx| view.enter_discord_id_for_capture(id, cx))?;
     draw(raw, scene, None, cx)?;
     activate_control(raw, "settings-discord-save", cx)?;
     wait_for_preferences(window, cx).await?;

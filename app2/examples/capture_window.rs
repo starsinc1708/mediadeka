@@ -360,6 +360,14 @@ fn main() -> gpui::Result<()> {
         return settings::run(evidence, capture_high_contrast(arguments)?);
     }
     #[cfg(windows)]
+    if output.as_os_str() == "--settings-save" {
+        let evidence = arguments.next().map(PathBuf::from);
+        if let (Some(evidence), None) = (evidence, arguments.next()) {
+            return settings::run_save_retry(evidence);
+        }
+        return Err(io::Error::other("--settings-save <каталог кадров>").into());
+    }
+    #[cfg(windows)]
     if output.as_os_str() == "--antislop-settings" {
         let evidence = arguments.next().map(PathBuf::from);
         if let (Some(evidence), None) = (evidence, arguments.next()) {
