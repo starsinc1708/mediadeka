@@ -1219,7 +1219,9 @@ async fn submit_discord_id(
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     let raw = AnyWindowHandle::from(window);
-    window.update(cx, |view, _, cx| view.enter_discord_id_for_capture(id, cx))?;
+    window.update(cx, |view, window, cx| {
+        view.enter_discord_id_for_capture(id, window, cx)
+    })?;
     draw(raw, scene, None, cx)?;
     activate_control(raw, "settings-discord-save", cx)?;
     wait_for_preferences(window, cx).await?;

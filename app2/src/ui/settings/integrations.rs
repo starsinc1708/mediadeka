@@ -598,10 +598,18 @@ impl MainView {
         self.integrations.read(cx).preferences_busy()
     }
 
-    pub fn enter_discord_id_for_capture(&self, id: &str, cx: &mut Context<Self>) {
+    pub fn enter_discord_id_for_capture(
+        &self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.integration_controls
             .discord_id
-            .update(cx, |field, cx| field.set_text(id, cx));
+            .update(cx, |field, cx| {
+                field.focus(window, cx);
+                field.set_text(id, cx);
+            });
     }
 
     pub fn enter_scrobble_drafts_for_capture(&self, text: &str, cx: &mut Context<Self>) {
