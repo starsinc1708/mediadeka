@@ -29,6 +29,7 @@ use super::{
     home::activate_control,
     login_ux::{check_invalid_youtube, submit_invalid_youtube},
     native_dpi_change,
+    silent_player::ensure_hidden,
     sound::{accessibility, activate_accessibility, node},
 };
 
@@ -70,6 +71,9 @@ const UNCENSORED_SWITCH: &str = "settings-prefer-uncensored";
 const SAVE_FAILED: &str = "settings-save-failed";
 const SAVE_RETRY: &str = "settings-save-retry";
 const SAVE_SAVED: &str = "settings-save-saved";
+const SAVE_SAVING: &str = "settings-save-saving";
+const SAVE_PROFILE_PREFIX: &str = "mediadeka-settings-save-";
+const SAVE_REOPEN_PROFILE: &str = "MEDIADEKA_SETTINGS_SAVE_REOPEN_PROFILE";
 
 pub(super) fn host_sonora_gallery() -> gpui::Result<()> {
     let profile = tempfile::tempdir()?;
@@ -135,18 +139,90 @@ pub(super) fn run(output: PathBuf, high_contrast: bool) -> gpui::Result<()> {
 
 pub(super) fn run_save_retry(output: PathBuf) -> gpui::Result<()> {
     fs::create_dir_all(&output)?;
-    let profile = tempfile::tempdir()?;
-    unsafe { env::set_var("MEDIADEKA_PROFILE_DIR", profile.path()) };
+    if let Some(profile) = env::var_os(SAVE_REOPEN_PROFILE) {
+        let profile = fs::canonicalize(profile)?;
+        let temp = fs::canonicalize(env::temp_dir())?;
+        if profile.parent() != Some(temp.as_path())
+            || !profile.join("mediadeka.sqlite3").is_file()
+            || !profile
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(SAVE_PROFILE_PREFIX))
+        {
+            return Err(io::Error::other("Ожидался временный профиль проверки сохранения.").into());
+        }
+        run_save_retry_window(output, profile, true);
+        return Ok(());
+    }
+    let profile = tempfile::Builder::new()
+        .prefix(SAVE_PROFILE_PREFIX)
+        .tempdir()?;
+    run_save_retry_window(output.clone(), profile.path().to_owned(), false);
+    let reopened = output.join("reopened");
+    fs::create_dir_all(&reopened)?;
+    let result = Command::new(env::current_exe()?)
+        .arg("--settings-save")
+        .arg(&reopened)
+        .env(SAVE_REOPEN_PROFILE, profile.path())
+        .output()?;
+    fs::write(reopened.join("stdout.txt"), &result.stdout)?;
+    fs::write(reopened.join("stderr.txt"), &result.stderr)?;
+    if !result.status.success() {
+        return Err(io::Error::other(format!(
+            "Перезапуск проверки настроек завершился с {}: {}",
+            result.status,
+            String::from_utf8_lossy(&result.stderr)
+        ))
+        .into());
+    }
+    Ok(())
+}
+
+fn run_save_retry_window(output: PathBuf, profile: PathBuf, reopened: bool) {
+    unsafe { env::set_var("MEDIADEKA_PROFILE_DIR", &profile) };
     mediadeka::application()
         .with_quit_mode(gpui::QuitMode::LastWindowClosed)
         .run(move |cx| {
             cx.spawn(async move |cx| {
-                if let Err(error) = capture_save_retry(&output, profile.path(), cx).await {
+                let result = if reopened {
+                    capture_reopened_settings(&output, cx).await
+                } else {
+                    capture_save_retry(&output, &profile, cx).await
+                };
+                if let Err(error) = result {
                     fail(error);
                 }
             })
             .detach();
         });
+}
+
+async fn capture_reopened_settings(output: &Path, cx: &mut AsyncApp) -> gpui::Result<()> {
+    let scene = SETTINGS_SCENES[0];
+    let window = open_settings(scene, true, false, cx).await?;
+    let raw = AnyWindowHandle::from(window);
+    ensure_hidden(raw, cx)?;
+    window.update(cx, |view, _, cx| {
+        view.load_listening_integrations_for_capture(cx)
+    })?;
+    wait_for_preferences(window, cx).await?;
+    draw(
+        raw,
+        scene,
+        Some(&output.join("settings-save-reopened.png")),
+        cx,
+    )?;
+    let tree = accessibility(raw, &output.join("settings-save-reopened-a11y.json"), cx)?;
+    require_discord_id(&tree, "44")?;
+    if require_node(&tree, "settings-title")?["aria"]["label"] != "Settings"
+        || require_node(&tree, "settings-language-en")?["aria"]["selected"] != true
+        || [SAVE_FAILED, SAVE_RETRY, SAVE_SAVING]
+            .into_iter()
+            .any(|id| node(&tree, id).is_some())
+    {
+        return Err(io::Error::other("GPUI: язык или статус после перезапуска неверен.").into());
+    }
+    raw.update(cx, |_, window, _| window.remove_window())?;
     Ok(())
 }
 
@@ -157,6 +233,7 @@ async fn capture_save_retry(output: &Path, profile: &Path, cx: &mut AsyncApp) ->
     let scene = SETTINGS_SCENES[0];
     let window = open_settings(scene, false, false, cx).await?;
     let raw = AnyWindowHandle::from(window);
+    ensure_hidden(raw, cx)?;
     window.update(cx, |view, _, cx| {
         view.load_listening_integrations_for_capture(cx)
     })?;
@@ -194,8 +271,17 @@ async fn capture_save_retry(output: &Path, profile: &Path, cx: &mut AsyncApp) ->
     require_node(&failed, "settings-language-error")?;
 
     database.execute_batch("DROP TRIGGER reject_preferences;")?;
+    let release = window.update(cx, |view, _, _| view.hold_next_language_save_for_capture())?;
     activate_control(raw, SAVE_RETRY, cx)?;
     wait_for_preferences(window, cx).await?;
+    require_saved_discord_id(&database, "42")?;
+    require_language_rejections(&database, 1)?;
+    let saving = settings_save_frame(window, scene, output, SAVE_SAVING, SAVE_SAVING, cx).await?;
+    require_discord_id(&saving, "42")?;
+    if require_node(&saving, SAVE_SAVING)?["aria"]["label"] != "Сохраняется…" {
+        return Err(io::Error::other("GPUI: неверная подпись состояния записи языка.").into());
+    }
+    release.try_send(())?;
     let partial = settings_save_frame(
         window,
         scene,
@@ -211,14 +297,7 @@ async fn capture_save_retry(output: &Path, profile: &Path, cx: &mut AsyncApp) ->
         return Err(io::Error::other("GPUI: повтор не снял ошибку записи интеграций.").into());
     }
     require_saved_discord_id(&database, "42")?;
-    let language_rejections: u32 = database.query_row(
-        "SELECT count(*) FROM invalid_local_change WHERE json_extract(payload, '$.change') = 'interface-language'",
-        [],
-        |row| row.get(0),
-    )?;
-    if language_rejections != 2 {
-        return Err(io::Error::other("Общий повтор не запустил обе записи.").into());
-    }
+    require_language_rejections(&database, 2)?;
 
     database.execute_batch(REJECT_PREFERENCES)?;
     submit_discord_id(window, scene, "43", cx).await?;
@@ -259,10 +338,17 @@ async fn settings_save_frame(
         raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
         let tree = accessibility(raw, &path, cx)?;
         let rejected = expected == SAVE_FAILED;
+        if expected == SAVE_SAVING && node(&tree, SAVE_SAVED).is_some() {
+            return Err(
+                io::Error::other("GPUI: показано «Сохранено» во время записи языка.").into(),
+            );
+        }
         if let Some(status) = node(&tree, expected) {
             if status["aria"]["role"] != "Status"
                 || node(&tree, SAVE_RETRY).is_some() != rejected
-                || node(&tree, if rejected { SAVE_SAVED } else { SAVE_FAILED }).is_some()
+                || [SAVE_FAILED, SAVE_SAVED, SAVE_SAVING]
+                    .into_iter()
+                    .any(|id| id != expected && node(&tree, id).is_some())
             {
                 return Err(io::Error::other("GPUI: конфликт общих состояний сохранения.").into());
             }
@@ -281,6 +367,21 @@ async fn settings_save_frame(
         }
         cx.background_executor().timer(POLL).await;
     }
+}
+
+fn require_language_rejections(database: &rusqlite::Connection, expected: u32) -> gpui::Result<()> {
+    let actual: u32 = database.query_row(
+        "SELECT count(*) FROM invalid_local_change WHERE json_extract(payload, '$.change') = 'interface-language'",
+        [],
+        |row| row.get(0),
+    )?;
+    if actual != expected {
+        return Err(io::Error::other(format!(
+            "SQLite: отказов записи языка {actual}, ожидалось {expected}."
+        ))
+        .into());
+    }
+    Ok(())
 }
 
 fn require_saved_discord_id(database: &rusqlite::Connection, expected: &str) -> gpui::Result<()> {

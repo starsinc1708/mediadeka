@@ -30,6 +30,8 @@ pub(in crate::ui) struct LanguageSettings {
     task: Option<Task<()>>,
     save_failed: bool,
     pending: Option<Locale>,
+    #[cfg(feature = "capture")]
+    capture_save_gate: Option<async_channel::Receiver<()>>,
 }
 
 impl LanguageSettings {
@@ -43,6 +45,13 @@ impl LanguageSettings {
 }
 
 impl MainView {
+    #[cfg(feature = "capture")]
+    pub fn hold_next_language_save_for_capture(&mut self) -> async_channel::Sender<()> {
+        let (release, gate) = async_channel::bounded(1);
+        self.language_settings.capture_save_gate = Some(gate);
+        release
+    }
+
     pub(super) fn language_settings(&self, interactive: bool, cx: &Context<Self>) -> Stateful<Div> {
         let current = localization::active();
         let enabled = interactive && !self.language_settings.is_saving();
@@ -149,7 +158,13 @@ impl MainView {
         self.settings_saved = false;
         self.language_settings.save_failed = false;
         self.language_settings.pending = Some(locale);
+        #[cfg(feature = "capture")]
+        let capture_save_gate = self.language_settings.capture_save_gate.take();
         self.language_settings.task = Some(cx.spawn_in(window, async move |view, cx| {
+            #[cfg(feature = "capture")]
+            if let Some(gate) = capture_save_gate {
+                let _ = gate.recv().await;
+            }
             let result = crate::runtime::database()
                 .spawn(move || {
                     Store::open_default()?

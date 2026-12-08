@@ -28,6 +28,7 @@ sources:
   - app2/examples/capture_window/silent_player/porcelain.rs
   - app2/examples/capture_window/silent_player/volume.rs
   - app2/examples/capture_window/settings.rs
+  - app2/src/ui/settings/language.rs
   - app2/examples/capture_window/settings/antislop.rs
   - app2/src/music/recommendations/antislop/tests.rs
   - app2/src/music/station/tests.rs
@@ -287,9 +288,13 @@ PCM-файл без вывода звука на аудиоустройство.
 - Нативный сценарий Windows `capture-window --settings-save <кадры>`
   ([N01](native-scenarios.md#инвентаризация)) использует временный профиль
   и SQLite-триггеры отказа записи языка и настроек интеграций. Сценарий
-  проверяет отдельные сообщения при невалидном ID и отказе БД, общий повтор
-  обеих подсистем, приоритет оставшегося отказа над успехом и сохранность
-  более нового ID после повтора. Доказательства — PNG, дерево доступности
+  проверяет отдельные сообщения при невалидном ID и отказе БД и общий повтор
+  обеих подсистем. Одноразовый барьер `capture` удерживает повтор записи языка
+  до обращения к SQLite. Сценарий подтверждает запись нового ID интеграции
+  и снимает `settings-save-saving` без преждевременного `settings-save-saved`;
+  после снятия барьера проверяет приоритет оставшегося отказа. Второй процесс
+  открывает тот же временный профиль и проверяет английский интерфейс и
+  последний ID. Оба окна скрыты. Доказательства — PNG, дерево доступности
   и проверки записанных значений в SQLite.
 
 - На Windows из `app2/` собрать
