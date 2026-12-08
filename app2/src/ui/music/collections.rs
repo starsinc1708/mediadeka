@@ -104,7 +104,6 @@ impl Library {
     fn narrows_results(&self) -> bool {
         !self.location.query.trim().is_empty()
             || self.location.downloaded
-            || !self.location.sources.is_empty()
             || self.location.group.is_some()
     }
 

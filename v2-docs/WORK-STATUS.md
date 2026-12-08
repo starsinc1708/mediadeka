@@ -9,6 +9,48 @@ sources:
 
 # Состояние работы
 
+## Product Polish — активная ограниченная итерация
+
+Владелец остановил новые крупные функции; волну H не начинать.
+Актуальные `origin/main` и PR #109 подтверждены:
+`7f2fa93dd1ea7a7be00180c179ad25d6f19770e7`, merge verification PASS.
+Linear проверен через Windows Credential Manager `Mediadeka.Linear` и GraphQL:
+workspace `timofey-argus`, team `my-projs`/TIM, 11 проектов с меткой Mediadeka;
+исходно 151 карточка, 37 Done / 4 In Review / 2 In Progress / 4 Todo / 104 Backlog.
+TIM-68, TIM-122 и TIM-172 назначены ограниченными частями в In Progress;
+крупные карточки не закрываются. Остатки TIM-92/30/141 сохраняются.
+
+MAIN LEAD: `task/product-polish`, `C:\git\mediadeka-polish`,
+`CARGO_TARGET_DIR=C:\git\mediadeka-polish\app2\target`, Rust 1.100.0.
+Все временные доказательства — `%LOCALAPPDATA%\Temp\opencode\polish-*`.
+Используется private Win32 desktop без `SwitchDesktop`, изолированные профили,
+без пользовательских credentials. Первые три explore-агента не работали
+из-за лимита OpenCode Go; повторные исполнители явно используют
+`openai/gpt-6.1-sol`. Ruflo MCP в доступном каталоге инструментов отсутствует.
+
+| Направление | Владелец / ветка | Выполнено и остаток |
+| --- | --- | --- |
+| Reliability | API Sol, `task/polish-api`, отдельный `mediadeka-polish-api/app2/target` | `e6ecbbd5` принят как `37ff02e0`: устранены повтор discovery после semaphore и немедленный retry Web API `QUOTA_EXCEEDED`. Baseline: discovery 2 вместо 1, quota 3 попытки вместо 1. Целевые provider-тесты автора 216/0/57; независимое source-review APPROVED. Интеграционная проверка и live-сценарии открыты. |
+| UX / GUI settings | Settings Sol, `task/polish-settings` | `e6e3d99d` принят как `0b60c50d`: General, Genius в Connections, typography в Appearance, Library & storage, последовательные полноширинные секции, ключи данных сохранены. На интеграции найден и исправлен отсутствующий `id` перед `role` у нового heading; окончательное ревью/нативные кадры открыты. |
+| Навигация / фильтры | MAIN LEAD | В дереве глобальные tabs и существующие selectors в рейке, видео-навигация вместо музыкальной, возврат музыкального `PageState`, устранение двойного чтения видеотеки. Три регрессии фильтров/Space воспроизведены: baseline 23 pass / 3 fail, patched 26 pass; route-тесты 20 pass. |
+| Performance | Performance Sol | Только source-supported кандидаты: preload recovery до первого окна, повтор projection при возврате, offscreen scroll-fade pass. Не оптимизированы без замеров. Частоты кадров, RAM/VRAM и live-трафик NOT VERIFIED. |
+| Exploratory QA / review | Независимый QA Sol | Нашёл три подтверждённые регрессии фильтров. Source-review настроек APPROVED исходного SHA, не нативная приёмка. После финального diff требуется повтор. |
+
+Первый запуск стабильного snapshot получен в
+`polish-baseline-real/01-first-launch.{png,json}`. Повторные внешние прогоны
+возвращали чёрный кадр/нулевое UIA: INCONCLUSIVE, не PASS. Детерминированный
+штатный `--video-library … seeded` на чисто собранном baseline прошёл 1440×900
+и 800×400, PNG/tree/действия в `polish-before-video`; это capture, не
+производительность production EXE. Нет разрешённого авторизованного тестового
+профиля Spotify/Яндекс: реальные HTTP-счётчики и причина ошибок владельца
+пока не подтверждены. Не читать автоматически пользовательский vault.
+
+Следующие шаги: нативные кадры/действия изменённой рейки и настроек, адаптация
+capture typography, независимое ревью финального SHA, fmt/clippy/Quality Gates,
+целевые provider и полные lib-тесты. После этого конечный интеграционный PR
+с одним кроссплатформенным CI и проверенным Windows Release Snapshot.
+Полировка целиком, Home/меню и live API ещё не приняты; Beta не публиковать.
+
 Волна G завершена: [PR #108](https://github.com/starsinc1708/mediadeka/pull/108)
 влит в `main` как `f6a04a3208cce8cb4554d2f6db9d2095401370b5`.
 Windows/Linux/macOS CI и

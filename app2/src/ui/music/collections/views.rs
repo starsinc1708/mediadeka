@@ -1529,6 +1529,61 @@ mod tests {
     }
 
     #[test]
+    fn a_space_alone_does_not_turn_an_empty_library_into_search_results() {
+        let mut library = super::super::Library::default();
+        library.location.sources = vec![Scope::Local];
+        assert!(!library.narrows_results());
+        library.location.query = "unmatched".into();
+        assert!(library.narrows_results());
+        library.location.query.clear();
+        library.location.downloaded = true;
+        assert!(library.narrows_results());
+    }
+
+    #[test]
+    fn selecting_local_space_replaces_the_entire_combined_selection() {
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        let raw = AnyWindowHandle::from(window);
+        window
+            .update(&mut cx, |view, _, cx| {
+                show_guest_workspace(view, cx);
+                view.workspace
+                    .routes
+                    .push(Route::Library(LibraryTab::Tracks));
+                view.open_music_route(cx);
+                view.music.request.take();
+                view.music.collections.location.sources = vec![
+                    Scope::Local,
+                    Scope::Provider {
+                        provider: ProviderId::Spotify,
+                        profile: "fixture".into(),
+                    },
+                ];
+            })
+            .unwrap();
+        cx.run_until_parked();
+        raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        window
+            .update(&mut cx, |view, window, cx| {
+                view.open_space_switcher(window, cx);
+            })
+            .unwrap();
+        raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        cx.simulate_keystrokes(raw, "home down enter");
+        window
+            .update(&mut cx, |view, _, _| {
+                assert_eq!(view.music.collections.location.sources, [Scope::Local]);
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn the_space_menu_handles_home_end_and_down_keys() {
         let mut cx = TestAppContext::single();
         let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
@@ -1604,6 +1659,14 @@ mod tests {
         window
             .update(&mut cx, |view, _, _| {
                 assert!(view.music.library_source_select.is_open());
+            })
+            .unwrap();
+        press(&mut cx, "end");
+        press(&mut cx, "space");
+        window
+            .update(&mut cx, |view, _, _| {
+                assert!(!view.music.library_source_select.is_open());
+                assert_eq!(view.music.collections.location.sources, [Scope::Local]);
             })
             .unwrap();
     }

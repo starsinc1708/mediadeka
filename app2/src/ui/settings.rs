@@ -193,6 +193,7 @@ impl MainView {
                                 .pt(px(space::LG))
                                 .child(
                                     div()
+                                        .id("settings-library-preferences-heading")
                                         .role(Role::Heading)
                                         .text_size(px(text::CARD_TITLE))
                                         .font_weight(FontWeight::SEMIBOLD)

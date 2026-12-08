@@ -581,7 +581,7 @@ async fn capture(
     }
     capture_appearance(window, scene, output, cx)?;
     capture_artwork_clear(window, raw, scene, output, cx).await?;
-    capture_lyrics_typography(raw, scene, output, profile_directory, cx).await?;
+    capture_lyrics_typography(window, raw, scene, output, profile_directory, cx).await?;
 
     let profile = window.update(cx, |view, _, _| view.active_profile_for_capture())?;
     for (provider, keys, method) in [
@@ -645,13 +645,23 @@ async fn capture(
 }
 
 async fn capture_lyrics_typography(
+    window: WindowHandle<MainView>,
     raw: AnyWindowHandle,
     scene: Scene,
     output: &Path,
     profile: &Path,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
-    activate_control(raw, "settings-library-shortcut", cx)?;
+    activate_control(raw, "settings-appearance-shortcut", cx)?;
+    draw(raw, scene, None, cx)?;
+    if !window.update(cx, |view, window, cx| {
+        view.reveal_lyrics_typography_for_capture(window, cx)
+    })? {
+        return Err(io::Error::other(
+            "Не найдена секция оформления текстов в настройках внешнего вида.",
+        )
+        .into());
+    }
     draw(raw, scene, None, cx)?;
     let stem = format!("settings-lyrics-{}", scene.name);
     let before = accessibility(raw, &output.join(format!("{stem}-default.json")), cx)?;
@@ -766,7 +776,16 @@ fn reopen_lyrics_settings(
                 .unwrap_or_else(|error| fail(error));
             let raw = AnyWindowHandle::from(window);
             let result = (|| -> gpui::Result<()> {
-                activate_control(raw, "settings-library-shortcut", cx)?;
+                activate_control(raw, "settings-appearance-shortcut", cx)?;
+                draw(raw, scene, None, cx)?;
+                if !window.update(cx, |view, window, cx| {
+                    view.reveal_lyrics_typography_for_capture(window, cx)
+                })? {
+                    return Err(io::Error::other(
+                        "Не найдена сохранённая секция оформления текстов.",
+                    )
+                    .into());
+                }
                 draw(raw, scene, None, cx)?;
                 let tree = accessibility(raw, &output.join("settings-lyrics-restored.json"), cx)?;
                 require_lyrics_choices(&tree, alternate_lyrics_font(&tree)?, "large")?;

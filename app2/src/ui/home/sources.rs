@@ -76,17 +76,23 @@ impl MainView {
                                     cx,
                                 ))
                             })
-                            .child(
-                                self.home_space_switch(
-                                    home, active, sources, refreshing, window, cx,
-                                ),
-                            )
                             .when(!guest, |row| {
                                 row.child(self.home_mode_switch(home, mode, window, cx))
                             }),
                     ),
             )
             .child(self.home_actions(home, sources, visible, refreshing, cx))
+    }
+
+    pub(in crate::ui) fn home_sidebar_space_switcher(
+        &self,
+        home: &HomeView,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let active = FeedSource::active(home);
+        let sources = FeedSource::available(home);
+        self.home_space_switch(home, &active, &sources, false, window, cx)
     }
 
     pub(in crate::ui) fn open_home_space_switcher(

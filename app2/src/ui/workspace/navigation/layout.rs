@@ -55,12 +55,6 @@ pub(super) const SETTINGS: Destination = Destination::new(
     "navigation.settings",
     IconName::Settings,
 );
-pub(super) const VIDEO: Destination = Destination::new(
-    Page::Video,
-    "video-library",
-    "navigation.video",
-    IconName::Video,
-);
 const TRACKS_COMPACT: Destination = Destination::new(
     Page::Tracks,
     "studio-library",
@@ -132,13 +126,6 @@ impl SidebarLayout {
     pub(super) fn selection_offset(self, page: Page) -> Option<f32> {
         let page = self.current(page);
         let stride = self.row() + self.gap();
-        if page == Page::Video {
-            let after = (PRIMARY.len() + self.library().len()) as f32 * stride;
-            return Some(match self {
-                Self::Full => after + 2. * self.separator_height() + 2. * self.gap(),
-                Self::Dense | Self::Short => after + self.separator_height() + self.gap(),
-            });
-        }
         if let Some(index) = PRIMARY.iter().position(|link| link.page == page) {
             return Some(index as f32 * stride);
         }

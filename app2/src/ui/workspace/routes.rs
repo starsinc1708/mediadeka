@@ -427,6 +427,25 @@ impl Routes {
         &self.history[self.position].route
     }
 
+    pub(super) fn video_section(&self) -> bool {
+        self.history[..=self.position]
+            .iter()
+            .rev()
+            .find(|entry| entry.route != Route::Settings)
+            .is_some_and(|entry| entry.route == Route::Video)
+    }
+
+    pub(super) fn resume_music(&mut self) {
+        let previous = self.history[..=self.position]
+            .iter()
+            .rev()
+            .find(|entry| !matches!(entry.route, Route::Video | Route::Settings))
+            .map(|entry| (entry.route.clone(), entry.state.clone()));
+        let (route, state) = previous.unwrap_or((Route::Home, PageState::Scroll(Pixels::ZERO)));
+        self.push(route);
+        self.remember(state);
+    }
+
     pub(in crate::ui) fn promote_catalog(
         &mut self,
         id: CatalogId,
@@ -601,6 +620,48 @@ impl Routes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn global_sections_restore_music_context_and_follow_history() {
+        let mut routes = Routes::starting_at(Route::Library(LibraryTab::Albums));
+        routes.remember(PageState::Library(LibraryLocation {
+            query: "ambient".into(),
+            sources: vec![Scope::Local],
+            downloaded: true,
+            ..Default::default()
+        }));
+        routes.push(Route::Video);
+        routes.push(Route::Settings);
+        assert!(routes.video_section());
+        routes.resume_music();
+        assert!(!routes.video_section());
+        assert!(matches!(
+            routes.current(),
+            Route::Library(LibraryTab::Albums)
+        ));
+        assert!(matches!(routes.state(), PageState::Library(location)
+            if location.query == "ambient"
+                && location.sources == [Scope::Local]
+                && location.downloaded));
+        routes.step(false);
+        assert!(routes.video_section());
+        routes.step(false);
+        assert!(routes.video_section());
+        routes.step(false);
+        assert!(!routes.video_section());
+        routes.step(true);
+        assert!(routes.video_section());
+    }
+
+    #[test]
+    fn a_video_start_has_a_music_destination_without_clearing_history() {
+        let mut routes = Routes::starting_at(Route::Video);
+        routes.resume_music();
+        assert!(matches!(routes.current(), Route::Home));
+        assert!(routes.can_step(false));
+        routes.step(false);
+        assert!(routes.video_section());
+    }
 
     fn album(id: &str) -> MusicTarget {
         MusicTarget {

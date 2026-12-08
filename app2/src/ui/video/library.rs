@@ -4,6 +4,7 @@ use gpui::{
     AnyElement, Context, Div, FontWeight, Role, ScrollHandle, Window, div, prelude::*, px,
     relative, rgb,
 };
+use guise::{Icon, IconName};
 
 use crate::{
     state::ActiveSession,
@@ -147,8 +148,8 @@ impl MainView {
         self.navigate(super::super::workspace::Route::Video, window, cx);
         if already_here {
             self.video_library.back(cx);
+            self.load_video_library(cx);
         }
-        self.load_video_library(cx);
     }
 
     pub(in crate::ui) fn load_video_library(&mut self, cx: &mut Context<Self>) {
@@ -444,6 +445,103 @@ impl MainView {
             .into_any_element()
     }
 
+    pub(in crate::ui) fn video_sidebar(
+        &self,
+        compact: bool,
+        row_height: f32,
+        gap: f32,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let high_contrast = self.fluid_high_contrast(cx);
+        div()
+            .id("video-navigation")
+            .role(Role::Group)
+            .aria_label(tr!("video.library.title"))
+            .flex()
+            .flex_col()
+            .gap(px(gap))
+            .children(
+                [
+                    (
+                        VideoSection::Overview,
+                        tr!("video.library.overview"),
+                        IconName::House,
+                    ),
+                    (
+                        VideoSection::Movies,
+                        tr!("video.library.movies"),
+                        IconName::Video,
+                    ),
+                    (
+                        VideoSection::Series,
+                        tr!("video.library.series"),
+                        IconName::Library,
+                    ),
+                    (
+                        VideoSection::Continue,
+                        tr!("video.library.continue"),
+                        IconName::Play,
+                    ),
+                    (
+                        VideoSection::History,
+                        tr!("video.library.history"),
+                        IconName::History,
+                    ),
+                    (
+                        VideoSection::Folders,
+                        tr!("video.library.local-files"),
+                        IconName::Folder,
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(index, (section, label, glyph))| {
+                    let selected = self.video_library.section == section;
+                    crate::ui::design_system::controls::ControlVariant::TextAction
+                        .paint(
+                            button(("video-section", index), label, 12 + index as isize)
+                                .aria_toggled(if selected {
+                                    gpui::accesskit::Toggled::True
+                                } else {
+                                    gpui::accesskit::Toggled::False
+                                })
+                                .h(px(row_height))
+                                .flex_none()
+                                .gap(px(space::SM))
+                                .rounded(px(radius::CONTROL))
+                                .text_size(px(text::NAVIGATION))
+                                .when(compact, |link| {
+                                    link.justify_center().tooltip(guise::tooltip(label))
+                                })
+                                .when(!compact, |link| link.px(px(space::MD)))
+                                .child(Icon::new(glyph).pixel_size(px(18.)))
+                                .when(!compact, |link| link.child(label)),
+                            self.glass_controls(cx),
+                            Default::default(),
+                        )
+                        .when(selected, |link| {
+                            link.relative()
+                                .bg(rgb(if high_contrast {
+                                    tokens::contrast::SELECTED
+                                } else {
+                                    tokens::ACTIVE
+                                }))
+                                .child(crate::ui::components::fluid_selection_marker(high_contrast))
+                        })
+                        .on_activate(cx.listener(move |view, _, window, cx| {
+                            if view.music_page() != crate::ui::workspace::Page::Video {
+                                view.show_video_page(window, cx);
+                            }
+                            if view.video_library.section != section
+                                || view.video_library.title.is_some()
+                            {
+                                view.video_library.select_section(section, cx);
+                            }
+                        }))
+                }),
+            )
+    }
+
     fn video_library_header(&self, cx: &Context<Self>) -> Div {
         let library = &self.video_library;
         let detail = library.title.is_some();
@@ -452,36 +550,6 @@ impl MainView {
             || tr!("video.library.title").to_owned(),
             |detail| detail.name.clone(),
         );
-        let mut tabs = div().flex().flex_none().flex_wrap().gap(px(space::XS));
-        if !detail {
-            for (index, (section, label)) in [
-                (VideoSection::Overview, tr!("video.library.overview")),
-                (VideoSection::Movies, tr!("video.library.movies")),
-                (VideoSection::Series, tr!("video.library.series")),
-                (VideoSection::Continue, tr!("video.library.continue")),
-                (VideoSection::History, tr!("video.library.history")),
-                (VideoSection::Folders, tr!("video.library.local-files")),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let selected = library.section == section;
-                tabs = tabs.child(
-                    button(("video-section", index), label, 30 + index as isize)
-                        .h(px(tokens::size::SM))
-                        .px(px(space::SM))
-                        .rounded(px(radius::CONTROL))
-                        .text_size(px(text::BODY))
-                        .text_color(if selected { primary() } else { secondary() })
-                        .when(selected, |tab| tab.bg(rgb(tokens::ACTIVE)))
-                        .child(label)
-                        .on_activate(cx.listener(move |view, _, _, cx| {
-                            view.video_library.select_section(section, cx);
-                            view.load_video_library(cx);
-                        })),
-                );
-            }
-        }
         div()
             .flex_none()
             .flex()
@@ -528,7 +596,6 @@ impl MainView {
                             })),
                     ),
             )
-            .child(tabs)
             .when(library.busy || library.loading, |header| {
                 header.child(
                     div()
