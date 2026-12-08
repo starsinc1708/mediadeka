@@ -226,6 +226,25 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
   `docs/wave-f-postmerge`, `wave/integration-2026-12-07e`,
   `wave/integration-2026-12-07f`.
 
+### Состояние направлений волны G
+
+| Направление | Ветка | Tip | Состояние |
+| --- | --- | --- | --- |
+| Search TIM-181/79 | `task/TIM-181-search-fix`, `task/TIM-79-search-a11y` | `e0a07864`, `cf6d1e9d` | влито в волну (`0b672a7f`, `55ddb67d`); TIM-181 APPROVED, TIM-79 live-статус подтверждён |
+| Backup TIM-107/61 | `task/TIM-107-61-backup` | `186eeaa2` | принято с CHANGES_REQUESTED: regression-тест stale preview, диапазон 74–80, security-раздел, device_id |
+| Audio TIM-158 | `task/TIM-158-audio` | `ea9dc656` | исправлен пустой preamp и обрезка; OS-level drag 0→7 дБ; правки: тест через `read_profile`, запас 150% DPI |
+| Music TIM-60/68/69 | `task/TIM-60-68-69-music` | `09590d11` | матрица capabilities, глобальный переключатель, All; правки: History, docs, typeahead, likes |
+| Video TIM-80/95/110 | `task/TIM-80-95-110-video` | `aa6cc6b8` | fallback, постерный кэш, История/Локальные, компактная сетка; правки: прогресс, постер после скана, fallback, security |
+| Player TIM-96 | `task/TIM-96-video-player` | `995f22e9` | дорожки/субтитры/главы, next episode, hwdec, Ambilight, Continue Watching; на ревью |
+| TIM-141 | — | — | debug-замеры: 10k 23.6/19.9 мс, 100k 244/197 мс; release/50k/RAM впереди |
+
+- Все направления используют отдельные worktree/target; тяжёлые сборки
+  ограничены (`CARGO_BUILD_JOBS=2–4`). Полный локальный прогон и один PR волны —
+  после завершения приёмки; кроссплатформенный CI только на PR в `main`.
+- TIM-96 меняет `app2/src/ui/video.rs` и `storage.rs` (mod/re-export), видео-срез
+  TIM-80/95/110 — `ui/video/library.rs` и `storage/video_library.rs`; при
+  слиянии разрешать конфликты в пользу обоих наборов, не откатывая player.
+
 ## Реестр миграций
 
 - `MIGRATIONS` в `app2/src/storage.rs` содержит **68** записей; версия профиля —
