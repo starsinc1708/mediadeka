@@ -245,6 +245,22 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
   TIM-80/95/110 — `ui/video/library.rs` и `storage/video_library.rs`; при
   слиянии разрешать конфликты в пользу обоих наборов, не откатывая player.
 
+### Итог волны G
+
+- База `18716f8e`; все пять направлений влиты, итоговый merge `ab66fd9b`.
+  88 файлов, +9748/−644. Добавлена одна миграция — 68 (TIM-181). `Cargo.toml`,
+  `Cargo.lock`, `.github/workflows/`, `AGENTS.md`, `LEAD-PROTOCOL.md`,
+  `INDEX.md`, `GRAPH.md`, `SPEC.md` не менялись.
+- Полный локальный прогон (`D:\target\g-wave`, Rust 1.100.1, feature `capture`):
+  `cargo fmt --all -- --check` pass; `cargo clippy --all-targets --features
+  capture -- -D warnings` pass; `cargo test --features capture --lib` —
+  **1161 passed, 0 failed, 169 ignored**; `xtask quality --docs --comments` —
+  95 документов, граф согласован, новых комментариев нет; `--architecture
+  --legacy --gui --security` — pass (0 уязвимостей, разрешённые предупреждения).
+- Один PR волны в `main` запускает Windows/Linux/macOS CI. После merge —
+  snapshot в `dist/snapshot-<merge>`, smoke и Linear-фиксация; отдельный
+  postmerge docs-PR не создаётся.
+
 ## Реестр миграций
 
 - `MIGRATIONS` в `app2/src/storage.rs` содержит **68** записей; версия профиля —
