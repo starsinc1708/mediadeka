@@ -192,10 +192,16 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
   нужно переотправить, исходный текст утрачен на стороне записи.
 - TIM-181 после независимого ревью: добавлен композитный индекс
   `local_playlist_track_canonical(path, added, playlist_id, ordinal)`, иначе
-  выбор представителя на дублях шёл через temp B-tree (10k — 17 с). Добавлены
-  тесты на смену представителя через `added`, удаление неканонического дубля,
-  fixture версии 65 → 66 → 68 и прикладной `UPDATE … FROM temp.import_track`
-  при пересканировании папки.
+  выбор представителя на дублях шёл через temp B-tree (10k — 17 с). После
+  индекса 10k-тест — 0.9–1.1 с, lookup использует covering index без temp
+  B-tree; query plan test требует именно `local_playlist_track_canonical` и
+  отсутствие `TEMP B-TREE`. Добавлены тесты на смену представителя через
+  `added`, удаление неканонического дубля, fixture версии 65 → 66 → 68 и
+  прикладной `UPDATE … FROM temp.import_track` при пересканировании папки.
+  Миграция 68 ни разу не применялась к сохранённому профилю: default-профиль
+  `%LOCALAPPDATA%\Mediadeka\app2` имеет `user_version = 67`, тесты используют
+  temp-каталоги, поэтому индекс добавлен в ещё не выпущенную 68 без нарушения
+  append-only. Полный lib-набор — 1104 passed, 0 failed, 165 ignored.
 - TIM-79: вместо неработающего в закреплённой версии GPUI
   `aria-activedescendant` (фокус остаётся в поле, список — сосед) добавлен
   live-регион `Role::Status` `workspace-search-palette-status`, объявляющий
@@ -208,6 +214,14 @@ no-op; libmpv переоткрывает выход по `UPDATE_AUDIO` у `audi
   provider `pinned_object`, `interface_language`; history/локальные
   плейлисты/лайки/видео/очередь/Android вне MVP. Миграции 74–80. TIM-102
   заблокирован до повторного APPROVED; решение записано в TIM-61.
+- Backup & Sync (TIM-107, TIM-61): ветка `task/TIM-107-61-backup` (tip
+  `186eeaa2`) — GUI-приёмка `check-backup.ps1` на temp-профилях 1440×900 и
+  800×400: экспорт, занятость, preview/Merge, Replace с подтверждением и
+  отменой, повреждённый архив, отсутствие credentials, rollback. Найден и
+  исправлен stale preview после ошибки чтения. `storage::backup` — 26 passed,
+  `sync_local_transport` — 5 passed, fmt/clippy/docs gates pass. ADR-019 пакет
+  и дельта MAIN LEAD готовы, ADR остаётся proposed; TIM-102 ждёт повторного
+  APPROVED.
 - Удалены подтверждённо интегрированные ветки `docs/wave-e-postmerge`,
   `docs/wave-f-postmerge`, `wave/integration-2026-12-07e`,
   `wave/integration-2026-12-07f`.
