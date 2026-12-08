@@ -1043,6 +1043,7 @@ fn navigation_routes_round_trip_without_touching_music_routes() {
     let routes = [
         VideoRoute::Library(VideoSection::Overview),
         VideoRoute::Library(VideoSection::Continue),
+        VideoRoute::Library(VideoSection::History),
         VideoRoute::Movie(movie_id("movie")),
         VideoRoute::Series(series_id("series")),
         VideoRoute::Collection(CollectionId::stable(&["collection"])),
@@ -1080,6 +1081,60 @@ fn local_name_parsing_splits_movies_and_episodes() {
     assert_eq!(alternate.kind, TitleKind::Series);
     assert_eq!(alternate.title, "Dark");
     assert_eq!((alternate.season, alternate.episode), (Some(1), Some(4)));
+}
+
+#[test]
+fn local_name_parsing_uses_folder_fallback_without_inventing_metadata() {
+    let episode = parse_name_with_folders("S01E01.mkv", &["Северный ветер 2020", "Видео"]);
+    assert_eq!(episode.kind, TitleKind::Series);
+    assert_eq!(episode.title, "Северный ветер");
+    assert_eq!(episode.year, Some(2020));
+    assert_eq!((episode.season, episode.episode), (Some(1), Some(1)));
+
+    let movie = parse_name_with_folders("01", &["Дорога домой 2019"]);
+    assert_eq!(movie.kind, TitleKind::Movie);
+    assert_eq!(movie.title, "Дорога домой");
+    assert_eq!(movie.year, Some(2019));
+
+    let named = parse_name_with_folders("Дюна (2021)", &["Видео"]);
+    assert_eq!(named.title, "Дюна");
+    assert_eq!(named.year, Some(2021));
+
+    let generic = parse_name_with_folders("notes", &["Сезон 1", "Видео"]);
+    assert_eq!(generic.title, "notes");
+    assert_eq!(generic.year, None);
+}
+
+#[test]
+fn folder_scan_discovers_local_posters_and_caches_them_by_content() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    let show = library.path().join("Северный ветер 2020");
+    std::fs::create_dir_all(show.join("Сезон 1")).unwrap();
+    std::fs::write(show.join("Сезон 1").join("S01E01.mkv"), b"episode fixture").unwrap();
+    let poster = show.join("poster.png");
+    std::fs::write(&poster, b"fake poster bytes").unwrap();
+
+    let source = SourceId::stable(&["local"]);
+    let mut scan = scan_folder(&source, library.path()).unwrap();
+    assert_eq!(scan.files.len(), 1);
+    assert_eq!(scan.files[0].title, "Северный ветер");
+    assert_eq!(scan.files[0].year, Some(2020));
+    assert_eq!(scan.files[0].poster.as_deref(), Some(poster.as_path()));
+
+    let cache = profile.path().join("video-posters");
+    cache_posters(&mut scan, &cache).unwrap();
+    let uri = scan.files[0].poster_uri.clone().unwrap();
+    let key = uri.strip_prefix(POSTER_URI_PREFIX).unwrap();
+    let cached = cache.join(key);
+    assert_eq!(std::fs::read(&cached).unwrap(), b"fake poster bytes");
+    assert!(key.ends_with(".png"));
+
+    let removed = prune_posters(&cache, &[key.to_owned()]).unwrap();
+    assert_eq!(removed, 0);
+    let removed = prune_posters(&cache, &["other.png".to_owned()]).unwrap();
+    assert_eq!(removed, 1);
+    assert!(!cached.exists());
 }
 
 #[test]

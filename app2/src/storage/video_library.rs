@@ -1,13 +1,19 @@
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::video::{
-    EpisodeId, FolderScan, ScannedVideo, SeasonId, Source, SourceId, TitleId, TitleKind,
-    VideoAvailability, VideoId, now_ms,
+    EpisodeId, FolderScan, POSTER_URI_PREFIX, ScannedVideo, SeasonId, Source, SourceId, TitleId,
+    TitleKind, VideoAvailability, VideoId, now_ms,
 };
 
 use super::{Result, Store, StoreError};
+
+const HISTORY_LIMIT: i64 = 200;
+const POSTER_DIRECTORY: &str = "video-posters";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct VideoSourceRow {
@@ -16,6 +22,7 @@ pub(crate) struct VideoSourceRow {
     pub location: String,
     pub enabled: bool,
     pub indexed_at_ms: Option<u64>,
+    pub unreachable: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -84,6 +91,23 @@ pub(crate) struct ContinueRow {
     pub updated_at_ms: u64,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct VideoHistoryRow {
+    pub id: i64,
+    pub video: String,
+    pub title: TitleId,
+    pub title_name: String,
+    pub episode: Option<EpisodeId>,
+    pub episode_name: Option<String>,
+    pub season: Option<u16>,
+    pub number: Option<u16>,
+    pub poster_uri: Option<String>,
+    pub started_at_ms: u64,
+    pub position_ms: u64,
+    pub duration_ms: u64,
+    pub completed: bool,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct VideoScanOutcome {
     pub added: usize,
@@ -93,6 +117,33 @@ pub(crate) struct VideoScanOutcome {
 }
 
 impl Store {
+    fn poster_directory(&self) -> PathBuf {
+        self.directory().join(POSTER_DIRECTORY)
+    }
+
+    fn resolved_poster(&self, uri: Option<String>) -> Option<String> {
+        let uri = uri?;
+        let Some(key) = uri.strip_prefix(POSTER_URI_PREFIX) else {
+            return Some(uri);
+        };
+        let path = self.poster_directory().join(key);
+        path.is_file().then(|| path.to_string_lossy().into_owned())
+    }
+
+    pub(crate) fn video_poster_keys(&self) -> Result<Vec<String>> {
+        let connection = self.connect()?;
+        let mut statement = connection.prepare(
+            "SELECT poster_uri FROM video_title WHERE poster_uri LIKE 'video-poster://%'",
+        )?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|uri| uri.strip_prefix(POSTER_URI_PREFIX).map(str::to_owned))
+            .collect())
+    }
+
     pub(crate) fn upsert_video_source(&self, source: &Source) -> Result<SourceId> {
         let (provider, profile_id) = source.profile.as_ref().map_or((None, None), |profile| {
             (
@@ -132,8 +183,12 @@ impl Store {
     pub(crate) fn video_sources(&self) -> Result<Vec<VideoSourceRow>> {
         let connection = self.connect()?;
         let mut statement = connection.prepare(
-            "SELECT id, name, location, enabled, indexed_at_ms
-             FROM video_source ORDER BY name COLLATE NOCASE",
+            "SELECT s.id, s.name, s.location, s.enabled, s.indexed_at_ms,
+                    EXISTS(
+                        SELECT 1 FROM video_item i
+                        WHERE i.source_id = s.id AND i.availability = 'unreachable'
+                    )
+             FROM video_source s ORDER BY s.name COLLATE NOCASE",
         )?;
         let rows = statement
             .query_map([], |row| {
@@ -143,19 +198,23 @@ impl Store {
                     row.get::<_, String>(2)?,
                     row.get::<_, bool>(3)?,
                     row.get::<_, Option<i64>>(4)?,
+                    row.get::<_, bool>(5)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows.into_iter()
-            .map(|(id, name, location, enabled, indexed_at_ms)| {
-                Ok(VideoSourceRow {
-                    id: SourceId::parse(id).map_err(|_| StoreError::InvalidData)?,
-                    name,
-                    location,
-                    enabled,
-                    indexed_at_ms: indexed_at_ms.and_then(|value| u64::try_from(value).ok()),
-                })
-            })
+            .map(
+                |(id, name, location, enabled, indexed_at_ms, unreachable)| {
+                    Ok(VideoSourceRow {
+                        id: SourceId::parse(id).map_err(|_| StoreError::InvalidData)?,
+                        name,
+                        location,
+                        enabled,
+                        indexed_at_ms: indexed_at_ms.and_then(|value| u64::try_from(value).ok()),
+                        unreachable,
+                    })
+                },
+            )
             .collect()
     }
 
@@ -187,7 +246,7 @@ impl Store {
                     kind,
                     name,
                     year: year.and_then(|value| u16::try_from(value).ok()),
-                    poster_uri,
+                    poster_uri: self.resolved_poster(poster_uri),
                 })
             })
             .collect()
@@ -204,6 +263,7 @@ impl Store {
                     s.number, e.number, t.poster_uri, p.position_ms, p.duration_ms,
                     p.updated_at_ms
              FROM video_playback_state p
+             JOIN video_item i ON i.id = p.video_id AND i.availability = 'available'
              JOIN video_title t ON t.id = p.title_id
              LEFT JOIN video_episode e ON e.id = p.episode_id
              LEFT JOIN video_season s ON s.id = e.season_id
@@ -281,13 +341,75 @@ impl Store {
                 episode_name: row.4,
                 season: row.5.and_then(|value| u16::try_from(value).ok()),
                 number: row.6.and_then(|value| u16::try_from(value).ok()),
-                poster_uri: row.7,
+                poster_uri: self.resolved_poster(row.7),
                 position_ms: u64::try_from(row.8).map_err(|_| StoreError::InvalidData)?,
                 duration_ms: u64::try_from(row.9).map_err(|_| StoreError::InvalidData)?,
                 updated_at_ms: u64::try_from(row.10).map_err(|_| StoreError::InvalidData)?,
             });
         }
         Ok(entries)
+    }
+
+    pub(crate) fn video_history(
+        &self,
+        provider: &str,
+        profile_id: &str,
+    ) -> Result<Vec<VideoHistoryRow>> {
+        let connection = self.connect()?;
+        let mut statement = connection.prepare(
+            "SELECT w.id, w.video_id, w.title_id, t.name, w.episode_id, e.name,
+                    s.number, e.number, t.poster_uri, w.started_at_ms, w.position_ms,
+                    w.duration_ms, w.completed
+             FROM video_watch_event w
+             JOIN video_title t ON t.id = w.title_id
+             LEFT JOIN video_episode e ON e.id = w.episode_id
+             LEFT JOIN video_season s ON s.id = e.season_id
+             WHERE w.provider = ?1 AND w.profile_id = ?2
+             ORDER BY w.started_at_ms DESC, w.id DESC
+             LIMIT ?3",
+        )?;
+        let rows = statement
+            .query_map(params![provider, profile_id, HISTORY_LIMIT], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, Option<i64>>(6)?,
+                    row.get::<_, Option<i64>>(7)?,
+                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, i64>(9)?,
+                    row.get::<_, i64>(10)?,
+                    row.get::<_, i64>(11)?,
+                    row.get::<_, bool>(12)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(VideoHistoryRow {
+                    id: row.0,
+                    video: row.1,
+                    title: TitleId::parse(row.2).map_err(|_| StoreError::InvalidData)?,
+                    title_name: row.3,
+                    episode: row
+                        .4
+                        .map(EpisodeId::parse)
+                        .transpose()
+                        .map_err(|_| StoreError::InvalidData)?,
+                    episode_name: row.5,
+                    season: row.6.and_then(|value| u16::try_from(value).ok()),
+                    number: row.7.and_then(|value| u16::try_from(value).ok()),
+                    poster_uri: self.resolved_poster(row.8),
+                    started_at_ms: u64::try_from(row.9).map_err(|_| StoreError::InvalidData)?,
+                    position_ms: u64::try_from(row.10).map_err(|_| StoreError::InvalidData)?,
+                    duration_ms: u64::try_from(row.11).map_err(|_| StoreError::InvalidData)?,
+                    completed: row.12,
+                })
+            })
+            .collect()
     }
 
     pub(crate) fn video_detail(
@@ -324,7 +446,7 @@ impl Store {
             name,
             year: year.and_then(|value| u16::try_from(value).ok()),
             overview,
-            poster_uri,
+            poster_uri: self.resolved_poster(poster_uri),
             backdrop_uri,
             seasons: Vec::new(),
             videos: Vec::new(),
@@ -374,7 +496,7 @@ impl Store {
             .map(|file| file.locator.clone())
             .collect::<HashSet<_>>();
         let mut outcome = VideoScanOutcome::default();
-        let mut titles = HashSet::new();
+        let mut titles = HashMap::new();
         for file in &scan.files {
             let unchanged = existing.get(&file.locator).is_some_and(|row| {
                 row.0 == file.size_bytes
@@ -402,12 +524,31 @@ impl Store {
             )?;
             outcome.missing += 1;
         }
+        migrate_missing_progress(&transaction, source)?;
         transaction.execute(
             "UPDATE video_source SET indexed_at_ms = ?2 WHERE id = ?1",
             params![source.as_str(), now_ms() as i64],
         )?;
         transaction.commit()?;
         Ok(outcome)
+    }
+
+    pub(crate) fn mark_video_source_unreachable(&self, source: &SourceId) -> Result<bool> {
+        let connection = self.connect()?;
+        let present: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM video_source WHERE id = ?1)",
+            [source.as_str()],
+            |row| row.get(0),
+        )?;
+        if !present {
+            return Ok(false);
+        }
+        connection.execute(
+            "UPDATE video_item SET availability = 'unreachable', updated_at_ms = ?2
+             WHERE source_id = ?1 AND availability = 'available'",
+            params![source.as_str(), now_ms() as i64],
+        )?;
+        Ok(true)
     }
 }
 
@@ -504,6 +645,48 @@ fn season_episodes(
     Ok(episodes)
 }
 
+fn migrate_missing_progress(transaction: &Transaction<'_>, source: &SourceId) -> Result<()> {
+    let mut statement = transaction.prepare(
+        "SELECT id, title_id, episode_id FROM video_item
+         WHERE source_id = ?1 AND availability = 'missing'
+         ORDER BY updated_at_ms DESC, id",
+    )?;
+    let missing = statement
+        .query_map([source.as_str()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(statement);
+    for (old, title, episode) in missing {
+        let target = transaction
+            .query_row(
+                "SELECT id FROM video_item
+                 WHERE source_id = ?1 AND availability = 'available'
+                   AND title_id = ?2 AND episode_id IS ?3
+                 ORDER BY id LIMIT 1",
+                params![source.as_str(), title, episode],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        let Some(target) = target else {
+            continue;
+        };
+        transaction.execute(
+            "UPDATE OR IGNORE video_playback_state SET video_id = ?2 WHERE video_id = ?1",
+            params![old, target],
+        )?;
+        transaction.execute(
+            "DELETE FROM video_playback_state WHERE video_id = ?1",
+            [old],
+        )?;
+    }
+    Ok(())
+}
+
 fn existing_items(
     transaction: &Transaction<'_>,
     source: &SourceId,
@@ -545,20 +728,43 @@ fn upsert_video(
     transaction: &Transaction<'_>,
     source: &SourceId,
     file: &ScannedVideo,
-    titles: &mut HashSet<TitleId>,
+    titles: &mut HashMap<TitleId, bool>,
 ) -> Result<()> {
     let now = now_ms() as i64;
-    if titles.insert(file.title_id.clone()) {
+    let first = !titles.contains_key(&file.title_id);
+    if first {
+        titles.insert(file.title_id.clone(), file.poster_uri.is_some());
+    }
+    let poster = if first {
+        true
+    } else if file.poster_uri.is_some() && !titles[&file.title_id] {
+        titles.insert(file.title_id.clone(), true);
+        true
+    } else {
+        false
+    };
+    if poster {
         transaction.execute(
-            "INSERT INTO video_title (id, kind, name, year, added_at_ms, updated_at_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+            "INSERT INTO video_title
+                (id, kind, name, year, poster_uri, added_at_ms, updated_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
              ON CONFLICT(id) DO UPDATE SET
-                name = excluded.name, year = excluded.year, updated_at_ms = excluded.updated_at_ms",
+                name = excluded.name,
+                year = excluded.year,
+                poster_uri = CASE
+                    WHEN excluded.poster_uri IS NULL THEN video_title.poster_uri
+                    WHEN video_title.poster_uri IS NULL
+                      OR video_title.poster_uri LIKE 'video-poster://%'
+                    THEN excluded.poster_uri
+                    ELSE video_title.poster_uri
+                END,
+                updated_at_ms = excluded.updated_at_ms",
             params![
                 file.title_id.as_str(),
                 file.kind.as_str(),
                 file.title,
                 file.year.map(i64::from),
+                file.poster_uri,
                 now,
             ],
         )?;
@@ -612,4 +818,209 @@ fn upsert_video(
         ],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use rusqlite::params;
+
+    use super::*;
+    use crate::video::{Source, scan_folder};
+
+    fn index_folder(profile: &Path, root: &Path) -> (Store, SourceId) {
+        let source = Source::local_folder(SourceId::stable(&["local"]), root, "Library").unwrap();
+        let store = Store::open(profile).unwrap();
+        let id = store.upsert_video_source(&source).unwrap();
+        let scan = scan_folder(&id, root).unwrap();
+        store.apply_video_scan(&id, &scan).unwrap();
+        (store, id)
+    }
+
+    #[test]
+    fn catalog_survives_move_delete_and_reopen_with_progress() {
+        let profile = tempfile::tempdir().unwrap();
+        let library = tempfile::tempdir().unwrap();
+        let series = library.path().join("Северный ветер 2020");
+        fs::create_dir_all(&series).unwrap();
+        let episode = series.join("S01E01.mkv");
+        let movie = library.path().join("Дорога домой 2019.mkv");
+        fs::write(&episode, b"episode").unwrap();
+        fs::write(&movie, b"movie").unwrap();
+
+        let (store, id) = index_folder(profile.path(), library.path());
+        let scan = scan_folder(&id, library.path()).unwrap();
+        let episode_file = scan
+            .files
+            .iter()
+            .find(|file| file.episode.is_some())
+            .unwrap();
+        let movie_file = scan
+            .files
+            .iter()
+            .find(|file| file.episode.is_none())
+            .unwrap();
+        store
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO video_playback_state
+                    (video_id, title_id, episode_id, position_ms, duration_ms, completed,
+                     updated_at_ms)
+                 VALUES (?1, ?2, ?3, 42000, 2400000, 0, 10)",
+                params![
+                    episode_file.id.as_str(),
+                    episode_file.title_id.as_str(),
+                    episode_file.episode_id.as_ref().unwrap().as_str()
+                ],
+            )
+            .unwrap();
+        store
+            .save_video_position(movie_file.resume_key.as_bytes(), 9_000)
+            .unwrap();
+
+        let moved = series.join("Сезон 1");
+        fs::create_dir_all(&moved).unwrap();
+        fs::rename(&episode, moved.join("S01E01.mkv")).unwrap();
+        fs::remove_file(&movie).unwrap();
+
+        let scan = scan_folder(&id, library.path()).unwrap();
+        let outcome = store.apply_video_scan(&id, &scan).unwrap();
+        assert_eq!(outcome.added, 1);
+        assert_eq!(outcome.missing, 2);
+
+        let series_rows = store.video_titles(TitleKind::Series).unwrap();
+        assert_eq!(series_rows.len(), 1);
+        let detail = store
+            .video_detail(&series_rows[0].id, "", "")
+            .unwrap()
+            .unwrap();
+        let episode = &detail.seasons[0].episodes[0];
+        assert_eq!(episode.position_ms, 42_000);
+        assert!(
+            episode
+                .locator
+                .as_deref()
+                .is_some_and(|locator| locator.ends_with("S01E01.mkv"))
+        );
+        assert!(store.video_titles(TitleKind::Movie).unwrap().is_empty());
+        let continuing = store.video_continue("", "").unwrap();
+        assert_eq!(continuing.len(), 1);
+        assert_eq!(continuing[0].position_ms, 42_000);
+
+        let reopened = Store::open(profile.path()).unwrap();
+        let series_rows = reopened.video_titles(TitleKind::Series).unwrap();
+        assert_eq!(series_rows.len(), 1);
+        let detail = reopened
+            .video_detail(&series_rows[0].id, "", "")
+            .unwrap()
+            .unwrap();
+        assert_eq!(detail.seasons[0].episodes[0].position_ms, 42_000);
+        assert!(reopened.video_titles(TitleKind::Movie).unwrap().is_empty());
+    }
+
+    #[test]
+    fn unavailable_source_marks_items_unreachable_and_recovers() {
+        let profile = tempfile::tempdir().unwrap();
+        let library = tempfile::tempdir().unwrap();
+        let root = library.path().join("media");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("Дорога домой 2019.mkv"), b"movie").unwrap();
+        let (store, id) = index_folder(profile.path(), &root);
+        let movie = store.video_titles(TitleKind::Movie).unwrap()[0].id.clone();
+
+        let offline = library.path().join("media-offline");
+        fs::rename(&root, &offline).unwrap();
+        let error = scan_folder(&id, &root).unwrap_err();
+        assert!(error.is_root_unavailable());
+        assert!(store.mark_video_source_unreachable(&id).unwrap());
+        assert!(store.video_titles(TitleKind::Movie).unwrap().is_empty());
+        let sources = store.video_sources().unwrap();
+        assert_eq!(sources.len(), 1);
+        assert!(sources[0].unreachable);
+        assert!(store.video_continue("", "").unwrap().is_empty());
+
+        let reopened = Store::open(profile.path()).unwrap();
+        assert!(reopened.video_titles(TitleKind::Movie).unwrap().is_empty());
+
+        fs::rename(&offline, &root).unwrap();
+        let scan = scan_folder(&id, &root).unwrap();
+        reopened.apply_video_scan(&id, &scan).unwrap();
+        let movies = reopened.video_titles(TitleKind::Movie).unwrap();
+        assert_eq!(movies.len(), 1);
+        assert_eq!(movies[0].id, movie);
+        assert!(!reopened.video_sources().unwrap()[0].unreachable);
+    }
+
+    #[test]
+    fn local_poster_cache_is_resolved_after_reopen_and_original_removal() {
+        let profile = tempfile::tempdir().unwrap();
+        let library = tempfile::tempdir().unwrap();
+        fs::write(library.path().join("Дюна (2021).mkv"), b"movie").unwrap();
+        let original = library.path().join("poster.jpg");
+        fs::write(&original, b"poster bytes").unwrap();
+        let source =
+            Source::local_folder(SourceId::stable(&["local"]), library.path(), "Library").unwrap();
+        let store = Store::open(profile.path()).unwrap();
+        let id = store.upsert_video_source(&source).unwrap();
+        let mut scan = scan_folder(&id, library.path()).unwrap();
+        crate::video::cache_posters(&mut scan, &profile.path().join("video-posters")).unwrap();
+        store.apply_video_scan(&id, &scan).unwrap();
+
+        let movies = store.video_titles(TitleKind::Movie).unwrap();
+        let poster = movies[0].poster_uri.clone().unwrap();
+        assert!(poster.ends_with(".jpg"));
+        assert!(Path::new(&poster).is_file());
+        assert_eq!(store.video_poster_keys().unwrap().len(), 1);
+
+        fs::remove_file(&original).unwrap();
+        let reopened = Store::open(profile.path()).unwrap();
+        let poster = reopened.video_titles(TitleKind::Movie).unwrap()[0]
+            .poster_uri
+            .clone()
+            .unwrap();
+        assert!(Path::new(&poster).is_file());
+    }
+
+    #[test]
+    fn watch_history_is_profile_scoped_and_ordered() {
+        let profile = tempfile::tempdir().unwrap();
+        let library = tempfile::tempdir().unwrap();
+        fs::write(library.path().join("Дюна (2021).mkv"), b"movie").unwrap();
+        let (store, id) = index_folder(profile.path(), library.path());
+        let scan = scan_folder(&id, library.path()).unwrap();
+        let file = &scan.files[0];
+        let connection = store.connect().unwrap();
+        for (provider, profile_id, started) in [
+            ("", "", 10_i64),
+            ("jellyfin", "viewer", 20),
+            ("jellyfin", "viewer", 30),
+        ] {
+            connection
+                .execute(
+                    "INSERT INTO video_watch_event
+                        (provider, profile_id, video_id, title_id, started_at_ms, ended_at_ms,
+                         position_ms, duration_ms, completed)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 100, 1000, 0)",
+                    params![
+                        provider,
+                        profile_id,
+                        file.id.as_str(),
+                        file.title_id.as_str(),
+                        started,
+                        started + 5
+                    ],
+                )
+                .unwrap();
+        }
+        let guest = store.video_history("", "").unwrap();
+        assert_eq!(guest.len(), 1);
+        assert_eq!(guest[0].started_at_ms, 10);
+        let account = store.video_history("jellyfin", "viewer").unwrap();
+        assert_eq!(account.len(), 2);
+        assert_eq!(account[0].started_at_ms, 30);
+        assert_eq!(account[1].started_at_ms, 20);
+    }
 }
