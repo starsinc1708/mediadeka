@@ -50,9 +50,12 @@ DPI, состояния, кадры и деревья доступности н�
   provenance) остаётся в TIM-62.
 - Существующие сценарии `--home`, `--shell`, `--library-stage4`,
   `--music-pages` подтверждают только те состояния, которые проверяют.
-- Глобальная точка входа `Ctrl+Shift+S`, кнопка `Пространство` в панели
-  инструментов и восстановление прокрутки по `SpaceKey` проверены модульными
-  тестами (`the_global_space_action_opens_the_library_switcher`,
+- Глобальная точка входа `Ctrl+Shift+S`/`OpenSpaceSwitcher`, кнопка
+  `Пространство` в панели инструментов, фокус фильтра History и восстановление
+  прокрутки по `SpaceKey` проверены модульными тестами
+  (`the_global_space_action_opens_the_library_switcher`,
+  `the_toolbar_space_button_focuses_the_history_filter`,
+  `the_space_menu_handles_home_end_and_down_keys`,
   `switching_space_restores_the_previous_scroll_position`); нативные кадры для
   них остаются `NOT VERIFIED`.
 - Каталог `app2/target/acceptance/` в Git не входит; пути ниже — локальные

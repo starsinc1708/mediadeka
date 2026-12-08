@@ -208,13 +208,21 @@ impl ProviderId {
 
 `ProviderCapabilities` — декларативная матрица возможностей адаптера в
 `app2/src/model/provider.rs`. Она является единственным источником истины для
-статических возможностей площадки: `SpaceCapabilities`, `Session::Capabilities`
-и UI-гейты читают её поля. Отдельные функции `recommendations::radio::has_track_radio`,
+перечисленных ниже гейтов: `SpaceCapabilities` и `Session::Capabilities`
+выводятся из неё, а функции `recommendations::radio::has_track_radio`,
 `likes::supports_like_write`, `playlist_edit::supports_append`,
-`downloads::PROVIDERS` и `music::station` делегируют в матрицу; совпадения по
-имени сервиса в интерфейсе не используются. `SpaceCapabilities` по-прежнему не
-сохраняется и вычисляется из матрицы и действующих гейтов сеанса; сохранённые
-`Capabilities` в `account` описывают только вход и профиль.
+`downloads::providers()` и `music::station` делегируют в матрицу. Часть полей
+(`search`, `collections`, `like_read`, `server_history`, `scrobble`) —
+декларативные метаданные: они описывают фактическую возможность адаптера, но
+не управляют отдельным UI-гейтом. `guest_home` подключён к выбору гостевой
+витрины, `recommendations` — к режиму «Для вас», `station` — к станциям.
+Точечные перечисления площадок остаются там, где важен не флаг, а конкретный
+адаптер: подписи и порядок полок (`ui/home/content/shelf.rs`) и распознавание
+персональных миксов (`providers::personal_mix`). Поэтому новая площадка
+по-прежнему требует адаптера и этих презентационных правок, а не только строки
+матрицы. `SpaceCapabilities` не сохраняется и вычисляется из матрицы и
+действующих гейтов сеанса; сохранённые `Capabilities` в `account` описывают
+только вход и профиль.
 
 ## Capabilities
 
@@ -230,9 +238,10 @@ impl ProviderId {
 
 Матрица `ProviderCapabilities` также объявляет `search`, `collections`,
 `station`, `recommendations`, `like_read`, `server_history`, `scrobble` и
-`guest_home`. UI использует эти поля вместо перечисления площадок: режим
-«Для вас» доступен при `recommendations`, сервисная главная — при `home`,
-станции — при `station`, гостевая витрина — при `guest_home`.
+`guest_home`. Из них гейтами сейчас являются `recommendations` (режим «Для
+вас»), `station` (станции) и `guest_home` (гостевая витрина). Остальные поля —
+декларативные метаданные адаптера; они не скрывают экраны и не заменяют
+проверки конкретного действия.
 
 Правила:
 
@@ -240,9 +249,11 @@ impl ProviderId {
   Возможность, не подтверждённая кодом, остаётся `Unknown`, а не `Yes`. Гость
   получает `Unknown` для `track_radio`: гостевой главной достаточно
   подтверждённой домашней ленты, отдельного гостевого радио в коде нет.
-- `scrobble` объявлен `false` для всех встроенных площадок: вызовов скробблинга
-  в коде нет. `server_history` отмечает чтение серверных полок истории
-  (YouTube Music, SoundCloud), а не отдельный маршрут журнала.
+- `scrobble` объявлен `false` для всех встроенных адаптеров: provider-native
+  скробблинга в них нет. Last.fm и ListenBrainz работают отдельно в
+  `integrations/scrobble.rs` и `submission.rs` и в эту матрицу не входят.
+  `server_history` отмечает чтение серверных полок истории (YouTube Music,
+  SoundCloud), а не отдельный маршрут журнала.
 - Фактическая доступность уточняется в момент действия: `writable` проверяет
   владельца и права плейлиста, `StreamOffer` — конкретный трек. Эти проверки не
   заменяются флагом пространства.
@@ -315,6 +326,9 @@ impl ProviderId {
   строки по подтверждённой идентичности: общий трек двух профилей показывается
   один раз, а профильные площадки Jellyfin/OpenSubsonic не смешиваются.
   Отдельных копий таблиц, индексов или журналов на пространство не создаётся.
+- Сводка медиатеки хранит `scope_counts` по `(provider, profile)` и отдельный
+  `visible_providers`, который считает площадки, а не профили. Во вкладке это
+  подпись «N площадок»; профильная детализация доступна в переключателе.
 - Последний выбранный источник хранится отдельно в `space_selection` одной
   строкой по тем же CHECK-правилам, что `space_view`. Выбор сохраняется при
   смене источника и в общем пути сохранения `Route` при закрытии приложения,
@@ -647,12 +661,17 @@ flowchart LR
 `ui::music::collections::views::tests::switching_library_space_keeps_current_track_and_queue`,
 `ui::music::collections::views::tests::switching_space_restores_the_previous_scroll_position`,
 `ui::music::collections::views::tests::the_global_space_action_opens_the_library_switcher`,
+`ui::music::collections::views::tests::the_space_action_does_not_navigate_while_disconnecting`,
+`ui::music::collections::views::tests::the_toolbar_space_button_focuses_the_history_filter`,
+`ui::music::collections::views::tests::the_space_menu_handles_home_end_and_down_keys`,
 `ui::music::collections::views::tests::a_restored_space_selection_opens_the_last_library_source_once`,
 `ui::music::collections::views::tests::library_updates_from_an_unknown_profile_are_ignored`,
 `ui::music::collections::filters::tests::the_all_space_uses_the_total_not_the_local_count`,
 `music::library::tests::all_space_keeps_two_profiles_of_one_provider_apart`,
 `music::library::tests::all_space_shows_a_shared_track_once_with_both_profiles`,
-`model::provider::tests::declared_capabilities_match_the_gated_matrix` и
+`model::provider::tests::declared_capabilities_match_the_gated_matrix`,
+`providers::downloads::tests::download_providers_keep_the_product_order`,
+`ui::components::overlay::tests::menu_typeahead_matches_a_profile_segment` и
 `ui::components::overlay::tests::menu_typeahead_skips_disabled_rows_and_wraps`.
 `ui::history::space_filter_tests` проверяет журнал по пространству. Очистка
 `space_view` при отключении профиля покрыта

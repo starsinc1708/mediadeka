@@ -924,6 +924,16 @@ impl Select {
         self.cursor.is_some()
     }
 
+    #[cfg(test)]
+    pub(in crate::ui) fn cursor_for_test(&self) -> Option<usize> {
+        self.cursor
+    }
+
+    #[cfg(test)]
+    pub(in crate::ui) fn menu_focus_for_test(&self) -> &FocusHandle {
+        &self.menu
+    }
+
     pub(in crate::ui) fn close(&mut self, window: &mut Window, cx: &mut App) -> bool {
         if self.cursor.take().is_some() {
             if let Some(origin) = self.return_focus.take() {
@@ -1212,7 +1222,12 @@ fn typeahead_enabled(
     let start = current.min(count - 1);
     for step in 1..=count {
         let index = (start + step) % count;
-        if enabled[index] && labels[index].to_lowercase().starts_with(typed) {
+        if enabled[index]
+            && labels[index]
+                .to_lowercase()
+                .split(" · ")
+                .any(|segment| segment.trim_start().starts_with(typed))
+        {
             return Some(index);
         }
     }
@@ -1253,6 +1268,23 @@ mod tests {
         assert_eq!(typeahead_enabled(&labels, &enabled, 1, "y"), None);
         assert_eq!(typeahead_enabled(&labels, &enabled, 1, "l"), Some(3));
         assert_eq!(typeahead_enabled(&labels, &enabled, 3, "a"), Some(0));
+    }
+
+    #[test]
+    fn menu_typeahead_matches_a_profile_segment() {
+        let labels = [
+            "Spotify · main · 10",
+            "Spotify · work · 4",
+            "Yandex Music · day · 8",
+            "Local · 2",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let enabled = [true, true, true, true];
+        assert_eq!(typeahead_enabled(&labels, &enabled, 3, "m"), Some(0));
+        assert_eq!(typeahead_enabled(&labels, &enabled, 0, "w"), Some(1));
+        assert_eq!(typeahead_enabled(&labels, &enabled, 1, "d"), Some(2));
+        assert_eq!(typeahead_enabled(&labels, &enabled, 2, "l"), Some(3));
     }
 
     #[test]

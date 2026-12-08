@@ -62,7 +62,9 @@ impl MainView {
                             home.accounts
                                 .iter()
                                 .map(|account| account.provider)
-                                .filter(|provider| *provider != ProviderId::OpenSubsonic)
+                                .filter(|provider| {
+                                    crate::music::likes::supports_like_write(*provider)
+                                })
                                 .map(Some),
                         )
                         .enumerate()
@@ -72,7 +74,7 @@ impl MainView {
                             let has_other_active = self.likes.defaults.iter().any(|other| {
                                 *other != provider
                                     && other.is_none_or(|id| {
-                                        id != ProviderId::OpenSubsonic
+                                        crate::music::likes::supports_like_write(id)
                                             && home
                                                 .accounts
                                                 .iter()

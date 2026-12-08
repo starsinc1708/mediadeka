@@ -125,8 +125,9 @@ used_by: []
 - Профили Jellyfin и OpenSubsonic ограничены сервером: ID включает адрес
   сервера и пользователя. Это же правило действует для доменных ссылок.
 - Аккаунтов может быть несколько. Главная строит источники как все аккаунты
-  плюс гостевой YouTube Music (`app2/src/ui/home/feeds.rs`). Чип площадки
-  фильтрует полки, а не переключает оболочку.
+  плюс гостевую витрину площадки с `guest_home` (сейчас YouTube Music,
+  `app2/src/ui/home/feeds.rs`). Чип площадки фильтрует полки, а не переключает
+  оболочку.
 - `Capabilities { home, profile_selection, device_code }` в
   `app2/src/providers.rs` описывает только вход и профиль. Статические
   возможности адаптера объявлены декларативно в
@@ -135,14 +136,21 @@ used_by: []
   `like_write`, `playlist_append`, `original_download`, `server_history`,
   `scrobble`, `guest_home`, `profile_selection`, `device_code`. Гейты
   `playlist_edit::supports_append`, `recommendations::radio::has_track_radio`,
-  `likes::supports_like_write`, `downloads::PROVIDERS`, `music::station` и
-  режим «Для вас» читают эту матрицу, поэтому UI не перечисляет площадки по
-  имени. Добавление площадки — новая строка матрицы и адаптер, без правок
-  экранов.
+  `likes::supports_like_write`, `downloads::providers()`, `music::station` и
+  режим «Для вас» читают матрицу. `search`, `collections`, `like_read`,
+  `server_history` и `scrobble` остаются декларативными метаданными, а не
+  отдельными гейтами UI.
+- Точечные перечисления площадок сохраняются в презентационных местах:
+  подписи и порядок полок (`ui/home/content/shelf.rs`), распознавание
+  персональных миксов (`providers::personal_mix`) и продуктовый порядок
+  загрузок (`downloads::DOWNLOAD_ORDER`). Поэтому новая площадка требует
+  адаптера и этих правок, а не только новой строки матрицы.
 - Матрица не заменяет проверку действия: `writable`, `StreamOffer` и права
   конкретного плейлиста проверяются отдельно. `scrobble = false` для всех
-  встроенных адаптеров: вызовов скробблинга в коде нет. `server_history`
-  отмечает серверные полки истории, а не отдельный маршрут.
+  встроенных адаптеров: provider-native скробблинга нет; Last.fm и
+  ListenBrainz работают отдельно в `integrations/scrobble.rs` и
+  `submission.rs` и в матрицу не входят. `server_history` отмечает серверные
+  полки истории, а не отдельный маршрут.
 - Маршрутные фильтры хранятся в `LibraryLocation` (`app2/src/ui/workspace/routes.rs`):
   `query`, `sources: Vec<Scope>`, `sort`, `downloaded`, `group`. `Scope` — это
   `Local` либо `Provider { provider, profile }`. Состояние входит в `PageState`

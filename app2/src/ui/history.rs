@@ -713,6 +713,7 @@ pub(super) struct HistoryUi {
     /// A restored position waits here until the rows have data.
     pending: Option<ListOffset>,
     space: Option<Scope>,
+    space_focus: Option<FocusHandle>,
     generation: u64,
     read: u64,
     pub(super) collections: Vec<CollectionRecord>,
@@ -721,6 +722,17 @@ pub(super) struct HistoryUi {
 }
 
 impl HistoryUi {
+    pub(super) fn new(cx: &mut Context<MainView>) -> Self {
+        Self {
+            space_focus: Some(
+                cx.focus_handle()
+                    .tab_index(fluid::SPACE_FILTER_ORDER)
+                    .tab_stop(true),
+            ),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn is_writing(&self) -> bool {
         self.journal.is_writing()
     }
@@ -738,6 +750,7 @@ impl Default for HistoryUi {
             loaded: false,
             pending: None,
             space: None,
+            space_focus: None,
             generation: 0,
             read: 0,
             collections: Vec::new(),
@@ -928,6 +941,22 @@ impl MainView {
                 })
             }
         }
+    }
+
+    pub(in crate::ui) fn focus_history_space_filter(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(focus) = &self.history.space_focus {
+            window.focus(focus, cx);
+        }
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(in crate::ui) fn history_space_focus(&self) -> Option<&FocusHandle> {
+        self.history.space_focus.as_ref()
     }
 
     pub(in crate::ui) fn change_history_space(

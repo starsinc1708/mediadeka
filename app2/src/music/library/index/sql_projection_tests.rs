@@ -87,7 +87,7 @@ fn assert_equal_queries(index: &LibraryIndex, queries: &[Query<'_>]) {
                     ((provider.to_owned(), profile.to_owned()), count)
                 })
                 .collect(),
-            visible_sources: expected.visible_sources,
+            visible_providers: expected.visible_providers,
             downloaded: expected.downloaded,
             first_added: expected.first_added,
         };

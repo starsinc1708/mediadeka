@@ -641,7 +641,7 @@ impl MainView {
             music: MusicUi::new(cx),
             station: station::StationUi::default(),
             autoplay: autoplay::AutoplayUi::default(),
-            history: HistoryUi::default(),
+            history: HistoryUi::new(cx),
             panel: RightPanel::new(window, cx),
             lyrics,
             listening: Listening::new(cx),

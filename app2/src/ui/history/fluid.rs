@@ -18,7 +18,7 @@ use crate::{
 
 use super::{Activate, HEADER_ITEMS, HistoryRow, MainView, Page, button};
 
-const SPACE_FILTER_ORDER: isize = 60;
+pub(super) const SPACE_FILTER_ORDER: isize = 60;
 
 #[derive(Clone, Copy)]
 pub(super) struct RowStyle {
@@ -201,6 +201,7 @@ impl MainView {
             .gap(px(4.));
         for (index, scope) in scopes.into_iter().enumerate() {
             let active = selected == scope;
+            let is_all = scope.is_none();
             let id = match &scope {
                 None => "history-space-all".to_owned(),
                 Some(Scope::Local) => "history-space-local".to_owned(),
@@ -210,7 +211,7 @@ impl MainView {
             };
             let label = history_scope_label(scope.as_ref());
             let target = scope;
-            let choice = button(id, label.clone(), SPACE_FILTER_ORDER + index as isize)
+            let mut choice = button(id, label.clone(), SPACE_FILTER_ORDER + index as isize)
                 .role(Role::CheckBox)
                 .aria_toggled(Toggled::from(active))
                 .h(px(24.))
@@ -219,6 +220,9 @@ impl MainView {
                 .rounded(px(6.))
                 .text_size(px(11.))
                 .font_weight(FontWeight::MEDIUM);
+            if is_all && let Some(focus) = &self.history.space_focus {
+                choice = choice.track_focus(focus);
+            }
             row = row.child(
                 controls
                     .paint(choice, if active { Tone::Selected } else { Tone::Quiet })

@@ -113,32 +113,41 @@ impl MainView {
 
     fn global_space_button(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let page = self.music_page();
-        if page == Page::Home || page.library_tab().is_some() {
+        if self.is_settings_login()
+            || self.disconnecting()
+            || page == Page::Home
+            || page.library_tab().is_some()
+        {
             return None;
         }
         Some(
-            control(
-                "open-space-switcher",
-                crate::tr!("space.label"),
-                IconName::Library,
-                10,
-                true,
-                false,
-                false,
-            )
-            .size(Size::Md)
-            .radius(Size::Sm)
-            .variant(Variant::Subtle)
-            .color(secondary())
-            .pixel_size(px(size::SM))
-            .glyph_size(px(18.))
-            .surface_style(
-                ControlVariant::GhostIcon.surface(self.glass_controls(cx), ControlState::default()),
-            )
-            .on_click(cx.listener(|view, _, window, cx| {
-                view.open_space_switcher(window, cx);
-            }))
-            .into_any_element(),
+            div()
+                .debug_selector(|| "open-space-switcher".into())
+                .child(
+                    control(
+                        "open-space-switcher",
+                        crate::tr!("space.label"),
+                        IconName::Library,
+                        10,
+                        true,
+                        false,
+                        false,
+                    )
+                    .size(Size::Md)
+                    .radius(Size::Sm)
+                    .variant(Variant::Subtle)
+                    .color(secondary())
+                    .pixel_size(px(size::SM))
+                    .glyph_size(px(18.))
+                    .surface_style(
+                        ControlVariant::GhostIcon
+                            .surface(self.glass_controls(cx), ControlState::default()),
+                    )
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.open_space_switcher(window, cx);
+                    })),
+                )
+                .into_any_element(),
         )
     }
 

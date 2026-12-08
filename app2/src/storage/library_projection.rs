@@ -88,7 +88,7 @@ const TOTALS: &str = "
     FROM ranked_row JOIN library_row AS row USING (row_id)
 ";
 
-const PROVIDERS: &str = "
+const PROVIDER_COUNT: &str = "
     SELECT count(DISTINCT member.provider)
     FROM ranked_row JOIN library_member AS member USING (row_id)
     WHERE member.provider <> ''
@@ -124,7 +124,7 @@ pub(crate) struct ProjectionSummary {
     pub total: usize,
     pub unfiltered: usize,
     pub counts: BTreeMap<(String, String), usize>,
-    pub visible_sources: usize,
+    pub visible_providers: usize,
     pub downloaded: usize,
     pub first_added: Option<i64>,
 }
@@ -229,7 +229,9 @@ impl LibraryProjection {
             counts,
             downloaded,
             first_added,
-            visible_sources: self.0.query_row(PROVIDERS, [], |row| rank_value(row, 0))?,
+            visible_providers: self
+                .0
+                .query_row(PROVIDER_COUNT, [], |row| rank_value(row, 0))?,
         })
     }
 

@@ -160,7 +160,7 @@ fn confirmed_recordings_share_one_row_and_keep_the_earliest_known_date() {
     let index = LibraryIndex::build([spotify_rows, yandex_rows, soundcloud_rows], &links);
     let summary = index.project(&[], None, "", false, LibrarySort::Recent);
     assert_eq!(summary.visible.len(), 2);
-    assert_eq!(summary.visible_sources, 3);
+    assert_eq!(summary.visible_providers, 3);
     assert_eq!(scope_count(&summary, spotify, "sample"), 1);
     assert_eq!(scope_count(&summary, yandex, "sample"), 1);
     assert_eq!(scope_count(&summary, soundcloud, "sample"), 1);
@@ -546,7 +546,7 @@ fn all_space_keeps_two_profiles_of_one_provider_apart() {
     let index = LibraryIndex::build([first.into(), second.into()], &MatchLinks::default());
     let all = index.project(&[], None, "", false, LibrarySort::Title);
     assert_eq!(all.visible.len(), 2);
-    assert_eq!(all.visible_sources, 1);
+    assert_eq!(all.visible_providers, 1);
     assert_eq!(scope_count(&all, provider, "first"), 1);
     assert_eq!(scope_count(&all, provider, "second"), 1);
 

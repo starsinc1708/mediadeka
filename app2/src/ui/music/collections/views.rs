@@ -231,6 +231,7 @@ mod tests {
         state::{ActiveSession, HomeContent, HomeView, Intent, Screen},
         storage::{LocalPlaylistSummary, Snapshot},
         ui::{
+            OpenSpaceSwitcher,
             likes::Gesture,
             music::collections::{CollectionUpdate, Source},
             music::detail::hero_motion::cover_span,
@@ -1227,6 +1228,7 @@ mod tests {
             crate::ui::theme::install(cx);
             MainView::new(window, cx, false, Some(true), Appearance::default())
         });
+        let raw = AnyWindowHandle::from(window);
         window
             .update(&mut cx, |view, window, cx| {
                 show_guest_workspace(view, cx);
@@ -1236,7 +1238,144 @@ mod tests {
                 view.open_music_route(cx);
                 view.music.request.take();
                 assert!(!view.music.library_source_select.is_open());
+                window.focus(&view.focus, cx);
+            })
+            .unwrap();
+        cx.dispatch_action(raw, OpenSpaceSwitcher);
+        window
+            .update(&mut cx, |view, _, _| {
+                assert!(view.music.library_source_select.is_open());
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn the_space_action_does_not_navigate_while_disconnecting() {
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut cx, |view, window, cx| {
+                show_guest_workspace(view, cx);
+                view.workspace
+                    .routes
+                    .push(Route::Library(LibraryTab::Tracks));
+                view.open_music_route(cx);
+                view.music.request.take();
+                let before = view.workspace.routes.current().clone();
+                view.state.begin(Intent::Disconnect(ProviderId::Spotify));
                 view.open_space_switcher(window, cx);
+                assert!(view.workspace.routes.current() == &before);
+                assert!(!view.music.library_source_select.is_open());
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn the_toolbar_space_button_focuses_the_history_filter() {
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        let raw = AnyWindowHandle::from(window);
+        window
+            .update(&mut cx, |view, _, cx| {
+                show_guest_workspace(view, cx);
+                view.workspace.routes.push(Route::History);
+                view.open_music_route(cx);
+            })
+            .unwrap();
+        raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        let mut visual = gpui::VisualTestContext::from_window(raw, &cx);
+        let bounds = visual.debug_bounds("open-space-switcher").unwrap();
+        visual.simulate_click(bounds.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        window
+            .update(&mut cx, |view, window, cx| {
+                assert_eq!(window.focused(cx), view.history_space_focus().cloned());
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn the_space_menu_handles_home_end_and_down_keys() {
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            cx.bind_keys([gpui::KeyBinding::new("escape", crate::ui::Escape, None)]);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        let raw = AnyWindowHandle::from(window);
+        window
+            .update(&mut cx, |view, _, cx| {
+                show_guest_workspace(view, cx);
+                view.workspace
+                    .routes
+                    .push(Route::Library(LibraryTab::Tracks));
+                view.open_music_route(cx);
+                view.music.request.take();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        window
+            .update(&mut cx, |view, window, cx| {
+                view.open_space_switcher(window, cx);
+            })
+            .unwrap();
+        raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        window
+            .update(&mut cx, |view, window, cx| {
+                assert!(view.music.library_source_select.is_open());
+                assert_eq!(
+                    window.focused(cx).as_ref(),
+                    Some(view.music.library_source_select.menu_focus_for_test())
+                );
+            })
+            .unwrap();
+        let press = |cx: &mut TestAppContext, stroke: &str| {
+            cx.simulate_keystrokes(raw, stroke);
+        };
+        press(&mut cx, "end");
+        window
+            .update(&mut cx, |view, _, _| {
+                assert_eq!(view.music.library_source_select.cursor_for_test(), Some(1));
+            })
+            .unwrap();
+        press(&mut cx, "home");
+        window
+            .update(&mut cx, |view, _, _| {
+                assert_eq!(view.music.library_source_select.cursor_for_test(), Some(0));
+            })
+            .unwrap();
+        press(&mut cx, "down");
+        window
+            .update(&mut cx, |view, _, _| {
+                assert_eq!(view.music.library_source_select.cursor_for_test(), Some(1));
+            })
+            .unwrap();
+        press(&mut cx, "escape");
+        window
+            .update(&mut cx, |view, _, _| {
+                assert!(!view.music.library_source_select.is_open());
+            })
+            .unwrap();
+        press(&mut cx, "down");
+        window
+            .update(&mut cx, |view, _, _| {
+                assert!(view.music.library_source_select.is_open());
+            })
+            .unwrap();
+        press(&mut cx, "escape");
+        press(&mut cx, "alt-down");
+        window
+            .update(&mut cx, |view, _, _| {
                 assert!(view.music.library_source_select.is_open());
             })
             .unwrap();

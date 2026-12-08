@@ -637,19 +637,28 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_settings_login() || self.disconnecting() {
+            return;
+        }
         let page = self.music_page();
         if page == Page::Home {
             if self.state.home_view().is_some() {
                 self.open_home_space_switcher(window, cx);
             } else {
                 self.show_music_page(Page::Tracks, window, cx);
-                self.open_library_space_switcher(window, cx);
+                if self.music_page().library_tab().is_some() {
+                    self.open_library_space_switcher(window, cx);
+                }
             }
+        } else if page == Page::History {
+            self.focus_history_space_filter(window, cx);
         } else if page.library_tab().is_some() {
             self.open_library_space_switcher(window, cx);
         } else {
             self.show_music_page(Page::Tracks, window, cx);
-            self.open_library_space_switcher(window, cx);
+            if self.music_page().library_tab().is_some() {
+                self.open_library_space_switcher(window, cx);
+            }
         }
         cx.notify();
     }

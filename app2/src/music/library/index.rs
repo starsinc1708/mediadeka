@@ -391,7 +391,7 @@ pub(crate) struct LibraryResults {
     #[cfg(test)]
     pub visible: Vec<usize>,
     pub scope_counts: BTreeMap<Scope, usize>,
-    pub visible_sources: usize,
+    pub visible_providers: usize,
     pub unfiltered: usize,
     pub downloaded: usize,
     pub first_added: Option<i64>,
@@ -481,7 +481,7 @@ impl LibraryGeneration {
                 #[cfg(test)]
                 visible: Vec::new(),
                 scope_counts,
-                visible_sources: summary.visible_sources,
+                visible_providers: summary.visible_providers,
                 unfiltered: summary.unfiltered,
                 downloaded: summary.downloaded,
                 first_added: summary.first_added,
@@ -733,7 +733,7 @@ impl LibraryIndex {
             providers.extend(row.scopes().filter_map(Scope::provider));
             result.first_added = result.first_added.into_iter().chain(row.added).min();
         }
-        result.visible_sources = providers.len();
+        result.visible_providers = providers.len();
         result.visible.sort_by(|&a, &b| {
             let left = &self.rows[a];
             let right = &self.rows[b];
