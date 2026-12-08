@@ -1085,7 +1085,7 @@ fn local_name_parsing_splits_movies_and_episodes() {
 
 #[test]
 fn local_name_parsing_uses_folder_fallback_without_inventing_metadata() {
-    let episode = parse_name_with_folders("S01E01.mkv", &["Северный ветер 2020", "Видео"]);
+    let episode = parse_name_with_folders("S01E01", &["Северный ветер 2020", "Видео"]);
     assert_eq!(episode.kind, TitleKind::Series);
     assert_eq!(episode.title, "Северный ветер");
     assert_eq!(episode.year, Some(2020));
@@ -1103,6 +1103,17 @@ fn local_name_parsing_uses_folder_fallback_without_inventing_metadata() {
     let generic = parse_name_with_folders("notes", &["Сезон 1", "Видео"]);
     assert_eq!(generic.title, "notes");
     assert_eq!(generic.year, None);
+
+    let untitled_episode = parse_name_with_folders("S01E01", &["Видео"]);
+    assert_eq!(untitled_episode.title, crate::tr!("video.library.untitled"));
+    assert!(!untitled_episode.title.contains("S01E01"));
+
+    let untitled_movie = parse_name_with_folders("01", &["Movies"]);
+    assert_eq!(untitled_movie.title, crate::tr!("video.library.untitled"));
+    assert!(!untitled_movie.title.contains('0'));
+
+    let service_folder = parse_name_with_folders("S01E01", &["Сериалы"]);
+    assert_eq!(service_folder.title, crate::tr!("video.library.untitled"));
 }
 
 #[test]
@@ -1113,7 +1124,9 @@ fn folder_scan_discovers_local_posters_and_caches_them_by_content() {
     std::fs::create_dir_all(show.join("Сезон 1")).unwrap();
     std::fs::write(show.join("Сезон 1").join("S01E01.mkv"), b"episode fixture").unwrap();
     let poster = show.join("poster.png");
-    std::fs::write(&poster, b"fake poster bytes").unwrap();
+    image::RgbaImage::from_pixel(2, 3, image::Rgba([40, 110, 180, 255]))
+        .save(&poster)
+        .unwrap();
 
     let source = SourceId::stable(&["local"]);
     let mut scan = scan_folder(&source, library.path()).unwrap();
@@ -1127,14 +1140,91 @@ fn folder_scan_discovers_local_posters_and_caches_them_by_content() {
     let uri = scan.files[0].poster_uri.clone().unwrap();
     let key = uri.strip_prefix(POSTER_URI_PREFIX).unwrap();
     let cached = cache.join(key);
-    assert_eq!(std::fs::read(&cached).unwrap(), b"fake poster bytes");
+    assert_eq!(
+        std::fs::read(&cached).unwrap(),
+        std::fs::read(&poster).unwrap()
+    );
     assert!(key.ends_with(".png"));
 
     let removed = prune_posters(&cache, &[key.to_owned()]).unwrap();
     assert_eq!(removed, 0);
-    let removed = prune_posters(&cache, &["other.png".to_owned()]).unwrap();
+    let junk = cache.join("evil.txt");
+    std::fs::write(&junk, b"keep me").unwrap();
+    let removed = prune_posters(&cache, &[] as &[String]).unwrap();
     assert_eq!(removed, 1);
     assert!(!cached.exists());
+    assert!(junk.exists());
+    std::fs::remove_file(&junk).unwrap();
+}
+
+#[test]
+fn oversized_or_non_image_posters_are_not_cached() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    std::fs::write(library.path().join("Дюна (2021).mkv"), b"movie").unwrap();
+    std::fs::write(
+        library.path().join("poster.png"),
+        vec![0_u8; 9 * 1024 * 1024],
+    )
+    .unwrap();
+    let source = SourceId::stable(&["local"]);
+    let mut scan = scan_folder(&source, library.path()).unwrap();
+    assert!(scan.files[0].poster.is_some());
+    cache_posters(&mut scan, &profile.path().join("video-posters")).unwrap();
+    assert!(scan.files[0].poster_uri.is_none());
+
+    std::fs::write(library.path().join("poster.png"), b"not an image").unwrap();
+    let mut scan = scan_folder(&source, library.path()).unwrap();
+    cache_posters(&mut scan, &profile.path().join("video-posters")).unwrap();
+    assert!(scan.files[0].poster_uri.is_none());
+
+    let mismatch = library.path().join("mismatch.png");
+    image::RgbaImage::from_pixel(2, 3, image::Rgba([1, 2, 3, 255]))
+        .save(&mismatch)
+        .unwrap();
+    std::fs::write(
+        library.path().join("poster.jpg"),
+        std::fs::read(&mismatch).unwrap(),
+    )
+    .unwrap();
+    std::fs::remove_file(&mismatch).unwrap();
+    std::fs::remove_file(library.path().join("poster.png")).unwrap();
+    let mut scan = scan_folder(&source, library.path()).unwrap();
+    cache_posters(&mut scan, &profile.path().join("video-posters")).unwrap();
+    assert!(scan.files[0].poster_uri.is_none());
+
+    std::fs::remove_file(library.path().join("poster.jpg")).unwrap();
+    image::RgbImage::from_pixel(2, 3, image::Rgb([1, 2, 3]))
+        .save(library.path().join("poster.jpg"))
+        .unwrap();
+    let mut scan = scan_folder(&source, library.path()).unwrap();
+    cache_posters(&mut scan, &profile.path().join("video-posters")).unwrap();
+    assert!(scan.files[0].poster_uri.is_some());
+}
+
+#[test]
+fn poster_symlinks_are_not_followed() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(library.path().join("Дюна (2021).mkv"), b"movie").unwrap();
+    let target = outside.path().join("poster.png");
+    image::RgbaImage::from_pixel(2, 3, image::Rgba([40, 110, 180, 255]))
+        .save(&target)
+        .unwrap();
+    let link = library.path().join("poster.png");
+    #[cfg(windows)]
+    let created = std::os::windows::fs::symlink_file(&target, &link);
+    #[cfg(unix)]
+    let created = std::os::unix::fs::symlink(&target, &link);
+    if created.is_err() {
+        return;
+    }
+    let source = SourceId::stable(&["local"]);
+    let mut scan = scan_folder(&source, library.path()).unwrap();
+    assert!(scan.files[0].poster.is_none());
+    cache_posters(&mut scan, &profile.path().join("video-posters")).unwrap();
+    assert!(scan.files[0].poster_uri.is_none());
 }
 
 #[test]

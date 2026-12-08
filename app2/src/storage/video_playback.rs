@@ -787,7 +787,6 @@ mod resume_tests {
         let scan = scan_folder(&source_id, &folder).unwrap();
         store.apply_video_scan(&source_id, &scan).unwrap();
         let first = &scan.files[0];
-        let title = first.title_id.clone();
         let old_key = *first.resume_key.as_bytes();
         let item = store.video_playback_item(&old_key).unwrap().unwrap();
         store
@@ -809,9 +808,13 @@ mod resume_tests {
         let scan = scan_folder(&source_id, &folder).unwrap();
         store.apply_video_scan(&source_id, &scan).unwrap();
         assert_eq!(scan.files.len(), 1);
-        let moved_key = *scan.files[0].resume_key.as_bytes();
+        let moved = &scan.files[0];
+        let moved_key = *moved.resume_key.as_bytes();
         assert_ne!(old_key, moved_key);
-        let detail = store.video_detail(&title, "", "").unwrap().unwrap();
+        let detail = store
+            .video_detail(&moved.title_id, "", "")
+            .unwrap()
+            .unwrap();
         let position = detail
             .seasons
             .iter()
