@@ -56,6 +56,9 @@ mod player;
 #[path = "capture_window/playlist.rs"]
 mod playlist;
 #[cfg(windows)]
+#[path = "capture_window/profile_resilience.rs"]
+mod profile_resilience;
+#[cfg(windows)]
 #[path = "capture_window/release_a11y.rs"]
 mod release_a11y;
 #[cfg(windows)]
@@ -225,6 +228,10 @@ fn main() -> gpui::Result<()> {
     #[cfg(windows)]
     if output.as_os_str() == "--library-stage4" {
         return liked::run_stage_four(arguments);
+    }
+    #[cfg(windows)]
+    if output.as_os_str() == "--profile-resilience" {
+        return profile_resilience::run(arguments);
     }
     #[cfg(windows)]
     if output.as_os_str() == "--sync-indicator" {

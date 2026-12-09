@@ -19,6 +19,9 @@ struct Log {
     admitted: AtomicUsize,
     allowed: AtomicUsize,
     base: AtomicUsize,
+    held_account_requests: AtomicUsize,
+    held_account_writes: AtomicUsize,
+    held_account_write_failures: AtomicUsize,
     appends: Mutex<Vec<(String, String)>>,
     favorites: Mutex<Vec<(String, String)>>,
     playlist: Mutex<Vec<String>>,
@@ -29,6 +32,8 @@ pub(super) struct Stand {
     address: SocketAddr,
     log: Arc<Log>,
     stop: Arc<AtomicBool>,
+    offline: Arc<AtomicBool>,
+    held_account: Arc<Mutex<Option<String>>>,
     fail_items_user: Arc<Mutex<Option<String>>>,
     fail_append_track: Arc<Mutex<Option<String>>>,
     fail_favorite_track: Arc<Mutex<Option<String>>>,
@@ -36,11 +41,20 @@ pub(super) struct Stand {
 
 impl Stand {
     pub(super) fn start(tracks: &[&'static str]) -> Self {
+        Self::start_with_account_markers(tracks, false)
+    }
+
+    pub(super) fn start_with_account_markers(
+        tracks: &[&'static str],
+        account_markers: bool,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
         let log = Arc::new(Log::default());
         let stop = Arc::new(AtomicBool::new(false));
+        let offline = Arc::new(AtomicBool::new(false));
+        let held_account = Arc::new(Mutex::new(None));
         let fail_items_user = Arc::new(Mutex::new(None));
         let fail_append_track = Arc::new(Mutex::new(None));
         let fail_favorite_track = Arc::new(Mutex::new(None));
@@ -48,6 +62,8 @@ impl Stand {
             address,
             log: Arc::clone(&log),
             stop: Arc::clone(&stop),
+            offline: Arc::clone(&offline),
+            held_account: Arc::clone(&held_account),
             fail_items_user: Arc::clone(&fail_items_user),
             fail_append_track: Arc::clone(&fail_append_track),
             fail_favorite_track: Arc::clone(&fail_favorite_track),
@@ -55,10 +71,13 @@ impl Stand {
         let serve = Serve {
             log,
             stop,
+            offline,
+            held_account,
             fail_items_user,
             fail_append_track,
             fail_favorite_track,
             tracks: tracks.to_vec(),
+            account_markers,
         };
         thread::spawn(move || {
             while !serve.stop.load(Ordering::Acquire) {
@@ -118,6 +137,25 @@ impl Stand {
             .store(base.saturating_add(count), Ordering::Release);
     }
 
+    pub(super) fn set_offline(&self, offline: bool) {
+        self.offline.store(offline, Ordering::Release);
+    }
+
+    pub(super) fn hold_account(&self, user: Option<&str>) {
+        *self.held_account.lock().unwrap() = user.map(str::to_owned);
+    }
+
+    pub(super) fn held_account_requests(&self) -> usize {
+        self.log.held_account_requests.load(Ordering::Acquire)
+    }
+
+    pub(super) fn held_account_writes(&self) -> (usize, usize) {
+        (
+            self.log.held_account_writes.load(Ordering::Acquire),
+            self.log.held_account_write_failures.load(Ordering::Acquire),
+        )
+    }
+
     pub(super) fn fail_items_for(&self, user: &str) {
         *self.fail_items_user.lock().unwrap() = Some(user.to_owned());
     }
@@ -141,10 +179,13 @@ impl Drop for Stand {
 struct Serve {
     log: Arc<Log>,
     stop: Arc<AtomicBool>,
+    offline: Arc<AtomicBool>,
+    held_account: Arc<Mutex<Option<String>>>,
     fail_items_user: Arc<Mutex<Option<String>>>,
     fail_append_track: Arc<Mutex<Option<String>>>,
     fail_favorite_track: Arc<Mutex<Option<String>>>,
     tracks: Vec<&'static str>,
+    account_markers: bool,
 }
 
 impl Serve {
@@ -201,24 +242,54 @@ impl Serve {
                 user = value.to_owned();
             }
         }
-        let (code, body) = self.route(&method, &target, &user);
-        let _ = write!(
+        if self.offline.load(Ordering::Acquire) {
+            return;
+        }
+        let mut was_held = false;
+        let (code, body) = self.route(&method, &target, &user, &mut was_held);
+        let response = write!(
             stream,
             "HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         );
+        if was_held {
+            if response.is_err() {
+                self.log
+                    .held_account_write_failures
+                    .fetch_add(1, Ordering::AcqRel);
+            } else {
+                self.log.held_account_writes.fetch_add(1, Ordering::AcqRel);
+            }
+        }
     }
 
-    fn hold(&self) {
+    fn hold(&self, user: &str) -> bool {
+        let is_held = || self.held_account.lock().unwrap().as_deref() == Some(user);
+        let was_held = is_held();
+        if was_held {
+            self.log
+                .held_account_requests
+                .fetch_add(1, Ordering::AcqRel);
+            while is_held() && !self.stop.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
         let ticket = self.log.admitted.fetch_add(1, Ordering::AcqRel) + 1;
         while self.log.allowed.load(Ordering::Acquire) < ticket
             && !self.stop.load(Ordering::Acquire)
         {
             thread::sleep(Duration::from_millis(5));
         }
+        was_held
     }
 
-    fn route(&self, method: &str, target: &str, user: &str) -> (&'static str, String) {
+    fn route(
+        &self,
+        method: &str,
+        target: &str,
+        user: &str,
+        was_held: &mut bool,
+    ) -> (&'static str, String) {
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         eprintln!("stand {method} {target} user={user}");
         if path == "/rest/getStarred2.view" && method == "POST" {
@@ -226,7 +297,7 @@ impl Serve {
             if self.fail_items_user.lock().unwrap().as_deref() == Some(user) {
                 return ("503 Service Unavailable", "{}".to_owned());
             }
-            self.hold();
+            *was_held = self.hold(user);
             return (
                 "200 OK",
                 r#"{"subsonic-response":{"status":"ok","version":"1.16.1","starred2":{"album":[{"id":"sub-album","name":"Стендовый альбом","artist":"Стенд","songCount":0}]}}}"#.to_owned(),
@@ -240,7 +311,7 @@ impl Serve {
             if self.fail_items_user.lock().unwrap().as_deref() == Some(user) {
                 return ("503 Service Unavailable", "{}".to_owned());
             }
-            self.hold();
+            *was_held = self.hold(user);
             if query.contains("IncludeItemTypes=Playlist") {
                 return (
                     "200 OK",
@@ -249,12 +320,21 @@ impl Serve {
                     ),
                 );
             }
+            let marker = if self.account_markers {
+                if user == BETA {
+                    " · Профиль B"
+                } else {
+                    " · Профиль A"
+                }
+            } else {
+                ""
+            };
             let rows = self
                 .tracks
                 .iter()
                 .map(|id| {
                     format!(
-                        r#"{{"Id":"{id}","Name":"Стендовая запись {id}","MediaType":"Audio","RunTimeTicks":1200000000}}"#
+                        r#"{{"Id":"{id}","Name":"Стендовая запись {id}{marker}","MediaType":"Audio","RunTimeTicks":1200000000}}"#
                     )
                 })
                 .collect::<Vec<_>>()

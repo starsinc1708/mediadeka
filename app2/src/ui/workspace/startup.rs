@@ -13,6 +13,9 @@ use crate::{
 use super::super::connections::ConnectionWorker;
 use super::{LibraryTab, MainView, Route, SpaceKey, SpaceView};
 
+#[cfg(all(feature = "capture", windows))]
+mod profile_resilience;
+
 #[derive(Clone)]
 struct PendingSpaceView {
     key: SpaceKey,
