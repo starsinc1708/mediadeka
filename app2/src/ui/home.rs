@@ -27,6 +27,7 @@ use super::{
     workspace::Page,
 };
 use feeds::{Feed, FeedSource, Feeds};
+use shelf_motion::ShelfKey;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum HomeSpace {
@@ -132,9 +133,9 @@ impl Layout {
 }
 
 pub(super) struct HomeUi {
-    shelf_pages: BTreeMap<(ProviderId, usize), usize>,
-    shelf_turns: BTreeMap<(ProviderId, usize), shelf_motion::ShelfTurn>,
-    shelf_tabs: BTreeMap<(ProviderId, usize), usize>,
+    shelf_pages: BTreeMap<ShelfKey, usize>,
+    shelf_turns: BTreeMap<ShelfKey, shelf_motion::ShelfTurn>,
+    shelf_tabs: BTreeMap<ShelfKey, usize>,
     space: HomeSpace,
     modes: BTreeMap<HomeSpace, HomeMode>,
     space_select: Select,
@@ -143,7 +144,7 @@ pub(super) struct HomeUi {
     resume: Option<gpui::Task<()>>,
     mix: mix::MixUi,
     shelf_origins: [Rc<Cell<f32>>; 2],
-    queue_focus: FocusHandle,
+    pub(super) queue_focus: FocusHandle,
     #[cfg(feature = "capture")]
     for_you_origin: Rc<Cell<f32>>,
 }
@@ -197,7 +198,7 @@ impl HomeUi {
                 .with_trigger_width(184.),
             mode_select: Select::new(21, cx)
                 .with_menu_width(224.)
-                .with_trigger_width(120.),
+                .with_trigger_width(154.),
             feeds: Feeds::default(),
             resume: None,
             mix: mix::MixUi::default(),
@@ -213,10 +214,7 @@ impl HomeUi {
 
     pub(super) fn prepare_page(&mut self, page: Page) {
         self.shelf_turns.clear();
-        if page == Page::Home {
-            self.shelf_pages.clear();
-            self.shelf_tabs.clear();
-        } else {
+        if page != Page::Home {
             self.space_select.reset();
             self.mode_select.reset();
             self.resume = None;
@@ -274,6 +272,7 @@ impl MainView {
                 visible: &visible,
                 mode,
                 refreshing,
+                compact: layout.short || layout.content_width < 620.,
             },
             heading,
             window,
@@ -335,6 +334,19 @@ impl MainView {
         let for_you = (!local)
             .then(|| self.home_for_you(&visible, &active, home, refreshing, layout, cx))
             .flatten();
+        let pins = self.home_pins(&visible, layout, cx);
+        let has_listening = spotlight.is_some() || continuation.is_some();
+        let show_intro = !has_listening
+            && sections.is_empty()
+            && pins.is_none()
+            && for_you.is_none()
+            && !visible.iter().any(|source| {
+                self.home
+                    .feeds
+                    .get(source, &active, home, refreshing)
+                    .snapshot()
+                    .is_some_and(|snapshot| !snapshot.home.items.is_empty())
+            });
         let content = (!local).then(|| {
             if visible.len() == 1
                 && visible[0] == &active
@@ -365,8 +377,6 @@ impl MainView {
                     .into_any_element()
             }
         });
-        let show_intro = spotlight.is_none();
-        let has_listening = spotlight.is_some() || continuation.is_some();
         let listening =
             if layout.continuation_rail() && spotlight.is_some() && continuation.is_some() {
                 div()
@@ -399,7 +409,7 @@ impl MainView {
                 page.child(self.home_library_intro(layout, cx))
             })
             .children(sections)
-            .children(self.home_pins(&visible, layout, cx))
+            .children(pins)
             .children(for_you)
             .children(content)
             .into_any_element()

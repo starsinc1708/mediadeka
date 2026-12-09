@@ -412,7 +412,7 @@ async fn capture(
         return Ok(());
     }
     if matches!(mode, CaptureMode::Combined | CaptureMode::CombinedWide) {
-        capture_combined(window, raw, scene, output, cx)?;
+        capture_combined(window, raw, scene, output, cx).await?;
         raw.update(cx, |_, window, _| window.remove_window())?;
         return Ok(());
     }
@@ -611,7 +611,7 @@ fn move_menu_cursor(
     mix::press_enter(raw, cx)
 }
 
-fn capture_combined(
+async fn capture_combined(
     window: WindowHandle<mediadeka::MainView>,
     raw: AnyWindowHandle,
     scene: Scene,
@@ -623,6 +623,7 @@ fn capture_combined(
     const TOGGLE: &str = "home-space-select";
     const JELLYFIN: &str = "home-space-account-jellyfin";
     const ALL: &str = "home-space-all";
+    const MODE: &str = "home-mode-select";
     activate_accessibility(raw, cx)?;
     window.update(cx, |view, window, cx| {
         view.start_home_skeleton_for_capture(window, cx);
@@ -646,10 +647,15 @@ fn capture_combined(
         Some(&output.join(format!("home-{}-all.png", scene.name))),
         cx,
     )?;
-    let collapsed = mix::accessibility_tree(raw, cx)?;
+    let collapsed = accessibility(
+        raw,
+        &output.join(format!("home-{}-all.json", scene.name)),
+        cx,
+    )?;
     if node(&collapsed, TOGGLE).is_none_or(|button| {
         button["aria"]["expanded"] != false || button["aria"]["label"] != "Пространство · Все"
     }) || node(&collapsed, ALL).is_some()
+        || node(&collapsed, "home-for-you-queue").is_some()
     {
         return Err(io::Error::other("Пространство не свёрнуто при входе на главную.").into());
     }
@@ -669,10 +675,40 @@ fn capture_combined(
         || node(&open, "home-space-menu").is_none_or(|group| group["aria"]["role"] != "Menu")
         || node(&open, "refresh").is_none()
         || node(&open, "home-add-account").is_none()
+        || node(&open, ALL).is_none_or(|item| item["aria"]["selected"] != true)
         || node(&open, JELLYFIN).is_none()
     {
         return Err(io::Error::other("Раскрытие не показало пространства и действия.").into());
     }
+    let escape = Keystroke::parse("escape")?;
+    raw.update(cx, |_, window, cx| window.dispatch_keystroke(escape, cx))?;
+    draw(
+        raw,
+        scene,
+        Some(&output.join(format!("home-{}-sources-escape.png", scene.name))),
+        cx,
+    )?;
+    let escaped = accessibility(
+        raw,
+        &output.join(format!("home-{}-sources-escape.json", scene.name)),
+        cx,
+    )?;
+    let switcher_focused = |tree: &serde_json::Value| {
+        tree["gpui_focus"]
+            .as_str()
+            .is_some_and(|id| tree["nodes"][id]["element_id"] == "Name(\"home-space-select\")")
+    };
+    if !switcher_focused(&escaped)
+        || node(&escaped, TOGGLE).is_none_or(|button| {
+            button["aria"]["expanded"] != false || button["aria"]["label"] != "Пространство · Все"
+        })
+        || node(&escaped, "home-space-menu").is_some()
+        || window.update(cx, |view, _, _| view.combined_home_semantics_for_capture())? != all
+    {
+        return Err(io::Error::other("Escape не закрыл переключатель с возвратом фокуса.").into());
+    }
+    activate_control(raw, TOGGLE, cx)?;
+    draw(raw, scene, None, cx)?;
     move_menu_cursor(raw, "down", 3, cx)?;
     let filtered = window.update(cx, |view, _, _| view.combined_home_semantics_for_capture())?;
     if filtered["active"] != "spotify"
@@ -689,11 +725,12 @@ fn capture_combined(
         Some(&output.join(format!("home-{}-jellyfin.png", scene.name))),
         cx,
     )?;
-    let scoped = mix::accessibility_tree(raw, cx)?;
-    let toggle_focused = scoped["gpui_focus"]
-        .as_str()
-        .is_some_and(|id| scoped["nodes"][id]["element_id"] == "Name(\"home-space-select\")");
-    if !toggle_focused
+    let scoped = accessibility(
+        raw,
+        &output.join(format!("home-{}-jellyfin.json", scene.name)),
+        cx,
+    )?;
+    if !switcher_focused(&scoped)
         || node(&scoped, TOGGLE).is_none_or(|button| {
             button["aria"]["expanded"] != false
                 || !button["aria"]["label"]
@@ -711,6 +748,54 @@ fn capture_combined(
     if reset != all {
         return Err(io::Error::other(format!("Возврат ко всем полкам: {reset}")).into());
     }
+    draw(raw, scene, None, cx)?;
+    activate_control(raw, MODE, cx)?;
+    draw(raw, scene, None, cx)?;
+    move_menu_cursor(raw, "down", 1, cx)?;
+    draw(
+        raw,
+        scene,
+        Some(&output.join(format!("home-{}-for-you-mode.png", scene.name))),
+        cx,
+    )?;
+    let for_you = accessibility(
+        raw,
+        &output.join(format!("home-{}-for-you-mode.json", scene.name)),
+        cx,
+    )?;
+    if node(&for_you, MODE).is_none_or(|mode| mode["aria"]["label"] != "Режим главной · Для вас")
+        || node(&for_you, "home-yandex-wave").is_none()
+        || node(&for_you, "home-for-you-queue").is_some()
+    {
+        return Err(io::Error::other("Режим «Для вас» не показал персональные карточки.").into());
+    }
+    activate_control(raw, MODE, cx)?;
+    draw(raw, scene, None, cx)?;
+    move_menu_cursor(raw, "up", 1, cx)?;
+    draw(raw, scene, None, cx)?;
+    activate_control(raw, TOGGLE, cx)?;
+    draw(raw, scene, None, cx)?;
+    move_menu_cursor(raw, "down", 1, cx)?;
+    draw(raw, scene, None, cx)?;
+    let local = mix::accessibility_tree(raw, cx)?;
+    if node(&local, "refresh").is_some() || node(&local, MODE).is_some() {
+        return Err(io::Error::other("В локальном обзоре появились команды площадок.").into());
+    }
+    activate_control(raw, "home-open-library", cx)?;
+    draw(raw, scene, None, cx)?;
+    let library = mix::accessibility_tree(raw, cx)?;
+    if node(&library, "library-source-select")
+        .is_none_or(|switcher| switcher["aria"]["label"] != "Пространство · На компьютере")
+    {
+        return Err(
+            io::Error::other("Ссылка из локального обзора не открыла локальные треки.").into(),
+        );
+    }
+    activate_control(raw, "workspace-back", cx)?;
+    draw(raw, scene, None, cx)?;
+    activate_control(raw, TOGGLE, cx)?;
+    draw(raw, scene, None, cx)?;
+    move_menu_cursor(raw, "up", 1, cx)?;
     draw(raw, scene, None, cx)?;
     window.update(cx, |view, _, cx| {
         view.set_home_scroll_offset_for_capture(160., cx)
@@ -768,15 +853,39 @@ fn capture_combined(
         ))
         .into());
     }
-    window.update(cx, |view, window, cx| {
-        view.show_settings_for_capture(window, cx)
-    })?;
+    activate_control(raw, "home-add-account", cx)?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        draw(raw, scene, None, cx)?;
+        if window.update(cx, |view, _, _| view.home_scroll_offset_for_capture())? < -124. {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(
+                io::Error::other("Раздел подключений остался вне области просмотра.").into(),
+            );
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+    }
     draw(
         raw,
         scene,
         Some(&output.join(format!("home-{}-connections.png", scene.name))),
         cx,
     )?;
+    let connections = accessibility(
+        raw,
+        &output.join(format!("home-{}-connections.json", scene.name)),
+        cx,
+    )?;
+    if connections["gpui_focus"]
+        .as_str()
+        .is_none_or(|id| connections["nodes"][id]["element_id"] != "Name(\"settings-connections\")")
+    {
+        return Err(io::Error::other("Действие «Подключения» не открыло нужный раздел.").into());
+    }
     fs::write(
         output.join(format!("home-{}-semantics.json", scene.name)),
         serde_json::to_vec_pretty(

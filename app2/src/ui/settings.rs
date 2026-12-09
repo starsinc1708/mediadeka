@@ -53,13 +53,14 @@ pub(super) use sound::SoundSettings;
 pub(super) use sound_downloads::SoundDownloadSettings;
 pub(super) use suppression::SuppressionSettings;
 
-const SETTINGS_SECTIONS: [(&str, &str, isize); 6] = [
+pub(super) const SETTINGS_SECTIONS: [(&str, &str, isize); 7] = [
     ("settings-connections", "settings.connections", 30),
     ("settings-library", "settings.library", 699),
     ("settings-integrations", "settings.integrations", 729),
     ("settings-appearance", "settings.appearance", 759),
     ("settings-sound", "settings.sound", 1_100),
     ("settings-backup", "settings.backup", 1_150),
+    ("settings-updates-heading", "settings.updates.title", 1_199),
 ];
 type SectionOffset = Rc<Cell<Option<Pixels>>>;
 
@@ -223,11 +224,11 @@ impl MainView {
                     self.settings_section(5, section_size, compact, &anchors[5], cx)
                         .child(backup::Section { interactive, glass }),
                 )
-                .child(updates::Section {
-                    interactive,
-                    glass,
-                    heading_size: section_size,
-                }),
+                .child(
+                    self.settings_section(6, section_size, compact, &anchors[6], cx)
+                        .id("settings-updates")
+                        .child(updates::Section { interactive, glass }),
+                ),
         )
     }
 
@@ -392,6 +393,7 @@ impl MainView {
         let scroll = self.scroll.clone();
         let focus_ink = theme(cx).primary();
         let focus = self.settings_sections[index].clone().tab_index(order);
+        let jump = (index == 0 && self.settings_connections_jump).then(|| cx.weak_entity());
         div()
             .id(id)
             .accessibility_id(id)
@@ -404,10 +406,24 @@ impl MainView {
             .font_weight(FontWeight::SEMIBOLD)
             .child(
                 canvas(
-                    move |bounds, _, _| {
-                        anchor.set(Some(
-                            bounds.top() - scroll.bounds().top() - scroll.offset().y,
-                        ));
+                    move |bounds, window, cx| {
+                        let offset = bounds.top() - scroll.bounds().top() - scroll.offset().y;
+                        anchor.set(Some(offset));
+                        if let Some(view) = jump {
+                            window.defer(cx, move |window, cx| {
+                                let _ = view.update(cx, |view, cx| {
+                                    if view.workspace.on_settings()
+                                        && view.settings_connections_jump
+                                    {
+                                        view.settings_connections_jump = false;
+                                        view.stop_workspace_scrolling();
+                                        set_handle_offset(&view.scroll, offset);
+                                        window.focus(&view.settings_sections[0], cx);
+                                        cx.notify();
+                                    }
+                                });
+                            });
+                        }
                     },
                     |_, (), _, _| {},
                 )

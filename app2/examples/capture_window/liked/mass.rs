@@ -138,8 +138,16 @@ pub(super) async fn capture_remote_partial(
     view.update(cx, |view, _, cx| view.scroll_library_home_for_capture(cx))?;
     draw(AnyWindowHandle::from(view), scene, None, cx)?;
     capture_remote_favorites(view, scene, output, stand, cx).await?;
+    wait_library_snapshot(view, cx).await?;
     stand.fail_append_for(STAND_TRACKS[1]);
     select_tracks(view, scene, &STAND_TITLES, cx).await?;
+    let selected = view.update(cx, |view, _, cx| view.library_selection_for_capture(cx).0)?;
+    if selected != STAND_TITLES.len() {
+        return Err(io::Error::other(format!(
+            "После обновления для записи в плейлист выбрано {selected} строк вместо двух."
+        ))
+        .into());
+    }
     let targets = open_targets(view, cx, 1).await?;
     frame(view, scene, &directory, "panel", cx)?;
     view.update(cx, |view, _, cx| {

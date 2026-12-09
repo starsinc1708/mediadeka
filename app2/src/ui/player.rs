@@ -980,12 +980,12 @@ impl PlayerBar {
     ) -> Div {
         let edge = geometry.player_cover();
         let current = self.playback.current();
-        let title = current.map_or(crate::tr!("player.nothing-playing"), |entry| {
+        let idle_label = crate::tr!("player.nothing-playing");
+        let title = current.map_or(crate::tr!("player.no-track"), |entry| {
             entry.track.title.as_str()
         });
-        let detail = current.map_or(crate::tr!("player.pick-track"), |entry| {
-            entry.track.artist.as_str()
-        });
+        let title_label = current.map_or(idle_label, |_| title);
+        let detail = current.map_or("", |entry| entry.track.artist.as_str());
         let frame = self.fluid_cover.render(
             fluid_cover::Source {
                 revision: self.cover_revision,
@@ -1053,7 +1053,12 @@ impl PlayerBar {
             .id("player-track")
             .accessibility_id("player-track")
             .role(Role::Label)
-            .aria_label(title.to_owned())
+            .aria_label(title_label.to_owned())
+            .when(current.is_none(), |label| {
+                label
+                    .aria_value(idle_label)
+                    .aria_description(crate::tr!("player.pick-track"))
+            })
             .min_w_0()
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(title_size));
@@ -1148,7 +1153,7 @@ impl PlayerBar {
             .items_center()
             .h(px(if compact { 22. } else { fluid::size::SM }))
             .gap(px(metrics::GAP_SMALL))
-            .child(headline.tooltip(guise::tooltip(title.to_owned())))
+            .child(headline.tooltip(guise::tooltip(title_label.to_owned())))
             .children(favorite)
             .into_any_element();
         let album = current_link

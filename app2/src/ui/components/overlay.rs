@@ -999,7 +999,7 @@ impl Select {
                     .size(px(tokens::size::SM))
                     .justify_center()
                     .tooltip(guise::tooltip(name))
-                    .child(Icon::new(IconName::Library).pixel_size(px(18.))),
+                    .child(Icon::new(IconName::Layers).pixel_size(px(18.))),
                 material,
                 ControlState {
                     expanded: opened,

@@ -20,6 +20,7 @@ use super::{
     Activate, FeedContext, ItemStyle, Layout, MainView, button, section, section_items,
     section_title, track_item,
 };
+use crate::ui::home::FeedSource;
 
 const CARD_GAP: f32 = 12.;
 const COMPACT_TABBED_CARD_WIDTH: f32 = 132.;
@@ -134,7 +135,7 @@ impl MainView {
             return body;
         };
         let mut shelves = self
-            .positioned_shelves(home, source.provider, surface, layout)
+            .positioned_shelves(home, source.key(), surface, layout)
             .peekable();
         if shelves.peek().is_none() {
             return body;
@@ -166,10 +167,12 @@ impl MainView {
     fn positioned_shelves<'a>(
         &self,
         home: &'a Home,
-        provider: ProviderId,
+        source: FeedSource,
         surface: ShelfSurface,
         layout: Layout,
     ) -> impl Iterator<Item = PositionedShelf<'a>> {
+        let provider = source.provider;
+        let tab_source = source.clone();
         let flat = (matches!(surface, ShelfSurface::Home | ShelfSurface::Combined)
             && home.sections.is_empty()
             && !home.items.is_empty())
@@ -193,7 +196,10 @@ impl MainView {
                     home,
                     index,
                     group,
-                    self.home.shelf_tabs.get(&(provider, index)).copied(),
+                    self.home
+                        .shelf_tabs
+                        .get(&(tab_source.clone(), index))
+                        .copied(),
                 )?;
                 if provider == ProviderId::SoundCloud
                     && let Some(kind) = SoundCloudShelf::from_section(group)
@@ -206,7 +212,7 @@ impl MainView {
                 Some(shelf)
             });
         flat.into_iter().chain(grouped).scan(0., move |top, shelf| {
-            let page = self.shelf_page(provider, &shelf, layout);
+            let page = self.shelf_page(&source, &shelf, layout);
             let tabs = TabLayout::new(layout.content_width, shelf.valid_tabs().count());
             let height = shelf.height(page, tabs);
             let positioned = PositionedShelf {
@@ -235,13 +241,13 @@ impl MainView {
         } else {
             ShelfSurface::Home
         };
-        let Some((home, provider)) = self
+        let Some((home, source)) = self
             .home_snapshot_for_capture()
-            .zip(self.home_provider_for_capture())
+            .zip(self.home_source_for_capture())
         else {
             return Vec::new();
         };
-        self.positioned_shelves(home, provider, surface, capture_layout(viewport))
+        self.positioned_shelves(home, source, surface, capture_layout(viewport))
             .map(|placed| {
                 let tab_centers = placed
                     .shelf
@@ -277,7 +283,10 @@ impl MainView {
         viewport: gpui::Size<gpui::Pixels>,
     ) -> SoundcloudHomeTopsForCapture {
         use crate::ui::components::music::TRACK_ROW_HEIGHT;
-        let Some(home) = self.home_snapshot_for_capture() else {
+        let Some((home, source)) = self
+            .home_snapshot_for_capture()
+            .zip(self.home_source_for_capture())
+        else {
             return (Vec::new(), None, Vec::new());
         };
         let layout = capture_layout(viewport);
@@ -285,7 +294,7 @@ impl MainView {
         let tops = |surface| {
             let mut tops = Vec::new();
             let mut end = 0f32;
-            for placed in self.positioned_shelves(home, ProviderId::SoundCloud, surface, layout) {
+            for placed in self.positioned_shelves(home, source.clone(), surface, layout) {
                 tops.push((placed.shelf.title.to_owned(), placed.top));
                 end = placed.top + placed.height;
             }
@@ -325,7 +334,7 @@ impl MainView {
             group,
             self.home
                 .shelf_tabs
-                .get(&(self.home_provider_for_capture()?, shelf))
+                .get(&(self.home_source_for_capture()?, shelf))
                 .copied(),
         )?
         .active_tab
@@ -343,13 +352,13 @@ impl MainView {
     }
 
     #[cfg(feature = "capture")]
-    fn home_provider_for_capture(&self) -> Option<ProviderId> {
+    fn home_source_for_capture(&self) -> Option<FeedSource> {
         self.state
             .home_view()
-            .map(|(home, _)| super::super::FeedSource::active(home).provider)
+            .map(|(home, _)| FeedSource::active(home))
     }
 
-    fn shelf_page(&self, provider: ProviderId, shelf: &Shelf<'_>, layout: Layout) -> ShelfPage {
+    fn shelf_page(&self, source: &FeedSource, shelf: &Shelf<'_>, layout: Layout) -> ShelfPage {
         let (columns, card_width, style) = if shelf.quick {
             (layout.quick_columns, layout.quick_width, ItemStyle::Quick)
         } else {
@@ -395,7 +404,7 @@ impl MainView {
         let position = self
             .home
             .shelf_pages
-            .get(&(provider, shelf.index))
+            .get(&(source.clone(), shelf.index))
             .copied()
             .unwrap_or(0)
             .min(count.saturating_sub(1));
@@ -422,7 +431,7 @@ impl MainView {
     ) -> Div {
         let selected = page.position;
         let position =
-            self.shelf_turn_position((source.provider, shelf.index), (page.size, page.count), cx);
+            self.shelf_turn_position(&(source.key(), shelf.index), (page.size, page.count), cx);
         let rows = if let Some(position) = position {
             let first = position.floor() as usize;
             let last = (position.ceil() as usize).min(page.count.saturating_sub(1));
@@ -574,7 +583,7 @@ impl MainView {
         } else {
             crate::tr!("home.previous-entries")
         };
-        let key = (source.provider, shelf);
+        let key = (source.key(), shelf);
         let control = button(source.id(id, shelf), description, 28 + (next as isize))
             .size(px(32.))
             .flex_none()
@@ -599,7 +608,7 @@ impl MainView {
             arrow.on_activate_at(cx.listener(
                 move |this, origin: &Option<gpui::Point<gpui::Pixels>>, window, cx| {
                     let pointer = origin.is_some() && !window.last_input_was_keyboard();
-                    this.turn_shelf(key, (page.size, page.count), next, pointer, cx);
+                    this.turn_shelf(&key, (page.size, page.count), next, pointer, cx);
                 },
             ))
         });
@@ -705,7 +714,7 @@ fn shelf_tab(
     let shelf_id = shelf.index;
     let selected = shelf.active_tab == Some(index);
     let id = format!("{}-tab-{index}", source.id("home-section", shelf_id));
-    let key = (source.provider, shelf_id);
+    let key = (source.key(), shelf_id);
     let control = button(id, tab.title.clone(), 29)
         .role(Role::Tab)
         .aria_selected(selected)
@@ -745,7 +754,7 @@ fn shelf_tab(
                 .child(tab.title.clone()),
         )
         .on_activate(cx.listener(move |this, _, _, cx| {
-            this.home.shelf_tabs.insert(key, index);
+            this.home.shelf_tabs.insert(key.clone(), index);
             this.home.shelf_pages.remove(&key);
             this.home.shelf_turns.remove(&key);
             cx.notify();

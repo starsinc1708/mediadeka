@@ -372,10 +372,6 @@ impl MainView {
 
     pub(super) fn close_track_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.music.collections.filters_open = false;
-        self.music
-            .filter
-            .update(cx, |field, cx| field.set_text("", cx));
-        self.filter_library(String::new(), cx);
         window.focus(&self.music.tracks_search_focus, cx);
         cx.notify();
     }

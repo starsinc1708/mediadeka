@@ -15,7 +15,7 @@ impl MainView {
     ) -> Stateful<Div> {
         let stacks = feeds
             .map(|(source, home)| {
-                self.positioned_shelves(home, source.provider, ShelfSurface::Combined, layout)
+                self.positioned_shelves(home, source.key(), ShelfSurface::Combined, layout)
                     .map(move |shelf| (source, shelf))
             })
             .collect();

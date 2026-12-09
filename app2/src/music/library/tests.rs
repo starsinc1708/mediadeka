@@ -9,6 +9,31 @@ use crate::{
 use super::*;
 
 #[test]
+fn global_search_matches_saved_likes_outside_the_local_index() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let track = saved_recording("track", "Ёлка", "Зимний вечер", 180);
+    let identity = LikeIdentity {
+        provider: Some(ProviderId::Spotify),
+        profile: Some("fixture".into()),
+        id: track.id.clone(),
+    };
+    store
+        .set_local_like(&identity, &track, true, &AtomicBool::new(false))
+        .unwrap();
+    for (input, expected) in [("elka glaive zimnii", 1), ("ёлка летний", 0)] {
+        let query = crate::model::SearchQuery::parse(input).unwrap();
+        let matches = local::matching_tracks(&store, &query, 30).unwrap();
+        assert_eq!(matches.len(), expected, "{input}");
+        if let Some(entry) = matches.first() {
+            assert_eq!(entry.title, "Ёлка");
+            assert_eq!(entry.key.0, Scope::Local);
+            assert!(entry.liked);
+        }
+    }
+}
+
+#[test]
 fn saved_recordings_share_a_row_when_the_release_and_recording_agree() {
     let spotify = ProviderId::Spotify;
     let yandex = ProviderId::YandexMusic;

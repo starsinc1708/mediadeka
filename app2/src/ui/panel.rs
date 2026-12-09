@@ -431,6 +431,13 @@ impl MainView {
         let panel_had_focus = self.panel_contains_focus(window, cx);
         self.set_panel_open(false, cx);
         if let Some(focus) = self.panel.return_focus.take() {
+            let focus = if focus == self.home.queue_focus
+                && (self.music_page() != Page::Home || self.player.read(cx).queue_len() == 0)
+            {
+                self.player.read(cx).queue_focus().clone()
+            } else {
+                focus
+            };
             window.focus(&focus, cx);
         } else if panel_had_focus {
             window.focus(&self.focus, cx);
@@ -662,7 +669,7 @@ impl MainView {
                     .occlude()
                     .shadow_lg()
             })
-            .child(self.panel_header(cx))
+            .child(self.panel_header(page_panel.then_some(body_label), cx))
             .child(body)
             .when(inline, |panel| {
                 panel.relative().child(self.resize_handle(window, cx))
@@ -697,7 +704,7 @@ impl MainView {
         Some(panel)
     }
 
-    fn panel_header(&self, cx: &Context<Self>) -> Div {
+    fn panel_header(&self, title: Option<&'static str>, cx: &Context<Self>) -> Div {
         let divider = if self.fluid_high_contrast(cx) {
             gpui::Hsla::from(rgb(tokens::contrast::RULE))
         } else {
@@ -712,6 +719,20 @@ impl MainView {
             .justify_end()
             .border_b_1()
             .border_color(divider)
+            .when_some(title, |header, title| {
+                header.justify_between().gap(px(space::SM)).child(
+                    div()
+                        .id("right-panel-title")
+                        .accessibility_id("right-panel-title")
+                        .role(Role::Heading)
+                        .aria_label(title)
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_size(px(tokens::text::CARD_TITLE))
+                        .child(title),
+                )
+            })
             .child(self.panel_close(cx))
     }
 

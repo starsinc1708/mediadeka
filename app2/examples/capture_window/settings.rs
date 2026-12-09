@@ -1117,34 +1117,36 @@ async fn capture_section_jump(
     output: &Path,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
-    window.update(cx, |view, _, cx| {
-        view.set_home_scroll_offset_for_capture(0., cx)
-    })?;
-    draw(raw, scene, None, cx)?;
-    activate_control(raw, "settings-integrations-shortcut", cx)?;
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while window.update(cx, |view, _, _| view.home_scroll_offset_for_capture())? >= -1. {
-        if Instant::now() >= deadline {
-            return Err(io::Error::other("Ярлык интеграций не прокрутил страницу.").into());
+    for (heading, capture) in [
+        ("settings-updates-heading", "updates-jump"),
+        ("settings-integrations", "jump"),
+    ] {
+        window.update(cx, |view, _, cx| {
+            view.set_home_scroll_offset_for_capture(0., cx)
+        })?;
+        draw(raw, scene, None, cx)?;
+        activate_control(raw, &format!("{heading}-shortcut"), cx)?;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while window.update(cx, |view, _, _| view.home_scroll_offset_for_capture())? >= -1. {
+            if Instant::now() >= deadline {
+                return Err(
+                    io::Error::other(format!("Ярлык {heading} не прокрутил страницу.")).into(),
+                );
+            }
+            cx.background_executor().timer(POLL).await;
         }
-        cx.background_executor().timer(POLL).await;
-    }
-    draw(
-        raw,
-        scene,
-        Some(&output.join(format!("settings-{}-jump.png", scene.name))),
-        cx,
-    )?;
-    let tree = accessibility(
-        raw,
-        &output.join(format!("settings-{}-jump.json", scene.name)),
-        cx,
-    )?;
-    if tree["gpui_focus"]
-        .as_str()
-        .is_none_or(|focus| tree["nodes"][focus]["element_id"] != "Name(\"settings-integrations\")")
-    {
-        return Err(io::Error::other("Ярлык интеграций не передал фокус заголовку.").into());
+        let prefix = format!("settings-{}-{capture}", scene.name);
+        draw(raw, scene, Some(&output.join(format!("{prefix}.png"))), cx)?;
+        let tree = accessibility(raw, &output.join(format!("{prefix}.json")), cx)?;
+        let element_id = format!("Name({heading:?})");
+        if tree["gpui_focus"]
+            .as_str()
+            .is_none_or(|focus| tree["nodes"][focus]["element_id"] != element_id)
+        {
+            return Err(
+                io::Error::other(format!("Ярлык {heading} не передал фокус заголовку.")).into(),
+            );
+        }
     }
     Ok(())
 }

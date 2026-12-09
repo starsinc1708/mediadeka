@@ -1,12 +1,17 @@
-use gpui::{AnyElement, Context, Div, IntoElement, Role, Window, div, prelude::*, px};
-use guise::{Button, Size, Variant};
+use gpui::{AnyElement, Context, Div, IntoElement, Role, Stateful, Window, div, prelude::*, px};
+use guise::{Icon, IconName};
 
 use crate::{
     providers::ProviderId,
     state::HomeView,
     ui::{
-        components::overlay::{SelectChoice, SelectLabel},
-        design_system::controls::ControlVariant,
+        components::{
+            Activate, button,
+            glass_control::Material,
+            overlay::{SelectChoice, SelectLabel},
+        },
+        design_system::controls::{ControlState, ControlVariant},
+        fluid_glass::tokens::{size, space, text},
     },
 };
 
@@ -18,6 +23,7 @@ pub(super) struct HomeHeader<'a> {
     pub visible: &'a [&'a FeedSource],
     pub mode: HomeMode,
     pub refreshing: bool,
+    pub compact: bool,
 }
 
 impl MainView {
@@ -34,6 +40,7 @@ impl MainView {
             visible,
             mode,
             refreshing,
+            ..
         } = header;
         let show_refresh = visible.iter().any(|source| {
             let feed = self.home.feeds.get(source, active, home, refreshing);
@@ -48,35 +55,35 @@ impl MainView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(space::SM))
             .child(
                 div()
                     .w_full()
                     .flex()
                     .flex_wrap()
-                    .items_start()
+                    .items_center()
                     .justify_between()
-                    .gap(px(12.))
+                    .gap(px(space::MD))
                     .child(div().flex_1().min_w_0().child(heading))
                     .child(
                         div()
                             .flex_none()
                             .flex()
                             .items_center()
-                            .gap(px(6.))
+                            .gap(px(space::XS))
                             .when(show_refresh, |row| {
                                 row.child(crate::ui::components::content_state::refresh_indicator(
-                                    "home-refreshing",
+                                    "home-heading-refreshing",
                                     crate::tr!("home.refreshing"),
                                     cx,
                                 ))
                             })
-                            .when(!guest, |row| {
+                            .when(!guest && !self.home.space.is_local(), |row| {
                                 row.child(self.home_mode_switch(home, mode, window, cx))
-                            }),
+                            })
+                            .child(self.home_actions(&header, cx)),
                     ),
             )
-            .child(self.home_actions(home, visible, refreshing, cx))
     }
 
     pub(in crate::ui) fn home_sidebar_space_switcher(
@@ -346,51 +353,57 @@ impl MainView {
         }
     }
 
-    fn home_actions(
-        &self,
-        home: &HomeView,
-        visible: &[&FeedSource],
-        refreshing: bool,
-        cx: &Context<Self>,
-    ) -> Div {
+    fn home_actions(&self, header: &HomeHeader<'_>, cx: &Context<Self>) -> Div {
+        let HomeHeader {
+            home,
+            active,
+            visible,
+            refreshing,
+            compact,
+            ..
+        } = *header;
         let glass = self.glass_controls(cx);
         let can_refresh = visible.iter().any(|source| {
             !self
                 .home
                 .feeds
-                .get(source, &FeedSource::active(home), home, refreshing)
+                .get(source, active, home, refreshing)
                 .refreshing
         });
         div()
-            .w_full()
             .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(6.))
-            .child(
-                ControlVariant::TextAction
-                    .text_button(
-                        Button::new("refresh", crate::tr!("home.refresh"))
-                            .variant(Variant::Subtle)
-                            .size(Size::Xs)
-                            .tab_order(27)
-                            .disabled(!can_refresh),
+            .gap(px(space::XS))
+            .when(!visible.is_empty(), |row| {
+                row.child(
+                    header_action(
+                        "refresh",
+                        crate::tr!("home.refresh"),
+                        IconName::RefreshCw,
+                        27,
+                        compact,
+                        can_refresh,
                         glass,
                     )
-                    .on_click(cx.listener(|view, _, _, cx| view.refresh_visible_home(cx))),
-            )
+                    .when(can_refresh, |action| {
+                        action.on_activate(
+                            cx.listener(|view, _, _, cx| view.refresh_visible_home(cx)),
+                        )
+                    }),
+                )
+            })
             .child(
-                ControlVariant::TextAction
-                    .text_button(
-                        Button::new("home-add-account", crate::tr!("navigation.connections"))
-                            .variant(Variant::Subtle)
-                            .size(Size::Xs)
-                            .tab_order(28),
-                        glass,
-                    )
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.show_music_page(super::Page::Settings, window, cx);
-                    })),
+                header_action(
+                    "home-add-account",
+                    crate::tr!("navigation.connections"),
+                    IconName::Link2,
+                    28,
+                    compact,
+                    true,
+                    glass,
+                )
+                .on_activate(cx.listener(|view, _, window, cx| {
+                    view.show_connections_settings(window, cx);
+                })),
             )
     }
 
@@ -441,4 +454,52 @@ impl MainView {
             }
         }
     }
+}
+
+fn header_action(
+    id: &'static str,
+    label: &'static str,
+    icon: IconName,
+    order: isize,
+    compact: bool,
+    enabled: bool,
+    material: Material,
+) -> Stateful<Div> {
+    let variant = if compact {
+        ControlVariant::GhostIcon
+    } else {
+        ControlVariant::TextAction
+    };
+    let control = button(id, label, order)
+        .h(px(size::SM))
+        .flex_none()
+        .child(Icon::new(icon).pixel_size(px(16.)))
+        .when(compact, |control| {
+            control
+                .w(px(size::SM))
+                .justify_center()
+                .tooltip(guise::tooltip(label))
+        })
+        .when(!compact, |control| {
+            control
+                .px(px(space::SM))
+                .gap(px(space::XS))
+                .text_size(px(text::METADATA))
+                .child(label)
+        })
+        .when(!enabled, |control| {
+            control
+                .tab_stop(false)
+                .cursor_default()
+                .aria_description(crate::tr!("status.unavailable"))
+                .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
+        });
+    variant.paint(
+        control,
+        material,
+        ControlState {
+            disabled: !enabled,
+            ..ControlState::default()
+        },
+    )
 }

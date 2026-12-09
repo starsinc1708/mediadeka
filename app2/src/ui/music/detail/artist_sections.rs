@@ -228,7 +228,7 @@ impl RenderOnce for ArtistSections {
         div()
             .flex()
             .flex_col()
-            .gap(px(if self.compact { space::SM } else { space::LG }))
+            .gap(px(if self.compact { space::XS } else { space::LG }))
             .when(!links.is_empty(), |body| {
                 body.child(
                     div()
