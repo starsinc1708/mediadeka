@@ -19,8 +19,8 @@ mod visual;
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    Context, Div, FontWeight, IntoElement, Pixels, Role, Stateful, Window, canvas, div, prelude::*,
-    px, rgb,
+    AnyElement, Context, Div, FontWeight, IntoElement, Pixels, Role, Stateful, Window, canvas, div,
+    prelude::*, px, rgb,
 };
 use guise::{Button, Icon, IconName, Variant, theme};
 
@@ -33,8 +33,8 @@ use super::{
     MainView,
     assets::{provider_index, provider_mark},
     components::{
-        Activate, button, content_state::empty_state, glass_control::Tone,
-        scrollbar::set_handle_offset,
+        Activate, button, content_state::empty_state, focus_reveal::RevealFocusedItem,
+        glass_control::Tone, scrollbar::set_handle_offset,
     },
     design_system::controls::ControlVariant,
     fluid_glass::tokens::{self, radius, size, space, text},
@@ -474,17 +474,39 @@ impl MainView {
                                 .iter()
                                 .find(|account| account.provider == provider)
                                 .map(|account| &account.profile);
-                            let row = self
-                                .service_row(provider, profile, interactive, compact, order, cx)
-                                .into_any_element();
+                            let row = self.reveal_connection_focus(
+                                provider.as_str(),
+                                self.service_row(
+                                    provider,
+                                    profile,
+                                    interactive,
+                                    compact,
+                                    order,
+                                    cx,
+                                ),
+                            );
                             let soloist = (provider == ProviderId::Spotify).then(|| {
-                                self.soloist_settings(interactive, order + 2, cx)
-                                    .into_any_element()
+                                self.reveal_connection_focus(
+                                    "soloist",
+                                    self.soloist_settings(interactive, order + 2, cx),
+                                )
                             });
                             [Some(row), soloist].into_iter().flatten()
                         },
                     )),
             )
+    }
+
+    fn reveal_connection_focus(&self, id: &'static str, row: impl IntoElement) -> AnyElement {
+        RevealFocusedItem {
+            id: (gpui::ElementId::from("settings-reveal-focus"), id).into(),
+            item: row.into_any_element(),
+            scroll: self.scroll.clone(),
+            top_clearance: Pixels::ZERO,
+            #[cfg(all(test, windows, feature = "capture"))]
+            capture: None,
+        }
+        .into_any_element()
     }
 
     fn service_row(

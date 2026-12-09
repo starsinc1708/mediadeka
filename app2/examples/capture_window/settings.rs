@@ -679,6 +679,7 @@ fn capture_connection_tab_order(
     draw(raw, scene, None, cx)?;
     activate_control(raw, "settings-connections-shortcut", cx)?;
     draw(raw, scene, None, cx)?;
+    let start = window.update(cx, |view, _, _| view.home_scroll_offset_for_capture())?;
     let steps = order.iter().map(|id| ("tab", id)).chain(
         order[..order.len() - 1]
             .iter()
@@ -703,6 +704,16 @@ fn capture_connection_tab_order(
                 scene.name,
             ))
             .into());
+        }
+        if scene.height < 500. && *id == "settings-sign-in-opensubsonic" {
+            draw(raw, scene, None, cx)?;
+            let offset = window.update(cx, |view, _, _| view.home_scroll_offset_for_capture())?;
+            if offset >= start - 1. {
+                return Err(io::Error::other(
+                    "Tab не прокрутил компактные настройки к OpenSubsonic.",
+                )
+                .into());
+            }
         }
     }
     let stem = format!("settings-{}-connection-tab", scene.name);
