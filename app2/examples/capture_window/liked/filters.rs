@@ -333,10 +333,32 @@ pub(super) async fn check(
     )?;
     activate(raw, YOUTUBE, cx)?;
     wait_library_snapshot(view, cx).await?;
+    let restored_all = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
+    require(
+        restored_all["tracks"] == 14
+            && restored_all["sources"] == json!([])
+            && restored_all["only_downloaded"] == false,
+        &format!("Пространство «Все» потеряло своё состояние фильтра: {restored_all}"),
+    )?;
+    activate(raw, YOUTUBE, cx)?;
+    wait_library_snapshot(view, cx).await?;
+    let restored_youtube = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
+    require(
+        restored_youtube["tracks"] == 0
+            && restored_youtube["sources"] == json!(["YouTube Music"])
+            && restored_youtube["only_downloaded"] == true,
+        &format!("YouTube Music потерял собственный фильтр скачанных: {restored_youtube}"),
+    )?;
+    activate(raw, YOUTUBE, cx)?;
+    wait_library_snapshot(view, cx).await?;
+    activate(raw, DOWNLOADED, cx)?;
+    wait_library_snapshot(view, cx).await?;
     let downloads = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
     require(
-        downloads["tracks"] == 2 && downloads["sources"] == json!([]),
-        "Снятие последней площадки должно оставить фильтр скачанных.",
+        downloads["tracks"] == 2
+            && downloads["sources"] == json!([])
+            && downloads["only_downloaded"] == true,
+        &format!("Фильтр скачанных в пространстве «Все» должен показать два трека: {downloads}"),
     )?;
     activate(raw, DOWNLOADED, cx)?;
     wait_library_snapshot(view, cx).await?;
