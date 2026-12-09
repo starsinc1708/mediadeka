@@ -27,6 +27,7 @@ pub(crate) use budget::{Priority, Service, current_priority};
 pub(super) use cooldown::DEFAULT_DELAY;
 use cooldown::Limit;
 pub(super) use cooldown::display_delay;
+pub(super) use cooldown::header_retry_after;
 pub(crate) use cooldown::http_cooldown;
 pub(crate) use cooldown::retry_delay;
 pub(crate) use flight::Flight;
@@ -697,6 +698,93 @@ mod tests {
         let third = serve_once(&listener, "GET /catalog HTTP/1.1", "200 OK", None, "{}");
         assert_eq!(read().unwrap(), json!({}));
         third.join().unwrap();
+    }
+
+    #[test]
+    fn diagnostics_distinguish_http_response_cooldown_and_cancellation() {
+        use crate::telemetry::diagnostics;
+
+        let _test = diagnostics::tests::DIAGNOSTICS_TEST.lock().unwrap();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!(
+            "http://{}/tracks/private-track?q=private-search",
+            listener.local_addr().unwrap()
+        );
+        let first = serve_once(
+            &listener,
+            "GET /tracks/private-track?q=private-search HTTP/1.1",
+            "429 Too Many Requests",
+            Some("83"),
+            "{}",
+        );
+        diagnostics::start();
+        let action = diagnostics::Action::page(ProviderId::YandexMusic, "album").unwrap();
+        let cancelled = AtomicBool::new(false);
+        let read = || {
+            request(
+                ProviderId::YandexMusic,
+                Some(&cancelled),
+                Idempotency::Idempotent,
+                || {
+                    agent()
+                        .get(&url)
+                        .header("Authorization", "Bearer private-token")
+                        .call()
+                },
+            )
+        };
+        diagnostics::with_action(Some(action), || {
+            assert_eq!(read().unwrap().status(), 429);
+            first.join().unwrap();
+            assert!(read().is_err());
+            cancelled.store(true, Ordering::Relaxed);
+            assert_eq!(read().unwrap_err().kind, ErrorKind::Cancelled);
+        });
+        diagnostics::stop();
+        let report = diagnostics::report().unwrap();
+        diagnostics::clear();
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        let report = std::str::from_utf8(&report).unwrap();
+        assert!(!report.contains("private-"));
+        let report: Value = serde_json::from_str(report).unwrap();
+        let events: Vec<_> = report["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["action_id"].is_u64())
+            .collect();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event["kind"] == "http_response")
+                .count(),
+            1
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event["kind"] == "cooldown")
+                .count(),
+            1
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event["kind"] == "operation")
+                .count(),
+            3
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| event["retry_after_us"] == 83_000_000)
+        );
+        assert!(events.iter().any(|event| event["error"] == "cancelled"));
+        assert_eq!(events[0]["correlation_id"], events[1]["correlation_id"]);
     }
 
     #[test]

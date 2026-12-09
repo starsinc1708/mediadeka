@@ -72,6 +72,7 @@ impl<K: Clone + Eq, T: Clone, P: Clone> SharedReads<K, T, P> {
             check_cancelled(cancelled)?;
             let (flight, leader) = self.join(key);
             if leader {
+                telemetry::diagnostics::catalog("flight_leader");
                 let _active = telemetry::CatalogFlight::start();
                 let leader = Leader {
                     reads: self,
@@ -89,6 +90,7 @@ impl<K: Clone + Eq, T: Clone, P: Clone> SharedReads<K, T, P> {
             }
 
             telemetry::joined_read();
+            telemetry::diagnostics::catalog("flight_follower");
             let mut delivered = 0;
             loop {
                 check_cancelled(cancelled)?;
@@ -134,6 +136,7 @@ impl<K: Clone + Eq, T: Clone> SharedReads<K, T> {
             check_cancelled(cancelled)?;
             let (flight, leader) = self.join(key);
             if leader {
+                telemetry::diagnostics::catalog("flight_leader");
                 let _active = telemetry::CatalogFlight::start();
                 let leader = Leader {
                     reads: self,
@@ -148,6 +151,7 @@ impl<K: Clone + Eq, T: Clone> SharedReads<K, T> {
             }
 
             telemetry::joined_read();
+            telemetry::diagnostics::catalog("flight_follower");
             loop {
                 let ready = flight.ready.notified();
                 check_cancelled(cancelled)?;

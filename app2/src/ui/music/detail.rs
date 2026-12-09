@@ -8,7 +8,12 @@ mod related_acceptance;
 pub(in crate::ui) mod sticky_hero;
 pub(super) mod track_release;
 
-use std::{borrow::Cow, rc::Rc, sync::Arc};
+use std::{
+    borrow::Cow,
+    cell::Cell,
+    rc::Rc,
+    sync::{Arc, atomic::Ordering},
+};
 
 use gpui::{Context, FontWeight, IntoElement, Role, accesskit::Toggled, div, prelude::*, px, rgb};
 use guise::{Button, Icon, IconName, Size, Variant};
@@ -21,6 +26,7 @@ use crate::{
     playback::{CollectionPlan, QueueEntry, can_resolve},
     playlist::{PlaylistKey, PlaylistTrack},
     storage::Store,
+    telemetry::diagnostics,
     ui::{
         MainView,
         components::{
@@ -288,37 +294,44 @@ impl MainView {
             }
         }
         let expected_target = target.clone();
+        let action = diagnostics::Action::page(target.object.provider, target.object.kind.path());
+        let first_content = Cell::new(action);
         let route_selection = self.workspace.routes.selection().0;
         self.music.request = Some(run_job(
             cx,
             move |cancelled, tx| {
-                let emit = |update| {
-                    let _ = tx.try_send(update);
-                };
-                let id = catalog.or_else(|| {
-                    let binding = catalog_route::binding(&target)?;
-                    Store::open_default()
-                        .ok()?
-                        .resolve_catalog_binding(&binding)
-                        .ok()
-                });
-                if let Some(id) = id {
-                    load_catalog_page(&id, cancelled, emit);
-                } else if catalog_route::is_catalogue_kind(target.object.kind)
-                    && target.object.provider.is_profile_scoped()
-                {
-                    emit(PageUpdate::Error {
-                        message: crate::trf!(
-                            "catalog.profile-required",
-                            service = target.object.provider.display_name()
-                        ),
-                        hide: true,
-                        needs_sign_in: true,
+                diagnostics::with_action(action, || {
+                    let emit = |update| {
+                        let _ = tx.try_send(update);
+                    };
+                    let id = catalog.or_else(|| {
+                        let binding = catalog_route::binding(&target)?;
+                        Store::open_default()
+                            .ok()?
+                            .resolve_catalog_binding(&binding)
+                            .ok()
                     });
-                } else {
-                    load_page(&target.object, target.profile.as_deref(), cancelled, emit);
-                }
-                Ok(())
+                    if let Some(id) = id {
+                        load_catalog_page(&id, cancelled, emit);
+                    } else if catalog_route::is_catalogue_kind(target.object.kind)
+                        && target.object.provider.is_profile_scoped()
+                    {
+                        emit(PageUpdate::Error {
+                            message: crate::trf!(
+                                "catalog.profile-required",
+                                service = target.object.provider.display_name()
+                            ),
+                            hide: true,
+                            needs_sign_in: true,
+                        });
+                    } else {
+                        load_page(&target.object, target.profile.as_deref(), cancelled, emit);
+                    }
+                    if cancelled.load(Ordering::Relaxed) {
+                        diagnostics::catalog("catalog_cancelled");
+                    }
+                    Ok(())
+                })
             },
             move |view, update, cx| {
                 let route = view.workspace.routes.current();
@@ -339,6 +352,9 @@ impl MainView {
                 match update {
                     PageUpdate::Catalog(id) => view.promote_catalog_route(id, cx),
                     PageUpdate::Data(page) => {
+                        if let Some(action) = first_content.take() {
+                            action.content();
+                        }
                         if page.page.reference.kind == ObjectKind::Artist {
                             if !page.page.releases.is_empty() {
                                 view.music.artist_discography = Some(page.clone());

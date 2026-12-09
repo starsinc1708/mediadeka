@@ -141,7 +141,7 @@ pub(in crate::music) fn load(
         // while the primary provider refreshes a stale page or extends its release list.
         let primary = origin.clone();
         let primary_sender = send.clone();
-        workers.spawn(move || {
+        telemetry::diagnostics::spawn_with_action(workers, move || {
             let query = match query {
                 Ok(query) => query,
                 Err(error) => {
@@ -182,7 +182,7 @@ pub(in crate::music) fn load(
             started.insert(provider);
             let send = send.clone();
             let canonical_origin = origin.clone();
-            workers.spawn(move || {
+            telemetry::diagnostics::spawn_with_action(workers, move || {
                 let latest = RefCell::new(None);
                 let publish = |page| {
                     let _ = send.send(Update::Connected(Connected {
@@ -237,7 +237,7 @@ pub(in crate::music) fn load(
                 started.insert(account.provider);
                 let origin = origin.cloned();
                 let send = send.clone();
-                workers.spawn(move || match origin {
+                telemetry::diagnostics::spawn_with_action(workers, move || match origin {
                     Some(origin) => {
                         request.lookup(primary_scope, &origin, account, remembered, &send)
                     }

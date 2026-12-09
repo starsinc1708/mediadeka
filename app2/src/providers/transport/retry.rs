@@ -93,11 +93,41 @@ pub(super) fn send_checked_until(
     cancelled: Option<&AtomicBool>,
     idempotency: Idempotency,
     deadline: Option<Instant>,
+    request: impl FnMut() -> Result<Result<Response<Body>, ureq::Error>, ProviderError>,
+) -> Result<Response<Body>, ProviderError> {
+    let priority = match current_priority() {
+        budget::Priority::Interactive => "interactive",
+        budget::Priority::Background => "background",
+    };
+    telemetry::diagnostics::operation(
+        None,
+        priority,
+        || send_attempts(budget, label, cancelled, idempotency, deadline, request),
+        |outcome| match outcome {
+            Ok(response) => {
+                let status = response.status().as_u16();
+                (Some(status), telemetry::diagnostics::status_error(status))
+            }
+            Err(error) => (
+                None,
+                Some(telemetry::diagnostics::provider_error(error.kind)),
+            ),
+        },
+    )
+}
+
+fn send_attempts(
+    budget: &'static Budget,
+    label: &'static str,
+    cancelled: Option<&AtomicBool>,
+    idempotency: Idempotency,
+    deadline: Option<Instant>,
     mut request: impl FnMut() -> Result<Result<Response<Body>, ureq::Error>, ProviderError>,
 ) -> Result<Response<Body>, ProviderError> {
     let idempotent = idempotency == Idempotency::Idempotent;
     let mut attempt = 1;
     loop {
+        telemetry::diagnostics::retry_count(attempt - 1);
         let outcome = {
             let _budget = budget.acquire_until(current_priority(), cancelled, deadline)?;
             check_deadline(deadline)?;

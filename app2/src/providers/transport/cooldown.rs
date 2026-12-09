@@ -148,6 +148,7 @@ pub(crate) fn http_cooldown(
     request: Request<SendBody>,
     next: MiddlewareNext<'_>,
 ) -> Result<Response<Body>, ureq::Error> {
+    let trace = telemetry::diagnostics::Trace::http(request.uri());
     let Some(origin) = Origin::from_uri(request.uri()) else {
         return next.handle(request);
     };
@@ -157,9 +158,28 @@ pub(crate) fn http_cooldown(
         .active(origin, Instant::now())
     {
         telemetry::cooldown_blocked();
+        if let Some(trace) = trace {
+            trace.cooldown(limit.status.as_u16(), limit.remaining(), false);
+        }
         return Err(ureq::Error::Other(Box::new(limit)));
     }
-    let mut response = next.handle(request)?;
+    let result = next.handle(request);
+    if let Some(trace) = trace {
+        match &result {
+            Ok(response) => trace.http_response(
+                response.status().as_u16(),
+                header_retry_after(response.headers(), SystemTime::now()),
+                telemetry::diagnostics::content_length(response.headers()),
+            ),
+            Err(error) => trace.failed(match error {
+                ureq::Error::Timeout(_) => "timeout",
+                ureq::Error::HostNotFound => "dns",
+                ureq::Error::ConnectionFailed => "connection",
+                _ => "network",
+            }),
+        }
+    }
+    let mut response = result?;
     if let Some(limit) = Limit::from_response(&response) {
         telemetry::rate_limited();
         COOLDOWNS
@@ -188,15 +208,23 @@ pub(crate) fn retry_delay(
     ) {
         return None;
     }
-    let delay = headers
-        .get(RETRY_AFTER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| parse_retry_after(value, now));
+    let delay = header_retry_after(headers, now).map(|delay| delay.max(MIN_DELAY));
     if status == StatusCode::TOO_MANY_REQUESTS {
         Some(delay.unwrap_or(DEFAULT_DELAY))
     } else {
         delay
     }
+}
+
+pub(in crate::providers) fn header_retry_after(
+    headers: &HeaderMap,
+    now: SystemTime,
+) -> Option<Duration> {
+    headers
+        .get(RETRY_AFTER)?
+        .to_str()
+        .ok()
+        .and_then(|value| parse_retry_after(value, now))
 }
 
 fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
@@ -212,7 +240,7 @@ fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
             .duration_since(now)
             .unwrap_or_default()
     };
-    Some(delay.max(MIN_DELAY))
+    Some(delay)
 }
 
 pub(in crate::providers) fn display_delay(duration: Duration) -> String {

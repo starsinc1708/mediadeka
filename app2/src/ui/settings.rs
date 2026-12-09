@@ -7,6 +7,7 @@ mod genius;
 mod integrations;
 mod language;
 mod lyrics_typography;
+mod network_diagnostics;
 #[cfg(feature = "capture")]
 mod shader_debug;
 mod sound;
@@ -202,7 +203,8 @@ impl MainView {
                                 .child(self.like_settings(home, interactive, cx))
                                 .child(self.antislop_settings(interactive, cx))
                                 .child(self.suppression_settings(interactive, cx)),
-                        ),
+                        )
+                        .child(network_diagnostics::section(interactive, glass, cx)),
                 )
                 .child(
                     self.settings_section(2, section_size, compact, &anchors[2], cx)

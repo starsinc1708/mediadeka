@@ -8,7 +8,10 @@ use ureq::{
     http::{HeaderMap, Response, StatusCode},
 };
 
-use crate::providers::{ErrorKind, LoginPrompt, ProviderError, transport};
+use crate::{
+    providers::{ErrorKind, LoginPrompt, ProviderError, transport},
+    telemetry::diagnostics,
+};
 
 use super::PROVIDER;
 
@@ -31,6 +34,16 @@ pub(super) enum Step {
 }
 
 impl Step {
+    fn diagnostic_endpoint(self) -> diagnostics::Endpoint {
+        diagnostics::spotify_web(match self {
+            Self::ExchangeCode => "oauth_exchange",
+            Self::RefreshToken => "oauth_refresh",
+            Self::Feed => "feed",
+            Self::Library => "library",
+            Self::LikeWrite => "like_write",
+        })
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::ExchangeCode => crate::tr!("provider.spotify.code-exchange"),
@@ -179,8 +192,33 @@ impl Cooldown {
         cancelled: &AtomicBool,
         request: impl Fn() -> Result<Response<Body>, ureq::Error>,
     ) -> Result<Response<Body>, ProviderError> {
+        let priority = match current_priority() {
+            transport::Priority::Interactive => "interactive",
+            transport::Priority::Background => "background",
+        };
+        diagnostics::operation(
+            Some(step.diagnostic_endpoint()),
+            priority,
+            || self.call_retryable_inner(step, cancelled, request),
+            |outcome| match outcome {
+                Ok(response) => {
+                    let status = response.status().as_u16();
+                    (Some(status), diagnostics::status_error(status))
+                }
+                Err(error) => (None, Some(diagnostics::provider_error(error.kind))),
+            },
+        )
+    }
+
+    fn call_retryable_inner(
+        &self,
+        step: Step,
+        cancelled: &AtomicBool,
+        request: impl Fn() -> Result<Response<Body>, ureq::Error>,
+    ) -> Result<Response<Body>, ProviderError> {
         let mut attempt: u8 = 1;
         loop {
+            diagnostics::retry_count(attempt - 1);
             match self.attempt(step, Some(cancelled), &request)? {
                 Attempt::Response(response) => {
                     let status = response.status();
@@ -263,6 +301,13 @@ impl Cooldown {
         request: &impl Fn() -> Result<Response<Body>, ureq::Error>,
     ) -> Result<Attempt, ProviderError> {
         if let Some(limit) = self.active() {
+            if let Some(trace) = diagnostics::Trace::current(step.diagnostic_endpoint()) {
+                trace.cooldown(
+                    limit.status.as_u16(),
+                    limit.remaining(),
+                    limit.quota_exceeded,
+                );
+            }
             return Ok(Attempt::Limited(limit));
         }
         let mut response = match with_budget(PROVIDER, current_priority(), cancelled, request)? {
@@ -288,6 +333,11 @@ impl Cooldown {
         }
         let quota_exceeded =
             matches!(step, Step::Library | Step::LikeWrite) && quota_exceeded(&mut response);
+        if quota_exceeded
+            && let Some(trace) = diagnostics::Trace::current(step.diagnostic_endpoint())
+        {
+            trace.quota_exceeded();
+        }
         Ok(
             match self.observe(step, response.status(), response.headers(), quota_exceeded) {
                 Some(limit) => Attempt::Limited(limit),

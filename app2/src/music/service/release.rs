@@ -146,7 +146,7 @@ pub(super) fn load(
         let query = &query;
         if !fresh || origin.is_none() {
             let origin_result = send.clone();
-            workers.spawn(move || {
+            telemetry::diagnostics::spawn_with_action(workers, move || {
                 let result = match query {
                     Ok(query) => request.refresh(scope.object, query),
                     Err(error) => Err(error.clone()),
@@ -162,7 +162,7 @@ pub(super) fn load(
             let provider = source.object.provider;
             started.insert(provider);
             let send = send.clone();
-            workers.spawn(move || {
+            telemetry::diagnostics::spawn_with_action(workers, move || {
                 source.read(store, region, cancelled, |result| {
                     let update = match result {
                         Ok(page) => Update::Variant(
@@ -195,8 +195,9 @@ pub(super) fn load(
                 started.insert(account.provider);
                 let origin = origin.cloned();
                 let send = send.clone();
-                workers
-                    .spawn(move || request.lookup(scope, origin.as_ref(), account, known, &send));
+                telemetry::diagnostics::spawn_with_action(workers, move || {
+                    request.lookup(scope, origin.as_ref(), account, known, &send)
+                });
             }
         };
         start(origin.as_ref(), discovery.as_ref().unwrap());

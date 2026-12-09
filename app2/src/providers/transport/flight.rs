@@ -62,8 +62,10 @@ impl<K: Clone + Eq, V: Clone> Flight<K, V> {
                 }
             };
             if leader {
+                crate::telemetry::diagnostics::catalog("flight_leader");
                 return run_leader(self, slot, load.take().expect("one leader load"));
             }
+            crate::telemetry::diagnostics::catalog("flight_follower");
             loop {
                 check_cancelled(cancelled_flag)?;
                 let state = lock(&slot.state);

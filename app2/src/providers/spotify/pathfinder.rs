@@ -4,7 +4,7 @@
 mod feed;
 mod hashes;
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use http_body_util::{BodyExt, Limited};
 use librespot_core::{Error, Session, error::ErrorKind as SpotifyError, spclient::CLIENT_TOKEN};
@@ -12,7 +12,10 @@ use serde_json::{Value, json};
 use tokio::time::timeout;
 use ureq::http::{Request, header};
 
-use crate::providers::{ErrorKind, Home, ProviderError};
+use crate::{
+    providers::{ErrorKind, Home, ProviderError, transport},
+    telemetry::diagnostics,
+};
 
 use super::rate_limit::{FEED, Step};
 
@@ -237,9 +240,20 @@ async fn send(
     let response = session
         .http_client()
         .request_fut(request)
-        .map_err(service_error)?
-        .await
-        .map_err(|error| service_error(error.into()))?;
+        .map_err(service_error)?;
+    let trace = diagnostics::Trace::standalone(diagnostics::pathfinder(operation.name()));
+    let response = response.await.map_err(|error| service_error(error.into()));
+    if let Some(trace) = trace {
+        match &response {
+            Ok(response) => trace.http_response(
+                response.status().as_u16(),
+                transport::header_retry_after(response.headers(), SystemTime::now()),
+                diagnostics::content_length(response.headers()),
+            ),
+            Err(error) => trace.failed(diagnostics::provider_error(error.kind)),
+        }
+    }
+    let response = response?;
     if let Some(error) = FEED.limited(Step::Feed, response.status(), response.headers()) {
         return Err(error);
     }
