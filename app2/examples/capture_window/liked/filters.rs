@@ -1,5 +1,5 @@
 use std::{
-    io,
+    fs, io,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -27,7 +27,7 @@ const SPOTIFY: &str = "liked-source-spotify";
 const YANDEX: &str = "liked-source-yandex-music";
 const YOUTUBE: &str = "liked-source-youtube-music";
 const DOWNLOADED: &str = "library-downloaded";
-const QUERY: &str = "вечер";
+const QUERY: &str = "шаги";
 
 pub(super) async fn check(
     view: WindowHandle<MainView>,
@@ -513,12 +513,31 @@ pub(super) async fn check(
     for character in QUERY.chars() {
         key(raw, &character.to_string(), cx)?;
     }
-    wait_library_snapshot(view, cx).await?;
-    let filtered = frame(view, scene, directory, "tracks-filtered", cx)?;
-    require(
-        filtered["query"] == QUERY && filtered["tracks"] == 1,
-        "Поиск не отфильтровал список.",
-    )?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut observations = Vec::new();
+    let filtered = loop {
+        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+        let state = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
+        if observations.last() != Some(&state) {
+            observations.push(state.clone());
+        }
+        let ready = state["pending"] == false && state["query"] == QUERY && state["tracks"] == 1;
+        if ready || Instant::now() >= deadline {
+            fs::write(
+                directory.join("tracks-filtered-observations.json"),
+                serde_json::to_vec_pretty(&observations)?,
+            )?;
+            let filtered = frame(view, scene, directory, "tracks-filtered", cx)?;
+            require(
+                ready && filtered["query"] == QUERY && filtered["tracks"] == 1,
+                &format!("Поиск не отфильтровал список: {filtered}"),
+            )?;
+            break filtered;
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+    };
     click(raw, outside, cx)?;
     let collapsed = accessibility(
         raw,
@@ -669,6 +688,7 @@ pub(super) async fn check(
     )?;
 
     key(raw, "enter", cx)?;
+    focus_menu_item(raw, "track-playlist-action", cx)?;
     key(raw, "right", cx)?;
     for letter in source_query.chars() {
         key(raw, &letter.to_string(), cx)?;
