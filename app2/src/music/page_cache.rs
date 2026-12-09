@@ -28,7 +28,13 @@ const DAY_MS: u64 = 24 * HOUR_MS;
 static PENDING: SharedReads<(Key, i64), CachedPage> = SharedReads::new();
 static PENDING_ARTIST: SharedReads<(Key, i64), Option<CachedPage>> = SharedReads::new();
 const ESTIMATED_COUNT_ENTRY_BYTES: usize = size_of::<(String, u64)>() * 2;
-static NEGATIVE: NegativeCache<(Key, i64)> = NegativeCache::new();
+static NEGATIVE: NegativeCache<(Key, i64, ReadPhase)> = NegativeCache::new();
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ReadPhase {
+    Page,
+    ArtistReleases,
+}
 
 pub(crate) fn clear_catalog_cache() -> Result<i64, StoreError> {
     let store = Store::open_default()?;
@@ -53,7 +59,7 @@ pub(crate) fn invalidate_account(provider: ProviderId, profile_id: &str) {
     });
     resident.bytes = resident.entries.iter().map(|entry| entry.bytes).sum();
     telemetry::catalog_resident(resident.entries.len(), resident.bytes);
-    NEGATIVE.retain(|(key, _)| {
+    NEGATIVE.retain(|(key, _, _)| {
         !matches!(
             &key.account,
             Some(account) if account.provider == provider && account.profile.id == profile_id
@@ -263,6 +269,7 @@ impl<'a> PageQuery<'a> {
     ) -> Result<CachedPage, ProviderError> {
         let generation = self.store.catalog_generation().map_err(storage_error)?;
         PENDING.read(&(self.key.clone(), generation), cancelled, || {
+            let failure_key = (self.key.clone(), generation, ReadPhase::Page);
             let mut from_negative = false;
             let result = (|| {
                 let previous = self.cached().ok().flatten();
@@ -271,7 +278,7 @@ impl<'a> PageQuery<'a> {
                 {
                     return Ok(page.clone());
                 }
-                if let Some(error) = NEGATIVE.get(&(self.key.clone(), generation), Instant::now()) {
+                if let Some(error) = NEGATIVE.get(&failure_key, Instant::now()) {
                     from_negative = true;
                     return Err(error);
                 }
@@ -283,11 +290,11 @@ impl<'a> PageQuery<'a> {
                 self.persist(value, generation)
             })();
             match &result {
-                Ok(_) => NEGATIVE.clear(&(self.key.clone(), generation)),
+                Ok(_) => NEGATIVE.clear(&failure_key),
                 Err(error)
                     if !from_negative && !cancelled.load(std::sync::atomic::Ordering::Relaxed) =>
                 {
-                    NEGATIVE.remember((self.key.clone(), generation), error);
+                    NEGATIVE.remember(failure_key, error);
                 }
                 Err(_) => {}
             }
@@ -326,10 +333,20 @@ impl<'a> PageQuery<'a> {
             {
                 return Ok(Some(current));
             }
+            let failure_key = (self.key.clone(), generation, ReadPhase::ArtistReleases);
+            if let Some(error) = NEGATIVE.get(&failure_key, Instant::now()) {
+                return Err(error);
+            }
             let credentials = self.credentials()?;
             let mut page = Arc::unwrap_or_clone(current.data.clone());
             let preview = retained::artist_preview(&mut page);
-            self.read(cancelled, || fetch(&mut page, credentials.as_ref()))?;
+            if let Err(error) = self.read(cancelled, || fetch(&mut page, credentials.as_ref())) {
+                if !cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+                    NEGATIVE.remember(failure_key, &error);
+                }
+                return Err(error);
+            }
+            NEGATIVE.clear(&failure_key);
             if !page
                 .artist_details
                 .as_ref()
@@ -465,7 +482,7 @@ fn lock_resident() -> std::sync::MutexGuard<'static, ResidentCache> {
 }
 
 pub(crate) fn clear_negative_for(object: &ObjectRef) {
-    NEGATIVE.retain(|(key, _)| key.object != *object);
+    NEGATIVE.retain(|(key, _, _)| key.object != *object);
 }
 
 struct ResidentPage {

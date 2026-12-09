@@ -224,6 +224,14 @@ fn refreshed_artist_preview_keeps_cached_discography_until_a_full_replacement() 
         ids(&query.cached().unwrap().unwrap().data),
         ["album:2", "album:1"]
     );
+    let reopen_fetches = std::cell::Cell::new(0);
+    let retry = query.extend_artist_with(&fresh, generation, |_, _| {
+        reopen_fetches.set(reopen_fetches.get() + 1);
+        Err(access_error(ErrorKind::Network, "fixture offline"))
+    });
+    assert_eq!(retry.unwrap_err().kind, ErrorKind::Network);
+    assert_eq!(reopen_fetches.get(), 0);
+    NEGATIVE.clear(&(query.key.clone(), generation, ReadPhase::ArtistReleases));
 
     let partial = query
         .extend_artist_with(&fresh, generation, |page, _| {
