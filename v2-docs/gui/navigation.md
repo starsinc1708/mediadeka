@@ -18,6 +18,7 @@ sources:
   - app2/src/ui/music/collections/list.rs
   - app2/src/ui/music/collections/cards.rs
   - app2/src/ui/music/collections/menu.rs
+  - app2/src/ui/music/collections/filters.rs
   - app2/src/ui/music/collections/library_pages.rs
   - app2/src/music/library/index.rs
   - app2/src/ui/music/collections/views.rs
@@ -113,6 +114,10 @@ fn show_route_with(&mut self, immediate: bool, cx: &mut Context<Self>);
   `space_selection` при первом открытии медиатеки после запуска. Выбор
   сохраняется при смене источника и штатном сохранении маршрута; отключение
   профиля, на который он указывает, сбрасывает выбор на `All`.
+- «Сбросить фильтры» очищает поиск внутри списка, снимает фильтр скачанных
+  и восстанавливает сортировку по умолчанию. Выбранные площадки и открытая
+  группа сохраняются. Счётчик фильтров отражает локальные параметры списка;
+  выбор площадок виден в переключателе пространства.
 - Журнал прослушивания фильтруется в шапке по `All`, `Local` или одному
   профилю. Смена фильтра перезагружает список с нуля и отбрасывает ответы
   предыдущего фильтра; строки разных пространств не смешиваются.
