@@ -466,16 +466,19 @@ impl MainView {
                     .flex_col()
                     .children(ProviderId::ALL.into_iter().enumerate().flat_map(
                         |(index, provider)| {
+                            let order = 31 + 3 * index as isize;
                             let profile = home
                                 .accounts
                                 .iter()
                                 .find(|account| account.provider == provider)
                                 .map(|account| &account.profile);
                             let row = self
-                                .service_row(index, provider, profile, interactive, compact, cx)
+                                .service_row(provider, profile, interactive, compact, order, cx)
                                 .into_any_element();
-                            let soloist = (provider == ProviderId::Spotify)
-                                .then(|| self.soloist_settings(interactive, cx).into_any_element());
+                            let soloist = (provider == ProviderId::Spotify).then(|| {
+                                self.soloist_settings(interactive, order + 2, cx)
+                                    .into_any_element()
+                            });
                             [Some(row), soloist].into_iter().flatten()
                         },
                     )),
@@ -484,11 +487,11 @@ impl MainView {
 
     fn service_row(
         &self,
-        index: usize,
         provider: ProviderId,
         profile: Option<&Profile>,
         interactive: bool,
         compact: bool,
+        order: isize,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let connected = profile.is_some();
@@ -513,12 +516,12 @@ impl MainView {
                 }),
                 glass,
             )
-            .tab_order(31 + index as isize)
+            .tab_order(order + 1)
             .accessible_name(format!("{label} · {name}"))
             .size(guise::Size::Xs)
             .full_width(true);
         div()
-            .id(("settings-provider", index))
+            .id(("settings-provider", provider_index(provider)))
             .accessibility_id(format!("settings-provider-{}", provider.as_str()))
             .role(Role::Group)
             .aria_label(name)
@@ -574,7 +577,7 @@ impl MainView {
                     )
                     .accessible_name(crate::trf!("settings.make-primary-provider", name))
                     .size(guise::Size::Xs)
-                    .tab_order(36 + index as isize)
+                    .tab_order(order)
                     .disabled(!interactive)
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.run_account(provider, profile_id.clone(), cx)

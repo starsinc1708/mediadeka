@@ -26,6 +26,7 @@ impl MainView {
     pub(in crate::ui) fn soloist_settings(
         &self,
         interactive: bool,
+        order: isize,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let status = match (
@@ -47,7 +48,7 @@ impl MainView {
         };
         let control = Button::new("settings-soloist", crate::tr!("soloist.configure"))
             .variant(Variant::Default)
-            .tab_order(40)
+            .tab_order(order)
             .track_focus(&self.soloist.settings_focus)
             .accessible_name(crate::tr!("soloist.configure-a11y"))
             .size(guise::Size::Xs);

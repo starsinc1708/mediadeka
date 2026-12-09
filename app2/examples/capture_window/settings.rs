@@ -647,7 +647,67 @@ async fn capture(
     }
     capture_section_jump(window, raw, scene, output, cx).await?;
     capture_listening_settings(window, scene, output, restore, cx).await?;
+    capture_connection_tab_order(window, raw, scene, output, cx)?;
     raw.update(cx, |_, window, _| window.remove_window())?;
+    Ok(())
+}
+
+fn capture_connection_tab_order(
+    window: WindowHandle<MainView>,
+    raw: AnyWindowHandle,
+    scene: Scene,
+    output: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let order = [
+        "settings-sign-out-spotify",
+        "settings-soloist",
+        "settings-primary-youtube-music",
+        "settings-sign-out-youtube-music",
+        "settings-primary-yandex-music",
+        "settings-sign-out-yandex-music",
+        "settings-primary-soundcloud",
+        "settings-sign-out-soundcloud",
+        "settings-primary-jellyfin",
+        "settings-sign-out-jellyfin",
+        "settings-sign-in-opensubsonic",
+    ];
+    window.update(cx, |view, _, cx| {
+        view.show_combined_home_for_capture(cx);
+        view.set_home_scroll_offset_for_capture(0., cx);
+    })?;
+    draw(raw, scene, None, cx)?;
+    activate_control(raw, "settings-connections-shortcut", cx)?;
+    draw(raw, scene, None, cx)?;
+    let steps = order.iter().map(|id| ("tab", id)).chain(
+        order[..order.len() - 1]
+            .iter()
+            .rev()
+            .map(|id| ("shift-tab", id)),
+    );
+    for (key, id) in steps {
+        let keystroke = Keystroke::parse(key)?;
+        raw.update(cx, |_, window, cx| {
+            window.dispatch_keystroke(keystroke.clone(), cx);
+            window.dispatch_event(KeyUpEvent { keystroke }.to_platform_input(), cx);
+        })?;
+        draw(raw, scene, None, cx)?;
+        let json = raw.update(cx, |_, window, _| window.debug_a11y_tree_json())?;
+        let tree: Value = serde_json::from_str(json.as_deref().unwrap_or("null"))?;
+        let actual = tree["gpui_focus"]
+            .as_str()
+            .and_then(|focus| tree["nodes"][focus]["element_id"].as_str());
+        if actual != Some(format!("Name({id:?})").as_str()) {
+            return Err(io::Error::other(format!(
+                "GPUI: {key}: ожидался фокус {id}, получен {actual:?} ({})",
+                scene.name,
+            ))
+            .into());
+        }
+    }
+    let stem = format!("settings-{}-connection-tab", scene.name);
+    draw(raw, scene, Some(&output.join(format!("{stem}.png"))), cx)?;
+    accessibility(raw, &output.join(format!("{stem}-a11y.json")), cx)?;
     Ok(())
 }
 
