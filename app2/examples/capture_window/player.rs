@@ -151,7 +151,16 @@ async fn verify_scene(scene: Scene, id: i64, output: &Path, cx: &mut AsyncApp) -
         )?;
         timer.timer(Duration::from_millis(30)).await;
     }
+    activate_accessibility(raw, cx)?;
     draw(raw, scene, Some(&output.join("empty.png")), cx)?;
+    let idle = accessibility(raw, &output.join("empty-a11y.json"), cx)?;
+    require(
+        node(&idle, "player-track").is_some_and(|track| {
+            track["aria"]["value"] == "Сейчас ничего не играет"
+                && track["aria"]["description"] == "Выберите трек"
+        }),
+        "Пустой плеер должен объявлять полное состояние и действие.",
+    )?;
     window.update(cx, |view, _, cx| {
         view.play_local_with_artwork_for_capture(id, ARTWORK, cx)
     })??;
@@ -192,6 +201,18 @@ async fn verify_scene(scene: Scene, id: i64, output: &Path, cx: &mut AsyncApp) -
         "Клавиатура не открыла очередь.",
     )?;
     draw(raw, scene, Some(&output.join("queue.png")), cx)?;
+    let queue = accessibility(raw, &output.join("queue-a11y.json"), cx)?;
+    let title = node(&queue, "right-panel-title");
+    require(
+        if scene.width < 1440. {
+            title.is_some_and(|title| {
+                title["aria"]["role"] == "Heading" && title["aria"]["label"] == "Очередь"
+            })
+        } else {
+            title.is_none()
+        },
+        "Заголовок очереди должен появляться при замене рабочей области.",
+    )?;
     key(raw, "tab", cx)?;
     draw(raw, scene, Some(&output.join("queue-row-focus.png")), cx)?;
     key(raw, "escape", cx)?;

@@ -18,6 +18,7 @@ sources:
   - app2/examples/capture_window/shell/guest.rs
   - app2/examples/capture_window/login_ux.rs
   - app2/examples/capture_window/settings.rs
+  - app2/examples/capture_window/player.rs
   - app2/examples/capture_window/settings/antislop.rs
   - app2/examples/capture_window/lyrics/versions.rs
   - app2/src/ui/home/acceptance.rs
@@ -137,6 +138,10 @@ used_by:
   короткую подпись «Нет трека». Узел `player-track` передаёт полное
   состояние через доступное имя и значение, а подсказку о выборе трека —
   через доступное описание.
+- Если правая панель заменяет рабочую область, рядом с кнопкой закрытия виден
+  заголовок её текущего раздела. Заголовок использует то же имя, что и область
+  очереди, трека или текста. В пристыкованном режиме шапка содержит только
+  кнопку закрытия.
 - Windows-пакет загружает встроенные стадии Fluid Glass только при полном
   совпадении переведённого HLSL и точек входа. При отказе устройства кадр
   строится штатным путём из WGSL. [Проверка Direct3D](../quality/quality-gates.md).
