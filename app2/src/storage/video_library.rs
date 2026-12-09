@@ -1,3 +1,6 @@
+mod reconcile;
+mod jellyfin;
+
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -156,40 +159,9 @@ impl Store {
             .collect())
     }
 
+    #[cfg(any(test, all(feature = "capture", windows)))]
     pub(crate) fn upsert_video_source(&self, source: &Source) -> Result<SourceId> {
-        let (provider, profile_id) = source.profile.as_ref().map_or((None, None), |profile| {
-            (
-                Some(profile.provider.as_str().to_owned()),
-                Some(profile.profile_id.clone()),
-            )
-        });
-        let connection = self.connect()?;
-        connection.execute(
-            "INSERT INTO video_source
-                (id, kind, provider, profile_id, dedup_key, location, name, enabled, indexed_at_ms,
-                 created_at_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-             ON CONFLICT(dedup_key) DO UPDATE SET
-                name = excluded.name, enabled = excluded.enabled",
-            params![
-                source.id.as_str(),
-                source.kind.as_str(),
-                provider,
-                profile_id,
-                source.dedup_key(),
-                source.location,
-                source.name,
-                source.enabled,
-                source.indexed_at_ms.map(|value| value as i64),
-                now_ms() as i64,
-            ],
-        )?;
-        let id = connection.query_row(
-            "SELECT id FROM video_source WHERE dedup_key = ?1",
-            [source.dedup_key()],
-            |row| row.get::<_, String>(0),
-        )?;
-        SourceId::parse(id).map_err(|_| StoreError::InvalidData)
+        register_source(&self.connect()?, source)
     }
 
     pub(crate) fn video_sources(&self) -> Result<Vec<VideoSourceRow>> {
@@ -200,7 +172,7 @@ impl Store {
                         SELECT 1 FROM video_item i
                         WHERE i.source_id = s.id AND i.availability = 'unreachable'
                     )
-             FROM video_source s ORDER BY s.name COLLATE NOCASE",
+             FROM video_source s WHERE s.kind <> 'jellyfin' ORDER BY s.name COLLATE NOCASE",
         )?;
         let rows = statement
             .query_map([], |row| {
@@ -239,6 +211,7 @@ impl Store {
              FROM video_title t
              WHERE t.kind = ?1 AND EXISTS (
                 SELECT 1 FROM video_item i
+                JOIN video_source source ON source.id=i.source_id AND source.kind <> 'jellyfin'
                 WHERE i.title_id = t.id AND i.availability = 'available'
              )
              ORDER BY t.name COLLATE NOCASE",
@@ -442,8 +415,14 @@ impl Store {
         let title = connection
             .query_row(
                 "SELECT kind, name, year, overview, poster_uri, backdrop_uri
-                 FROM video_title WHERE id = ?1",
-                [id.as_str()],
+                 FROM video_title t WHERE id = ?1 AND (
+                    NOT EXISTS (SELECT 1 FROM video_item i JOIN video_source s ON s.id=i.source_id
+                                WHERE i.title_id=t.id AND s.kind='jellyfin')
+                    OR EXISTS (SELECT 1 FROM video_item i JOIN video_source s ON s.id=i.source_id
+                               JOIN account_source a ON a.provider=s.provider AND a.profile_id=s.profile_id
+                               WHERE i.title_id=t.id AND s.kind='jellyfin' AND s.provider=?2 AND s.profile_id=?3)
+                 )",
+                params![id.as_str(), provider, profile_id],
                 |row| {
                     Ok((
                         row.get::<_, String>(0)?,
@@ -501,63 +480,23 @@ impl Store {
         Ok(Some(detail))
     }
 
+    #[cfg(any(test, all(feature = "capture", windows)))]
     pub(crate) fn apply_video_scan(
         &self,
         source: &SourceId,
         scan: &FolderScan,
     ) -> Result<VideoScanOutcome> {
-        let mut connection = self.connect()?;
-        let transaction =
-            connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let existing = existing_items(&transaction, source)?;
-        let scanned = scan
-            .files
-            .iter()
-            .map(|file| file.locator.clone())
-            .collect::<HashSet<_>>();
-        let mut outcome = VideoScanOutcome::default();
-        let mut titles = HashMap::new();
-        for file in &scan.files {
-            let unchanged = existing.get(&file.locator).is_some_and(|row| {
-                row.size_bytes == file.size_bytes
-                    && row.modified_at_ms == file.modified_at_ms
-                    && row.availability == VideoAvailability::Available
-                    && row.title_id.as_deref() == Some(file.title_id.as_str())
-                    && row.season_id.as_deref() == file.season_id.as_ref().map(SeasonId::as_str)
-                    && row.episode_id.as_deref() == file.episode_id.as_ref().map(EpisodeId::as_str)
-            });
-            if unchanged {
-                if file.poster_uri.is_some() {
-                    upsert_title(&transaction, file, &mut titles)?;
-                }
-                outcome.unchanged += 1;
-                continue;
-            }
-            if existing.contains_key(&file.locator) {
-                outcome.updated += 1;
-            } else {
-                outcome.added += 1;
-            }
-            upsert_video(&transaction, source, file, &mut titles)?;
-        }
-        for (locator, row) in &existing {
-            if scanned.contains(locator) || row.availability == VideoAvailability::Missing {
-                continue;
-            }
-            transaction.execute(
-                "UPDATE video_item SET availability = 'missing' WHERE id = ?1",
-                [row.id.as_str()],
-            )?;
-            outcome.missing += 1;
-        }
-        sync_denormalized_links(&transaction, source)?;
-        migrate_missing_progress(&transaction, source)?;
-        transaction.execute(
-            "UPDATE video_source SET indexed_at_ms = ?2 WHERE id = ?1",
-            params![source.as_str(), now_ms() as i64],
-        )?;
-        transaction.commit()?;
-        Ok(outcome)
+        reconcile::apply(self, source, None, scan, &std::sync::atomic::AtomicBool::new(false))
+    }
+
+    pub(crate) fn apply_video_scan_cancellable(
+        &self,
+        source: &SourceId,
+        register: Option<&Source>,
+        scan: &FolderScan,
+        cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<VideoScanOutcome> {
+        reconcile::apply(self, source, register, scan, cancelled)
     }
 
     pub(crate) fn mark_video_source_unreachable(&self, source: &SourceId) -> Result<bool> {
@@ -578,6 +517,41 @@ impl Store {
         Ok(true)
     }
 }
+
+fn register_source(connection: &rusqlite::Connection, source: &Source) -> Result<SourceId> {
+        let (provider, profile_id) = source.profile.as_ref().map_or((None, None), |profile| {
+            (
+                Some(profile.provider.as_str().to_owned()),
+                Some(profile.profile_id.clone()),
+            )
+        });
+        connection.execute(
+            "INSERT INTO video_source
+                (id, kind, provider, profile_id, dedup_key, location, name, enabled, indexed_at_ms,
+                 created_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(dedup_key) DO UPDATE SET
+                name = excluded.name, enabled = excluded.enabled",
+            params![
+                source.id.as_str(),
+                source.kind.as_str(),
+                provider,
+                profile_id,
+                source.dedup_key(),
+                source.location,
+                source.name,
+                source.enabled,
+                source.indexed_at_ms.map(|value| value as i64),
+                now_ms() as i64,
+            ],
+        )?;
+        let id = connection.query_row(
+            "SELECT id FROM video_source WHERE dedup_key = ?1",
+            [source.dedup_key()],
+            |row| row.get::<_, String>(0),
+        )?;
+        SourceId::parse(id).map_err(|_| StoreError::InvalidData)
+    }
 
 fn movie_videos(
     connection: &rusqlite::Connection,
@@ -708,7 +682,7 @@ fn sync_denormalized_links(transaction: &Transaction<'_>, source: &SourceId) -> 
 
 fn migrate_missing_progress(transaction: &Transaction<'_>, source: &SourceId) -> Result<()> {
     let mut statement = transaction.prepare(
-        "SELECT id, title_id, episode_id FROM video_item
+        "SELECT id, title_id, episode_id, locator FROM video_item
          WHERE source_id = ?1 AND availability = 'missing'
          ORDER BY updated_at_ms DESC, id",
     )?;
@@ -718,11 +692,15 @@ fn migrate_missing_progress(transaction: &Transaction<'_>, source: &SourceId) ->
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(statement);
-    for (old, title, episode) in missing {
+    for (old, title, episode, locator) in missing {
+        if VideoId::for_video(source, &locator).as_str() != old {
+            continue;
+        }
         let targets = transaction
             .prepare(
                 "SELECT id FROM video_item
@@ -749,6 +727,7 @@ struct ExistingItem {
     size_bytes: u64,
     modified_at_ms: u64,
     availability: VideoAvailability,
+    resume_key: Vec<u8>,
     id: VideoId,
     title_id: Option<String>,
     season_id: Option<String>,
@@ -761,7 +740,7 @@ fn existing_items(
 ) -> Result<HashMap<String, ExistingItem>> {
     let mut statement = transaction.prepare(
         "SELECT locator, size_bytes, modified_at_ms, availability, id,
-                title_id, season_id, episode_id
+                title_id, season_id, episode_id, resume_key
          FROM video_item WHERE source_id = ?1",
     )?;
     let rows = statement
@@ -775,14 +754,16 @@ fn existing_items(
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, Option<String>>(6)?,
                 row.get::<_, Option<String>>(7)?,
+                row.get::<_, Vec<u8>>(8)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut existing = HashMap::new();
-    for (locator, size, modified, availability, id, title, season, episode) in rows {
+    for (locator, size, modified, availability, id, title, season, episode, resume_key) in rows {
         existing.insert(
             locator,
             ExistingItem {
+                resume_key,
                 size_bytes: size
                     .and_then(|value| u64::try_from(value).ok())
                     .unwrap_or(0),
@@ -882,7 +863,8 @@ fn upsert_video(
             (id, source_id, title_id, season_id, episode_id, locator, resume_key, size_bytes,
              modified_at_ms, probe, availability, added_at_ms, updated_at_ms)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', 'available', ?10, ?10)
-         ON CONFLICT(source_id, locator) DO UPDATE SET
+         ON CONFLICT(id) DO UPDATE SET
+            locator = excluded.locator,
             title_id = excluded.title_id,
             season_id = excluded.season_id,
             episode_id = excluded.episode_id,

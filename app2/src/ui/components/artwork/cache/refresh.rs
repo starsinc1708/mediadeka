@@ -149,10 +149,7 @@ fn install(
         }
     }
     if install_original {
-        cache.originals.push_back((
-            source.clone(),
-            Arc::new(OriginalSlotState::installed(image)),
-        ));
+        cache.retain_original(source, Arc::new(OriginalSlotState::installed(image)));
         cache.trim_originals();
     }
     let mut released = 0;

@@ -1,21 +1,19 @@
-use std::{
-    cmp::Reverse,
-    collections::{HashMap, HashSet},
-};
+use std::collections::{HashMap, HashSet};
+
+use super::{hybrid, signals::{self, Signal, Snapshot, allowed}};
 
 use crate::{
     music::{
         ObjectKind,
-        likes::{LikeIdentity, remote_liked_tracks},
+        library::Scope, likes::LikeIdentity,
         matching::MatchLinks,
         normalized, region,
     },
     playback::QueueEntry,
-    playlist::PlaylistKey,
     storage::{Store, StoreError},
 };
 
-const MIX_LENGTH: usize = 20;
+pub(super) const MIX_LENGTH: usize = 20;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum Mode {
@@ -35,7 +33,7 @@ pub(crate) fn set_reaction(
     entry: &QueueEntry,
     reaction: Reaction,
 ) -> Result<(), StoreError> {
-    if entry.recommendations.is_empty() {
+    if entry.recommendations.is_empty() && entry.library_file().is_none() {
         return Err(StoreError::InvalidData);
     }
     let identity =
@@ -51,55 +49,35 @@ pub(crate) fn set_reaction(
     )
 }
 
-enum Signal {
-    Liked,
-    Played,
-    Reaction(Reaction, Option<String>),
-}
-
 #[derive(Default)]
 struct Recording<'a> {
     liked: bool,
-    played: bool,
+    starts: u32,
+    latest: Option<i64>,
+    skip: Option<i64>,
     excluded: bool,
     reaction: Option<(Reaction, Option<&'a str>)>,
-    preferred_artist: bool,
 }
 
-/// Local data read once per batch, reusable if the queue changes during assembly.
 pub(crate) struct Ranking {
     mode: Mode,
+    scope: Option<Scope>,
+    now: i64,
     links: MatchLinks,
-    signals: Vec<(LikeIdentity, Signal)>,
+    snapshot: Snapshot,
 }
 
 impl Ranking {
     pub(crate) fn load(store: &Store, mode: Mode) -> Result<Self, StoreError> {
+        Self::load_scoped(store, mode, None, chrono::Utc::now().timestamp())
+    }
+
+    pub(crate) fn load_scoped(store: &Store, mode: Mode, scope: Option<Scope>, now: i64) -> Result<Self, StoreError> {
         let region = region();
-        let links = MatchLinks::load(store, &region, ObjectKind::Track)?;
-        let mut signals = Vec::new();
-        if mode == Mode::Familiar {
-            signals.extend(
-                liked_identities(store, &region)?
-                    .into_iter()
-                    .map(|identity| (identity, Signal::Liked)),
-            );
-        }
-        signals.extend(store.listening_history()?.into_iter().filter_map(|row| {
-            let identity = LikeIdentity::from_track(&row.key, &row.track)?;
-            Some((identity, Signal::Played))
-        }));
-        // SQLite returns reactions in write order. The latest action wins across confirmed aliases.
-        signals.extend(
-            store
-                .recommendation_reactions()?
-                .into_iter()
-                .map(|(identity, reaction, artist)| (identity, Signal::Reaction(reaction, artist))),
-        );
         Ok(Self {
-            mode,
-            links,
-            signals,
+            links: MatchLinks::load(store, &region, ObjectKind::Track)?,
+            snapshot: Snapshot::load(store, scope.as_ref(), &region, now)?,
+            scope, mode, now,
         })
     }
 
@@ -117,7 +95,7 @@ impl Ranking {
         Self {
             mode: Mode::default(),
             links,
-            signals: Vec::new(),
+            scope: None, now: 0, snapshot: Snapshot::default(),
         }
     }
 
@@ -135,116 +113,77 @@ impl Ranking {
         excluded: &[QueueEntry],
         limit: usize,
     ) -> Vec<QueueEntry> {
-        let groups = self.links.groups(
-            candidates
-                .iter()
-                .chain(excluded)
-                .map(|entry| LikeIdentity::from_track(&entry.playlist, &entry.track))
-                .chain(
-                    self.signals
-                        .iter()
-                        .map(|(identity, _)| Some(identity.clone())),
-                )
-                .map(|identity| {
-                    (
-                        identity.as_ref().and_then(LikeIdentity::reference),
-                        identity,
-                    )
-                }),
-        );
+        self.picks(candidates, excluded, limit, self.now.div_euclid(86_400) as u64, &HashMap::new())
+            .into_iter().map(|pick| pick.entry).collect()
+    }
+
+    pub(crate) fn picks(
+        &self, candidates: &[QueueEntry], excluded: &[QueueEntry], limit: usize, seed: u64,
+        evidence: &HashMap<LikeIdentity, hybrid::Evidence>,
+    ) -> Vec<hybrid::Pick> {
+        if limit == 0 || candidates.is_empty() { return vec![]; }
+        let identities: Vec<_> = candidates.iter().chain(excluded)
+            .map(|entry| LikeIdentity::from_track(&entry.playlist, &entry.track)).collect();
+        let groups = self.links.groups(identities.iter().cloned()
+            .chain(self.snapshot.signals.iter().map(|(id, _)| Some(id.clone())))
+            .map(|id| (id.as_ref().and_then(LikeIdentity::reference), id)));
         let (candidate_groups, rest) = groups.split_at(candidates.len());
         let (excluded_groups, signal_groups) = rest.split_at(excluded.len());
         let mut state: Vec<_> = (0..groups.len()).map(|_| Recording::default()).collect();
-        for &group in excluded_groups {
-            state[group].excluded = true;
-        }
-        for (&group, (_, signal)) in signal_groups.iter().zip(&self.signals) {
-            let recording = &mut state[group];
+        for &g in excluded_groups { state[g].excluded = true; }
+        for (&g, (_, signal)) in signal_groups.iter().zip(&self.snapshot.signals) {
+            let item = &mut state[g];
             match signal {
-                Signal::Liked => recording.liked = true,
-                Signal::Played => recording.played = true,
-                Signal::Reaction(reaction, artist) => {
-                    recording.reaction = Some((*reaction, artist.as_deref()));
+                Signal::Liked => item.liked = true,
+                Signal::Started(at) => {
+                    item.starts = item.starts.saturating_add(1);
+                    item.latest = item.latest.max(Some(*at));
                 }
+                Signal::Skipped(at) => item.skip = item.skip.max(Some(*at)),
+                Signal::Reaction(reaction, artist) => item.reaction = Some((*reaction, artist.as_deref())),
             }
         }
-        let preferred_artists: HashSet<_> = state
-            .iter()
-            .filter_map(|recording| match recording.reaction {
-                Some((Reaction::MoreLikeThis, artist)) => artist,
-                _ => None,
-            })
-            .collect();
-        if !preferred_artists.is_empty() {
-            for (&group, candidate) in candidate_groups.iter().zip(candidates) {
-                state[group].preferred_artist |=
-                    preferred_artists.contains(normalized(&candidate.track.artist).as_str());
-            }
-        }
-
-        let mut seen = HashSet::new();
-        let mut selected: Vec<_> = candidate_groups
-            .iter()
-            .copied()
-            .enumerate()
-            .filter(|&(_, group)| {
-                let recording = &state[group];
-                !recording.excluded
-                    && !matches!(recording.reaction, Some((Reaction::Hide, _)))
-                    && seen.insert(group)
-            })
-            .collect();
-        selected.sort_by_key(|&(_, group)| {
-            let recording = &state[group];
-            let preferred = match self.mode {
-                Mode::Familiar => recording.liked || recording.played,
-                Mode::Discoveries => !recording.played,
+        let preferred: HashSet<_> = state.iter().filter_map(|s| match s.reaction {
+            Some((Reaction::MoreLikeThis, artist)) => artist, _ => None,
+        }).collect();
+        let context = hybrid::Context {
+            profile: &self.snapshot.profile, now: self.now, mode: self.mode, seed,
+            recent_artists: &self.snapshot.recent_artists,
+        };
+        let within_scope = |idx: usize| identities[idx].as_ref().is_some_and(|id| allowed(self.scope.as_ref(), id))
+            && match self.scope.as_ref() {
+                None => true,
+                Some(Scope::Local) => candidates[idx].playlist.provider().is_none(),
+                Some(Scope::Provider { provider, profile }) =>
+                    candidates[idx].playlist.connected_source() == Some((*provider, Some(profile.as_str()))),
             };
-            let promoted = matches!(recording.reaction, Some((Reaction::MoreLikeThis, _)));
-            Reverse((preferred, promoted, !promoted && recording.preferred_artist))
-        });
-        selected.truncate(limit);
-
+        let rated = candidates.iter().zip(candidate_groups).enumerate().filter_map(|(i, (entry, &g))| {
+            let id = identities[i].as_ref()?;
+            let s = &state[g];
+            if s.excluded || matches!(s.reaction, Some((Reaction::Hide, _))) || !within_scope(i) || !entry.is_playable() { return None; }
+            let mut facts = evidence.get(id).cloned().unwrap_or_default();
+            facts.genres.extend(self.snapshot.known_genres(id, &entry.track));
+            Some(context.rate(i, g, entry, signals::key(id), Some(&facts), &hybrid::Observed {
+                likes: s.liked, starts: s.starts, latest: s.latest, skip: s.skip,
+                requested: matches!(s.reaction, Some((Reaction::MoreLikeThis, _))),
+                preferred_artist: preferred.contains(normalized(&entry.track.artist).as_str()),
+            }))
+        }).collect();
+        let recent: Vec<_> = excluded.last().map(|entry| normalized(&entry.track.artist)).into_iter().collect();
         let mut positions = HashMap::new();
-        let mut entries = Vec::with_capacity(selected.len());
-        for (index, group) in selected {
-            positions.insert(group, entries.len());
-            entries.push(candidates[index].clone());
+        let mut picks = Vec::new();
+        for (index, group, pool, score, reasons) in hybrid::select(rated, limit.min(128), self.mode, &recent) {
+            positions.insert(group, picks.len());
+            picks.push(hybrid::Pick { entry: candidates[index].clone(), reasons, pool, score });
         }
-        for (&group, candidate) in candidate_groups.iter().zip(candidates) {
-            let Some(&position) = positions.get(&group) else {
-                continue;
-            };
-            let origins = &mut entries[position].recommendations;
-            for origin in &candidate.recommendations {
-                if !origins.contains(origin) {
-                    origins.push(origin.clone());
+        for (i, &g) in candidate_groups.iter().enumerate() {
+            if let Some(&pos) = positions.get(&g) && within_scope(i) {
+                let origins = &mut picks[pos].entry.recommendations;
+                for o in &candidates[i].recommendations {
+                    if !origins.contains(o) { origins.push(o.clone()); }
                 }
             }
         }
-        entries
+        picks
     }
-}
-
-fn liked_identities(store: &Store, region: &str) -> Result<HashSet<LikeIdentity>, StoreError> {
-    let mut identities = store.local_like_identities()?;
-    for summary in store.accounts()? {
-        let provider = summary.provider;
-        let profile = summary.profile.id;
-        let Some(account) = store.account(provider, &profile)? else {
-            continue;
-        };
-        let (tracks, _) = remote_liked_tracks(store, &account, region)?;
-        let key = PlaylistKey::Source {
-            provider,
-            profile: Some(profile),
-            id: String::new(),
-        };
-        identities.extend(
-            tracks
-                .iter()
-                .filter_map(|track| LikeIdentity::from_track(&key, track)),
-        );
-    }
-    Ok(identities)
 }

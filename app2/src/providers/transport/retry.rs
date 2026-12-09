@@ -78,16 +78,26 @@ pub(super) fn send_provider_until(
 pub(crate) fn send_with(
     budget: &'static Budget,
     label: &'static str,
+    endpoint: Option<telemetry::diagnostics::Endpoint>,
     cancelled: Option<&AtomicBool>,
     idempotency: Idempotency,
     request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
 ) -> Result<Response<Body>, ProviderError> {
-    send_until(budget, label, cancelled, idempotency, None, request)
+    send_until(
+        budget,
+        label,
+        endpoint,
+        cancelled,
+        idempotency,
+        None,
+        request,
+    )
 }
 
 pub(crate) fn send_until(
     budget: &'static Budget,
     label: &'static str,
+    endpoint: Option<telemetry::diagnostics::Endpoint>,
     cancelled: Option<&AtomicBool>,
     idempotency: Idempotency,
     deadline: Option<Instant>,
@@ -96,7 +106,7 @@ pub(crate) fn send_until(
     send_checked_until(
         budget,
         label,
-        None,
+        endpoint,
         cancelled,
         idempotency,
         deadline,
@@ -474,6 +484,7 @@ mod tests {
                     budget,
                     "Last.fm",
                     None,
+                    None,
                     Idempotency::Idempotent,
                     Some(deadline),
                     || panic!("an expired waiter must not send a request"),
@@ -499,6 +510,7 @@ mod tests {
         let response = send_until(
             budget::provider(ProviderId::YandexMusic),
             "Yandex Music",
+            None,
             None,
             Idempotency::Idempotent,
             Some(deadline),

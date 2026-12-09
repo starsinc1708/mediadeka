@@ -4,7 +4,10 @@ use gpui::{Image, ImageFormat};
 use serde::{Deserialize, Serialize};
 use ureq::http::{HeaderMap, StatusCode, header};
 
-use crate::{providers::is_public_artwork_url, telemetry};
+use crate::{
+    providers::{ProviderId, artwork_provider},
+    telemetry,
+};
 
 use super::RESPONSE_LIMIT;
 
@@ -93,16 +96,14 @@ pub(super) enum Response {
 }
 
 pub(super) fn download(url: &str, validators: Option<&Validators>) -> Option<Response> {
-    if !is_public_artwork_url(url) {
-        return None;
-    }
+    let provider = artwork_provider(url)?;
     #[cfg(all(test, feature = "capture"))]
     if let Some((origin, endpoint)) = TEST_ORIGIN.get()
         && origin == url
     {
-        return request(&CLIENT, endpoint, validators);
+        return request(&CLIENT, endpoint, provider, validators);
     }
-    request(&CLIENT, url, validators)
+    request(&CLIENT, url, provider, validators)
 }
 
 #[cfg(all(test, feature = "capture"))]
@@ -119,6 +120,7 @@ pub(super) fn loopback_for_capture(origin: &str, endpoint: std::net::SocketAddr)
 pub(super) fn request(
     agent: &ureq::Agent,
     url: &str,
+    provider: ProviderId,
     validators: Option<&Validators>,
 ) -> Option<Response> {
     let mut request = agent.get(url);
@@ -126,8 +128,9 @@ pub(super) fn request(
     if let Some((name, value)) = &conditional {
         request = request.header(name.clone(), *value);
     }
-    let trace =
-        telemetry::diagnostics::Trace::standalone(telemetry::diagnostics::artwork("multiple"));
+    let trace = telemetry::diagnostics::Trace::standalone(telemetry::diagnostics::artwork(
+        telemetry::diagnostics::provider_name(provider),
+    ));
     let response = request.call();
     if let Some(trace) = trace {
         match &response {

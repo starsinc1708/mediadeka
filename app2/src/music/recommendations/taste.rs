@@ -22,6 +22,7 @@ const PROFILE_LIMIT: usize = 50;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TasteEventKind {
+    Started,
     Play,
     Like,
     Skip,
@@ -81,6 +82,7 @@ fn event_sort_key(event: &TasteEvent) -> EventSortKey {
 
 fn kind_rank(kind: TasteEventKind) -> u8 {
     match kind {
+        TasteEventKind::Started => 5,
         TasteEventKind::Play => 0,
         TasteEventKind::Like => 1,
         TasteEventKind::Skip => 2,
@@ -204,7 +206,7 @@ impl TasteProfile {
                     TasteEventKind::Play if completed => artist.plays += 1,
                     TasteEventKind::Like => artist.likes += 1,
                     TasteEventKind::Skip | TasteEventKind::Hide => artist.skips += 1,
-                    TasteEventKind::Play | TasteEventKind::PreferArtist => {}
+                    TasteEventKind::Started | TasteEventKind::Play | TasteEventKind::PreferArtist => {}
                 }
             }
             if weight > 0.0 {
@@ -233,7 +235,7 @@ impl TasteProfile {
                 TasteEventKind::Like => recording.liked = true,
                 TasteEventKind::Skip => recording.skips += 1,
                 TasteEventKind::Hide => recording.hidden = true,
-                TasteEventKind::Play | TasteEventKind::PreferArtist => {}
+                TasteEventKind::Started | TasteEventKind::Play | TasteEventKind::PreferArtist => {}
             }
         }
 
@@ -451,20 +453,20 @@ struct RecordingAggregate {
 }
 
 #[derive(Default)]
-struct Evaluation {
-    score: f32,
-    reasons: Vec<Reason>,
-    known_artist: bool,
-    negative_artist: bool,
-    similar_artist: bool,
-    genre_match: bool,
-    repeat: bool,
-    discovery: bool,
-    hidden: bool,
-    known_recording: bool,
+pub(super) struct Evaluation {
+    pub(super) score: f32,
+    pub(super) reasons: Vec<Reason>,
+    pub(super) known_artist: bool,
+    pub(super) negative_artist: bool,
+    pub(super) similar_artist: bool,
+    pub(super) genre_match: bool,
+    pub(super) repeat: bool,
+    pub(super) discovery: bool,
+    pub(super) hidden: bool,
+    pub(super) known_recording: bool,
 }
 
-fn evaluate(profile: &TasteProfile, candidate: &Candidate, key: &str) -> Evaluation {
+pub(super) fn evaluate(profile: &TasteProfile, candidate: &Candidate, key: &str) -> Evaluation {
     let credits = credit_map(&candidate.artist, &candidate.artists);
     let genres = genre_map(&candidate.genres);
     let mut evaluation = Evaluation::default();
@@ -647,6 +649,7 @@ fn build_similar(
 fn event_weight(event: &TasteEvent, now: i64) -> (f32, bool) {
     let decay = recency(event.at, now);
     match event.kind {
+        TasteEventKind::Started => (0.25 * decay, false),
         TasteEventKind::Play => {
             let (weight, completed) = play_weight(event);
             (weight * decay, completed)

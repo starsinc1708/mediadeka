@@ -321,6 +321,11 @@ impl Session {
         )
     }
 
+    pub(crate) fn open_source(source: VideoSource, settings: PlaybackSettings,
+        frame: impl FnMut(Frame) + Send + 'static) -> std::io::Result<Self> {
+        Self::spawn(source, settings, Store::open_default, frame)
+    }
+
     fn spawn(
         source: VideoSource,
         settings: PlaybackSettings,
@@ -451,6 +456,8 @@ impl Playback {
         mut publish: impl FnMut(&Snapshot),
         mut frame: impl FnMut(Frame),
     ) -> Result<Option<Checkpoint>, PlaybackError> {
+        let store = open_store().map_err(|error| error.to_string())?;
+        let mut server_resume = None;
         let (input, key, network, _relay) = match source {
             VideoSource::File(path) => {
                 let (path, key) = local_file(&path)?;
@@ -460,6 +467,36 @@ impl Playback {
                     false,
                     None,
                 )
+            }
+            VideoSource::Jellyfin { account, item, resume_ms } => {
+                if settings.scope.provider != account.provider.as_str()
+                    || settings.scope.profile_id != account.profile.id
+                    || !store.account_binding_is_current(&account).map_err(|e| e.to_string())?
+                { return Err(PlaybackError::OpenRelay); }
+                let credentials = store.credentials(&account).map_err(|e| e.to_string())?
+                    .ok_or(PlaybackError::OpenRelay)?;
+                let mut stream = crate::providers::jellyfin_video::direct_stream(
+                    &credentials, &account.profile.id, &item, &std::sync::atomic::AtomicBool::new(false),
+                ).map_err(|e| e.message)?;
+                if receiver.is_closed() || !store.account_binding_is_current(&account).map_err(|e| e.to_string())? {
+                    return Err(PlaybackError::OpenRelay);
+                }
+                let key = stream.key;
+                if let crate::providers::Credentials::Jellyfin { server, .. } = &credentials {
+                    store.remember_jellyfin_video(&account, server, &stream.info, &key)
+                        .map_err(|e| e.to_string())?;
+                }
+                if let Some(request) = stream.poster.take() {
+                    let profile_store = store.clone();
+                    let binding = account.clone();
+                    let locator = crate::providers::jellyfin_video::locator(&binding.profile.id, &item);
+                    crate::runtime::network().try_spawn_with(crate::runtime::Priority::Background, move || {
+                        let _ = profile_store.load_jellyfin_poster(&binding, &locator, request);
+                    });
+                }
+                let relay = Relay::jellyfin(stream, account, store.clone()).map_err(|_| PlaybackError::OpenRelay)?;
+                server_resume = Some(resume_ms);
+                (format!("ffmpeg://{}", relay.input()), key, true, Some(relay))
             }
             VideoSource::TorrServer(stream) => {
                 let relay = Relay::torrserver(&stream).map_err(|_| PlaybackError::OpenRelay)?;
@@ -474,17 +511,19 @@ impl Playback {
         self.settings = settings;
         self.network = network;
         self.started_at_ms = now_ms();
-        let store = open_store().map_err(|error| error.to_string())?;
         self.key = key;
         self.item = store
             .video_playback_item(&key)
             .map_err(|error| error.to_string())?;
         self.prepare_resume(&store)?;
+        if let Some(position) = server_resume && self.stored_resume(&store)?.is_none() {
+            self.snapshot.position_ms = position;
+        }
         self.next = match &self.item {
-            Some(item) => store
+            Some(item) if !network => store
                 .next_video_episode(&item.video)
                 .map_err(|error| error.to_string())?,
-            None => None,
+            _ => None,
         };
         self.snapshot.next = self.next.as_ref().map(next_info);
         let mpv = if network {

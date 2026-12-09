@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, Ordering}}};
+mod remote;
+mod torrents;
+
 
 use gpui::{
     AnyElement, Context, Div, FontWeight, Role, ScrollHandle, Window, div, prelude::*, px,
@@ -11,13 +14,14 @@ use crate::{
     storage::{ContinueRow, Store, VideoDetail, VideoHistoryRow, VideoSourceRow, VideoTitleRow},
     tr, trf,
     video::{
-        ScanError, Source, SourceId, SourceKind, TitleId, TitleKind, VideoSection, cache_posters,
-        prune_posters, scan_folder,
+        Source, SourceId, SourceKind, TitleId, TitleKind, VideoSection, folder_watch,
     },
 };
 
 #[cfg(test)]
 use crate::video::VideoRoute;
+#[cfg(all(feature = "capture", windows))]
+use crate::video::{cache_posters, scan_folder};
 
 use super::super::{
     MainView,
@@ -74,6 +78,9 @@ struct VideoLibraryData {
 
 #[derive(Default)]
 pub(in crate::ui) struct VideoLibrary {
+    remote: remote::Shelf,
+    torrents: torrents::Shelf,
+    data_scope: Option<(String, String)>,
     section: VideoSection,
     title: Option<(TitleId, TitleKind)>,
     movies: Vec<VideoTitleRow>,
@@ -86,7 +93,17 @@ pub(in crate::ui) struct VideoLibrary {
     loading: bool,
     reload: bool,
     busy: bool,
+    watch: Option<folder_watch::Watch>,
+    scan_cancel: Option<ScanCancellation>,
     error: Option<String>,
+}
+
+struct ScanCancellation(Arc<AtomicBool>);
+
+impl Drop for ScanCancellation {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 
 impl VideoLibrary {
@@ -165,6 +182,16 @@ impl MainView {
     }
 
     pub(in crate::ui) fn load_video_library(&mut self, cx: &mut Context<Self>) {
+        let scope = self.video_scope();
+        if self.video_library.data_scope.as_ref() != Some(&scope) {
+            self.video_library.history.clear();
+            self.video_library.continue_watching.clear();
+            self.video_library.title = None;
+            self.video_library.detail = None;
+            self.video_library.remote = remote::Shelf::default();
+            self.video_library.torrents = torrents::Shelf::default();
+            self.video_library.data_scope = Some(scope.clone());
+        }
         if self.video_library.loading {
             self.video_library.reload = true;
             return;
@@ -230,6 +257,10 @@ impl MainView {
             };
             let _ = view.update(cx, |view, cx| {
                 view.video_library.loading = false;
+                if view.video_scope() != scope {
+                    view.load_video_library(cx);
+                    return;
+                }
                 match result {
                     Ok(data) => {
                         view.video_library.receive(requested.as_ref(), data);
@@ -279,16 +310,8 @@ impl MainView {
     }
 
     fn index_video_folder(&mut self, path: PathBuf, window: &Window, cx: &mut Context<Self>) {
-        let Some(name) = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .map(str::to_owned)
-        else {
-            self.video_library.error = Some(tr!("video.library.invalid-folder").to_owned());
-            cx.notify();
-            return;
-        };
         let locator = path.to_string_lossy().into_owned();
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or(&locator).to_owned();
         let source = match Source::local_folder(SourceId::stable(&[&locator]), &path, name) {
             Ok(source) => source,
             Err(error) => {
@@ -314,107 +337,69 @@ impl MainView {
         self.run_video_scan(source, window, cx);
     }
 
-    fn run_video_scan(&mut self, source: Source, window: &Window, cx: &mut Context<Self>) {
-        if self.video_library.busy {
-            return;
-        }
-        self.video_library.busy = true;
-        self.video_library.error = None;
-        cx.notify();
-        cx.spawn_in(window, async move |view, cx| {
-            enum ScanRun {
-                Done,
-                Unavailable,
+    pub(in crate::ui) fn start_video_folder_watch(&mut self, store: Option<Store>, cx: &mut Context<Self>) {
+        if self.video_library.watch.is_some() { return; }
+        let (watch, updates) = match folder_watch::start(store) {
+            Ok(started) => started,
+            Err(error) => {
+                self.video_library.error = Some(error.to_string());
+                cx.notify();
+                return;
             }
-            let scan_source = source.clone();
-            let scan_root = PathBuf::from(&source.location);
-            let scanned = crate::runtime::disk()
-                .spawn(move || scan_folder(&scan_source.id, &scan_root))
-                .await;
-            let result = match scanned {
-                Ok(mut scan) => {
-                    let cache_directory = match Store::profile_directory() {
-                        Ok(directory) => directory.join("video-posters"),
-                        Err(error) => {
-                            let _ = view.update_in(cx, |view, _, cx| {
-                                view.video_library.busy = false;
-                                view.video_library.error = Some(error.to_string());
-                                cx.notify();
-                            });
-                            return;
-                        }
-                    };
-                    let poster_directory = cache_directory.clone();
-                    let cached = crate::runtime::disk()
-                        .spawn(move || cache_posters(&mut scan, &poster_directory).map(|()| scan))
-                        .await;
-                    match cached {
-                        Err(error) => Err(error.to_string()),
-                        Ok(scan) => {
-                            let source = source.clone();
-                            let outcome = crate::runtime::database()
-                                .spawn(move || -> Result<Vec<String>, String> {
-                                    let store =
-                                        Store::open_default().map_err(|error| error.to_string())?;
-                                    let id = store
-                                        .upsert_video_source(&source)
-                                        .map_err(|error| error.to_string())?;
-                                    store
-                                        .apply_video_scan(&id, &scan)
-                                        .map_err(|error| error.to_string())?;
-                                    store.video_poster_keys().map_err(|error| error.to_string())
-                                })
-                                .await;
-                            match outcome {
-                                Ok(keys) => {
-                                    let _ = crate::runtime::disk()
-                                        .spawn(move || {
-                                            let _ = prune_posters(&cache_directory, &keys);
-                                        })
-                                        .await;
-                                    Ok(ScanRun::Done)
-                                }
-                                Err(error) => Err(error),
-                            }
-                        }
-                    }
-                }
-                Err(ScanError::RootUnavailable(_)) => {
-                    let source = source.clone();
-                    crate::runtime::database()
-                        .spawn(move || -> Result<(), String> {
-                            let store = Store::open_default().map_err(|error| error.to_string())?;
-                            store
-                                .mark_video_source_unreachable(&source.id)
-                                .map_err(|error| error.to_string())?;
-                            Ok(())
-                        })
-                        .await
-                        .map(|()| ScanRun::Unavailable)
-                }
-                Err(ScanError::Io(error)) => Err(error.to_string()),
-            };
-            let _ = view.update_in(cx, |view, _, cx| {
-                view.video_library.busy = false;
-                match result {
-                    Ok(ScanRun::Done) => view.load_video_library(cx),
-                    Ok(ScanRun::Unavailable) => {
-                        view.video_library.error =
-                            Some(tr!("video.library.source-unavailable").to_owned());
-                        view.load_video_library(cx);
-                    }
+        };
+        self.video_library.watch = Some(watch);
+        cx.spawn(async move |view, cx| {
+            while let Ok(update) = updates.recv().await {
+                if view.update(cx, |view, cx| match update {
+                    Ok(()) if view.music_page() == super::super::workspace::Page::Video =>
+                        view.load_video_library(cx),
+                    Ok(()) => {}
                     Err(error) => {
                         view.video_library.error = Some(error);
                         cx.notify();
                     }
+                }).is_err() { return; }
+            }
+            let _ = view.update(cx, |view, _| { view.video_library.watch = None; });
+        }).detach();
+    }
+
+    fn run_video_scan(&mut self, source: Source, _: &Window, cx: &mut Context<Self>) {
+        if self.video_library.busy { return; }
+        self.start_video_folder_watch(None, cx);
+        let Some(watch) = &self.video_library.watch else { return; };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (reply, result) = async_channel::bounded(1);
+        if !watch.scan(folder_watch::Request { source, cancelled: cancelled.clone(), reply }) {
+            self.video_library.error = Some(tr!("video.library.source-unavailable").to_owned());
+            cx.notify();
+            return;
+        }
+        self.video_library.busy = true;
+        self.video_library.scan_cancel = Some(ScanCancellation(cancelled.clone()));
+        self.video_library.error = None;
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let result = result.recv().await
+                .unwrap_or_else(|_| Err(tr!("video.library.source-unavailable").to_owned()));
+            let _ = view.update(cx, |view, cx| {
+                view.video_library.busy = false;
+                let was_cancelled = cancelled.load(Ordering::Acquire);
+                view.video_library.scan_cancel = None;
+                match result {
+                    Ok(()) => view.load_video_library(cx),
+                    Err(_) if was_cancelled => {}
+                    Err(error) => view.video_library.error = Some(error),
                 }
+                cx.notify();
             });
-        })
-        .detach();
+        }).detach();
     }
 
     fn play_video_locator(&mut self, locator: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if locator.is_empty() {
+        if locator.is_empty() { return; }
+        if locator.starts_with("jellyfin-item:") {
+            self.open_saved_jellyfin(locator, window, cx);
             return;
         }
         self.open_selected_video(PathBuf::from(locator), window, cx);
@@ -620,6 +605,18 @@ impl MainView {
                         }),
                 )
             })
+            .when(library.busy, |header| {
+                header.child(
+                    button("video-cancel-scan", tr!("action.cancel"), 22)
+                        .text_size(px(text::CAPTION))
+                        .child(tr!("action.cancel"))
+                        .on_activate(cx.listener(|view, _, _, _| {
+                            if let Some(cancelled) = &view.video_library.scan_cancel {
+                                cancelled.0.store(true, Ordering::Release);
+                            }
+                        })),
+                )
+            })
             .when(!library.busy && !library.loading && unreachable, |header| {
                 header.child(
                     div()
@@ -669,6 +666,8 @@ impl MainView {
                         space::SECTION
                     }))
                     .pb(px(space::BLOCK));
+                if let Some(torrents) = self.torrents_shelf(cx) { body = body.child(torrents); }
+                if let Some(remote) = self.jellyfin_shelf(cx) { body = body.child(remote); }
                 if !library.continue_watching.is_empty() {
                     body = body.child(self.video_continue_block(cx));
                 }

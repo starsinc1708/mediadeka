@@ -1,3 +1,8 @@
+mod outbox;
+mod history_export;
+mod remote_history;
+mod queue_status;
+
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -25,8 +30,11 @@ pub(super) fn is_listening_service(service: &str) -> bool {
 
 impl Store {
     pub(crate) fn listening_preferences(&self) -> Result<Preferences> {
-        let payload: Option<String> = self
-            .connect()?
+        Self::listening_preferences_in(&self.connect()?)
+    }
+
+    fn listening_preferences_in(connection: &Connection) -> Result<Preferences> {
+        let payload: Option<String> = connection
             .query_row("SELECT payload FROM listening_preferences", [], |row| {
                 row.get(0)
             })
@@ -52,6 +60,7 @@ impl Store {
              ON CONFLICT (singleton) DO UPDATE SET payload = excluded.payload",
             [serde_json::to_string(preferences)?],
         )?;
+        outbox::purge_disallowed(connection, preferences)?;
         Ok(())
     }
 
@@ -59,6 +68,13 @@ impl Store {
         &self,
         service: Service,
     ) -> Result<Option<T>> {
+        Ok(self.bound_listening_account(service)?.map(|(_, account)| account))
+    }
+
+    pub(crate) fn bound_listening_account<T: DeserializeOwned>(
+        &self,
+        service: Service,
+    ) -> Result<Option<(String, T)>> {
         let connection = self.connect()?;
         let mut reference: Option<String> = connection
             .query_row(
@@ -87,7 +103,7 @@ impl Store {
             }
         }
         let bytes = bytes.ok_or(StoreError::InvalidData)?;
-        Ok(Some(serde_json::from_slice(&bytes)?))
+        Ok(Some((current, serde_json::from_slice(&bytes)?)))
     }
 
     pub(crate) fn set_listening_account<T: Serialize>(
@@ -121,6 +137,9 @@ impl Store {
                     "DELETE FROM listening_connection WHERE service = ?1",
                     [service.id()],
                 )?;
+            }
+            if service == Service::ListenBrainz && outbox::installed(&tx)? {
+                outbox::rebind(&tx, new.as_deref(), payload.as_deref())?;
             }
             tx.commit()?;
             credential_cleanup::report(changes.recover(&database));

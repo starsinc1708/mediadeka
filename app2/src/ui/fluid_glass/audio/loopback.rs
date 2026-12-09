@@ -12,10 +12,12 @@ use wasapi::{AudioClient, Direction, SampleType, StreamMode, WasapiError, WaveFo
 
 use super::{
     Availability, ENVELOPE_POINTS, Signal,
-    spectrum::{FRAME_BYTES, SAMPLE_RATE, Spectrum},
+    spectrum::{FFT_SIZE, FRAME_BYTES, SAMPLE_RATE, Spectrum},
 };
 
 const EVENT_WAIT_MS: u32 = 35;
+const PUBLISH_INTERVAL: Duration = Duration::from_millis(34);
+const MAX_ANALYSIS_BYTES: usize = 2 * FFT_SIZE * FRAME_BYTES;
 const SIGNAL_TIMEOUT: Duration = Duration::from_millis(120);
 const MAX_PACKET_FRAMES: usize = SAMPLE_RATE;
 const TRACE_REPORT_INTERVAL: Duration = Duration::from_millis(250);
@@ -28,12 +30,14 @@ fn audio_trace() -> bool {
 }
 
 struct Shared {
+    display_requested: AtomicBool,
     cancelled: AtomicBool,
     signal: Mutex<Signal>,
     active: AtomicBool,
     ended: AtomicBool,
     started: Instant,
     last_signal_ms: AtomicU64,
+    last_packet_ms: AtomicU64,
     #[cfg(any(test, feature = "capture"))]
     packets: AtomicU64,
     #[cfg(any(test, feature = "capture"))]
@@ -49,12 +53,14 @@ struct Shared {
 impl Default for Shared {
     fn default() -> Self {
         Self {
+            display_requested: AtomicBool::new(false),
             cancelled: AtomicBool::new(false),
             signal: Mutex::new(Signal::default()),
             active: AtomicBool::new(false),
             ended: AtomicBool::new(false),
             started: Instant::now(),
             last_signal_ms: AtomicU64::new(u64::MAX),
+            last_packet_ms: AtomicU64::new(u64::MAX),
             #[cfg(any(test, feature = "capture"))]
             packets: AtomicU64::new(0),
             #[cfg(any(test, feature = "capture"))]
@@ -142,6 +148,10 @@ impl Monitor {
         Ok(Self { shared })
     }
 
+    pub(in crate::ui::fluid_glass) fn request_spectrum(&self, enabled: bool) {
+        self.shared.display_requested.store(enabled, Ordering::Relaxed);
+    }
+
     pub(in crate::ui::fluid_glass) fn signal(&self) -> Option<Signal> {
         match self.shared.signal.try_lock() {
             Ok(signal) => Some(*signal),
@@ -156,6 +166,10 @@ impl Monitor {
         }
         let age = self.shared.started.elapsed().as_millis() as u64;
         let last = self.shared.last_signal_ms.load(Ordering::Relaxed);
+        let packet = self.shared.last_packet_ms.load(Ordering::Relaxed);
+        if packet == u64::MAX || age.saturating_sub(packet) > ACTIVE_SIGNAL_MS {
+            return Availability::Starting;
+        }
         if last != u64::MAX && age.saturating_sub(last) <= ACTIVE_SIGNAL_MS {
             Availability::Live
         } else if self.shared.active.load(Ordering::Relaxed) && age >= ACTIVE_SIGNAL_MS {
@@ -354,6 +368,7 @@ fn capture(pid: u32, shared: &Shared) -> Result<(), WasapiError> {
     let mut spectrum = Spectrum::new();
     let mut signal = Signal::default();
     let mut envelope_step = false;
+    let mut last_publish: Option<Instant> = None;
     let mut last_packet: Option<Instant> = None;
     client.start_stream()?;
     if audio_trace() {
@@ -383,11 +398,18 @@ fn capture(pid: u32, shared: &Shared) -> Result<(), WasapiError> {
             if info.flags.data_discontinuity {
                 spectrum.reset();
                 signal = Signal::default();
+                shared.last_signal_ms.store(u64::MAX, Ordering::Relaxed);
                 shared.publish(signal);
+                last_publish = None;
+                envelope_step = false;
             }
             if frames != 0 {
                 last_packet = Some(Instant::now());
+                shared.last_packet_ms.store(shared.started.elapsed().as_millis() as u64, Ordering::Relaxed);
                 let pcm = &mut buffer[..frames as usize * FRAME_BYTES];
+                if info.flags.silent {
+                    pcm.fill(0);
+                }
                 #[cfg(any(test, feature = "capture"))]
                 {
                     let peak = pcm
@@ -411,8 +433,26 @@ fn capture(pid: u32, shared: &Shared) -> Result<(), WasapiError> {
                 }
                 let mut updated = false;
                 let mut has_audio = false;
-                spectrum.push(pcm, |measurement| {
+                let latest = if pcm.len() > MAX_ANALYSIS_BYTES {
+                    spectrum.reset();
+                    signal = Signal::default();
+                    envelope_step = false;
+                    &pcm[pcm.len() - FFT_SIZE * FRAME_BYTES..]
+                } else {
+                    &*pcm
+                };
+                let display = shared.display_requested.load(Ordering::Relaxed);
+                spectrum.display_enabled = display;
+                if !display {
+                    signal.spectrum.fill(0.);
+                }
+                spectrum.push(latest, |measurement| {
                     signal.features = signal.features.follow(measurement.features, Spectrum::HOP);
+                    if display {
+                        for (band, target) in signal.spectrum.iter_mut().zip(measurement.bands) {
+                            *band = super::approach(*band, target, Spectrum::HOP, 0.045, 0.19);
+                        }
+                    }
                     if !envelope_step {
                         signal.envelope.rotate_left(1);
                         signal.envelope[ENVELOPE_POINTS - 1] = measurement.envelope_rms;
@@ -422,8 +462,9 @@ fn capture(pid: u32, shared: &Shared) -> Result<(), WasapiError> {
                     updated = true;
                 });
                 pcm.fill(0);
-                if updated {
+                if updated && last_publish.is_none_or(|last| last.elapsed() >= PUBLISH_INTERVAL) {
                     shared.publish(signal);
+                    last_publish = Some(Instant::now());
                 }
                 if has_audio {
                     let age = shared.started.elapsed().as_millis() as u64;
@@ -433,6 +474,9 @@ fn capture(pid: u32, shared: &Shared) -> Result<(), WasapiError> {
         }
         if last_packet.is_some_and(|time| time.elapsed() >= SIGNAL_TIMEOUT) {
             last_packet = None;
+            last_publish = None;
+            envelope_step = false;
+            shared.last_signal_ms.store(u64::MAX, Ordering::Relaxed);
             spectrum.reset();
             signal = Signal::default();
             shared.publish(signal);

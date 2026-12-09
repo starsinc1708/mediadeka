@@ -10,12 +10,15 @@ use crate::playlist::PlaylistTrack;
 use crate::ui::{
     components::{
         Activate, activation_position, button,
-        music::{fluid_cover, time_label},
+        music::{fluid_cover_slot, time_label},
         overlay::{SelectChoice, SelectLabel},
         search_input::{Scope, SearchInput},
         track_row,
     },
-    fluid_glass::{artwork::Seed, tokens::text},
+    fluid_glass::{
+        artwork::{Seed, playlist_row_thumbnail},
+        tokens::text,
+    },
     labels::readable_date,
     music::detail_style::Ink,
     theme::playlist::*,
@@ -207,31 +210,31 @@ impl MainView {
         let order = 100 + index as isize * 3;
         let title_id = format!("playlist-track-title-{index}");
         let artist_id = format!("playlist-track-artist-{index}");
-        let cover = fluid_cover(
-            track.artwork.as_deref(),
-            Seed::track(track),
-            layout.row_cover,
-            5.,
-        )
-        .when(available, |cover| {
-            cover.child(
-                row_style
-                    .cover_play_button(
-                        format!("playlist-cover-play-{index}"),
-                        trf!("playlist.play-track", title = track.title),
-                        order,
-                        layout.row_cover,
-                    )
-                    .on_activate_at(cx.listener(move |view, origin, window, cx| {
-                        cx.stop_propagation();
-                        view.select_track(index, window, cx);
-                        view.play_from_fluid_row(*origin, window, cx, |view, _, cx| {
-                            view.playlist_queue(QueueAction::Play, Some(index), cx)
-                        });
-                    })),
-            )
-        })
-        .when(self.inspector_is_moving(art_span), |art| art.opacity(0.));
+        let cover = fluid_cover_slot(layout.row_cover, 5.)
+            .child(playlist_row_thumbnail(
+                track.artwork.as_deref(),
+                Seed::track(track),
+                px(5.),
+            ))
+            .when(available, |cover| {
+                cover.child(
+                    row_style
+                        .cover_play_button(
+                            format!("playlist-cover-play-{index}"),
+                            trf!("playlist.play-track", title = track.title),
+                            order,
+                            layout.row_cover,
+                        )
+                        .on_activate_at(cx.listener(move |view, origin, window, cx| {
+                            cx.stop_propagation();
+                            view.select_track(index, window, cx);
+                            view.play_from_fluid_row(*origin, window, cx, |view, _, cx| {
+                                view.playlist_queue(QueueAction::Play, Some(index), cx)
+                            });
+                        })),
+                )
+            })
+            .when(self.inspector_is_moving(art_span), |art| art.opacity(0.));
         let artwork = crate::ui::music::detail::hero_motion::shared_artwork(cover, art_span, None);
         let activate = cx.listener(move |view, _: &(), window, cx| {
             view.select_track(index, window, cx);

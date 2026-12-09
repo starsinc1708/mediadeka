@@ -1,3 +1,4 @@
+pub(crate) mod video;
 pub(super) mod catalog;
 mod collection;
 mod download;

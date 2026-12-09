@@ -525,6 +525,10 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Div {
         let options = preferences.transitions;
+        let bypass = preferences.output_mode.bypasses_dsp();
+        let live_normalizer = preferences.normalization == Normalization::Loudness;
+        let replay_enabled = enabled && !bypass && !live_normalizer;
+        let mix_enabled = enabled && !preferences.output_mode.exclusive();
         let replay_gain = [
             (ReplayGain::Off, crate::tr!("settings.off-short")),
             (ReplayGain::Track, crate::tr!("panel.track")),
@@ -554,9 +558,9 @@ impl MainView {
                                     label,
                                     1_101 + index as isize,
                                     Some(options.replay_gain == mode),
-                                    enabled,
+                                    replay_enabled,
                                 )
-                                .when(enabled, |row| {
+                                .when(replay_enabled, |row| {
                                     row.on_activate(cx.listener(move |view, _, _, cx| {
                                         if let Some(mut preferences) =
                                             view.sound_settings.preferences.clone()
@@ -569,6 +573,16 @@ impl MainView {
                             }),
                     ),
             )
+            .when(bypass || live_normalizer, |section| {
+                section.child(status(
+                    "sound-replaygain-inactive",
+                    if bypass {
+                        crate::tr!("settings.replaygain-bitperfect")
+                    } else {
+                        crate::tr!("settings.replaygain-loudnorm")
+                    },
+                ))
+            })
             .child(heading(crate::tr!("settings.crossfade"), 18.))
             .child(
                 div()
@@ -594,9 +608,9 @@ impl MainView {
                                     label,
                                     1_105 + index as isize,
                                     Some(options.crossfade_secs == seconds),
-                                    enabled,
+                                    mix_enabled,
                                 )
-                                .when(enabled, |row| {
+                                .when(mix_enabled, |row| {
                                     row.on_activate(cx.listener(move |view, _, _, cx| {
                                         if let Some(mut preferences) =
                                             view.sound_settings.preferences.clone()
@@ -609,6 +623,9 @@ impl MainView {
                             }),
                     ),
             )
+            .when(preferences.output_mode.exclusive(), |section| {
+                section.child(status("sound-crossfade-inactive", crate::tr!("settings.crossfade-shared")))
+            })
     }
 }
 

@@ -74,6 +74,48 @@ pub(in crate::ui) fn remote_rounded_or_at_edge(
     })
 }
 
+pub(in crate::ui) fn remote_playlist_row(
+    url: Option<&str>,
+    radius: Pixels,
+    fallback: impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> Option<Arc<RenderImage>> + 'static,
+) -> impl IntoElement {
+    let source = url.map(|url| ArtworkSource::new(url, false));
+    rounded_image(false, radius, move |bounds, window, cx| {
+        let logical = bounds.size.width.max(bounds.size.height);
+        let scale = window.scale_factor();
+        let pixels = physical_edge(f32::from(logical), scale);
+        let edge = ArtworkEdge::for_render(logical, window);
+        let reduced = source
+            .as_ref()
+            .and_then(|source| playlist_row_source(&source.url, pixels));
+        let result = match reduced
+            .as_ref()
+            .map(|source| use_artwork_result(source, edge, window, cx))
+        {
+            Some(Some(Some(image))) if image.dimensions.into_iter().all(|edge| edge >= pixels) => {
+                Some(image)
+            }
+            Some(None) => None,
+            Some(Some(_)) | None => source
+                .as_ref()
+                .and_then(|source| use_artwork(source, edge, window, cx)),
+        };
+        result
+            .map(|artwork| artwork.image)
+            .filter(|image| image.frame_count() > 0)
+            .or_else(|| fallback(bounds, window, cx))
+    })
+}
+
+fn physical_edge(logical_edge: f32, scale: f32) -> u32 {
+    (logical_edge * scale).ceil() as u32
+}
+
+fn playlist_row_source(url: &str, pixels: u32) -> Option<ArtworkSource> {
+    crate::providers::youtube_row_artwork(url, pixels)
+        .map(|smaller| ArtworkSource::new(&smaller, false))
+}
+
 pub(in crate::ui) fn remote_rounded_for_transition(
     url: &str,
     radius: Pixels,
@@ -173,10 +215,16 @@ pub(in crate::ui) fn prefetch(url: &str, edge: ArtworkPrefetch, scale: f32, cx: 
     }
     let pixels = match edge {
         ArtworkPrefetch::Row => 40.,
+        ArtworkPrefetch::PlaylistRow(edge) => edge,
         ArtworkPrefetch::Hero => f32::from(crate::ui::fluid_glass::artwork::HERO_IMAGE_EDGE),
     };
+    let source = match edge {
+        ArtworkPrefetch::PlaylistRow(_) => playlist_row_source(url, physical_edge(pixels, scale)),
+        _ => None,
+    }
+    .unwrap_or_else(|| ArtworkSource::new(url, false));
     let request = ArtworkRequest {
-        source: ArtworkSource::new(url, false),
+        source,
         edge: ArtworkEdge::new(pixels, scale),
         treatment: decode::Treatment::Original,
     };
@@ -187,6 +235,7 @@ pub(in crate::ui) fn prefetch(url: &str, edge: ArtworkPrefetch, scale: f32, cx: 
 #[derive(Clone, Copy)]
 pub(in crate::ui) enum ArtworkPrefetch {
     Row,
+    PlaylistRow(f32),
     Hero,
 }
 

@@ -317,6 +317,7 @@ pub(crate) fn check_remote(
     recording: &Match,
     cancelled: &AtomicBool,
 ) -> Result<bool, String> {
+    let _cause = crate::telemetry::diagnostics::reason("like_check");
     let provider = destination
         .provider
         .ok_or(tr!("likes.backend.no-provider"))?;

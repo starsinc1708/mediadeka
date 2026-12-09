@@ -282,11 +282,17 @@ journal_mode = WAL;
 | 67 | `media.video-library` | `video_source`, `video_title`, `video_external_id`, `video_season`, `video_episode`, `video_item`, `video_match`, `video_merge`, `video_playback_state`, `video_watch_event`, `video_collection`, `video_collection_item` | implemented |
 | 68 | `media.local-search` | пересборка `local_track_search_doc` и FTS, индекс `local_playlist_track_canonical`, модель метаданных дублирующегося пути (TIM-181) | implemented (wave G) |
 | 69–71 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
-| 72 | `media.personalization` | `listening_outbox` | proposed |
+| 72 | `media.personalization` | `listening_outbox`, `listenbrainz_dispatch`, `listenbrainz_receipt`, `listenbrainz_remote_snapshot` | DDL подготовлен (TIM-71), не зарегистрирован |
 | 73 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
 
 Следующий незарезвированный номер — 74; 74–80 зарезервированы за
 `media.device-sync` ([ADR-019](../decisions/ADR-019-device-sync.md), proposed).
+Интеграционный шаг владельца реестра: после настоящих версий 69–71
+добавить `&[crate::integrations::personalization::OUTBOX_MIGRATION]` на позицию 72
+в `app2/src/storage.rs::MIGRATIONS`. Не переписывать применённые миграции,
+не вводить пустые версии. Подробности схемы и отключения —
+[ListenBrainz](../integrations/listenbrainz.md#состояние-tim-71).
+
 Версия миграции — позиция в append-only реестре `MIGRATIONS`.
 
 Раскладка 66–72 изменена 2026-12-07 волной `wave/integration-2026-12-07e`:

@@ -3,6 +3,7 @@ use std::{
     fmt, fs,
     io::{self, Cursor, Read},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -110,6 +111,7 @@ pub struct ScannedVideo {
 #[derive(Clone, Debug, Default)]
 pub struct FolderScan {
     pub files: Vec<ScannedVideo>,
+    pub(crate) coverage: Option<Vec<PathBuf>>,
 }
 
 #[derive(Debug)]
@@ -147,42 +149,111 @@ impl From<io::Error> for ScanError {
 }
 
 pub fn scan_folder(source: &SourceId, root: &Path) -> Result<FolderScan, ScanError> {
-    let mut files = Vec::new();
-    let mut pending = vec![root.to_path_buf()];
-    while let Some(directory) = pending.pop() {
-        let entries = match fs::read_dir(&directory) {
-            Ok(entries) => entries,
-            Err(error) if directory != root => {
-                let _ = error;
-                continue;
-            }
-            Err(error) => return Err(ScanError::RootUnavailable(error)),
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            if name.to_string_lossy().starts_with('.') {
-                continue;
-            }
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            if kind.is_dir() {
-                pending.push(entry.path());
-                continue;
-            }
-            if !kind.is_file() || !is_video(&entry.path()) {
-                continue;
-            }
-            if let Some(video) = scanned_video(source, root, &entry.path()) {
-                files.push(video);
-            }
-        }
-    }
-    files.sort_by(|left, right| left.locator.cmp(&right.locator));
-    Ok(FolderScan { files })
+    scan_selection(source, root, None, &AtomicBool::new(false))
 }
 
-fn is_video(path: &Path) -> bool {
+pub(crate) fn scan_selection(
+    source: &SourceId,
+    root: &Path,
+    changed: Option<&[PathBuf]>,
+    cancelled: &AtomicBool,
+) -> Result<FolderScan, ScanError> {
+    let root = root.canonicalize().map_err(ScanError::RootUnavailable)?;
+    fs::read_dir(&root).map_err(ScanError::RootUnavailable)?;
+    let coverage = changed.map(|paths| {
+        let mut selected: Vec<PathBuf> = Vec::new();
+        for path in paths {
+            if !path.starts_with(&root) || path.strip_prefix(&root).is_ok_and(|relative| {
+                relative.components().any(|part| {
+                    !matches!(part, std::path::Component::Normal(_))
+                        || part.as_os_str().to_string_lossy().starts_with('.')
+                })
+            }) {
+                continue;
+            }
+            let scope = if is_poster(path) {
+                path.parent().unwrap_or(&root)
+            } else {
+                path
+            };
+            if !selected.iter().any(|item| scope.starts_with(item)) {
+                selected.retain(|item| !item.starts_with(scope));
+                selected.push(scope.to_owned());
+            }
+        }
+        selected
+    });
+    let mut pending = coverage.clone().unwrap_or_else(|| vec![root.clone()]);
+    let mut files = Vec::new();
+    let mut visited = HashSet::new();
+    while let Some(path) = pending.pop() {
+        check_cancelled(cancelled)?;
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(value) => value,
+            Err(error) if path == root => return Err(ScanError::RootUnavailable(error)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        if indirect(&metadata) {
+            continue;
+        }
+        if metadata.is_dir() {
+            let canonical = path.canonicalize()?;
+            if !canonical.starts_with(&root) || !visited.insert(canonical) {
+                continue;
+            }
+            let entries = fs::read_dir(&path).map_err(|error| {
+                if path == root { ScanError::RootUnavailable(error) } else { error.into() }
+            })?;
+            for entry in entries {
+                check_cancelled(cancelled)?;
+                let entry = entry?;
+                if !entry.file_name().to_string_lossy().starts_with('.') {
+                    pending.push(entry.path());
+                }
+            }
+        } else if metadata.is_file() && is_video(&path) {
+            let canonical = path.canonicalize()?;
+            if !canonical.starts_with(&root) {
+                continue;
+            }
+            let video = scanned_video(source, &root, &canonical)
+                .ok_or_else(|| io::Error::other("video metadata unavailable"))?;
+            files.push(video);
+        }
+    }
+    fs::read_dir(&root).map_err(ScanError::RootUnavailable)?;
+    files.sort_by(|left, right| left.locator.cmp(&right.locator));
+    Ok(FolderScan { files, coverage })
+}
+
+pub(crate) fn check_cancelled(cancelled: &AtomicBool) -> io::Result<()> {
+    if cancelled.load(Ordering::Acquire) {
+        Err(io::Error::from(io::ErrorKind::Interrupted))
+    } else {
+        Ok(())
+    }
+}
+
+pub(crate) fn indirect(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
+}
+
+pub(crate) fn is_poster(path: &Path) -> bool {
+    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext|
+        POSTER_EXTENSIONS.iter().any(|known| ext.eq_ignore_ascii_case(known)))
+}
+
+pub(crate) fn is_video(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
@@ -213,7 +284,7 @@ fn scanned_video(source: &SourceId, root: &Path, path: &Path) -> Option<ScannedV
         _ => (None, None),
     };
     Some(ScannedVideo {
-        id: VideoId::for_video(source, &locator),
+        id: super::file_identity::catalog_id(source, &canonical, &metadata, &locator),
         title_id,
         season_id,
         episode_id,
@@ -282,8 +353,17 @@ fn poster_source(path: &Path, root: &Path) -> Option<PathBuf> {
 }
 
 pub fn cache_posters(scan: &mut FolderScan, cache_dir: &Path) -> io::Result<()> {
+    cache_posters_cancellable(scan, cache_dir, &AtomicBool::new(false))
+}
+
+pub(crate) fn cache_posters_cancellable(
+    scan: &mut FolderScan,
+    cache_dir: &Path,
+    cancelled: &AtomicBool,
+) -> io::Result<()> {
     fs::create_dir_all(cache_dir)?;
     for file in &mut scan.files {
+        check_cancelled(cancelled)?;
         file.poster_uri = None;
         let Some(source) = file.poster.take() else {
             continue;
@@ -315,46 +395,40 @@ pub fn cache_posters(scan: &mut FolderScan, cache_dir: &Path) -> io::Result<()> 
         {
             continue;
         }
-        let Ok(format) = image::guess_format(&bytes) else {
-            continue;
-        };
-        if format != expected {
-            continue;
-        }
-        let Ok(reader) = image::ImageReader::new(Cursor::new(&bytes)).with_guessed_format() else {
-            continue;
-        };
-        let Ok((width, height)) = reader.into_dimensions() else {
-            continue;
-        };
-        if width == 0
-            || height == 0
-            || width > MAX_POSTER_EDGE
-            || height > MAX_POSTER_EDGE
-            || u64::from(width) * u64::from(height) > 64_000_000
-        {
-            continue;
-        }
-        let mut digest = Sha256::new();
-        digest.update(&bytes);
-        let hash = digest
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
-        let key = format!("{hash}.{extension}");
-        if !valid_poster_key(&key) {
-            continue;
-        }
-        let target = cache_dir.join(&key);
-        if !target.is_file() {
-            let temporary = cache_dir.join(format!("{key}.tmp"));
-            fs::write(&temporary, &bytes)?;
-            fs::rename(&temporary, &target)?;
-        }
-        file.poster_uri = Some(format!("{POSTER_URI_PREFIX}{key}"));
+        file.poster_uri = cache_poster_bytes(cache_dir, &bytes, &extension, expected)?;
     }
     Ok(())
+}
+
+pub(crate) fn cache_poster_bytes(
+    cache_dir: &Path, bytes: &[u8], extension: &str, expected: ImageFormat,
+) -> io::Result<Option<String>> {
+    if bytes.is_empty() || bytes.len() as u64 > MAX_POSTER_BYTES
+        || image::guess_format(bytes).ok() != Some(expected) || poster_format(extension) != Some(expected)
+    { return Ok(None); }
+    let Ok((width,height)) = image::ImageReader::with_format(Cursor::new(bytes), expected).into_dimensions()
+        else { return Ok(None) };
+    if width == 0 || height == 0 || width > MAX_POSTER_EDGE || height > MAX_POSTER_EDGE
+        || u64::from(width) * u64::from(height) > 64_000_000 { return Ok(None); }
+    let key = format!("{:x}.{extension}", Sha256::digest(bytes));
+    if !valid_poster_key(&key) { return Ok(None); }
+    fs::create_dir_all(cache_dir)?;
+    let target = cache_dir.join(&key);
+    if !target.is_file() {
+        use io::Write;
+        let mut salt = [0; 8];
+        getrandom::fill(&mut salt).map_err(|_| io::Error::other("poster cache unavailable"))?;
+        let temp = cache_dir.join(format!("{key}.{}.tmp", u64::from_le_bytes(salt)));
+        let mut file = fs::OpenOptions::new().create_new(true).write(true).open(&temp)?;
+        let result = file.write_all(bytes);
+        drop(file);
+        let result = result.and_then(|_| fs::rename(&temp, &target));
+        if let Err(error) = result {
+            let _ = fs::remove_file(temp);
+            if !target.is_file() { return Err(error); }
+        }
+    }
+    Ok(Some(format!("{POSTER_URI_PREFIX}{key}")))
 }
 
 pub fn prune_posters(cache_dir: &Path, keep: &[String]) -> io::Result<usize> {

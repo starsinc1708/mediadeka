@@ -12,7 +12,7 @@ use crate::{
             glass_control::{Material, Tone},
             slider::{Slider, slider_in_window},
         },
-        fluid_glass::{AudioAvailability, Backdrop},
+        fluid_glass::{AudioAvailability, Backdrop, TraceMode},
     },
     visual::{AudioChannel, AudioProfile, VisualSettings},
 };
@@ -286,7 +286,7 @@ impl RenderOnce for SignalStatus {
             crate::tr!("settings.audio-response-disabled"),
             AudioAvailability::label,
         );
-        let ink = if availability == Some(AudioAvailability::Unavailable)
+        let ink = if matches!(availability, Some(AudioAvailability::Unavailable | AudioAvailability::RouteUnavailable))
             && !crate::ui::theme::fluid_high_contrast(cx)
         {
             rgb(crate::ui::fluid_glass::tokens::WARNING).into()
@@ -330,6 +330,57 @@ impl MainView {
             interactive,
             owner: cx.weak_entity(),
         }
+    }
+
+    fn audio_trace_modes(
+        &self,
+        glass: Material,
+        interactive: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let title = crate::tr!("settings.audio-trace-session");
+        let backdrop = self.fluid_backdrop.as_ref();
+        let current = backdrop.map(|backdrop| backdrop.read(cx).trace_mode());
+        let enabled = interactive && backdrop.is_some();
+        let mut choices = div()
+            .id("appearance-audio-trace-modes")
+            .role(Role::RadioGroup)
+            .aria_label(title)
+            .flex()
+            .flex_wrap()
+            .gap(px(5.));
+        for (index, mode) in TraceMode::ALL.into_iter().enumerate() {
+            let selected = current == Some(mode);
+            let item = button(format!("appearance-audio-trace-{index}"), mode.label(), 887 + index as isize)
+                .role(Role::RadioButton)
+                .tab_stop(enabled)
+                .aria_selected(selected)
+                .aria_toggled(toggled(selected))
+                .h(px(30.))
+                .px(px(9.))
+                .rounded(px(8.))
+                .text_size(px(12.))
+                .child(mode.label())
+                .when(enabled, |item| {
+                    item.on_activate(cx.listener(move |view, _, _, cx| {
+                        if let Some(backdrop) = &view.fluid_backdrop {
+                            backdrop.update(cx, |backdrop, cx| backdrop.set_trace_mode(mode, cx));
+                            cx.notify();
+                        }
+                    }))
+                });
+            choices = choices.child(glass.paint_enabled(
+                item,
+                if selected { Tone::Selected } else { Tone::Quiet },
+                enabled,
+            ));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(div().text_size(px(12.)).text_color(theme(cx).dimmed()).child(title))
+            .child(choices)
     }
 
     fn render_audio_controls(
@@ -460,7 +511,8 @@ impl MainView {
                     .max_w(px(320.))
                     .child(Percentage::Sensitivity.row(self.appearance.visual, active, cx)),
             )
-            .child(controls);
+            .child(controls)
+            .child(self.audio_trace_modes(glass, active, cx));
         #[cfg(feature = "capture")]
         let section = section.relative().child(
             gpui::canvas(

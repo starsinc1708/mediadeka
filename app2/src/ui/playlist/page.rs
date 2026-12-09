@@ -358,7 +358,10 @@ impl MainView {
                 Some((covers, targets))
             })
             .unwrap_or_default();
-        self.prefetch_list_window(covers, targets, scale, cx);
+        let artwork = crate::ui::components::artwork::ArtworkPrefetch::PlaylistRow(
+            self.track_density.cover(),
+        );
+        self.prefetch_list_window(covers, targets, scale, artwork, cx);
     }
 
     pub(in crate::ui) fn playlist_hero_light(&self, window: &Window, cx: &Context<Self>) -> f32 {

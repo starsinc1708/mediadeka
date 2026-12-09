@@ -342,6 +342,51 @@ impl MainView {
                     .text_color(theme(cx).dimmed())
                     .child(detail),
             )
+            .when(service == Service::ListenBrainz, |section| {
+                let ready = interactive && connected && !pending && !integrations.preferences_busy()
+                    && integrations.history_ready();
+                let consent = preferences.consent(Service::ListenBrainz);
+                let actions_enabled = ready && !integrations.history_busy();
+                section
+                    .child(status("settings-listenbrainz-privacy", crate::tr!("settings.integration.listenbrainz-privacy")))
+                    .child(self.integration_switch(
+                        ("settings-listenbrainz-read-consent", crate::tr!("settings.integration.listenbrainz-read-consent"), 765),
+                        consent.remote_reads, ready,
+                        |prefs| &mut prefs.consent_slot(Service::ListenBrainz).remote_reads, cx,
+                    ))
+                    .child(action("settings-listenbrainz-read", crate::tr!("settings.integration.listenbrainz-read"), 766,
+                        actions_enabled && consent.remote_reads, glass, ControlVariant::SecondaryButton)
+                        .on_click(cx.listener(|view, _, _, cx| view.integrations.update(cx, |state,cx| state.read_history(true,cx)))))
+                    .when_some(integrations.remote_listens(), |section, rows| {
+                        let mut text = crate::trf!("settings.integration.listenbrainz-read-count", count = rows.len());
+                        for listen in rows.iter().take(8) {
+                            if let Some(at) = chrono::DateTime::from_timestamp(listen.listened_at, 0) {
+                                text.push_str(&format!("\n{} · {} · {}", at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M"),
+                                    listen.artist, listen.title));
+                            }
+                        }
+                        section.child(status("settings-listenbrainz-remote-preview", text))
+                    })
+                    .child(self.integration_switch(
+                        ("settings-listenbrainz-export-consent", crate::tr!("settings.integration.listenbrainz-export-consent"), 767),
+                        consent.publish_history, ready,
+                        |prefs| &mut prefs.consent_slot(Service::ListenBrainz).publish_history, cx,
+                    ))
+                    .child(action("settings-listenbrainz-export", crate::tr!("settings.integration.listenbrainz-export"), 768,
+                        actions_enabled && consent.publish_history, glass, ControlVariant::SecondaryButton)
+                        .on_click(cx.listener(|view, _, _, cx| view.integrations.update(cx, |state,cx| state.export_history(cx)))))
+                    .child(action("settings-listenbrainz-queue", crate::tr!("settings.integration.listenbrainz-queue"), 769,
+                        actions_enabled, glass, ControlVariant::TextAction)
+                        .on_click(cx.listener(|view, _, _, cx| view.integrations.update(cx, |state,cx| state.queue_summary(false,cx)))))
+                    .child(action("settings-listenbrainz-clear-queue", if integrations.confirm_queue_clear() {
+                        crate::tr!("settings.integration.listenbrainz-queue-confirm")
+                    } else { crate::tr!("settings.integration.listenbrainz-queue-clear") }, 770,
+                        actions_enabled, glass, ControlVariant::TextAction)
+                        .on_click(cx.listener(|view, _, _, cx| view.integrations.update(cx, |state,cx| state.queue_summary(true,cx)))))
+                    .when_some(integrations.history_note(), |section, message| {
+                        section.child(status("settings-listenbrainz-history-note", message.to_owned()))
+                    })
+            })
             .when(prompt, |section| {
                 section.child(self.integration_link_form(service))
             })

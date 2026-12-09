@@ -8,14 +8,36 @@ const SILENCE: f32 = 0.001;
 const MAX_FRAME_STEP: Duration = Duration::from_millis(90);
 const RECENT_LEVEL_POINTS: usize = 4;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::ui) enum TraceMode {
+    Off,
+    #[default]
+    Envelope,
+    Spectrum,
+}
+
+impl TraceMode {
+    pub(in crate::ui) const ALL: [Self; 3] = [Self::Off, Self::Envelope, Self::Spectrum];
+
+    pub(in crate::ui) fn label(self) -> &'static str {
+        match self {
+            Self::Off => crate::tr!("settings.off-short"),
+            Self::Envelope => crate::tr!("settings.audio-trace-envelope"),
+            Self::Spectrum => crate::tr!("settings.audio-trace-spectrum"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct Waveform {
+    pub(super) mode: TraceMode,
     pub(super) envelope: [f32; ENVELOPE_POINTS],
     pub(super) opacity: f32,
 }
 
 #[derive(Default)]
 pub(super) struct Reactivity {
+    pub(super) mode: TraceMode,
     capture: Capture,
     features: AudioFeatures,
     waveform: Waveform,
@@ -45,6 +67,7 @@ impl Reactivity {
         enabled: bool,
         presented: bool,
         playing: bool,
+        trace_visible: bool,
     ) -> AudioFeatures {
         if !enabled || !presented {
             self.suspend();
@@ -67,7 +90,10 @@ impl Reactivity {
             };
         }
         self.latest = match &self.capture {
-            Capture::Reading(monitor) => monitor.signal().unwrap_or(self.latest),
+            Capture::Reading(monitor) => {
+                monitor.request_spectrum(trace_visible && self.mode == TraceMode::Spectrum);
+                monitor.signal().unwrap_or(self.latest)
+            }
             _ => Signal::default(),
         };
         let now = Instant::now();
@@ -87,11 +113,27 @@ impl Reactivity {
     }
 
     fn update_waveform(&mut self, elapsed: f32) {
-        let envelope = self.latest.envelope;
-        let recent = envelope[ENVELOPE_POINTS - RECENT_LEVEL_POINTS..]
-            .iter()
-            .copied()
-            .fold(0., f32::max);
+        let (envelope, recent) = match self.mode {
+            TraceMode::Off => {
+                self.waveform = Waveform::default();
+                return;
+            }
+            TraceMode::Envelope => {
+                let envelope = self.latest.envelope;
+                let recent = envelope[ENVELOPE_POINTS - RECENT_LEVEL_POINTS..]
+                    .iter()
+                    .copied()
+                    .fold(0., f32::max);
+                (envelope, recent)
+            }
+            TraceMode::Spectrum => (
+                self.latest.spectrum,
+                self.latest.spectrum.iter().copied().fold(0., f32::max),
+            ),
+        };
+        if self.waveform.mode != self.mode {
+            self.waveform = Waveform { mode: self.mode, ..Waveform::default() };
+        }
         self.waveform.opacity = approach(
             self.waveform.opacity,
             recent,

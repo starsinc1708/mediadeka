@@ -1,9 +1,12 @@
+pub(crate) mod durable;
+
 use std::{
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     thread,
+    time::SystemTime,
 };
 
 use crate::storage::Store;
@@ -28,9 +31,12 @@ impl Account {
             Service::LastFm => store
                 .listening_account(service)
                 .map(|account| account.map(Self::LastFm)),
-            Service::ListenBrainz => store
-                .listening_account(service)
-                .map(|account| account.map(Self::ListenBrainz)),
+            Service::ListenBrainz => store.bound_listening_account::<ListenBrainzAccount>(service)
+                .and_then(|account| account.map(|(revision, mut account)| {
+                    account.durable = store.prepare_listenbrainz_outbox(&revision, &account.name)?;
+                    account.revision = revision;
+                    Ok(Self::ListenBrainz(account))
+                }).transpose()),
         }
         .map_err(|error| error.to_string())
     }
@@ -60,7 +66,20 @@ impl Account {
         }
     }
 
-    fn submit(&self, kind: Kind, play: &Play) -> Result<(), String> {
+    fn submit(&self, kind: Kind, play: &Play, stop: &AtomicBool) -> Result<(), String> {
+        if let (Self::ListenBrainz(account), Kind::NowPlaying) = (self, kind)
+            && account.durable {
+            let store = Store::open_default().map_err(|e| e.to_string())?;
+            if !store.listenbrainz_now_playing_allowed(&account.revision).map_err(|e| e.to_string())? {
+                return Err(crate::tr!("account.listenbrainz-delivery-paused").into());
+            }
+            let item = super::scrobble::listenbrainz::listen(play);
+            let result = account.client().submit(super::personalization::Report::NowPlaying, &[item], Some(stop));
+            if let Err(failure) = &result {
+                store.listenbrainz_transient_failure(&account.revision, failure).map_err(|e| e.to_string())?;
+            }
+            return result.map_err(super::scrobble::listenbrainz_error);
+        }
         match (self, kind) {
             (Self::LastFm(account), Kind::NowPlaying) => account.now_playing(play),
             (Self::LastFm(account), Kind::Scrobble) => account.scrobble(play),
@@ -133,6 +152,7 @@ struct Submission {
     permit: Arc<AtomicBool>,
     consent: Arc<SharedConsent>,
     revision: u64,
+    stop: Arc<AtomicBool>,
     kind: Kind,
     play: Play,
 }
@@ -151,6 +171,9 @@ pub(crate) struct Row {
     permit: Option<Arc<AtomicBool>>,
     consent: Arc<SharedConsent>,
     worker: Option<async_channel::Sender<Submission>>,
+    outbox: Option<durable::Worker>,
+    scrobble_since: Option<SystemTime>,
+    stop: Arc<AtomicBool>,
 }
 
 impl Row {
@@ -163,6 +186,9 @@ impl Row {
             permit: None,
             consent: Arc::new(SharedConsent::new()),
             worker: None,
+            outbox: None,
+            scrobble_since: None,
+            stop: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -176,6 +202,7 @@ impl Row {
 
     pub(crate) fn set_account(&mut self, account: Option<Account>) {
         self.set_enabled(false);
+        self.scrobble_since = Some(SystemTime::now());
         self.account = account;
         self.status = self.connected_status();
     }
@@ -186,11 +213,53 @@ impl Row {
                 .get_or_insert_with(|| Arc::new(AtomicBool::new(true)));
         } else if let Some(permit) = self.permit.take() {
             permit.store(false, Ordering::Release);
+            self.stop.store(true, Ordering::Release);
+            self.stop = Arc::new(AtomicBool::new(false));
+            self.outbox = None;
         }
     }
 
     pub(crate) fn set_consent(&mut self, consent: Consent) {
+        let previous = self.consent.gate.lock().unwrap_or_else(PoisonError::into_inner).consent;
+        if consent.scrobble && !previous.scrobble {
+            self.scrobble_since = Some(SystemTime::now());
+        }
+        if previous != consent {
+            self.stop.store(true, Ordering::Release);
+            self.stop = Arc::new(AtomicBool::new(false));
+            self.outbox = None;
+        }
         self.consent.set(consent);
+    }
+
+    pub(crate) fn supports_history(&self) -> bool {
+        matches!(&self.account, Some(Account::ListenBrainz(account)) if account.durable)
+    }
+
+    pub(crate) fn sync_outbox(&mut self, deliveries: &async_channel::Sender<Delivery>) {
+        let (Some(permit), Some(Account::ListenBrainz(account))) = (&self.permit, &self.account) else { return; };
+        let consent = self.consent.gate.lock().unwrap_or_else(PoisonError::into_inner).consent;
+        if !account.durable || !(consent.scrobble || consent.publish_history) || self.outbox.is_some() {
+            return;
+        }
+        match durable::Worker::start(account.clone(), permit.clone(), deliveries.clone()) {
+            Ok(worker) => self.outbox = Some(worker),
+            Err(error) => self.status = AccountStatus::Failed(error),
+        }
+    }
+
+    pub(crate) fn wake_outbox(&self) {
+        if let Some(worker) = &self.outbox { worker.wake(); }
+    }
+
+    pub(crate) fn export_context(&self) -> Option<String> {
+        let Some(Account::ListenBrainz(account)) = &self.account else { return None; };
+        account.durable.then(|| account.revision.clone())
+    }
+
+    pub(crate) fn read_context(&self) -> Option<(String, String)> {
+        let Some(Account::ListenBrainz(account)) = &self.account else { return None; };
+        (!account.name.is_empty()).then(|| (account.revision.clone(), account.name.clone()))
     }
 
     pub(super) fn enabled(&self) -> bool {
@@ -213,11 +282,18 @@ impl Row {
         let (Some(permit), Some(account)) = (&self.permit, &self.account) else {
             return false;
         };
+        if matches!(kind, Kind::Scrobble) && matches!(account, Account::ListenBrainz(lb) if lb.durable) {
+            if self.scrobble_since.is_some_and(|since| play.at < since) {
+                return false;
+            }
+            return self.outbox.as_mut().is_some_and(|worker| worker.enqueue(play, self.consent.clone()));
+        }
         let submission = Submission {
             account: account.clone(),
             permit: Arc::clone(permit),
             consent: Arc::clone(&self.consent),
             revision: self.consent.revision(),
+            stop: self.stop.clone(),
             kind,
             play: play.clone(),
         };
@@ -290,7 +366,7 @@ fn start_worker(
                 {
                     continue;
                 }
-                let result = submission.account.submit(submission.kind, &submission.play);
+                let result = submission.account.submit(submission.kind, &submission.play, &submission.stop);
                 if deliveries
                     .try_send(Delivery {
                         service,

@@ -193,6 +193,16 @@ pub(in crate::ui) fn thumbnail(
     })
 }
 
+pub(in crate::ui) fn playlist_row_thumbnail(
+    url: Option<&str>,
+    fallback: Option<Seed>,
+    radius: Pixels,
+) -> impl IntoElement {
+    artwork::remote_playlist_row(url, radius, move |bounds, window, cx| {
+        cached_cover(fallback?, bounds.size.width, window, cx)
+    })
+}
+
 pub(in crate::ui) fn hero_thumbnail(
     url: Option<&str>,
     fallback: Option<Seed>,

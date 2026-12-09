@@ -228,6 +228,7 @@ impl MainView {
                     cx.on_next_frame(window, move |view, _, cx| {
                         view.workspace.startup.waiting_for_frame = false;
                         view.start_local_folder_watch(store.clone(), cx);
+                        view.start_video_folder_watch(Some(store.clone()), cx);
                         view.connection_worker = Some(ConnectionWorker::start(cx));
                         view.start_soloist_on_startup(cx);
                         view.sync_home_sources(cx);

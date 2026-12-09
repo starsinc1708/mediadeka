@@ -1,5 +1,9 @@
 //! The global catalog field in the workspace toolbar.
 
+mod commands;
+
+use commands::{Choice, Row, Run};
+
 use std::{
     sync::{
         Arc,
@@ -10,14 +14,14 @@ use std::{
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, IntoElement, KeyDownEvent,
-    Role, Subscription, Task, Window, div, prelude::*, px, relative,
+    Role, ScrollHandle, Subscription, Task, Window, deferred, div, prelude::*, px, relative,
 };
 use guise::{TextInput, TextInputEvent};
 
 use crate::{
     music::{
         ObjectKind, SearchInput,
-        library::{Entry, Scope, search_saved},
+        library::{Entry, EntryAction, Scope, search_saved},
     },
     ui::{
         components::{
@@ -50,7 +54,7 @@ pub(in crate::ui) struct SearchBar {
     field: Entity<TextInput>,
     previous_focus: Option<FocusHandle>,
     pub(super) suggestions_focus: FocusHandle,
-    history: Vec<String>,
+    history: Vec<HistoryItem>,
     pub(super) highlighted: Option<usize>,
     hide_suggestions: bool,
     torrserver_input: bool,
@@ -58,11 +62,24 @@ pub(in crate::ui) struct SearchBar {
     _submit_subscription: Subscription,
 }
 
+#[derive(Eq, PartialEq)]
+struct HistoryScope {
+    session: Option<(crate::providers::ProviderId, String)>,
+    sources: Vec<Scope>,
+}
+
+struct HistoryItem {
+    scope: HistoryScope,
+    query: String,
+}
+
 struct Palette {
     generation: u64,
     groups: [Vec<Arc<Entry>>; 4],
     rows: Vec<Arc<Entry>>,
     highlighted: Option<usize>,
+    selected: Option<Choice>,
+    scroll: ScrollHandle,
     pending: bool,
     error: Option<String>,
     cancelled: Option<Arc<AtomicBool>>,
@@ -76,6 +93,8 @@ impl Default for Palette {
             groups: std::array::from_fn(|_| Vec::new()),
             rows: Vec::new(),
             highlighted: None,
+            selected: None,
+            scroll: ScrollHandle::new(),
             pending: false,
             error: None,
             cancelled: None,
@@ -93,6 +112,7 @@ impl Palette {
         self.groups = std::array::from_fn(|_| Vec::new());
         self.rows.clear();
         self.highlighted = None;
+        self.selected = None;
         self.pending = false;
         self.error = None;
         self._task = None;
@@ -129,10 +149,8 @@ impl SearchBar {
                 TextInputEvent::Change(_) if view.workspace.search.torrserver_input => {}
                 TextInputEvent::Change(_) => {
                     let search = &mut view.workspace.search;
-                    if !search.history.is_empty() {
-                        search.highlighted = None;
-                        search.hide_suggestions = false;
-                    }
+                    search.highlighted = None;
+                    search.hide_suggestions = false;
                     search.query_changed(cx);
                     cx.notify();
                 }
@@ -179,7 +197,7 @@ impl SearchBar {
     }
 
     fn query_changed(&mut self, cx: &mut Context<MainView>) {
-        if self.text(cx).trim().is_empty() {
+        if self.text(cx).trim().is_empty() || self.text(cx).trim_start().starts_with('>') {
             self.reset_palette();
             cx.notify();
         } else {
@@ -212,10 +230,6 @@ impl SearchBar {
                             return;
                         }
                         let result = search_saved(kind, &query, &flag, |entries| {
-                            let entries: Vec<_> = entries
-                                .into_iter()
-                                .filter(|entry| matches!(&entry.key.0, Scope::Local))
-                                .collect();
                             if !entries.is_empty() {
                                 let _ = tx.try_send((index, Ok(entries)));
                             }
@@ -231,9 +245,15 @@ impl SearchBar {
                 }
                 if view
                     .update(cx, |view, cx| {
-                        view.workspace
-                            .search
-                            .accept_palette(generation, index, result, cx)
+                        let sources = view.library_location(cx).sources;
+                        let result = result.map(|entries: Vec<Arc<Entry>>| entries.into_iter()
+                            .filter(|entry| view.palette_scope_visible(&entry.key.0, &sources))
+                            .filter(|entry| match &entry.action {
+                                EntryAction::Track(key, track) =>
+                                    crate::ui::playlist::navigation::track_destination(key, track).is_some(),
+                                _ => true,
+                            }).collect());
+                        view.workspace.search.accept_palette(generation, index, result, cx)
                     })
                     .is_err()
                 {
@@ -282,20 +302,6 @@ impl SearchBar {
             return;
         }
         self.palette.pending = false;
-        cx.notify();
-    }
-
-    fn move_palette_selection(&mut self, forward: bool, cx: &mut Context<MainView>) {
-        let count = self.palette.rows.len();
-        if count == 0 {
-            return;
-        }
-        self.palette.highlighted = Some(match self.palette.highlighted {
-            Some(index) if forward => (index + 1) % count,
-            Some(index) => (index + count - 1) % count,
-            None if forward => 0,
-            None => count - 1,
-        });
         cx.notify();
     }
 
@@ -368,11 +374,8 @@ impl SearchBar {
         cx.notify();
     }
 
-    pub(super) fn suggestions<'a>(&'a self, window: &Window, cx: &App) -> Vec<&'a str> {
+    fn suggestions<'a>(&'a self, window: &Window, cx: &App) -> Vec<&'a HistoryItem> {
         if self.torrserver_input
-            || self.palette.pending
-            || self.palette.error.is_some()
-            || !self.palette.rows.is_empty()
             || !(self.is_focused(window, cx) || self.suggestions_focus.contains_focused(window, cx))
         {
             return Vec::new();
@@ -385,21 +388,19 @@ impl SearchBar {
         self.history
             .iter()
             .filter(|query| {
-                let query = query.to_lowercase();
+                let query = query.query.to_lowercase();
                 query != prefix && query.starts_with(&prefix)
             })
-            .take(SUGGESTION_LIMIT)
-            .map(String::as_str)
             .collect()
     }
 
-    fn record_query(&mut self, cx: &App) {
+    fn record_query(&mut self, scope: HistoryScope, cx: &App) {
         let text = self.text(cx);
         if let Some(SearchInput::Text { query, .. }) = SearchInput::new(ObjectKind::Track, &text) {
             let normalized = query.to_lowercase();
             self.history
-                .retain(|previous| previous.to_lowercase() != normalized);
-            self.history.insert(0, query);
+                .retain(|previous| previous.scope != scope || previous.query.to_lowercase() != normalized);
+            self.history.insert(0, HistoryItem { scope, query });
             self.history.truncate(HISTORY_LIMIT);
         }
         self.highlighted = None;
@@ -430,6 +431,9 @@ impl MainView {
             if let Some(stream) = crate::playback::video::source::TorrServerStream::parse(&value) {
                 self.dismiss_global_search(window, cx);
                 self.open_torrserver_video(stream, window, cx);
+            } else if let Some(server) = crate::providers::torrserver::Server::parse(&value) {
+                self.dismiss_global_search(window, cx);
+                self.browse_torrserver(server, window, cx);
             } else {
                 crate::ui::video::open_error(
                     window,
@@ -439,7 +443,14 @@ impl MainView {
             }
             return;
         }
-        self.workspace.search.record_query(cx);
+        if let Some(key) = self.workspace.search.palette.selected.clone() {
+            self.activate_palette_choice(&key, window, cx);
+            return;
+        }
+        if self.workspace.search.text(cx).trim_start().starts_with('>') {
+            return;
+        }
+        self.record_palette_query(cx);
         self.submit_global_search(window, cx);
         cx.notify();
     }
@@ -457,241 +468,205 @@ impl MainView {
         self.submit_toolbar_search(window, cx);
     }
 
-    fn activate_palette(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(entry) = self.workspace.search.palette.rows.get(index).cloned() else {
+    fn history_scope(&self, sources: &[Scope]) -> HistoryScope {
+        let home = self.state.home_view().map(|(home, _)| home);
+        let session = home.and_then(|home| match &home.session {
+            crate::state::ActiveSession::Guest => None,
+            crate::state::ActiveSession::Account { provider, profile, .. } => Some((*provider, profile.id.clone())),
+        });
+        let mut visible: Vec<_> = std::iter::once(Scope::Local)
+            .chain(home.into_iter().flat_map(|home| home.accounts.iter()).map(|account| Scope::Provider {
+                provider: account.provider, profile: account.profile.id.clone(),
+            }))
+            .filter(|scope| self.palette_scope_visible(scope, sources)).collect();
+        visible.sort();
+        HistoryScope { session, sources: visible }
+    }
+
+    fn record_palette_query(&mut self, cx: &mut Context<Self>) {
+        let scope = self.history_scope(&self.library_location(cx).sources);
+        self.workspace.search.record_query(scope, cx);
+    }
+
+    fn palette_rows(&self, window: &Window, cx: &Context<Self>) -> Vec<Row> {
+        let search = &self.workspace.search;
+        let input = search.text(cx);
+        let input = input.trim();
+        let sources = self.library_location(cx).sources;
+        let mut rows = Vec::new();
+        if !input.starts_with('>') {
+            for (group, kind) in PALETTE_KINDS.into_iter().enumerate() {
+                for entry in search.palette.groups[group].iter()
+                    .filter(|entry| self.palette_scope_visible(&entry.key.0, &sources))
+                    .take(PALETTE_GROUP_LIMIT)
+                {
+                    rows.push(Row {
+                        key: Choice::Entry(kind, entry.key.clone()), group: group_label(kind),
+                        title: entry.title.clone(), detail: match &entry.key.0 {
+                            Scope::Local => entry.subtitle.clone(),
+                            Scope::Provider { provider, profile } => {
+                                let account = self.state.home_view().and_then(|(home, _)| home.accounts.iter().find(|account|
+                                    account.provider == *provider && account.profile.id == *profile));
+                                format!("{} · {} · {}", provider.display_name(), account.map_or(profile.as_str(), |a| a.profile.name.as_str()), entry.subtitle)
+                            }
+                        },
+                        run: Run::Entry(Arc::clone(entry)),
+                    });
+                }
+            }
+            let scope = self.history_scope(&sources);
+            rows.extend(search.suggestions(window, cx).into_iter()
+                .filter(|item| item.scope == scope).take(SUGGESTION_LIMIT)
+                .map(|item| Row {
+                    key: Choice::Recent(item.query.clone()), group: crate::tr!("search.recent"),
+                    title: item.query.clone(), detail: String::new(), run: Run::Recent(item.query.clone()),
+                }));
+
+        }
+        rows.extend(self.palette_commands(input.strip_prefix('>').unwrap_or(input).trim(), &sources, cx));
+        rows
+    }
+
+    fn activate_palette_choice(&mut self, key: &Choice, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = self.palette_rows(window, cx).into_iter().find(|row| row.key == *key) else {
+            self.workspace.search.palette.selected = None;
+            self.workspace.search.palette.highlighted = None;
+            cx.notify();
             return;
         };
-        self.workspace.search.reset_palette();
-        self.workspace.search.hide_suggestions = true;
-        self.workspace.search.record_query(cx);
-        self.activate_library_entry(
-            &entry.action,
-            &entry.title,
-            entry.artwork.as_deref(),
-            window,
-            cx,
-        );
+        if matches!(&row.run, Run::Entry(_)) {
+            self.record_palette_query(cx);
+        }
+        self.dismiss_global_search(window, cx);
+        self.run_palette_command(row.run, window, cx);
         cx.notify();
     }
 
-    pub(super) fn palette_results(
-        &self,
-        window: &Window,
-        material: Material,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
+    pub(super) fn palette_results(&self, window: &Window, material: Material, cx: &Context<Self>) -> Option<AnyElement> {
         let search = &self.workspace.search;
-        let palette = &search.palette;
-        if search.torrserver_input
-            || (palette.rows.is_empty() && !palette.pending && palette.error.is_none())
+        if search.torrserver_input || search.hide_suggestions
+            || !(search.is_focused(window, cx) || search.suggestions_focus.contains_focused(window, cx))
         {
             return None;
         }
-        let max_height = (window.viewport_size().height - px(120.)).min(px(420.));
-        let mut index = 0;
+        let rows = self.palette_rows(window, cx);
+        let palette = &search.palette;
+        let total = rows.len();
+        let max_height = (window.viewport_size().height - px(120.)).min(px(420.)).max(px(48.));
         let mut list = div()
             .id("workspace-search-palette")
             .accessibility_id("workspace-search-palette")
             .role(Role::ListBox)
             .aria_label(crate::tr!("search.categories"))
-            .absolute()
-            .top(relative(1.))
-            .left_0()
-            .right_0()
-            .mt(px(space::XS))
-            .p(px(space::XS))
-            .min_w(px(300.))
+            .aria_size_of_set(total)
+            .track_focus(&search.suggestions_focus)
+            .tab_stop(false)
+            .track_scroll(&palette.scroll)
             .max_h(max_height)
             .overflow_y_scroll()
-            .occlude()
             .flex()
             .flex_col()
             .gap(px(1.));
-        for (group, kind) in PALETTE_KINDS.into_iter().enumerate() {
-            let entries = &palette.groups[group];
-            if entries.is_empty() {
-                continue;
+        let mut group = None;
+        let mut live = None;
+        for (index, item) in rows.into_iter().enumerate() {
+            if group != Some(item.group) {
+                group = Some(item.group);
+                list = list.child(div().id(("search-palette-group", index)).role(Role::Heading).aria_label(item.group).flex_none()
+                    .px(px(space::SM)).pt(px(space::XS)).pb(px(2.))
+                    .text_size(px(text::CAPTION)).text_color(secondary()).child(item.group));
             }
-            list = list.child(
-                div()
-                    .flex_none()
-                    .px(px(space::SM))
-                    .pt(px(space::XS))
-                    .pb(px(2.))
-                    .text_size(px(text::CAPTION))
-                    .text_color(secondary())
-                    .child(group_label(kind)),
-            );
-            for entry in entries.iter().take(PALETTE_GROUP_LIMIT) {
-                let current = index;
-                index += 1;
-                let selected = palette.highlighted == Some(current);
-                let entry = Arc::clone(entry);
-                let row = button(
-                    ("workspace-search-palette-row", current),
-                    entry.title.clone(),
-                    800 + current as isize,
-                )
-                .role(Role::ListBoxOption)
-                .aria_selected(selected)
-                .h(px(36.))
-                .gap(px(space::SM))
-                .px(px(space::SM))
-                .text_size(px(text::METADATA));
-                let row = active_descendant(row, selected, &search.suggestions_focus, window);
-                list = list.child(
-                    ControlVariant::MenuItem
-                        .paint(
-                            row,
-                            material,
-                            ControlState {
-                                active: selected,
-                                ..Default::default()
-                            },
-                        )
-                        .flex_none()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(entry.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .max_w(px(220.))
-                                .flex_none()
-                                .truncate()
-                                .text_size(px(text::CAPTION))
-                                .text_color(secondary())
-                                .child(entry.subtitle.clone()),
-                        )
-                        .on_activate(cx.listener(move |view, _, window, cx| {
-                            if view
-                                .workspace
-                                .search
-                                .palette
-                                .rows
-                                .get(current)
-                                .is_some_and(|row| Arc::ptr_eq(row, &entry))
-                            {
-                                view.activate_palette(current, window, cx);
-                            }
-                        })),
-                );
+            let selected = palette.selected.as_ref() == Some(&item.key);
+            if selected {
+                live = Some(crate::trf!("search.palette-selected", title = item.title.as_str(), index = index + 1, total));
             }
+            let row = button(("workspace-search-palette-row", index), item.title.clone(), 800 + index as isize)
+                .role(Role::ListBoxOption).aria_selected(selected).tab_stop(false)
+                .h(px(36.)).gap(px(space::SM)).px(px(space::SM)).text_size(px(text::METADATA));
+            let row = active_descendant(row, selected, &search.suggestions_focus, window);
+            let key = item.key;
+            list = list.child(ControlVariant::MenuItem.paint(row, material, ControlState {
+                active: selected, ..Default::default()
+            }).flex_none()
+                .child(div().flex_1().min_w_0().truncate().child(item.title))
+                .when(!item.detail.is_empty(), |row| row.child(div().max_w(px(160.)).min_w_0().truncate()
+                    .text_size(px(text::CAPTION)).text_color(secondary()).child(item.detail)))
+                .on_activate(cx.listener(move |view, _, window, cx| view.activate_palette_choice(&key, window, cx))));
         }
-        if palette.rows.is_empty() {
-            let message = palette
-                .error
-                .clone()
-                .unwrap_or_else(|| crate::tr!("search.palette-searching").to_owned());
-            list = list.child(
-                div()
-                    .flex_none()
-                    .px(px(space::SM))
-                    .py(px(space::XS))
-                    .text_size(px(text::CAPTION))
-                    .text_color(secondary())
-                    .child(message),
-            );
+        let notice = palette.error.clone().or_else(|| {
+            if palette.pending {
+                Some(crate::tr!("search.palette-searching").to_owned())
+            } else if total == 0 {
+                Some(crate::tr!("search.palette-empty").to_owned())
+            } else { None }
+        });
+        if let Some(message) = notice {
+            list = list.child(div().flex_none().px(px(space::SM)).text_size(px(text::CAPTION))
+                .text_color(secondary()).child(message));
         }
-        if !palette.rows.is_empty() {
-            list = list.child(
-                div()
-                    .flex_none()
-                    .px(px(space::SM))
-                    .pt(px(space::XS))
-                    .text_size(px(text::CAPTION))
-                    .text_color(secondary())
-                    .child(crate::tr!("search.palette-hint")),
-            );
-        }
-        if let Some(index) = palette.highlighted
-            && let Some(row) = palette.rows.get(index)
-        {
-            let label = crate::trf!(
-                "search.palette-selected",
-                title = row.title.as_str(),
-                index = index + 1,
-                total = palette.rows.len()
-            );
-            list = list.child(
-                div()
-                    .id("workspace-search-palette-status")
-                    .accessibility_id("workspace-search-palette-status")
-                    .role(Role::Status)
-                    .aria_label(label.clone())
-                    .flex_none()
-                    .px(px(space::SM))
-                    .pt(px(space::XS))
-                    .text_size(px(text::CAPTION))
-                    .text_color(secondary())
-                    .child(label),
-            );
-        }
-        let panel = div()
-            .id("workspace-search-palette-panel")
-            .accessibility_id("workspace-search-palette-panel")
-            .role(Role::Group)
-            .p(px(space::XS))
-            .border_1()
-            .rounded(px(12.));
-        Some(
-            menu_surface(panel, material)
-                .shadow_lg()
-                .child(list)
-                .into_any_element(),
-        )
+        let status = live.unwrap_or_else(|| crate::tr!("search.palette-hint").to_owned());
+        let panel = div().id("workspace-search-palette-panel")
+            .accessibility_id("workspace-search-palette-panel").role(Role::Group)
+            .absolute().top(relative(1.)).left_0().right_0().mt(px(space::XS))
+            .min_w(px(300.)).p(px(space::XS)).occlude().border_1().rounded(px(12.))
+            .shadow_lg().child(list)
+            .child(div().id("workspace-search-palette-status").accessibility_id("workspace-search-palette-status")
+                .role(Role::Status).aria_label(status.clone()).px(px(space::SM)).pt(px(space::XS))
+                .text_size(px(text::CAPTION)).text_color(secondary())
+                .child(status));
+        Some(deferred(menu_surface(panel, material)).priority(1).into_any_element())
     }
 
-    pub(super) fn on_search_suggestion_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if event.keystroke.modifiers.modified() {
+    pub(super) fn on_search_suggestion_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let search = &self.workspace.search;
+        let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+        let group_key = key == "tab" && !modifiers.control && !modifiers.alt && !modifiers.platform;
+        if search.torrserver_input || search.hide_suggestions || (!group_key && modifiers.modified()) {
             return;
         }
-        let key = event.keystroke.key.as_str();
-        if !self.workspace.search.palette.rows.is_empty() {
+        if !matches!(key, "up" | "down" | "enter" | "escape" | "tab") {
+            return;
+        }
+        if key == "escape" {
+            self.dismiss_global_search(window, cx);
+        } else {
+            let rows = self.palette_rows(window, cx);
+            let current = search.palette.selected.as_ref().and_then(|current| rows.iter().position(|row| &row.key == current));
             match key {
-                "down" => self.workspace.search.move_palette_selection(true, cx),
-                "up" => self.workspace.search.move_palette_selection(false, cx),
-                "enter" => {
-                    let Some(index) = self.workspace.search.palette.highlighted else {
-                        return;
+                "up" | "down" | "tab" if !rows.is_empty() => {
+                    let count = rows.len();
+                    let starts: Vec<_> = (0..count)
+                        .filter(|&i| i == 0 || rows[i - 1].group != rows[i].group)
+                        .collect();
+                    let next = match (current, key) {
+                        (Some(i), "tab") if modifiers.shift => starts.iter().copied().rev()
+                            .find(|&j| rows[j].group != rows[i].group && j < i)
+                            .unwrap_or_else(|| *starts.last().unwrap()),
+                        (Some(i), "tab") => starts.iter().copied().find(|&j| j > i).unwrap_or(0),
+                        (None, "tab") if modifiers.shift => *starts.last().unwrap(),
+                        (None, "tab") => 0,
+                        (Some(i), "down") => (i + 1) % count,
+                        (Some(i), _) => (i + count - 1) % count,
+                        (None, "down") => 0,
+                        _ => count - 1,
                     };
-                    self.activate_palette(index, window, cx);
+                    let selected = rows[next].key.clone();
+                    let palette = &mut self.workspace.search.palette;
+                    palette.highlighted = match &selected {
+                        Choice::Entry(_, key) => palette.rows.iter().position(|entry| &entry.key == key),
+                        _ => None,
+                    };
+                    palette.selected = Some(selected);
+                    let headings = 1 + rows[..=next].windows(2).filter(|pair| pair[0].group != pair[1].group).count();
+                    palette.scroll.scroll_to_item(next + headings);
                 }
+                "enter" if current.is_some() => {
+                    self.activate_palette_choice(&rows[current.unwrap()].key, window, cx);
+                }
+                "enter" if search.text(cx).trim_start().starts_with('>') => {}
                 _ => return,
             }
-            window.prevent_default();
-            cx.stop_propagation();
-            return;
-        }
-        let search = &mut self.workspace.search;
-        let suggestions = search.suggestions(window, cx);
-        let count = suggestions.len();
-        if count == 0 {
-            return;
-        }
-        let current = search.highlighted.filter(|index| *index < count);
-        match key {
-            "down" => search.highlighted = Some(current.map_or(0, |index| (index + 1) % count)),
-            "up" => {
-                search.highlighted =
-                    Some(current.map_or(count - 1, |index| (index + count - 1) % count))
-            }
-            "enter" => {
-                let Some(index) = current else {
-                    return;
-                };
-                let query = suggestions[index].to_owned();
-                self.choose_search_suggestion(&query, window, cx);
-            }
-            _ => return,
         }
         window.prevent_default();
         cx.stop_propagation();

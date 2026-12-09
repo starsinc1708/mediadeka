@@ -20,8 +20,8 @@ use guise::{Button, Icon, IconName, Size, Variant};
 
 use crate::{
     music::{
-        ArtistProfile, ConfirmedLink, ObjectKind, PageUpdate, ScopedPage, load_catalog_page,
-        load_page,
+        ArtistProfile, ConfirmedLink, ObjectKind, PageSpace, PageUpdate, ScopedPage,
+        load_catalog_page, load_spaced_page,
     },
     playback::{CollectionPlan, QueueEntry, can_resolve},
     playlist::{PlaylistKey, PlaylistTrack},
@@ -63,6 +63,7 @@ pub(super) struct Detail {
     hidden: bool,
     pub(super) copied_platform: Option<String>,
     pub(super) search_open: bool,
+    discover_sources: bool,
     pub(super) show_all_tracks: bool,
     pub(super) singles_filter: Option<bool>,
     pub(super) artist: Option<ArtistProfile>,
@@ -106,6 +107,7 @@ impl Detail {
             hidden: false,
             copied_platform: None,
             search_open: false,
+            discover_sources: false,
             show_all_tracks: false,
             singles_filter: None,
             artist: None,
@@ -280,6 +282,21 @@ impl MainView {
         self.music.artist_discography = None;
     }
 
+    pub(in crate::ui) fn request_music_sources(&mut self, cx: &mut Context<Self>) {
+        let Some(detail) = self.music.object.as_mut() else {
+            return;
+        };
+        if detail.discover_sources
+            || self.workspace.routes.service_space() != Some(detail.target.object.provider)
+        {
+            return;
+        }
+        detail.discover_sources = true;
+        let target = detail.target.clone();
+        self.music.request = None;
+        self.load_music_object(target, cx);
+    }
+
     pub(super) fn load_music_object(&mut self, target: MusicTarget, cx: &mut Context<Self>) {
         if self.music.request.is_some() {
             return;
@@ -293,6 +310,17 @@ impl MainView {
                 self.music.object = Some(detail);
             }
         }
+        let space = if self.workspace.routes.service_space() == Some(target.object.provider)
+            && !self
+                .music
+                .object
+                .as_ref()
+                .is_some_and(|detail| detail.discover_sources)
+        {
+            PageSpace::Service
+        } else {
+            PageSpace::Unified
+        };
         let expected_target = target.clone();
         let action = diagnostics::Action::page(target.object.provider, target.object.kind.path());
         let first_content = Cell::new(action);
@@ -312,7 +340,18 @@ impl MainView {
                             .ok()
                     });
                     if let Some(id) = id {
-                        load_catalog_page(&id, cancelled, emit);
+                        if space == PageSpace::Service {
+                            emit(PageUpdate::Catalog(id));
+                            load_spaced_page(
+                                space,
+                                &target.object,
+                                target.profile.as_deref(),
+                                cancelled,
+                                emit,
+                            );
+                        } else {
+                            load_catalog_page(&id, cancelled, emit);
+                        }
                     } else if catalog_route::is_catalogue_kind(target.object.kind)
                         && target.object.provider.is_profile_scoped()
                     {
@@ -325,7 +364,13 @@ impl MainView {
                             needs_sign_in: true,
                         });
                     } else {
-                        load_page(&target.object, target.profile.as_deref(), cancelled, emit);
+                        load_spaced_page(
+                            space,
+                            &target.object,
+                            target.profile.as_deref(),
+                            cancelled,
+                            emit,
+                        );
                     }
                     if cancelled.load(Ordering::Relaxed) {
                         diagnostics::catalog("catalog_cancelled");

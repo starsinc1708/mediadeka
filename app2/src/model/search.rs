@@ -13,6 +13,14 @@ impl SearchTerm {
     pub(crate) fn variants(&self) -> impl Iterator<Item = &str> {
         self.variants.iter().map(String::as_str)
     }
+    pub(crate) fn fuzzy_limit(&self) -> usize {
+        match self.normalized.chars().count() {
+            0..=3 => 0,
+            4..=6 => 1,
+            _ => 2,
+        }
+    }
+
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -94,32 +102,19 @@ impl SearchQuery {
         }
         let mut total = 0_usize;
         for term in &self.terms {
-            let length = term.normalized.chars().count();
-            if length < 4 {
-                return None;
-            }
-            let limit = if length < 7 { 1 } else { 2 };
-            let latin = transliterate(&term.normalized);
-            let best = tokens
-                .iter()
-                .map(|token| {
-                    let direct = if token.starts_with(&term.normalized) {
-                        0
-                    } else {
-                        damerau_levenshtein(&term.normalized, token)
-                    };
-                    if latin == term.normalized {
-                        direct
-                    } else {
-                        let cross = if token.starts_with(&latin) {
-                            0
-                        } else {
-                            damerau_levenshtein(&latin, token)
-                        };
-                        direct.min(cross)
+            let limit = term.fuzzy_limit();
+            let best = term.variants().flat_map(|variant| {
+                let variant_len = variant.chars().count();
+                tokens.iter().copied().filter_map(move |token| {
+                    if token.starts_with(variant) {
+                        return Some(0);
                     }
+                    if limit == 0 || variant_len.abs_diff(token.chars().count()) > limit {
+                        return None;
+                    }
+                    Some(damerau_levenshtein(variant, token))
                 })
-                .min()?;
+            }).min()?;
             if best > limit {
                 return None;
             }
@@ -205,26 +200,25 @@ pub(crate) fn damerau_levenshtein(left: &str, right: &str) -> usize {
     if right.is_empty() {
         return left.len();
     }
-    let mut rows = vec![vec![0_usize; right.len() + 1]; left.len() + 1];
-    for (index, row) in rows.iter_mut().enumerate() {
-        row[0] = index;
-    }
-    for (index, cell) in rows[0].iter_mut().enumerate() {
-        *cell = index;
-    }
+    let mut older = vec![0; right.len() + 1];
+    let mut previous: Vec<_> = (0..=right.len()).collect();
+    let mut current = vec![0; right.len() + 1];
     for i in 1..=left.len() {
+        current[0] = i;
         for j in 1..=right.len() {
             let cost = usize::from(left[i - 1] != right[j - 1]);
-            let mut distance = (rows[i - 1][j] + 1)
-                .min(rows[i][j - 1] + 1)
-                .min(rows[i - 1][j - 1] + cost);
+            let mut distance = (previous[j] + 1)
+                .min(current[j - 1] + 1)
+                .min(previous[j - 1] + cost);
             if i > 1 && j > 1 && left[i - 1] == right[j - 2] && left[i - 2] == right[j - 1] {
-                distance = distance.min(rows[i - 2][j - 2] + 1);
+                distance = distance.min(older[j - 2] + 1);
             }
-            rows[i][j] = distance;
+            current[j] = distance;
         }
+        std::mem::swap(&mut older, &mut previous);
+        std::mem::swap(&mut previous, &mut current);
     }
-    rows[left.len()][right.len()]
+    previous[right.len()]
 }
 
 fn folded_words(value: &str) -> Vec<String> {

@@ -22,13 +22,16 @@ pub(crate) mod acceptance;
 pub(in crate::music) mod antislop;
 pub(crate) mod radio;
 mod ranking;
+mod signals;
+pub(crate) mod hybrid;
+pub(crate) use signals::{forget_skips, record_skip};
 #[allow(dead_code)]
 pub(crate) mod taste;
 #[cfg(test)]
 mod tests;
 pub(crate) mod wave;
 
-use ranking::Ranking;
+pub(crate) use ranking::Ranking;
 pub(crate) use ranking::{Mode, Reaction, set_reaction};
 
 pub(crate) const PLAYLISTS_PER_PROVIDER: usize = 2;
@@ -202,22 +205,46 @@ fn assemble_with(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn home_mix(
-    store: &Store,
-    selections: Vec<Selection>,
-    mode: Mode,
-    access: wave::Access,
-    cancelled: &AtomicBool,
+    store: &Store, selections: Vec<Selection>, mode: Mode, access: wave::Access, cancelled: &AtomicBool,
 ) -> Result<Mix, StoreError> {
+    let (picks, unavailable) = home_snapshot(store, selections, mode, None, access, cancelled)?;
+    Ok(Mix { entries: picks.into_iter().map(|pick| pick.entry).collect(), unavailable })
+}
+
+pub(crate) fn home_snapshot(
+    store: &Store, mut selections: Vec<Selection>, mode: Mode, scope: Option<super::library::Scope>,
+    access: wave::Access, cancelled: &AtomicBool,
+) -> Result<(Vec<hybrid::Pick>, Vec<ProviderId>), StoreError> {
+    use super::library::Scope;
+    use crate::playlist::Media;
+
+    selections.retain(|s| match scope.as_ref() {
+        None => true, Some(Scope::Local) => false,
+        Some(Scope::Provider { provider, profile }) => s.provider == *provider && s.profile == *profile,
+    });
     let mut mix = match access {
         wave::Access::Live => assemble_candidates(store, selections, cancelled),
         #[cfg(any(test, feature = "capture"))]
         wave::Access::Saved => assemble_cached_candidates(store, selections, cancelled),
     }?;
-    let ranking = Ranking::load(store, mode)?;
+    if cancelled.load(Ordering::Relaxed) { return Ok((vec![], mix.unavailable)); }
+    let now = chrono::Utc::now().timestamp();
+    let seed = now.div_euclid(86_400) as u64;
+    if scope.as_ref().is_none_or(|s| *s == Scope::Local) {
+        for (playlist, index, track) in store.recommendation_files(seed)? {
+            if cancelled.load(Ordering::Relaxed) { return Ok((vec![], mix.unavailable)); }
+            if matches!(&track.media, Some(Media::File(path)) if path.is_file()) {
+                mix.entries.push(QueueEntry { playlist: PlaylistKey::Local(playlist), playlist_revision: None,
+                    index, track, recommendations: vec![] });
+            }
+        }
+    }
+    let ranking = Ranking::load_scoped(store, mode, scope, now)?;
     antislop::Filter::new(store, access, cancelled).entries(&mut mix.entries, &ranking, &[]);
-    mix.entries = ranking.entries(&mix.entries, &[]);
-    Ok(mix)
+    if cancelled.load(Ordering::Relaxed) { return Ok((vec![], mix.unavailable)); }
+    Ok((ranking.picks(&mix.entries, &[], ranking::MIX_LENGTH, seed, &Default::default()), mix.unavailable))
 }
 
 struct LoadedPlaylist {

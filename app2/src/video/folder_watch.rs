@@ -1,0 +1,258 @@
+use std::{
+    collections::{HashMap, HashSet},
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc::{self, Receiver, SyncSender}},
+    thread, time::Instant,
+};
+
+use crate::{
+    playlist::library::folders::{DEBOUNCE, DirectoryWatch, FALLBACK_SCAN, RECONCILE, WATCH_INTERVAL, WatchEvent},
+    storage::Store,
+};
+
+use super::{ScanError, Source, SourceId, SourceKind, prune_posters, scan::{self, check_cancelled}};
+use poll::Snapshot;
+mod poll;
+
+pub(crate) struct Request {
+    pub source: Source,
+    pub cancelled: Arc<AtomicBool>,
+    pub reply: async_channel::Sender<Result<(), String>>,
+}
+
+pub(crate) struct Watch {
+    commands: SyncSender<Request>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
+
+impl Watch {
+    pub(crate) fn scan(&self, request: Request) -> bool {
+        self.commands.try_send(request).is_ok()
+    }
+}
+
+pub(crate) fn start(store: Option<Store>) -> io::Result<(Watch, async_channel::Receiver<Result<(), String>>)> {
+    let (commands, requests) = mpsc::sync_channel(1);
+    let (notify, updates) = async_channel::bounded(1);
+    let stop = Arc::new(AtomicBool::new(false));
+    let cancelled = stop.clone();
+    thread::Builder::new().name("mediadeka-video-watch".into()).spawn(move || {
+        let store = match store.map(Ok).unwrap_or_else(Store::open_default) {
+            Ok(store) => store,
+            Err(error) => {
+                let _ = notify.try_send(Err(error.to_string()));
+                return;
+            }
+        };
+        run(&store, &requests, &notify, &cancelled);
+    })?;
+    Ok((Watch { commands, stop }, updates))
+}
+
+fn run(
+    store: &Store, requests: &Receiver<Request>,
+    notify: &async_channel::Sender<Result<(), String>>, stop: &AtomicBool,
+) {
+    let mut folders = HashMap::new();
+    let mut loaded = false;
+    while !stop.load(Ordering::Acquire) {
+        if !loaded {
+            match store.video_sources() {
+                Ok(sources) => {
+                    for source in sources.into_iter().filter(|s| s.enabled && s.kind == SourceKind::LocalFolder) {
+                        folders.entry(source.id).or_insert_with(|| Folder::new(source.location.into()));
+                    }
+                    loaded = true;
+                }
+                Err(error) => { let _ = notify.try_send(Err(error.to_string())); }
+            }
+        }
+        for (id, folder) in &mut folders {
+            if stop.load(Ordering::Acquire) { return; }
+            match folder.poll(store, id, stop) {
+                Ok(true) => { folder.failed = false; let _ = notify.try_send(Ok(())); }
+                Ok(false) => {}
+                Err(error) => {
+                    if !folder.failed { let _ = notify.try_send(Err(error)); }
+                    folder.failed = true;
+                    folder.retry();
+                }
+            }
+        }
+        let request = if loaded && folders.is_empty() {
+            match requests.recv() { Ok(request) => request, Err(_) => break }
+        } else {
+            match requests.recv_timeout(WATCH_INTERVAL) {
+                Ok(request) => request,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            }
+        };
+        if stop.load(Ordering::Acquire) { break; }
+        let result = manual(store, &request, &mut folders);
+        let _ = request.reply.try_send(result);
+    }
+}
+
+fn manual(store: &Store, request: &Request, folders: &mut HashMap<SourceId, Folder>) -> Result<(), String> {
+    let source = &request.source;
+    check_cancelled(&request.cancelled).map_err(|e| e.to_string())?;
+    let root = PathBuf::from(&source.location);
+    let id = store.video_sources().map_err(|e| e.to_string())?.into_iter()
+        .filter(|row| row.kind == SourceKind::LocalFolder)
+        .find_map(|row| Source::local_folder(row.id.clone(), row.location, row.name)
+            .ok().filter(|s| s.dedup_key() == source.dedup_key()).map(|s| s.id))
+        .unwrap_or_else(|| source.id.clone());
+    let mut folder = Folder::new(root);
+    let canonical = match folder.root.canonicalize() {
+        Ok(path) => path,
+        Err(error) => {
+            store.mark_video_source_unreachable(&id).map_err(|e| e.to_string())?;
+            return Err(error.to_string());
+        }
+    };
+    folder.arm(&canonical);
+    let scan = prepare(store, &id, &canonical, None, &request.cancelled)
+        .map_err(|error| error.to_string())?;
+    check_cancelled(&request.cancelled).map_err(|e| e.to_string())?;
+    store.apply_video_scan_cancellable(&id, Some(source), &scan, &request.cancelled).map_err(|e| e.to_string())?;
+    folder.online = Some(true);
+    folder.next = Instant::now() + if folder.watch.is_some() { RECONCILE } else { FALLBACK_SCAN };
+    folders.insert(id, folder);
+    prune(store);
+    Ok(())
+}
+
+fn prepare(
+    store: &Store, id: &SourceId, root: &Path, changes: Option<&[PathBuf]>, cancel: &AtomicBool,
+) -> Result<super::FolderScan, ScanError> {
+    let mut scan = scan::scan_selection(id, root, changes, cancel)?;
+    scan::cache_posters_cancellable(&mut scan, &store.directory().join("video-posters"), cancel)?;
+    fs::read_dir(root).map_err(ScanError::RootUnavailable)?;
+    Ok(scan)
+}
+
+fn prune(store: &Store) {
+    if let Ok(keys) = store.video_poster_keys() {
+        let _ = prune_posters(&store.directory().join("video-posters"), &keys);
+    }
+}
+
+struct Folder {
+    root: PathBuf,
+    online: Option<bool>,
+    watch: Option<DirectoryWatch>,
+    snapshot: Option<Snapshot>,
+    pending: HashSet<PathBuf>,
+    due: Option<Instant>,
+    next: Instant,
+    retry_at: Option<Instant>,
+    failed: bool,
+}
+
+impl Folder {
+    fn new(root: PathBuf) -> Self {
+        Self { root, online: None, watch: None, snapshot: None, pending: HashSet::new(),
+            due: None, next: Instant::now(), retry_at: None, failed: false }
+    }
+
+    fn arm(&mut self, root: &Path) {
+        self.watch = DirectoryWatch::open(root);
+    }
+
+    fn retry(&mut self) {
+        self.retry_at = Some(Instant::now() + FALLBACK_SCAN);
+        self.next = Instant::now();
+        self.due = None;
+        self.pending.clear();
+    }
+
+    fn unreachable(&mut self, store: &Store, id: &SourceId) -> Result<bool, String> {
+        self.watch = None;
+        self.snapshot = None;
+        self.pending.clear();
+        self.due = None;
+        self.next = Instant::now();
+        if self.online == Some(false) { return Ok(false); }
+        store.mark_video_source_unreachable(id).map_err(|e| e.to_string())?;
+        self.online = Some(false);
+        Ok(true)
+    }
+
+    fn poll(&mut self, store: &Store, id: &SourceId, cancel: &AtomicBool) -> Result<bool, String> {
+        let now = Instant::now();
+        if self.retry_at.is_some_and(|due| now < due) { return Ok(false); }
+        self.retry_at = None;
+        let root = match self.root.canonicalize() {
+            Ok(root) if root.is_dir() => root,
+            _ => return self.unreachable(store, id),
+        };
+        let reconnected = self.online != Some(true);
+        let mut full = reconnected || self.failed;
+        if let Some(watch) = &mut self.watch {
+            match watch.poll() {
+                Ok(WatchEvent::Quiet) => {}
+                Ok(WatchEvent::Changed(paths)) => {
+                    self.pending.extend(paths.into_iter().map(|(path, _)| path));
+                    self.due.get_or_insert(now + DEBOUNCE);
+                    if self.pending.len() > 4096 { full = true; }
+                }
+                Ok(WatchEvent::Overflow) => full = true,
+                Err(_) => { self.watch = None; full = true; }
+            }
+        }
+        if !full && now < self.next && !self.due.is_some_and(|due| now >= due) {
+            return Ok(false);
+        }
+        let mut snapshot = None;
+        if self.watch.is_none() {
+            self.arm(&root);
+            if self.watch.is_some() {
+                full = true;
+                self.snapshot = None;
+            } else {
+                let current = match Snapshot::read(&root, cancel) {
+                    Ok(snapshot) => snapshot,
+                    Err(_) if fs::read_dir(&root).is_err() => return self.unreachable(store, id),
+                    Err(error) => return Err(error.to_string()),
+                };
+                if let Some(previous) = &self.snapshot {
+                    self.pending.extend(current.changed(previous));
+                } else {
+                    full = true;
+                }
+                snapshot = Some(current);
+            }
+        } else if now >= self.next {
+            full = true;
+        }
+
+        let paths: Vec<_> = self.pending.drain().collect();
+        self.due = None;
+        if !full && paths.is_empty() {
+            if let Some(current) = snapshot { self.snapshot = Some(current); }
+            self.next = now + if self.watch.is_some() { RECONCILE } else { FALLBACK_SCAN };
+            return Ok(false);
+        }
+        let scanned = match prepare(store, id, &root, (!full).then_some(&paths[..]), cancel) {
+            Ok(scan) => scan,
+            Err(ScanError::RootUnavailable(_)) => return self.unreachable(store, id),
+            Err(error) => return Err(error.to_string()),
+        };
+        store.apply_video_scan_cancellable(id, None, &scanned, cancel).map_err(|e| e.to_string())?;
+        if full || paths.iter().any(|path| scan::is_poster(path)) { prune(store); }
+        self.online = Some(true);
+        self.snapshot = snapshot;
+        if full || self.watch.is_none() {
+            self.next = Instant::now() + if self.watch.is_some() { RECONCILE } else { FALLBACK_SCAN };
+        }
+        Ok(true)
+    }
+}

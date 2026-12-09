@@ -65,7 +65,7 @@ impl Editorial {
         let answers = thread::scope(|scope| {
             SECTIONS
                 .map(|path| {
-                    scope.spawn(move || {
+                    crate::telemetry::diagnostics::spawn_with_action(scope, move || {
                         check_cancelled(cancelled)
                             .and_then(|()| get(agent, path, token, Some(cancelled)))
                     })

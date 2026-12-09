@@ -780,9 +780,15 @@ impl Store {
         let Some(bytes) = bytes else {
             return Ok(None);
         };
-        let (profile_id, credentials): (String, Credentials) = serde_json::from_slice(&bytes)?;
+        let (profile_id, mut credentials): (String, Credentials) = serde_json::from_slice(&bytes)?;
         if profile_id != account.profile.id || credentials.provider() != account.provider {
             return Err(StoreError::InvalidData);
+        }
+        if account.provider == ProviderId::Spotify {
+            if reference != account.credential_ref {
+                return Ok(None);
+            }
+            crate::providers::bind_spotify_credentials(self, account, &mut credentials);
         }
         Ok(Some(credentials))
     }
@@ -967,6 +973,9 @@ impl Store {
         })();
         match saved {
             Ok(Some((route, previous_ref))) => {
+                if provider == ProviderId::Spotify {
+                    crate::providers::refresh_spotify_catalog_bindings(self);
+                }
                 if let Some(previous) = previous_ref {
                     changes.discard_retired(&connection, service, &previous);
                 }
@@ -1105,6 +1114,9 @@ impl Store {
         )?;
         if !commit_if_current(transaction, permit)? {
             return Ok(None);
+        }
+        if provider == ProviderId::Spotify {
+            crate::providers::refresh_spotify_catalog_bindings(self);
         }
         credential_cleanup::report(changes.recover(&connection));
         drop(changes);

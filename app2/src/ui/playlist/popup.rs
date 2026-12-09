@@ -305,6 +305,9 @@ impl MainView {
         if self.is_settings_login() || self.disconnecting() {
             return;
         }
+        if matches!(kind, MenuKind::ObjectLinks { .. }) {
+            self.request_music_sources(cx);
+        }
         let radio = match kind {
             MenuKind::Track(index) => self
                 .playlist

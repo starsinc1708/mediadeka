@@ -36,8 +36,15 @@ enum Prepared {
 struct Incoming {
     mpv: Mpv,
     file: MpvFile,
-    opened_at: Instant,
-    fade: Option<(f64, f64)>,
+    stage: Stage,
+    user_paused: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Stage {
+    Warming(Instant),
+    Ready,
+    Mixing { start: f64, duration: f64, held: bool },
 }
 
 impl Driver {
@@ -52,7 +59,7 @@ impl Driver {
         self.cancel_transition();
         self.transition.preferences = preferences;
         if let Some(mpv) = &self.mpv {
-            mpv.set_option(c"replaygain", self.replaygain_option())?;
+            self.apply_level_processing(mpv)?;
         }
         Ok(())
     }
@@ -75,10 +82,17 @@ impl Driver {
         {
             let result = match prepared {
                 Prepared::Gapless { id, handoff, .. } => {
+                    mpv.end_gapless_prefetch();
                     ended = handoff.is_some();
                     mpv.remove_audio(id)
                 }
-                Prepared::Crossfade { .. } => mpv.set_blend_gain(1.),
+                Prepared::Crossfade { incoming, .. } => {
+                    if matches!(incoming.stage, Stage::Mixing { .. }) {
+                        mpv.set_blend_gain(1.)
+                    } else {
+                        Ok(())
+                    }
+                }
             };
             if let Err(error) = result {
                 self.frame.error = Some(error);
@@ -158,7 +172,7 @@ impl Driver {
             return;
         };
         let remaining = duration - self.frame.position;
-        let fade_secs = if self.output_mode.bypasses_dsp() {
+        let fade_secs = if self.output_mode.exclusive() {
             0.
         } else {
             f64::from(self.transition.preferences.crossfade_secs)
@@ -170,8 +184,10 @@ impl Driver {
         let cached = self.frame.source == Some(super::super::super::SoundSource::Cached);
         let same_album = local && plan.same_local_album;
         let gapless = same_album && (0. ..=GAPLESS_PREPARE_SECS).contains(&remaining);
-        let crossfade =
-            !same_album && (local || cached) && (MIN_FADE_SECS..=fade_secs).contains(&remaining);
+        let crossfade = !same_album
+            && (local || cached)
+            && fade_secs > 0.
+            && (MIN_FADE_SECS..=fade_secs + INCOMING_TIMEOUT.as_secs_f64()).contains(&remaining);
         if !gapless && !crossfade {
             return;
         }
@@ -224,7 +240,7 @@ impl Driver {
                 }
                 Ok(outgoing.is_some())
             }
-            Some(Prepared::Crossfade { incoming, .. }) if incoming.fade.is_some() => {
+            Some(Prepared::Crossfade { incoming, .. }) if matches!(incoming.stage, Stage::Mixing { .. }) => {
                 self.promote_crossfade()?;
                 Ok(true)
             }
@@ -260,18 +276,35 @@ impl Driver {
             relay: None,
             quality_hint: None,
         };
+        if let Some(mpv) = &self.mpv {
+            mpv.end_gapless_prefetch();
+            if let Some(outgoing) = &self.file
+                && outgoing.id != id
+                && mpv.current_playlist_id() == Some(id)
+                && let Err(error) = mpv.remove_audio(outgoing.id)
+            {
+                self.frame.error = Some(error);
+            }
+        }
         self.promote(file, source, handoff);
         Ok(true)
     }
 
     pub(super) fn pause_transition(&mut self, paused: bool) -> Result<(), String> {
-        if let Some(Prepared::Crossfade { incoming, .. }) = &self.transition.prepared
-            && let Err(error) = incoming
-                .mpv
-                .set_option(c"pause", if paused { c"yes" } else { c"no" })
-        {
+        let Some(Prepared::Crossfade { incoming, .. }) = &mut self.transition.prepared else {
+            return Ok(());
+        };
+        if let Stage::Mixing { held, .. } = &mut incoming.stage {
+            incoming.user_paused = paused;
+            if paused && !*held {
+                if let Err(error) = incoming.mpv.set_option(c"pause", c"yes") {
+                    self.cancel_transition();
+                    return Err(error);
+                }
+                *held = true;
+            }
+        } else if paused {
             self.cancel_transition();
-            return Err(error);
         }
         Ok(())
     }
@@ -298,12 +331,12 @@ impl Driver {
             return Err("Не удалось использовать тот же аудиовыход для перехода.".into());
         }
         mpv.set(c"volume", &Self::percent(self.frame.volume).to_string())?;
-        mpv.set_option(c"replaygain", self.replaygain_option())?;
         self.apply_equalizer(&mpv)?;
-        self.apply_loudness(&mpv)?;
+        self.apply_level_processing(&mpv)?;
         mpv.set_blend_gain(0.)?;
         mpv.retain_staged_audio(lease);
-        let id = mpv.load_with_headers(input, 0., &[])?;
+        mpv.set_option(c"pause", c"yes")?;
+        let id = mpv.enqueue(input, 0.)?;
         Ok(Incoming {
             mpv,
             file: MpvFile {
@@ -315,8 +348,8 @@ impl Driver {
                 relay: None,
                 quality_hint: None,
             },
-            opened_at: Instant::now(),
-            fade: None,
+            stage: Stage::Warming(Instant::now()),
+            user_paused: false,
         })
     }
 
@@ -324,31 +357,24 @@ impl Driver {
         let Some(Prepared::Crossfade { incoming, .. }) = self.transition.prepared.as_mut() else {
             return Ok(());
         };
-        let paused = self.frame.status == Status::Paused;
+        let playing = self.frame.status == Status::Playing && !incoming.user_paused;
         while let Some(event) = incoming.mpv.next_event() {
             match event {
                 Event::Start(id) => incoming.file.started = id == incoming.file.id,
                 Event::Loaded if incoming.file.started => incoming.file.loaded = true,
-                Event::Restarted if incoming.file.loaded && incoming.fade.is_none() => {
-                    if incoming.mpv.string(c"current-ao").as_ref() != self.frame.output.as_ref() {
+                Event::Restarted if incoming.file.loaded && matches!(incoming.stage, Stage::Warming(_)) => {
+                    let output = incoming.mpv.playback_output();
+                    if output.is_none() || output != self.frame.output {
                         return Err("Следующий трек не подтвердил тот же звуковой выход.".into());
                     }
-                    let start = self.frame.position;
-                    let remaining = self.frame.duration.unwrap_or(start) - start;
-                    if remaining < MIN_FADE_SECS {
-                        return Err("Следующий трек не загрузился вовремя для сведения.".into());
+                    if let Some(outgoing) = &self.mpv {
+                        let current = outgoing.string(c"audio-out-params/channels");
+                        let next = incoming.mpv.string(c"audio-out-params/channels");
+                        if current.is_none() || current != next {
+                            return Err("Не подтверждена одинаковая схема каналов для сведения.".into());
+                        }
                     }
-                    let fade = remaining.min(f64::from(self.transition.preferences.crossfade_secs));
-                    let incoming_position = incoming.mpv.double(c"time-pos").unwrap_or_default();
-                    let enough_audio = incoming.mpv.double(c"duration").is_some_and(|duration| {
-                        duration - incoming_position > fade + INCOMING_TAIL_MARGIN_SECS
-                    });
-                    if !enough_audio {
-                        self.cancel_transition();
-                        self.transition.attempted = true;
-                        return Ok(());
-                    }
-                    incoming.fade = Some((start, fade));
+                    incoming.stage = Stage::Ready;
                 }
                 Event::End { id, result } if id == incoming.file.id => {
                     return Err(result
@@ -361,16 +387,43 @@ impl Driver {
                 _ => {}
             }
         }
-        let Some((start, duration)) = incoming.fade else {
-            return if !paused && incoming.opened_at.elapsed() >= INCOMING_TIMEOUT {
-                Err("Следующий трек не загрузился вовремя для сведения.".into())
-            } else {
-                Ok(())
-            };
+        let (start, duration) = match &mut incoming.stage {
+            Stage::Warming(started) => {
+                if started.elapsed() >= INCOMING_TIMEOUT {
+                    return Err("Следующий трек не загрузился вовремя для сведения.".into());
+                }
+                return Ok(());
+            }
+            Stage::Ready => {
+                let start = self.frame.position;
+                let remaining = self.frame.duration.unwrap_or(start) - start;
+                let configured = f64::from(self.transition.preferences.crossfade_secs);
+                if !playing || remaining > configured {
+                    return Ok(());
+                }
+                let enough_audio = incoming.mpv.double(c"duration").is_some_and(|duration| {
+                    duration > remaining + INCOMING_TAIL_MARGIN_SECS
+                });
+                if !enough_audio || remaining < MIN_FADE_SECS {
+                    self.cancel_transition();
+                    self.transition.attempted = true;
+                    return Ok(());
+                }
+                incoming.mpv.set_option(c"pause", c"no")?;
+                incoming.stage = Stage::Mixing { start, duration: remaining, held: false };
+                (start, remaining)
+            }
+            Stage::Mixing { start, duration, held } => {
+                if *held == playing {
+                    incoming.mpv.set_option(c"pause", if playing { c"no" } else { c"yes" })?;
+                    *held = !playing;
+                }
+                if !playing {
+                    return Ok(());
+                }
+                (*start, *duration)
+            }
         };
-        if paused {
-            return Ok(());
-        }
         let mix = ((self.frame.position - start) / duration).clamp(0., 1.);
         incoming.mpv.set_blend_gain(mix)?;
         if let Some(mpv) = &self.mpv {

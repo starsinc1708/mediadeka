@@ -182,6 +182,32 @@ impl<'a> FeedContext<'a> {
 }
 
 impl HomeUi {
+    pub(in crate::ui) fn space_provider(&self) -> Option<ProviderId> {
+        self.space.feed().map(|feed| feed.provider)
+    }
+
+    pub(in crate::ui) fn includes_palette_scope(&self, scope: &crate::music::library::Scope) -> bool {
+        use crate::music::library::Scope;
+        match (&self.space, scope) {
+            (HomeSpace::All, _) | (HomeSpace::Local, Scope::Local) => true,
+            (HomeSpace::Feed(source), Scope::Provider { provider, profile }) =>
+                source.provider == *provider && source.profile.as_ref() == Some(profile),
+            _ => false,
+        }
+    }
+
+    pub(in crate::ui) fn catalog_search_sources(&self) -> Option<Vec<crate::music::library::Scope>> {
+        use crate::music::library::Scope;
+        match &self.space {
+            HomeSpace::All => None,
+            HomeSpace::Local => Some(vec![Scope::Local]),
+            HomeSpace::Feed(source) => Some(source.profile.as_ref().map_or_else(Vec::new, |profile| vec![
+                Scope::Provider { provider: source.provider, profile: profile.clone() },
+            ])),
+        }
+    }
+
+
     pub(in crate::ui) fn is_saving(&self) -> bool {
         self.mix.is_saving()
     }
@@ -447,6 +473,11 @@ impl MainView {
     }
 
     pub(super) fn for_you_supported(&self) -> bool {
+        if (self.home.space.is_local() || self.home.space.is_all())
+            && self.playlist.local.iter().any(|playlist| playlist.has_files)
+        {
+            return true;
+        }
         if !matches!(self.home.space, HomeSpace::All | HomeSpace::Feed(_)) {
             return false;
         }

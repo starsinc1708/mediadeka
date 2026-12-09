@@ -10,6 +10,7 @@ mod spectrum;
 pub(super) use loopback::Monitor;
 
 pub(super) const ENVELOPE_POINTS: usize = 32;
+pub(super) const SPECTRUM_BANDS: usize = 32;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct AudioFeatures {
@@ -81,6 +82,7 @@ pub(super) struct Signal {
     pub(super) features: AudioFeatures,
     /// Normalized stereo RMS from the oldest window to the newest one.
     pub(super) envelope: [f32; ENVELOPE_POINTS],
+    pub(super) spectrum: [f32; SPECTRUM_BANDS],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -91,6 +93,7 @@ pub(in crate::ui) enum Availability {
     Silent,
     Live,
     Unavailable,
+    RouteUnavailable,
 }
 
 impl Availability {
@@ -101,6 +104,7 @@ impl Availability {
             Self::Silent => crate::tr!("visual.silent-audio"),
             Self::Live => crate::tr!("visual.receiving-audio"),
             Self::Unavailable => crate::tr!("visual.audio-unavailable"),
+            Self::RouteUnavailable => crate::tr!("visual.audio-route-unavailable"),
         }
     }
 }
@@ -113,6 +117,8 @@ impl Monitor {
     pub(super) fn start() -> std::io::Result<Self> {
         Err(std::io::ErrorKind::Unsupported.into())
     }
+
+    pub(super) fn request_spectrum(&self, _: bool) {}
 
     pub(super) fn signal(&self) -> Option<Signal> {
         Some(Signal::default())

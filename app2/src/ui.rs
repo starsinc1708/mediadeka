@@ -132,6 +132,10 @@ pub fn run_desktop() {
     let preferences = StartupPreferences::startup();
     let _soloist = crate::soloist::Lifetime;
     application().run(move |cx| {
+        cx.on_app_quit(|_| {
+            crate::runtime::disk().spawn(crate::providers::shutdown_spotify_catalog)
+        })
+        .detach();
         #[cfg(target_os = "macos")]
         {
             crate::install_macos_soundcloud_browser(cx);

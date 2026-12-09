@@ -374,6 +374,7 @@ struct Entry {
     route: Route,
     state: PageState,
     artwork_origin: Option<gpui::SpanId>,
+    service_space: Option<ProviderId>,
 }
 
 impl Entry {
@@ -383,6 +384,7 @@ impl Entry {
             route,
             state,
             artwork_origin: None,
+            service_space: None,
         }
     }
 }
@@ -427,6 +429,14 @@ impl Routes {
         &self.history[self.position].route
     }
 
+    pub(in crate::ui) fn service_space(&self) -> Option<ProviderId> {
+        self.history[self.position].service_space
+    }
+
+    pub(super) fn remember_service_space(&mut self, provider: Option<ProviderId>) {
+        self.history[self.position].service_space = provider;
+    }
+
     pub(super) fn video_section(&self) -> bool {
         self.history[..=self.position]
             .iter()
@@ -440,9 +450,17 @@ impl Routes {
             .iter()
             .rev()
             .find(|entry| !matches!(entry.route, Route::Video | Route::Settings))
-            .map(|entry| (entry.route.clone(), entry.state.clone()));
-        let (route, state) = previous.unwrap_or((Route::Home, PageState::Scroll(Pixels::ZERO)));
+            .map(|entry| {
+                (
+                    entry.route.clone(),
+                    entry.state.clone(),
+                    entry.service_space,
+                )
+            });
+        let (route, state, service) =
+            previous.unwrap_or((Route::Home, PageState::Scroll(Pixels::ZERO), None));
         self.push(route);
+        self.remember_service_space(service);
         self.remember(state);
     }
 
@@ -469,6 +487,7 @@ impl Routes {
         }
 
         let restore_state = start != self.position;
+        self.history[start].service_space = self.service_space();
         self.history[start].route = Route::Catalog { id, hint };
         self.history.drain(start + 1..end);
         self.position = start;
@@ -519,7 +538,18 @@ impl Routes {
                 })
                 .flatten();
             self.history.truncate(self.position + 1);
+            let inherit = matches!(
+                route,
+                Route::Object(_)
+                    | Route::Catalog { .. }
+                    | Route::Playlist(_)
+                    | Route::Station(_)
+                    | Route::LocalTrack(_)
+            );
             let mut entry = Entry::new(route);
+            if inherit {
+                entry.service_space = self.service_space();
+            }
             if let Some(sources) = inherited_sources
                 && let PageState::Library(location) = &mut entry.state
             {

@@ -182,7 +182,7 @@ async fn query(
 ) -> Result<Value, ProviderError> {
     let trace = diagnostics::Trace::standalone(operation.diagnostic_endpoint());
     let mut retries = 0;
-    let result = async {
+    let result = super::catalog_session::detail("pathfinder", async {
         let hash = hashes::get(operation, None).await.ok_or_else(unavailable)?;
         if let Some(data) = send(
             session,
@@ -212,7 +212,7 @@ async fn query(
         )
         .await?
         .ok_or_else(unavailable)
-    }
+    })
     .await;
     if let Some(trace) = trace {
         trace.operation_result(

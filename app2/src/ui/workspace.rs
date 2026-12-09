@@ -454,6 +454,20 @@ impl MainView {
             }
             Page::Video | Page::Settings => return,
         };
+        use crate::music::library::Scope;
+        let service = match (&state, self.workspace.routes.current()) {
+            (PageState::Library(location), _) => match location.sources.as_slice() {
+                [Scope::Provider { provider, .. }] => Some(*provider),
+                _ => None,
+            },
+            (_, Route::Home) => self.home.space_provider(),
+            (_, Route::History) => match self.history.space() {
+                Some(Scope::Provider { provider, .. }) => Some(*provider),
+                _ => None,
+            },
+            _ => self.workspace.routes.service_space(),
+        };
+        self.workspace.routes.remember_service_space(service);
         self.workspace.routes.remember(state);
         self.capture_space_view(cx);
     }

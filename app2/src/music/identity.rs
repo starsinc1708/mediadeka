@@ -9,6 +9,7 @@ use crate::{
 
 use super::{CatalogId, ObjectKind, artist_names, barcode, isrc};
 
+pub(crate) mod musicbrainz;
 #[cfg(test)]
 mod tests;
 

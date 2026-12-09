@@ -16,6 +16,7 @@ use crate::{
 
 use super::{
     MusicPage, ObjectKind, ScopedPage, SearchQuery,
+    library::SearchSources,
     negative_cache::NegativeCache,
     region,
     search::SearchScope,
@@ -85,8 +86,22 @@ pub(crate) fn search_catalogs(
     cancelled: &AtomicBool,
     emit: impl Fn(Result<SearchBatch, String>) + Sync,
 ) -> Result<(), String> {
+    search_catalogs_in(kind, query, &SearchSources::All, dispatch, cancelled, emit)
+}
+
+pub(crate) fn search_catalogs_in(
+    kind: ObjectKind,
+    query: &str,
+    sources: &SearchSources,
+    dispatch: Dispatch,
+    cancelled: &AtomicBool,
+    emit: impl Fn(Result<SearchBatch, String>) + Sync,
+) -> Result<(), String> {
     let store = Store::open_default().map_err(|error| error.to_string())?;
-    let accounts = store.accounts().map_err(|error| error.to_string())?;
+    let accounts: Vec<_> = store.accounts().map_err(|error| error.to_string())?
+        .into_iter()
+        .filter(|account| sources.includes_account(account.provider, &account.profile.id))
+        .collect();
     if accounts.is_empty() {
         return match dispatch {
             Dispatch::Submitted(_) => Ok(()),

@@ -1,3 +1,5 @@
+mod file_identity;
+pub(crate) mod folder_watch;
 mod identity;
 mod model;
 mod navigation;
@@ -6,6 +8,7 @@ mod scan;
 mod schema;
 
 pub use schema::MIGRATION;
+pub(crate) use scan::{cache_poster_bytes, is_video as is_video_file};
 
 pub use identity::{
     ConflictReason, DuplicateResolution, EpisodeKey, EpisodeMatch, MatchEvidence, TitleKey,

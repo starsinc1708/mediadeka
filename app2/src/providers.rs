@@ -3,6 +3,7 @@ pub(crate) mod collections;
 pub(crate) mod downloads;
 pub(crate) mod genius;
 mod jellyfin;
+pub(crate) use jellyfin::video as jellyfin_video;
 pub(crate) mod likes;
 #[cfg(test)]
 pub(crate) mod live_tests;
@@ -29,7 +30,9 @@ pub(crate) use spotify::use_loopback_for_test as use_spotify_loopback_for_test;
 mod spotify;
 pub(crate) use spotify::connect as spotify_connect;
 mod streams;
+pub(crate) mod torrserver;
 mod transport;
+pub(crate) use transport::{header_retry_after as diagnostic_retry_after, http_cooldown_for};
 
 #[cfg(target_os = "macos")]
 pub(crate) use transport::{LOGIN_TIMEOUT, check_cancelled};
@@ -50,6 +53,7 @@ pub(crate) use soundcloud::load_soundcloud_home_for_test;
 pub(crate) use spotify::refresh_library_access as refresh_spotify_library_access;
 pub(crate) use streams::{StreamOffer, direct_stream};
 pub(crate) use transport::{artwork_provider, is_public_artwork_url, soundcloud_card_artwork};
+pub(crate) use youtube::artwork::row_artwork as youtube_row_artwork;
 pub use youtube::{YouTubeChoices, youtube_profiles};
 
 pub use crate::model::{
@@ -70,11 +74,26 @@ pub struct Capabilities {
     pub device_code: bool,
 }
 
-#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct SpotifySessionCredentials {
     pub username: String,
     pub auth_data: Vec<u8>,
+    #[serde(skip)]
+    pub(crate) binding: Option<std::sync::Arc<spotify::catalog_session::Binding>>,
 }
+
+impl PartialEq for SpotifySessionCredentials {
+    fn eq(&self, other: &Self) -> bool {
+        self.username == other.username && self.auth_data == other.auth_data
+    }
+}
+
+impl Eq for SpotifySessionCredentials {}
+
+pub(crate) use spotify::catalog_session::{
+    bind_credentials as bind_spotify_credentials,
+    refresh_bindings as refresh_spotify_catalog_bindings, shutdown as shutdown_spotify_catalog,
+};
 
 #[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -482,8 +501,8 @@ pub(crate) fn renew(session: &mut Session, cancelled: &AtomicBool) -> Result<(),
 pub(crate) use transport::agent as http_agent;
 pub(crate) use transport::epoch_seconds;
 pub(crate) use transport::{
-    Idempotency, Service, http_cooldown, request_external, request_external_until, request_limit,
-    response_limit, retry_delay, with_service_budget,
+    Idempotency, Service, request_external, request_external_until, request_limit, response_limit,
+    retry_delay, with_service_budget,
 };
 
 pub fn home(session: &Session, cancelled: &AtomicBool) -> Result<Home, ProviderError> {

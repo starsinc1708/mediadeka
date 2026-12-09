@@ -1,10 +1,10 @@
 use std::f32::consts::TAU;
 
-use super::AudioFeatures;
+use super::{AudioFeatures, SPECTRUM_BANDS};
 
 pub(super) const SAMPLE_RATE: usize = 48_000;
 pub(super) const FRAME_BYTES: usize = 2 * size_of::<f32>();
-const FFT_SIZE: usize = 2048;
+pub(super) const FFT_SIZE: usize = 2048;
 const HOP_SIZE: usize = FFT_SIZE / 2;
 const HOP_SECONDS: f32 = HOP_SIZE as f32 / SAMPLE_RATE as f32;
 const BAND_ENDS_HZ: [usize; 6] = [60, 250, 500, 2_000, 4_000, 20_001];
@@ -19,6 +19,7 @@ const MIN_BEAT_INTERVAL: f32 = 0.18;
 pub(super) struct Measurement {
     pub(super) features: AudioFeatures,
     pub(super) envelope_rms: f32,
+    pub(super) bands: [f32; SPECTRUM_BANDS],
 }
 
 pub(super) struct Spectrum {
@@ -26,7 +27,9 @@ pub(super) struct Spectrum {
     values: [(f32, f32); FFT_SIZE],
     hann: [f32; FFT_SIZE],
     twiddles: [(f32, f32); FFT_SIZE / 2],
+    pub(super) display_enabled: bool,
     spectral_scale: f32,
+    display_bin_ends: [usize; SPECTRUM_BANDS],
     next: usize,
     until_window: usize,
     previous_bins: [f32; FFT_SIZE / 2],
@@ -51,7 +54,13 @@ impl Spectrum {
                 let (sin, cos) = (-TAU * i as f32 / FFT_SIZE as f32).sin_cos();
                 (cos, sin)
             }),
+            display_enabled: false,
             spectral_scale: 0.5 / (FFT_SIZE as f32 * window_energy),
+            display_bin_ends: std::array::from_fn(|band| {
+                let fraction = (band + 1) as f32 / SPECTRUM_BANDS as f32;
+                let hz = 200. * ((1. + AUDIBLE_END_HZ as f32 / 200.).powf(fraction) - 1.);
+                (hz * FFT_SIZE as f32 / SAMPLE_RATE as f32).round() as usize
+            }),
             next: 0,
             until_window: FFT_SIZE,
             previous_bins: [0.; FFT_SIZE / 2],
@@ -107,7 +116,8 @@ impl Spectrum {
         }
 
         self.fft();
-        let (energy, flux, centroid) = self.measure_bins();
+        let mut bands = [0.; SPECTRUM_BANDS];
+        let (energy, flux, centroid) = self.measure_bins(&mut bands);
         let gain = (LOUDNESS_REFERENCE / self.loudness).sqrt().clamp(0.65, 5.);
         let level = |amplitude| normalize(amplitude * gain);
         let [sub_bass, bass, low_mid, mid, high_mid, treble] =
@@ -139,6 +149,11 @@ impl Spectrum {
                 beat_strength: beat,
             },
             envelope_rms: normalize(rms),
+            bands: if self.display_enabled {
+                bands.map(|power| level(power.sqrt()))
+            } else {
+                bands
+            },
         }
     }
 
@@ -159,13 +174,14 @@ impl Spectrum {
         }
     }
 
-    fn measure_bins(&mut self) -> ([f32; 6], f32, f32) {
+    fn measure_bins(&mut self, display: &mut [f32; SPECTRUM_BANDS]) -> ([f32; 6], f32, f32) {
         let mut energy = [0.; 6];
         let mut total = 0.;
         let mut weighted_hz = 0.;
         let mut flux = 0.;
         let mut previous_total = 0.;
         let mut band = 0;
+        let mut display_band = 0;
         for bin in 1..FFT_SIZE / 2 {
             let hz = bin * SAMPLE_RATE / FFT_SIZE;
             if hz > AUDIBLE_END_HZ {
@@ -179,6 +195,12 @@ impl Spectrum {
             let bin_power = (power(self.values[bin]) + power(self.values[FFT_SIZE - bin]))
                 * self.spectral_scale;
             energy[band] += bin_power;
+            if self.display_enabled {
+                while display_band + 1 < SPECTRUM_BANDS && bin > self.display_bin_ends[display_band] {
+                    display_band += 1;
+                }
+                display[display_band] += bin_power;
+            }
             let magnitude = bin_power.sqrt();
             let previous = std::mem::replace(&mut self.previous_bins[bin], magnitude);
             total += magnitude;

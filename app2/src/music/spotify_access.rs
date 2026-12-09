@@ -205,6 +205,7 @@ mod tests {
                 librespot: Some(SpotifySessionCredentials {
                     username: PROFILE.into(),
                     auth_data: vec![1],
+                    binding: None,
                 }),
             },
         }

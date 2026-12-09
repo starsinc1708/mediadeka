@@ -288,6 +288,9 @@ impl MainView {
     pub(in crate::ui) fn toggle_music_platform_search(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.music.object.as_mut() {
             detail.search_open = !detail.search_open;
+            if detail.search_open {
+                self.request_music_sources(cx);
+            }
             cx.notify();
         }
     }

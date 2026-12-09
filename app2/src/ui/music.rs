@@ -191,7 +191,7 @@ impl MainView {
         self.music.object = None;
         self.music.track_release = None;
         self.music.collections = collections::Library::default();
-        self.music.search = search::Search::default();
+        self.music.search.clear_results();
         let route = self.workspace.routes.current().clone();
         if self
             .music

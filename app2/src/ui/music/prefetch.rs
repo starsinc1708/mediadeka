@@ -568,6 +568,7 @@ impl MainView {
         covers: Vec<String>,
         targets: impl IntoIterator<Item = Destination>,
         scale: f32,
+        rendition: ArtworkPrefetch,
         cx: &mut Context<Self>,
     ) {
         let mut keys = Vec::new();
@@ -598,7 +599,7 @@ impl MainView {
                     let mut seen = HashSet::new();
                     for cover in &covers {
                         if seen.insert(cover) {
-                            artwork::prefetch(cover, ArtworkPrefetch::Row, scale, cx);
+                            artwork::prefetch(cover, rendition, scale, cx);
                         }
                     }
                     let scheduler = &mut view.music.prefetch;

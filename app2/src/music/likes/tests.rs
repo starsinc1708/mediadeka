@@ -649,6 +649,7 @@ fn spotify_like_refreshes_once_after_a_rejected_access_token() {
             librespot: Some(SpotifySessionCredentials {
                 username: PROFILE.into(),
                 auth_data: vec![1],
+                binding: None,
             }),
         },
         capabilities: Capabilities {

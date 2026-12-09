@@ -133,10 +133,12 @@ impl Playback {
             if matches!(self.frame.source, Some(SoundSource::Download(_))) {
                 capabilities.save_original = AudioSupport::Available;
             }
+            if self.output_mode.exclusive() {
+                capabilities.crossfade = AudioSupport::Unavailable;
+            }
             if self.bit_perfect() {
                 capabilities.dsp = AudioSupport::Unavailable;
                 capabilities.equalizer = AudioSupport::Unavailable;
-                capabilities.crossfade = AudioSupport::Unavailable;
             }
         }
         if let Some(quality) = &self.frame.sound.quality {

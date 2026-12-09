@@ -29,20 +29,53 @@ pub(super) fn connect(
     saved: Option<&SpotifySessionCredentials>,
     cancelled: Option<&AtomicBool>,
 ) -> Result<(Profile, SpotifySessionCredentials), ProviderError> {
-    let runtime = runtime()?;
-    runtime.block_on(async {
-        let session = connect_ap(client_id, access_token, saved, cancelled).await?;
-        let id = session.0.username();
-        let name = profile_name(&session.0, &id, cancelled)
-            .await?
-            .unwrap_or_else(|| id.clone());
-        check_if_cancelled(cancelled)?;
-        let reusable = SpotifySessionCredentials {
-            username: id.clone(),
-            auth_data: session.0.auth_data(),
-        };
-        Ok((Profile { id, name }, reusable))
-    })
+    let trace = diagnostics::transport_operation("spotify", "librespot", "verify_session");
+    let parent = trace.as_ref().map(diagnostics::Trace::spotify_phases);
+    let initialization = diagnostics::SpotifyPhase::start(parent, "runtime_init");
+    let runtime = runtime();
+    initialization.finish(
+        runtime
+            .as_ref()
+            .err()
+            .map(|e| diagnostics::provider_error(e.kind)),
+    );
+    let result = runtime.and_then(|runtime| {
+        let result = runtime.block_on(async {
+            let session = connect_ap(client_id, access_token, saved, cancelled, parent).await?;
+            confirmed_profile(&session.0, cancelled).await
+        });
+        let shutdown = diagnostics::SpotifyPhase::start(parent, "shutdown");
+        drop(runtime);
+        shutdown.finish(None);
+        result
+    });
+    if let Some(trace) = trace {
+        trace.operation_result(
+            0,
+            result
+                .as_ref()
+                .err()
+                .map(|e| diagnostics::provider_error(e.kind)),
+        );
+    }
+    result
+}
+
+async fn confirmed_profile(
+    session: &Session,
+    cancelled: Option<&AtomicBool>,
+) -> Result<(Profile, SpotifySessionCredentials), ProviderError> {
+    let id = session.username();
+    let name = profile_name(session, &id, cancelled)
+        .await?
+        .unwrap_or_else(|| id.clone());
+    check_if_cancelled(cancelled)?;
+    let reusable = SpotifySessionCredentials {
+        username: id.clone(),
+        auth_data: session.auth_data(),
+        binding: None,
+    };
+    Ok((Profile { id, name }, reusable))
 }
 
 pub(super) fn home(
@@ -50,24 +83,13 @@ pub(super) fn home(
     saved: &SpotifySessionCredentials,
     cancelled: &AtomicBool,
 ) -> Result<Home, ProviderError> {
-    let runtime = runtime()?;
-    let trace = diagnostics::transport_operation("spotify", "librespot", "home_session");
-    let result = runtime.block_on(async {
-        let session = connect_ap(client_id, None, Some(saved), Some(cancelled)).await?;
-        interruptible(home_with_library(&session.0), Some(cancelled)).await?
-    });
-    // A cancelled public metadata download may still be in ureq's bounded read.
-    runtime.shutdown_background();
-    if let Some(trace) = trace {
-        trace.operation_result(
-            0,
-            result
-                .as_ref()
-                .err()
-                .map(|error| diagnostics::provider_error(error.kind)),
-        );
-    }
-    result
+    super::catalog_session::run(
+        "home_session",
+        client_id,
+        saved,
+        cancelled,
+        async |session| home_with_library(session).await,
+    )
 }
 
 async fn home_with_library(session: &Session) -> Result<Home, ProviderError> {
@@ -124,24 +146,7 @@ pub(super) fn with_session<T>(
     cancelled: &AtomicBool,
     read: impl AsyncFnOnce(&Session) -> Result<T, ProviderError>,
 ) -> Result<T, ProviderError> {
-    let runtime = runtime()?;
-    let trace = diagnostics::transport_operation("spotify", "librespot", "catalog_session");
-    let result = runtime.block_on(async {
-        let session = connect_ap(client_id, None, Some(saved), Some(cancelled)).await?;
-        interruptible(read(&session.0), Some(cancelled)).await?
-    });
-    // A cancelled Pathfinder discovery may still be in its bounded blocking HTTP read.
-    runtime.shutdown_background();
-    if let Some(trace) = trace {
-        trace.operation_result(
-            0,
-            result
-                .as_ref()
-                .err()
-                .map(|error| diagnostics::provider_error(error.kind)),
-        );
-    }
-    result
+    super::catalog_session::run("catalog_session", client_id, saved, cancelled, read)
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime, ProviderError> {
@@ -156,11 +161,12 @@ fn runtime() -> Result<tokio::runtime::Runtime, ProviderError> {
         })
 }
 
-async fn connect_ap(
+pub(super) async fn connect_ap(
     client_id: &str,
     access_token: Option<&str>,
     saved: Option<&SpotifySessionCredentials>,
     cancelled: Option<&AtomicBool>,
+    parent: Option<diagnostics::SpotifyPhases>,
 ) -> Result<ApSession, ProviderError> {
     check_if_cancelled(cancelled)?;
     let credentials = match saved {
@@ -191,18 +197,30 @@ async fn connect_ap(
         ..config
     };
     let session = ApSession(Session::new(config, None));
-    interruptible(
+    let dial = diagnostics::SpotifyPhase::start(parent, "ap_connect_and_authenticate");
+    let result = interruptible(
         timeout(CONNECTION_TIMEOUT, session.0.connect(credentials, false)),
         cancelled,
     )
-    .await?
-    .map_err(|_| {
-        ProviderError::new(
-            ErrorKind::Network,
-            crate::tr!("provider.spotify.profile-timeout"),
-        )
-    })?
-    .map_err(classify)?;
+    .await
+    .and_then(|result| {
+        result
+            .map_err(|_| {
+                ProviderError::new(
+                    ErrorKind::Network,
+                    crate::tr!("provider.spotify.profile-timeout"),
+                )
+            })
+            .and_then(|result| result.map_err(classify))
+    });
+    dial.finish(
+        result
+            .as_ref()
+            .err()
+            .map(|e| diagnostics::provider_error(e.kind)),
+    );
+    result?;
+    let ready = diagnostics::SpotifyPhase::start(parent, "verify_ready");
 
     let id = session.0.username();
     if !valid_username(&id) || session.0.auth_data().is_empty() {
@@ -217,10 +235,11 @@ async fn connect_ap(
             crate::tr!("provider.spotify.different-profile"),
         ));
     }
+    ready.finish(None);
     Ok(session)
 }
 
-struct ApSession(Session);
+pub(super) struct ApSession(pub(super) Session);
 
 impl Drop for ApSession {
     fn drop(&mut self) {
@@ -256,18 +275,26 @@ async fn profile_name(
     Ok(name)
 }
 
-async fn interruptible<F: Future>(
+pub(super) async fn interruptible<F: Future>(
     future: F,
     cancelled: Option<&AtomicBool>,
 ) -> Result<F::Output, ProviderError> {
     let Some(cancelled) = cancelled else {
         return Ok(future.await);
     };
+    let value = interruptible_read(future, cancelled).await?;
+    check_cancelled(cancelled)?;
+    Ok(value)
+}
+
+pub(super) async fn interruptible_read<F: Future>(
+    future: F,
+    cancelled: &AtomicBool,
+) -> Result<F::Output, ProviderError> {
     let mut future = pin!(future);
     loop {
         check_cancelled(cancelled)?;
         if let Ok(value) = timeout(CANCEL_CHECK, future.as_mut()).await {
-            check_cancelled(cancelled)?;
             return Ok(value);
         }
     }

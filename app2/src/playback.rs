@@ -883,6 +883,14 @@ impl Playback {
     pub(crate) fn next(&mut self) {
         if let Some(next) = self.queue.next(self.repeat == Repeat::All) {
             if !self.frame.completed {
+                if self.reported_generation == Some(self.generation)
+                    && self.shared_room.is_none()
+                    && matches!(self.frame.status, Status::Playing | Status::Paused)
+                    && let (Some(entry), Some((_, following))) = (self.current(), self.queue.at(next))
+                    && !entry.same_recording(following)
+                {
+                    crate::music::recommendations::record_skip(entry);
+                }
                 self.report_station_end(true);
             }
             self.start_queued(next);

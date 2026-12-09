@@ -37,6 +37,7 @@ const FIELDS: [[&str; 3]; MAX_BANDS] = [
 ];
 
 pub(super) struct EqEditor {
+    heading: FocusHandle,
     name: Entity<TextInput>,
     preamp: Entity<TextInput>,
     bands: Vec<[Entity<TextInput>; 3]>,
@@ -85,6 +86,7 @@ impl EqEditor {
             })
             .collect();
         let editor = Self {
+            heading: cx.focus_handle().tab_index(1_112),
             name: cx.new(|cx| {
                 TextInput::new(cx)
                     .id("eq-preset-name")
@@ -261,6 +263,10 @@ fn values(band: EqBand) -> [f64; 3] {
 }
 
 impl MainView {
+    pub(in crate::ui) fn equalizer_palette_focus(&self) -> Option<FocusHandle> {
+        self.sound_settings.preferences.as_ref().map(|_| self.sound_settings.editor.heading.clone())
+    }
+
     pub(super) fn equalizer_settings(
         &self,
         preferences: &SoundPreferences,
@@ -287,7 +293,20 @@ impl MainView {
             .flex()
             .flex_col()
             .gap(px(space::SM))
-            .child(heading(crate::tr!("settings.eq-title"), 18.))
+            .child(crate::ui::components::focus_reveal::RevealFocusedItem {
+                id: "eq-heading-reveal".into(),
+                item: div()
+                    .id("eq-heading")
+                    .track_focus(&editor.heading)
+                    .role(Role::Heading)
+                    .aria_label(crate::tr!("settings.eq-title"))
+                    .child(heading(crate::tr!("settings.eq-title"), 18.))
+                    .into_any_element(),
+                scroll: self.scroll.clone(),
+                top_clearance: px(space::MD),
+                #[cfg(all(test, windows, feature = "capture"))]
+                capture: None,
+            })
             .when_some(output, |section, output| {
                 let title = format!(
                     "{} · {}",

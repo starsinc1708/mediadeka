@@ -15,9 +15,9 @@ use crate::storage::{FolderChange, FolderScan, Store, StoreError};
 #[cfg(windows)]
 mod windows;
 
-const FALLBACK_SCAN: Duration = Duration::from_secs(2);
-const RECONCILE: Duration = Duration::from_secs(10 * 60);
-const DEBOUNCE: Duration = Duration::from_millis(400);
+pub(crate) const FALLBACK_SCAN: Duration = Duration::from_secs(2);
+pub(crate) const RECONCILE: Duration = Duration::from_secs(10 * 60);
+pub(crate) const DEBOUNCE: Duration = Duration::from_millis(400);
 pub(crate) const WATCH_INTERVAL: Duration = Duration::from_millis(350);
 
 pub(crate) fn watch(
@@ -223,14 +223,14 @@ impl Folder {
 }
 
 #[cfg(windows)]
-use windows::{DirectoryWatch, WatchEvent};
+pub(crate) use windows::{DirectoryWatch, WatchEvent};
 
 #[cfg(not(windows))]
-struct DirectoryWatch;
+pub(crate) struct DirectoryWatch;
 
 #[cfg(not(windows))]
 #[allow(dead_code)]
-enum WatchEvent {
+pub(crate) enum WatchEvent {
     Quiet,
     Changed(Vec<(PathBuf, FolderChange)>),
     Overflow,
@@ -238,11 +238,11 @@ enum WatchEvent {
 
 #[cfg(not(windows))]
 impl DirectoryWatch {
-    fn open(_: &std::path::Path) -> Option<Self> {
+    pub(crate) fn open(_: &std::path::Path) -> Option<Self> {
         None
     }
 
-    fn poll(&mut self) -> std::io::Result<WatchEvent> {
+    pub(crate) fn poll(&mut self) -> std::io::Result<WatchEvent> {
         Ok(WatchEvent::Quiet)
     }
 }

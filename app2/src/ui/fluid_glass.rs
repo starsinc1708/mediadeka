@@ -50,6 +50,7 @@ pub(super) use geometry::{Geometry, ShellGeometry};
 use palette::{Cover, Field, Palette};
 use quality::{Quality, QualitySelection};
 use reactivity::Reactivity;
+pub(super) use reactivity::TraceMode;
 use track_change::{PALETTE_DELAY, RowLaunch, RowOrigin, TrackChange};
 
 const PALETTE_TRANSITION: Duration = crate::ui::design_system::motion::MOTION.palette();
@@ -229,6 +230,17 @@ impl Backdrop {
         cx.notify();
     }
 
+    pub(super) fn trace_mode(&self) -> TraceMode {
+        self.audio.mode
+    }
+
+    pub(super) fn set_trace_mode(&mut self, mode: TraceMode, cx: &mut Context<Self>) {
+        if self.audio.mode != mode {
+            self.audio.mode = mode;
+            cx.notify();
+        }
+    }
+
     pub(super) fn audio_availability(&self) -> AudioAvailability {
         self.audio_availability
     }
@@ -355,9 +367,7 @@ impl Backdrop {
 }
 
 fn active_audio_support(player: &PlayerBar) -> Option<AudioSupport> {
-    player
-        .is_playing()
-        .then(|| player.playback_capabilities().fft)
+    (player.is_playing() && !player.video_holds_audio()).then(|| player.playback_capabilities().fft)
 }
 
 fn can_present(window: &Window) -> bool {
@@ -413,20 +423,23 @@ impl Render for Backdrop {
             sample => self.clock.phase(sample.map(|sample| sample.wall), active),
         };
         let settings = super::appearance::visual(cx);
+        let trace_visible = waveform::fits(window.viewport_size()) && self.audio.mode != TraceMode::Off;
         let audio_enabled = motion
             && quality.reacts_to_audio()
             && settings.audio.enabled
+            && (trace_visible || settings.audio.channels() != 0)
             && self.sample.is_none_or(|sample| sample.live_audio);
+        let unsupported = self.active_audio_support == Some(AudioSupport::Unavailable);
         let features = self.audio.update(
-            audio_enabled,
+            audio_enabled && !unsupported,
             active,
             self.active_audio_support == Some(AudioSupport::Available),
+            trace_visible,
         );
-        let availability = if audio_enabled
-            && active
-            && self.active_audio_support == Some(AudioSupport::Unavailable)
-        {
-            AudioAvailability::Unavailable
+        let availability = if audio_enabled && active && unsupported {
+            AudioAvailability::RouteUnavailable
+        } else if audio_enabled && active && self.active_audio_support == Some(AudioSupport::Unknown) {
+            AudioAvailability::Starting
         } else {
             self.audio.availability()
         };

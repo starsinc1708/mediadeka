@@ -28,6 +28,12 @@ enum Upstream {
         endpoint: String,
         agent: ureq::Agent,
     },
+    Jellyfin {
+        stream: crate::providers::jellyfin_video::DirectStream,
+        agent: ureq::Agent,
+        account: Account,
+        store: Store,
+    },
     OpenSubsonic {
         stream: Box<OpenSubsonicStream>,
         account: Account,
@@ -37,8 +43,9 @@ enum Upstream {
 
 impl Upstream {
     fn account_is_current(&self) -> bool {
-        let Self::OpenSubsonic { account, store, .. } = self else {
-            return true;
+        let (account, store) = match self {
+            Self::OpenSubsonic { account, store, .. } | Self::Jellyfin { account, store, .. } => (account, store),
+            Self::TorrServer { .. } => return true,
         };
         store.account_binding_is_current(account).unwrap_or(false)
     }
@@ -65,6 +72,9 @@ impl Upstream {
                 }
                 request.call().ok()
             }
+            Self::Jellyfin { stream, agent, .. } => {
+                self.account_is_current().then(|| stream.request(agent, method, range)).flatten()
+            }
             Self::OpenSubsonic { stream, .. } => stream
                 .request(range, stopped, || self.account_is_current())
                 .ok(),
@@ -79,8 +89,8 @@ pub(super) struct Relay {
 }
 
 impl Relay {
-    pub(super) fn torrserver(source: &TorrServerStream) -> std::io::Result<Self> {
-        let agent = ureq::Agent::config_builder()
+    fn video_agent() -> ureq::Agent {
+        ureq::Agent::config_builder()
             .proxy(None)
             .max_redirects(0)
             .http_status_as_error(false)
@@ -88,8 +98,29 @@ impl Relay {
             .timeout_connect(Some(Duration::from_secs(5)))
             .timeout_recv_response(Some(Duration::from_secs(20)))
             .timeout_per_read(Some(Duration::from_secs(5)))
+            .middleware(|req, next: ureq::middleware::MiddlewareNext<'_>| {
+                crate::telemetry::diagnostics::observe(
+                    req,
+                    next,
+                    crate::telemetry::diagnostics::caller(
+                        "torrserver",
+                        "ureq_relay",
+                        "playback_relay",
+                    ),
+                )
+            })
             .build()
-            .into();
+            .into()
+    }
+
+    pub(super) fn jellyfin(
+        stream: crate::providers::jellyfin_video::DirectStream, account: Account, store: Store,
+    ) -> std::io::Result<Self> {
+        Self::start(Upstream::Jellyfin { stream, account, store, agent: Self::video_agent() })
+    }
+
+    pub(super) fn torrserver(source: &TorrServerStream) -> std::io::Result<Self> {
+        let agent = Self::video_agent();
         Self::start(Upstream::TorrServer {
             endpoint: source.input().to_owned(),
             agent,

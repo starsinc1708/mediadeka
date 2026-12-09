@@ -424,7 +424,13 @@ impl MainView {
             .filter_map(|entry| entry.artwork.clone())
             .collect();
         let targets: Vec<_> = entries.into_iter().filter_map(entry_target).collect();
-        self.prefetch_list_window(covers, targets, window.scale_factor(), cx);
+        self.prefetch_list_window(
+            covers,
+            targets,
+            window.scale_factor(),
+            crate::ui::components::artwork::ArtworkPrefetch::Row,
+            cx,
+        );
         self.request_library_window(cx);
     }
 

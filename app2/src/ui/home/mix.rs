@@ -8,7 +8,9 @@ use guise::{Button, Size, Variant};
 
 use crate::{
     music::{
-        recommendations::{self, Mode, PLAYLISTS_PER_PROVIDER, Selection, wave},
+        library::Scope,
+        likes::LikeIdentity,
+        recommendations::{self, Mode, PLAYLISTS_PER_PROVIDER, Selection, hybrid::Basis, wave},
         station::recommendations::{self as stations, StationSource},
     },
     playback::QueueEntry,
@@ -33,6 +35,7 @@ const MIX_EMPTY: &str = "home.mix-empty";
 #[derive(Default)]
 pub(super) struct MixUi {
     mode: Mode,
+    reasons: Option<(u64, Vec<(LikeIdentity, Vec<Basis>)>)>,
     starting: Option<(Start, Job)>,
     notice: Option<String>,
     radio_notice: Option<String>,
@@ -57,6 +60,7 @@ enum Start {
 }
 
 struct Started {
+    reasons: Vec<(LikeIdentity, Vec<Basis>)>,
     entries: Vec<QueueEntry>,
     unavailable: Vec<ProviderId>,
     wave: Option<wave::Feed>,
@@ -75,6 +79,7 @@ impl Drop for Job {
 
 impl MixUi {
     pub(super) fn clear(&mut self) {
+        self.reasons = None;
         if self.pending_radio_queue.take().is_some() {
             self.radio_notice = None;
         }
@@ -170,9 +175,8 @@ impl MainView {
         refreshing: bool,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        if !self.home.space.is_all() {
-            return None;
-        }
+        let local = (self.home.space.is_all() || self.home.space.is_local())
+            && self.playlist.local.iter().any(|playlist| playlist.has_files);
         let starting_mix = self
             .home
             .mix
@@ -180,19 +184,19 @@ impl MainView {
             .as_ref()
             .is_some_and(|(start, _)| *start == Start::Mix);
         let busy = self.home.mix.starting.is_some() || self.home.mix.feedback.is_saving();
-        let personal = visible.iter().any(|source| {
+        let personal = !self.home.space.is_local() && visible.iter().any(|source| {
             self.home_mix_selections(source, active, home, refreshing)
                 .next()
                 .is_some()
         });
-        let wave = personal
+        let wave = self.home.space.is_all() && (personal
             || visible.iter().any(|source| {
                 !self
                     .home_station_selections(source, active, home, refreshing)
                     .is_empty()
-            });
+            }));
         let running = self.recommendation_wave_running();
-        if !wave && !running && !busy {
+        if !local && !personal && !wave && !running && !busy {
             return None;
         }
         let mode = self.home.mix.mode;
@@ -255,7 +259,7 @@ impl MainView {
                                 .variant(Variant::Default)
                                 .size(Size::Xs)
                                 .tab_order(36)
-                                .disabled(busy || !personal),
+                                .disabled(busy || !(personal || local)),
                             glass,
                         )
                         .on_click(cx.listener(|view, _, window, cx| {
@@ -288,7 +292,7 @@ impl MainView {
     }
 
     fn start_home_mix(&mut self, kind: Start, window: &Window, cx: &mut Context<Self>) {
-        if !self.home.space.is_all()
+        if (kind != Start::Mix && !self.home.space.is_all())
             || self.home.mix.starting.is_some()
             || self.home.mix.feedback.is_saving()
         {
@@ -299,6 +303,15 @@ impl MainView {
         };
         let active = FeedSource::active(home);
         let sources = FeedSource::available(home);
+        let selected_space = self.home.space.clone();
+        let scope = match &selected_space {
+            super::HomeSpace::All => None,
+            super::HomeSpace::Local => Some(Scope::Local),
+            super::HomeSpace::Feed(source) => {
+                let Some(profile) = source.profile.clone() else { return };
+                Some(Scope::Provider { provider: source.provider, profile })
+            }
+        };
         let selections = sources
             .iter()
             .flat_map(|source| self.home_mix_selections(source, &active, home, refreshing))
@@ -310,9 +323,10 @@ impl MainView {
                 .flat_map(|source| self.home_station_selections(source, &active, home, refreshing))
                 .collect(),
         };
-        if selections.is_empty() && stations.is_empty() {
-            return;
-        }
+        if selections.is_empty() && stations.is_empty()
+            && (kind != Start::Mix || matches!(scope, Some(Scope::Provider { .. }))
+                || !self.playlist.local.iter().any(|playlist| playlist.has_files))
+        { return; }
         let cancelled = Arc::new(AtomicBool::new(false));
         let work = cancelled.clone();
         let applying = cancelled.clone();
@@ -331,6 +345,7 @@ impl MainView {
                         kind,
                         selections,
                         stations,
+                        scope,
                         mode,
                         access,
                         &work,
@@ -347,7 +362,7 @@ impl MainView {
                         .state
                         .home_view()
                         .is_some_and(|(home, _)| FeedSource::available(home) == sources);
-                    if !same_sources || view.player.read(cx).snapshot().queue_revision != before {
+                    if view.home.space != selected_space || !same_sources || view.player.read(cx).snapshot().queue_revision != before {
                         view.home.mix.notice = Some(crate::tr!("home.mix-stale").into());
                     } else {
                         match result {
@@ -383,7 +398,9 @@ impl MainView {
         self.player.update(cx, |bar, cx| {
             bar.command(cx, |playback| playback.play(mix.entries, 0));
         });
-        let revision = self.player.read(cx).queue_replacement_revision();
+        let bar = self.player.read(cx);
+        let revision = bar.queue_replacement_revision();
+        self.home.mix.reasons = (!mix.reasons.is_empty()).then(|| (bar.snapshot().queue_revision, mix.reasons));
         self.home.mix.radio_notice = None;
         self.home
             .mix
@@ -398,6 +415,7 @@ fn load_first(
     kind: Start,
     selections: Vec<Selection>,
     stations: Vec<StationSource>,
+    scope: Option<Scope>,
     mode: Mode,
     access: wave::Access,
     cancelled: &AtomicBool,
@@ -405,15 +423,23 @@ fn load_first(
     if kind == Start::Wave {
         let batch = wave::start(store, selections, stations, mode, access, &[], cancelled)?;
         return Ok(Started {
+            reasons: Vec::new(),
             entries: batch.entries(&[]),
             unavailable: batch.unavailable,
             wave: Some(batch.feed),
         });
     }
-    let mix = recommendations::home_mix(store, selections, mode, access, cancelled)?;
+    let (picks, unavailable) = recommendations::home_snapshot(store, selections, mode, scope, access, cancelled)?;
+    let mut entries = Vec::with_capacity(picks.len());
+    let mut reasons = Vec::with_capacity(picks.len());
+    for pick in picks {
+        if let Some(id) = LikeIdentity::from_track(&pick.entry.playlist, &pick.entry.track) {
+            reasons.push((id, pick.reasons));
+        }
+        entries.push(pick.entry);
+    }
     Ok(Started {
-        entries: mix.entries,
-        unavailable: mix.unavailable,
+        reasons, entries, unavailable,
         wave: None,
     })
 }

@@ -387,6 +387,9 @@ impl Store {
         }
         transaction.commit()?;
         if changed != 0 {
+            if account.provider == ProviderId::Spotify {
+                crate::providers::refresh_spotify_catalog_bindings(self);
+            }
             telemetry::catalog_invalidated(CatalogInvalidation::CredentialRevoked);
         }
         Ok(changed != 0)
@@ -610,7 +613,7 @@ impl Store {
     }
 }
 
-fn account_binding_is_current(connection: &Connection, account: &Account) -> Result<bool> {
+pub(super) fn account_binding_is_current(connection: &Connection, account: &Account) -> Result<bool> {
     Ok(connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM account_source JOIN account USING (provider, profile_id)
          WHERE provider=?1 AND profile_id=?2 AND credential_ref=?3

@@ -5,7 +5,7 @@ use gpui::{
 use crate::{
     music::{
         likes::LikeIdentity,
-        recommendations::{Reaction, set_reaction},
+        recommendations::{Reaction, hybrid::Basis, taste::Reason, set_reaction},
     },
     playback::QueueEntry,
     storage::Store,
@@ -54,6 +54,24 @@ fn feedback_status(id: &'static str, message: &str) -> Stateful<Div> {
         .child(message.to_owned())
 }
 
+fn explanation(reasons: &[Basis]) -> Option<String> {
+    reasons.iter().filter_map(|reason| Some(match reason {
+        Basis::Requested => (0, crate::tr!("home.why-requested").to_owned()),
+        Basis::Taste(Reason::LikedRecording) => (1, crate::tr!("home.why-liked").to_owned()),
+        Basis::PreferredArtist => (2, crate::tr!("home.why-preferred-artist").to_owned()),
+        Basis::Taste(Reason::Genre(name)) => (3, crate::trf!("home.why-genre", name = name)),
+        Basis::Taste(Reason::SimilarArtist(name)) => (3, crate::trf!("home.why-similar-artist", name = name)),
+        Basis::Taste(Reason::LikedArtist(name) | Reason::KnownArtist(name)) => (4, crate::trf!("home.why-artist", name = name)),
+        Basis::History(count) => (5, crate::trf!("home.why-starts", count = count)),
+        Basis::ListenBrainz => (6, crate::tr!("home.why-listenbrainz").to_owned()),
+        Basis::AcousticSimilarity => (6, crate::tr!("home.why-acoustic").to_owned()),
+        Basis::NotInRecentHistory => (7, crate::tr!("home.why-unheard").to_owned()),
+        Basis::NativePlaylist => (8, crate::tr!("home.why-native").to_owned()),
+        Basis::LocalLibrary => (8, crate::tr!("home.why-library").to_owned()),
+        Basis::Taste(_) => return None,
+    })).min_by_key(|(priority, _)| *priority).map(|(_, text)| text)
+}
+
 impl MainView {
     pub(in crate::ui) fn recommendation_reaction_pending(&self) -> bool {
         self.home.mix.feedback.is_saving()
@@ -63,11 +81,14 @@ impl MainView {
         let running = self.recommendation_wave_running();
         let radio = self.contextual_radio_running();
         let radio_notice = self.home.mix.radio_notice.as_deref();
-        let recommended = self
-            .player
-            .read(cx)
-            .current()
-            .filter(|entry| !entry.recommendations.is_empty());
+        let bar = self.player.read(cx);
+        let current = bar.current();
+        let identity = current.and_then(|entry| LikeIdentity::from_track(&entry.playlist, &entry.track));
+        let reasons = self.home.mix.reasons.as_ref()
+            .filter(|(revision, _)| *revision == bar.snapshot().queue_revision)
+            .and_then(|(_, items)| items.iter().find(|(id, _)| Some(id) == identity.as_ref()))
+            .map(|(_, reasons)| reasons);
+        let recommended = current.filter(|entry| reasons.is_some() || !entry.recommendations.is_empty());
         if !running && !radio && radio_notice.is_none() && recommended.is_none() {
             return None;
         }
@@ -141,6 +162,7 @@ impl MainView {
                             ))
                         }),
                 )
+                .children(reasons.and_then(|r| explanation(r)).map(|text| feedback_status("queue-mix-reason", &text)))
                 .children(radio_notice.map(|notice| feedback_status("queue-radio-status", notice)))
                 .children(
                     mix.feedback

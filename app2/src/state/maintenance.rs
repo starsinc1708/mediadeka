@@ -53,6 +53,7 @@ impl ConnectionMaintenance {
             let replay_binding = binding.clone();
             runtime::network()
                 .spawn_with(runtime::Priority::Background, move || {
+                    let _cause = crate::telemetry::diagnostics::reason("automatic_sync");
                     crate::music::likes::replay_pending(&store, &replay_binding, &cancelled);
                 })
                 .await;

@@ -1,4 +1,7 @@
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use rusqlite::Connection;
 
@@ -239,15 +242,19 @@ BEGIN
     FROM local_track_search_doc WHERE path = OLD.path;
 END;";
 
-const RANKED: &str = "WITH ranked AS (
-        SELECT path, title, artist, album, duration, added, playlist_id, ordinal,
-               ROW_NUMBER() OVER (
-                   PARTITION BY path ORDER BY added, playlist_id, ordinal
-               ) AS occurrence
-        FROM local_playlist_track
-    )";
+const CANONICAL_TRACK: &str = "JOIN local_playlist_track AS track ON track.rowid = (
+    SELECT occurrence.rowid
+    FROM local_playlist_track AS occurrence
+    WHERE occurrence.path = matched.path
+    ORDER BY occurrence.added, occurrence.playlist_id, occurrence.ordinal
+    LIMIT 1
+)";
+const MATCHED_TRACK_COLUMNS: &str =
+    "track.path, track.title, track.artist, track.album, track.duration, track.added, track.playlist_id";
+const FUZZY_CANDIDATES: i64 = 400;
 
 impl Store {
+    #[cfg(test)]
     pub(crate) fn local_library_search_len(&self) -> Result<usize> {
         Ok(self.connect()?.query_row(
             "SELECT COUNT(DISTINCT path) FROM local_playlist_track",
@@ -273,19 +280,17 @@ impl Store {
             return Ok(Some(Vec::new()));
         }
         let sql = format!(
-            "{RANKED}
-             , matched AS (
-                 SELECT path, bm25(local_track_search, 8.0, 4.0, 1.0, 0.0) AS score
+            "WITH matched AS MATERIALIZED (
+                 SELECT path, rank AS relevance
                  FROM local_track_search
                  WHERE local_track_search MATCH ?1
-                 ORDER BY score, path
+                   AND rank MATCH 'bm25(8.0, 4.0, 1.0, 0.0)'
+                 ORDER BY rank
                  LIMIT ?2
              )
-             SELECT ranked.path, ranked.title, ranked.artist, ranked.album, ranked.duration,
-                    ranked.added, ranked.playlist_id
-             FROM matched JOIN ranked ON ranked.path = matched.path AND ranked.occurrence = 1
-             ORDER BY matched.score, ranked.added, ranked.playlist_id, ranked.ordinal
-             LIMIT ?2"
+             SELECT {MATCHED_TRACK_COLUMNS}
+             FROM matched {CANONICAL_TRACK}
+             ORDER BY matched.relevance, track.added, track.playlist_id, track.ordinal"
         );
         let mut statement = connection.prepare(&sql)?;
         let mut rows = statement.query(rusqlite::params![expression, limit as i64])?;
@@ -300,67 +305,78 @@ impl Store {
         Ok(Some(tracks))
     }
 
+    #[cfg(test)]
     pub(crate) fn local_library_fuzzy_matches(
         &self,
         query: &SearchQuery,
         limit: usize,
         exclude: &HashSet<String>,
     ) -> Result<Vec<(i64, PlaylistTrack)>> {
-        if limit == 0 {
-            return Ok(Vec::new());
-        }
-        let connection = self.connect()?;
-        if !has_table(&connection, "local_track_search_fuzzy")? {
+        self.local_library_fuzzy_matches_cancellable(query, limit, exclude, &AtomicBool::new(false))
+    }
+
+    pub(crate) fn local_library_fuzzy_matches_cancellable(
+        &self,
+        query: &SearchQuery,
+        limit: usize,
+        exclude: &HashSet<String>,
+        cancelled: &AtomicBool,
+    ) -> Result<Vec<(i64, PlaylistTrack)>> {
+        if limit == 0 || cancelled.load(Ordering::Relaxed) {
             return Ok(Vec::new());
         }
         let expression = fuzzy_expression(query);
         if expression.is_empty() {
             return Ok(Vec::new());
         }
+        let connection = self.connect()?;
+        if !has_table(&connection, "local_track_search_fuzzy")? {
+            return Ok(Vec::new());
+        }
         let sql = format!(
-            "{RANKED}
-             , matched AS (
-                 SELECT DISTINCT path
+            "WITH matched AS MATERIALIZED (
+                 SELECT path
                  FROM local_track_search_fuzzy
                  WHERE local_track_search_fuzzy MATCH ?1
-                 LIMIT 400
+                   AND rank MATCH 'bm25(8.0, 4.0, 1.0, 0.0)'
+                 ORDER BY rank
+                 LIMIT ?2
              )
-             SELECT ranked.path, ranked.title, ranked.artist, ranked.album, ranked.duration,
-                    ranked.added, ranked.playlist_id
-             FROM matched JOIN ranked ON ranked.path = matched.path AND ranked.occurrence = 1"
+             SELECT {MATCHED_TRACK_COLUMNS}, track.ordinal
+             FROM matched {CANONICAL_TRACK}"
         );
         let mut statement = connection.prepare(&sql)?;
-        let mut rows = statement.query([expression])?;
+        let mut seen: HashSet<_> = exclude.iter().cloned().collect();
         let mut scored = Vec::new();
-        while let Some(row) = rows.next()? {
-            let path: String = row.get(0)?;
-            if exclude.contains(&path) {
+        let broad = fuzzy_expression_with_grams(query, true);
+        let batch = if broad != expression { FUZZY_CANDIDATES / 2 } else { FUZZY_CANDIDATES };
+        for (expression, budget) in [(&expression, batch), (&broad, FUZZY_CANDIDATES - batch)] {
+            if budget == 0 || cancelled.load(Ordering::Relaxed) {
                 continue;
             }
-            let title: String = row.get(1)?;
-            let artist: String = row.get(2)?;
-            let album: Option<String> = row.get(3)?;
-            let text = format!("{title} {artist} {}", album.as_deref().unwrap_or_default());
-            if let Some(score) = query.fuzzy_score(&text) {
-                scored.push((
-                    score,
-                    row.get::<_, String>(5)?,
-                    row.get::<_, i64>(6)?,
-                    path,
-                    row.get::<_, Option<u32>>(4)?,
-                ));
+            let mut rows = statement.query(rusqlite::params![expression, budget])?;
+            while let Some(row) = rows.next()? {
+                if cancelled.load(Ordering::Relaxed) {
+                    return Ok(Vec::new());
+                }
+                let path: String = row.get(0)?;
+                if seen.contains(&path) {
+                    continue;
+                }
+                let track = super::playlists::file_track_with_path(row, path.clone())?;
+                seen.insert(path);
+                let text = format!("{} {} {}", track.title, track.artist, track.album.as_deref().unwrap_or_default());
+                if let Some(score) = query.fuzzy_score(&text) {
+                    let id = row.get::<_, i64>(6)?;
+                    let ordinal = row.get::<_, i64>(7)?;
+                    scored.push((score, ordinal, id, track));
+                }
             }
         }
-        scored.sort_by(|left, right| {
-            (left.0, &left.1, left.2, &left.3).cmp(&(right.0, &right.1, right.2, &right.3))
+        scored.sort_unstable_by(|a, b| {
+            (a.0, &a.3.added, a.2, a.1, &a.3.id).cmp(&(b.0, &b.3.added, b.2, b.1, &b.3.id))
         });
-        let mut tracks = Vec::new();
-        for (_, _, _, path, _) in scored.into_iter().take(limit) {
-            if let Some((id, track)) = self.local_library_track(&path)? {
-                tracks.push((id, track));
-            }
-        }
-        Ok(tracks)
+        Ok(scored.into_iter().take(limit).map(|(_, _, id, track)| (id, track)).collect())
     }
 }
 
@@ -373,33 +389,52 @@ fn has_table(connection: &Connection, name: &str) -> Result<bool> {
 }
 
 fn fuzzy_expression(query: &SearchQuery) -> String {
+    fuzzy_expression_with_grams(query, false)
+}
+
+fn fuzzy_expression_with_grams(query: &SearchQuery, grams: bool) -> String {
+    const MUTATION_LIMIT: usize = 16;
+    const GRAM_LIMIT: usize = 16;
+
+    if !query.terms().any(|term| term.fuzzy_limit() != 0) {
+        return String::new();
+    }
     let mut terms = Vec::new();
     for term in query.terms() {
-        let mut variants = Vec::new();
+        let mut options = Vec::new();
         for variant in term.variants() {
-            if variant.chars().count() < 4 {
-                return String::new();
+            let chars: Vec<_> = variant.chars().collect();
+            if chars.len() < 3 {
+                continue;
             }
-            let mut deletions = vec![variant.to_owned()];
-            for (index, _) in variant.char_indices() {
-                let mut shorter = String::with_capacity(variant.len());
-                shorter.push_str(&variant[..index]);
-                shorter.push_str(&variant[index..].chars().skip(1).collect::<String>());
-                if !shorter.is_empty() {
-                    deletions.push(shorter);
+            options.push(variant.to_owned());
+            if term.fuzzy_limit() == 0 {
+                continue;
+            }
+            if grams {
+                let windows = chars.len() - 2;
+                let stride = windows.div_ceil(GRAM_LIMIT);
+                options.extend(chars.windows(3).step_by(stride).map(|gram| gram.iter().collect()));
+                continue;
+            }
+            let stride = chars.len().div_ceil(MUTATION_LIMIT);
+            for index in (0..chars.len()).step_by(stride) {
+                options.push(chars.iter().enumerate()
+                    .filter(|(pos, _)| *pos != index).map(|(_, ch)| ch).collect());
+                if index + 1 < chars.len() {
+                    let mut swapped = chars.clone();
+                    swapped.swap(index, index + 1);
+                    options.push(swapped.iter().collect());
                 }
             }
-            deletions.truncate(24);
-            variants.extend(deletions);
         }
-        variants.sort();
-        variants.dedup();
-        let variants = variants
-            .into_iter()
-            .map(|variant| format!("\"{variant}\""))
-            .collect::<Vec<_>>()
-            .join(" OR ");
-        terms.push(format!("({variants})"));
+        options.retain(|option| option.chars().count() >= 3);
+        options.sort_unstable();
+        options.dedup();
+        if !options.is_empty() {
+            let variants = options.into_iter().map(|option| format!("\"{option}\"")).collect::<Vec<_>>().join(" OR ");
+            terms.push(format!("({variants})"));
+        }
     }
     terms.join(" AND ")
 }

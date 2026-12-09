@@ -64,9 +64,44 @@ pub(super) fn remote_like_change(
     LikeChange { key, entry, link }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum SearchSources {
+    All,
+    Only(Vec<Scope>),
+}
+
+impl SearchSources {
+    pub(crate) fn includes_local(&self) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(scopes) => scopes.contains(&Scope::Local),
+        }
+    }
+
+    pub(crate) fn includes_account(&self, provider: ProviderId, profile: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(scopes) => scopes.iter().any(|scope| {
+                matches!(scope, Scope::Provider { provider: kind, profile: id }
+                    if *kind == provider && id == profile)
+            }),
+        }
+    }
+}
+
 pub(crate) fn search_saved(
     kind: ObjectKind,
     query: &str,
+    cancelled: &AtomicBool,
+    emit: impl Fn(Vec<Arc<Entry>>),
+) -> Result<(), StoreError> {
+    search_saved_in(kind, query, &SearchSources::All, cancelled, emit)
+}
+
+pub(crate) fn search_saved_in(
+    kind: ObjectKind,
+    query: &str,
+    sources: &SearchSources,
     cancelled: &AtomicBool,
     emit: impl Fn(Vec<Arc<Entry>>),
 ) -> Result<(), StoreError> {
@@ -95,25 +130,27 @@ pub(crate) fn search_saved(
             .map(Arc::new)
             .collect::<Vec<_>>()
     };
-    if kind == CollectionKind::Liked {
-        let local = local::matching_tracks(&store, &query, LOCAL_LIMIT)?;
-        emit(local.into_iter().map(Arc::new).collect());
-    } else {
-        let local = if kind == CollectionKind::Playlists {
-            store
-                .local_playlists()?
-                .iter()
-                .map(playlist_entry)
-                .collect()
-        } else {
-            local::read(&store, kind)?
+    if sources.includes_local() {
+        let local = match kind {
+            CollectionKind::Liked => local::matching_tracks(&store, &query, LOCAL_LIMIT, cancelled)?
+                .into_iter().map(Arc::new).collect(),
+            CollectionKind::Playlists => matches(
+                store.local_playlists()?.iter().map(playlist_entry).collect(),
+                LOCAL_LIMIT,
+            ),
+            _ => matches(local::read(&store, kind)?, LOCAL_LIMIT),
         };
-        emit(matches(local, LOCAL_LIMIT));
+        if !cancelled.load(Ordering::Relaxed) {
+            emit(local);
+        }
     }
     let region = region();
     for summary in store.accounts()? {
         if cancelled.load(Ordering::Relaxed) {
             break;
+        }
+        if !sources.includes_account(summary.provider, &summary.profile.id) {
+            continue;
         }
         if let Some(account) = store.account(summary.provider, &summary.profile.id)?
             && let Some(collection) = cached_data(&store, &account, &region, kind)?
@@ -232,7 +269,7 @@ fn load_from_store(
             let region = &region;
             let emit = &emit;
             let finished = &finished;
-            scope.spawn(move || {
+            crate::telemetry::diagnostics::spawn_with_action(scope, move || {
                 if cancelled.load(Ordering::Relaxed) {
                     return;
                 }
@@ -319,6 +356,7 @@ fn refresh(
             hide: false,
         });
     };
+    let _cause = crate::telemetry::diagnostics::reason("collection_refresh");
     let read_started = timestamp_ms();
     match collections::read(&credentials, &account.profile, kind, cancelled) {
         Ok(mut collection) if !cancelled.load(Ordering::Relaxed) => {

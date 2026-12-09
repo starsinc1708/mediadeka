@@ -283,7 +283,12 @@ impl<'a> PageQuery<'a> {
                     return Err(error);
                 }
                 let credentials = self.credentials()?;
-                let mut value = self.read(cancelled, || load(credentials.as_ref()))?;
+                let mut value = self.read(cancelled, || {
+                    let _cause = previous.as_ref().and_then(|_| {
+                        crate::telemetry::diagnostics::default_reason("background_refresh")
+                    });
+                    load(credentials.as_ref())
+                })?;
                 if let Some(previous) = &previous {
                     retained::retain_existing(&mut value, &previous.data);
                 }
@@ -308,6 +313,7 @@ impl<'a> PageQuery<'a> {
         generation: i64,
     ) -> Result<Option<CachedPage>, ProviderError> {
         self.extend_artist_with(cancelled, generation, |page, credentials| {
+            let _cause = crate::telemetry::diagnostics::reason("discography");
             catalog::extend_artist_releases(page, credentials, cancelled)
         })
     }

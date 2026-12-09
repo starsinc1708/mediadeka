@@ -53,6 +53,7 @@ fn check_spotify_unlike(test: &str, retry_after: u64, retry_expected: bool) {
             librespot: Some(SpotifySessionCredentials {
                 username: PROFILE.into(),
                 auth_data: vec![1],
+                binding: None,
             }),
         },
         capabilities: Capabilities {

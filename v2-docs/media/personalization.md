@@ -69,7 +69,7 @@ used_by: []
 - Любой сетевой вызов идёт через `providers::request_external` и бюджеты
   [HTTP-транспорта](../integrations/http-transport.md).
 
-## Текущее состояние
+## Исходный контракт до TIM-71
 
 | Факт | Путь и символ |
 |---|---|
@@ -96,7 +96,8 @@ used_by: []
 
 Чтения ListenBrainz, обратная связь и модель очереди реализованы локально с
 loopback-фикстурами. Durable-хранилище очереди, миграция 71, исполнитель очереди,
-UI согласия и подключение чтений к MusicScope остаются `proposed`.
+UI согласия и подключение чтений к MusicScope на исходной базе оставались `proposed`.
+Ниже — обновлённый путь очереди TIM-71; интеграция с MusicScope остаётся отдельной задачей.
 
 ## Контракт
 
@@ -278,68 +279,25 @@ stats в текущий контракт не входят.
 
 ### Реализация
 
-| Часть | Путь |
-|---|---|
-| Общий write/read-клиент ListenBrainz | `app2/src/integrations/listenbrainz.rs` — реализован локально |
-| Write-путь ListenBrainz | `app2/src/integrations/scrobble/listenbrainz.rs` — тонкий адаптер над общим клиентом |
-| Write-путь Last.fm | `app2/src/integrations/scrobble/audioscrobbler.rs` (существует) |
-| Контракт и модель очереди | `app2/src/integrations/personalization.rs` — реализованы локально |
-| Хранение очереди | `app2/src/storage/listening_outbox.rs` — proposed; миграция 71 не подключена |
+Клиент и транспорт переиспользуются; Last.fm остаётся на прежнем отдельном
+маршруте. Актуальный путь ListenBrainz описан в
+[контракте адаптера](../integrations/listenbrainz.md#состояние-tim-71).
 
 ## Durable outbox
 
-Очередь — часть профиля SQLite, а не vault и не память. Секреты остаются
-только в vault по [контракту учётных данных](../security/credentials.md).
-
-```sql
-CREATE TABLE listening_outbox (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    service TEXT NOT NULL CHECK (service IN ('lastfm', 'listenbrainz')),
-    kind TEXT NOT NULL CHECK (kind IN ('scrobble', 'feedback')),
-    dedupe_key TEXT NOT NULL,
-    payload TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('pending', 'blocked')),
-    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-    next_at INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL,
-    UNIQUE (service, kind, dedupe_key)
-) STRICT;
-CREATE INDEX listening_outbox_due ON listening_outbox(state, next_at, id);
-```
-
-Модель `Outbox` реализована как чистый Rust-тип с тестами на дедупликацию,
-согласие, backoff, `blocked`/`unblock`, удаление по сервису и лимит 10 000.
-`OUTBOX_MIGRATION` проверяется на in-memory SQLite в
-`integrations::personalization::tests::proposed_sql_enforces_deduplication_and_states`;
-в `MIGRATIONS` профиля она не добавлена.
-
-- `dedupe_key` для scrobble — `{generation}-{started_at}`. Оба поля уже есть в
-  `SoundStarted::generation` и `Play::at` (`integrations/playback.rs`,
-  `integrations/scrobble.rs`). `play_id` статистики — отдельная идентичность
-  измерения и в очередь не копируется.
-- `dedupe_key` для feedback — `{recording_mbid}-{value}`; повторная та же
-  оценка не создаёт вторую строку, смена оценки создаёт новую.
-- `payload` — снимок допустимых полей `Listen`: исполнитель, название,
-  альбом, длительность, `listened_at`, доступные MBID и `music_service`.
-  Заполняются только реально известные поля; отсутствующие MBID и провайдер не
-  синтезируются. Пути, имена профилей, токены и заголовки запрещены.
-- Payload фиксируется при постановке и не перечитывается из каталога перед
-  повтором. Иначе изменившиеся метаданные дадут другой `recording_msid` и
-  дубль на сервере.
-- Уникальность `(service, kind, dedupe_key)` делает повторную постановку
-  того же прослушивания идемпотентной.
-
-### Миграция
-
-Очередь добавляется версией 71 по
-[реестру миграций](../persistence/database.md#резервирование-миграций):
-63 занята `space_view` (`media.musicscope-scope`), 64–65 — TIM-67, 66–68 —
-канонической идентичностью, 70 — audio analysis (`media.madok-wave`),
-71 — search, 72 — video. 69 закреплена за `media.personalization`.
-Миграция создаёт только `listening_outbox`; backfill не нужен, потому что
-очередь начинается пустой. Откат — удалить таблицу; приложение старой версии
-на БД 69 получает `NewerVersion`. Порядок и флаг включения фиксируются в одном
-коммите с DDL.
+SQL схемы — [listenbrainz_outbox.sql](../../app2/src/integrations/listenbrainz_outbox.sql),
+резерв 72 в [реестре миграций](../persistence/database.md#резервирование-миграций).
+На базе 68 DDL не зарегистрирован; не заполнять пропуски пустыми миграциями.
+`listenbrainz_dispatch` привязывает worker к ревизии credential, а не содержит
+токен. `listening_outbox` хранит неизменяемую полезную нагрузку ListenBrainz;
+`listenbrainz_receipt` — ограниченный набор непрозрачных ключей уже принятых
+записей. Ключ — SHA-256 времени первого звука и нормализованной пары
+исполнитель/название, с разделением полей по длине. Запись списывается только
+по своей аренде и ревизии. Ключи и payload никогда не содержат credentials.
+Публикация истории не выводится из разрешения на будущие события. Последние
+до 100 событий из удалённого аккаунта загружаются только по отдельному
+действию в изолированный `listenbrainz_remote_snapshot`, не смешиваются
+с измерениями плеера и не становятся входом исходящей очереди.
 
 ### Состояния и повтор
 
@@ -393,6 +351,7 @@ pub(crate) struct Consent {
     pub scrobble: bool,
     pub now_playing: bool,
     pub remote_reads: bool,
+    pub publish_history: bool,
     pub experimental: bool,
 }
 

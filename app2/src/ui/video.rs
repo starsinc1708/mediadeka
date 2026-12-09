@@ -237,6 +237,7 @@ impl VideoWindow {
                 .and_then(|name| name.to_str())
                 .unwrap_or(tr!("video.local-title")),
             VideoSource::TorrServer(_) => "TorrServer",
+            VideoSource::Jellyfin { .. } => "Jellyfin",
         }
         .to_owned();
         let bounds = Bounds::centered(None, size(px(880.), px(560.)), cx);
@@ -294,6 +295,7 @@ impl VideoWindow {
         let backend = match source {
             VideoSource::File(path) => Session::open(path, settings, publish),
             VideoSource::TorrServer(stream) => Session::open_torrserver(stream, settings, publish),
+            source @ VideoSource::Jellyfin { .. } => Session::open_source(source, settings, publish),
         };
         let mut status = Snapshot::default();
         let playback = match backend {

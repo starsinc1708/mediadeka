@@ -1,8 +1,8 @@
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     path::PathBuf,
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex, OnceLock, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -190,6 +190,7 @@ pub(super) struct ArtworkCache {
     recent: VecDeque<RecentVariant>,
     decoded_bytes: usize,
     originals: VecDeque<(ArtworkSource, OriginalSlot)>,
+    live_originals: HashMap<ArtworkSource, Weak<OriginalSlotState>>,
     profile_directory: Option<PathBuf>,
     palette_store: Arc<OnceLock<Store>>,
     cancelled: Arc<AtomicBool>,
@@ -221,6 +222,7 @@ impl ArtworkCache {
             recent: VecDeque::new(),
             decoded_bytes: 0,
             originals: VecDeque::new(),
+            live_originals: HashMap::new(),
             profile_directory,
             palette_store: Arc::new(OnceLock::new()),
             cancelled: Arc::new(AtomicBool::new(false)),
@@ -313,13 +315,21 @@ impl ArtworkCache {
             .iter()
             .position(|(entry, _)| entry == source)
             .and_then(|index| self.originals.remove(index))
-            .map_or_else(|| Arc::new(OriginalSlotState::default()), |(_, slot)| slot);
-        self.originals
-            .push_back((source.clone(), Arc::clone(&slot)));
+            .map(|(_, slot)| slot)
+            .or_else(|| self.live_originals.get(source).and_then(Weak::upgrade))
+            .unwrap_or_default();
+        self.retain_original(source, Arc::clone(&slot));
+        slot
+    }
+
+    fn retain_original(&mut self, source: &ArtworkSource, slot: OriginalSlot) {
+        self.live_originals.retain(|_, slot| slot.strong_count() > 0);
+        self.live_originals
+            .insert(source.clone(), Arc::downgrade(&slot));
+        self.originals.push_back((source.clone(), slot));
         while self.originals.len() > ORIGINAL_ENTRIES {
             self.originals.pop_front();
         }
-        slot
     }
 
     fn trim_originals(&mut self) {
@@ -426,6 +436,7 @@ pub(in crate::ui) fn clear_artwork_cache(cx: &mut App) {
     cache.cancelled.store(true, Ordering::Release);
     cache.refreshing = None;
     cache.originals.clear();
+    cache.live_originals.clear();
     cache.decoded_bytes = 0;
     for variant in std::mem::take(&mut cache.recent) {
         discard_variant(variant, cx);
@@ -745,6 +756,24 @@ mod tests {
         assert!(cache.recent.iter().any(|entry| entry.request == visible));
         assert!(evicted.iter().any(|entry| entry.prefetch));
         assert!(cache.decoded_bytes <= DECODED_BYTE_BUDGET);
+    }
+
+    #[test]
+    fn evicting_resident_original_does_not_duplicate_a_pending_load() {
+        let mut cache = ArtworkCache::new(None);
+        let source = ArtworkSource::new("https://i.scdn.co/image/pending", false);
+        let worker = cache.original(&source);
+        let loading = worker.loading.lock().unwrap();
+        for index in 0..ORIGINAL_ENTRIES {
+            let other = ArtworkSource::new(&format!("https://i.scdn.co/image/{index}"), false);
+            cache.original(&other);
+        }
+        assert!(!cache.originals.iter().any(|(key, _)| key == &source));
+        let next = cache.original(&source);
+        assert!(Arc::ptr_eq(&worker, &next));
+        assert!(next.loading.try_lock().is_err());
+        assert_eq!(cache.originals.len(), ORIGINAL_ENTRIES);
+        drop(loading);
     }
 
     #[test]

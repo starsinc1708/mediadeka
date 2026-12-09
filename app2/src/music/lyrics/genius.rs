@@ -117,7 +117,7 @@ pub(crate) async fn load_async(
     cancelled: Arc<AtomicBool>,
     mut publish_cached: impl FnMut(Song),
 ) -> Result<Option<Song>, String> {
-    let Some(request) = Request::open(store, recording, cancelled).await? else {
+    let Some(request) = Request::open(store, recording, cancelled, "lyrics").await? else {
         return Ok(None);
     };
     let Some((cached, mut prepared)) = request
@@ -255,6 +255,7 @@ pub(crate) fn load_credits(
         store,
         recording,
         Arc::new(AtomicBool::new(cancelled.load(Ordering::Acquire))),
+        "page_metadata",
     ))
 }
 
@@ -262,8 +263,9 @@ pub(crate) async fn load_credits_async(
     store: &Store,
     recording: &Recording,
     cancelled: Arc<AtomicBool>,
+    cause: &'static str,
 ) -> Result<Option<Credits>, String> {
-    let Some(request) = Request::open(store, recording, cancelled).await? else {
+    let Some(request) = Request::open(store, recording, cancelled, cause).await? else {
         return Ok(None);
     };
     let cached = request
@@ -295,6 +297,7 @@ struct Prepared {
 
 #[derive(Clone)]
 struct Request {
+    cause: &'static str,
     store: Store,
     session: Arc<GeniusSession>,
     key: String,
@@ -306,6 +309,7 @@ impl Request {
         store: &Store,
         recording: &Recording,
         cancelled: Arc<AtomicBool>,
+        cause: &'static str,
     ) -> Result<Option<Self>, String> {
         if cancelled.load(Ordering::Acquire) {
             return Ok(None);
@@ -321,6 +325,7 @@ impl Request {
                     return Ok(None);
                 };
                 Ok(Some(Self {
+                    cause,
                     store,
                     session: Arc::new(session),
                     key,
@@ -344,7 +349,11 @@ impl Request {
     ) -> impl Future<Output = T> + Send + 'static {
         let session = Arc::clone(&self.session);
         let cancelled = Arc::clone(&self.cancelled);
-        runtime::network().spawn(move || work(&session, &cancelled))
+        let cause = self.cause;
+        runtime::network().spawn(move || {
+            let _cause = crate::telemetry::diagnostics::reason(cause);
+            work(&session, &cancelled)
+        })
     }
 
     async fn fetch_details(&self, recording: &Recording) -> Result<Option<api::Details>, String> {

@@ -722,6 +722,10 @@ pub(super) struct HistoryUi {
 }
 
 impl HistoryUi {
+    pub(in crate::ui) fn includes_palette_scope(&self, scope: &Scope) -> bool {
+        self.space.as_ref().is_none_or(|active| active == scope)
+    }
+
     pub(super) fn new(cx: &mut Context<MainView>) -> Self {
         Self {
             space_focus: Some(
@@ -1086,7 +1090,13 @@ impl MainView {
             .into_iter()
             .filter_map(|row| track_destination(&row.key, &row.track))
             .collect::<Vec<_>>();
-        self.prefetch_list_window(covers, targets, scale, cx);
+        self.prefetch_list_window(
+            covers,
+            targets,
+            scale,
+            crate::ui::components::artwork::ArtworkPrefetch::Row,
+            cx,
+        );
     }
 
     fn history_scrollbar(
