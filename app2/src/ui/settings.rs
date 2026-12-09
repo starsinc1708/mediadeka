@@ -391,14 +391,13 @@ impl MainView {
         let anchor = anchor.clone();
         let scroll = self.scroll.clone();
         let focus_ink = theme(cx).primary();
+        let focus = self.settings_sections[index].clone().tab_index(order);
         div()
             .id(id)
             .accessibility_id(id)
             .role(Role::Heading)
             .aria_label(title)
-            .track_focus(&self.settings_sections[index])
-            .tab_index(order)
-            .tab_stop(false)
+            .track_focus(&focus)
             .relative()
             .focus_visible(move |style| style.text_color(focus_ink))
             .text_size(px(size))
@@ -540,7 +539,6 @@ impl MainView {
                 }),
                 glass,
             )
-            .tab_order(order + 1)
             .accessible_name(format!("{label} · {name}"))
             .size(guise::Size::Xs)
             .full_width(true);
@@ -608,8 +606,11 @@ impl MainView {
                     }))
             }))
             .child(div().w(px(86.)).flex_none().child(if interactive {
+                let focus = self.provider_focus[provider_index(provider)]
+                    .clone()
+                    .tab_index(order + 1);
                 control
-                    .track_focus(&self.provider_focus[provider_index(provider)])
+                    .track_focus(&focus)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if connected {
                             this.run(Intent::Disconnect(provider), cx);
