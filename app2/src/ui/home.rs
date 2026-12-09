@@ -144,7 +144,7 @@ pub(super) struct HomeUi {
     resume: Option<gpui::Task<()>>,
     mix: mix::MixUi,
     shelf_origins: [Rc<Cell<f32>>; 2],
-    queue_focus: FocusHandle,
+    pub(super) queue_focus: FocusHandle,
     #[cfg(feature = "capture")]
     for_you_origin: Rc<Cell<f32>>,
 }

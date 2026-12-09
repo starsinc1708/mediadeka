@@ -486,7 +486,7 @@ impl MainView {
     pub(super) fn show_connections_settings(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.show_music_page(Page::Settings, window, cx);
         if self.workspace.on_settings() {
-            self.request_workspace_focus(self.settings_sections[0].clone());
+            self.settings_connections_jump = true;
             cx.notify();
         }
     }
@@ -696,6 +696,7 @@ impl MainView {
             self.load_genius_settings(cx);
             self.load_antislop_settings(cx);
         } else {
+            self.settings_connections_jump = false;
             self.close_suppression_settings();
             self.close_antislop_settings();
             self.clear_integration_secrets(cx);

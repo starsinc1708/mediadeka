@@ -240,7 +240,6 @@ impl MainView {
         anchor: &SectionOffset,
         cx: &Context<Self>,
     ) -> Div {
-        let heading = self.settings_section_heading(index, heading_size, anchor, cx);
         div()
             .w_full()
             .min_w_0()
@@ -250,7 +249,7 @@ impl MainView {
             .flex()
             .flex_col()
             .gap(px(space::MD))
-            .child(self.reveal_connection_focus(SETTINGS_SECTIONS[index].0, heading))
+            .child(self.settings_section_heading(index, heading_size, anchor, cx))
     }
 
     fn settings_save_status(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
@@ -394,6 +393,7 @@ impl MainView {
         let scroll = self.scroll.clone();
         let focus_ink = theme(cx).primary();
         let focus = self.settings_sections[index].clone().tab_index(order);
+        let jump = (index == 0 && self.settings_connections_jump).then(|| cx.weak_entity());
         div()
             .id(id)
             .accessibility_id(id)
@@ -406,10 +406,24 @@ impl MainView {
             .font_weight(FontWeight::SEMIBOLD)
             .child(
                 canvas(
-                    move |bounds, _, _| {
-                        anchor.set(Some(
-                            bounds.top() - scroll.bounds().top() - scroll.offset().y,
-                        ));
+                    move |bounds, window, cx| {
+                        let offset = bounds.top() - scroll.bounds().top() - scroll.offset().y;
+                        anchor.set(Some(offset));
+                        if let Some(view) = jump {
+                            window.defer(cx, move |window, cx| {
+                                let _ = view.update(cx, |view, cx| {
+                                    if view.workspace.on_settings()
+                                        && view.settings_connections_jump
+                                    {
+                                        view.settings_connections_jump = false;
+                                        view.stop_workspace_scrolling();
+                                        set_handle_offset(&view.scroll, offset);
+                                        window.focus(&view.settings_sections[0], cx);
+                                        cx.notify();
+                                    }
+                                });
+                            });
+                        }
                     },
                     |_, (), _, _| {},
                 )

@@ -71,19 +71,19 @@ impl MainView {
                             .flex()
                             .items_center()
                             .gap(px(space::XS))
+                            .when(show_refresh, |row| {
+                                row.child(crate::ui::components::content_state::refresh_indicator(
+                                    "home-heading-refreshing",
+                                    crate::tr!("home.refreshing"),
+                                    cx,
+                                ))
+                            })
                             .when(!guest && !self.home.space.is_local(), |row| {
                                 row.child(self.home_mode_switch(home, mode, window, cx))
                             })
                             .child(self.home_actions(&header, cx)),
                     ),
             )
-            .when(show_refresh, |row| {
-                row.child(crate::ui::components::content_state::refresh_indicator(
-                    "home-heading-refreshing",
-                    crate::tr!("home.refreshing"),
-                    cx,
-                ))
-            })
     }
 
     pub(in crate::ui) fn home_sidebar_space_switcher(
@@ -492,6 +492,7 @@ fn header_action(
                 .tab_stop(false)
                 .cursor_default()
                 .aria_description(crate::tr!("status.unavailable"))
+                .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
         });
     variant.paint(
         control,

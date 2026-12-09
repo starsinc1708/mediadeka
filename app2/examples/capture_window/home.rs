@@ -412,7 +412,7 @@ async fn capture(
         return Ok(());
     }
     if matches!(mode, CaptureMode::Combined | CaptureMode::CombinedWide) {
-        capture_combined(window, raw, scene, output, cx)?;
+        capture_combined(window, raw, scene, output, cx).await?;
         raw.update(cx, |_, window, _| window.remove_window())?;
         return Ok(());
     }
@@ -611,7 +611,7 @@ fn move_menu_cursor(
     mix::press_enter(raw, cx)
 }
 
-fn capture_combined(
+async fn capture_combined(
     window: WindowHandle<mediadeka::MainView>,
     raw: AnyWindowHandle,
     scene: Scene,
@@ -854,7 +854,21 @@ fn capture_combined(
         .into());
     }
     activate_control(raw, "home-add-account", cx)?;
-    draw(raw, scene, None, cx)?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        draw(raw, scene, None, cx)?;
+        if window.update(cx, |view, _, _| view.home_scroll_offset_for_capture())? < -124. {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(
+                io::Error::other("Раздел подключений остался вне области просмотра.").into(),
+            );
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+    }
     draw(
         raw,
         scene,

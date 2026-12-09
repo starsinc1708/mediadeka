@@ -431,6 +431,13 @@ impl MainView {
         let panel_had_focus = self.panel_contains_focus(window, cx);
         self.set_panel_open(false, cx);
         if let Some(focus) = self.panel.return_focus.take() {
+            let focus = if focus == self.home.queue_focus
+                && (self.music_page() != Page::Home || self.player.read(cx).queue_len() == 0)
+            {
+                self.player.read(cx).queue_focus().clone()
+            } else {
+                focus
+            };
             window.focus(&focus, cx);
         } else if panel_had_focus {
             window.focus(&self.focus, cx);
