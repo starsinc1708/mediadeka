@@ -646,7 +646,11 @@ fn capture_combined(
         Some(&output.join(format!("home-{}-all.png", scene.name))),
         cx,
     )?;
-    let collapsed = mix::accessibility_tree(raw, cx)?;
+    let collapsed = accessibility(
+        raw,
+        &output.join(format!("home-{}-all.json", scene.name)),
+        cx,
+    )?;
     if node(&collapsed, TOGGLE).is_none_or(|button| {
         button["aria"]["expanded"] != false || button["aria"]["label"] != "Пространство · Все"
     }) || node(&collapsed, ALL).is_some()
@@ -669,10 +673,40 @@ fn capture_combined(
         || node(&open, "home-space-menu").is_none_or(|group| group["aria"]["role"] != "Menu")
         || node(&open, "refresh").is_none()
         || node(&open, "home-add-account").is_none()
+        || node(&open, ALL).is_none_or(|item| item["aria"]["selected"] != true)
         || node(&open, JELLYFIN).is_none()
     {
         return Err(io::Error::other("Раскрытие не показало пространства и действия.").into());
     }
+    let escape = Keystroke::parse("escape")?;
+    raw.update(cx, |_, window, cx| window.dispatch_keystroke(escape, cx))?;
+    draw(
+        raw,
+        scene,
+        Some(&output.join(format!("home-{}-sources-escape.png", scene.name))),
+        cx,
+    )?;
+    let escaped = accessibility(
+        raw,
+        &output.join(format!("home-{}-sources-escape.json", scene.name)),
+        cx,
+    )?;
+    let switcher_focused = |tree: &serde_json::Value| {
+        tree["gpui_focus"]
+            .as_str()
+            .is_some_and(|id| tree["nodes"][id]["element_id"] == "Name(\"home-space-select\")")
+    };
+    if !switcher_focused(&escaped)
+        || node(&escaped, TOGGLE).is_none_or(|button| {
+            button["aria"]["expanded"] != false || button["aria"]["label"] != "Пространство · Все"
+        })
+        || node(&escaped, "home-space-menu").is_some()
+        || window.update(cx, |view, _, _| view.combined_home_semantics_for_capture())? != all
+    {
+        return Err(io::Error::other("Escape не закрыл переключатель с возвратом фокуса.").into());
+    }
+    activate_control(raw, TOGGLE, cx)?;
+    draw(raw, scene, None, cx)?;
     move_menu_cursor(raw, "down", 3, cx)?;
     let filtered = window.update(cx, |view, _, _| view.combined_home_semantics_for_capture())?;
     if filtered["active"] != "spotify"
@@ -689,11 +723,12 @@ fn capture_combined(
         Some(&output.join(format!("home-{}-jellyfin.png", scene.name))),
         cx,
     )?;
-    let scoped = mix::accessibility_tree(raw, cx)?;
-    let toggle_focused = scoped["gpui_focus"]
-        .as_str()
-        .is_some_and(|id| scoped["nodes"][id]["element_id"] == "Name(\"home-space-select\")");
-    if !toggle_focused
+    let scoped = accessibility(
+        raw,
+        &output.join(format!("home-{}-jellyfin.json", scene.name)),
+        cx,
+    )?;
+    if !switcher_focused(&scoped)
         || node(&scoped, TOGGLE).is_none_or(|button| {
             button["aria"]["expanded"] != false
                 || !button["aria"]["label"]
