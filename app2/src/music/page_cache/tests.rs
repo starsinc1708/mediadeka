@@ -164,6 +164,7 @@ fn sign_in_failures_are_not_negative_cached() {
 
 #[test]
 fn refreshed_artist_preview_keeps_cached_discography_until_a_full_replacement() {
+    let _guard = negative_test_guard();
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path()).unwrap();
     let object =
