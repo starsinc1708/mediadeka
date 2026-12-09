@@ -28,6 +28,7 @@ use super::{
     stand::Stand,
 };
 
+const SPOTIFY_SCOPE: &str = "spotify:capture-spotify";
 const LOCAL_TRACK: &str = "Тихий вечер";
 const JUMP: &str = "library-jump-current";
 const JUMP_LABEL: &str = "К текущему треку";
@@ -189,10 +190,10 @@ async fn capture_library(
     let all = frame(view, scene, &directory, "tracks", cx)?;
     if all["tracks"] != 14
         || all["downloaded"] != 2
-        || all["counts"]["spotify"] != 4
-        || all["counts"]["yandex-music"] != 2
-        || all["counts"]["youtube-music"] != 4
-        || all["counts"]["jellyfin"] != 4
+        || all["counts"][SPOTIFY_SCOPE] != 4
+        || all["counts"]["yandex-music:capture-yandex-music"] != 2
+        || all["counts"]["youtube-music:capture-youtube-music"] != 4
+        || all["counts"]["jellyfin:capture-jellyfin"] != 4
         || all["counts"]["local"] != 2
     {
         return Err(io::Error::other(format!("Счётчики не согласованы: {all}")).into());
@@ -613,7 +614,7 @@ async fn capture_spotify_albums(
     let tiles = frame(view, scene, output, "spotify-albums-tiles", cx)?;
     if tiles["album_view"] != "tiles"
         || tiles["columns"].as_u64().unwrap_or_default() < 2
-        || tiles["counts"]["spotify"].as_u64().unwrap_or_default() == 0
+        || tiles["counts"][SPOTIFY_SCOPE].as_u64().unwrap_or_default() == 0
     {
         return Err(io::Error::other("Сетка альбомов Spotify не заполнена.").into());
     }
