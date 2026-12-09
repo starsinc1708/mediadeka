@@ -240,6 +240,7 @@ impl MainView {
         anchor: &SectionOffset,
         cx: &Context<Self>,
     ) -> Div {
+        let heading = self.settings_section_heading(index, heading_size, anchor, cx);
         div()
             .w_full()
             .min_w_0()
@@ -249,7 +250,7 @@ impl MainView {
             .flex()
             .flex_col()
             .gap(px(space::MD))
-            .child(self.settings_section_heading(index, heading_size, anchor, cx))
+            .child(self.reveal_connection_focus(SETTINGS_SECTIONS[index].0, heading))
     }
 
     fn settings_save_status(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {

@@ -364,6 +364,13 @@ impl MainView {
         };
         let active = FeedSource::active(view);
         let mut sources = FeedSource::available(view);
+        let connected = |source: &FeedSource| source == &active || sources.contains(source);
+        self.home
+            .shelf_pages
+            .retain(|(source, _), _| connected(source));
+        self.home
+            .shelf_tabs
+            .retain(|(source, _), _| connected(source));
         sources.retain(|source| source != &active);
         self.home.feeds.0.retain(|source, entry| {
             sources.contains(source)

@@ -245,6 +245,13 @@ impl MainView {
         self.sync_library_local_playlists(cx);
     }
 
+    pub(in crate::ui) fn open_local_tracks(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.show_music_page(Page::Tracks, window, cx);
+        if self.is_tracks_table() && self.music.collections.location.sources != [Scope::Local] {
+            self.change_library_filters(|location| location.sources = vec![Scope::Local], cx);
+        }
+    }
+
     pub(in crate::ui) fn space_view_ready(&self) -> bool {
         self.music.collections.space_ready
     }

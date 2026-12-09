@@ -424,7 +424,7 @@ impl MainView {
                                 .justify_center()
                                 .tooltip(guise::tooltip(crate::tr!("space.label")))
                         })
-                        .child(Icon::new(IconName::Library).pixel_size(px(18.)))
+                        .child(Icon::new(IconName::Layers).pixel_size(px(18.)))
                         .when(!compact, |control| control.child(crate::tr!("space.label"))),
                     self.glass_controls(cx),
                     Default::default(),

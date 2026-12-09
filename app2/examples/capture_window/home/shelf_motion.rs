@@ -186,6 +186,19 @@ pub(super) fn capture(
             save(raw, scene, &output, &format!("slide-{ms:03}ms"), cx)?;
         }
     }
+    if sample(view, cx)?.0 == 0 {
+        activate_control(raw, "shelf-next-0", cx)?;
+        draw(raw, scene, None, cx)?;
+    }
+    let before_back = shelf_cards(raw, cx)?;
+    activate_control(raw, "home-history", cx)?;
+    draw(raw, scene, None, cx)?;
+    activate_control(raw, "workspace-back", cx)?;
+    save(raw, scene, &output, "09-back", cx)?;
+    require(
+        sample(view, cx)? == (1, 1.) && shelf_cards(raw, cx)? == before_back,
+        "Возврат на главную должен восстановить страницу полки.",
+    )?;
     Ok(())
 }
 

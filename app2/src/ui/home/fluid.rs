@@ -186,7 +186,11 @@ impl MainView {
         div().flex().child(
             open.flex_none()
                 .on_activate(cx.listener(|view, _, window, cx| {
-                    view.show_music_page(Page::Tracks, window, cx);
+                    if view.home.space.is_local() {
+                        view.open_local_tracks(window, cx);
+                    } else {
+                        view.show_music_page(Page::Tracks, window, cx);
+                    }
                 })),
         )
     }

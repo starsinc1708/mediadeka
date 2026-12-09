@@ -1,16 +1,13 @@
 use gpui::{App, Context, Window};
 
-use crate::{
-    providers::ProviderId,
-    ui::{
-        design_system::motion::{MOTION, Slide},
-        fluid_glass::transition_motion_configured,
-    },
+use crate::ui::{
+    design_system::motion::{MOTION, Slide},
+    fluid_glass::transition_motion_configured,
 };
 
-use super::MainView;
+use super::{FeedSource, MainView};
 
-pub(super) type ShelfKey = (ProviderId, usize);
+pub(super) type ShelfKey = (FeedSource, usize);
 
 #[derive(Clone, Copy)]
 pub(super) struct ShelfTurn {
@@ -28,19 +25,19 @@ impl MainView {
 
     pub(super) fn shelf_turn_position(
         &self,
-        key: ShelfKey,
+        key: &ShelfKey,
         page_layout: (usize, usize),
         cx: &App,
     ) -> Option<f32> {
         let now = self.presentation_time();
-        let turn = self.home.shelf_turns.get(&key)?;
+        let turn = self.home.shelf_turns.get(key)?;
         (self.shelf_motion_enabled(cx) && turn.page_layout == page_layout && turn.slide.active(now))
             .then(|| turn.slide.position(now))
     }
 
     pub(super) fn turn_shelf(
         &mut self,
-        key: ShelfKey,
+        key: &ShelfKey,
         (size, count): (usize, usize),
         next: bool,
         by_pointer: bool,
@@ -50,7 +47,7 @@ impl MainView {
         let selected = self
             .home
             .shelf_pages
-            .get(&key)
+            .get(key)
             .copied()
             .unwrap_or(0)
             .min(last);
@@ -69,23 +66,40 @@ impl MainView {
         self.home
             .shelf_turns
             .retain(|_, turn| turn.slide.active(now));
-        self.home.shelf_turns.remove(&key);
+        self.home.shelf_turns.remove(key);
         if by_pointer && self.shelf_motion_enabled(cx) {
             self.home.shelf_turns.insert(
-                key,
+                key.clone(),
                 ShelfTurn {
                     slide: Slide::new(from, target as f32, now, MOTION.normal()),
                     page_layout: (size, count),
                 },
             );
         }
-        self.home.shelf_pages.insert(key, target);
+        self.home.shelf_pages.insert(key.clone(), target);
         cx.notify();
     }
 
     #[cfg(feature = "capture")]
-    pub fn home_shelf_turn_for_capture(&self, provider: ProviderId, shelf: usize) -> (usize, f32) {
-        let key = (provider, shelf);
+    pub fn home_shelf_turn_for_capture(
+        &self,
+        provider: crate::providers::ProviderId,
+        shelf: usize,
+    ) -> (usize, f32) {
+        let Some((home, _)) = self.state.home_view() else {
+            return (0, 0.);
+        };
+        let active = FeedSource::active(home);
+        let Some(source) = self
+            .home
+            .space
+            .feed()
+            .filter(|source| source.provider == provider)
+            .or_else(|| (active.provider == provider).then_some(&active))
+        else {
+            return (0, 0.);
+        };
+        let key = (source.clone(), shelf);
         let target = self.home.shelf_pages.get(&key).copied().unwrap_or(0);
         let position = self
             .home

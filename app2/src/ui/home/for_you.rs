@@ -224,7 +224,7 @@ impl MainView {
                                 },
                             ))
                         }))
-                        .child(queue_control),
+                        .when(queue_count > 0 || open, |row| row.child(queue_control)),
                 )
                 .children(recommendations)
                 .children(status)

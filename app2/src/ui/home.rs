@@ -27,6 +27,7 @@ use super::{
     workspace::Page,
 };
 use feeds::{Feed, FeedSource, Feeds};
+use shelf_motion::ShelfKey;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum HomeSpace {
@@ -132,9 +133,9 @@ impl Layout {
 }
 
 pub(super) struct HomeUi {
-    shelf_pages: BTreeMap<(ProviderId, usize), usize>,
-    shelf_turns: BTreeMap<(ProviderId, usize), shelf_motion::ShelfTurn>,
-    shelf_tabs: BTreeMap<(ProviderId, usize), usize>,
+    shelf_pages: BTreeMap<ShelfKey, usize>,
+    shelf_turns: BTreeMap<ShelfKey, shelf_motion::ShelfTurn>,
+    shelf_tabs: BTreeMap<ShelfKey, usize>,
     space: HomeSpace,
     modes: BTreeMap<HomeSpace, HomeMode>,
     space_select: Select,
@@ -197,7 +198,7 @@ impl HomeUi {
                 .with_trigger_width(184.),
             mode_select: Select::new(21, cx)
                 .with_menu_width(224.)
-                .with_trigger_width(120.),
+                .with_trigger_width(154.),
             feeds: Feeds::default(),
             resume: None,
             mix: mix::MixUi::default(),
@@ -213,10 +214,7 @@ impl HomeUi {
 
     pub(super) fn prepare_page(&mut self, page: Page) {
         self.shelf_turns.clear();
-        if page == Page::Home {
-            self.shelf_pages.clear();
-            self.shelf_tabs.clear();
-        } else {
+        if page != Page::Home {
             self.space_select.reset();
             self.mode_select.reset();
             self.resume = None;
@@ -274,6 +272,7 @@ impl MainView {
                 visible: &visible,
                 mode,
                 refreshing,
+                compact: layout.short || layout.content_width < 620.,
             },
             heading,
             window,

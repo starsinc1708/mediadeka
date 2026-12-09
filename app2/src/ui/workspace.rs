@@ -483,6 +483,14 @@ impl MainView {
         self.navigate(route, window, cx);
     }
 
+    pub(super) fn show_connections_settings(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.show_music_page(Page::Settings, window, cx);
+        if self.workspace.on_settings() {
+            self.request_workspace_focus(self.settings_sections[0].clone());
+            cx.notify();
+        }
+    }
+
     pub(super) fn navigate(&mut self, route: Route, window: &Window, cx: &mut Context<Self>) {
         if self.workspace.startup.loading {
             return;
