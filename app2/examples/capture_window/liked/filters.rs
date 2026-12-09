@@ -398,7 +398,19 @@ pub(super) async fn check(
     ] {
         require(node(&actions, id).is_some(), "Не найдена команда трека.")?;
     }
-    key(raw, "right", cx)?;
+    require(
+        active_menu_item(&actions, "library-track-next"),
+        "Первое действие с очередью должно ставить трек следующим.",
+    )?;
+    key(raw, "down", cx)?;
+    let append = accessibility(raw, &directory.join("tracks-menu-append-a11y.json"), cx)?;
+    require(
+        active_menu_item(&append, "library-track-enqueue")
+            && node(&append, "library-track-enqueue")
+                .is_some_and(|item| item["aria"]["label"] == "В конец очереди"),
+        "Добавление в конец очереди должно следовать за действием «Играть следующим».",
+    )?;
+    activate(raw, "track-playlist-action", cx)?;
     let targets = accessibility(raw, &directory.join("tracks-playlist-a11y.json"), cx)?;
     require(
         focused(&targets, "track-playlist-query"),
@@ -429,19 +441,14 @@ pub(super) async fn check(
         node(&actions, "track-playlist-action").is_some(),
         "Escape не вернул меню трека.",
     )?;
-    for _ in 0..3 {
-        key(raw, "down", cx)?;
-    }
-    key(raw, "right", cx)?;
+    activate(raw, "track-radio-action", cx)?;
     let radio = accessibility(raw, &directory.join("tracks-radio-a11y.json"), cx)?;
-    for label in ["Spotify", "Яндекс Музыка", "Mediadeka · скоро"] {
+    for label in ["Spotify", "Яндекс Музыка"] {
         require(
             radio["nodes"].as_object().is_some_and(|nodes| {
-                nodes.values().any(|node| {
-                    node["aria"]["label"]
-                        .as_str()
-                        .is_some_and(|text| text.starts_with(label))
-                })
+                nodes
+                    .values()
+                    .any(|node| node["aria"]["label"] == label && node["aria"]["disabled"] != true)
             }),
             "Не найдена площадка радио.",
         )?;
@@ -564,7 +571,7 @@ pub(super) async fn check(
     )?;
     wait_representative_playlist(view, Some(source_playlist), cx).await?;
     activate(raw, "library-track-menu-0", cx)?;
-    key(raw, "right", cx)?;
+    activate(raw, "track-playlist-action", cx)?;
     for letter in query.chars() {
         key(raw, &letter.to_string(), cx)?;
     }
