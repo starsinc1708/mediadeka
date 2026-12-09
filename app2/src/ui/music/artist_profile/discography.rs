@@ -12,7 +12,10 @@ use crate::{
     ui::{
         MainView,
         assets::provider_mark,
-        components::{Activate, button, glass_control::Tone, music::fluid_cover},
+        components::{
+            Activate, button, focus_reveal::RevealFocusedItem, glass_control::Tone,
+            music::fluid_cover,
+        },
         fluid_glass::artwork::Seed,
         playlist::navigation::Destination,
         theme::secondary,
@@ -22,7 +25,6 @@ use crate::{
 
 use super::super::{
     detail::Detail,
-    focus::RevealFocusedItem,
     heading,
     virtual_rows::{LARGE_SECTION, virtual_rows},
 };

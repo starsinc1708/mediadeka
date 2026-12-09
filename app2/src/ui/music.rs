@@ -8,7 +8,6 @@ mod collections;
 mod credits;
 pub(in crate::ui) mod detail;
 pub(super) mod detail_style;
-mod focus;
 mod object_content;
 mod prefetch;
 mod relations;
@@ -73,7 +72,7 @@ pub(super) struct MusicUi {
     artist_discography: Option<ScopedPage>,
     artist_play: Option<MusicTarget>,
     #[cfg(all(test, windows, feature = "capture"))]
-    artist_release_focus_bounds: focus::CaptureBounds,
+    artist_release_focus_bounds: components::focus_reveal::CaptureBounds,
     collections: collections::Library,
     collection_views: collections::CollectionViews,
     search: search::Search,

@@ -14,6 +14,7 @@ use crate::{
         MainView,
         components::{
             Activate, button, entity_link,
+            focus_reveal::RevealFocusedItem,
             glass_control::Tone,
             music::{card_title, fluid_cover, time_label},
             paint_section_tab, track_row,
@@ -31,7 +32,6 @@ use super::{
     PlaybackAction,
     detail::Detail,
     detail_style::{self, Ink},
-    focus::RevealFocusedItem,
     heading,
     virtual_rows::{LARGE_SECTION, virtual_rows},
 };

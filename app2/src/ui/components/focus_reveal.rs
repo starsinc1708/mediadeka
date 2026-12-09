@@ -14,13 +14,13 @@ use crate::ui::components::scrollbar::{scroll_offset, set_handle_offset};
 const FOCUS_MARGIN: f32 = 6.;
 
 #[cfg(all(test, windows, feature = "capture"))]
-pub(super) type FocusBounds = (Bounds<Pixels>, Bounds<Pixels>);
+pub(in crate::ui) type FocusBounds = (Bounds<Pixels>, Bounds<Pixels>);
 
 #[cfg(all(test, windows, feature = "capture"))]
-pub(super) type CaptureBounds = Rc<Cell<Option<FocusBounds>>>;
+pub(in crate::ui) type CaptureBounds = Rc<Cell<Option<FocusBounds>>>;
 
 #[derive(IntoElement)]
-pub(super) struct RevealFocusedItem {
+pub(in crate::ui) struct RevealFocusedItem {
     pub id: ElementId,
     pub item: AnyElement,
     pub scroll: ScrollHandle,
