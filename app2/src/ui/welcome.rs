@@ -317,22 +317,20 @@ impl MainView {
         let glass = self.glass_controls(cx);
         let contrast = self.fluid_high_contrast(cx);
         let palette = theme(cx);
+        let order = index as isize + 1;
+        let focus = self.provider_focus[index].clone().tab_index(order);
         glass
             .paint(
-                button(
-                    provider.as_str(),
-                    provider.display_name(),
-                    index as isize + 1,
-                )
-                .track_focus(&self.provider_focus[index])
-                .relative()
-                .w_full()
-                .h(m.provider_height())
-                .px(m.span(8., 12.))
-                .gap(m.span(11., 15.))
-                .rounded(px(6.))
-                .text_size(m.span(13.5, 16.5))
-                .line_height(m.span(17., 21.)),
+                button(provider.as_str(), provider.display_name(), order)
+                    .track_focus(&focus)
+                    .relative()
+                    .w_full()
+                    .h(m.provider_height())
+                    .px(m.span(8., 12.))
+                    .gap(m.span(11., 15.))
+                    .rounded(px(6.))
+                    .text_size(m.span(13.5, 16.5))
+                    .line_height(m.span(17., 21.)),
                 if selected {
                     Tone::Selected
                 } else {
