@@ -335,6 +335,19 @@ impl MainView {
         let for_you = (!local)
             .then(|| self.home_for_you(&visible, &active, home, refreshing, layout, cx))
             .flatten();
+        let pins = self.home_pins(&visible, layout, cx);
+        let has_listening = spotlight.is_some() || continuation.is_some();
+        let show_intro = !has_listening
+            && sections.is_empty()
+            && pins.is_none()
+            && for_you.is_none()
+            && !visible.iter().any(|source| {
+                self.home
+                    .feeds
+                    .get(source, &active, home, refreshing)
+                    .snapshot()
+                    .is_some_and(|snapshot| !snapshot.home.items.is_empty())
+            });
         let content = (!local).then(|| {
             if visible.len() == 1
                 && visible[0] == &active
@@ -365,8 +378,6 @@ impl MainView {
                     .into_any_element()
             }
         });
-        let show_intro = spotlight.is_none();
-        let has_listening = spotlight.is_some() || continuation.is_some();
         let listening =
             if layout.continuation_rail() && spotlight.is_some() && continuation.is_some() {
                 div()
@@ -399,7 +410,7 @@ impl MainView {
                 page.child(self.home_library_intro(layout, cx))
             })
             .children(sections)
-            .children(self.home_pins(&visible, layout, cx))
+            .children(pins)
             .children(for_you)
             .children(content)
             .into_any_element()
