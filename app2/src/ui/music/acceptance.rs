@@ -1,4 +1,8 @@
-use std::{path::Path, sync::Arc};
+use std::{
+    io::Write as _,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use gpui::{Context, Window};
 use serde_json::{Value, json};
@@ -34,6 +38,20 @@ impl MainView {
         fixture: &Path,
     ) -> std::io::Result<()> {
         artwork::seed_cover_for_capture(profile, url, fixture)
+    }
+
+    pub async fn seed_artwork_bytes_for_capture(
+        profile: PathBuf,
+        url: &'static str,
+        cover: Vec<u8>,
+    ) -> std::io::Result<()> {
+        crate::runtime::disk()
+            .spawn(move || {
+                let mut fixture = tempfile::NamedTempFile::new()?;
+                fixture.write_all(&cover)?;
+                artwork::seed_cover_for_capture(&profile, url, fixture.path())
+            })
+            .await
     }
 
     pub fn show_artist_artwork_for_capture(

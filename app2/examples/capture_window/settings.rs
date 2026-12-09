@@ -1036,14 +1036,12 @@ async fn capture_artwork_clear(
     const STATUS: &str = "settings-clear-artwork-status";
     const URL: &str = "https://i.scdn.co/image/artwork-clear-acceptance";
     let profile = PathBuf::from(env::var_os("MEDIADEKA_PROFILE_DIR").unwrap());
-    let fixture = tempfile::NamedTempFile::new()?;
     let mut cover = vec![2];
     STANDARD.decode_vec(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAEElEQVR4AQEFAPr/AP8AAP8FAAH/+lyI0QAAAABJRU5ErkJggg==",
         &mut cover,
     )?;
-    fs::write(fixture.path(), cover)?;
-    MainView::seed_artist_artwork_for_capture(&profile, URL, fixture.path())?;
+    MainView::seed_artwork_bytes_for_capture(profile.clone(), URL, cover).await?;
     let entry = profile
         .join("artwork/spotify")
         .join(format!("{:x}.cover", Sha256::digest(URL)));
