@@ -711,6 +711,38 @@ fn capture_combined(
     if reset != all {
         return Err(io::Error::other(format!("Возврат ко всем полкам: {reset}")).into());
     }
+    draw(raw, scene, None, cx)?;
+    window.update(cx, |view, _, cx| {
+        view.set_home_scroll_offset_for_capture(160., cx)
+    })?;
+    draw(raw, scene, None, cx)?;
+    let offset = window.update(cx, |view, _, _| view.home_scroll_offset_for_capture())?;
+    window.update(cx, |view, _, cx| {
+        view.publish_late_home_source_for_capture(cx)
+    })?;
+    draw(raw, scene, None, cx)?;
+    let (unchanged, at_offset) = window.update(cx, |view, _, _| {
+        (
+            view.combined_home_semantics_for_capture() == all,
+            view.home_scroll_offset_for_capture(),
+        )
+    })?;
+    if offset >= -1. || !unchanged || (at_offset - offset).abs() > 0.5 {
+        return Err(io::Error::other("Фоновая полка изменила содержимое при прокрутке.").into());
+    }
+    window.update(cx, |view, _, cx| {
+        view.set_home_scroll_offset_for_capture(0., cx)
+    })?;
+    draw(raw, scene, None, cx)?;
+    draw(raw, scene, None, cx)?;
+    let published = window.update(cx, |view, _, _| view.combined_home_semantics_for_capture())?;
+    if published["visible"].as_array().is_none_or(|sources| {
+        !sources
+            .iter()
+            .any(|source| source["provider"] == "jellyfin" && source["shelves"] == 1)
+    }) {
+        return Err(io::Error::other("Фоновая полка не применилась после возврата вверх.").into());
+    }
     window.update(cx, |view, window, cx| {
         view.show_settings_for_capture(window, cx)
     })?;

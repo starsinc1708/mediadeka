@@ -402,6 +402,7 @@ impl MainView {
             .children(self.home_pins(&visible, layout, cx))
             .children(for_you)
             .children(content)
+            .children(self.home_sources_paint_marker(cx))
             .into_any_element()
     }
 

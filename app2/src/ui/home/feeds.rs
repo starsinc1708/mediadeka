@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, sync::Arc};
 
-use gpui::{Context, Task};
+use gpui::{Context, IntoElement, Styled, Task, canvas, px};
 
 use crate::{
     providers::{ErrorKind, ProviderId},
@@ -74,9 +74,34 @@ fn retained_home_space(
 #[derive(Default)]
 pub(super) struct Feeds(BTreeMap<FeedSource, Entry>);
 
+#[derive(Default)]
 struct Entry {
     content: Option<HomeContent>,
+    deferred: Option<HomeContent>,
     job: Option<Job>,
+}
+
+impl Entry {
+    fn publish(&mut self, next: HomeContent, defer: bool) {
+        let revoked = matches!(&next, HomeContent::Empty(Issue::Provider(error)) if error.kind == ErrorKind::Revoked);
+        let previous = self.deferred.as_ref().or(self.content.as_ref());
+        let next = match next {
+            HomeContent::Empty(issue) if !revoked => match previous.and_then(snapshot) {
+                Some(snapshot) => HomeContent::Cached {
+                    snapshot: snapshot.clone(),
+                    issue,
+                },
+                None => HomeContent::Empty(issue),
+            },
+            next => next,
+        };
+        if defer && !revoked {
+            self.deferred = Some(next);
+        } else {
+            self.deferred = None;
+            self.content = Some(next);
+        }
+    }
 }
 
 struct Job {
@@ -157,7 +182,7 @@ impl Feeds {
             source,
             Entry {
                 content: Some(content),
-                job: None,
+                ..Entry::default()
             },
         );
     }
@@ -184,6 +209,77 @@ impl Feeds {
 }
 
 impl MainView {
+    fn defer_home_source_update(&self) -> bool {
+        self.music_page() == super::Page::Home
+            && self.home.space.is_all()
+            && self.scroll.offset().y < px(0.)
+    }
+
+    pub(super) fn publish_deferred_home_sources(&mut self) {
+        for entry in self.home.feeds.0.values_mut() {
+            if let Some(content) = entry.deferred.take() {
+                entry.content = Some(content);
+            }
+        }
+    }
+
+    pub(super) fn home_sources_paint_marker(
+        &self,
+        cx: &Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        if !self
+            .home
+            .feeds
+            .0
+            .values()
+            .any(|entry| entry.deferred.is_some())
+        {
+            return None;
+        }
+        let view = cx.weak_entity();
+        let scroll = self.scroll.clone();
+        Some(
+            canvas(
+                |_, _, _| (),
+                move |_, (), window, cx| {
+                    if scroll.offset().y >= px(0.) {
+                        window.defer(cx, move |_, cx| {
+                            let _ = view.update(cx, |view, cx| {
+                                if view.music_page() == super::Page::Home
+                                    && !view.defer_home_source_update()
+                                {
+                                    view.publish_deferred_home_sources();
+                                    cx.notify();
+                                }
+                            });
+                        });
+                    }
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size(px(1.)),
+        )
+    }
+
+    #[cfg(feature = "capture")]
+    pub(super) fn publish_home_source_for_capture(
+        &mut self,
+        source: FeedSource,
+        content: HomeContent,
+        cx: &mut Context<Self>,
+    ) {
+        let defer = self.defer_home_source_update();
+        self.home
+            .feeds
+            .0
+            .entry(source)
+            .or_default()
+            .publish(content, defer);
+        cx.notify();
+    }
+
     pub(in crate::ui) fn apply_connection_checks(
         &mut self,
         checks: Vec<ConnectionCheck>,
@@ -228,10 +324,15 @@ impl MainView {
                     }
                 } else if let Some(entry) = self.home.feeds.0.get_mut(&source)
                     && entry.job.is_none()
-                    && let Some(content) = &mut entry.content
-                    && content.connection_problem(error)
                 {
-                    cx.notify();
+                    if error.kind == ErrorKind::Revoked {
+                        entry.deferred = None;
+                    }
+                    if let Some(content) = entry.deferred.as_mut().or(entry.content.as_mut())
+                        && content.connection_problem(error)
+                    {
+                        cx.notify();
+                    }
                 }
             } else if self
                 .home
@@ -306,10 +407,7 @@ impl MainView {
         update_active: bool,
         cx: &mut Context<Self>,
     ) {
-        let entry = self.home.feeds.0.entry(source.clone()).or_insert(Entry {
-            content: Some(HomeContent::Loading),
-            job: None,
-        });
+        let entry = self.home.feeds.0.entry(source.clone()).or_default();
         if entry.job.is_some() {
             return;
         }
@@ -321,12 +419,13 @@ impl MainView {
             let (sender, receiver) = async_channel::bounded(1);
             let cached_request = work.clone();
             let result = if let Some(profile) = query.profile.clone() {
-                cx.background_executor().spawn(crate::state::refresh_connected_feed(
-                    (*cached_request).clone(),
-                    (!update_active).then_some(sender),
-                    query.provider,
-                    profile,
-                ))
+                cx.background_executor()
+                    .spawn(crate::state::refresh_connected_feed(
+                        (*cached_request).clone(),
+                        (!update_active).then_some(sender),
+                        query.provider,
+                        profile,
+                    ))
             } else {
                 cx.background_executor().spawn(async move {
                     crate::state::refresh_guest_feed((*cached_request).clone(), sender)
@@ -336,10 +435,12 @@ impl MainView {
             };
             if let Ok(snapshot) = receiver.recv().await {
                 let _ = view.update(cx, |view, cx| {
+                    let defer = view.defer_home_source_update();
                     if let Some(entry) = view.home.feeds.entry_for(&source, &work)
                         && matches!(entry.content, Some(HomeContent::Loading))
+                        && entry.deferred.is_none()
                     {
-                        entry.content = Some(HomeContent::Fresh(snapshot));
+                        entry.publish(HomeContent::Fresh(snapshot), defer);
                         cx.notify();
                     }
                 });
@@ -351,7 +452,9 @@ impl MainView {
                         view.home.feeds.0.remove(&source);
                         if let (Ok(HomeSourceOutcome::Content(content)), Some(profile)) =
                             (result, source.profile.as_deref())
-                            && view.state.replace_connection_feed(source.provider, profile, content)
+                            && view
+                                .state
+                                .replace_connection_feed(source.provider, profile, content)
                         {
                             cx.notify();
                         }
@@ -361,7 +464,11 @@ impl MainView {
                 let next = match result {
                     Ok(HomeSourceOutcome::Content(content)) => content,
                     Ok(HomeSourceOutcome::Obsolete { still_connected }) => {
-                        if let Some(reschedule) = view.home.feeds.finish_obsolete(&source, &work, still_connected) {
+                        if let Some(reschedule) =
+                            view.home
+                                .feeds
+                                .finish_obsolete(&source, &work, still_connected)
+                        {
                             if reschedule {
                                 view.sync_home_sources(cx);
                             }
@@ -371,22 +478,9 @@ impl MainView {
                     }
                     Err(issue) => HomeContent::Empty(issue),
                 };
+                let defer = view.defer_home_source_update();
                 if let Some(entry) = view.home.feeds.entry_for(&source, &work) {
-                    entry.content = Some(match (
-                        next,
-                        entry.content.take(),
-                    ) {
-                        (HomeContent::Empty(issue), before)
-                            if !matches!(&issue, Issue::Provider(error) if error.kind == ErrorKind::Revoked) => match before {
-                            Some(HomeContent::Fresh(snapshot)
-                            | HomeContent::Cached { snapshot, .. }
-                            | HomeContent::Partial { snapshot, .. }) => {
-                                HomeContent::Cached { snapshot, issue }
-                            }
-                            _ => HomeContent::Empty(issue),
-                        },
-                        (content, _) => content,
-                    });
+                    entry.publish(next, defer);
                     entry.job = None;
                     cx.notify();
                 }
@@ -409,13 +503,20 @@ impl Feeds {
     ) -> Option<bool> {
         let entry = self.entry_for(source, request)?;
         entry.job = None;
-        if entry.content.as_ref().and_then(snapshot).is_some() {
+        if !still_connected {
+            entry.content = None;
+            entry.deferred = None;
+        } else if entry
+            .deferred
+            .as_ref()
+            .or(entry.content.as_ref())
+            .and_then(snapshot)
+            .is_some()
+        {
             return Some(false);
         }
         if still_connected {
             self.0.remove(source);
-        } else {
-            entry.content = None;
         }
         Some(still_connected)
     }
@@ -489,6 +590,7 @@ mod tests {
             Entry {
                 content: Some(HomeContent::Loading),
                 job: Some(job(&first)),
+                ..Entry::default()
             },
         );
         assert_eq!(feeds.finish_obsolete(&source, &replacement, true), None);
@@ -501,6 +603,7 @@ mod tests {
             Entry {
                 content: Some(HomeContent::Loading),
                 job: Some(job(&replacement)),
+                ..Entry::default()
             },
         );
         assert_eq!(feeds.finish_obsolete(&source, &first, true), None);
@@ -522,6 +625,7 @@ mod tests {
             Entry {
                 content: Some(HomeContent::Fresh(snapshot.clone())),
                 job: Some(job(&shown)),
+                ..Entry::default()
             },
         );
         assert_eq!(feeds.finish_obsolete(&source, &shown, true), Some(false));
@@ -530,5 +634,35 @@ mod tests {
             Some(&snapshot)
         );
         assert!(feeds.0[&source].job.is_none());
+    }
+
+    #[test]
+    fn late_feed_waits_for_publication_and_revocation_discards_it() {
+        let snapshot = Snapshot::received(crate::providers::Home {
+            title: "Late feed".into(),
+            items: Vec::new(),
+            sections: Vec::new(),
+        });
+        let network = Issue::Provider(crate::providers::ProviderError {
+            kind: ErrorKind::Network,
+            message: String::new(),
+        });
+        let revoked = Issue::Provider(crate::providers::ProviderError {
+            kind: ErrorKind::Revoked,
+            message: String::new(),
+        });
+        let mut entry = Entry {
+            content: Some(HomeContent::Loading),
+            ..Entry::default()
+        };
+        entry.publish(HomeContent::Fresh(snapshot.clone()), true);
+        entry.publish(HomeContent::Empty(network), true);
+        assert!(matches!(entry.content, Some(HomeContent::Loading)));
+        assert!(
+            matches!(entry.deferred, Some(HomeContent::Cached { snapshot: ref cached, .. }) if cached == &snapshot)
+        );
+        entry.publish(HomeContent::Empty(revoked), true);
+        assert!(entry.deferred.is_none());
+        assert!(matches!(entry.content, Some(HomeContent::Empty(_))));
     }
 }
