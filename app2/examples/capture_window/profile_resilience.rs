@@ -11,7 +11,7 @@ use std::{
 use gpui::{
     AnyWindowHandle, AsyncApp, InputEvent as _, KeyUpEvent, Keystroke, QuitMode, WindowHandle,
 };
-use mediadeka::{CaptureLayout, MainView};
+use mediadeka::{CaptureLayout, MainView, providers::ProviderId};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
@@ -129,17 +129,35 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
     stand.release(usize::MAX);
     let loopback = Arc::clone(&stand);
     let stages = output.clone();
-    with_window(move |view, mut cx| async move {
+    let exercise_result = with_window(move |view, mut cx| async move {
         exercise(view, &mut cx, &stages, &loopback, playlist, folder, &disk).await
-    })?;
-    let checkpoint = integrity(profile.path())?;
-    write(&output, "sqlite-after-close", &checkpoint)?;
+    })
+    .and_then(|()| restart(&output, profile.path(), &stand));
+    let server = stand.server();
+    let cleanup = MainView::clean_resilience_accounts_for_capture(
+        profile.path(),
+        &[
+            (ProviderId::Jellyfin, format!("{server}#{ALPHA}")),
+            (ProviderId::Jellyfin, format!("{server}#{BETA}")),
+            (ProviderId::OpenSubsonic, format!("{server}#sonic")),
+        ],
+    )
+    .and_then(|()| verify_fixture_cleanup(&output, profile.path()));
+    if let Err(error) = &cleanup {
+        eprintln!("Profile resilience fixture cleanup: {error}");
+    }
+    exercise_result.and(cleanup)
+}
+
+fn restart(output: &Path, profile: &Path, stand: &Stand) -> gpui::Result<()> {
+    let checkpoint = integrity(profile)?;
+    write(output, "sqlite-after-close", &checkpoint)?;
     stand.release(usize::MAX);
     let restarted = Command::new(env::current_exe()?)
         .arg("--profile-resilience")
-        .arg(&output)
+        .arg(output)
         .arg("reopen")
-        .arg(profile.path())
+        .arg(profile)
         .output()?;
     fs::write(output.join("restart.stdout.log"), restarted.stdout)?;
     fs::write(output.join("restart.stderr.log"), restarted.stderr)?;
@@ -148,7 +166,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
         "Separate restarted process failed",
         &json!({ "exit": restarted.status.code() }),
     )?;
-    write(&output, "sqlite-after-restart", &integrity(profile.path())?)?;
+    write(output, "sqlite-after-restart", &integrity(profile)?)?;
     Ok(())
 }
 
@@ -702,6 +720,27 @@ fn integrity(profile: &Path) -> gpui::Result<Value> {
         &summary,
     )?;
     Ok(summary)
+}
+
+fn verify_fixture_cleanup(output: &Path, profile: &Path) -> gpui::Result<()> {
+    let database = Connection::open_with_flags(
+        profile.join("mediadeka.sqlite3"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let remaining: i64 = database.query_row(
+        "SELECT (SELECT COUNT(*) FROM account_source) +
+                (SELECT COUNT(*) FROM credential_cleanup) +
+                (SELECT COUNT(*) FROM credential_staging)",
+        [],
+        |row| row.get(0),
+    )?;
+    let summary = json!({ "remaining_account_and_credential_references": remaining });
+    write(output, "fixture-cleanup", &summary)?;
+    require(
+        remaining == 0,
+        "Synthetic account cleanup was incomplete",
+        &summary,
+    )
 }
 
 fn write(output: &Path, name: &str, state: &Value) -> gpui::Result<()> {

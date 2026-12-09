@@ -83,6 +83,27 @@ impl MainView {
         self.run(Intent::Disconnect(ProviderId::Jellyfin), cx);
     }
 
+    pub fn clean_resilience_accounts_for_capture(
+        root: &Path,
+        accounts: &[(ProviderId, String)],
+    ) -> gpui::Result<()> {
+        if !root.join("profile-resilience-fixture").is_file() {
+            return Err(io::Error::other("Missing isolated resilience profile").into());
+        }
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| -> gpui::Result<()> {
+                    let store = Store::open(root)?;
+                    for (provider, id) in accounts {
+                        store.disconnect_account(*provider, id, || Some(()))?;
+                    }
+                    Ok(())
+                })
+                .join()
+                .map_err(|_| io::Error::other("Resilience credential cleanup failed"))?
+        })
+    }
+
     pub fn resilience_state_for_capture(&self, cx: &gpui::App) -> Value {
         let player = self.player.read(cx);
         let home = self.state.home_view();
