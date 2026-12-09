@@ -167,10 +167,10 @@ impl HeroSize {
     pub(in crate::ui) fn fluid(width: f32, compact: bool, portrait: bool) -> Self {
         if compact {
             return Self {
-                cover: if portrait { 96. } else { 100. },
+                cover: if portrait { 88. } else { 100. },
                 title: text::PAGE_TITLE_COMPACT,
                 gap: space::LG,
-                vertical_inset: space::SM,
+                vertical_inset: if portrait { space::XS } else { space::SM },
             };
         }
 

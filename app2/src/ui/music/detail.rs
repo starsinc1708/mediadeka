@@ -482,7 +482,13 @@ impl MainView {
         let ink = detail_style::Ink::new(true, high_contrast);
         let compact = compact || short;
         let glass_compact = compact;
-        content = content.when(glass_compact, |content| content.gap(px(8.)));
+        content = content.when(glass_compact, |content| {
+            content.gap(px(if kind == ObjectKind::Artist {
+                tokens::space::XS
+            } else {
+                tokens::space::SM
+            }))
+        });
         let page = detail.data.as_ref().map(|data| data.page.as_ref());
         let recording = (kind == ObjectKind::Track).then_some(page).flatten();
         let playing_recording = recording.is_some()
