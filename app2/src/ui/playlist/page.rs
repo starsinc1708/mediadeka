@@ -539,15 +539,43 @@ impl MainView {
                     },
                 )
                 .when_some(open.refresh_error.as_ref(), |intro, error| {
-                    intro.child(self.playlist_error(
-                        "playlist-refresh-error",
-                        "playlist-refresh-retry",
-                        &open.target.key,
-                        error,
-                        cx,
-                    ))
+                    intro.child(self.playlist_refresh_failure(open, error, cx))
                 }),
         }
+    }
+
+    fn playlist_refresh_failure(
+        &self,
+        open: &OpenPlaylist,
+        error: &SourceFailure,
+        cx: &Context<Self>,
+    ) -> Div {
+        let status_id = "playlist-refresh-error";
+        let button_id = "playlist-refresh-retry";
+        let key = &open.target.key;
+        if open
+            .playlist()
+            .is_none_or(|playlist| playlist.tracks.is_empty())
+        {
+            return self.playlist_error(status_id, button_id, key, error, cx);
+        }
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                status_label(status_id, error.message.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .tooltip(guise::tooltip(error.message.clone())),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .child(self.playlist_error_action(button_id, key, error, cx)),
+            )
     }
 
     fn playlist_error(
@@ -558,6 +586,17 @@ impl MainView {
         error: &SourceFailure,
         cx: &Context<Self>,
     ) -> Div {
+        let action = self.playlist_error_action(button_id, key, error, cx);
+        div().child(error_state(status_id, error.message.clone(), None, cx).child(action))
+    }
+
+    fn playlist_error_action(
+        &self,
+        button_id: &'static str,
+        key: &PlaylistKey,
+        error: &SourceFailure,
+        cx: &Context<Self>,
+    ) -> Button {
         let action = if let Some(provider) = key.provider().filter(|_| error.needs_sign_in) {
             self.provider_recovery_action("playlist-connect", provider, 34, cx)
                 .variant(Variant::Light)
@@ -568,8 +607,6 @@ impl MainView {
                 .tab_order(34)
                 .on_click(cx.listener(|view, _, _, cx| view.refresh_playlist(cx)))
         };
-        let action =
-            ControlVariant::TextAction.text_button(action.size(Size::Xs), self.glass_controls(cx));
-        div().child(error_state(status_id, error.message.clone(), None, cx).child(action))
+        ControlVariant::TextAction.text_button(action.size(Size::Xs), self.glass_controls(cx))
     }
 }
