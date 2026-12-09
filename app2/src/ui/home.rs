@@ -297,7 +297,6 @@ impl MainView {
                     ))
                 })
                 .children(for_you)
-                .children(self.home_sources_paint_marker(cx))
                 .into_any_element();
         }
         if mode == HomeMode::Service {
@@ -403,7 +402,6 @@ impl MainView {
             .children(self.home_pins(&visible, layout, cx))
             .children(for_you)
             .children(content)
-            .children(self.home_sources_paint_marker(cx))
             .into_any_element()
     }
 

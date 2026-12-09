@@ -741,20 +741,32 @@ fn capture_combined(
     if offset >= -1. || !old_shelves(&staged) || (at_offset - offset).abs() > 0.5 {
         return Err(io::Error::other("Фоновая полка изменила содержимое при прокрутке.").into());
     }
-    window.update(cx, |view, _, cx| {
-        view.set_home_scroll_offset_for_capture(0., cx)
+    let position = window.update(cx, |view, _, _| {
+        view.home_scroll_bounds_for_capture().center()
+    })?;
+    raw.update(cx, |_, window, cx| {
+        window.dispatch_event(wheel_event(position, 400.), cx);
     })?;
     draw(raw, scene, None, cx)?;
-    draw(raw, scene, None, cx)?;
-    let published = window.update(cx, |view, _, _| view.combined_home_semantics_for_capture())?;
-    if published["visible"].as_array().is_none_or(|sources| {
-        ["jellyfin", "spotify"].into_iter().any(|provider| {
-            !sources
-                .iter()
-                .any(|source| source["provider"] == provider && source["shelves"] == 1)
+    let (published, top) = window.update(cx, |view, _, _| {
+        (
+            view.combined_home_semantics_for_capture(),
+            view.home_scroll_offset_for_capture(),
+        )
+    })?;
+    if top.abs() > 0.5
+        || published["visible"].as_array().is_none_or(|sources| {
+            ["jellyfin", "spotify"].into_iter().any(|provider| {
+                !sources
+                    .iter()
+                    .any(|source| source["provider"] == provider && source["shelves"] == 1)
+            })
         })
-    }) {
-        return Err(io::Error::other("Фоновая полка не применилась после возврата вверх.").into());
+    {
+        return Err(io::Error::other(format!(
+            "Фоновая полка не применилась после возврата вверх. Смещение {top}, полки {published}."
+        ))
+        .into());
     }
     window.update(cx, |view, window, cx| {
         view.show_settings_for_capture(window, cx)

@@ -739,6 +739,16 @@ impl MainView {
         }
     }
 
+    pub(super) fn settle_home_source_updates(&mut self, window: &Window) {
+        if self.music_page() == Page::Home
+            && self.workspace.pending_scroll.is_none()
+            && self.scroll.offset().y >= Pixels::ZERO
+            && !self.panel_replaces_page(window)
+        {
+            self.publish_deferred_home_sources();
+        }
+    }
+
     /// Apply a restored scroll position once the page that owns it has data.
     pub(super) fn settle_pending_scroll(&mut self, window: &Window, cx: &Context<Self>) {
         let Some(offset) = self.workspace.pending_scroll else {

@@ -1131,6 +1131,7 @@ impl Render for MainView {
         }
         self.prepare_panel_geometry(window, cx);
         self.settle_pending_scroll(window, cx);
+        self.settle_home_source_updates(window);
         self.prepare_library_view(window);
         self.request_library_window(cx);
         let startup = matches!(self.state.screen(), Screen::Pending(Intent::Startup));

@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, sync::Arc};
 
-use gpui::{Context, IntoElement, Styled, Task, canvas, px};
+use gpui::{Context, Task, px};
 
 use crate::{
     providers::{ErrorKind, ProviderId},
@@ -219,12 +219,20 @@ impl MainView {
             && self.scroll.offset().y < px(0.)
     }
 
-    pub(super) fn publish_deferred_home_sources(&mut self) -> bool {
+    pub(in crate::ui) fn publish_deferred_home_sources(&mut self) {
+        if !self
+            .home
+            .feeds
+            .0
+            .values()
+            .any(|entry| entry.deferred.is_some())
+        {
+            return;
+        }
         let Some((home, busy)) = self.state.home_view() else {
-            return false;
+            return;
         };
         let active = FeedSource::active(home);
-        let mut published = false;
         self.home.feeds.0.retain(|source, entry| {
             if source == &active {
                 if busy {
@@ -233,59 +241,16 @@ impl MainView {
                 if let Some(content) = entry.deferred.take()
                     && let Some(profile) = source.profile.as_deref()
                 {
-                    published |=
-                        self.state
-                            .replace_connection_feed(source.provider, profile, content);
+                    self.state
+                        .replace_connection_feed(source.provider, profile, content);
                 }
                 return entry.job.is_some();
             }
             if let Some(content) = entry.deferred.take() {
                 entry.content = Some(content);
-                published = true;
             }
             true
         });
-        published
-    }
-
-    pub(super) fn home_sources_paint_marker(
-        &self,
-        cx: &Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        if !self
-            .home
-            .feeds
-            .0
-            .values()
-            .any(|entry| entry.deferred.is_some())
-        {
-            return None;
-        }
-        let view = cx.weak_entity();
-        let scroll = self.scroll.clone();
-        Some(
-            canvas(
-                |_, _, _| (),
-                move |_, (), window, cx| {
-                    if scroll.offset().y >= px(0.) {
-                        window.defer(cx, move |_, cx| {
-                            let _ = view.update(cx, |view, cx| {
-                                if view.music_page() == super::Page::Home
-                                    && !view.defer_home_source_update()
-                                    && view.publish_deferred_home_sources()
-                                {
-                                    cx.notify();
-                                }
-                            });
-                        });
-                    }
-                },
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size(px(1.)),
-        )
     }
 
     #[cfg(feature = "capture")]
