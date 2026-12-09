@@ -677,6 +677,7 @@ mod tests {
         let mut context = TestAppContext::single();
         let window = context.open_window(size(px(800.), px(400.)), |window, cx| {
             crate::ui::theme::install(cx);
+            cx.bind_keys([gpui::KeyBinding::new("tab", crate::ui::Tab, None)]);
             MainView::new(window, cx, false, Some(true), Appearance::default())
         });
         window
@@ -714,6 +715,7 @@ mod tests {
         assert!(playlist_offset > px(0.));
         visual.simulate_keystrokes("tab");
         context.run_until_parked();
+        assert!(visible(&mut visual, "home-accounts"));
         let accounts_offset = window
             .update(&mut context, |view, _, _| {
                 scroll_offset(&view.workspace.nav_scroll)
