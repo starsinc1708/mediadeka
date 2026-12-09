@@ -84,6 +84,9 @@ struct Entry {
 impl Entry {
     fn publish(&mut self, next: HomeContent, defer: bool) {
         let revoked = matches!(&next, HomeContent::Empty(Issue::Provider(error)) if error.kind == ErrorKind::Revoked);
+        if revoked {
+            self.job = None;
+        }
         let previous = self.deferred.as_ref().or(self.content.as_ref());
         let next = match next {
             HomeContent::Empty(issue) if !revoked => match previous.and_then(snapshot) {
@@ -355,13 +358,12 @@ impl MainView {
                     ) {
                         cx.notify();
                     }
-                } else if let Some(entry) = self.home.feeds.0.get_mut(&source)
-                    && entry.job.is_none()
-                {
+                } else if let Some(entry) = self.home.feeds.0.get_mut(&source) {
                     if error.kind == ErrorKind::Revoked {
-                        entry.deferred = None;
-                    }
-                    if let Some(content) = entry.deferred.as_mut().or(entry.content.as_mut())
+                        entry.publish(HomeContent::Empty(Issue::Provider(error)), false);
+                        cx.notify();
+                    } else if entry.job.is_none()
+                        && let Some(content) = entry.deferred.as_mut().or(entry.content.as_mut())
                         && content.connection_problem(error)
                     {
                         cx.notify();
@@ -700,7 +702,11 @@ mod tests {
         });
         let mut entry = Entry {
             content: Some(HomeContent::Loading),
-            ..Entry::default()
+            deferred: None,
+            job: Some(Job {
+                request: Arc::new(HomeSourceRequest::default()),
+                _task: Task::ready(()),
+            }),
         };
         entry.publish(HomeContent::Fresh(snapshot.clone()), true);
         entry.publish(HomeContent::Empty(network), true);
@@ -711,5 +717,6 @@ mod tests {
         entry.publish(HomeContent::Empty(revoked), true);
         assert!(entry.deferred.is_none());
         assert!(matches!(entry.content, Some(HomeContent::Empty(_))));
+        assert!(entry.job.is_none());
     }
 }
