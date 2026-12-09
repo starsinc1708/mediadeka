@@ -273,9 +273,14 @@ impl MainView {
             if self.history.needs_load() {
                 self.load_history(cx);
             }
-            for source in sources {
-                if !self.home.feeds.0.contains_key(&source) {
-                    self.request_home_source(source, HomeSourceRequest::for_startup(), false, cx);
+            for source in self.home_visible_sources(&sources) {
+                if !self.home.feeds.0.contains_key(source) {
+                    self.request_home_source(
+                        source.clone(),
+                        HomeSourceRequest::for_startup(),
+                        false,
+                        cx,
+                    );
                 }
             }
         }

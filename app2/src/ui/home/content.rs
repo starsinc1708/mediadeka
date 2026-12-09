@@ -99,12 +99,7 @@ impl MainView {
         layout: Layout,
         cx: &Context<Self>,
     ) -> Div {
-        feeds.sort_by_key(|(source, feed)| {
-            (
-                std::cmp::Reverse(feed.snapshot().map(|snapshot| snapshot.received_at_ms)),
-                source.provider,
-            )
-        });
+        feeds.sort_unstable_by_key(|(source, _)| (source.provider, source.profile));
         let has_content = feeds.iter().any(|(_, feed)| {
             feed.snapshot()
                 .is_some_and(|snapshot| !snapshot.home.items.is_empty())

@@ -403,6 +403,7 @@ impl MainView {
         self.home.mix.clear();
         self.stop_workspace_scrolling();
         self.reset_scroll();
+        self.sync_home_sources(cx);
         cx.notify();
     }
 
