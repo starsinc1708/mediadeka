@@ -169,14 +169,7 @@ pub(crate) fn request_until(
     deadline: Instant,
     request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
 ) -> Result<Response<Body>, ProviderError> {
-    retry::send_until(
-        budget::provider(provider),
-        provider.display_name(),
-        cancelled,
-        idempotency,
-        Some(deadline),
-        request,
-    )
+    retry::send_provider_until(provider, cancelled, idempotency, Some(deadline), request)
 }
 
 pub(super) fn request_checked(
@@ -188,6 +181,7 @@ pub(super) fn request_checked(
     retry::send_checked_until(
         budget::provider(provider),
         provider.display_name(),
+        Some(telemetry::diagnostics::provider_endpoint(provider)),
         Some(cancelled),
         Idempotency::Idempotent,
         None,
@@ -755,7 +749,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|event| event["action_id"].is_u64())
+            .filter(|event| event["action_id"] == action.id())
             .collect();
         assert_eq!(
             events

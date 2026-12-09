@@ -1417,6 +1417,8 @@
   "settings.netdiag.help": "Record network activity for 15 minutes. The report stays in memory for up to one hour.",
   "settings.netdiag.active": "Recording network activity locally for up to 15 minutes.",
   "settings.netdiag.start": "Start recording",
+  "settings.netdiag.restart": "Start new recording",
+  "settings.netdiag.ready": "You can export this report or replace it with a new recording.",
   "settings.netdiag.stop": "Stop recording",
   "settings.netdiag.clear": "Clear report",
   "settings.netdiag.export": "Export report",

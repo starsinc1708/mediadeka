@@ -1,3 +1,8 @@
+use std::{
+    io::{self, Write as _},
+    path::Path,
+};
+
 use gpui::{Context, Div, Global, Task, div, prelude::*, px};
 use guise::{Button, Variant};
 
@@ -36,6 +41,11 @@ pub(super) fn section(interactive: bool, glass: Material, cx: &Context<MainView>
             crate::tr!("settings.netdiag.stop"),
             crate::tr!("settings.netdiag.active"),
         )
+    } else if report {
+        (
+            crate::tr!("settings.netdiag.restart"),
+            crate::tr!("settings.netdiag.ready"),
+        )
     } else {
         (
             crate::tr!("settings.netdiag.start"),
@@ -55,44 +65,43 @@ pub(super) fn section(interactive: bool, glass: Material, cx: &Context<MainView>
                 .items_center()
                 .gap(px(space::SM))
                 .child(
-                    action(
-                        "settings-netdiag-toggle",
-                        toggle,
-                        724,
-                        !exporting && (recording || !report),
-                    )
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        if recording {
-                            diagnostics::stop();
-                        } else {
-                            diagnostics::start();
-                            watch_expiration(cx);
-                        }
-                        cx.notify();
-                    })),
+                    action("settings-netdiag-toggle", toggle, 724, !exporting).on_click(
+                        cx.listener(move |_, _, _, cx| {
+                            if recording {
+                                diagnostics::stop();
+                            } else {
+                                diagnostics::start();
+                                cx.set_global(Export::default());
+                                watch_expiration(cx);
+                            }
+                            cx.notify();
+                        }),
+                    ),
                 )
-                .child(
-                    action(
-                        "settings-netdiag-export",
-                        crate::tr!("settings.netdiag.export"),
-                        725,
-                        report && !exporting,
+                .when(report && !exporting, |row| {
+                    row.child(
+                        action(
+                            "settings-netdiag-export",
+                            crate::tr!("settings.netdiag.export"),
+                            725,
+                            true,
+                        )
+                        .on_click(cx.listener(|_, _, _, cx| export_report(cx))),
                     )
-                    .on_click(cx.listener(|_, _, _, cx| export_report(cx))),
-                )
-                .child(
-                    action(
-                        "settings-netdiag-clear",
-                        crate::tr!("settings.netdiag.clear"),
-                        726,
-                        report && !exporting,
+                    .child(
+                        action(
+                            "settings-netdiag-clear",
+                            crate::tr!("settings.netdiag.clear"),
+                            726,
+                            true,
+                        )
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            diagnostics::clear();
+                            cx.set_global(Export::default());
+                            cx.notify();
+                        })),
                     )
-                    .on_click(cx.listener(|_, _, _, cx| {
-                        diagnostics::clear();
-                        cx.set_global(Export::default());
-                        cx.notify();
-                    })),
-                ),
+                }),
         )
         .when_some(export_result, |column, saved| {
             let hint = if saved {
@@ -125,10 +134,7 @@ fn export_report(cx: &mut Context<MainView>) {
         let result = match prompt.await {
             Ok(Ok(Some(path))) => {
                 let saved = crate::runtime::disk()
-                    .spawn(move || {
-                        diagnostics::report()
-                            .is_some_and(|report| std::fs::write(path, report).is_ok())
-                    })
+                    .spawn(move || save_report(&path).is_ok())
                     .await;
                 Some(saved)
             }
@@ -145,4 +151,16 @@ fn export_report(cx: &mut Context<MainView>) {
         result: None,
     });
     cx.notify();
+}
+
+fn save_report(path: &Path) -> io::Result<()> {
+    let report = diagnostics::report().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    temporary.write_all(&report)?;
+    temporary.as_file().sync_all()?;
+    temporary.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }

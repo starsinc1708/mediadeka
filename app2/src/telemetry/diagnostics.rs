@@ -47,6 +47,7 @@ struct Event {
     elapsed_us: u64,
     correlation_id: u64,
     action_id: Option<u64>,
+    flight_id: Option<u64>,
     duration_us: u64,
     #[serde(flatten)]
     endpoint: Endpoint,
@@ -148,6 +149,11 @@ pub(crate) struct Action {
 }
 
 impl Action {
+    #[cfg(test)]
+    pub(crate) fn id(self) -> u64 {
+        self.id
+    }
+
     pub(crate) fn page(provider: super::ProviderId, operation: &'static str) -> Option<Self> {
         let generation = GENERATION.load(Ordering::Relaxed);
         (generation != 0).then(|| Self {
@@ -202,6 +208,19 @@ pub(crate) const fn spotify_web(operation: &'static str) -> Endpoint {
     endpoint("spotify", "spotify_web_api", operation, "redacted")
 }
 
+pub(crate) fn provider_endpoint(provider: super::ProviderId) -> Endpoint {
+    endpoint(provider_name(provider), "ureq", "other", "redacted")
+}
+
+pub(crate) const fn yandex_likes() -> Endpoint {
+    endpoint(
+        "yandex",
+        "local",
+        "library_tracks",
+        "/users/{id}/likes/tracks",
+    )
+}
+
 const fn endpoint(
     provider: &'static str,
     transport: &'static str,
@@ -234,6 +253,10 @@ fn spotify_endpoint(mut parts: std::str::Split<'_, char>) -> Endpoint {
         (Some("tracks"), None, _) => ("track_batch", "/v1/tracks"),
         (Some("tracks"), _, _) => ("track", "/v1/tracks/{id}"),
         (Some("me"), Some("tracks"), Some("contains")) => ("check_likes", "/v1/me/tracks/contains"),
+        (Some("me"), Some("library"), Some("contains")) => {
+            ("check_likes", "/v1/me/library/contains")
+        }
+        (Some("me"), Some("library"), None) => ("like_write", "/v1/me/library"),
         (Some("me"), Some("tracks"), _) => ("library_tracks", "/v1/me/tracks"),
         (Some("me"), Some("playlists"), _) => ("library_playlists", "/v1/me/playlists"),
         (Some("me"), None, _) => ("profile", "/v1/me"),
@@ -251,6 +274,9 @@ fn yandex_endpoint(mut parts: std::str::Split<'_, char>) -> Endpoint {
         (Some("tracks"), Some(_), None, _) => ("track", "/tracks/{id}"),
         (Some("albums"), Some(_), Some("with-tracks"), _) => ("album", "/albums/{id}/with-tracks"),
         (Some("artists"), Some(_), Some("brief-info"), _) => ("artist", "/artists/{id}/brief-info"),
+        (Some("artists"), Some(_), Some("direct-albums"), _) => {
+            ("artist_albums", "/artists/{id}/direct-albums")
+        }
         (Some("users"), Some(_), Some("likes"), Some("tracks")) => {
             ("library_tracks", "/users/{id}/likes/tracks")
         }
@@ -369,6 +395,40 @@ pub(crate) struct Trace {
     event: Event,
 }
 
+pub(crate) struct PendingHttp(Option<Trace>);
+
+impl PendingHttp {
+    pub(crate) fn new(parent: Option<&Trace>, retry_count: u8) -> Self {
+        Self(parent.map(|parent| {
+            let mut trace = Trace::new(
+                parent.generation,
+                parent.event.endpoint,
+                None,
+                Instant::now(),
+            );
+            trace.event.correlation_id = parent.event.correlation_id;
+            trace.event.action_id = parent.event.action_id;
+            trace.event.priority = parent.event.priority;
+            trace.event.retry_count = retry_count;
+            trace.event.reason = parent.event.reason;
+            trace
+        }))
+    }
+
+    pub(crate) fn finish(mut self) -> Option<Trace> {
+        self.0.take()
+    }
+}
+
+impl Drop for PendingHttp {
+    fn drop(&mut self) {
+        if let Some(mut trace) = self.0.take() {
+            trace.event.error = Some("cancelled_or_timed_out");
+            trace.record("http_incomplete");
+        }
+    }
+}
+
 impl Trace {
     fn new(
         generation: u64,
@@ -391,6 +451,7 @@ impl Trace {
                     |parent| parent.id,
                 ),
                 action_id: action.map(|action| action.id),
+                flight_id: None,
                 duration_us: 0,
                 priority: parent
                     .map(|parent| parent.priority)
@@ -418,10 +479,15 @@ impl Trace {
         if generation == 0 {
             return None;
         }
-        let endpoint = normalize(uri);
         let parent = OPERATION
             .get()
             .filter(|parent| parent.generation == generation);
+        let mut endpoint = normalize(uri);
+        if endpoint.operation == "other"
+            && let Some(parent) = parent
+        {
+            endpoint = parent.endpoint;
+        }
         if let Some(parent) = parent {
             OPERATION.set(Some(OperationState { endpoint, ..parent }));
         }
@@ -449,6 +515,12 @@ impl Trace {
     pub(crate) fn failed(mut self, category: &'static str) {
         self.event.error = Some(category);
         self.record("http_failed");
+    }
+
+    pub(crate) fn operation_result(mut self, retries: u8, error: Option<&'static str>) {
+        self.event.retry_count = retries;
+        self.event.error = error;
+        self.record("operation");
     }
 
     pub(crate) fn cooldown(mut self, status: u16, remaining: Duration, quota_exceeded: bool) {
@@ -519,6 +591,34 @@ pub(crate) fn catalog(kind: &'static str) {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct FlightId {
+    generation: u64,
+    id: u64,
+}
+
+impl FlightId {
+    pub(crate) fn new() -> Option<Self> {
+        let generation = GENERATION.load(Ordering::Relaxed);
+        (generation != 0).then(|| Self {
+            generation,
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+        })
+    }
+
+    pub(crate) fn event(self, endpoint: Option<Endpoint>, kind: &'static str) {
+        let endpoint = endpoint.unwrap_or_else(|| {
+            ACTION
+                .get()
+                .filter(|action| action.generation == self.generation)
+                .map_or(UNKNOWN, |action| action.endpoint)
+        });
+        let mut trace = Trace::new(self.generation, endpoint, None, Instant::now());
+        trace.event.flight_id = Some(self.id);
+        trace.record(kind);
+    }
+}
+
 pub(crate) fn content_length(headers: &HeaderMap) -> Option<u64> {
     headers.get(CONTENT_LENGTH)?.to_str().ok()?.parse().ok()
 }
@@ -543,6 +643,51 @@ pub(crate) mod tests {
     use super::*;
 
     pub(crate) static DIAGNOSTICS_TEST: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn spotify_current_library_endpoints_distinguish_likes() {
+        let endpoint = |uri: &str| normalize(&uri.parse().unwrap());
+        let check = endpoint("https://api.spotify.com/v1/me/library/contains?uris=private");
+        let update = endpoint("https://api.spotify.com/v1/me/library?uris=private");
+        assert_eq!(
+            (check.operation, check.endpoint),
+            ("check_likes", "/v1/me/library/contains")
+        );
+        assert_eq!(
+            (update.operation, update.endpoint),
+            ("like_write", "/v1/me/library")
+        );
+    }
+
+    #[test]
+    fn pathfinder_retry_keeps_correlation_and_marks_unfinished_response() {
+        let _test = DIAGNOSTICS_TEST
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        start();
+        let query = Trace::standalone(pathfinder("getAlbum")).unwrap();
+        let id = query.event.correlation_id;
+        PendingHttp::new(Some(&query), 0)
+            .finish()
+            .unwrap()
+            .http_response(200, None, None);
+        drop(PendingHttp::new(Some(&query), 1));
+        query.operation_result(1, Some("timeout"));
+        stop();
+        let json = report().unwrap();
+        clear();
+        let json: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        let events: Vec<_> = json["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["correlation_id"] == id)
+            .collect();
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0]["kind"], "http_response");
+        assert_eq!(events[1]["kind"], "http_incomplete");
+        assert_eq!(events[2]["retry_count"], 1);
+    }
 
     #[test]
     fn session_generation_bounds_and_redacts_the_export() {

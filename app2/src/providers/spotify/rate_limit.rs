@@ -176,6 +176,23 @@ impl Cooldown {
         Ok(())
     }
 
+    pub(super) fn check_diagnostic(
+        &self,
+        endpoint: diagnostics::Endpoint,
+    ) -> Result<(), ProviderError> {
+        if let Some(limit) = self.active() {
+            if let Some(trace) = diagnostics::Trace::current(endpoint) {
+                trace.cooldown(
+                    limit.status.as_u16(),
+                    limit.remaining(),
+                    limit.quota_exceeded,
+                );
+            }
+            return Err(limit.error());
+        }
+        Ok(())
+    }
+
     pub(super) fn limited(
         &self,
         step: Step,

@@ -49,6 +49,10 @@ impl Operation {
         }
     }
 
+    fn diagnostic_endpoint(self) -> diagnostics::Endpoint {
+        diagnostics::pathfinder(self.name())
+    }
+
     fn variables(self, argument: &str) -> Value {
         match self {
             Self::Home => json!({
@@ -94,7 +98,7 @@ impl Operation {
 }
 
 pub(super) async fn home(session: &Session) -> Result<Home, ProviderError> {
-    FEED.check()?;
+    FEED.check_diagnostic(Operation::Home.diagnostic_endpoint())?;
     let token = session.login5().auth_token().await.map_err(service_error)?;
     let client_token = session
         .spclient()
@@ -149,7 +153,7 @@ async fn catalog_query(
     operation: Operation,
     argument: &str,
 ) -> Result<Value, ProviderError> {
-    FEED.check()?;
+    FEED.check_diagnostic(operation.diagnostic_endpoint())?;
     timeout(QUERY_TIMEOUT, async {
         let token = session.login5().auth_token().await.map_err(service_error)?;
         let client_token = session
@@ -176,34 +180,50 @@ async fn query(
     authorization: &str,
     client_token: &str,
 ) -> Result<Value, ProviderError> {
-    let hash = hashes::get(operation, None).await.ok_or_else(unavailable)?;
-    match send(
-        session,
-        operation,
-        argument,
-        &hash,
-        authorization,
-        client_token,
-    )
-    .await?
-    {
-        Some(data) => Ok(data),
-        None => {
-            let updated = hashes::get(operation, Some(hash))
-                .await
-                .ok_or_else(unavailable)?;
-            send(
-                session,
-                operation,
-                argument,
-                &updated,
-                authorization,
-                client_token,
-            )
-            .await?
-            .ok_or_else(unavailable)
+    let trace = diagnostics::Trace::standalone(operation.diagnostic_endpoint());
+    let mut retries = 0;
+    let result = async {
+        let hash = hashes::get(operation, None).await.ok_or_else(unavailable)?;
+        if let Some(data) = send(
+            session,
+            operation,
+            argument,
+            &hash,
+            authorization,
+            client_token,
+            (trace.as_ref(), 0),
+        )
+        .await?
+        {
+            return Ok(data);
         }
+        let updated = hashes::get(operation, Some(hash))
+            .await
+            .ok_or_else(unavailable)?;
+        retries = 1;
+        send(
+            session,
+            operation,
+            argument,
+            &updated,
+            authorization,
+            client_token,
+            (trace.as_ref(), retries),
+        )
+        .await?
+        .ok_or_else(unavailable)
     }
+    .await;
+    if let Some(trace) = trace {
+        trace.operation_result(
+            retries,
+            result
+                .as_ref()
+                .err()
+                .map(|error| diagnostics::provider_error(error.kind)),
+        );
+    }
+    result
 }
 
 async fn send(
@@ -213,8 +233,9 @@ async fn send(
     hash: &str,
     authorization: &str,
     client_token: &str,
+    (parent_trace, retry_count): (Option<&diagnostics::Trace>, u8),
 ) -> Result<Option<Value>, ProviderError> {
-    FEED.check()?;
+    FEED.check_diagnostic(operation.diagnostic_endpoint())?;
     let body = serde_json::to_vec(&json!({
         "operationName": operation.name(),
         "variables": operation.variables(argument),
@@ -241,9 +262,9 @@ async fn send(
         .http_client()
         .request_fut(request)
         .map_err(service_error)?;
-    let trace = diagnostics::Trace::standalone(diagnostics::pathfinder(operation.name()));
+    let trace = diagnostics::PendingHttp::new(parent_trace, retry_count);
     let response = response.await.map_err(|error| service_error(error.into()));
-    if let Some(trace) = trace {
+    if let Some(trace) = trace.finish() {
         match &response {
             Ok(response) => trace.http_response(
                 response.status().as_u16(),

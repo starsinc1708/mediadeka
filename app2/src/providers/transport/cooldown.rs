@@ -163,7 +163,17 @@ pub(crate) fn http_cooldown(
         }
         return Err(ureq::Error::Other(Box::new(limit)));
     }
-    let result = next.handle(request);
+    let mut result = next.handle(request);
+    if let Ok(response) = &mut result
+        && let Some(limit) = Limit::from_response(response)
+    {
+        telemetry::rate_limited();
+        COOLDOWNS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .observe(origin, limit, Instant::now());
+        response.extensions_mut().insert(limit);
+    }
     if let Some(trace) = trace {
         match &result {
             Ok(response) => trace.http_response(
@@ -179,16 +189,7 @@ pub(crate) fn http_cooldown(
             }),
         }
     }
-    let mut response = result?;
-    if let Some(limit) = Limit::from_response(&response) {
-        telemetry::rate_limited();
-        COOLDOWNS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .observe(origin, limit, Instant::now());
-        response.extensions_mut().insert(limit);
-    }
-    Ok(response)
+    result
 }
 
 pub(crate) fn retry_delay(

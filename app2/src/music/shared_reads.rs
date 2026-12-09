@@ -10,7 +10,7 @@ use tokio::sync::Notify;
 
 use crate::{
     providers::{ErrorKind, ProviderError, ProviderId},
-    telemetry::{self, CatalogRead},
+    telemetry::{self, CatalogRead, diagnostics::FlightId},
 };
 
 type ReadResult<T> = Result<T, ProviderError>;
@@ -18,6 +18,7 @@ const CANCELLATION_POLL: Duration = Duration::from_millis(40);
 
 struct Flight<K, T, P> {
     key: K,
+    diagnostics: Option<FlightId>,
     state: Mutex<FlightState<T, P>>,
     completed: Condvar,
     ready: Notify,
@@ -50,6 +51,7 @@ impl<K: Clone + Eq, T: Clone, P: Clone> SharedReads<K, T, P> {
         }
         let flight = Arc::new(Flight {
             key: key.clone(),
+            diagnostics: FlightId::new(),
             state: Mutex::new(FlightState {
                 result: None,
                 progress: Vec::new(),
@@ -72,7 +74,9 @@ impl<K: Clone + Eq, T: Clone, P: Clone> SharedReads<K, T, P> {
             check_cancelled(cancelled)?;
             let (flight, leader) = self.join(key);
             if leader {
-                telemetry::diagnostics::catalog("flight_leader");
+                if let Some(trace) = flight.diagnostics {
+                    trace.event(None, "flight_leader");
+                }
                 let _active = telemetry::CatalogFlight::start();
                 let leader = Leader {
                     reads: self,
@@ -90,7 +94,9 @@ impl<K: Clone + Eq, T: Clone, P: Clone> SharedReads<K, T, P> {
             }
 
             telemetry::joined_read();
-            telemetry::diagnostics::catalog("flight_follower");
+            if let Some(trace) = flight.diagnostics {
+                trace.event(None, "flight_follower");
+            }
             let mut delivered = 0;
             loop {
                 check_cancelled(cancelled)?;
@@ -102,6 +108,9 @@ impl<K: Clone + Eq, T: Clone, P: Clone> SharedReads<K, T, P> {
                 } else if let Some(result) = state.result.as_ref() {
                     if matches!(result, Err(error) if error.kind == ErrorKind::Cancelled) {
                         break;
+                    }
+                    if let Some(trace) = flight.diagnostics {
+                        trace.event(None, "flight_shared_result");
                     }
                     return result.clone();
                 } else {
@@ -136,7 +145,9 @@ impl<K: Clone + Eq, T: Clone> SharedReads<K, T> {
             check_cancelled(cancelled)?;
             let (flight, leader) = self.join(key);
             if leader {
-                telemetry::diagnostics::catalog("flight_leader");
+                if let Some(trace) = flight.diagnostics {
+                    trace.event(None, "flight_leader");
+                }
                 let _active = telemetry::CatalogFlight::start();
                 let leader = Leader {
                     reads: self,
@@ -151,14 +162,21 @@ impl<K: Clone + Eq, T: Clone> SharedReads<K, T> {
             }
 
             telemetry::joined_read();
-            telemetry::diagnostics::catalog("flight_follower");
+            if let Some(trace) = flight.diagnostics {
+                trace.event(None, "flight_follower");
+            }
             loop {
                 let ready = flight.ready.notified();
                 check_cancelled(cancelled)?;
                 let result = lock(&flight.state).result.clone();
                 match result {
                     Some(Err(error)) if error.kind == ErrorKind::Cancelled => break,
-                    Some(result) => return result,
+                    Some(result) => {
+                        if let Some(trace) = flight.diagnostics {
+                            trace.event(None, "flight_shared_result");
+                        }
+                        return result;
+                    }
                     None => ready.await,
                 }
             }

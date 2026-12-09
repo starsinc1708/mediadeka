@@ -8,7 +8,8 @@ use crate::providers::{
     transport::{Flight, agent, check_cancelled, decode, invalid_response},
 };
 
-static CONTAINS_FLIGHT: Flight<ContainsKey, bool> = Flight::new();
+static CONTAINS_FLIGHT: Flight<ContainsKey, bool> =
+    Flight::named(crate::telemetry::diagnostics::spotify_web("check_likes"));
 
 #[derive(Clone, Eq, PartialEq)]
 struct ContainsKey {

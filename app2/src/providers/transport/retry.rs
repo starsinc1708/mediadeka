@@ -54,13 +54,24 @@ pub(crate) fn send(
     idempotency: Idempotency,
     request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
 ) -> Result<Response<Body>, ProviderError> {
-    send_until(
+    send_provider_until(provider, cancelled, idempotency, None, request)
+}
+
+pub(super) fn send_provider_until(
+    provider: ProviderId,
+    cancelled: Option<&AtomicBool>,
+    idempotency: Idempotency,
+    deadline: Option<Instant>,
+    mut request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
+) -> Result<Response<Body>, ProviderError> {
+    send_checked_until(
         budget::provider(provider),
         provider.display_name(),
+        Some(telemetry::diagnostics::provider_endpoint(provider)),
         cancelled,
         idempotency,
-        None,
-        request,
+        deadline,
+        || Ok(request()),
     )
 }
 
@@ -82,14 +93,21 @@ pub(crate) fn send_until(
     deadline: Option<Instant>,
     mut request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
 ) -> Result<Response<Body>, ProviderError> {
-    send_checked_until(budget, label, cancelled, idempotency, deadline, || {
-        Ok(request())
-    })
+    send_checked_until(
+        budget,
+        label,
+        None,
+        cancelled,
+        idempotency,
+        deadline,
+        || Ok(request()),
+    )
 }
 
 pub(super) fn send_checked_until(
     budget: &'static Budget,
     label: &'static str,
+    endpoint: Option<telemetry::diagnostics::Endpoint>,
     cancelled: Option<&AtomicBool>,
     idempotency: Idempotency,
     deadline: Option<Instant>,
@@ -100,7 +118,7 @@ pub(super) fn send_checked_until(
         budget::Priority::Background => "background",
     };
     telemetry::diagnostics::operation(
-        None,
+        endpoint,
         priority,
         || send_attempts(budget, label, cancelled, idempotency, deadline, request),
         |outcome| match outcome {

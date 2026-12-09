@@ -1417,6 +1417,8 @@
   "settings.netdiag.help": "Запись сетевой активности длится 15 минут. Отчёт хранится в памяти до одного часа.",
   "settings.netdiag.active": "Локальная запись сетевой активности включена на срок до 15 минут.",
   "settings.netdiag.start": "Начать запись",
+  "settings.netdiag.restart": "Начать новую запись",
+  "settings.netdiag.ready": "Отчёт можно экспортировать или заменить новой записью.",
   "settings.netdiag.stop": "Остановить запись",
   "settings.netdiag.clear": "Очистить отчёт",
   "settings.netdiag.export": "Экспортировать отчёт",

@@ -100,8 +100,12 @@ impl Budget {
         let wait_until = request_deadline.map_or(deadline, |request| request.min(deadline));
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
-            check_cancelled(cancelled)?;
-            check_deadline(request_deadline)?;
+            if let Err(error) =
+                check_cancelled(cancelled).and_then(|()| check_deadline(request_deadline))
+            {
+                telemetry::diagnostics::budget_wait(started.elapsed());
+                return Err(error);
+            }
             self.refill(&mut state);
             let available = match priority {
                 Priority::Interactive => state.in_flight < self.limits.concurrent,
@@ -126,6 +130,7 @@ impl Budget {
                 });
             }
             if Instant::now() >= deadline {
+                telemetry::diagnostics::budget_wait(started.elapsed());
                 return Err(ProviderError::new(
                     ErrorKind::Network,
                     crate::tr!("provider.busy"),
