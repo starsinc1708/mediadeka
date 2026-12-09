@@ -8,10 +8,13 @@ use serde_json::Value;
 use tokio::{runtime::Builder, time::timeout};
 use url::Url;
 
-use crate::providers::{
-    ErrorKind, Home, HomeSection, HomeSectionStyle, Profile, ProviderError,
-    SpotifySessionCredentials,
-    transport::{check_cancelled, field, valid_token},
+use crate::{
+    providers::{
+        ErrorKind, Home, HomeSection, HomeSectionStyle, Profile, ProviderError,
+        SpotifySessionCredentials,
+        transport::{check_cancelled, field, valid_token},
+    },
+    telemetry::diagnostics,
 };
 
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(20);
@@ -48,12 +51,22 @@ pub(super) fn home(
     cancelled: &AtomicBool,
 ) -> Result<Home, ProviderError> {
     let runtime = runtime()?;
+    let trace = diagnostics::transport_operation("spotify", "librespot", "home_session");
     let result = runtime.block_on(async {
         let session = connect_ap(client_id, None, Some(saved), Some(cancelled)).await?;
         interruptible(home_with_library(&session.0), Some(cancelled)).await?
     });
     // A cancelled public metadata download may still be in ureq's bounded read.
     runtime.shutdown_background();
+    if let Some(trace) = trace {
+        trace.operation_result(
+            0,
+            result
+                .as_ref()
+                .err()
+                .map(|error| diagnostics::provider_error(error.kind)),
+        );
+    }
     result
 }
 
@@ -112,12 +125,22 @@ pub(super) fn with_session<T>(
     read: impl AsyncFnOnce(&Session) -> Result<T, ProviderError>,
 ) -> Result<T, ProviderError> {
     let runtime = runtime()?;
+    let trace = diagnostics::transport_operation("spotify", "librespot", "catalog_session");
     let result = runtime.block_on(async {
         let session = connect_ap(client_id, None, Some(saved), Some(cancelled)).await?;
         interruptible(read(&session.0), Some(cancelled)).await?
     });
     // A cancelled Pathfinder discovery may still be in its bounded blocking HTTP read.
     runtime.shutdown_background();
+    if let Some(trace) = trace {
+        trace.operation_result(
+            0,
+            result
+                .as_ref()
+                .err()
+                .map(|error| diagnostics::provider_error(error.kind)),
+        );
+    }
     result
 }
 

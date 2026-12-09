@@ -26,6 +26,7 @@ impl MainView {
     pub(in crate::ui) fn soloist_settings(
         &self,
         interactive: bool,
+        order: isize,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let status = match (
@@ -45,10 +46,15 @@ impl MainView {
             _ if self.soloist.issue.is_some() => crate::tr!("soloist.check-failed").to_owned(),
             _ => crate::tr!("soloist.install-and-pair").to_owned(),
         };
+        let focus = self
+            .soloist
+            .settings_focus
+            .clone()
+            .tab_index(order)
+            .tab_stop(interactive);
         let control = Button::new("settings-soloist", crate::tr!("soloist.configure"))
             .variant(Variant::Default)
-            .tab_order(40)
-            .track_focus(&self.soloist.settings_focus)
+            .track_focus(&focus)
             .accessible_name(crate::tr!("soloist.configure-a11y"))
             .size(guise::Size::Xs);
         let control = if interactive {

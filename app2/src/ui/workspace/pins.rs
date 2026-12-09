@@ -90,6 +90,10 @@ struct PinDeparture {
 }
 
 impl Pins {
+    pub(in crate::ui) fn items(&self) -> &[PinnedObject] {
+        &self.items
+    }
+
     pub(in crate::ui) fn is_writing(&self) -> bool {
         if self.waiting_for_replay {
             self.pending.len() > 1
@@ -527,7 +531,12 @@ impl MainView {
         painted_fragment(item, span, motion)
     }
 
-    fn open_pinned(&mut self, id: PinId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn open_pinned(
+        &mut self,
+        id: PinId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(pin) = self.pins.items.iter().find(|pin| pin.id == id).cloned() else {
             return;
         };
@@ -659,7 +668,7 @@ pub(in crate::ui) fn pin_of_object(target: &MusicTarget) -> Option<PinRequest> {
     })
 }
 
-fn kind_label(kind: PinnedKind) -> &'static str {
+pub(in crate::ui) fn kind_label(kind: PinnedKind) -> &'static str {
     match kind {
         PinnedKind::Playlist => crate::tr!("playlist.type"),
         PinnedKind::Album => crate::tr!("track.album"),

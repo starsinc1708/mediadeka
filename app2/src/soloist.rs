@@ -254,6 +254,25 @@ pub(crate) fn playback_session(
     account: &str,
     cancelled: &AtomicBool,
 ) -> Result<Option<PlaybackSession>, String> {
+    use crate::telemetry::diagnostics;
+
+    let trace = diagnostics::transport_operation("spotify", "soloist", "playback_session");
+    let result = resolve_playback_session(account, cancelled);
+    if let Some(trace) = trace {
+        let error = match &result {
+            Ok(Some(_)) => None,
+            _ if cancelled.load(Ordering::Relaxed) => Some("cancelled"),
+            _ => Some("unavailable"),
+        };
+        trace.operation_result(0, error);
+    }
+    result
+}
+
+fn resolve_playback_session(
+    account: &str,
+    cancelled: &AtomicBool,
+) -> Result<Option<PlaybackSession>, String> {
     check_cancelled(cancelled)?;
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     {

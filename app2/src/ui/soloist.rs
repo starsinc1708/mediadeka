@@ -130,7 +130,7 @@ impl SoloistUi {
             key,
             focus: cx.focus_handle(),
             close_focus: cx.focus_handle().tab_index(708).tab_stop(true),
-            settings_focus: cx.focus_handle().tab_index(40).tab_stop(true),
+            settings_focus: cx.focus_handle(),
             focus_pending: None,
             _submit_subscription: submit_subscription,
         }

@@ -183,7 +183,7 @@ impl MainView {
     #[cfg(all(test, windows, feature = "capture"))]
     pub(in crate::ui::music) fn artist_release_focus_bounds_for_capture(
         &self,
-    ) -> Option<super::focus::FocusBounds> {
+    ) -> Option<crate::ui::components::focus_reveal::FocusBounds> {
         self.music.artist_release_focus_bounds.get()
     }
 

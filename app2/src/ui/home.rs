@@ -279,16 +279,6 @@ impl MainView {
             window,
             cx,
         );
-        if self.home.space.is_local() {
-            return div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(layout.section_gap()))
-                .child(header)
-                .child(self.home_library_intro(layout, cx))
-                .into_any_element();
-        }
         if mode == HomeMode::ForYou {
             let for_you = self.home_for_you(&visible, &active, home, refreshing, layout, cx);
             return div()
@@ -341,35 +331,40 @@ impl MainView {
             continuation,
             sections,
         } = self.home_listening(&visible, layout, cx);
-        let for_you = self.home_for_you(&visible, &active, home, refreshing, layout, cx);
-        let content = if visible.len() == 1
-            && visible[0] == &active
-            && matches!(home.content, HomeContent::Loading)
-        {
-            skeleton::loading(
-                layout,
-                Some(active.provider),
-                (!self.reduced_motion).then(|| self.presentation_time()),
-            )
-            .into_any_element()
-        } else if let [source] = visible.as_slice() {
-            let feed = self.home.feeds.get(source, &active, home, refreshing);
-            self.music_content(home, FeedContext::new(source, false), feed, layout, cx)
+        let local = self.home.space.is_local();
+        let for_you = (!local)
+            .then(|| self.home_for_you(&visible, &active, home, refreshing, layout, cx))
+            .flatten();
+        let content = (!local).then(|| {
+            if visible.len() == 1
+                && visible[0] == &active
+                && matches!(home.content, HomeContent::Loading)
+            {
+                skeleton::loading(
+                    layout,
+                    Some(active.provider),
+                    (!self.reduced_motion).then(|| self.presentation_time()),
+                )
                 .into_any_element()
-        } else {
-            let feeds = visible
-                .iter()
-                .copied()
-                .map(|source| {
-                    (
-                        FeedContext::new(source, true),
-                        self.home.feeds.get(source, &active, home, refreshing),
-                    )
-                })
-                .collect();
-            self.combined_music_content(home, feeds, layout, cx)
-                .into_any_element()
-        };
+            } else if let [source] = visible.as_slice() {
+                let feed = self.home.feeds.get(source, &active, home, refreshing);
+                self.music_content(home, FeedContext::new(source, false), feed, layout, cx)
+                    .into_any_element()
+            } else {
+                let feeds = visible
+                    .iter()
+                    .copied()
+                    .map(|source| {
+                        (
+                            FeedContext::new(source, true),
+                            self.home.feeds.get(source, &active, home, refreshing),
+                        )
+                    })
+                    .collect();
+                self.combined_music_content(home, feeds, layout, cx)
+                    .into_any_element()
+            }
+        });
         let show_intro = spotlight.is_none();
         let has_listening = spotlight.is_some() || continuation.is_some();
         let listening =
@@ -404,8 +399,9 @@ impl MainView {
                 page.child(self.home_library_intro(layout, cx))
             })
             .children(sections)
+            .children(self.home_pins(&visible, layout, cx))
             .children(for_you)
-            .child(content)
+            .children(content)
             .into_any_element()
     }
 

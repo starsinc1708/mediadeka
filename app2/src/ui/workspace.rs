@@ -15,8 +15,8 @@ pub use search::seed_local_search_capture;
 use std::cell::Cell;
 
 use gpui::{
-    AnyElement, App, Context, Div, FocusHandle, IntoElement, Pixels, Role, SpanId, Window, div,
-    point, prelude::*, px,
+    AnyElement, App, Context, Div, FocusHandle, IntoElement, Pixels, Role, ScrollHandle, SpanId,
+    Window, div, point, prelude::*, px,
 };
 
 use crate::state::{HomeContent, HomeView, Intent, Screen};
@@ -71,6 +71,7 @@ pub(super) struct Workspace {
     pub(in crate::ui) search: search::SearchBar,
     scrolling: scrolling::WorkspaceScrolling,
     nav_at: Page,
+    nav_scroll: ScrollHandle,
     nav_motion: Option<navigation::SidebarMotion>,
     nav_layout: Cell<navigation::SidebarLayout>,
     nav_visible: Cell<Option<f32>>,
@@ -92,6 +93,7 @@ impl Workspace {
             search: search::SearchBar::new(window, cx),
             scrolling: scrolling::WorkspaceScrolling::default(),
             nav_at: Page::Home,
+            nav_scroll: ScrollHandle::new(),
             nav_motion: None,
             nav_layout: Cell::new(navigation::SidebarLayout::Full),
             nav_visible: Cell::new(None),
@@ -734,6 +736,16 @@ impl MainView {
                     view.cancel_workspace_scroll_restore();
                 }
             });
+        }
+    }
+
+    pub(super) fn settle_home_source_updates(&mut self, window: &Window) {
+        if self.music_page() == Page::Home
+            && self.workspace.pending_scroll.is_none()
+            && self.scroll.offset().y >= Pixels::ZERO
+            && !self.panel_replaces_page(window)
+        {
+            self.publish_deferred_home_sources();
         }
     }
 

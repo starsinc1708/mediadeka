@@ -16,7 +16,8 @@ use super::{PROVIDER, api_endpoint, auth::confirm_profile, get, numeric_id};
 #[cfg(all(test, windows))]
 mod tests;
 
-static LIKED_LIST: Flight<LikedListKey, Arc<HashSet<String>>> = Flight::new();
+static LIKED_LIST: Flight<LikedListKey, Arc<HashSet<String>>> =
+    Flight::named(crate::telemetry::diagnostics::yandex_likes());
 
 #[derive(Clone, Eq, PartialEq)]
 struct LikedListKey {

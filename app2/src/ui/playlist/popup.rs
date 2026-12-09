@@ -37,6 +37,7 @@ use crate::ui::components::{Activate, button};
 const WIDTH: f32 = 235.;
 const LINKS_WIDTH: f32 = 278.;
 const SUBMENU_MAX_HEIGHT: f32 = 360.;
+const LIBRARY_RADIO_PROVIDERS: [ProviderId; 2] = [ProviderId::Spotify, ProviderId::YandexMusic];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::ui) enum MenuKind {
@@ -756,7 +757,11 @@ impl MainView {
                                 row.aria_selected(checked)
                             }
                         })
-                        .when(!enabled, |row| row.opacity(0.55).cursor_default());
+                        .when(!enabled, |row| {
+                            row.opacity(0.55)
+                                .cursor_default()
+                                .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
+                        });
                         let row = overlay::menu_item(
                             row,
                             layout,
@@ -837,6 +842,7 @@ impl MainView {
             && self.playlist.menu_focus.is_focused(window)
         {
             if let Some(item) = items.get(menu.selected.min(items.len().saturating_sub(1)))
+                && item.command.enabled()
                 && (key != "right" || item.command.opens_submenu())
             {
                 self.execute_menu(item.command.clone(), window, cx);
@@ -926,33 +932,42 @@ impl MainView {
                     if self.is_tracks_table()
                         && let MenuKind::LibraryTrack(index) = kind
                     {
-                        items.push(Item::new(
-                            tr!("playlist.membership.title"),
-                            IconName::ListMusic,
-                            Command::LibraryPlaylists,
-                        ));
                         if self
                             .library_queue_recording(index)
                             .is_some_and(|entry| entry.is_playable())
                         {
                             items.push(Item::new(
-                                tr!("player.add-to-queue"),
-                                IconName::ListPlus,
-                                Command::LibraryQueue { next: false },
-                            ));
-                            items.push(Item::new(
                                 tr!("playlist.play-next"),
                                 IconName::ListStart,
                                 Command::LibraryQueue { next: true },
                             ));
+                            items.push(Item::new(
+                                tr!("playlist.queue-end"),
+                                IconName::ListEnd,
+                                Command::LibraryQueue { next: false },
+                            ));
                         }
-                        items.push(Item::new(
-                            tr!("playlist.track-radio"),
-                            IconName::Radio,
-                            Command::LibraryRadioMenu,
-                        ));
+                        if self.library_radio_providers().next().is_some() {
+                            items.push(Item::new(
+                                tr!("playlist.track-radio"),
+                                IconName::Radio,
+                                Command::LibraryRadioMenu,
+                            ));
+                        }
                     }
-                    items.into_iter().chain(destination).chain(like)
+                    let has_playback = !items.is_empty();
+                    items.extend(destination.map(|item| item.separated(has_playback)));
+                    if self.is_tracks_table() {
+                        items.push(
+                            Item::new(
+                                tr!("playlist.membership.title"),
+                                IconName::ListMusic,
+                                Command::LibraryPlaylists,
+                            )
+                            .separated(!items.is_empty()),
+                        );
+                    }
+                    items.into_iter().chain(like)
                 })
                 .collect(),
             (MenuKind::NowPlaying, _) => menu
@@ -1029,7 +1044,7 @@ impl MainView {
                 playable
                     .then(|| {
                         Item::new(
-                            tr!("player.add-to-queue"),
+                            tr!("playlist.queue-end"),
                             IconName::ListEnd,
                             Command::ObjectAppend,
                         )
@@ -1210,6 +1225,7 @@ impl MainView {
                         );
                     }
                 } else if row.is_none() {
+                    let mut remove = None;
                     if let Some(destination) = navigation::owner(open) {
                         items.push(
                             Item::new(
@@ -1263,7 +1279,7 @@ impl MainView {
                             )
                             .separated(separate),
                         );
-                        items.push(Item::new(
+                        remove = Some(Item::new(
                             if open.follows_folder() {
                                 tr!("playlist.folder.disconnect")
                             } else {
@@ -1321,6 +1337,8 @@ impl MainView {
                             !items.is_empty() && !matches!(command, Command::ChangeVisibility(_));
                         items.push(Item::new(title, IconName::Info, command).separated(separate));
                     }
+                    let separate = !items.is_empty();
+                    items.extend(remove.map(|item| item.separated(separate)));
                 }
                 items
             }
@@ -1611,6 +1629,12 @@ impl MainView {
         }
     }
 
+    fn library_radio_providers(&self) -> impl Iterator<Item = ProviderId> + '_ {
+        LIBRARY_RADIO_PROVIDERS
+            .into_iter()
+            .filter(|provider| self.connected_provider_profile(*provider).is_some())
+    }
+
     fn track_submenu_items(&self, submenu: &TrackSubmenu, cx: &App) -> Vec<Item> {
         let mut items = Vec::new();
         if !matches!(submenu, TrackSubmenu::Likes { .. }) {
@@ -1628,27 +1652,13 @@ impl MainView {
                 },
             )),
             TrackSubmenu::Radio => {
-                for provider in [ProviderId::Spotify, ProviderId::YandexMusic] {
-                    let connected = self.connected_provider_profile(provider).is_some();
-                    let item = if connected {
-                        Item::new(
-                            provider.display_name(),
-                            IconName::Radio,
-                            Command::LibraryRadio(provider),
-                        )
-                    } else {
-                        Item::new(
-                            trf!(
-                                "playlist.membership.not-connected",
-                                provider = provider.display_name()
-                            ),
-                            IconName::Radio,
-                            Command::Unavailable,
-                        )
-                    };
-                    items.push(item);
-                }
-                items.push(unavailable(tr!("playlist.membership.coming-soon").into()));
+                items.extend(self.library_radio_providers().map(|provider| {
+                    Item::new(
+                        provider.display_name(),
+                        IconName::Radio,
+                        Command::LibraryRadio(provider),
+                    )
+                }));
             }
             TrackSubmenu::Playlists(menu) => {
                 let query = crate::music::normalized(&menu.search.read(cx).text());

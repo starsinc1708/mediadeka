@@ -126,7 +126,23 @@ pub(super) fn request(
     if let Some((name, value)) = &conditional {
         request = request.header(name.clone(), *value);
     }
-    let mut response = request.call().ok()?;
+    let trace =
+        telemetry::diagnostics::Trace::standalone(telemetry::diagnostics::artwork("multiple"));
+    let response = request.call();
+    if let Some(trace) = trace {
+        match &response {
+            Ok(response) => trace.http_response(
+                response.status().as_u16(),
+                None,
+                telemetry::diagnostics::content_length(response.headers()),
+            ),
+            Err(error) => match error {
+                ureq::Error::StatusCode(status) => trace.http_response(*status, None, None),
+                _ => trace.failed("network"),
+            },
+        }
+    }
+    let mut response = response.ok()?;
     let headers = response.headers();
     let validators = Validators::from_headers(headers);
     let no_store = headers

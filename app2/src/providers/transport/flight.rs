@@ -3,24 +3,38 @@ use std::{
     time::Duration,
 };
 
-use crate::providers::{ErrorKind, ProviderError};
+use crate::{
+    providers::{ErrorKind, ProviderError},
+    telemetry::diagnostics::{Endpoint, FlightId},
+};
 
 const POLL: Duration = Duration::from_millis(40);
 
 struct Slot<K, V> {
     key: K,
+    diagnostics: Option<FlightId>,
     state: Mutex<Option<Result<V, ProviderError>>>,
     finished: Condvar,
 }
 
 pub(crate) struct Flight<K, V> {
     pending: Mutex<Vec<Arc<Slot<K, V>>>>,
+    endpoint: Option<Endpoint>,
 }
 
 impl<K, V> Flight<K, V> {
+    #[cfg(test)]
     pub(crate) const fn new() -> Self {
         Self {
             pending: Mutex::new(Vec::new()),
+            endpoint: None,
+        }
+    }
+
+    pub(crate) const fn named(endpoint: Endpoint) -> Self {
+        Self {
+            pending: Mutex::new(Vec::new()),
+            endpoint: Some(endpoint),
         }
     }
 }
@@ -54,6 +68,7 @@ impl<K: Clone + Eq, V: Clone> Flight<K, V> {
                 } else {
                     let slot = Arc::new(Slot {
                         key: key.clone(),
+                        diagnostics: FlightId::new(),
                         state: Mutex::new(None),
                         finished: Condvar::new(),
                     });
@@ -62,7 +77,13 @@ impl<K: Clone + Eq, V: Clone> Flight<K, V> {
                 }
             };
             if leader {
+                if let Some(trace) = slot.diagnostics {
+                    trace.event(self.endpoint, "flight_leader");
+                }
                 return run_leader(self, slot, load.take().expect("one leader load"));
+            }
+            if let Some(trace) = slot.diagnostics {
+                trace.event(self.endpoint, "flight_follower");
             }
             loop {
                 check_cancelled(cancelled_flag)?;
@@ -74,6 +95,9 @@ impl<K: Clone + Eq, V: Clone> Flight<K, V> {
                             .is_err_and(|error| error.kind == ErrorKind::Cancelled)
                     {
                         break;
+                    }
+                    if let Some(trace) = slot.diagnostics {
+                        trace.event(self.endpoint, "flight_shared_result");
                     }
                     return result.clone();
                 }
@@ -189,6 +213,7 @@ mod tests {
         let flight = Flight::<_, u8>::new();
         let slot = Arc::new(Slot {
             key: "key",
+            diagnostics: None,
             state: Mutex::new(None),
             finished: Condvar::new(),
         });

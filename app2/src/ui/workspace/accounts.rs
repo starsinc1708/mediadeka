@@ -57,6 +57,7 @@ impl MainView {
         let card = ControlVariant::TextAction
             .paint(
                 button("home-accounts", name.clone(), 18)
+                    .debug_selector(|| "home-accounts".into())
                     .h(px(size::SM))
                     .flex_none()
                     .gap(px(space::XS))

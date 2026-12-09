@@ -403,6 +403,8 @@ impl MainView {
         self.home.mix.clear();
         self.stop_workspace_scrolling();
         self.reset_scroll();
+        self.publish_deferred_home_sources();
+        self.sync_home_sources(cx);
         cx.notify();
     }
 
@@ -412,6 +414,7 @@ impl MainView {
         self.home.mix.clear();
         self.stop_workspace_scrolling();
         self.reset_scroll();
+        self.publish_deferred_home_sources();
         cx.notify();
     }
 

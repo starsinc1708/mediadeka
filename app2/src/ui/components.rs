@@ -1,6 +1,7 @@
 pub(super) mod artwork;
 pub(super) mod content_state;
 pub(super) mod entity_link;
+pub(super) mod focus_reveal;
 pub(super) mod focus_rows;
 pub(super) mod glass_control;
 pub(super) mod music;

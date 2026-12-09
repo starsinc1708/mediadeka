@@ -3,8 +3,8 @@ mod layout;
 use std::time::Instant;
 
 use gpui::{
-    Context, Div, FontWeight, Role, Stateful, Window, WindowControlArea, accesskit::Toggled, div,
-    prelude::*, px, rgb,
+    AnyElement, Context, Div, FontWeight, Role, Stateful, Window, WindowControlArea,
+    accesskit::Toggled, div, prelude::*, px, rgb,
 };
 use guise::{Icon, IconName};
 
@@ -13,7 +13,10 @@ use crate::{
     ui::{
         MainView,
         assets::mark,
-        components::{Activate, button, fluid_selection_marker, paint_section_tab},
+        components::{
+            Activate, button, fluid_selection_marker, focus_reveal::RevealFocusedItem,
+            paint_section_tab,
+        },
         design_system::controls::{ControlState, ControlVariant},
         fluid_glass::tokens::{self as fluid, radius, space, text},
     },
@@ -218,6 +221,7 @@ impl MainView {
                 nav.child(
                     div()
                         .id("music-navigation-scroll")
+                        .track_scroll(&self.workspace.nav_scroll)
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
@@ -233,12 +237,15 @@ impl MainView {
                                 .when(full, |links| links.mt(px(FULL_NAV_LINK_MARGIN)))
                                 .children(self.sidebar_highlight(sidebar, window, cx))
                                 .children(PRIMARY.into_iter().enumerate().map(|(index, link)| {
-                                    self.music_nav_link(
-                                        link,
-                                        12 + index as isize,
-                                        compact,
-                                        sidebar,
-                                        cx,
+                                    self.reveal_sidebar_focus(
+                                        link.id,
+                                        self.music_nav_link(
+                                            link,
+                                            12 + index as isize,
+                                            compact,
+                                            sidebar,
+                                            cx,
+                                        ),
                                     )
                                 }))
                                 .when(full, |links| {
@@ -277,12 +284,15 @@ impl MainView {
                                     links.child(library_separator(compact, sidebar)).children(
                                         sidebar.library().iter().copied().enumerate().map(
                                             |(index, link)| {
-                                                self.music_nav_link(
-                                                    link,
-                                                    15 + index as isize,
-                                                    compact,
-                                                    sidebar,
-                                                    cx,
+                                                self.reveal_sidebar_focus(
+                                                    link.id,
+                                                    self.music_nav_link(
+                                                        link,
+                                                        15 + index as isize,
+                                                        compact,
+                                                        sidebar,
+                                                        cx,
+                                                    ),
                                                 )
                                             },
                                         ),
@@ -294,12 +304,29 @@ impl MainView {
                         .when(full && home.is_some(), |nav| {
                             nav.child(section_label(crate::tr!("navigation.connections")))
                         })
-                        .child(self.accounts_card(home, compact, cx)),
+                        .when(home.is_some(), |nav| {
+                            nav.child(div().flex_none().child(self.reveal_sidebar_focus(
+                                "home-accounts",
+                                self.accounts_card(home, compact, cx),
+                            )))
+                        }),
                 )
             })
             .child(div().h(px(GAP)).flex_none())
             .child(self.music_nav_link(SETTINGS, 19, compact, sidebar, cx))
             .pb(px(if dense { GAP } else { outer_inset }))
+    }
+
+    fn reveal_sidebar_focus(&self, id: &'static str, item: impl IntoElement) -> AnyElement {
+        RevealFocusedItem {
+            id: (gpui::ElementId::from("reveal-sidebar-focus"), id).into(),
+            item: item.into_any_element(),
+            scroll: self.workspace.nav_scroll.clone(),
+            top_clearance: gpui::Pixels::ZERO,
+            #[cfg(all(test, windows, feature = "capture"))]
+            capture: None,
+        }
+        .into_any_element()
     }
 
     fn global_section_tabs(&self, compact: bool, cx: &Context<Self>) -> Stateful<Div> {
@@ -484,6 +511,7 @@ impl MainView {
         let pinned_current = self.pinned_current().is_some();
         let selected = current == page && !(pinned_current && page == Page::Playlists);
         let link = button(id, label, order)
+            .debug_selector(|| id.into())
             .aria_toggled(if selected {
                 Toggled::True
             } else {
@@ -611,4 +639,88 @@ fn library_separator(compact: bool, layout: SidebarLayout) -> Div {
 #[cfg(feature = "capture")]
 pub(super) fn sidebar_width(progress: f32) -> f32 {
     NAV_COMPACT + (NAV_WIDTH - NAV_COMPACT) * progress
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::*;
+    use crate::{
+        appearance::Appearance,
+        state::{ActiveSession, HomeContent, Intent, Screen},
+        ui::components::scrollbar::scroll_offset,
+    };
+    use gpui::{Modifiers, TestAppContext, VisualTestContext, size};
+
+    #[test]
+    fn tab_reveals_compact_music_rail_destinations() {
+        const CHILD: &str = "MEDIADEKA_COMPACT_MUSIC_RAIL_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            let profile = tempfile::tempdir().unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "ui::workspace::navigation::tests::tab_reveals_compact_music_rail_destinations",
+                    "--exact",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .env("MEDIADEKA_PROFILE_DIR", profile.path())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let mut context = TestAppContext::single();
+        let window = context.open_window(size(px(800.), px(400.)), |window, cx| {
+            crate::ui::theme::install(cx);
+            cx.bind_keys([gpui::KeyBinding::new("tab", crate::ui::Tab, None)]);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut context, |view, _, cx| {
+                let startup = view.state.begin(Intent::Startup);
+                assert!(view.state.finish(
+                    &startup,
+                    Screen::Home(HomeView {
+                        session: ActiveSession::Guest,
+                        content: HomeContent::Loading,
+                        accounts: Vec::new(),
+                        switch_issue: None,
+                    })
+                ));
+                cx.notify();
+            })
+            .unwrap();
+        context.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window.into(), &context);
+        let visible = |visual: &mut VisualTestContext, target| {
+            visual.debug_bounds(target).unwrap().bottom()
+                <= visual.debug_bounds("home-settings").unwrap().top()
+        };
+        assert!(!visible(&mut visual, "home-playlists"));
+        let start = visual.debug_bounds("home-history").unwrap().center();
+        visual.simulate_click(start, Modifiers::default());
+        visual.simulate_keystrokes("tab tab");
+        context.run_until_parked();
+        assert!(visible(&mut visual, "home-playlists"));
+        let playlist_offset = window
+            .update(&mut context, |view, _, _| {
+                scroll_offset(&view.workspace.nav_scroll)
+            })
+            .unwrap();
+        assert!(playlist_offset > px(0.));
+        visual.simulate_keystrokes("tab");
+        context.run_until_parked();
+        assert!(visible(&mut visual, "home-accounts"));
+        let accounts_offset = window
+            .update(&mut context, |view, _, _| {
+                scroll_offset(&view.workspace.nav_scroll)
+            })
+            .unwrap();
+        assert!(accounts_offset > playlist_offset);
+    }
 }

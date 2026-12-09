@@ -7,6 +7,7 @@ mod genius;
 mod integrations;
 mod language;
 mod lyrics_typography;
+mod network_diagnostics;
 #[cfg(feature = "capture")]
 mod shader_debug;
 mod sound;
@@ -18,8 +19,8 @@ mod visual;
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    Context, Div, FontWeight, IntoElement, Pixels, Role, Stateful, Window, canvas, div, prelude::*,
-    px, rgb,
+    AnyElement, Context, Div, FontWeight, IntoElement, Pixels, Role, Stateful, Window, canvas, div,
+    prelude::*, px, rgb,
 };
 use guise::{Button, Icon, IconName, Variant, theme};
 
@@ -32,8 +33,8 @@ use super::{
     MainView,
     assets::{provider_index, provider_mark},
     components::{
-        Activate, button, content_state::empty_state, glass_control::Tone,
-        scrollbar::set_handle_offset,
+        Activate, button, content_state::empty_state, focus_reveal::RevealFocusedItem,
+        glass_control::Tone, scrollbar::set_handle_offset,
     },
     design_system::controls::ControlVariant,
     fluid_glass::tokens::{self, radius, size, space, text},
@@ -202,7 +203,8 @@ impl MainView {
                                 .child(self.like_settings(home, interactive, cx))
                                 .child(self.antislop_settings(interactive, cx))
                                 .child(self.suppression_settings(interactive, cx)),
-                        ),
+                        )
+                        .child(network_diagnostics::section(interactive, glass, cx)),
                 )
                 .child(
                     self.settings_section(2, section_size, compact, &anchors[2], cx)
@@ -389,14 +391,13 @@ impl MainView {
         let anchor = anchor.clone();
         let scroll = self.scroll.clone();
         let focus_ink = theme(cx).primary();
+        let focus = self.settings_sections[index].clone().tab_index(order);
         div()
             .id(id)
             .accessibility_id(id)
             .role(Role::Heading)
             .aria_label(title)
-            .track_focus(&self.settings_sections[index])
-            .tab_index(order)
-            .tab_stop(false)
+            .track_focus(&focus)
             .relative()
             .focus_visible(move |style| style.text_color(focus_ink))
             .text_size(px(size))
@@ -466,29 +467,54 @@ impl MainView {
                     .flex_col()
                     .children(ProviderId::ALL.into_iter().enumerate().flat_map(
                         |(index, provider)| {
+                            let order = 31 + 3 * index as isize;
                             let profile = home
                                 .accounts
                                 .iter()
                                 .find(|account| account.provider == provider)
                                 .map(|account| &account.profile);
-                            let row = self
-                                .service_row(index, provider, profile, interactive, compact, cx)
-                                .into_any_element();
-                            let soloist = (provider == ProviderId::Spotify)
-                                .then(|| self.soloist_settings(interactive, cx).into_any_element());
+                            let row = self.reveal_connection_focus(
+                                provider.as_str(),
+                                self.service_row(
+                                    provider,
+                                    profile,
+                                    interactive,
+                                    compact,
+                                    order,
+                                    cx,
+                                ),
+                            );
+                            let soloist = (provider == ProviderId::Spotify).then(|| {
+                                self.reveal_connection_focus(
+                                    "soloist",
+                                    self.soloist_settings(interactive, order + 2, cx),
+                                )
+                            });
                             [Some(row), soloist].into_iter().flatten()
                         },
                     )),
             )
     }
 
+    fn reveal_connection_focus(&self, id: &'static str, row: impl IntoElement) -> AnyElement {
+        RevealFocusedItem {
+            id: (gpui::ElementId::from("settings-reveal-focus"), id).into(),
+            item: row.into_any_element(),
+            scroll: self.scroll.clone(),
+            top_clearance: Pixels::ZERO,
+            #[cfg(all(test, windows, feature = "capture"))]
+            capture: None,
+        }
+        .into_any_element()
+    }
+
     fn service_row(
         &self,
-        index: usize,
         provider: ProviderId,
         profile: Option<&Profile>,
         interactive: bool,
         compact: bool,
+        order: isize,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let connected = profile.is_some();
@@ -513,12 +539,11 @@ impl MainView {
                 }),
                 glass,
             )
-            .tab_order(31 + index as isize)
             .accessible_name(format!("{label} · {name}"))
             .size(guise::Size::Xs)
             .full_width(true);
         div()
-            .id(("settings-provider", index))
+            .id(("settings-provider", provider_index(provider)))
             .accessibility_id(format!("settings-provider-{}", provider.as_str()))
             .role(Role::Group)
             .aria_label(name)
@@ -574,15 +599,18 @@ impl MainView {
                     )
                     .accessible_name(crate::trf!("settings.make-primary-provider", name))
                     .size(guise::Size::Xs)
-                    .tab_order(36 + index as isize)
+                    .tab_order(order)
                     .disabled(!interactive)
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.run_account(provider, profile_id.clone(), cx)
                     }))
             }))
             .child(div().w(px(86.)).flex_none().child(if interactive {
+                let focus = self.provider_focus[provider_index(provider)]
+                    .clone()
+                    .tab_index(order + 1);
                 control
-                    .track_focus(&self.provider_focus[provider_index(provider)])
+                    .track_focus(&focus)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if connected {
                             this.run(Intent::Disconnect(provider), cx);

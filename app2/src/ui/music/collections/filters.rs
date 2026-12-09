@@ -94,8 +94,9 @@ impl MainView {
     ) -> Stateful<Div> {
         let controls = self.glass_controls(cx);
         let icon_only = compact;
-        let applied = applied_filters(&self.music.collections.location);
-        let count = applied.iter().flatten().count();
+        let location = &self.music.collections.location;
+        let count = applied_filters(location).iter().flatten().count()
+            + usize::from(!location.query.is_empty());
         let label = if count > 0 {
             crate::trf!("library.filters-count", count)
         } else {
@@ -198,27 +199,26 @@ impl MainView {
                             );
                         }),
                     ))
-                    .when(self.library_applied_filters().is_some(), |row| {
-                        row.child(filter_action(
-                            "library-reset-filters",
-                            crate::tr!("library.reset-filters"),
-                            45,
-                            Variant::Subtle,
-                            controls,
-                            cx.listener(|view, _, window, cx| {
-                                view.change_library_filters(
-                                    |location| {
-                                        location.sources.clear();
-                                        location.group = None;
-                                        location.downloaded = false;
-                                        location.sort = LibrarySort::default();
-                                    },
-                                    cx,
-                                );
-                                window.focus(&view.music.library_filters_focus, cx);
-                            }),
-                        ))
-                    }),
+                    .when(
+                        !library.location.query.is_empty()
+                            || self.library_applied_filters().is_some(),
+                        |row| {
+                            row.child(filter_action(
+                                "library-reset-filters",
+                                crate::tr!("library.reset-filters"),
+                                45,
+                                Variant::Subtle,
+                                controls,
+                                cx.listener(|view, _, window, cx| {
+                                    view.change_library_filters(reset_local_filters, cx);
+                                    view.music
+                                        .filter
+                                        .update(cx, |field, cx| field.set_text("", cx));
+                                    window.focus(&view.music.library_filters_focus, cx);
+                                }),
+                            ))
+                        },
+                    ),
             )
             .child(super::super::status("library-details", summary).text_size(px(12.)))
     }
@@ -523,21 +523,19 @@ fn filter_row(label: &'static str) -> Div {
     )
 }
 
-fn applied_filters(location: &LibraryLocation) -> [Option<&str>; 3] {
+fn reset_local_filters(location: &mut LibraryLocation) {
+    location.query.clear();
+    location.downloaded = false;
+    location.sort = LibrarySort::default();
+}
+
+fn applied_filters(location: &LibraryLocation) -> [Option<&str>; 2] {
     [
-        location.sources.first().map(scope_label),
         location
             .downloaded
             .then_some(crate::tr!("library.downloads")),
         (location.sort != LibrarySort::default()).then_some(location.sort.label()),
     ]
-}
-
-fn scope_label(scope: &Scope) -> &'static str {
-    match scope {
-        Scope::Local => crate::tr!("library.on-computer"),
-        Scope::Provider { provider, .. } => provider.display_name(),
-    }
 }
 
 fn space_count(scope: Option<&Scope>, results: &crate::music::library::LibraryResults) -> usize {
@@ -550,6 +548,33 @@ fn space_count(scope: Option<&Scope>, results: &crate::music::library::LibraryRe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resetting_list_filters_preserves_music_space_and_open_collection() {
+        use crate::music::library::LibraryGroup;
+
+        let sources = vec![
+            Scope::Local,
+            Scope::Provider {
+                provider: ProviderId::Spotify,
+                profile: "main".into(),
+            },
+        ];
+        let group = LibraryGroup::Artist("Artist".into());
+        let mut location = LibraryLocation {
+            sources: sources.clone(),
+            group: Some(group.clone()),
+            query: "query".into(),
+            downloaded: true,
+            sort: LibrarySort::Artist,
+            ..Default::default()
+        };
+        reset_local_filters(&mut location);
+        assert_eq!(location.sources, sources);
+        assert_eq!(location.group, Some(group));
+        assert!(location.query.is_empty());
+        assert_eq!(applied_filters(&location), [None, None]);
+    }
 
     #[test]
     fn the_all_space_uses_the_total_not_the_local_count() {

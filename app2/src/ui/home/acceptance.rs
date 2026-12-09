@@ -317,6 +317,21 @@ impl MainView {
         cx.notify();
     }
 
+    pub fn publish_late_home_source_for_capture(
+        &mut self,
+        provider: ProviderId,
+        cx: &mut Context<Self>,
+    ) {
+        let source = super::FeedSource {
+            provider,
+            profile: Some(format!("capture-{}", provider.as_str())),
+        };
+        let mut snapshot =
+            sample_collection(provider, 4, ["Вечерняя коллекция", "Недавние релизы"]);
+        snapshot.home.sections.pop();
+        self.publish_home_source_for_capture(source, HomeContent::Fresh(snapshot), cx);
+    }
+
     pub fn combined_home_semantics_for_capture(&self) -> serde_json::Value {
         let Some((home, refreshing)) = self.state.home_view() else {
             return serde_json::Value::Null;

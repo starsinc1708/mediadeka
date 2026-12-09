@@ -647,7 +647,78 @@ async fn capture(
     }
     capture_section_jump(window, raw, scene, output, cx).await?;
     capture_listening_settings(window, scene, output, restore, cx).await?;
+    capture_connection_tab_order(window, raw, scene, output, cx)?;
     raw.update(cx, |_, window, _| window.remove_window())?;
+    Ok(())
+}
+
+fn capture_connection_tab_order(
+    window: WindowHandle<MainView>,
+    raw: AnyWindowHandle,
+    scene: Scene,
+    output: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let order = [
+        "settings-sign-out-spotify",
+        "settings-soloist",
+        "settings-primary-youtube-music",
+        "settings-sign-out-youtube-music",
+        "settings-primary-yandex-music",
+        "settings-sign-out-yandex-music",
+        "settings-primary-soundcloud",
+        "settings-sign-out-soundcloud",
+        "settings-primary-jellyfin",
+        "settings-sign-out-jellyfin",
+        "settings-sign-in-opensubsonic",
+    ];
+    window.update(cx, |view, _, cx| {
+        view.show_combined_home_for_capture(cx);
+        view.set_home_scroll_offset_for_capture(0., cx);
+    })?;
+    draw(raw, scene, None, cx)?;
+    activate_control(raw, "settings-connections-shortcut", cx)?;
+    draw(raw, scene, None, cx)?;
+    let start = window.update(cx, |view, _, _| view.home_scroll_offset_for_capture())?;
+    let steps = order.iter().map(|id| ("tab", id)).chain(
+        order[..order.len() - 1]
+            .iter()
+            .rev()
+            .map(|id| ("shift-tab", id)),
+    );
+    for (key, id) in steps {
+        let keystroke = Keystroke::parse(key)?;
+        raw.update(cx, |_, window, cx| {
+            window.dispatch_keystroke(keystroke.clone(), cx);
+            window.dispatch_event(KeyUpEvent { keystroke }.to_platform_input(), cx);
+        })?;
+        draw(raw, scene, None, cx)?;
+        let json = raw.update(cx, |_, window, _| window.debug_a11y_tree_json())?;
+        let tree: Value = serde_json::from_str(json.as_deref().unwrap_or("null"))?;
+        let actual = tree["gpui_focus"]
+            .as_str()
+            .and_then(|focus| tree["nodes"][focus]["element_id"].as_str());
+        if actual != Some(format!("Name({id:?})").as_str()) {
+            return Err(io::Error::other(format!(
+                "GPUI: {key}: ожидался фокус {id}, получен {actual:?} ({})",
+                scene.name,
+            ))
+            .into());
+        }
+        if scene.height < 500. && *id == "settings-sign-in-opensubsonic" {
+            draw(raw, scene, None, cx)?;
+            let offset = window.update(cx, |view, _, _| view.home_scroll_offset_for_capture())?;
+            if offset >= start - 1. {
+                return Err(io::Error::other(
+                    "Tab не прокрутил компактные настройки к OpenSubsonic.",
+                )
+                .into());
+            }
+        }
+    }
+    let stem = format!("settings-{}-connection-tab", scene.name);
+    draw(raw, scene, Some(&output.join(format!("{stem}.png"))), cx)?;
+    accessibility(raw, &output.join(format!("{stem}-a11y.json")), cx)?;
     Ok(())
 }
 
@@ -965,14 +1036,12 @@ async fn capture_artwork_clear(
     const STATUS: &str = "settings-clear-artwork-status";
     const URL: &str = "https://i.scdn.co/image/artwork-clear-acceptance";
     let profile = PathBuf::from(env::var_os("MEDIADEKA_PROFILE_DIR").unwrap());
-    let fixture = tempfile::NamedTempFile::new()?;
     let mut cover = vec![2];
     STANDARD.decode_vec(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAEElEQVR4AQEFAPr/AP8AAP8FAAH/+lyI0QAAAABJRU5ErkJggg==",
         &mut cover,
     )?;
-    fs::write(fixture.path(), cover)?;
-    MainView::seed_artist_artwork_for_capture(&profile, URL, fixture.path())?;
+    MainView::seed_artwork_bytes_for_capture(profile.clone(), URL, cover).await?;
     let entry = profile
         .join("artwork/spotify")
         .join(format!("{:x}.cover", Sha256::digest(URL)));

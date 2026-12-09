@@ -711,6 +711,63 @@ fn capture_combined(
     if reset != all {
         return Err(io::Error::other(format!("Возврат ко всем полкам: {reset}")).into());
     }
+    draw(raw, scene, None, cx)?;
+    window.update(cx, |view, _, cx| {
+        view.set_home_scroll_offset_for_capture(160., cx)
+    })?;
+    draw(raw, scene, None, cx)?;
+    let offset = window.update(cx, |view, _, _| view.home_scroll_offset_for_capture())?;
+    window.update(cx, |view, _, cx| {
+        use mediadeka::providers::ProviderId;
+        view.publish_late_home_source_for_capture(ProviderId::Jellyfin, cx);
+        view.publish_late_home_source_for_capture(ProviderId::Spotify, cx);
+    })?;
+    draw(raw, scene, None, cx)?;
+    let (staged, at_offset) = window.update(cx, |view, _, _| {
+        (
+            view.combined_home_semantics_for_capture(),
+            view.home_scroll_offset_for_capture(),
+        )
+    })?;
+    let old_shelves = |state: &serde_json::Value| {
+        state["visible"].as_array().is_some_and(|sources| {
+            ["jellyfin", "spotify"].into_iter().all(|provider| {
+                sources
+                    .iter()
+                    .any(|source| source["provider"] == provider && source["shelves"] == 2)
+            })
+        })
+    };
+    if offset >= -1. || !old_shelves(&staged) || (at_offset - offset).abs() > 0.5 {
+        return Err(io::Error::other("Фоновая полка изменила содержимое при прокрутке.").into());
+    }
+    let position = window.update(cx, |view, _, _| {
+        view.home_scroll_bounds_for_capture().center()
+    })?;
+    raw.update(cx, |_, window, cx| {
+        window.dispatch_event(wheel_event(position, 400.), cx);
+    })?;
+    draw(raw, scene, None, cx)?;
+    let (published, top) = window.update(cx, |view, _, _| {
+        (
+            view.combined_home_semantics_for_capture(),
+            view.home_scroll_offset_for_capture(),
+        )
+    })?;
+    if top.abs() > 0.5
+        || published["visible"].as_array().is_none_or(|sources| {
+            ["jellyfin", "spotify"].into_iter().any(|provider| {
+                !sources
+                    .iter()
+                    .any(|source| source["provider"] == provider && source["shelves"] == 1)
+            })
+        })
+    {
+        return Err(io::Error::other(format!(
+            "Фоновая полка не применилась после возврата вверх. Смещение {top}, полки {published}."
+        ))
+        .into());
+    }
     window.update(cx, |view, window, cx| {
         view.show_settings_for_capture(window, cx)
     })?;

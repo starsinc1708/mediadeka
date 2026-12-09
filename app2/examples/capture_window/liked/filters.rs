@@ -333,10 +333,32 @@ pub(super) async fn check(
     )?;
     activate(raw, YOUTUBE, cx)?;
     wait_library_snapshot(view, cx).await?;
+    let restored_all = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
+    require(
+        restored_all["tracks"] == 14
+            && restored_all["sources"] == json!([])
+            && restored_all["only_downloaded"] == false,
+        &format!("Пространство «Все» потеряло своё состояние фильтра: {restored_all}"),
+    )?;
+    activate(raw, YOUTUBE, cx)?;
+    wait_library_snapshot(view, cx).await?;
+    let restored_youtube = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
+    require(
+        restored_youtube["tracks"] == 0
+            && restored_youtube["sources"] == json!(["YouTube Music"])
+            && restored_youtube["only_downloaded"] == true,
+        &format!("YouTube Music потерял собственный фильтр скачанных: {restored_youtube}"),
+    )?;
+    activate(raw, YOUTUBE, cx)?;
+    wait_library_snapshot(view, cx).await?;
+    activate(raw, DOWNLOADED, cx)?;
+    wait_library_snapshot(view, cx).await?;
     let downloads = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
     require(
-        downloads["tracks"] == 2 && downloads["sources"] == json!([]),
-        "Снятие последней площадки должно оставить фильтр скачанных.",
+        downloads["tracks"] == 2
+            && downloads["sources"] == json!([])
+            && downloads["only_downloaded"] == true,
+        &format!("Фильтр скачанных в пространстве «Все» должен показать два трека: {downloads}"),
     )?;
     activate(raw, DOWNLOADED, cx)?;
     wait_library_snapshot(view, cx).await?;
@@ -398,7 +420,20 @@ pub(super) async fn check(
     ] {
         require(node(&actions, id).is_some(), "Не найдена команда трека.")?;
     }
-    key(raw, "right", cx)?;
+    require(
+        active_menu_item(&actions, "library-track-next"),
+        "Первое действие с очередью должно ставить трек следующим.",
+    )?;
+    key(raw, "down", cx)?;
+    let append = accessibility(raw, &directory.join("tracks-menu-append-a11y.json"), cx)?;
+    require(
+        active_menu_item(&append, "library-track-enqueue")
+            && node(&append, "library-track-enqueue")
+                .is_some_and(|item| item["aria"]["label"] == "В конец очереди"),
+        "Добавление в конец очереди должно следовать за действием «Играть следующим».",
+    )?;
+    focus_menu_item(raw, "track-playlist-action", cx)?;
+    key(raw, "enter", cx)?;
     let targets = accessibility(raw, &directory.join("tracks-playlist-a11y.json"), cx)?;
     require(
         focused(&targets, "track-playlist-query"),
@@ -429,19 +464,15 @@ pub(super) async fn check(
         node(&actions, "track-playlist-action").is_some(),
         "Escape не вернул меню трека.",
     )?;
-    for _ in 0..3 {
-        key(raw, "down", cx)?;
-    }
-    key(raw, "right", cx)?;
+    focus_menu_item(raw, "track-radio-action", cx)?;
+    key(raw, "enter", cx)?;
     let radio = accessibility(raw, &directory.join("tracks-radio-a11y.json"), cx)?;
-    for label in ["Spotify", "Яндекс Музыка", "Mediadeka · скоро"] {
+    for label in ["Spotify", "Яндекс Музыка"] {
         require(
             radio["nodes"].as_object().is_some_and(|nodes| {
-                nodes.values().any(|node| {
-                    node["aria"]["label"]
-                        .as_str()
-                        .is_some_and(|text| text.starts_with(label))
-                })
+                nodes
+                    .values()
+                    .any(|node| node["aria"]["label"] == label && node["aria"]["disabled"] != true)
             }),
             "Не найдена площадка радио.",
         )?;
@@ -564,7 +595,8 @@ pub(super) async fn check(
     )?;
     wait_representative_playlist(view, Some(source_playlist), cx).await?;
     activate(raw, "library-track-menu-0", cx)?;
-    key(raw, "right", cx)?;
+    focus_menu_item(raw, "track-playlist-action", cx)?;
+    key(raw, "enter", cx)?;
     for letter in query.chars() {
         key(raw, &letter.to_string(), cx)?;
     }
@@ -773,6 +805,35 @@ async fn wait_playlist_membership(
     }
 }
 
+fn focus_menu_item(raw: AnyWindowHandle, id: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
+    let snapshot = |cx: &mut AsyncApp| -> gpui::Result<Value> {
+        let json = raw.update(cx, |_, window, _| window.debug_a11y_tree_json())?;
+        Ok(serde_json::from_str(json.as_deref().unwrap_or("null"))?)
+    };
+    let mut tree = snapshot(cx)?;
+    require(
+        node(&tree, id).is_some_and(|item| item["aria"]["role"] == "MenuItem"),
+        &format!("В меню отсутствует пункт {id}."),
+    )?;
+    let item_count = tree["nodes"].as_object().map_or(0, |nodes| {
+        nodes
+            .values()
+            .filter(|item| item["aria"]["role"] == "MenuItem")
+            .count()
+    });
+    for _ in 0..item_count {
+        if active_menu_item(&tree, id) {
+            return Ok(());
+        }
+        key(raw, "down", cx)?;
+        tree = snapshot(cx)?;
+    }
+    require(
+        active_menu_item(&tree, id),
+        &format!("Стрелка вниз не выбрала пункт меню {id}."),
+    )
+}
+
 fn active_menu_item(tree: &Value, id: &str) -> bool {
     tree["active_descendant_focus"]
         .as_str()
@@ -787,7 +848,7 @@ async fn check_like_submenu(
 ) -> gpui::Result<()> {
     let raw = AnyWindowHandle::from(view);
     activate(raw, "library-track-menu-0", cx)?;
-    key(raw, "up", cx)?;
+    focus_menu_item(raw, "library-track-like-destinations", cx)?;
     key(raw, "right", cx)?;
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {

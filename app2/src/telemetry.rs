@@ -1,3 +1,5 @@
+pub(crate) mod diagnostics;
+
 use std::{
     cell::Cell,
     collections::VecDeque,
@@ -57,6 +59,7 @@ pub(crate) fn provider_retry(delay: Duration) {
 }
 
 pub(crate) fn provider_budget_wait(delay: Duration) {
+    diagnostics::budget_wait(delay);
     PROVIDER_BUDGET_WAITS.fetch_add(1, Ordering::Relaxed);
     PROVIDER_BUDGET_WAIT_MICROS.fetch_add(micros(delay), Ordering::Relaxed);
 }
@@ -122,12 +125,13 @@ pub(crate) enum CatalogAccess {
 }
 
 pub(crate) fn catalog_open(access: CatalogAccess) {
-    let counter = match access {
-        CatalogAccess::Fresh => &CATALOG_FRESH,
-        CatalogAccess::Stale => &CATALOG_STALE,
-        CatalogAccess::Miss => &CATALOG_MISS,
+    let (counter, event) = match access {
+        CatalogAccess::Fresh => (&CATALOG_FRESH, "cache_hit"),
+        CatalogAccess::Stale => (&CATALOG_STALE, "cache_stale"),
+        CatalogAccess::Miss => (&CATALOG_MISS, "cache_miss"),
     };
     counter.fetch_add(1, Ordering::Relaxed);
+    diagnostics::catalog(event);
 }
 
 pub(crate) struct CatalogFlight;

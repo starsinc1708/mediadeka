@@ -22,7 +22,7 @@ use crate::{
         fluid_glass::{artwork::Seed, tokens},
         playlist::navigation::{self, Destination},
         theme::{secondary, surface_border},
-        workspace::Target,
+        workspace::{Target, pins},
     },
 };
 
@@ -41,7 +41,7 @@ impl MainView {
         layout: Layout,
         cx: &Context<Self>,
     ) -> Listening {
-        let local = self.home.space.is_all();
+        let local = self.home.space.is_all() || self.home.space.is_local();
         let in_scope = |key| source_visible(key, visible, local);
         let mut sections = Vec::new();
         let unfinished: Vec<_> = self
@@ -153,6 +153,55 @@ impl MainView {
             continuation,
             sections,
         }
+    }
+
+    pub(super) fn home_pins(
+        &self,
+        visible: &[&FeedSource],
+        layout: Layout,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let local = self.home.space.is_all() || self.home.space.is_local();
+        let mut items = self
+            .pins
+            .items()
+            .iter()
+            .filter(|pin| {
+                let profile = (!pin.id.profile.is_empty()).then_some(pin.id.profile.as_str());
+                source_visible(
+                    pin.id.provider.map(|provider| (provider, profile)),
+                    visible,
+                    local,
+                )
+            })
+            .take(layout.quick_columns)
+            .enumerate()
+            .peekable();
+        items.peek()?;
+        let title = crate::tr!("navigation.pinned");
+        Some(
+            section("home-pinned-shelf", title)
+                .child(section_title(title))
+                .child(tiles().children(items.map(|(index, pin)| {
+                    let id = pin.id.clone();
+                    tile(
+                        format!("home-pinned-card-{index}"),
+                        crate::trf!("home.open-item", title = pin.title),
+                        layout,
+                        Tile {
+                            title: &pin.title,
+                            detail: pins::kind_label(pin.id.kind),
+                            artwork: pin.artwork.as_deref(),
+                            fallback: None,
+                            provider: pin.id.provider,
+                            label_elements: None,
+                        },
+                    )
+                    .on_activate(cx.listener(move |view, _, window, cx| {
+                        view.open_pinned(id.clone(), window, cx);
+                    }))
+                }))),
+        )
     }
 
     fn recent_track_tile(
@@ -429,6 +478,32 @@ fn source_visible(
             .iter()
             .any(|source| source.provider == provider && source.profile.as_deref() == profile)
     })
+}
+
+#[cfg(test)]
+#[test]
+fn overview_keeps_local_and_profile_content_in_their_spaces() {
+    let spotify = FeedSource {
+        provider: ProviderId::Spotify,
+        profile: Some("first".into()),
+    };
+    assert!(source_visible(
+        Some((ProviderId::Spotify, Some("first"))),
+        &[&spotify],
+        false
+    ));
+    assert!(!source_visible(
+        Some((ProviderId::Spotify, Some("second"))),
+        &[&spotify],
+        false
+    ));
+    assert!(!source_visible(
+        Some((ProviderId::Spotify, None)),
+        &[&spotify],
+        false
+    ));
+    assert!(!source_visible(None, &[&spotify], false));
+    assert!(source_visible(None, &[], true));
 }
 
 fn collection_destination(record: &CollectionRecord) -> Option<Destination> {
