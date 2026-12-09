@@ -239,6 +239,14 @@ pub(crate) fn pathfinder(operation: &'static str) -> Endpoint {
     endpoint("spotify", "pathfinder", operation, "/pathfinder/v2/query")
 }
 
+pub(crate) fn transport_operation(
+    provider: &'static str,
+    transport: &'static str,
+    operation: &'static str,
+) -> Option<Trace> {
+    Trace::standalone(endpoint(provider, transport, operation, "redacted"))
+}
+
 fn spotify_endpoint(mut parts: std::str::Split<'_, char>) -> Endpoint {
     let (operation, path) = match (parts.next(), parts.next(), parts.next()) {
         (Some("search"), _, _) => ("search", "/v1/search"),

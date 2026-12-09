@@ -83,14 +83,27 @@ pub(super) fn sign_in<T>(
 fn on_webview_thread<T: Send>(
     operation: impl FnOnce() -> Result<T, ProviderError> + Send,
 ) -> Result<T, ProviderError> {
-    thread::scope(|scope| {
+    use crate::telemetry::diagnostics;
+
+    let trace = diagnostics::transport_operation("soundcloud", "webview2", "browser_session");
+    let result = thread::scope(|scope| {
         thread::Builder::new()
             .name("soundcloud-webview".into())
             .spawn_scoped(scope, operation)
             .map_err(|_| unavailable(crate::tr!("provider.soundcloud.window-start-failed")))?
             .join()
             .map_err(|_| unavailable(crate::tr!("provider.soundcloud.window-failed")))?
-    })
+    });
+    if let Some(trace) = trace {
+        trace.operation_result(
+            0,
+            result
+                .as_ref()
+                .err()
+                .map(|error| diagnostics::provider_error(error.kind)),
+        );
+    }
+    result
 }
 
 fn login_directory(profile: &Path) -> Result<PathBuf, ProviderError> {
