@@ -437,7 +437,7 @@ pub struct MainView {
     genius_settings: settings::GeniusSettings,
     integrations: gpui::Entity<Integrations>,
     integration_controls: settings::IntegrationControls,
-    settings_sections: [FocusHandle; 6],
+    settings_sections: [FocusHandle; settings::SETTINGS_SECTIONS.len()],
     sound_settings: settings::SoundSettings,
     suppression: settings::SuppressionSettings,
     antislop: settings::AntislopSettings,

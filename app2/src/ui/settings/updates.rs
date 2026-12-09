@@ -3,7 +3,7 @@ use std::cmp::Ordering;
 use gpui::{
     App, ClipboardItem, Context, Div, IntoElement, Task, WeakEntity, Window, div, prelude::*, px,
 };
-use guise::{Button, Variant, theme};
+use guise::{Button, Variant};
 
 use crate::{
     runtime,
@@ -20,7 +20,6 @@ use crate::{
 pub(super) struct Section {
     pub(super) interactive: bool,
     pub(super) glass: Material,
-    pub(super) heading_size: f32,
 }
 
 #[derive(Default)]
@@ -74,20 +73,9 @@ impl RenderOnce for Section {
             }
         };
         div()
-            .id("settings-updates")
-            .border_t_1()
-            .border_color(theme(cx).border())
-            .pt(px(space::LG))
             .flex()
             .flex_col()
             .gap(px(space::SM))
-            .child(
-                heading(
-                    "settings-updates-heading",
-                    crate::tr!("settings.updates.title"),
-                )
-                .text_size(px(self.heading_size)),
-            )
             .child(
                 div()
                     .flex()

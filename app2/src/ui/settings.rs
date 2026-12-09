@@ -53,13 +53,14 @@ pub(super) use sound::SoundSettings;
 pub(super) use sound_downloads::SoundDownloadSettings;
 pub(super) use suppression::SuppressionSettings;
 
-const SETTINGS_SECTIONS: [(&str, &str, isize); 6] = [
+pub(super) const SETTINGS_SECTIONS: [(&str, &str, isize); 7] = [
     ("settings-connections", "settings.connections", 30),
     ("settings-library", "settings.library", 699),
     ("settings-integrations", "settings.integrations", 729),
     ("settings-appearance", "settings.appearance", 759),
     ("settings-sound", "settings.sound", 1_100),
     ("settings-backup", "settings.backup", 1_150),
+    ("settings-updates-heading", "settings.updates.title", 1_199),
 ];
 type SectionOffset = Rc<Cell<Option<Pixels>>>;
 
@@ -223,11 +224,11 @@ impl MainView {
                     self.settings_section(5, section_size, compact, &anchors[5], cx)
                         .child(backup::Section { interactive, glass }),
                 )
-                .child(updates::Section {
-                    interactive,
-                    glass,
-                    heading_size: section_size,
-                }),
+                .child(
+                    self.settings_section(6, section_size, compact, &anchors[6], cx)
+                        .id("settings-updates")
+                        .child(updates::Section { interactive, glass }),
+                ),
         )
     }
 

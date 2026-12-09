@@ -562,11 +562,27 @@ pub(super) async fn check(
     )?;
     key(raw, "escape", cx)?;
     wait_library_snapshot(view, cx).await?;
-    let cleared = accessibility(raw, &directory.join("tracks-search-closed-a11y.json"), cx)?;
+    let escaped = accessibility(raw, &directory.join("tracks-search-closed-a11y.json"), cx)?;
+    let escaped_state = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
     require(
-        node(&cleared, "music-filter").is_none() && focused(&cleared, SEARCH),
-        "Escape не закрыл поиск или не вернул фокус.",
+        node(&escaped, "music-filter").is_none()
+            && focused(&escaped, SEARCH)
+            && escaped_state["query"] == QUERY
+            && escaped_state["tracks"] == 1,
+        "Escape должен свернуть поиск, вернуть фокус и сохранить результат.",
     )?;
+    activate(raw, SEARCH, cx)?;
+    activate(raw, "music-filter-clear", cx)?;
+    wait_library_snapshot(view, cx).await?;
+    let cleared = accessibility(raw, &directory.join("tracks-search-cleared-a11y.json"), cx)?;
+    let cleared_state = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
+    require(
+        focused(&cleared, "music-filter")
+            && cleared_state["query"] == ""
+            && cleared_state["sources"] == escaped_state["sources"],
+        "Очистка должна снять запрос, сохранить площадку и оставить фокус в поиске.",
+    )?;
+    key(raw, "escape", cx)?;
     activate(raw, LOCAL, cx)?;
     wait_library_snapshot(view, cx).await?;
     let reset = frame(view, scene, directory, "tracks-all-sources", cx)?;
