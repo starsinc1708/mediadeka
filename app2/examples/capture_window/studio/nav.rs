@@ -415,28 +415,36 @@ async fn await_section(
 ) -> gpui::Result<Value> {
     wait(cx, section.title, |cx| {
         let tree = snapshot(raw, cx)?;
-        let ready = node_label(&tree, "library-counts") == Some(section.count)
+        let ready = has_section_heading(&tree, section)
             && (section.rail != TRACKS.rail || queue_candidate(&tree).is_some());
         Ok(ready.then_some(tree))
     })
     .await
 }
 
-fn check_selection(tree: &Value, current: &Section, expanded: bool) -> gpui::Result<()> {
+fn has_section_heading(tree: &Value, current: &Section) -> bool {
     let tracks = current.rail == TRACKS.rail;
     let heading = if tracks {
         "music-liked-title"
     } else {
         "library-title"
     };
-    let title = if expanded && !tracks {
+    let title = if !tracks && node(tree, "library-tabs").is_none() {
         current.title
     } else {
         "Медиатека"
     };
+    let label = node_label(tree, heading);
+    if let Some(count) = node_label(tree, "library-counts") {
+        label == Some(title) && count == current.count
+    } else {
+        label == Some(format!("{title} · {}", current.count).as_str())
+    }
+}
+
+fn check_selection(tree: &Value, current: &Section, expanded: bool) -> gpui::Result<()> {
     require(
-        node_label(tree, heading) == Some(title)
-            && node(tree, "library-tabs").is_some() != expanded,
+        has_section_heading(tree, current) && node(tree, "library-tabs").is_some() != expanded,
         &format!(
             "Раздел {} должен отобразить свой заголовок и навигацию.",
             current.title

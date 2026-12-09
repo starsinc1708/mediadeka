@@ -20,8 +20,8 @@ const TEXT_CONTRAST: f64 = 7.;
 const CONTROL_CONTRAST: f64 = 3.;
 const FOCUS_CONTRAST: f64 = 4.5;
 const COMPACT_INNER_CURVE: Region = [76, 310, 106, 326];
-const COMPACT_FILTER_GLYPH: Region = [716, 79, 732, 92];
-const COMPACT_FILTER_OUTLINE: Region = [716, 68, 732, 73];
+const COMPACT_FILTER_GLYPH: Region = [692, 73, 712, 89];
+const COMPACT_FILTER_OUTLINE: Region = [698, 63, 725, 67];
 
 struct Probes {
     body: Region,
@@ -39,16 +39,16 @@ struct Probes {
 }
 
 const WIDE: Probes = Probes {
-    body: [1450, 555, 1840, 860],
+    body: [1450, 650, 1840, 860],
     rail: [74, 545, 224, 730],
-    player: [380, 983, 495, 1038],
+    player: [605, 985, 695, 1040],
     queue: [1650, 264, 1840, 770],
     seam: [15, 480, 25, 780],
     body_text: [308, 112, 499, 145],
-    library_artist: [1049, 200, 1135, 221],
-    player_title: [124, 984, 237, 1003],
-    player_artist: [124, 1009, 237, 1023],
-    queue_text: [1620, 185, 1750, 207],
+    library_artist: [1369, 186, 1460, 205],
+    player_title: [373, 984, 465, 1001],
+    player_artist: [373, 1007, 470, 1022],
+    queue_text: [1642, 279, 1745, 299],
     search_field_border: [550, 23, 820, 34],
     search_focus: [700, 191, 1060, 205],
 };
@@ -56,15 +56,15 @@ const COMPACT: Probes = Probes {
     // The reserved refresh slot leaves the filter control at the right of this sample.
     body: [500, 88, 625, 111],
     rail: [53, 145, 70, 166],
-    player: [225, 336, 269, 350],
-    queue: [615, 220, 760, 303],
+    player: [260, 336, 305, 365],
+    queue: [615, 310, 760, 325],
     seam: [3, 135, 13, 170],
     body_text: [96, 72, 228, 100],
-    library_artist: [142, 200, 277, 215],
-    player_title: [70, 337, 192, 352],
-    player_artist: [70, 358, 192, 372],
-    queue_text: [120, 175, 255, 197],
-    search_field_border: [240, 8, 350, 14],
+    library_artist: [289, 188, 380, 206],
+    player_title: [142, 334, 230, 349],
+    player_artist: [142, 353, 236, 369],
+    queue_text: [142, 266, 233, 285],
+    search_field_border: [205, 8, 309, 14],
     search_focus: [370, 158, 670, 169],
 };
 
@@ -169,7 +169,7 @@ pub(super) fn verify(
     require(
         filters.as_ref().is_none_or(FilterSample::is_visible),
         &format!(
-            "Кнопка «Фильтры» должна сохранять доступное имя, контраст глифа 7:1 и контур 3:1: {filters:?}."
+            "Кнопка сортировки и формата должна сохранять доступное имя, контраст глифа 7:1 и контур 3:1: {filters:?}."
         ),
     )?;
     require(
@@ -273,7 +273,7 @@ struct FilterSample {
 
 impl FilterSample {
     fn is_visible(&self) -> bool {
-        self.accessible_label.as_deref() == Some("Фильтры")
+        self.accessible_label.as_deref() == Some("Сортировка и формат · По дате добавления")
             && self.label.contrast >= TEXT_CONTRAST
             && self.outline.is_visible()
     }

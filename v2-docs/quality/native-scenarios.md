@@ -7,6 +7,7 @@ sources:
   - app2/examples/capture_window/settings.rs
   - app2/examples/capture_window/player.rs
   - app2/examples/capture_window/studio.rs
+  - app2/examples/capture_window/studio/contrast.rs
   - app2/examples/capture_window/studio/native_fullscreen.rs
   - app2/examples/capture_window/studio/smart_selection.rs
   - app2/examples/capture_window/studio/details/album/atmosphere.rs
@@ -74,6 +75,12 @@ used_by: []
 
 ## Границы
 
+- `--fluid-glass <каталог> --high-contrast` проверяет 1920 × 1080 и
+  800 × 400 при 96 DPI. В `high-contrast.json` прямоугольники фона
+  измеряют сплошную заливку на участках без строк и контролов.
+  Пробы текста приходятся на нужные подписи, а пробы рамок на
+  прямые участки контура. Пороги остаются 7:1 для текста, 3:1 для
+  контура и 4,5:1 для видимого фокуса результата поиска.
 - Исторический PASS не заменяет прогон на текущем SHA.
 - `--settings` фиксирует только штатные состояния; для N01 нужен отдельный
   управляемый отказ SQLite или триггер, как в `ui::appearance::tests`.
