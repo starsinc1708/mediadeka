@@ -842,6 +842,7 @@ impl MainView {
             && self.playlist.menu_focus.is_focused(window)
         {
             if let Some(item) = items.get(menu.selected.min(items.len().saturating_sub(1)))
+                && item.command.enabled()
                 && (key != "right" || item.command.opens_submenu())
             {
                 self.execute_menu(item.command.clone(), window, cx);
