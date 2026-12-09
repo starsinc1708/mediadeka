@@ -297,6 +297,7 @@ impl MainView {
                     ))
                 })
                 .children(for_you)
+                .children(self.home_sources_paint_marker(cx))
                 .into_any_element();
         }
         if mode == HomeMode::Service {

@@ -317,11 +317,14 @@ impl MainView {
         cx.notify();
     }
 
-    pub fn publish_late_home_source_for_capture(&mut self, cx: &mut Context<Self>) {
-        let provider = ProviderId::Jellyfin;
+    pub fn publish_late_home_source_for_capture(
+        &mut self,
+        provider: ProviderId,
+        cx: &mut Context<Self>,
+    ) {
         let source = super::FeedSource {
             provider,
-            profile: Some("capture-jellyfin".into()),
+            profile: Some(format!("capture-{}", provider.as_str())),
         };
         let mut snapshot =
             sample_collection(provider, 4, ["Вечерняя коллекция", "Недавние релизы"]);

@@ -194,16 +194,17 @@ impl Feeds {
         view: &'a HomeView,
         refreshing: bool,
     ) -> Feed<'a> {
+        let entry = self.0.get(source);
+        let pending = entry.is_some_and(|entry| entry.job.is_some() || entry.deferred.is_some());
         if source == active {
             return Feed {
                 content: Some(&view.content),
-                refreshing,
+                refreshing: refreshing || pending,
             };
         }
-        let entry = self.0.get(source);
         Feed {
             content: entry.and_then(|entry| entry.content.as_ref()),
-            refreshing: entry.is_none_or(|entry| entry.job.is_some()),
+            refreshing: entry.is_none() || pending,
         }
     }
 }
@@ -215,12 +216,33 @@ impl MainView {
             && self.scroll.offset().y < px(0.)
     }
 
-    pub(super) fn publish_deferred_home_sources(&mut self) {
-        for entry in self.home.feeds.0.values_mut() {
+    pub(super) fn publish_deferred_home_sources(&mut self) -> bool {
+        let Some((home, busy)) = self.state.home_view() else {
+            return false;
+        };
+        let active = FeedSource::active(home);
+        let mut published = false;
+        self.home.feeds.0.retain(|source, entry| {
+            if source == &active {
+                if busy {
+                    return true;
+                }
+                if let Some(content) = entry.deferred.take()
+                    && let Some(profile) = source.profile.as_deref()
+                {
+                    published |=
+                        self.state
+                            .replace_connection_feed(source.provider, profile, content);
+                }
+                return entry.job.is_some();
+            }
             if let Some(content) = entry.deferred.take() {
                 entry.content = Some(content);
+                published = true;
             }
-        }
+            true
+        });
+        published
     }
 
     pub(super) fn home_sources_paint_marker(
@@ -247,8 +269,8 @@ impl MainView {
                             let _ = view.update(cx, |view, cx| {
                                 if view.music_page() == super::Page::Home
                                     && !view.defer_home_source_update()
+                                    && view.publish_deferred_home_sources()
                                 {
-                                    view.publish_deferred_home_sources();
                                     cx.notify();
                                 }
                             });
@@ -315,6 +337,17 @@ impl MainView {
             };
             if let Some(error) = check.problem {
                 if source == active {
+                    if error.kind == ErrorKind::Revoked {
+                        self.home.feeds.0.remove(&source);
+                    } else if let Some(content) = self
+                        .home
+                        .feeds
+                        .0
+                        .get_mut(&source)
+                        .and_then(|entry| entry.deferred.as_mut())
+                    {
+                        content.connection_problem(error.clone());
+                    }
                     if self.state.note_connection_problem(
                         check.account.provider,
                         &check.account.profile.id,
@@ -334,15 +367,17 @@ impl MainView {
                         cx.notify();
                     }
                 }
-            } else if self
-                .home
-                .feeds
-                .get(&source, &active, home, busy)
-                .content
-                .is_some_and(can_retry_feed)
-            {
-                let update_active = source == active;
-                self.request_home_source(source, HomeSourceRequest::default(), update_active, cx);
+            } else {
+                let feed = self.home.feeds.get(&source, &active, home, busy);
+                if !feed.refreshing && feed.content.is_some_and(can_retry_feed) {
+                    let update_active = source == active;
+                    self.request_home_source(
+                        source,
+                        HomeSourceRequest::default(),
+                        update_active,
+                        cx,
+                    );
+                }
             }
         }
     }
@@ -363,10 +398,10 @@ impl MainView {
         let active = FeedSource::active(view);
         let mut sources = FeedSource::available(view);
         sources.retain(|source| source != &active);
-        self.home
-            .feeds
-            .0
-            .retain(|source, _| sources.contains(source));
+        self.home.feeds.0.retain(|source, entry| {
+            sources.contains(source)
+                || (source == &active && (entry.deferred.is_some() || entry.job.is_some()))
+        });
         if let Some(space) = retained_home_space(&self.home.space, &active, &sources) {
             self.home.space = space;
         }
@@ -393,6 +428,7 @@ impl MainView {
         };
         if source == FeedSource::active(home) {
             if !busy {
+                self.home.feeds.0.remove(&source);
                 self.run(crate::state::Intent::Refresh, cx);
             }
             return;
@@ -448,16 +484,27 @@ impl MainView {
             let result = result.await;
             let _ = view.update(cx, |view, cx| {
                 if update_active {
-                    if view.home.feeds.entry_for(&source, &work).is_some() {
-                        view.home.feeds.0.remove(&source);
-                        if let (Ok(HomeSourceOutcome::Content(content)), Some(profile)) =
-                            (result, source.profile.as_deref())
-                            && view
-                                .state
-                                .replace_connection_feed(source.provider, profile, content)
+                    let defer = view.defer_home_source_update();
+                    if let Some(entry) = view.home.feeds.entry_for(&source, &work) {
+                        if let Ok(HomeSourceOutcome::Content(content)) = result
+                            && let Some(profile) = source.profile.as_deref()
                         {
-                            cx.notify();
+                            entry.publish(content, defer);
+                            if entry.deferred.is_some() {
+                                entry.job = None;
+                                cx.notify();
+                                return;
+                            }
+                            if let Some(content) = entry.content.take() {
+                                view.state.replace_connection_feed(
+                                    source.provider,
+                                    profile,
+                                    content,
+                                );
+                            }
                         }
+                        view.home.feeds.0.remove(&source);
+                        cx.notify();
                     }
                     return;
                 }
