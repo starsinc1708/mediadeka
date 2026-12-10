@@ -37,7 +37,11 @@ Android TV выпускается отдельным APK. Телевизор п�
 | WebView2 | `wry` 0.57.3, `webview2-com` 0.39.1 — вход SoundCloud |
 | Ресурсы | `resvg` 0.46 и `embed-resource` 3 генерируют ICO 16–256 px |
 
-Требования к машине: MSVC Build Tools, Windows SDK, цель `x86_64-pc-windows-msvc`, Microsoft Visual C++ Runtime (`VCRUNTIME140.dll`), Edge WebView2 Runtime для SoundCloud.
+Для **сборки** нужны MSVC Build Tools, Windows SDK и цель `x86_64-pc-windows-msvc`.
+Требования к запуску обычного и парного Windows ZIP различаются; используйте
+[инструкцию запуска](../README.md#как-запустить). Ориентир Preview —
+Windows 11 25H2 x64 (26200), не доказанный технический минимум. Для
+встроенного входа в SoundCloud требуется Edge WebView2 Runtime.
 
 ```powershell
 Set-Location .\app2

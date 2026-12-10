@@ -100,7 +100,7 @@ TIM-66. Они не останавливают разработку незави
 | R2 | Пакет собран из чистого коммита, есть `build-info.json` и SHA-256 | Обязательный | PARTIAL | `v0.2.1-preview`: `build-info.json` содержит `6d14c070`, версию `0.2.1`, feature `embedded-dxbc`; SHA-256 совпал с `SHA256SUMS.txt`. Для нового кандидата прогон повторить | Release Coordinator |
 | R3 | Обязательные проверки CI зелёные на проверяемом дереве | Обязательный | PARTIAL | На `eb3cfe4f` checks `check`, `linux-x64`, `macos-arm64` — `success`. Кандидат волны ещё не собран | CI-владелец |
 | R4 | Серверная защита `main` включена | Обязательный | PASS | 2026-12-07 включены обязательный PR, strict-проверки `check`, `linux-x64`, `macos-arm64`, запрет force push, удаления и bypass (`enforce_admins=true`) | Владелец репозитория |
-| R5 | Чистая установка проверена на Windows, Linux и macOS | Обязательный | PARTIAL | Артефакты и `Check-Desktop-Release.sh` существуют; для кандидата нужен новый прогон с записью SHA и хешей. Windows EXE импортирует `VCRUNTIME140.dll` и `VCRUNTIME140_1.dll`, которых нет в ZIP; README не требует Visual C++ Redistributable. См. TIM-180 | Release Coordinator (упаковка/документация) и QA Engineer (проверка) |
+| R5 | Чистая установка проверена на Windows, Linux и macOS | Обязательный | PARTIAL | Парный Windows Preview содержит обе DLL; обычному ZIP требуется Visual C++ Redistributable v14 x64. Smoke парного ZIP на CI-раннере пройден; чистая клиентская Windows VM и новый прогон проверки пакетов на трёх ОС ещё нужны. См. TIM-180 | Release Coordinator (упаковка/документация) и QA Engineer (проверка) |
 | R6 | Обновление с предыдущей версии сохраняет профиль, откат определён | Обязательный | NOT VERIFIED | Нет автоматической резервной копии профиля перед миграцией; старая версия отвергает более новую схему `NewerVersion`. Нужен сценарий «копия профиля → обновление → откат» | QA Engineer |
 | R7 | Уведомления и исходники сторонних компонентов собраны для пакета | Обязательный | OWNER_REVIEW_REQUIRED | Windows ZIP не содержит лицензию и исходники libmpv/FFmpeg; Linux DEB содержит LGPL-текст и исходники mpv, но динамически зависит от FFmpeg Ubuntu с `--enable-gpl`. Факты и вопросы владельцу — в [аудите компонентов](license-audit.md) и TIM-176 | Rust Developer и владелец |
 | R8 | Подлинность установщика соответствует фактическому сценарию обновления | Условный | PASS (ручная установка) | Windows EXE `NotSigned`, аттестации нет, `immutable=false`; приложение не запускает установщик, поэтому достаточно ручной установки с проверкой SHA-256 и честного описания. Если запуск установщика включат, R8 возвращается в обязательные | Release Coordinator |
@@ -167,15 +167,44 @@ Linear сейчас отмечает перечисленные карточки
 - В ZIP есть `LICENSE`, `licenses/GPUI-LICENSE.txt`, `licenses/GPUI-NOTICE.txt`,
   `build-info.json`, `libmpv-2.dll` (102 764 544 байта). Лицензии и исходников
   libmpv/FFmpeg нет.
-- Windows EXE импортирует `VCRUNTIME140.dll` и `VCRUNTIME140_1.dll`; в ZIP
-  этих файлов нет. Минимальная версия Windows в README не указана, требование
-  Visual C++ Redistributable не описано. Чистая установка на VM без runtime
-  не подтверждена; `icuuc.dll` относится к компонентам современной Windows.
+- Windows EXE этого выпуска импортирует `VCRUNTIME140.dll` и
+  `VCRUNTIME140_1.dll`; в ZIP этих файлов нет. На момент аудита README
+  не описывал установку Visual C++ Redistributable. Чистая установка на
+  VM без runtime не подтверждена; `icuuc.dll` относится к компонентам
+  современной Windows.
 - Linux DEB: SHA-256 `87ee66bda83ec875ee90f1ba720f3590c311c828f7dcf5948ece7cd6403f9dc6`.
   Внутри `/usr/share/doc/mediadeka/`: MIT `copyright`, GPUI-тексты,
   `libmpv-LICENSE.LGPL` (26 410 байт) и `libmpv-source.tar.gz` (3 561 474 байта).
   Текста GPL для FFmpeg Ubuntu и его исходников нет.
 - `gh release verify v0.2.1-preview` не нашёл аттестаций.
+
+### Windows Preview после аудита: комплект и границы доказательства
+
+- [Прогон Windows x64](https://github.com/starsinc1708/mediadeka/actions/runs/48650419626/job/149524016003)
+  собрал парный пакет с комплектным воркером из чистого
+  `73c36fe21ca281e09b3b8f067606ac76cb316abf`.
+  SHA-256 внутреннего ZIP:
+  `882406eea32dd97bdf1d42d473e1a5294df54035e69bb6d30378e49863840c2a`.
+  В распакованном ZIP проверены обе DLL Visual C++ и их контрольные суммы из
+  `build-info.json`. Упакованный EXE успешно выполнил экспорт нового
+  гостевого профиля на GitHub-раннере Windows Server 2025 (10.0.26100).
+  Позднейшая проверка сценария с воркером не прошла; выгрузка пакета не
+  означает успешную приёмку.
+- Для Preview выбран ориентир Windows 11 25H2 x64 (сборка 26200).
+  Раннер не подтверждает технический минимум, поддержку более старых ОС
+  или старт на чистой клиентской Windows без установленного runtime.
+  Для обычного ZIP без двух DLL README указывает установку
+  Microsoft Visual C++ Redistributable v14 x64. Порядок независимой
+  проверки — [внешняя приёмка](external-acceptance.md#1-релизные-артефакты-и-установка).
+
+Фрагмент для заметок Preview (перед публикацией сверить с выбранным ZIP):
+
+> Ориентир для Windows Preview — Windows 11 25H2 x64. Распакуйте ZIP
+> целиком. В пакете с комплектным торрент-воркером библиотеки Visual C++
+> уже находятся рядом с приложением. Для обычного ZIP установите
+> [Microsoft Visual C++ Redistributable v14 x64](https://aka.ms/vc14/vc_redist.x64.exe).
+> Более ранние сборки Windows и запуск парного ZIP на чистой клиентской VM
+> без установленного runtime пока не подтверждены.
 
 ### Факты упаковки и вопросы владельцу
 
@@ -270,10 +299,11 @@ DLNA MediaRenderer и 0 объявлений Google Cast. Mi Box возвращ�
    критерием Beta, а не мягким подтверждением. Отслеживается
    [TIM-176](https://linear.app/timofey-argus/issue/TIM-176/beta-upakovka-licenzij-i-ishodnikov-libmpvffmpeg-dlya-windows-i-linux),
    которая блокирует TIM-66.
-2. Устранить Windows runtime-gap: добавить `VCRUNTIME140.dll` и
-   `VCRUNTIME140_1.dll` в пакет либо описать установку Visual C++ Redistributable
-   и минимальную версию Windows в README; проверить на чистой VM. Владелец —
-   Release Coordinator, проверка — QA Engineer. Отслеживается
+2. Подтвердить Windows runtime на чистой клиентской VM: парный ZIP
+   без системного Visual C++ Redistributable, обычный ZIP после установки
+   v14 x64. Записать версию ОС, SHA-256 ZIP и EXE, `build-info.json` и итог
+   smoke. Владелец — Release Coordinator, проверка — QA Engineer.
+   Отслеживается
    [TIM-180](https://linear.app/timofey-argus/issue/TIM-180/beta-windows-runtime-vcruntime140-i-minimalnaya-versiya-os),
    которая блокирует TIM-66.
 3. Защита `main` включена 2026-12-07: обязательный PR, strict-checks
