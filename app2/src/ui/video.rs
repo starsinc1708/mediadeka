@@ -24,6 +24,7 @@ use super::{
     Escape, MainView, ShiftTab, Tab,
     components::{
         Activate, button,
+        focus_reveal::RevealFocusedItem,
         music::time_label,
         slider::{Slider, slider},
     },
@@ -487,6 +488,26 @@ impl VideoWindow {
         self.send(Command::SeekChapter(index), cx);
     }
 
+    fn detail_button(
+        &self,
+        id: (&'static str, usize),
+        label: String,
+        selected: bool,
+        order: isize,
+        activate: impl Fn(&(), &mut Window, &mut App) + 'static,
+    ) -> RevealFocusedItem {
+        RevealFocusedItem {
+            id: format!("{}-focus-{}", id.0, id.1).into(),
+            item: track_button(id, label, selected, order)
+                .on_activate(activate)
+                .into_any_element(),
+            scroll: self.details_scroll.clone(),
+            top_clearance: gpui::Pixels::ZERO,
+            #[cfg(all(test, windows, feature = "capture"))]
+            capture: None,
+        }
+    }
+
     fn toggle_ambilight(&mut self, cx: &mut Context<Self>) {
         self.ambilight = !self.ambilight;
         if !self.ambilight {
@@ -603,74 +624,56 @@ impl Render for VideoWindow {
             let mut row = detail_row(tr!("video.audio-track"));
             for (index, track) in audio.iter().enumerate() {
                 let id = track.id;
-                row = row.child(
-                    track_button(
-                        ("video-audio", index),
-                        track_label(track),
-                        track.selected,
-                        10 + index as isize,
-                    )
-                    .on_activate(cx.listener(move |view, _, _, cx| {
-                        view.select_audio(Some(id), cx);
-                    })),
-                );
+                row = row.child(self.detail_button(
+                    ("video-audio", index),
+                    track_label(track),
+                    track.selected,
+                    10 + index as isize,
+                    cx.listener(move |view, _, _, cx| view.select_audio(Some(id), cx)),
+                ));
             }
             details = details.child(row);
         }
         if ready {
             let mut row = detail_row(tr!("video.subtitle-track"));
             if !subtitles.is_empty() {
-                row = row.child(
-                    track_button(
-                        ("video-subtitle", usize::MAX),
-                        tr!("video.track-off").to_owned(),
-                        self.status.subtitle.is_none(),
-                        40,
-                    )
-                    .on_activate(cx.listener(|view, _, _, cx| view.select_subtitle(None, cx))),
-                );
+                row = row.child(self.detail_button(
+                    ("video-subtitle", usize::MAX),
+                    tr!("video.track-off").to_owned(),
+                    self.status.subtitle.is_none(),
+                    40,
+                    cx.listener(|view, _, _, cx| view.select_subtitle(None, cx)),
+                ));
                 for (index, track) in subtitles.iter().enumerate() {
                     let id = track.id;
-                    row = row.child(
-                        track_button(
-                            ("video-subtitle", index),
-                            track_label(track),
-                            track.selected,
-                            41 + index as isize,
-                        )
-                        .on_activate(cx.listener(move |view, _, _, cx| {
-                            view.select_subtitle(Some(id), cx);
-                        })),
-                    );
+                    row = row.child(self.detail_button(
+                        ("video-subtitle", index),
+                        track_label(track),
+                        track.selected,
+                        41 + index as isize,
+                        cx.listener(move |view, _, _, cx| view.select_subtitle(Some(id), cx)),
+                    ));
                 }
             }
-            row = row.child(
-                track_button(
-                    ("video-subtitle", usize::MAX - 1),
-                    tr!("video.add-subtitle").to_owned(),
-                    false,
-                    60,
-                )
-                .on_activate(cx.listener(|view, _, window, cx| {
-                    view.add_subtitle(window, cx);
-                })),
-            );
+            row = row.child(self.detail_button(
+                ("video-subtitle", usize::MAX - 1),
+                tr!("video.add-subtitle").to_owned(),
+                false,
+                60,
+                cx.listener(|view, _, window, cx| view.add_subtitle(window, cx)),
+            ));
             details = details.child(row);
         }
         if ready && !self.status.chapters.is_empty() {
             let mut row = detail_row(tr!("video.chapters"));
             for (index, chapter) in self.status.chapters.iter().enumerate() {
-                row = row.child(
-                    track_button(
-                        ("video-chapter", index),
-                        chapter_label(chapter),
-                        false,
-                        70 + index as isize,
-                    )
-                    .on_activate(cx.listener(move |view, _, _, cx| {
-                        view.seek_chapter(index, cx);
-                    })),
-                );
+                row = row.child(self.detail_button(
+                    ("video-chapter", index),
+                    chapter_label(chapter),
+                    false,
+                    70 + index as isize,
+                    cx.listener(move |view, _, _, cx| view.seek_chapter(index, cx)),
+                ));
             }
             details = details.child(row);
         }
