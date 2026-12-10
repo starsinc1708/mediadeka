@@ -126,6 +126,9 @@ impl Key {
     }
 
     fn warm(&self, cancelled: &AtomicBool) -> WarmResult {
+        if cancelled.load(Ordering::Relaxed) {
+            return WarmResult::Unavailable;
+        }
         if self.object.kind == ObjectKind::Playlist {
             let result = prefetch_playlist(
                 &PlaylistKey::Source {
