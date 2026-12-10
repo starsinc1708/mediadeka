@@ -41,16 +41,26 @@ fn confirm_yandex_alias(store: &Store, provider: ProviderId, id: &str) {
         .unwrap();
 }
 
-fn connect_yandex_fixture(profile: &std::path::Path) {
-    rusqlite::Connection::open(profile.join("mediadeka.sqlite3"))
-        .unwrap()
-        .execute_batch(
-            r#"INSERT INTO account (provider, profile_id, display_name, capabilities, credential_ref)
-             VALUES ('yandex-music', 'profile', 'Fixture',
-                     '{"home":true,"profile_selection":false,"device_code":true}', 'fixture-reference');
-             INSERT INTO account_source (provider, profile_id) VALUES ('yandex-music', 'profile');"#,
-        )
-        .unwrap();
+fn connect_fixture_accounts(profile: &std::path::Path, providers: &[ProviderId]) {
+    let mut connection = rusqlite::Connection::open(profile.join("mediadeka.sqlite3")).unwrap();
+    let transaction = connection.transaction().unwrap();
+    for provider in providers {
+        transaction
+            .execute(
+                r#"INSERT INTO account (provider, profile_id, display_name, capabilities, credential_ref)
+                 VALUES (?1, 'profile', 'Fixture',
+                         '{"home":true,"profile_selection":false,"device_code":false}', 'fixture-reference')"#,
+                [provider.as_str()],
+            )
+            .unwrap();
+        transaction
+            .execute(
+                "INSERT INTO account_source (provider, profile_id) VALUES (?1, 'profile')",
+                [provider.as_str()],
+            )
+            .unwrap();
+    }
+    transaction.commit().unwrap();
 }
 
 fn list(provider: ProviderId, id: &str, title: &str, ids: &[(&str, &str)]) -> LoadedPlaylist {
@@ -207,7 +217,7 @@ fn modes_use_history_and_likes_and_reactions_survive_reopening() {
         .unwrap();
     let profile = tempfile::tempdir().unwrap();
     let store = Store::open(profile.path()).unwrap();
-    connect_yandex_fixture(profile.path());
+    connect_fixture_accounts(profile.path(), &[Spotify, YandexMusic, SoundCloud]);
     confirm_yandex_alias(&store, Spotify, familiar);
     store
         .record_history(
@@ -294,7 +304,7 @@ fn more_promotes_the_full_artist_credit_until_the_recording_is_hidden() {
     )]);
     let profile = tempfile::tempdir().unwrap();
     let store = Store::open(profile.path()).unwrap();
-    connect_yandex_fixture(profile.path());
+    connect_fixture_accounts(profile.path(), &[YandexMusic, SoundCloud]);
     confirm_yandex_alias(&store, SoundCloud, "1");
     set_reaction(&store, &candidates[0], Reaction::MoreLikeThis).unwrap();
     set_reaction(&store, &candidates[4], Reaction::MoreLikeThis).unwrap();
@@ -351,7 +361,7 @@ fn confirmed_exclusions_cross_an_alias_absent_from_the_queue_and_batch() {
 fn saved_mix_and_wave_refills_filter_automatic_entries_and_preserve_manual_tracks() {
     let profile = tempfile::tempdir().unwrap();
     let store = Store::open(profile.path()).unwrap();
-    connect_yandex_fixture(profile.path());
+    connect_fixture_accounts(profile.path(), &[ProviderId::YandexMusic]);
     let provider = ProviderId::YandexMusic;
     let list_id = "fixture-owner:101";
     let confirmed = "940021701";
