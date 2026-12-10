@@ -124,9 +124,17 @@ impl Snapshot {
                 let Some(account) = store.account(provider, &profile)? else { continue };
                 if store.account_revoked(&account)? { continue; }
                 let Ok((tracks, _)) = remote_liked_tracks(store, &account, region) else { continue };
-                let playlist = PlaylistKey::Source { provider, profile: Some(profile), id: String::new() };
+                if !store.account_binding_is_current(&account)? { continue; }
+                let playlist = PlaylistKey::Source { provider, profile: Some(profile.clone()), id: String::new() };
                 for track in tracks {
-                    if let Some(id) = LikeIdentity::from_track(&playlist, &track).filter(|id| allowed(scope, id)) {
+                    if let Some(id) = LikeIdentity::from_track(&playlist, &track)
+                        .filter(|id| id.provider == Some(provider)
+                            && id.profile.as_deref() == Some(profile.as_str())
+                            && allowed(scope, id))
+                    {
+                        if liked_events.insert(id.clone()) {
+                            events.push(event(&id, &track, TasteEventKind::Like, now, vec![]));
+                        }
                         likes.insert(id);
                     }
                 }
