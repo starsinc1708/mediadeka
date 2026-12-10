@@ -29,8 +29,14 @@ if ($LASTEXITCODE -ne 0 -or @($modifiedToolchain).Count -gt 0) {
     throw 'The vcpkg source checkout must be clean.'
 }
 $dumpbin = (Get-Command dumpbin.exe -CommandType Application).Source
+$ninja = (Get-Command ninja.exe -CommandType Application).Source
+$compiler = (Get-Command cl.exe -CommandType Application).Source
+if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') {
+    throw 'Start the x64 Visual Studio developer shell before building the worker.'
+}
 
-& cmake -S (Join-Path $root 'native/torrent-worker') -B (Join-Path $output 'build') -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_TOOLCHAIN_FILE=$toolchain" '-DVCPKG_TARGET_TRIPLET=x64-windows-static' '-DVCPKG_MANIFEST_MODE=ON' '-DMEDIADEKA_TORRENT_STATIC_WINDOWS_CANDIDATE=ON' | Out-Host
+
+& cmake -S (Join-Path $root 'native/torrent-worker') -B (Join-Path $output 'build') -G 'Ninja' '-DCMAKE_BUILD_TYPE=Release' "-DCMAKE_MAKE_PROGRAM=$ninja" "-DCMAKE_CXX_COMPILER=$compiler" "-DCMAKE_TOOLCHAIN_FILE=$toolchain" '-DVCPKG_TARGET_TRIPLET=x64-windows-static' '-DVCPKG_MANIFEST_MODE=ON' '-DMEDIADEKA_TORRENT_STATIC_WINDOWS_CANDIDATE=ON' | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Native x64 worker configuration failed.' }
 & cmake --build (Join-Path $output 'build') --config Release --parallel | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Native x64 worker compilation failed.' }

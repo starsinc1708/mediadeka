@@ -739,6 +739,31 @@ impl MainView {
                         builder.parent_node().set_live(Live::Polite);
                     }),
             )
+            .when((1..=256).contains(&count), |bar| {
+                bar.child(
+                    action(
+                        "library-selection-offline",
+                        crate::tr!("acq.bulk-title"),
+                        45,
+                        IconName::Download,
+                    )
+                    .on_activate(cx.listener(|view, _, window, cx| {
+                        let tracks = view
+                            .music
+                            .collections
+                            .selection_tracks()
+                            .into_iter()
+                            .map(|(_, track)| track)
+                            .collect();
+                        view.open_bulk_acquisition(
+                            crate::tr!("acq.bulk-selection").into(),
+                            tracks,
+                            window,
+                            cx,
+                        );
+                    })),
+                )
+            })
             .child(
                 action(
                     "library-selection-queue",

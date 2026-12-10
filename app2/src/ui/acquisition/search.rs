@@ -10,7 +10,9 @@ use gpui::Context;
 use crate::{
     acquisition::{
         self, Preview, ReleaseAvailability, ReleasePicker, ReleaseSelection, TorrentSearchHit,
-        TorrentSearchQuery, preferences::QualityPreference, quality::selection::VersionPolicy,
+        TorrentSearchQuery,
+        preferences::QualityPreference,
+        quality::{ContentVersion, selection::VersionPolicy},
     },
     runtime,
     ui::MainView,
@@ -96,6 +98,13 @@ fn selected_files(preview: &Preview, hit: &TorrentSearchHit) -> Option<(usize, B
     .then_some((source, selection))
 }
 
+fn allows_default_version(policy: VersionPolicy, version: ContentVersion) -> bool {
+    match policy {
+        VersionPolicy::Any => true,
+        VersionPolicy::Prefer(wanted) | VersionPolicy::Require(wanted) => version == wanted.into(),
+    }
+}
+
 impl super::AcquisitionUi {
     pub(super) fn show_search_picker(
         &mut self,
@@ -115,11 +124,19 @@ impl super::AcquisitionUi {
             availability,
             complete,
         } = picker;
+        let versions_match = preview.sources[source].files.iter().all(|file| {
+            allows_default_version(
+                self.version_policy,
+                ContentVersion::from_manifest(file.version.as_deref()),
+            )
+        });
         self.reset_selection(source);
         self.preview_pin = Some(hit.catalog_pin.clone());
         self.preview = Some(Arc::new(preview));
-        self.selected =
-            SelectionScope::for_request(self.request.as_ref()).default_selection(file_indices);
+        if versions_match {
+            self.selected =
+                SelectionScope::for_request(self.request.as_ref()).default_selection(file_indices);
+        }
         self.selected_hit = Some(hit);
         self.picker_summary = Some(PickerSummary {
             title,
@@ -285,5 +302,33 @@ impl MainView {
             };
             cx.notify();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn version_preference_never_preselects_an_unknown_or_conflicting_rating() {
+        use super::{ContentVersion, VersionPolicy, allows_default_version};
+        use crate::acquisition::quality::selection::KnownVersion;
+        for policy in [
+            VersionPolicy::Prefer(KnownVersion::Explicit),
+            VersionPolicy::Require(KnownVersion::Explicit),
+        ] {
+            assert!(allows_default_version(policy, ContentVersion::Explicit));
+            assert!(!allows_default_version(policy, ContentVersion::Clean));
+            assert!(!allows_default_version(policy, ContentVersion::Unknown));
+            assert!(!allows_default_version(
+                policy,
+                ContentVersion::from_manifest(Some("Explicit (Remaster)"))
+            ));
+        }
+        let clean = VersionPolicy::Prefer(KnownVersion::Clean);
+        assert!(allows_default_version(clean, ContentVersion::Clean));
+        assert!(!allows_default_version(clean, ContentVersion::Explicit));
+        assert!(allows_default_version(
+            VersionPolicy::Any,
+            ContentVersion::Unknown
+        ));
     }
 }

@@ -173,6 +173,9 @@ impl MainView {
         let version_policy = pane.version_policy;
         let quality = pane.quality_preference.quality();
         let recommendation = recommend_release(source, selection, version_policy, quality)?;
+        if recommendation.version_fallback {
+            return None;
+        }
         let indices = recommendation.file_indices.into_iter().collect();
         let same = pane.selected == indices;
         let evidence = match recommendation.quality_evidence {
@@ -192,9 +195,6 @@ impl MainView {
         Some(
             presentation::stack()
                 .child(presentation::note(summary, cx))
-                .when(recommendation.version_fallback, |row| {
-                    row.child(presentation::note(crate::tr!("acq.version-fallback"), cx))
-                })
                 .when(!same, |row| {
                     row.child(
                         action(
@@ -237,26 +237,34 @@ impl MainView {
             (Require(Explicit), crate::tr!("acq.require-explicit")),
             (Require(Clean), crate::tr!("acq.require-clean")),
         ];
-        presentation::actions().children(options.into_iter().enumerate().map(
-            |(index, (policy, label))| {
-                Chip::new(format!("acq-version-policy-{index}"), label)
-                    .size(Size::Xs)
-                    .checked(self.acquisition.version_policy == policy)
-                    .tab_order(739 + index as isize)
-                    .when(editable, |chip| {
-                        chip.on_change(cx.listener(move |view, _, _, cx| {
-                            if view.acquisition.version_policy != policy {
-                                let pane = &mut view.acquisition;
-                                pane.version_policy = policy;
-                                pane.file_page = 0;
-                                pane.selected.clear();
-                                pane.consent = false;
-                                cx.notify();
-                            }
-                        }))
-                    })
-            },
-        ))
+        presentation::stack()
+            .child(presentation::intro(
+                crate::tr!("acq.version-choice-title"),
+                crate::tr!("acq.version-choice-evidence"),
+                cx,
+            ))
+            .child(
+                presentation::actions().children(options.into_iter().enumerate().map(
+                    |(index, (policy, label))| {
+                        Chip::new(format!("acq-version-policy-{index}"), label)
+                            .size(Size::Xs)
+                            .checked(self.acquisition.version_policy == policy)
+                            .tab_order(739 + index as isize)
+                            .when(editable, |chip| {
+                                chip.on_change(cx.listener(move |view, _, _, cx| {
+                                    if view.acquisition.version_policy != policy {
+                                        let pane = &mut view.acquisition;
+                                        pane.version_policy = policy;
+                                        pane.file_page = 0;
+                                        pane.selected.clear();
+                                        pane.consent = false;
+                                        cx.notify();
+                                    }
+                                }))
+                            })
+                    },
+                )),
+            )
     }
 }
 
@@ -289,7 +297,10 @@ pub(super) fn quality_line(audio: &QualityView) -> String {
     fields.push(crate::ui::components::music::time_label(
         audio.duration_ms as f64 / 1000.,
     ));
-    fields.push(version(audio.version.as_deref()).into());
+    fields.push(crate::trf!(
+        "acq.catalog-version",
+        version = version(audio.version.as_deref())
+    ));
     let evidence = AudioEvidence::from_decode(&audio.codec, audio.suspected_lossy_source);
     fields.push(
         match evidence.format.encoding() {

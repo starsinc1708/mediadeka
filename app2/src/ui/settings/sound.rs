@@ -68,6 +68,12 @@ impl SoundSettings {
         }
     }
 
+    pub(super) fn prefers_explicit(&self) -> bool {
+        self.preferences
+            .as_ref()
+            .is_some_and(|settings| settings.prefer_uncensored)
+    }
+
     pub(in crate::ui) fn refresh_language(&self, cx: &mut Context<MainView>) {
         self.editor.refresh_language(cx);
     }

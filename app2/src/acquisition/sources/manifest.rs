@@ -4,6 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 
+use crate::model::{ObjectKind, ObjectRef};
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CatalogManifest {
@@ -51,6 +53,7 @@ pub(crate) struct FileEvidence {
     pub(crate) sha256: String,
     pub(crate) version: Option<String>,
     pub(crate) audio_format: Option<DeclaredAudioFormat>,
+    pub(crate) provider_recording: Option<ObjectRef>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
@@ -158,6 +161,11 @@ impl SourceCandidate {
                 || !indices.insert(file.index)
                 || file.bytes == 0
                 || !valid_sha256(&file.sha256)
+                || file.provider_recording.as_ref().is_some_and(|recording| {
+                    recording.kind != ObjectKind::Track
+                        || recording.provider.is_profile_scoped()
+                        || !recording.is_valid()
+                })
             {
                 return Err("Invalid file evidence or duplicate file index".into());
             }

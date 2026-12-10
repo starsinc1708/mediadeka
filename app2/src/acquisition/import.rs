@@ -98,6 +98,67 @@ pub(crate) fn has_verified_original(store: &Store, path: &Path, cancelled: &Atom
         && original_evidence(store, path).is_some_and(|evidence| evidence.verify(cancelled))
 }
 
+pub(crate) fn offline_collection_local(
+    profile_dir: &Path,
+    path: &Path,
+    stop: &AtomicBool,
+) -> Option<std::path::PathBuf> {
+    if stop.load(Ordering::Acquire) || !path.is_absolute() {
+        return None;
+    }
+    let named = fs::symlink_metadata(path).ok()?;
+    if !named.is_file() || redirected(&named) || named.len() == 0 {
+        return None;
+    }
+    let canonical = path.canonicalize().ok()?;
+    let profile = profile_dir.canonicalize().ok()?;
+    let acquisition = profile.join("torrent-acquisition");
+    let library = acquisition.join("library");
+    let managed = canonical.starts_with(&acquisition);
+    let names = |target: &str| {
+        canonical.ancestors().skip(1).any(|ancestor| {
+            ancestor
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case(target))
+        })
+    };
+    if names("sound-cache")
+        || (!managed && names("torrent-acquisition"))
+        || (managed && canonical.parent() != Some(library.as_path()))
+        || !Store::indexed_offline_path(
+            &profile,
+            &canonical,
+            path,
+            managed.then_some(library.as_path()),
+        )
+        .ok()?
+    {
+        return None;
+    }
+    if managed {
+        let hash = super::decode_hash::<32>(canonical.file_stem()?.to_str()?).ok()?;
+        let evidence = OriginalEvidence {
+            root: library,
+            path: canonical.clone(),
+            hash,
+        };
+        if !evidence.verify(stop) {
+            return None;
+        }
+    } else {
+        let file = File::open(&canonical).ok()?;
+        let held = file.metadata().ok()?;
+        if !held.is_file()
+            || held.len() != named.len()
+            || held.modified().ok()? != named.modified().ok()?
+        {
+            return None;
+        }
+    }
+    (!stop.load(Ordering::Acquire)).then_some(canonical)
+}
+
 fn find_playable_checked(
     store: &Store,
     path: &Path,

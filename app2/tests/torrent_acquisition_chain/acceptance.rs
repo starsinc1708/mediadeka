@@ -639,3 +639,6 @@ mod discography;
 
 #[path = "acceptance/smart_selection.rs"]
 mod smart_selection;
+
+#[path = "acceptance/offline_collection.rs"]
+mod offline_collection;

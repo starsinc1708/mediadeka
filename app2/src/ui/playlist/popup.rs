@@ -127,6 +127,8 @@ enum Command {
     },
     ToggleMusicPlatformSearch,
     FindOriginal(OriginalRequest),
+    MakeAvailableOffline,
+    AlbumAvailableOffline,
     ObjectAppend,
     ObjectRadio,
     PinObject(crate::ui::workspace::pins::PinRequest),
@@ -1168,6 +1170,16 @@ impl MainView {
                     }
                 } else if row.is_none() {
                     let mut remove = None;
+                    if matches!(open.content, super::Content::Loaded(_))
+                        && playlist
+                            .is_some_and(|playlist| (1..=256).contains(&playlist.tracks.len()))
+                    {
+                        items.push(Item::new(
+                            tr!("acq.bulk-title"),
+                            IconName::Download,
+                            Command::MakeAvailableOffline,
+                        ));
+                    }
                     if let Some(destination) = navigation::owner(open) {
                         items.push(Item::new(
                             tr!("playlist.owner-profile"),
@@ -1423,6 +1435,27 @@ impl MainView {
             Command::CopyMusicLink { platform, url } => self.copy_music_link(platform, url, cx),
             Command::ToggleMusicPlatformSearch => self.toggle_music_platform_search(cx),
             Command::FindOriginal(request) => self.open_original_acquisition(request, window, cx),
+            Command::AlbumAvailableOffline => {
+                if let Some((title, tracks)) = self.album_offline_info() {
+                    self.open_bulk_acquisition(title.to_owned(), tracks.to_vec(), window, cx);
+                }
+            }
+            Command::MakeAvailableOffline => {
+                let Some(open) = self.playlist.open.as_ref() else {
+                    return;
+                };
+                if !matches!(open.content, super::Content::Loaded(_)) {
+                    return;
+                }
+                if let Some(playlist) = open.playlist() {
+                    self.open_bulk_acquisition(
+                        playlist.name.clone(),
+                        playlist.tracks.clone(),
+                        window,
+                        cx,
+                    );
+                }
+            }
             Command::ObjectAppend => self.enqueue_open_object(cx),
             Command::ObjectRadio => self.start_open_object_radio(window, cx),
             Command::PinObject(pin) => self.toggle_pin(pin, cx),

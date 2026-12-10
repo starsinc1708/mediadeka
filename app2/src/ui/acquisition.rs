@@ -1,3 +1,5 @@
+#[path = "acquisition/bulk.rs"]
+mod bulk;
 #[path = "acquisition/catalogs.rs"]
 mod catalogs;
 #[path = "acquisition/discovery.rs"]
@@ -8,6 +10,8 @@ mod network;
 mod preferences;
 #[path = "acquisition/search.rs"]
 mod search;
+#[path = "acquisition/storage_quota.rs"]
+mod storage_quota;
 #[path = "acquisition/view.rs"]
 mod view;
 
@@ -24,7 +28,8 @@ use guise::{Size, TextInput};
 use crate::{
     acquisition::{
         self, Action, JobState, JobView, Preview, SavedCatalog, TorrentSearchHit,
-        TorrentSearchQuery, quality::selection::VersionPolicy,
+        TorrentSearchQuery,
+        quality::selection::{KnownVersion, VersionPolicy},
     },
     music::ObjectKind,
     playlist::PlaylistTrack,
@@ -148,7 +153,9 @@ fn approved_pin(preview_digest: &str, saved_pin: Option<&str>, typed_pin: &str) 
 }
 
 pub(in crate::ui) struct AcquisitionUi {
+    bulk: bulk::BulkUi,
     quality_preference: preferences::QualityPreferenceUi,
+    storage_quota: storage_quota::StorageQuotaUi,
     pin: Entity<TextInput>,
     locator: Entity<TextInput>,
     network: network::NetworkUi,
@@ -209,7 +216,9 @@ impl AcquisitionUi {
                 .tab_order(708)
         });
         Self {
+            bulk: bulk::BulkUi::default(),
             quality_preference: preferences::QualityPreferenceUi::default(),
+            storage_quota: storage_quota::StorageQuotaUi::default(),
             pin,
             locator,
             network: network::NetworkUi::new(cx),
@@ -356,10 +365,16 @@ impl MainView {
     ) {
         self.show_music_page(crate::ui::workspace::Page::Settings, window, cx);
         if self.workspace.on_settings() {
+            self.acquisition.bulk.clear();
             self.acquisition.discovery.reset();
             self.acquisition.technical_details = false;
+            self.acquisition.version_policy =
+                if request.kind == ObjectKind::Track && self.sound_settings.prefers_explicit() {
+                    VersionPolicy::Prefer(KnownVersion::Explicit)
+                } else {
+                    VersionPolicy::Any
+                };
             self.acquisition.request = Some(request);
-            self.acquisition.version_policy = VersionPolicy::Any;
             self.acquisition.jump = true;
             self.search_music_options(false, cx);
             self.start_network_catalog_search(cx);
@@ -378,6 +393,7 @@ impl MainView {
             self.acquisition.revoke_pending = None;
             self.acquisition.request = None;
             self.acquisition.technical_details = false;
+            self.acquisition.bulk.clear();
             self.acquisition.discovery.reset();
             self.acquisition.network.cancel();
             self.acquisition
@@ -408,6 +424,7 @@ impl MainView {
             return;
         }
         self.ensure_acquisition_quality_preference(cx);
+        self.ensure_acquisition_storage_quota(cx);
         self.ensure_network_catalog_endpoints(cx);
         if !self.acquisition.catalogs_loaded {
             self.refresh_acquisition_catalogs(cx);

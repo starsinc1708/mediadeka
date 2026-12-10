@@ -396,6 +396,51 @@ impl Store {
         Ok(tracks)
     }
 
+    pub(crate) fn indexed_offline_path(
+        profile: &Path,
+        path: &Path,
+        original_path: &Path,
+        managed: Option<&Path>,
+    ) -> Result<bool> {
+        crate::runtime::assert_not_foreground("SQLite");
+        let canonical = imports::display_path(path);
+        let original = imports::display_path(original_path);
+        if canonical != original {
+            return Ok(false);
+        }
+        let canonical = canonical.to_str().ok_or(StoreError::InvalidData)?;
+        if canonical.starts_with(r"\") || canonical.starts_with("//") {
+            return Ok(false);
+        }
+        let db_path = profile.join(super::DATABASE);
+        match std::fs::symlink_metadata(&db_path) {
+            Ok(m) if m.is_file() => (),
+            Ok(_) => return Ok(false),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e.into()),
+        }
+        let db = Connection::open_with_flags(
+            db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.busy_timeout(super::BUSY_TIMEOUT)?;
+        if let Some(root) = managed {
+            let root = root.to_str().ok_or(StoreError::InvalidData)?;
+            return Ok(db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM local_playlist_folder AS folder
+                    JOIN local_playlist_track AS track USING (playlist_id)
+                    WHERE folder.path=?1 AND track.path=?2)",
+                params![root, canonical],
+                |row| row.get(0),
+            )?);
+        }
+        Ok(db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM local_playlist_track WHERE path=?1)",
+            [canonical],
+            |row| row.get(0),
+        )?)
+    }
+
     pub(crate) fn local_library_track(&self, path: &str) -> Result<Option<(i64, PlaylistTrack)>> {
         Ok(self
             .connect()?

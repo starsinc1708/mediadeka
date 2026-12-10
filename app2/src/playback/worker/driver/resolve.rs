@@ -1,5 +1,6 @@
 mod album;
 mod download;
+mod local_original;
 mod prefetch;
 #[cfg(all(test, windows))]
 mod tests;
@@ -203,6 +204,9 @@ pub(super) fn local_file(entry: &QueueEntry) -> Result<Option<Resolved>, String>
     let Some(Media::File(path)) = &entry.track.media else {
         return Ok(None);
     };
+    if local_original::managed_location(path) {
+        return Ok(None);
+    }
     local_selection(entry, path, Candidate::File, None).map(Some)
 }
 
@@ -413,11 +417,27 @@ fn resolve(
             download_started,
         );
     }
+    decision.check_cancelled()?;
+    let store = open_store();
+    if let Some(Media::File(path)) = &request.entry.track.media
+        && (local_original::managed_location(path)
+            || store
+                .as_ref()
+                .is_ok_and(|store| local_original::is_managed_candidate(store, path)))
+    {
+        let store = store.map_err(|error| crate::trf!("playback.source-profile-error", error))?;
+        let file = local_original::select(
+            &store,
+            &request.entry,
+            path,
+            Candidate::File,
+            &request.cancelled,
+        )?;
+        return Ok(Route::Ready(Box::new(file)));
+    }
     if let Ok(Some(file)) = local_file(&request.entry) {
         return Ok(Route::Ready(Box::new(file)));
     }
-    decision.check_cancelled()?;
-    let store = open_store();
     let preferred_account = match &request.preference {
         SourcePreference::ProfilePriority(provider, profile) => {
             let account = if SourcePriority::supports_provider(*provider) {
@@ -588,6 +608,13 @@ fn explicit_selection(
         SourceKey::Local(path) if matches!(&entry.track.media, Some(Media::File(file)) if file == path) => {
             if decision.rejected(&Candidate::File) {
                 None
+            } else if local_original::managed_location(path)
+                || store.is_some_and(|store| local_original::is_managed_candidate(store, path))
+            {
+                let store = store.ok_or(crate::tr!("playback.local-original-unavailable"))?;
+                Some(local_original::select(
+                    store, entry, path, Candidate::File, decision.cancelled,
+                )?)
             } else {
                 local_file(entry)?
             }
@@ -598,7 +625,11 @@ fn explicit_selection(
                 && !decision.rejected(&candidate)
                 && decision.matching_files(store, entry).contains(path)
             {
-                Some(local_selection(entry, path, candidate, Some(store))?)
+                Some(if local_original::is_managed_candidate(store, path) {
+                    local_original::select(store, entry, path, candidate, decision.cancelled)?
+                } else {
+                    local_selection(entry, path, candidate, Some(store))?
+                })
             } else {
                 None
             }
@@ -834,7 +865,7 @@ impl<'a> Decision<'a> {
             .take(limit)
             .filter_map(move |path| {
                 let candidate = Candidate::MatchedFile(path.clone());
-                if self.rejected(&candidate) {
+                if self.rejected(&candidate) || local_original::is_managed_candidate(store, &path) {
                     return None;
                 }
                 local_selection(entry, &path, candidate, Some(store)).ok()

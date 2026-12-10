@@ -46,6 +46,7 @@ impl MainView {
             .child(self.acquisition_heading(cx))
             .child(presentation::note(crate::tr!("acq.music-intro"), cx))
             .child(self.acquisition_quality_preferences(editable, cx))
+            .children(self.acquisition_bulk(editable, cx))
             .when_some(pane.request.as_ref(), |section, request| {
                 section
                     .child(presentation::state(
@@ -264,6 +265,21 @@ impl MainView {
             .when(
                 scope == SelectionScope::SingleTrack && visible.len() > 1,
                 |section| section.child(presentation::note(crate::tr!("acq.track-select-one"), cx)),
+            )
+            .when(
+                selected.is_empty()
+                    && matches!(
+                        pane.version_policy,
+                        crate::acquisition::quality::selection::VersionPolicy::Prefer(_)
+                    )
+                    && !options.is_empty()
+                    && options.iter().all(|(_, fallback)| *fallback),
+                |section| {
+                    section.child(presentation::note(
+                        crate::tr!("acq.version-no-preferred"),
+                        cx,
+                    ))
+                },
             )
             .when(visible.is_empty(), |section| {
                 section.child(presentation::note(crate::tr!("acq.no-version-match"), cx))

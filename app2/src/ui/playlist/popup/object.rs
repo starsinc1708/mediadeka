@@ -113,6 +113,18 @@ pub(super) fn hero(view: &MainView, playable: bool) -> Vec<Item> {
     append_group(&mut items, radio.into_iter());
     append_group(&mut items, queue.into_iter());
     append_group(&mut items, original.into_iter());
+    append_group(
+        &mut items,
+        view.album_offline_info()
+            .map(|_| {
+                Item::new(
+                    tr!("acq.bulk-title"),
+                    IconName::Download,
+                    Command::AlbumAvailableOffline,
+                )
+            })
+            .into_iter(),
+    );
     append_group(&mut items, pin.into_iter());
     append_group(&mut items, links);
     items

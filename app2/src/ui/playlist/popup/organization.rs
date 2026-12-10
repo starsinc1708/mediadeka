@@ -30,6 +30,8 @@ impl Command {
             | Self::Unavailable
             | Self::AddFiles(_)
             | Self::FindOriginal(_)
+            | Self::MakeAvailableOffline
+            | Self::AlbumAvailableOffline
             | Self::Import(_)
             | Self::Edit(Edit::Create | Edit::Rename(_)) => Group::Collection,
             Self::Details(_)

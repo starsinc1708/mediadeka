@@ -1,8 +1,7 @@
 use super::{
-    Job, JobPresentation, JobState, JobStore, MAX_FILE_BYTES, MAX_FILES, MAX_RESERVED_BYTES,
-    MAX_SELECTION, error, files,
+    Job, JobPresentation, JobState, JobStore, MAX_FILE_BYTES, MAX_SELECTION, error, files,
 };
-use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Row, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -157,16 +156,6 @@ impl JobStore {
             return Err("Acquisition approval packet has changed".into());
         }
         Ok(packet)
-    }
-
-    pub(super) fn budget(tx: &Transaction<'_>) -> Result<(), String> {
-        let (count,bytes):(i64,i64)=tx.query_row("SELECT count(*), coalesce((SELECT sum(size) FROM assets),0) + coalesce(sum(CASE WHEN state IN ('cancelled','published','imported') THEN expected*discard_part WHEN state='failed' AND digest IS NOT NULL THEN expected*discard_part ELSE 2*expected END),0) FROM jobs",[],|r|Ok((r.get(0)?,r.get(1)?))).map_err(error)?;
-        if count > MAX_FILES as i64
-            || bytes > (MAX_RESERVED_BYTES - super::STORAGE_RESERVATION) as i64
-        {
-            return Err("Acquisition storage or queue quota reached".into());
-        }
-        Ok(())
     }
 
     fn decode(&self, r: &Row<'_>) -> rusqlite::Result<Job> {

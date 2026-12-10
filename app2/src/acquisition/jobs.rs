@@ -5,8 +5,10 @@
 mod checkpoints;
 mod files;
 mod lifecycle;
+pub(super) mod offline;
 mod publish;
 mod queue;
+mod quota;
 
 #[cfg(test)]
 mod tests;
@@ -18,6 +20,8 @@ use std::{
 };
 
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+
+pub(crate) use quota::{StorageQuota, StorageQuotaError, load_storage_quota, save_storage_quota};
 
 const MAX_FILES: usize = 4096;
 const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;

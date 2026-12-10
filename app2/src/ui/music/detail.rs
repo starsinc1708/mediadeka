@@ -295,6 +295,19 @@ impl MainView {
         Some(PageAtmosphere::object(&target.object, artwork))
     }
 
+    pub(in crate::ui) fn album_offline_info(
+        &self,
+    ) -> Option<(&str, &[crate::playlist::PlaylistTrack])> {
+        let detail = self.displayed_music_object()?;
+        if detail.target.object.kind != ObjectKind::Album {
+            return None;
+        }
+        let page = &detail.data.as_ref()?.page;
+        (1..=256)
+            .contains(&page.tracks.len())
+            .then_some((&page.title, &page.tracks))
+    }
+
     pub(in crate::ui) fn object_radio_entry(&self, index: usize) -> Option<QueueEntry> {
         let data = self.displayed_music_object()?.data.as_ref()?;
         let track = data.page.tracks.get(index)?;

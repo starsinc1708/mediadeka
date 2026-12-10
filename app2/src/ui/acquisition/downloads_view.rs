@@ -74,6 +74,7 @@ impl MainView {
                 crate::tr!("acq.download-hint"),
                 cx,
             ))
+            .child(self.acquisition_storage_quota(editable, cx))
             .when(!pane.loaded || pane.jobs.is_empty(), |section| {
                 section.child(presentation::state(
                     "acq-download-state",

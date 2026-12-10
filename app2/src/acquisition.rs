@@ -1,5 +1,6 @@
 pub(crate) mod import;
 mod jobs;
+mod offline_collection;
 pub(crate) mod quality;
 mod search_download;
 mod sources;
@@ -37,7 +38,12 @@ use quality::ContentVersion;
 use sources::{ApprovedSource, DeclaredAudioFormat, SourceCatalog};
 use torrent::TorrentManifest;
 
-pub(crate) use jobs::JobState;
+pub(crate) use jobs::{
+    JobState, StorageQuota, StorageQuotaError, load_storage_quota, save_storage_quota,
+};
+pub(crate) use offline_collection::{
+    OfflineCollectionPlan, confirm_collection_offline, plan_collection_offline,
+};
 #[cfg(test)]
 pub(crate) use search_download::preview_search_hit;
 pub(crate) use search_download::{
