@@ -4,6 +4,8 @@ status: implemented
 type: policy
 sources:
   - scripts/Get-BinaryProvenance.ps1
+  - scripts/Test-BinaryProvenance.ps1
+  - app2/scripts/check-window.ps1
   - scripts/Build-Desktop-Release.sh
   - scripts/Check-Desktop-Release.sh
   - scripts/Linux-Torrent-Worker-Release.sh
@@ -89,6 +91,24 @@ pwsh -NoProfile -File (Join-Path $worktree 'scripts\Get-BinaryProvenance.ps1') `
 в `binary.expectedSha256`, поэтому JSON объясняет результат
 `checks.sha256MatchesRecorded` без внешнего контекста. Без параметра поле
 равно `null`.
+
+По умолчанию это диагностический отчёт: несовпадение хеша записывается как
+`false`, а не прерывает прогон. Для допуска бинаря в нативную проверку
+`Get-BinaryProvenance.ps1 -VerifyArtifact -ExpectedSha256 <SHA-256>`
+требует записанного эталона и существующий файл строго внутри target текущего
+worktree. Файл в соседнем каталоге, переход через symlink/junction в пути от
+worktree, неверный или отсутствующий эталон исключают допуск. Сравнение путей
+на Unix учитывает регистр. При отказе новый отчёт допуска не создаётся.
+
+`app2/scripts/check-window.ps1 -Executable <EXE> -ExpectedSha256 <SHA-256>
+-Evidence <новый каталог>` применяет этот режим до запуска приложения.
+Target берётся из Cargo metadata. Успешная сверка оставляет
+`window-binary.json` рядом с результатом smoke; без `-ExpectedSha256`
+поведение обычного smoke не меняется. Эталон получают из независимо
+проверенного результата сборки, не хешируют сам кандидат для его же допуска.
+Проверка удостоверяет совпадение байтов и местоположение, а не соответствие
+features или исходному SHA без внешней записи сборки. Изолированная регрессия
+для PowerShell: `pwsh -NoProfile -File scripts/Test-BinaryProvenance.ps1`.
 
 Проверка воспроизводима в смысле повторного чтения: повторный запуск скрипта
 на том же неизменённом файле даёт тот же `binary.sha256`. Пересборка создаёт

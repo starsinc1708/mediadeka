@@ -1,10 +1,13 @@
 param(
     [string]$Executable,
-    [string]$Evidence = "$PSScriptRoot/../target/acceptance/stage-1"
+    [string]$Evidence = "$PSScriptRoot/../target/acceptance/stage-1",
+    [string]$ExpectedSha256
 )
 
 $ErrorActionPreference = 'Stop'
-if (!$PSBoundParameters.ContainsKey('Executable')) {
+$explicitExe = $PSBoundParameters.ContainsKey('Executable')
+$verify = $PSBoundParameters.ContainsKey('ExpectedSha256')
+if (!$explicitExe -or $verify) {
     $app = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
     Push-Location $app
     try {
@@ -12,10 +15,14 @@ if (!$PSBoundParameters.ContainsKey('Executable')) {
         if ($LASTEXITCODE -ne 0) { throw 'Could not resolve the Cargo target directory.' }
         $target = ($metadata -join "`n" | ConvertFrom-Json).target_directory
         if (!$target) { throw 'Cargo metadata did not contain a target directory.' }
-        $Executable = Join-Path $target 'debug/mediadeka.exe'
+        if (!$explicitExe) { $Executable = Join-Path $target 'debug/mediadeka.exe' }
     } finally {
         Pop-Location
     }
+}
+if ($verify) {
+    $provenance = Join-Path $PSScriptRoot '../../scripts/Get-BinaryProvenance.ps1'
+    $null = & $provenance -Binary $Executable -TargetDir $target -ExpectedSha256 $ExpectedSha256 -VerifyArtifact -OutputFile (Join-Path $Evidence 'window-binary.json')
 }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 if (!('MediadekaWindowProbe' -as [type])) {
