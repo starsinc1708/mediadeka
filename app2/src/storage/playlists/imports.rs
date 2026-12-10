@@ -548,9 +548,13 @@ fn import_m3u(
     let mut exported_metadata: Option<M3uTrackMetadata> = None;
     let mut loaded = HashMap::<PathBuf, Track>::new();
     let mut exported_paths = HashMap::<PathBuf, String>::new();
-    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+    for line in text.lines() {
         check_cancelled(scan.cancelled)?;
-        if let Some(extinf) = line.strip_prefix("#EXTINF:")
+        let token = line.trim();
+        if token.is_empty() {
+            continue;
+        }
+        if let Some(extinf) = token.strip_prefix("#EXTINF:")
             && let Some((duration, title)) = extinf.split_once(',')
         {
             metadata.duration = duration
@@ -560,20 +564,20 @@ fn import_m3u(
                 .filter(|duration| *duration > 0);
             metadata.title = (!title.trim().is_empty()).then(|| title.trim().to_owned());
         }
-        if let Some(value) = line.strip_prefix(M3U_TRACK_METADATA_PREFIX) {
+        if let Some(value) = token.strip_prefix(M3U_TRACK_METADATA_PREFIX) {
             exported_metadata = serde_json::from_str(value).ok();
         }
-        if line.starts_with('#') {
+        if token.starts_with('#') {
             continue;
         }
-        let path = if line.starts_with("file://") {
-            url::Url::parse(line)
+        let path = if token.starts_with("file://") {
+            url::Url::parse(token)
                 .ok()
                 .and_then(|url| url.to_file_path().ok())
                 .ok_or_else(|| {
                     input_error(&playlist, tr!("playlist-backend.import.invalid-file-url"))
                 })?
-        } else if line.contains("://") {
+        } else if token.contains("://") {
             return Err(input_error(
                 &playlist,
                 tr!("playlist-backend.import.local-files"),
