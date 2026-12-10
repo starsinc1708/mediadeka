@@ -855,9 +855,18 @@ impl MainView {
                     .child(year),
             );
         }
-        card.on_activate(cx.listener(move |view, _, _, cx| {
-            view.open_video_title(id.clone(), kind, cx);
-        }))
+        RevealFocusedItem {
+            id: format!("{element}-focus-{}", id.as_str()).into(),
+            item: card
+                .on_activate(cx.listener(move |view, _, _, cx| {
+                    view.open_video_title(id.clone(), kind, cx);
+                }))
+                .into_any_element(),
+            scroll: self.video_library.scroll.clone(),
+            top_clearance: gpui::Pixels::ZERO,
+            #[cfg(all(test, windows, feature = "capture"))]
+            capture: None,
+        }
         .into_any_element()
     }
 
