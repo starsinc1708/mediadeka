@@ -165,7 +165,7 @@ jobs:
           $env:MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256 = (Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()
           Push-Location app2
           try {
-            $lines = @(cargo test --locked --release --target x86_64-pc-windows-msvc --lib --features windows-torrent-worker,embedded-dxbc --no-run --message-format=json)
+            $lines = @(cargo test --locked --release --target x86_64-pc-windows-msvc --lib --features capture,windows-torrent-worker,embedded-dxbc --no-run --message-format=json)
             if ($LASTEXITCODE -ne 0) { throw 'Paired acceptance build failed' }
           } finally {
             Pop-Location
