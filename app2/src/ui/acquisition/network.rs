@@ -243,11 +243,11 @@ impl MainView {
 
     pub(super) fn stop_network_catalog_search(&mut self, cx: &mut Context<Self>) {
         let network = &mut self.acquisition.network;
-        let approving = network.approving;
-        network.cancel();
-        if !approving {
-            network.state = Some(NetworkState::Cancelled);
+        if network.approving {
+            return;
         }
+        network.cancel();
+        network.state = Some(NetworkState::Cancelled);
         cx.notify();
     }
 

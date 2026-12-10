@@ -176,6 +176,11 @@ impl MainView {
                     })
             }
         };
+        let editable = editable
+            && !matches!(
+                pane.network.state,
+                Some(super::super::network::NetworkState::Pending)
+            );
         section
             .when(pane.pending_hit, |section| {
                 section.child(presentation::state(

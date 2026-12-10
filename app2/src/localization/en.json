@@ -71,7 +71,7 @@
   "acq.network-peer-invalid": "Enter an independently verified numeric loopback address and a nonzero port, such as 127.0.0.1:7777.",
   "acq.network-catalog-digest": "Catalog snapshot SHA-256: {digest}",
   "acq.network-consent": "I verified the rights and control the local seed at this address",
-  "acq.network-approve": "Approve this catalog snapshot",
+  "acq.network-approve": "Save this release from the reviewed snapshot",
   "acq.network-verifying": "Rechecking the exact catalog snapshot. If it passes, the reviewed release will be saved. No download starts yet.",
   "acq.network-stale": "This listing has changed, been removed, or cannot be approved. Refresh and review it again.",
   "acq.network-availability-unknown": "Peer availability has not been checked.",
