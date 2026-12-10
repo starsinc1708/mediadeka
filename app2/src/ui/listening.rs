@@ -1,14 +1,16 @@
 mod fluid;
 pub(super) mod reveal;
 
+use std::cell::Cell;
+
 use crate::tr;
 
 use gpui::{
-    AccessibleAction, ClickEvent, Context, Div, FocusHandle, FontWeight, Role, Stateful, Task,
+    AccessibleAction, ClickEvent, Context, Div, FocusHandle, FontWeight, Role, Stateful, Subscription, Task,
     Window, WindowControlArea, div, point, prelude::*, px, rgb,
 };
 #[cfg(windows)]
-use gpui::{Pixels, Size, Subscription};
+use gpui::{Pixels, Size};
 use guise::{Icon, IconName};
 
 #[cfg(windows)]
@@ -62,6 +64,8 @@ pub(super) struct Listening {
     tab_slide: Option<Slide>,
     artwork_motion: Option<HeroMotion>,
     reveal_frames: Option<Task<()>>,
+    native_bounds: Option<Subscription>,
+    transition: u64,
     #[cfg(windows)]
     library_restore: Option<Subscription>,
     #[cfg(feature = "capture")]
@@ -73,7 +77,9 @@ pub(super) struct Listening {
 struct Session {
     mode: ListeningMode,
     previous_focus: Option<FocusHandle>,
+    previous_panel: Option<crate::storage::PanelTab>,
     fullscreen_entered: bool,
+    native_seen: Cell<bool>,
     lyrics_requested: bool,
     #[cfg(windows)]
     library: Option<WindowedLibrary>,
@@ -96,6 +102,8 @@ impl Listening {
             tab_slide: None,
             artwork_motion: None,
             reveal_frames: None,
+            native_bounds: None,
+            transition: 0,
             #[cfg(windows)]
             library_restore: None,
             #[cfg(feature = "capture")]
@@ -163,6 +171,8 @@ impl MainView {
         if previous == mode {
             return;
         }
+        self.listening.transition = self.listening.transition.wrapping_add(1);
+        let mut returning = None;
         self.listening.tab_slide = previous
             .zip(mode)
             .filter(|_| pointer && self.listening_tabs_animate(cx))
@@ -267,28 +277,44 @@ impl MainView {
                 self.listening.session = Some(Session {
                     mode,
                     previous_focus: window.focused(cx),
+                    previous_panel: self.panel_contains_focus(window, cx).then_some(self.panel.tab),
                     fullscreen_entered,
+                    native_seen: Cell::new(false),
                     lyrics_requested: lyrics,
                     #[cfg(windows)]
                     library,
                 });
                 if fullscreen_entered {
+                    self.watch_listening_window(window, cx);
                     window.toggle_fullscreen();
                 }
                 Some(self.listening.focus.clone())
             }
-            (None, _) => self.listening.session.take().map(|session| {
-                if session.fullscreen_entered && window.is_fullscreen() {
+            (None, _) => {
+                self.listening.native_bounds.take();
+                if let Some(session) = self.listening.session.take() {
+                    let still_native = session.fullscreen_entered && window.is_fullscreen();
                     #[cfg(windows)]
-                    if let Some(library) = session.library
-                        && library.viewport != window.viewport_size()
-                    {
-                        self.restore_library_after_fullscreen(library, window, cx);
+                    if let Some(library) = session.library {
+                        if still_native && library.viewport != window.viewport_size() {
+                            self.restore_library_after_fullscreen(library, window, cx);
+                        } else if session.native_seen.get() && !window.is_fullscreen()
+                            && window.viewport_size() == library.viewport
+                            && self.workspace.routes.selection() == library.selection
+                        {
+                            self.apply_windowed_library(&library, cx);
+                        }
                     }
-                    window.toggle_fullscreen();
+                    if still_native {
+                        window.toggle_fullscreen();
+                    }
+                    returning = Some((session.previous_focus, session.previous_panel));
+                    Some(self.focus.clone())
+                } else {
+                    None
                 }
-                session.previous_focus.unwrap_or_else(|| self.focus.clone())
-            }),
+            }
+
         };
         self.lyrics.update(cx, |view, cx| {
             if lyrics {
@@ -309,7 +335,38 @@ impl MainView {
         if let Some(focus) = focus {
             window.focus(&focus, cx);
         }
+        if let Some((Some(focus), panel)) = returning {
+            let transition = self.listening.transition;
+            cx.on_next_frame(window, move |_, window, cx| {
+                cx.on_next_frame(window, move |view, window, cx| {
+                    let focus_unchanged = window.focused(cx).is_none_or(|current| current == view.focus);
+                    let panel_available = panel.is_none_or(|tab| {
+                        view.panel.open && view.panel.tab == tab
+                            && (super::panel::inline(window) || view.panel_replaces_page(window))
+                    });
+                    if view.listening.transition == transition
+                        && view.listening.mode().is_none()
+                        && view.shutdown_window.is_none()
+                        && focus_unchanged
+                        && panel_available
+                    {
+                        window.focus(&focus, cx);
+                    }
+                });
+            });
+        }
         cx.notify();
+    }
+
+    fn watch_listening_window(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.listening.native_bounds = Some(cx.observe_window_bounds(window, |view, window, cx| {
+            let Some(session) = view.listening.session.as_ref() else { return };
+            if window.is_fullscreen() {
+                session.native_seen.set(true);
+            } else if session.fullscreen_entered && session.native_seen.get() {
+                view.set_listening_mode(None, window, cx);
+            }
+        }));
     }
 
     #[cfg(windows)]
@@ -332,15 +389,19 @@ impl MainView {
                     return;
                 }
                 view.listening.library_restore.take();
-                let current = view.library_location(cx);
-                if current.sources == library.location.sources
-                    && SpaceView::from_location(&current)
-                        == SpaceView::from_location(&library.location)
-                {
-                    view.restore_library_scroll_on_layout(library.location.scroll.clone());
-                    cx.notify();
-                }
+                view.apply_windowed_library(&library, cx);
             }));
+    }
+
+    #[cfg(windows)]
+    fn apply_windowed_library(&mut self, library: &WindowedLibrary, cx: &mut Context<Self>) {
+        let current = self.library_location(cx);
+        if current.sources == library.location.sources
+            && SpaceView::from_location(&current) == SpaceView::from_location(&library.location)
+        {
+            self.restore_library_scroll_on_layout(library.location.scroll.clone());
+            cx.notify();
+        }
     }
 
     #[cfg(feature = "capture")]

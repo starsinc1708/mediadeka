@@ -21,6 +21,11 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let lyrics = mode == ListeningMode::Lyrics;
+        if window.is_fullscreen()
+            && let Some(session) = self.listening.session.as_ref()
+        {
+            session.native_seen.set(true);
+        }
         let geometry = Geometry::for_window(window);
         let high_contrast = self.fluid_high_contrast(cx);
         let player = self.player.read(cx);
