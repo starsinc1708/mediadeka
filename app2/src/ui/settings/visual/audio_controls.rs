@@ -167,6 +167,10 @@ struct Editor {
     locale: crate::localization::Locale,
 }
 
+fn parse_percentage(text: &str) -> Option<u8> {
+    text.trim().parse::<u8>().ok().filter(|&value| value <= 100)
+}
+
 impl RenderOnce for PrecisePercentage {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let locale = crate::localization::active();
@@ -183,13 +187,20 @@ impl RenderOnce for PrecisePercentage {
                 &field,
                 window,
                 move |editor: &mut Editor, _, event, window, cx| {
-                    let TextInputEvent::Submit(text) = event else {
-                        return;
-                    };
                     if !editor.enabled {
                         return;
                     }
-                    let value = text.trim().parse::<u8>().ok().filter(|&value| value <= 100);
+                    let text = match event {
+                        TextInputEvent::Change(text) => {
+                            if editor.invalid && parse_percentage(text).is_some() {
+                                editor.invalid = false;
+                                cx.notify();
+                            }
+                            return;
+                        }
+                        TextInputEvent::Submit(text) => text,
+                    };
+                    let value = parse_percentage(text);
                     editor.invalid = value.is_none();
                     if let Some(value) = value {
                         editor.applied = value;
