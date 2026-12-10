@@ -22,11 +22,15 @@ use sha2::{Digest, Sha256};
 use crate::{playback::QueueEntry, playlist::PlaylistKey, storage::Store};
 use jobs::{Job, JobStore};
 use quality::ContentVersion;
-use sources::{ApprovedSource, SourceCatalog};
+use sources::{ApprovedSource, DeclaredAudioFormat, SourceCatalog};
 use torrent::TorrentManifest;
 
 pub(crate) use jobs::JobState;
-pub(crate) use search_download::{accept_search_hit, preview_search_hit};
+#[cfg(test)]
+pub(crate) use search_download::preview_search_hit;
+pub(crate) use search_download::{
+    ReleaseAvailability, ReleasePicker, accept_search_hit, release_picker,
+};
 pub(crate) use sources::{
     RegisteredLocator, SavedCatalog, list_catalogs, resolve_catalog_source, revoke_catalog,
 };
@@ -49,6 +53,10 @@ enum PreviewOrigin {
 pub(crate) struct PreviewSource {
     pub id: String,
     pub label: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub edition: Option<String>,
+    pub year: Option<u16>,
     pub authority: String,
     pub allows_participation: bool,
     pub files: Vec<PreviewFile>,
@@ -60,6 +68,7 @@ pub(crate) struct PreviewFile {
     pub name: String,
     pub bytes: u64,
     pub version: Option<String>,
+    pub declared_format: Option<DeclaredAudioFormat>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -149,6 +158,10 @@ fn catalog_preview(catalog: &SourceCatalog, origin: PreviewOrigin) -> Preview {
             let label = source.title.clone();
             PreviewSource {
                 id: source.source_id.clone(),
+                artist: source.artist.clone(),
+                album: source.album.clone(),
+                edition: source.edition.clone(),
+                year: source.year,
                 authority: format!(
                     "{} · {} · {}",
                     catalog.catalog_id(),
@@ -169,6 +182,7 @@ fn catalog_preview(catalog: &SourceCatalog, origin: PreviewOrigin) -> Preview {
                                 .unwrap_or_else(|| format!("{label} · {}", index + 1)),
                             bytes: file.bytes,
                             version: file.version.clone(),
+                            declared_format: file.audio_format,
                         })
                     })
                     .collect(),

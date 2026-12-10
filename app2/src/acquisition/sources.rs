@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use sha2::{Digest, Sha256};
 
 use manifest::{CatalogManifest, valid_sha256};
-pub(crate) use manifest::{FileEvidence, SourceCandidate};
+pub(crate) use manifest::{DeclaredAudioFormat, FileEvidence, SourceCandidate};
 
 const MAX_CATALOG_BYTES: usize = 1024 * 1024;
 const MAX_METAINFO_BYTES: usize = 4 * 1024 * 1024;
