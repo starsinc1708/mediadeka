@@ -54,6 +54,7 @@ pub(super) struct Connection {
     provider: ProviderId,
     form: Option<Form>,
     phase: Phase,
+    save_in_progress: bool,
     scroll: ScrollHandle,
     revealed_field: Rc<Cell<Option<(usize, usize)>>>,
 }
@@ -100,6 +101,7 @@ impl Connection {
             provider,
             form,
             phase: Phase::Setup,
+            save_in_progress: false,
             scroll: ScrollHandle::new(),
             revealed_field: Rc::new(Cell::new(None)),
         }
@@ -425,6 +427,7 @@ impl MainView {
             return;
         };
         login.phase = Phase::Working(None);
+        login.save_in_progress = false;
         // The activated submit button or profile choice leaves the tree.
         window.focus(&self.connection_focus, cx);
         cx.notify();
@@ -552,6 +555,7 @@ impl MainView {
                     .login
                     .get_or_insert_with(|| Connection::new(provider, cx));
                 login.phase = Phase::Finished;
+                login.save_in_progress = false;
                 self.set_connection_open(modal_provider.is_none());
             }
             _ => {
@@ -601,18 +605,32 @@ impl MainView {
     }
 
     fn close_settings_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_settings_login()
-            && self.state.dismiss_connection()
-            && let Some(entry) = self.login.take()
-        {
+        if !self.is_settings_login() {
+            return;
+        }
+        if !self.state.dismiss_connection() {
+            self.note_connection_save(cx);
+            return;
+        }
+        if let Some(entry) = self.login.take() {
             self.set_connection_open(false);
             window.focus(&self.provider_focus[provider_index(entry.provider)], cx);
             cx.notify();
         }
     }
 
+    fn note_connection_save(&mut self, cx: &mut Context<Self>) {
+        if let Some(login) = &mut self.login
+            && !login.save_in_progress
+        {
+            login.save_in_progress = true;
+            cx.notify();
+        }
+    }
+
     fn close_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.state.can_leave_login() {
+            self.note_connection_save(cx);
             return;
         }
         let provider = self.login.as_ref().map(Connection::provider);
@@ -634,11 +652,13 @@ impl MainView {
 
     fn cancel_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.state.can_leave_login() {
+            self.note_connection_save(cx);
             return;
         }
         self.state.cancel();
         if let Some(login) = &mut self.login {
             login.phase = Phase::Finished;
+            login.save_in_progress = false;
         }
         window.focus(&self.connection_focus, cx);
         self.finish_shutdown(cx);

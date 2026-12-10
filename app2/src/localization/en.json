@@ -92,6 +92,8 @@
   "settings.connections.saved-content": "Previously loaded content is still available.",
   "settings.connections.retry-load": "Retry loading",
   "account.no-youtube-profiles": "No profiles found. Cancel to check your sign-in details.",
+  "account.cancel-sign-in": "Cancel sign-in",
+  "account.connection-saving": "Saving the connection locally. It cannot be interrupted at this step.",
   "account.login-options": "Sign-in options",
   "account.mismatched-integration": "This connection belongs to another service.",
   "account.open-youtube": "Open YouTube Music",

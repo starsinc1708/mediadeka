@@ -103,6 +103,11 @@ impl MainView {
             return panel;
         }
         let pending = matches!(entry.phase, Phase::Working(_) | Phase::ChooseYouTube { .. });
+        let close_label = if pending {
+            crate::tr!("account.cancel-sign-in")
+        } else {
+            crate::tr!("account.close-dialog")
+        };
         let submit = match (&entry.form, pending) {
             (Some(Form::YouTube { .. }), false) => Some(
                 actions_row().child(
@@ -143,6 +148,17 @@ impl MainView {
                         )
                         .tab_order(25)
                         .on_click(cx.listener(|view, _, window, cx| view.escape(window, cx))),
+                ),
+            ),
+            _ if !modal && matches!(entry.phase, Phase::Working(_)) => Some(
+                actions_row().child(
+                    ControlVariant::TextAction.text_button(
+                        Button::new("login-cancel-pending", crate::tr!("account.cancel-sign-in"))
+                            .variant(Variant::Light)
+                            .tab_order(68),
+                        glass,
+                    )
+                    .on_click(cx.listener(|view, _, window, cx| view.escape(window, cx))),
                 ),
             ),
             _ => None,
@@ -234,7 +250,7 @@ impl MainView {
                                 .paint(
                                     button(
                                         "settings-close-login",
-                                        crate::tr!("account.close-dialog"),
+                                        close_label,
                                         18,
                                     )
                                     .size(px(32.))
@@ -254,6 +270,14 @@ impl MainView {
                         )
                     }),
             )
+            .when(entry.save_in_progress, |panel| {
+                let message_text = crate::tr!("account.connection-saving");
+                panel.child(message(message_text, cx)
+                    .id("login-connection-saving")
+                    .accessibility_id("login-connection-saving")
+                    .role(Role::Status)
+                    .aria_label(message_text))
+            })
             .child(
                 div()
                     .relative()
