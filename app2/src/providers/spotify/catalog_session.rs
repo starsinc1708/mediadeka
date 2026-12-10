@@ -98,6 +98,7 @@ struct Engine {
     entries: Mutex<Vec<Arc<flight::Slot>>>,
     all: Semaphore,
     prefetch: Semaphore,
+    validations: Arc<Semaphore>,
     running: Mutex<usize>,
     idle: Condvar,
     stopped: watch::Sender<bool>,
@@ -124,6 +125,7 @@ fn engine(parent: Option<SpotifyPhases>) -> Result<Arc<Engine>, ProviderError> {
         entries: Mutex::new(Vec::new()),
         all: Semaphore::new(MAX_READS),
         prefetch: Semaphore::new(MAX_PREFETCH),
+        validations: Arc::new(Semaphore::new(MAX_READS)),
         running: Mutex::new(0),
         idle: Condvar::new(),
         stopped: watch::channel(false).0,
@@ -180,7 +182,11 @@ impl Engine {
                 .ok_or_else(unavailable)?;
             entries.remove(i).close();
         }
-        let e = Arc::new(flight::Slot::new(binding.clone(), client_id));
+        let e = Arc::new(flight::Slot::new(
+            binding.clone(),
+            client_id,
+            self.validations.clone(),
+        ));
         entries.push(e.clone());
         Ok(e)
     }
@@ -207,6 +213,7 @@ pub(crate) fn shutdown() {
         engine.stopped.send_replace(true);
         engine.prefetch.close();
         engine.all.close();
+        engine.validations.close();
         for entry in engine
             .entries
             .lock()
@@ -333,13 +340,7 @@ async fn check_slot_current(
     slot: &Arc<flight::Slot>,
     cancelled: &AtomicBool,
 ) -> Result<(), ProviderError> {
-    let binding = slot.binding.clone();
-    let current = interruptible(
-        tokio::task::spawn_blocking(move || binding.current()),
-        Some(cancelled),
-    )
-    .await?
-    .map_err(|_| unavailable())?;
+    let current = interruptible(slot.validate_binding(), Some(cancelled)).await?;
     if current.is_err() {
         engine.retire(slot);
     }

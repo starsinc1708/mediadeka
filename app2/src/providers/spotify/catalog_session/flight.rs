@@ -18,17 +18,35 @@ pub(super) struct Slot {
     pub(super) binding: Arc<Binding>,
     pub(super) client_id: String,
     pub(super) closed: watch::Sender<bool>,
+    validations: Arc<Semaphore>,
     state: Mutex<State>,
 }
 
 impl Slot {
-    pub(super) fn new(binding: Arc<Binding>, client_id: &str) -> Self {
+    pub(super) fn new(binding: Arc<Binding>, client_id: &str, validations: Arc<Semaphore>) -> Self {
         Self {
             binding,
             client_id: client_id.to_owned(),
             closed: watch::channel(false).0,
+            validations,
             state: Mutex::new(State::Idle),
         }
+    }
+
+    pub(super) async fn validate_binding(&self) -> Result<(), ProviderError> {
+        let permit = self
+            .validations
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| unavailable())?;
+        let binding = self.binding.clone();
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            binding.current()
+        })
+        .await
+        .map_err(|_| unavailable())?
     }
 
     pub(super) fn close(&self) {
@@ -76,14 +94,7 @@ impl Slot {
                         .await
                         .map(Arc::new);
                     let result = match result {
-                        Ok(ap) => {
-                            let binding = slot.binding.clone();
-                            tokio::task::spawn_blocking(move || binding.current())
-                                .await
-                                .map_err(|_| unavailable())
-                                .and_then(|r| r)
-                                .map(|()| ap)
-                        }
+                        Ok(ap) => slot.validate_binding().await.map(|()| ap),
                         Err(e) => Err(e),
                     };
                     let mut state = slot.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -156,4 +167,63 @@ fn disconnected() -> ProviderError {
         ErrorKind::Network,
         crate::tr!("provider.spotify.verification-network"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{atomic::Ordering, mpsc};
+
+    use tokio::{sync::Notify, time::timeout};
+
+    use super::*;
+
+    #[test]
+    fn cancelled_validation_holds_its_permit_until_the_read_finishes() {
+        Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let deadline = Duration::from_secs(5);
+                let validations = Arc::new(Semaphore::new(1));
+                let started = Arc::new(Notify::new());
+                let (release_read, allow_read) = mpsc::channel::<()>();
+                let allow_read = Mutex::new(allow_read);
+                let delayed_binding =
+                    Arc::new(Binding::new(PathBuf::new(), "a".into(), [1; 32], {
+                        let started = started.clone();
+                        move || {
+                            started.notify_one();
+                            allow_read.lock().unwrap().recv().ok().map(|()| true)
+                        }
+                    }));
+                let delayed = Slot::new(delayed_binding, "client", validations.clone());
+                let cancelled = Arc::new(AtomicBool::new(false));
+                let response = tokio::spawn({
+                    let cancelled = cancelled.clone();
+                    async move { interruptible(delayed.validate_binding(), Some(&cancelled)).await }
+                });
+
+                timeout(deadline, started.notified()).await.unwrap();
+                cancelled.store(true, Ordering::Release);
+                let error = timeout(deadline, response)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap_err();
+                assert_eq!(error.kind, ErrorKind::Cancelled);
+                assert!(validations.try_acquire().is_err());
+
+                let next_binding =
+                    Arc::new(Binding::new(PathBuf::new(), "b".into(), [2; 32], || {
+                        Some(true)
+                    }));
+                let next = Slot::new(next_binding, "client", validations);
+                release_read.send(()).unwrap();
+                timeout(deadline, next.validate_binding())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            });
+    }
 }
