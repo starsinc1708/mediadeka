@@ -12,10 +12,13 @@ use super::{Account, Result, Store};
 
 mod budget;
 
-pub(super) use budget::{CATALOG_BUDGET_MIGRATION, CATALOG_DETAIL_SLOTS, install_catalog_budget};
+pub(super) use budget::{
+    CATALOG_BUDGET_MIGRATION, CATALOG_DETAIL_SLOTS, CATALOG_DISK_BYTES,
+    CATALOG_PLAYLIST_DISK_BYTES, CATALOG_PLAYLIST_SLOTS, install_catalog_budget,
+};
 use budget::{
     CATALOG_DISCOVERY_INTERVAL_MS, CATALOG_DISCOVERY_SLOTS, CATALOG_IDENTITY_PREFIX,
-    CATALOG_PLAYLIST_DISK_BYTES, CATALOG_PLAYLIST_LIMIT, CATALOG_PLAYLIST_SLOTS, derived_match,
+    CATALOG_PLAYLIST_LIMIT, derived_match,
     trim_snapshot_class,
 };
 

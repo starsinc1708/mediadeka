@@ -693,7 +693,7 @@ impl MainView {
         }
         if page == Page::Settings {
             self.load_sound_download_settings(cx);
-            super::settings::load_artwork_cache_usage(cx);
+            super::settings::refresh_offline_storage(cx);
             self.load_genius_settings(cx);
             self.load_antislop_settings(cx);
         } else {

@@ -10,6 +10,7 @@ mod integrations;
 mod language;
 mod lyrics_typography;
 mod network_diagnostics;
+mod offline_storage;
 #[cfg(feature = "capture")]
 mod shader_debug;
 mod sound;
@@ -37,7 +38,7 @@ use super::{
     fluid_glass::tokens::{self, radius, size, space, text},
 };
 pub(super) use antislop::AntislopSettings;
-pub(super) use artwork_cache::load_usage as load_artwork_cache_usage;
+pub(super) use offline_storage::refresh as refresh_offline_storage;
 #[cfg(feature = "capture")]
 pub(super) use appearance::menus::Samples as EditorialMenuSamples;
 pub(super) use genius::GeniusSettings;
@@ -190,6 +191,7 @@ impl MainView {
                                     crate::tr!("settings.library.offline-storage-description"),
                                     cx,
                                 ))
+                                .child(offline_storage::section(interactive, glass, cx))
                                 .child(self.sound_download_settings(interactive, cx))
                                 .child(artwork_cache::section(interactive, glass, cx))
                                 .child(catalog_cache::section(interactive, glass, cx)),

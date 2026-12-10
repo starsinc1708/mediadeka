@@ -454,6 +454,10 @@ pub(in crate::ui) fn artwork_clear_status(cx: &App) -> ArtworkClearStatus {
         .map_or(ArtworkClearStatus::Idle, |cache| cache.clear_status)
 }
 
+pub(in crate::ui) const fn artwork_cache_budget() -> u64 {
+    disk::MAX_BYTES
+}
+
 pub(in crate::ui) fn artwork_disk_usage(
     profile_directory: &std::path::Path,
 ) -> std::io::Result<u64> {

@@ -1,7 +1,8 @@
 mod cache;
 
 pub(in crate::storage) use cache::{
-    BUDGET_MIGRATION as TAG_CACHE_BUDGET_MIGRATION, install_budget as install_tag_cache_budget,
+    BUDGET_MIGRATION as TAG_CACHE_BUDGET_MIGRATION, MAX_CACHE_BYTES as TAG_CACHE_MAX_BYTES,
+    install_budget as install_tag_cache_budget,
 };
 
 use crate::{tr, trf};

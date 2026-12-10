@@ -29,7 +29,7 @@ use super::{Result, Store, StoreError};
 pub(super) use folders::LOCAL_FOLDERS_MIGRATION;
 pub(crate) use folders::{FolderChange, FolderScan};
 pub(crate) use imports::{ImportProgress, is_m3u_path};
-pub(super) use imports::{TAG_CACHE_BUDGET_MIGRATION, install_tag_cache_budget};
+pub(super) use imports::{TAG_CACHE_BUDGET_MIGRATION, TAG_CACHE_MAX_BYTES, install_tag_cache_budget};
 
 pub(super) const TAG_CACHE_MIGRATION: &str = imports::TAG_CACHE_MIGRATION;
 pub(super) const LIBRARY_LOOKUP_MIGRATION: &str =

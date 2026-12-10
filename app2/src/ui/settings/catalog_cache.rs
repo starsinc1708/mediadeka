@@ -93,7 +93,7 @@ fn request(view: &mut MainView, cx: &mut Context<MainView>) {
         };
         cx.update(|cx| {
             cx.set_global(Operation { phase, _task: None });
-            cx.refresh_windows();
+            super::offline_storage::refresh(cx);
         });
     });
     cx.set_global(Operation {

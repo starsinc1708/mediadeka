@@ -23,7 +23,7 @@ pub(in crate::storage) const BUDGET_MIGRATION: &str = "CREATE TABLE local_tag_ca
     entries INTEGER NOT NULL CHECK (entries >= 0)
 ) STRICT;";
 
-const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
+pub(in crate::storage) const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_CACHE_ENTRIES: usize = 128 * 1024;
 const MAX_ENTRY_BYTES: usize = 256 * 1024;
 

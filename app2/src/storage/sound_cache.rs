@@ -13,6 +13,8 @@ use crate::{music::likes::LikeIdentity, providers::ProviderId};
 
 use super::{Result, Store, parse_provider};
 
+pub(super) const MAX_CACHE_BYTES: i64 = 2 * 1024 * 1024 * 1024;
+
 pub(super) const MIGRATION: &str = "CREATE TABLE sound_cache (
     identity TEXT PRIMARY KEY NOT NULL,
     file_name TEXT NOT NULL UNIQUE,
@@ -199,7 +201,7 @@ fn existing_file(directory: &Path, name: &str, size: i64) -> bool {
             .is_ok_and(|metadata| metadata.is_file() && i64::try_from(metadata.len()) == Ok(size))
 }
 
-fn valid_name(name: &str) -> bool {
+pub(super) fn valid_name(name: &str) -> bool {
     name.starts_with("audio-")
         && name
             .bytes()
