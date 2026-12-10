@@ -215,7 +215,9 @@ impl Integrations {
             let row = &mut self.rows[Service::ListenBrainz as usize];
             row.set_consent(next);
             row.set_enabled(false);
-            self.history.cancel();
+            if !next.remote_reads || !self.history_reading() {
+                self.history.cancel();
+            }
             if !next.remote_reads { self.history.clear_remote(); }
         }
         self.pending_preferences = Some(preferences.clone());
