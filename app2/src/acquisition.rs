@@ -3,6 +3,7 @@ mod jobs;
 pub(crate) mod quality;
 mod search_download;
 mod sources;
+pub(crate) use sources::preferences;
 mod torrent;
 #[cfg(any(
     all(target_os = "linux", feature = "bundled-torrent-worker"),
@@ -40,7 +41,8 @@ pub(crate) use jobs::JobState;
 #[cfg(test)]
 pub(crate) use search_download::preview_search_hit;
 pub(crate) use search_download::{
-    ReleaseAvailability, ReleasePicker, accept_search_hit, release_picker,
+    DeclaredReleaseQuality, ReleaseAvailability, ReleasePicker, ReleaseSelection,
+    accept_search_hit, preflight_search_hit, recommend_release, release_picker,
 };
 pub(crate) use sources::{
     ArchiveTorrentHit, NetworkCatalogEndpoint, NetworkSearchFailure, NetworkSearchHit,

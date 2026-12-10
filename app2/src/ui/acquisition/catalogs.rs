@@ -77,6 +77,7 @@ impl MainView {
                             pane.pin.update(cx, |input, cx| input.set_text("", cx));
                         }
                         Ok(None) => {
+                            pane.search_memo = None;
                             if pane.preview_pin.as_deref() == Some(pin.as_str()) {
                                 pane.clear_preview();
                             }
@@ -124,6 +125,7 @@ impl MainView {
                 if visible && pane.search_epoch == epoch {
                     match result {
                         Ok((catalog, saved)) => {
+                            pane.search_memo = None;
                             pane.preview = Some(Arc::new(saved));
                             pane.preview_pin = Some(catalog.pin);
                             pane.reset_selection(0);

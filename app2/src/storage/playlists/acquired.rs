@@ -127,7 +127,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        acquisition::import::{find_playable, import_published},
+        acquisition::import::{find_playable, has_verified_original, import_published},
         playlist::Media,
     };
 
@@ -157,6 +157,7 @@ mod tests {
             )
         };
         assert!(find_playable(&store, &path, &digest).is_err());
+        assert!(!has_verified_original(&store, &path, &cancelled));
         let (id, track) = checked().unwrap();
         assert_eq!(
             (track.title.as_str(), track.artist.as_str(), track.duration),
@@ -166,6 +167,27 @@ mod tests {
             matches!(&track.media, Some(Media::File(file)) if file.canonicalize().unwrap()==path)
         );
         assert_eq!(checked().unwrap(), (id, track.clone()));
+        let Some(Media::File(playback_path)) = &track.media else {
+            panic!("Imported fixture must have a local playback path");
+        };
+        assert!(has_verified_original(&store, playback_path, &cancelled));
+        assert!(!has_verified_original(
+            &store,
+            playback_path,
+            &AtomicBool::new(true)
+        ));
+        let other_profile = Store::open(temp.path().join("other-profile")).unwrap();
+        assert!(!has_verified_original(
+            &other_profile,
+            playback_path,
+            &cancelled
+        ));
+        let cache_dir = temp.path().join("sound-cache");
+        fs::create_dir(&cache_dir).unwrap();
+        let same_bytes = cache_dir.join(path.file_name().unwrap());
+        fs::copy(&path, &same_bytes).unwrap();
+        assert!(!has_verified_original(&store, &same_bytes, &cancelled));
+
         assert!(store.connected_local_folders().unwrap().is_empty());
         assert!(
             store
@@ -204,6 +226,9 @@ mod tests {
         );
         fs::write(&second, fs::read(&path).unwrap()).unwrap();
         assert!(find_playable(&store, &second, &next).is_err());
+        assert!(!has_verified_original(&store, &second, &cancelled));
+        fs::remove_file(&second).unwrap();
+        assert!(!has_verified_original(&store, &second, &cancelled));
         let forged = root.join(format!("{}.wav", "0".repeat(64)));
         fs::copy(&path, &forged).unwrap();
         assert!(import_published(&store, &root, &forged, &[0; 32], None, &cancelled).is_err());

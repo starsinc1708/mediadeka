@@ -551,6 +551,7 @@ impl PlayerBar {
         }
         self.cancel_queue_restore();
         action(&mut self.playback);
+        self.refresh_original_availability(cx);
         self.publish_queue_resume(true, cx);
         self.publish_listening(cx);
         if let Some(ended) = self.playback.take_station_ended() {
@@ -891,6 +892,9 @@ impl PlayerBar {
                         let change = bar.playback.poll();
                         if change != PollChange::None {
                             bar.sync_progress(cx);
+                        }
+                        if change == PollChange::Transport {
+                            bar.refresh_original_availability(cx);
                         }
                         if change == PollChange::Transport
                             || could_go_back != bar.playback.can_previous()

@@ -1,4 +1,10 @@
-use std::time::Instant;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
 
 use gpui::{
     AnyElement, App, Context, Div, FocusHandle, FontWeight, IntoElement, Role, Stateful, Task,
@@ -37,11 +43,25 @@ pub(super) struct SoundPopover {
     sleep_seconds: Option<u64>,
     sources: Option<SourceList>,
     source_task: Option<Task<()>>,
+    original: Option<OriginalCheck>,
+    original_task: Option<Task<()>>,
 }
 
 struct SourceList {
     generation: u64,
     choices: Option<Vec<SourceOption>>,
+}
+
+struct OriginalCheck {
+    generation: u64,
+    verified: bool,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl Drop for OriginalCheck {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
 }
 
 impl SoundPopover {
@@ -54,6 +74,8 @@ impl SoundPopover {
             sleep_seconds: None,
             sources: None,
             source_task: None,
+            original: None,
+            original_task: None,
         }
     }
 
@@ -79,6 +101,8 @@ impl PlayerBar {
             self.sound_popover.open = false;
             self.sound_popover.sources = None;
             self.sound_popover.source_task = None;
+            self.sound_popover.original = None;
+            self.sound_popover.original_task = None;
             window.focus(&self.sound_popover.trigger, cx);
             cx.notify();
         }
@@ -224,12 +248,70 @@ impl PlayerBar {
             .into_any_element()
     }
 
+    pub(super) fn refresh_original_availability(&mut self, cx: &mut Context<Self>) {
+        if !self.sound_popover.open {
+            return;
+        }
+        let generation = self.playback.generation();
+        if self
+            .sound_popover
+            .original
+            .as_ref()
+            .is_some_and(|check| check.generation == generation)
+        {
+            return;
+        }
+        self.sound_popover.original = None;
+        self.sound_popover.original_task = None;
+        let Some(crate::playlist::Media::File(path)) =
+            self.current().and_then(|entry| entry.track.media.clone())
+        else {
+            return;
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.sound_popover.original = Some(OriginalCheck {
+            generation,
+            verified: false,
+            cancelled: Arc::clone(&cancelled),
+        });
+        self.sound_popover.original_task = Some(cx.spawn(async move |bar, cx| {
+            let check = Arc::clone(&cancelled);
+            let evidence = crate::runtime::database()
+                .spawn(move || {
+                    if check.load(Ordering::Acquire) {
+                        return None;
+                    }
+                    let store = crate::storage::Store::open_default().ok()?;
+                    crate::acquisition::import::original_evidence(&store, &path)
+                })
+                .await;
+            let Some(evidence) = evidence else {
+                return;
+            };
+            let verified = crate::runtime::disk()
+                .spawn(move || evidence.verify(&cancelled))
+                .await;
+            let _ = bar.update(cx, |bar, cx| {
+                if bar.sound_popover.open
+                    && bar.playback.generation() == generation
+                    && let Some(check) = &mut bar.sound_popover.original
+                    && check.generation == generation
+                    && verified
+                {
+                    check.verified = true;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
     fn toggle_sound_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sound_popover.open {
             self.dismiss_sound_popover(window, cx);
         } else {
             self.dismiss_devices(window, cx);
             self.sound_popover.open = true;
+            self.refresh_original_availability(cx);
             window.focus(&self.sound_popover.focus, cx);
             cx.notify();
         }
@@ -339,6 +421,17 @@ impl PlayerBar {
             fields.push((
                 crate::tr!("track.source"),
                 crate::tr!("player.identifying").to_owned(),
+            ));
+        }
+        if self
+            .sound_popover
+            .original
+            .as_ref()
+            .is_some_and(|check| check.generation == self.playback.generation() && check.verified)
+        {
+            fields.push((
+                crate::tr!("player.offline-availability"),
+                crate::tr!("sound.verified-local-original").into(),
             ));
         }
         if let Some(output) = self.playback.observed_audio_output() {

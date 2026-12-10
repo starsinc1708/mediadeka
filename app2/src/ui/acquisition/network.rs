@@ -409,6 +409,7 @@ impl MainView {
                     match result {
                         Ok((picker, hit)) => {
                             if pane.show_search_picker(picker, hit) {
+                                pane.search_memo = None;
                                 pane.network.claim = None;
                                 pane.network
                                     .peer

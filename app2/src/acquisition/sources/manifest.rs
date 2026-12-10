@@ -78,7 +78,7 @@ impl DeclaredAudioFormat {
         }
     }
 
-    pub(super) fn lossless_container(self) -> bool {
+    pub(crate) fn lossless_container(self) -> bool {
         matches!(self, Self::Flac | Self::Wav | Self::Aiff)
     }
 }

@@ -4,12 +4,19 @@ mod catalogs;
 mod discovery;
 #[path = "acquisition/network.rs"]
 mod network;
+#[path = "acquisition/preferences.rs"]
+mod preferences;
 #[path = "acquisition/search.rs"]
 mod search;
 #[path = "acquisition/view.rs"]
 mod view;
 
-use std::{collections::BTreeSet, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui::{AppContext as _, Context, Entity, FocusHandle, Task, Window};
 use guise::{Size, TextInput};
@@ -141,13 +148,16 @@ fn approved_pin(preview_digest: &str, saved_pin: Option<&str>, typed_pin: &str) 
 }
 
 pub(in crate::ui) struct AcquisitionUi {
+    quality_preference: preferences::QualityPreferenceUi,
     pin: Entity<TextInput>,
     locator: Entity<TextInput>,
     network: network::NetworkUi,
     discovery: discovery::DiscoveryUi,
     focus: FocusHandle,
     request: Option<OriginalRequest>,
+    technical_details: bool,
     search: Option<search::SearchState>,
+    search_memo: Option<search::SearchMemo>,
     search_page: usize,
     search_task: Option<Task<()>>,
     search_epoch: u64,
@@ -168,6 +178,8 @@ pub(in crate::ui) struct AcquisitionUi {
     version_policy: VersionPolicy,
     consent: bool,
     jobs: Vec<JobView>,
+    rate_sample: Option<Instant>,
+    rates: BTreeMap<i64, u64>,
     job_page: usize,
     file_page: usize,
     loaded: bool,
@@ -197,13 +209,16 @@ impl AcquisitionUi {
                 .tab_order(708)
         });
         Self {
+            quality_preference: preferences::QualityPreferenceUi::default(),
             pin,
             locator,
             network: network::NetworkUi::new(cx),
             discovery: discovery::DiscoveryUi::default(),
             focus: cx.focus_handle(),
             request: None,
+            technical_details: false,
             search: None,
+            search_memo: None,
             search_page: 0,
             search_task: None,
             search_epoch: 0,
@@ -224,12 +239,42 @@ impl AcquisitionUi {
             version_policy: VersionPolicy::Any,
             consent: false,
             jobs: Vec::new(),
+            rate_sample: None,
+            rates: BTreeMap::new(),
             job_page: 0,
             file_page: 0,
             loaded: false,
             notice: None,
             task: None,
             poll: None,
+        }
+    }
+
+    fn sample_transfer_rates(&mut self, jobs: &[JobView], now: Instant) {
+        let before = self.rate_sample.replace(now);
+        self.rates.clear();
+        let Some(elapsed) = before.map(|previous| now.saturating_duration_since(previous)) else {
+            return;
+        };
+        if !(Duration::from_secs(1)..=Duration::from_secs(10)).contains(&elapsed) {
+            return;
+        }
+        let previous: BTreeMap<_, _> = self
+            .jobs
+            .iter()
+            .filter(|job| job.state == JobState::Downloading)
+            .map(|job| (job.id, job.received))
+            .collect();
+        for job in jobs.iter().filter(|job| job.state == JobState::Downloading) {
+            if let Some(rate) = previous
+                .get(&job.id)
+                .and_then(|before| job.received.checked_sub(*before))
+                .filter(|delta| *delta != 0)
+                .map(|delta| (delta as f64 / elapsed.as_secs_f64()) as u64)
+                .filter(|rate| *rate != 0)
+            {
+                self.rates.insert(job.id, rate);
+            }
         }
     }
 
@@ -312,10 +357,11 @@ impl MainView {
         self.show_music_page(crate::ui::workspace::Page::Settings, window, cx);
         if self.workspace.on_settings() {
             self.acquisition.discovery.reset();
+            self.acquisition.technical_details = false;
             self.acquisition.request = Some(request);
             self.acquisition.version_policy = VersionPolicy::Any;
             self.acquisition.jump = true;
-            self.start_original_search(cx);
+            self.search_music_options(false, cx);
             self.start_network_catalog_search(cx);
         }
     }
@@ -323,12 +369,15 @@ impl MainView {
     pub(in crate::ui) fn acquisition_route(&mut self, visible: bool, cx: &mut Context<Self>) {
         if !visible {
             self.acquisition.poll = None;
+            self.acquisition.rates.clear();
+            self.acquisition.rate_sample = None;
             self.acquisition.catalogs_task = None;
             self.acquisition.catalogs.clear();
             self.acquisition.catalogs_loaded = false;
             self.acquisition.catalog_page = 0;
             self.acquisition.revoke_pending = None;
             self.acquisition.request = None;
+            self.acquisition.technical_details = false;
             self.acquisition.discovery.reset();
             self.acquisition.network.cancel();
             self.acquisition
@@ -358,6 +407,7 @@ impl MainView {
                 .update(cx, |input, cx| input.set_text("", cx));
             return;
         }
+        self.ensure_acquisition_quality_preference(cx);
         self.ensure_network_catalog_endpoints(cx);
         if !self.acquisition.catalogs_loaded {
             self.refresh_acquisition_catalogs(cx);
@@ -376,9 +426,12 @@ impl MainView {
                     match result {
                         Ok(jobs) => {
                             pane.job_page = pane.job_page.min(jobs.len().saturating_sub(1) / PAGE);
+                            pane.sample_transfer_rates(&jobs, Instant::now());
                             pane.jobs = jobs;
                         }
                         Err(error) => {
+                            pane.rates.clear();
+                            pane.rate_sample = None;
                             pane.notice = Some((error, Tone::Error));
                             pane.poll = None;
                             cx.notify();

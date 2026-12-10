@@ -3,7 +3,7 @@ use guise::{Chip, Size};
 
 use crate::{
     acquisition::{
-        PreviewSource, QualityView,
+        DeclaredReleaseQuality, PreviewFile, PreviewSource, QualityView, ReleaseSelection,
         quality::{
             ContentVersion,
             selection::{
@@ -11,11 +11,13 @@ use crate::{
                 SelectionSource, SelectionTarget, VersionPolicy, rank_options,
             },
         },
+        recommend_release,
     },
     ui::MainView,
 };
 
-use super::presentation;
+use super::super::SelectionScope;
+use super::{action, presentation};
 
 fn candidate_files(source: &PreviewSource) -> Vec<SelectionFile<u32>> {
     source
@@ -78,7 +80,152 @@ pub(super) fn whole_release(source: &PreviewSource, version: VersionPolicy) -> O
     (choice.source_id == source.id).then_some(choice.file_indices)
 }
 
+pub(super) fn size(bytes: u64) -> String {
+    crate::ui::settings::offline_storage::bytes(bytes)
+}
+
+fn music_filename(path: &str) -> (&str, Option<u16>) {
+    let mut parts = path.rsplit(['/', '\\']);
+    let file = parts.next().unwrap_or(path);
+    let name = file
+        .rsplit_once('.')
+        .filter(|(name, ext)| {
+            !name.is_empty()
+                && matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "aac"
+                        | "aif"
+                        | "aiff"
+                        | "alac"
+                        | "flac"
+                        | "m4a"
+                        | "mka"
+                        | "mp3"
+                        | "oga"
+                        | "ogg"
+                        | "opus"
+                        | "wav"
+                        | "wma"
+                )
+        })
+        .map_or(file, |(name, _)| name);
+    let disc = parts.find_map(|folder| {
+        let lower = folder.trim().to_lowercase();
+        let number = ["disc", "disk", "cd", "диск"]
+            .iter()
+            .find_map(|prefix| lower.strip_prefix(prefix))?;
+        let number = number
+            .trim_start_matches([' ', '-', '_'])
+            .parse::<u16>()
+            .ok()?;
+        (number != 0).then_some(number)
+    });
+    (name, disc)
+}
+
+pub(super) fn file_label(file: &PreviewFile, technical_details: bool) -> String {
+    let name = if technical_details {
+        file.name.clone()
+    } else {
+        match music_filename(&file.name) {
+            (name, Some(disc)) => crate::trf!("acq.music-disc-file", disc, name),
+            (name, None) => name.to_owned(),
+        }
+    };
+    let mut fields = vec![
+        name,
+        file.declared_format.map_or_else(
+            || crate::tr!("acq.music-format-unknown").to_owned(),
+            |format| crate::trf!("acq.music-format-declared", format = format.label()),
+        ),
+        size(file.bytes),
+    ];
+    if file.version.is_some() {
+        fields.push(crate::trf!(
+            "acq.catalog-version",
+            version = version(file.version.as_deref())
+        ));
+    }
+    fields.join(" · ")
+}
+
 impl MainView {
+    pub(super) fn acquisition_recommendation(
+        &self,
+        source: &PreviewSource,
+        editable: bool,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let pane = &self.acquisition;
+        pane.selected_hit.as_ref()?;
+        let selection = match pane.selection_scope() {
+            SelectionScope::SingleTrack => ReleaseSelection::Track,
+            SelectionScope::ReleaseFiles => ReleaseSelection::WholeRelease,
+        };
+        if selection == ReleaseSelection::WholeRelease
+            && !pane
+                .picker_summary
+                .as_ref()
+                .is_some_and(|summary| summary.complete)
+        {
+            return None;
+        }
+        let version_policy = pane.version_policy;
+        let quality = pane.quality_preference.quality();
+        let recommendation = recommend_release(source, selection, version_policy, quality)?;
+        let indices = recommendation.file_indices.into_iter().collect();
+        let same = pane.selected == indices;
+        let evidence = match recommendation.quality_evidence {
+            DeclaredReleaseQuality::AllDeclaredLossless => {
+                crate::tr!("acq.music-declared-lossless")
+            }
+            DeclaredReleaseQuality::IncludesDeclaredLossy => crate::tr!("acq.music-declared-lossy"),
+            DeclaredReleaseQuality::FormatUnreported => crate::tr!("acq.music-format-unknown"),
+        };
+        let summary = crate::trf!(
+            "acq.music-recommendation",
+            quality = evidence,
+            size = size(recommendation.estimated_bytes)
+        );
+        let preview = pane.preview.clone()?;
+        let source_index = pane.source;
+        Some(
+            presentation::stack()
+                .child(presentation::note(summary, cx))
+                .when(recommendation.version_fallback, |row| {
+                    row.child(presentation::note(crate::tr!("acq.version-fallback"), cx))
+                })
+                .when(!same, |row| {
+                    row.child(
+                        action(
+                            self.glass_controls(cx),
+                            "acq-apply-recommendation".into(),
+                            crate::tr!("acq.music-use-recommendation"),
+                            738,
+                            editable,
+                        )
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            let pane = &mut view.acquisition;
+                            if pane.task.is_none()
+                                && !pane.network.approving
+                                && pane.source == source_index
+                                && pane.version_policy == version_policy
+                                && pane.quality_preference.quality() == quality
+                                && pane
+                                    .preview
+                                    .as_ref()
+                                    .is_some_and(|active| std::sync::Arc::ptr_eq(active, &preview))
+                            {
+                                pane.selected = indices.clone();
+                                pane.consent = false;
+                                cx.notify();
+                            }
+                        })),
+                    )
+                }),
+        )
+    }
+
     pub(super) fn acquisition_version_policy(&self, editable: bool, cx: &Context<Self>) -> Div {
         use KnownVersion::{Clean, Explicit};
         use VersionPolicy::{Any, Prefer, Require};
@@ -159,9 +306,29 @@ pub(super) fn quality_line(audio: &QualityView) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::acquisition::PreviewFile;
-
     use super::*;
+
+    #[test]
+    fn music_labels_keep_disc_and_track_identity_without_full_paths() {
+        assert_eq!(
+            music_filename("Album/Disc 1/01. Intro.flac"),
+            ("01. Intro", Some(1))
+        );
+        assert_eq!(
+            music_filename("Album\\CD2\\01. Intro.FLAC"),
+            ("01. Intro", Some(2))
+        );
+        assert_eq!(
+            music_filename("Альбом/Диск_03/01. Вступление"),
+            ("01. Вступление", Some(3))
+        );
+        assert_eq!(music_filename("Album/02. A track"), ("02. A track", None));
+        assert_eq!(music_filename("Vol. 2"), ("Vol. 2", None));
+        assert_eq!(
+            music_filename("Album/CD Gallery/01. Intro.mp3"),
+            ("01. Intro", None)
+        );
+    }
 
     #[test]
     fn version_constraint_never_offers_a_partial_album_or_matches_across_catalog_entries() {

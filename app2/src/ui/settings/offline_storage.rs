@@ -221,7 +221,7 @@ pub(super) fn section(interactive: bool, glass: Material, cx: &Context<MainView>
         )
 }
 
-fn bytes(value: u64) -> String {
+pub(super) fn bytes(value: u64) -> String {
     let locale = crate::localization::active();
     const KIB: u64 = 1024;
     const MIB: u64 = KIB * 1024;

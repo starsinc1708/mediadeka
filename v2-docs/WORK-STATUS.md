@@ -9,6 +9,17 @@ sources:
 
 # Состояние работы
 
+## Музыка и загрузки · 10 декабря
+
+Зависимая UX-волна от [PR №120 @ b07ef435](https://github.com/starsinc1708/mediadeka/commit/b07ef435d1877c30dc62586a4d167fbe7e093586).
+Владелец потока [TIM-157](https://linear.app/timofey-argus/issue/TIM-157);
+связанные проверки [TIM-186](https://linear.app/timofey-argus/issue/TIM-186)
+и [TIM-100](https://linear.app/timofey-argus/issue/TIM-100).
+[Контракт выбора качества](media/torrent-acquisition.md#музыка-и-загрузки-выбор-качества):
+предварительная проверка и рекомендации не разрешают скачивание;
+режим, выбор дорожек и явное подтверждение работают поверх текущей очереди.
+Сборка пакетов и слияние в `main` в этот срез не входят.
+
 ## Публичные индексы Peerlude · 10 декабря
 
 Продолжение [PR #120](https://github.com/starsinc1708/mediadeka/pull/120)

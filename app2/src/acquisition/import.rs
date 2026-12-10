@@ -1,7 +1,7 @@
 use std::{
     fs::{self, File, Metadata, OpenOptions},
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -57,11 +57,58 @@ pub(crate) fn find_playable(
     path: &Path,
     expected_sha256: &[u8; 32],
 ) -> Result<(i64, usize, PlaylistTrack), StoreError> {
+    find_playable_checked(store, path, expected_sha256, &AtomicBool::new(false))
+}
+
+pub(crate) struct OriginalEvidence {
+    root: PathBuf,
+    path: PathBuf,
+    hash: [u8; 32],
+}
+
+impl OriginalEvidence {
+    pub(crate) fn verify(self, cancelled: &AtomicBool) -> bool {
+        verified_file(&self.root, &self.path, &self.hash, cancelled).is_ok_and(|(file, before)| {
+            check_current(&self.root, &self.path, &file, &before).is_ok()
+                && !cancelled.load(Ordering::Acquire)
+        })
+    }
+}
+
+pub(crate) fn original_evidence(store: &Store, path: &Path) -> Option<OriginalEvidence> {
+    if !path.is_absolute() {
+        return None;
+    }
+    let stem = path.file_stem()?.to_str()?;
+    let hash = super::decode_hash::<32>(stem).ok()?;
+    let named = fs::symlink_metadata(path).ok()?;
+    if !named.is_file() || redirected(&named) {
+        return None;
+    }
+    let path = path.canonicalize().ok()?;
+    let root = store.acquired_library_root().ok()?;
+    verify_path(&root, &path).ok()?;
+    store.acquired_playlist_track(&path).ok()??;
+    Some(OriginalEvidence { root, path, hash })
+}
+
+#[cfg(test)]
+pub(crate) fn has_verified_original(store: &Store, path: &Path, cancelled: &AtomicBool) -> bool {
+    !cancelled.load(Ordering::Acquire)
+        && original_evidence(store, path).is_some_and(|evidence| evidence.verify(cancelled))
+}
+
+fn find_playable_checked(
+    store: &Store,
+    path: &Path,
+    expected_sha256: &[u8; 32],
+    cancelled: &AtomicBool,
+) -> Result<(i64, usize, PlaylistTrack), StoreError> {
     let root = store.acquired_library_root()?;
     let track = store
         .acquired_playlist_track(path)?
         .ok_or(StoreError::LocalChangeRejected)?;
-    let (file, before) = verified_file(&root, path, expected_sha256, &AtomicBool::new(false))?;
+    let (file, before) = verified_file(&root, path, expected_sha256, cancelled)?;
     check_current(&root, path, &file, &before)?;
     Ok(track)
 }

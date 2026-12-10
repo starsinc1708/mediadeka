@@ -636,3 +636,6 @@ mod network_acceptance;
 
 #[path = "acceptance/discography.rs"]
 mod discography;
+
+#[path = "acceptance/smart_selection.rs"]
+mod smart_selection;

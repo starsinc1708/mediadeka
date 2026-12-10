@@ -1,5 +1,7 @@
 #[path = "catalog_view.rs"]
 mod catalog_view;
+#[path = "downloads_view.rs"]
+mod downloads_view;
 #[path = "network_view.rs"]
 mod network_view;
 #[path = "quality_view.rs"]
@@ -15,7 +17,7 @@ use super::{
     presentation::{self, Tone},
 };
 use crate::{
-    acquisition::{Action, JobState, Preview},
+    acquisition::Preview,
     ui::{MainView, components::glass_control::Material, design_system::controls::ControlVariant},
 };
 
@@ -36,31 +38,14 @@ pub(super) fn action(
     )
 }
 
-fn shows_transfer_progress(state: JobState) -> bool {
-    state == JobState::Downloading
-}
-
-fn state(state: JobState) -> &'static str {
-    match state {
-        JobState::Queued => crate::tr!("acq.queued"),
-        JobState::Downloading => crate::tr!("acq.downloading"),
-        JobState::Paused => crate::tr!("acq.paused"),
-        JobState::Verifying => crate::tr!("acq.verifying"),
-        JobState::Published => crate::tr!("acq.importing"),
-        JobState::Imported => crate::tr!("acq.imported"),
-        JobState::Failed => crate::tr!("acq.failed"),
-        JobState::Cancelled => crate::tr!("acq.cancelled"),
-    }
-}
-
 impl MainView {
     pub(in crate::ui) fn acquisition_section(&self, interactive: bool, cx: &Context<Self>) -> Div {
         let pane = &self.acquisition;
-        let glass = self.glass_controls(cx);
         let editable = interactive && pane.task.is_none() && !pane.network.approving;
         presentation::stack()
             .child(self.acquisition_heading(cx))
-            .child(presentation::note(crate::tr!("acq.description"), cx))
+            .child(presentation::note(crate::tr!("acq.music-intro"), cx))
+            .child(self.acquisition_quality_preferences(editable, cx))
             .when_some(pane.request.as_ref(), |section, request| {
                 section
                     .child(presentation::state(
@@ -70,16 +55,16 @@ impl MainView {
                         cx,
                     ))
                     .child(self.acquisition_search_results(editable, cx))
-                    .child(self.acquisition_discovery(interactive, cx))
+                    .children(self.acquisition_index_options(editable, cx))
+                    .children(self.acquisition_connected_catalog_options(editable, cx))
             })
-            .child(self.acquisition_network_catalogs(interactive, cx))
             .when_some(pane.notice.as_ref(), |section, (message, tone)| {
-                section.child(presentation::state(
-                    "acq-notice",
-                    message.clone(),
-                    *tone,
-                    cx,
-                ))
+                let message = if matches!(tone, Tone::Error) && !pane.technical_details {
+                    crate::tr!("acq.music-action-failed").to_owned()
+                } else {
+                    message.clone()
+                };
+                section.child(presentation::state("acq-notice", message, *tone, cx))
             })
             .when(pane.selected_hit.is_some(), |section| {
                 section.when_some(pane.preview.as_deref(), |section, preview| {
@@ -88,6 +73,34 @@ impl MainView {
                         .child(self.acquisition_selection(preview, editable, cx))
                 })
             })
+            .child(
+                Chip::new("acq-technical-details", crate::tr!("acq.music-technical"))
+                    .size(Size::Sm)
+                    .tab_order(707)
+                    .checked(pane.technical_details)
+                    .when(interactive, |chip| {
+                        chip.on_change(cx.listener(|view, _, _, cx| {
+                            let pane = &mut view.acquisition;
+                            pane.technical_details = !pane.technical_details;
+                            cx.notify();
+                        }))
+                    }),
+            )
+            .when(pane.technical_details, |section| {
+                section.child(self.acquisition_advanced(interactive, editable, cx))
+            })
+            .child(self.acquisition_queue(editable, cx))
+    }
+
+    fn acquisition_advanced(&self, interactive: bool, editable: bool, cx: &Context<Self>) -> Div {
+        let pane = &self.acquisition;
+        let glass = self.glass_controls(cx);
+        presentation::subgroup(cx)
+            .child(presentation::note(crate::tr!("acq.description"), cx))
+            .when(pane.request.is_some(), |section| {
+                section.child(self.acquisition_discovery(interactive, cx))
+            })
+            .child(self.acquisition_network_catalogs(interactive, cx))
             .child(self.acquisition_catalogs(editable, cx))
             .child(
                 presentation::stack()
@@ -153,139 +166,21 @@ impl MainView {
                     section.child(self.acquisition_selection(preview, editable, cx))
                 })
             })
-            .when(!pane.loaded || pane.jobs.is_empty(), |section| {
-                section.child(presentation::note(
-                    if !pane.loaded {
-                        crate::tr!("settings.storage.pending")
-                    } else {
-                        crate::tr!("acq.empty")
-                    },
-                    cx,
-                ))
-            })
-            .children(
-                pane.jobs
-                    .iter()
-                    .skip(pane.job_page * PAGE)
-                    .take(PAGE)
-                    .enumerate()
-                    .map(|(row, job)| {
-                        let id = job.id;
-                        let mut actions = presentation::actions();
-                        let base = 760 + row as isize * 4;
-                        for (active, command, suffix, label) in [
-                            (
-                                matches!(
-                                    job.state,
-                                    JobState::Queued | JobState::Downloading | JobState::Verifying
-                                ),
-                                Some(Action::Pause),
-                                "pause",
-                                crate::tr!("acq.pause"),
-                            ),
-                            (
-                                matches!(job.state, JobState::Paused | JobState::Failed),
-                                Some(Action::Resume),
-                                "resume",
-                                if job.state == JobState::Failed {
-                                    crate::tr!("acq.retry")
-                                } else {
-                                    crate::tr!("acq.resume")
-                                },
-                            ),
-                            (
-                                matches!(
-                                    job.state,
-                                    JobState::Paused
-                                        | JobState::Queued
-                                        | JobState::Downloading
-                                        | JobState::Verifying
-                                        | JobState::Failed
-                                ),
-                                Some(Action::Cancel),
-                                "cancel",
-                                crate::tr!("acq.cancel"),
-                            ),
-                            (
-                                matches!(job.state, JobState::Imported),
-                                None,
-                                "play",
-                                crate::tr!("acq.play"),
-                            ),
-                        ] {
-                            if active {
-                                actions = actions.child(
-                                    action(
-                                        glass,
-                                        format!("acq-{suffix}-{id}"),
-                                        label,
-                                        base,
-                                        editable,
-                                    )
-                                    .on_click(cx.listener(
-                                        move |view, _, _, cx| {
-                                            view.acquisition_command(id, command, cx)
-                                        },
-                                    )),
-                                );
-                            }
-                        }
-                        let locale = crate::localization::active();
-                        let label = state(job.state);
-                        let detail = if shows_transfer_progress(job.state) {
-                            crate::trf!(
-                                "acq.progress",
-                                state = label,
-                                received = locale.integer(job.received),
-                                total = locale.integer(job.bytes)
-                            )
-                        } else {
-                            label.to_owned()
-                        };
-                        presentation::stack()
-                            .child(div().child(job.label.clone()))
-                            .child(presentation::note(detail, cx))
-                            .when_some(job.quality.as_ref(), |group, audio| {
-                                group
-                                    .child(presentation::note(
-                                        quality_view::quality_line(audio),
-                                        cx,
-                                    ))
-                                    .when(audio.suspected_lossy_source, |group| {
-                                        group.child(presentation::note(crate::tr!("acq.lossy"), cx))
-                                    })
-                            })
-                            .when_some(job.error.as_ref(), |group, error| {
-                                group.child(presentation::state(
-                                    format!("acq-error-{id}"),
-                                    error.clone(),
-                                    Tone::Error,
-                                    cx,
-                                ))
-                            })
-                            .child(actions)
-                    }),
-            )
-            .when(pane.jobs.len() > PAGE, |section| {
-                section.child(self.acquisition_pager(
-                    false,
-                    pane.job_page,
-                    pane.jobs.len(),
-                    editable,
-                    cx,
-                ))
-            })
     }
 
     fn acquisition_selection(&self, preview: &Preview, editable: bool, cx: &Context<Self>) -> Div {
         let pane = &self.acquisition;
         let glass = self.glass_controls(cx);
-        let mut section = presentation::stack()
-            .child(presentation::note(
-                crate::trf!("acq.digest", hash = &preview.catalog_digest),
-                cx,
-            ))
-            .when(pane.preview_pin.is_none(), |section| {
+        let manual = pane.selected_hit.is_none();
+        let mut section = presentation::subgroup(cx)
+            .child(presentation::note(crate::tr!("acq.music-picker"), cx))
+            .when(manual || pane.technical_details, |section| {
+                section.child(presentation::note(
+                    crate::trf!("acq.digest", hash = &preview.catalog_digest),
+                    cx,
+                ))
+            })
+            .when(manual && pane.preview_pin.is_none(), |section| {
                 section
                     .child(div().min_w_0().child(pane.pin.clone()))
                     .child(
@@ -299,7 +194,7 @@ impl MainView {
                         .on_click(cx.listener(|view, _, _, cx| view.store_acquisition_catalog(cx))),
                     )
             });
-        if pane.selected_hit.is_none() {
+        if manual {
             let mut sources = presentation::actions();
             for (index, source) in preview.sources.iter().enumerate() {
                 let chip = Chip::new(format!("acq-source-{index}"), source.label.clone())
@@ -359,14 +254,13 @@ impl MainView {
                 };
                 section
                     .child(presentation::note(detail.join(" · "), cx))
-                    .child(presentation::note(availability, cx))
+                    .when(pane.technical_details, |section| {
+                        section.child(presentation::note(availability, cx))
+                    })
             })
-            .child(presentation::note(
-                crate::trf!("acq.rights", authority = &source.authority),
-                cx,
-            ))
             .child(self.acquisition_version_policy(editable, cx))
-            .child(presentation::note(crate::tr!("acq.format-not-checked"), cx))
+            .children(self.acquisition_recommendation(source, editable, cx))
+            .child(presentation::note(crate::tr!("acq.music-quality-note"), cx))
             .when(
                 scope == SelectionScope::SingleTrack && visible.len() > 1,
                 |section| section.child(presentation::note(crate::tr!("acq.track-select-one"), cx)),
@@ -428,26 +322,8 @@ impl MainView {
                     .enumerate()
                     .map(|(row, (file, fallback))| {
                         let index = file.index;
-                        let label = crate::trf!(
-                            "acq.file",
-                            name = format!(
-                                "{} · {}",
-                                file.name,
-                                crate::trf!(
-                                    "acq.catalog-version",
-                                    version = quality_view::version(file.version.as_deref())
-                                )
-                            ),
-                            bytes = crate::localization::active().integer(file.bytes)
-                        );
-                        let label = if let Some(format) = file.declared_format {
-                            format!(
-                                "{label} · {}",
-                                crate::trf!("acq.search-format-declared", formats = format.label()),
-                            )
-                        } else {
-                            label
-                        };
+                        let label =
+                            quality_view::file_label(file, manual || pane.technical_details);
                         let label = if fallback {
                             crate::trf!("acq.fallback-option", option = label)
                         } else {
@@ -476,8 +352,29 @@ impl MainView {
                     cx,
                 ))
             })
+            .when(!selected.is_empty(), |section| {
+                let bytes = source
+                    .files
+                    .iter()
+                    .filter(|file| selected.contains(&file.index))
+                    .fold(0_u64, |total, file| total.saturating_add(file.bytes));
+                section.child(presentation::note(
+                    crate::trf!(
+                        "acq.music-selection-total",
+                        count = selected.len(),
+                        size = quality_view::size(bytes)
+                    ),
+                    cx,
+                ))
+            })
             .child(presentation::note(
-                if pane.preview_pin.is_some() {
+                crate::trf!("acq.rights", authority = &source.authority),
+                cx,
+            ))
+            .child(presentation::note(
+                if !manual {
+                    crate::tr!("acq.music-consent-note")
+                } else if pane.preview_pin.is_some() {
                     crate::tr!("acq.consent-saved")
                 } else {
                     crate::tr!("acq.consent-note")
@@ -487,31 +384,40 @@ impl MainView {
             .child(
                 presentation::actions()
                     .child(
-                        Chip::new("acq-consent", crate::tr!("acq.consent"))
-                            .size(Size::Sm)
-                            .checked(pane.consent)
-                            .tab_order(733)
-                            .when(editable, |chip| {
-                                chip.on_change(cx.listener(|view, _, _, cx| {
-                                    view.acquisition.consent = !view.acquisition.consent;
-                                    cx.notify();
-                                }))
-                            }),
+                        Chip::new(
+                            "acq-consent",
+                            if manual {
+                                crate::tr!("acq.consent")
+                            } else {
+                                crate::tr!("acq.music-consent")
+                            },
+                        )
+                        .size(Size::Sm)
+                        .checked(pane.consent)
+                        .tab_order(733)
+                        .when(editable, |chip| {
+                            chip.on_change(cx.listener(|view, _, _, cx| {
+                                view.acquisition.consent = !view.acquisition.consent;
+                                cx.notify();
+                            }))
+                        }),
                     )
                     .child(
-                        action(
-                            glass,
-                            "acq-accept".into(),
-                            crate::tr!("acq.start"),
-                            734,
-                            may_accept(
-                                !editable,
-                                pane.consent,
-                                !scope.accepts(selected.len()),
-                                source.allows_participation,
-                            ),
-                        )
-                        .on_click(cx.listener(|view, _, _, cx| view.accept_acquisition(cx))),
+                        ControlVariant::PrimaryButton
+                            .text_button(
+                                Button::new("acq-accept", crate::tr!("acq.music-download"))
+                                    .variant(Variant::Default)
+                                    .size(Size::Sm)
+                                    .tab_order(734)
+                                    .disabled(!may_accept(
+                                        !editable,
+                                        pane.consent,
+                                        !scope.accepts(selected.len()),
+                                        source.allows_participation,
+                                    )),
+                                glass,
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| view.accept_acquisition(cx))),
                     ),
             )
     }
@@ -558,26 +464,5 @@ impl MainView {
             );
         }
         row
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{JobState, shows_transfer_progress};
-
-    #[test]
-    fn only_a_running_transfer_displays_received_bytes() {
-        for state in [
-            JobState::Queued,
-            JobState::Paused,
-            JobState::Verifying,
-            JobState::Published,
-            JobState::Imported,
-            JobState::Failed,
-            JobState::Cancelled,
-        ] {
-            assert!(!shows_transfer_progress(state), "{state:?}");
-        }
-        assert!(shows_transfer_progress(JobState::Downloading));
     }
 }

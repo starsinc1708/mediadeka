@@ -1,3 +1,8 @@
+mod preflight;
+pub(crate) use preflight::{
+    DeclaredReleaseQuality, ReleaseSelection, preflight_search_hit, recommend_release,
+};
+
 use std::{collections::BTreeSet, path::Path};
 
 use super::{
@@ -18,23 +23,33 @@ pub(crate) struct ReleasePicker {
     pub(crate) edition: Option<String>,
     pub(crate) year: Option<u16>,
     pub(crate) availability: ReleaseAvailability,
+    pub(crate) complete: bool,
 }
 
 pub(crate) fn release_picker(
     profile_dir: &Path,
     hit: &TorrentSearchHit,
 ) -> Result<ReleasePicker, String> {
-    let preview = checked_preview(profile_dir, hit, true)?;
+    checked_release_picker(profile_dir, hit).map(|(picker, _)| picker)
+}
+
+fn checked_release_picker(
+    profile_dir: &Path,
+    hit: &TorrentSearchHit,
+) -> Result<(ReleasePicker, bool), String> {
+    let (preview, complete) = checked_preview(profile_dir, hit, true)?;
     let source = &preview.sources[0];
-    Ok(ReleasePicker {
+    let picker = ReleasePicker {
         title: source.label.clone(),
         artist: source.artist.clone(),
         album: source.album.clone(),
         edition: source.edition.clone(),
         year: source.year,
         availability: ReleaseAvailability::NotChecked,
+        complete,
         preview,
-    })
+    };
+    Ok((picker, complete))
 }
 
 #[cfg(test)]
@@ -42,14 +57,14 @@ pub(crate) fn preview_search_hit(
     profile_dir: &Path,
     hit: &TorrentSearchHit,
 ) -> Result<Preview, String> {
-    checked_preview(profile_dir, hit, true)
+    checked_preview(profile_dir, hit, true).map(|(preview, _)| preview)
 }
 
 fn checked_preview(
     profile_dir: &Path,
     hit: &TorrentSearchHit,
     verify_metainfo: bool,
-) -> Result<Preview, String> {
+) -> Result<(Preview, bool), String> {
     let offered = file_indices(&hit.file_indices)?;
     let (catalog, _) = sources::load_catalog(profile_dir, &hit.catalog_pin)?;
     if catalog.digest() != hit.catalog_pin {
@@ -63,6 +78,7 @@ fn checked_preview(
     if !source.allows_participation {
         return Err("The selected search source no longer permits participation".into());
     }
+    let source_file_count = source.files.len();
     source.files.retain(|file| offered.contains(&file.index));
     if source.files.len() != offered.len() {
         return Err("The saved source does not cover every file in the search result".into());
@@ -88,7 +104,8 @@ fn checked_preview(
             return Err("The saved torrent does not match the offered files".into());
         }
     }
-    Ok(preview)
+    let complete = source_file_count == source.files.len();
+    Ok((preview, complete))
 }
 
 pub(crate) fn accept_search_hit(
@@ -101,7 +118,7 @@ pub(crate) fn accept_search_hit(
         return Err("BitTorrent participation has not been approved".into());
     }
     let selected = file_indices(files)?;
-    let preview = checked_preview(profile_dir, hit, false)?;
+    let (preview, _) = checked_preview(profile_dir, hit, false)?;
     let offered = &preview.sources[0].files;
     if selected
         .iter()

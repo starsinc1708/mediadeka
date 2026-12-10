@@ -1,6 +1,7 @@
 mod endpoints;
 mod manifest;
 mod network;
+pub(crate) mod preferences;
 mod registry;
 mod resolve;
 mod search;

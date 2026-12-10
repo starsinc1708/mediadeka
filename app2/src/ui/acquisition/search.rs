@@ -1,9 +1,17 @@
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::BTreeSet,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui::Context;
 
 use crate::{
-    acquisition::{self, Preview, ReleaseAvailability, ReleasePicker, TorrentSearchHit},
+    acquisition::{
+        self, Preview, ReleaseAvailability, ReleasePicker, ReleaseSelection, TorrentSearchHit,
+        TorrentSearchQuery, preferences::QualityPreference, quality::selection::VersionPolicy,
+    },
     runtime,
     ui::MainView,
 };
@@ -17,6 +25,50 @@ pub(super) struct PickerSummary {
     pub(super) edition: Option<String>,
     pub(super) year: Option<u16>,
     pub(super) availability: ReleaseAvailability,
+    pub(super) complete: bool,
+}
+
+#[derive(Clone)]
+pub(super) struct SearchMemo {
+    profile: PathBuf,
+    query: TorrentSearchQuery,
+    selection: ReleaseSelection,
+    checked_at: Instant,
+    hits: Vec<Arc<TorrentSearchHit>>,
+}
+
+const CHECKED_OPTIONS: usize = 8;
+const QUERY_TTL: Duration = Duration::from_secs(30);
+
+fn check_options(
+    profile: PathBuf,
+    query: TorrentSearchQuery,
+    selection: ReleaseSelection,
+) -> Result<SearchMemo, String> {
+    let hits = acquisition::search_authorized_torrents(&profile, &query)?;
+    let checked = hits
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, hit)| {
+            (index >= CHECKED_OPTIONS
+                || acquisition::preflight_search_hit(
+                    &profile,
+                    &hit,
+                    selection,
+                    VersionPolicy::Any,
+                    QualityPreference::Ask,
+                )
+                .is_ok())
+            .then(|| Arc::new(hit))
+        })
+        .collect();
+    Ok(SearchMemo {
+        profile,
+        query,
+        selection,
+        checked_at: Instant::now(),
+        hits: checked,
+    })
 }
 
 pub(super) enum SearchState {
@@ -61,6 +113,7 @@ impl super::AcquisitionUi {
             edition,
             year,
             availability,
+            complete,
         } = picker;
         self.reset_selection(source);
         self.preview_pin = Some(hit.catalog_pin.clone());
@@ -75,6 +128,7 @@ impl super::AcquisitionUi {
             edition,
             year,
             availability,
+            complete,
         });
         self.selection_jump = true;
         true
@@ -83,11 +137,20 @@ impl super::AcquisitionUi {
 
 impl MainView {
     pub(super) fn start_original_search(&mut self, cx: &mut Context<Self>) {
+        self.search_music_options(true, cx);
+    }
+
+    pub(super) fn search_music_options(&mut self, refresh: bool, cx: &mut Context<Self>) {
         let pane = &mut self.acquisition;
         let Some(request) = pane.request.as_ref() else {
             return;
         };
         let query = request.query();
+        let selection = match SelectionScope::for_request(Some(request)) {
+            SelectionScope::SingleTrack => ReleaseSelection::Track,
+            SelectionScope::ReleaseFiles => ReleaseSelection::WholeRelease,
+        };
+        let memo = (!refresh).then(|| pane.search_memo.clone()).flatten();
         let epoch = pane.search_epoch.wrapping_add(1);
         pane.search_epoch = epoch;
         pane.search_page = 0;
@@ -98,14 +161,29 @@ impl MainView {
         pane.selection_jump = false;
         pane.search_task = Some(cx.spawn(async move |view, cx| {
             let result = runtime::disk()
-                .spawn(move || acquisition::search_authorized_torrents(&profile()?, &query))
+                .spawn(move || {
+                    let profile = profile()?;
+                    if let Some(memo) = memo
+                        && memo.profile == profile
+                        && memo.query == query
+                        && memo.selection == selection
+                        && memo.checked_at.elapsed() < QUERY_TTL
+                    {
+                        return Ok(memo);
+                    }
+                    check_options(profile, query, selection)
+                })
                 .await;
             let _ = view.update(cx, |view, cx| {
                 let pane = &mut view.acquisition;
                 if pane.search_epoch == epoch {
                     pane.search_task = None;
                     pane.search = Some(match result {
-                        Ok(hits) => SearchState::Results(hits.into_iter().map(Arc::new).collect()),
+                        Ok(memo) => {
+                            let hits = memo.hits.clone();
+                            pane.search_memo = Some(memo);
+                            SearchState::Results(hits)
+                        }
                         Err(error) => SearchState::Failed(error),
                     });
                     cx.notify();
@@ -143,13 +221,24 @@ impl MainView {
             return;
         }
         let epoch = pane.search_epoch;
+        let version = pane.version_policy;
+        let quality = pane.quality_preference.quality();
+        let selection = match SelectionScope::for_request(pane.request.as_ref()) {
+            SelectionScope::SingleTrack => ReleaseSelection::Track,
+            SelectionScope::ReleaseFiles => ReleaseSelection::WholeRelease,
+        };
         pane.clear_preview();
         pane.notice = None;
         pane.pending_hit = true;
         pane.task = Some(cx.spawn(async move |view, cx| {
             let candidate = hit.clone();
             let result = runtime::disk()
-                .spawn(move || acquisition::release_picker(&profile()?, &candidate))
+                .spawn(move || {
+                    let profile = profile()?;
+                    acquisition::preflight_search_hit(
+                        &profile, &candidate, selection, version, quality,
+                    )
+                })
                 .await;
             let _ = view.update(cx, |view, cx| {
                 let pane = &mut view.acquisition;
@@ -157,8 +246,19 @@ impl MainView {
                 if pane.search_epoch == epoch {
                     pane.pending_hit = false;
                     match result {
-                        Ok(picker) => {
-                            if !pane.show_search_picker(picker, hit) {
+                        Ok(preflight) => {
+                            if pane.show_search_picker(preflight.picker, hit) {
+                                if pane.version_policy == version
+                                    && pane.quality_preference.quality() == quality
+                                    && let Some(recommendation) = preflight.recommendation
+                                    && !recommendation.version_fallback
+                                {
+                                    pane.selected =
+                                        recommendation.file_indices.into_iter().collect();
+                                } else {
+                                    pane.selected.clear();
+                                }
+                            } else {
                                 pane.notice = Some((
                                     crate::tr!("acq.search-expired-result").into(),
                                     Tone::Error,
