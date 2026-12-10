@@ -1,4 +1,4 @@
-use gpui::{App, Context, Div, Global, Task, div, prelude::*};
+use gpui::{App, Context, Div, Global, PromptButton, PromptLevel, Task, Window, div, prelude::*};
 use guise::{Button, Size, Variant};
 
 use crate::{
@@ -88,6 +88,35 @@ pub(in crate::ui) fn refresh(cx: &mut App) {
     });
     cx.default_global::<Overview>().task = Some(task);
     cx.refresh_windows();
+}
+
+pub(super) fn confirm_clear(
+    action: &'static str,
+    scope: &'static str,
+    window: &mut Window,
+    cx: &mut Context<MainView>,
+    clear: impl FnOnce(&mut MainView, &mut Context<MainView>) + 'static,
+) {
+    let choice = window.prompt(
+        PromptLevel::Warning,
+        action,
+        Some(scope),
+        &[
+            PromptButton::cancel(crate::tr!("action.cancel")),
+            PromptButton::ok(action),
+        ],
+        cx,
+    );
+    cx.spawn(async move |view, cx| {
+        if let Ok(1) = choice.await {
+            let _ = view.update(cx, |view, cx| {
+                if view.workspace.on_settings() && view.shutdown_window.is_none() {
+                    clear(view, cx);
+                }
+            });
+        }
+    })
+    .detach();
 }
 
 pub(super) fn section(interactive: bool, glass: Material, cx: &Context<MainView>) -> Div {

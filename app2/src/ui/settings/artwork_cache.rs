@@ -39,7 +39,15 @@ pub(super) fn section(interactive: bool, glass: Material, cx: &Context<MainView>
                         )
                         .tab_order(708)
                         .disabled(!interactive || clearing)
-                        .on_click(cx.listener(|_, _, _, cx| request_clear(cx))),
+                        .on_click(cx.listener(|_, _, window, cx| {
+                            offline_storage::confirm_clear(
+                                crate::tr!("settings.artwork.clear"),
+                                crate::tr!("settings.artwork.clear-scope"),
+                                window,
+                                cx,
+                                |_, cx| request_clear(cx),
+                            );
+                        })),
                 )
                 .when_some(label, |row, label| {
                     row.child(status("settings-clear-artwork-status", label).text_size(px(13.)))
