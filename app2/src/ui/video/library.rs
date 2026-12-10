@@ -1085,9 +1085,9 @@ impl MainView {
         use crate::ui::components::content_state::empty_state;
         let (provider, profile) = self.video_scope();
         let material = self.glass_controls(cx);
-        let detail_row = |key: &str, index, label, target: Option<DetailTarget<'_>>, progress| {
+        let detail_row = |key: &str, index, label, target: Option<DetailTarget<'_>>, source_path: Option<&Path>, progress| {
             let tab_order = 80 + index as isize;
-            let item = detail_video_row(("video-play", index), tab_order, label, target, progress, material, cx);
+            let item = detail_video_row(("video-play", index), tab_order, label, target, source_path, progress, material, cx);
             if target.is_none() {
                 return item.into_any_element();
             }
@@ -1137,15 +1137,24 @@ impl MainView {
             return if detail.videos.is_empty() {
                 body.child(empty("video-detail-empty-sources", tr!("video.library.detail-no-source")))
             } else {
+                let mut local_names = std::collections::HashMap::new();
+                let variants: Vec<_> = detail.videos.iter().map(|video| {
+                    let target = detail_target(Some(&video.locator), &provider, &profile);
+                    let path = target.filter(|target| target.local).map(|target| Path::new(target.locator));
+                    let name = path.and_then(|path| path.file_name()?.to_str());
+                    if let Some(name) = name {
+                        *local_names.entry(name).or_insert(0) += 1;
+                    }
+                    (video, target, path, name)
+                }).collect();
                 body.child(div().flex().flex_col().gap(px(space::SM)).children(
-                    detail.videos.iter().enumerate().map(|(index, video)| {
-                        let target = detail_target(Some(&video.locator), &provider, &profile);
-                        let name = target.filter(|target| target.local)
-                            .and_then(|target| Path::new(target.locator).file_name()?.to_str())
-                            .unwrap_or(&detail.name).to_owned();
+                    variants.into_iter().enumerate().map(|(index, (video, target, path, name))| {
+                        let source_path = name
+                            .filter(|name| local_names.get(name).is_some_and(|count| *count > 1))
+                            .and_then(|_| path?.parent());
                         detail_row(
-                            video.video.as_str(), index, name, target,
-                            progress_label(video.position_ms, video.duration_ms),
+                            video.video.as_str(), index, name.unwrap_or(&detail.name).to_owned(), target,
+                            source_path, progress_label(video.position_ms, video.duration_ms),
                         )
                     }),
                 ))
@@ -1185,7 +1194,7 @@ impl MainView {
                 } else {
                     trf!("video.library.episode-name", number = episode.number, name = episode.name)
                 };
-                season_block = season_block.child(detail_row(episode.id.as_str(), index, name, target, progress));
+                season_block = season_block.child(detail_row(episode.id.as_str(), index, name, target, None, progress));
                 index += 1;
             }
             body = body.child(season_block);
@@ -1489,11 +1498,16 @@ impl gpui::RenderOnce for FocusableDetailPlayback {
 
 fn detail_video_row(
     id: (&'static str, usize), tab_order: isize, label: String, target: Option<DetailTarget<'_>>,
-    progress: String, material: crate::ui::components::glass_control::Material, cx: &Context<MainView>,
+    source_path: Option<&Path>, progress: String, material: crate::ui::components::glass_control::Material,
+    cx: &Context<MainView>,
 ) -> Stateful<Div> {
     use crate::ui::design_system::controls::{ControlState, ControlVariant};
-    let status = target.map_or(tr!("video.library.detail-no-source"), |target| target.source);
-    let status = if progress.is_empty() { status.to_owned() } else { format!("{status} · {progress}") };
+    let source = target.map_or(tr!("video.library.detail-no-source"), |target| target.source);
+    let mut status = source_path.map_or_else(|| source.to_owned(), |path| format!("{} · {source}", path.display()));
+    if !progress.is_empty() {
+        status.push_str(" · ");
+        status.push_str(&progress);
+    }
     let row = if let Some(target) = target {
         let locator = target.locator.to_owned();
         ControlVariant::SecondaryButton
@@ -1520,7 +1534,14 @@ fn detail_video_row(
                     div().truncate().tooltip(guise::tooltip(label.clone()))
                         .text_size(px(text::BODY)).child(label),
                 )
-                .child(div().truncate().text_size(px(text::CAPTION)).text_color(secondary()).child(status)),
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(text::CAPTION))
+                        .text_color(secondary())
+                        .when(source_path.is_some(), |subtitle| subtitle.tooltip(guise::tooltip(status.clone())))
+                        .child(status),
+                ),
         )
         .when(target.is_some(), |row| {
             row.child(
