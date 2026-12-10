@@ -378,7 +378,7 @@ impl MainView {
                 button(
                     "appearance-neutral-background",
                     crate::tr!("settings.neutral-background"),
-                    830,
+                    845,
                 )
                 .role(Role::Switch)
                 .aria_toggled(Toggled::from(neutral))
@@ -442,7 +442,7 @@ impl MainView {
                                 button(
                                     "appearance-copy-preset",
                                     crate::tr!("settings.copy-preset"),
-                                    870,
+                                    895,
                                 )
                                 .h(px(32.))
                                 .px(px(14.))
@@ -478,7 +478,7 @@ impl MainView {
                                 button(
                                     "appearance-gallery-toggle",
                                     crate::tr!("settings.shader-gallery"),
-                                    871,
+                                    896,
                                 )
                                 .role(Role::Button)
                                 .h(px(32.))

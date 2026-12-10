@@ -76,14 +76,14 @@ impl Percentage {
                 "appearance-opacity-slider",
                 "appearance-opacity-input",
                 crate::tr!("settings.glass-opacity"),
-                820,
+                835,
             ),
             Self::Blur => (
                 "appearance-blur-group",
                 "appearance-blur-slider",
                 "appearance-blur-input",
                 crate::tr!("settings.refraction-blur"),
-                825,
+                840,
             ),
             Self::Sensitivity => (
                 "appearance-audio-sensitivity-group",
