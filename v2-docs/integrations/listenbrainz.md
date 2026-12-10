@@ -72,7 +72,10 @@ used_by: []
   Отключение разрешения очищает соответствующие неотправленные строки.
   Уже начатый HTTP-запрос не может быть отозван на стороне сервера.
 - «Загрузить» обновляет отдельный локальный снимок максимум 100 записей.
-  Успешный пустой массив заменяет предыдущий снимок. Отсутствие снимка в
+  Успешный пустой массив заменяет предыдущий снимок. Отдельные записи без
+  положительной метки времени, трека или артиста пропускаются. Если
+  непустой массив состоит только из таких записей, клиент сообщает об
+  ошибке ответа, а не об отсутствии прослушиваний. Отсутствие снимка в
   ответе или ошибка обновления не заменяют его и явно помечают показанные
   данные как не обновлённые. В настройках этот снимок принадлежит текущей
   ревизии связанного аккаунта ListenBrainz, а не выбранному музыкальному
@@ -251,7 +254,7 @@ feedback. Токен даёт доступ только к данным свое
 | Отправка | `Client::submit`: `POST /1/submit-listens`, ровно один listen для `single`/`playing_now`, `Idempotency::NonIdempotent`, `User-Agent`, `Authorization` |
 | Импорт | `Client::import` — низкоуровневый клиент батчей до 1000; при схеме 72 панель через outbox публикует отдельные строки из `history_export` с типом import |
 | latest-import | `Client::latest_import` (public GET), `Client::set_latest_import` (token POST) |
-| Чтение истории | `Client::lookup`: `GET /1/user/{u}/listens`, `count`, `min_ts`; MBID из `track_metadata.additional_info`; listen без `listened_at` отбрасывается |
+| Чтение истории | `Client::lookup`: `GET /1/user/{u}/listens`, `count`, `min_ts`; MBID из `track_metadata.additional_info`; listen без положительного `listened_at` отбрасывается; полностью неразбираемый непустой ответ не считается пустой историей |
 | Playing now / count | `Client::playing_now → Option<PlayingNow>`, `Client::listen_count`; публичные запросы без `Authorization` |
 | Статистика | `Client::stats`: только `GET /1/stats/user/{u}/recordings`, `204 → None`, `200 → StatsSnapshot`; `artist_name` не подменяет `recording_name` |
 | CF и радио | `Client::cf_recommendations`, `radio_by_artist`, `radio_by_tag`; `204 → None`, `200` пустой список — валидные данные |

@@ -195,7 +195,11 @@ impl Client {
             .pointer("/payload/listens")
             .and_then(Value::as_array)
             .ok_or(Error::InvalidResponse)?;
-        Ok(Some(listens.iter().filter_map(remote_listen).collect()))
+        let page: Vec<_> = listens.iter().filter_map(remote_listen).collect();
+        if !listens.is_empty() && page.is_empty() {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(Some(page))
     }
 
     #[allow(dead_code)]
@@ -621,7 +625,8 @@ pub(crate) fn listen_json(listen: &Listen, timed: bool) -> Value {
 }
 
 fn remote_listen(value: &Value) -> Option<RemoteListen> {
-    let listened_at = value.get("listened_at").and_then(Value::as_i64)?;
+    let listened_at = value.get("listened_at").and_then(Value::as_i64)
+        .filter(|timestamp| *timestamp > 0)?;
     let (artist, title, recording_mbid, release) = metadata_fields(value)?;
     Some(RemoteListen {
         recording_mbid,
