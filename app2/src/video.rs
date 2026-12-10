@@ -8,7 +8,7 @@ mod scan;
 mod schema;
 
 pub use schema::MIGRATION;
-pub(crate) use scan::{cache_poster_bytes, is_video as is_video_file};
+pub(crate) use scan::cache_poster_bytes;
 
 pub use identity::{
     ConflictReason, DuplicateResolution, EpisodeKey, EpisodeMatch, MatchEvidence, TitleKey,
@@ -32,6 +32,8 @@ pub use scan::{
 use std::path::Path;
 
 use serde::{Deserialize, Deserializer, Serialize, de};
+
+use crate::model::reference::jellyfin_item_id;
 use sha2::{Digest, Sha256};
 
 macro_rules! video_id {
@@ -72,6 +74,21 @@ video_id!(SeasonId, "season");
 video_id!(EpisodeId, "episode");
 video_id!(VideoId, "video");
 video_id!(CollectionId, "collection");
+
+impl SourceId {
+    pub(crate) fn for_jellyfin(profile: &str) -> Self {
+        Self::stable(&["jellyfin-account-v1", profile])
+    }
+}
+
+pub(crate) fn jellyfin_locator(source: &SourceId, item: &str) -> String {
+    format!("jellyfin-item:{source}:{item}")
+}
+
+pub(crate) fn jellyfin_locator_item<'a>(profile: &str, value: &'a str) -> Option<&'a str> {
+    let (source, item) = value.strip_prefix("jellyfin-item:")?.split_once(':')?;
+    (source == SourceId::for_jellyfin(profile).as_str() && jellyfin_item_id(item)).then_some(item)
+}
 
 pub fn valid_id(value: &str) -> bool {
     value.len() == 32

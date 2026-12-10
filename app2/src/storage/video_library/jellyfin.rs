@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     providers::{ProviderId, jellyfin_video::{self as api, Entry, Kind}},
     storage::{Account, music::account_binding_is_current},
-    video::ProfileScope,
+    video::{ProfileScope, jellyfin_locator},
 };
 
 impl Store {
@@ -11,9 +11,9 @@ impl Store {
         if account.provider != ProviderId::Jellyfin { return Err(StoreError::InvalidData); }
         let profile = &account.profile.id;
         let scope = ProfileScope::new(account.provider, profile.clone()).map_err(|_| StoreError::InvalidData)?;
-        let source = Source::jellyfin(api::source_id(profile), scope, server, &account.profile.name)
+        let source = Source::jellyfin(SourceId::for_jellyfin(profile), scope, server, &account.profile.name)
             .map_err(|_| StoreError::InvalidData)?;
-        let locator = api::locator(profile, &info.id);
+        let locator = jellyfin_locator(&source.id, &info.id);
         let mut connection = self.connect()?;
         let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if !account_binding_is_current(&tx, account)? { return Err(StoreError::LocalChangeRejected); }

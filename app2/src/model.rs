@@ -6,6 +6,7 @@ mod playlist;
 mod provider;
 pub(crate) mod reference;
 mod search;
+pub(crate) mod video_file;
 
 pub use home::{
     Home, HomeItem, HomeSection, HomeSectionPage, HomeSectionStyle, HomeTab, SoundCloudShelf,

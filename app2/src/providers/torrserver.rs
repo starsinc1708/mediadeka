@@ -7,6 +7,8 @@ use std::{
 use serde_json::{Value, json};
 use url::Url;
 
+use crate::model::video_file::is_video_file;
+
 const BODY_LIMIT: u64 = 2 * 1024 * 1024;
 const MAX_ENTRIES: usize = 2048;
 
@@ -74,7 +76,7 @@ impl Server {
                 let Some(name) = item["path"].as_str().and_then(|path| path.rsplit(['/', '\\']).next()) else {
                     result.partial = true; continue;
                 };
-                if !crate::video::is_video_file(Path::new(name)) { continue; }
+                if !is_video_file(Path::new(name)) { continue; }
                 let Some(index) = item["id"].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0) else {
                     result.partial = true; continue;
                 };

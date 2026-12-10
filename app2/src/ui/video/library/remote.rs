@@ -4,6 +4,7 @@ use crate::{
     providers::{ErrorKind, ProviderId, jellyfin_video::{self as api, Collection, Page}},
     storage::Account,
     playback::video::source::VideoSource,
+    video::jellyfin_locator_item,
 };
 
 #[derive(Default)]
@@ -28,7 +29,7 @@ impl MainView {
 
     pub(super) fn open_saved_jellyfin(&mut self, locator: &str, window: &Window, cx: &mut Context<Self>) {
         let Some(profile) = self.jellyfin_profile() else { return; };
-        let Some(item) = api::parse_locator(&profile, locator).map(str::to_owned) else { return; };
+        let Some(item) = jellyfin_locator_item(&profile, locator).map(str::to_owned) else { return; };
         let expected = profile.clone();
         cx.spawn_in(window, async move |view, cx| {
             let account = crate::runtime::database().spawn(move || {

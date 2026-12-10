@@ -1599,11 +1599,11 @@ fn video_header_action(
 }
 
 fn detail_target<'a>(locator: Option<&'a str>, provider: &str, profile: &str) -> Option<DetailTarget<'a>> {
-    use crate::providers::{ProviderId, jellyfin_video};
+    use crate::{providers::ProviderId, video::jellyfin_locator_item};
     let locator = locator.filter(|locator| !locator.trim().is_empty())?;
     if locator.starts_with("jellyfin-item:") {
         return (provider == ProviderId::Jellyfin.as_str() && !profile.is_empty()
-            && jellyfin_video::parse_locator(profile, locator).is_some())
+            && jellyfin_locator_item(profile, locator).is_some())
         .then_some(DetailTarget { locator, source: ProviderId::Jellyfin.display_name(), local: false });
     }
     Path::new(locator).is_absolute().then_some(DetailTarget {

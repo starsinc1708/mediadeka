@@ -3,6 +3,7 @@ use std::sync::atomic::AtomicBool;
 use serde_json::Value;
 use url::Url;
 
+pub(crate) use crate::model::reference::jellyfin_item_id as valid_item_id;
 use crate::model::{ArtistCredit, Media, ObjectKind, ObjectRef, Playlist, PlaylistTrack};
 
 use super::{PROVIDER, at, auth, me, server};
@@ -14,20 +15,6 @@ use crate::providers::{
 
 const PAGE_SIZE: usize = 200;
 const TICKS_PER_SECOND: u64 = 10_000_000;
-
-pub(crate) fn valid_item_id(id: &str) -> bool {
-    match id.as_bytes() {
-        bytes if bytes.len() == 32 => bytes.iter().all(u8::is_ascii_hexdigit),
-        bytes if bytes.len() == 36 => bytes.iter().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                *byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        }),
-        _ => false,
-    }
-}
 
 pub(super) fn link(server: &Url, id: &str) -> String {
     at(server, &format!("web/index.html#!/details?id={id}")).into()
