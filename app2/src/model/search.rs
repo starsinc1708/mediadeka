@@ -1,5 +1,9 @@
 use icu_normalizer::{ComposingNormalizer, DecomposingNormalizer};
 
+mod musicbrainz;
+
+pub(crate) use musicbrainz::{MbidProblem, musicbrainz_query};
+
 const MAX_TERMS: usize = 8;
 const MAX_TERM_CHARS: usize = 64;
 

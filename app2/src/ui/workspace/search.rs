@@ -236,6 +236,7 @@ impl SearchBar {
         self.palette.query.clone_from(&query);
         self.palette.scope = Some(scope.clone());
         if query.starts_with('>')
+            || crate::model::musicbrainz_query(ObjectKind::Track, &query).is_some()
             || !matches!(
                 SearchInput::new(ObjectKind::Track, &query),
                 Some(SearchInput::Text { .. })
@@ -625,17 +626,23 @@ impl MainView {
             &scope.sources,
             cx,
         ));
+        let musicbrainz = crate::model::musicbrainz_query(ObjectKind::Track, input).is_some();
         if !input.starts_with('>')
-            && (scope.sources.includes_local() || scope.sources.includes_remote())
-            && matches!(
-                SearchInput::new(ObjectKind::Track, input),
-                Some(SearchInput::Text { .. })
-            )
+            && (musicbrainz
+                || ((scope.sources.includes_local() || scope.sources.includes_remote())
+                    && matches!(
+                        SearchInput::new(ObjectKind::Track, input),
+                        Some(SearchInput::Text { .. })
+                    )))
         {
             rows.push(Row {
                 key: Choice::FullSearch(input.to_owned()),
                 group: crate::tr!("navigation.search"),
-                title: crate::trf!("search.palette-full-search", query = input),
+                title: if musicbrainz {
+                    crate::tr!("search.mbid-action").into()
+                } else {
+                    crate::trf!("search.palette-full-search", query = input)
+                },
                 detail: String::new(),
                 run: Run::FullSearch(input.to_owned()),
             });
@@ -798,10 +805,11 @@ impl MainView {
         let input = search.text(cx);
         let query = input.trim();
         let command_mode = query.starts_with('>');
-        let notice = if matches!(
-            SearchInput::new(ObjectKind::Track, query),
-            Some(SearchInput::Url(_))
-        ) {
+        let notice = if crate::model::musicbrainz_query(ObjectKind::Track, query).is_some()
+            || matches!(
+                SearchInput::new(ObjectKind::Track, query),
+                Some(SearchInput::Url(_))
+            ) {
             None
         } else {
             palette.error.clone().or_else(|| {

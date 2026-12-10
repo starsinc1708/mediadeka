@@ -28,7 +28,9 @@ pub use provider::ProviderId;
 pub(crate) use provider::provider_index;
 pub use reference::{ObjectKind, ObjectRef};
 pub(crate) use reference::{SearchInput, parse_scoped_key, playlist_id, scoped_key, search_url};
-pub(crate) use search::{SearchQuery, index_text, normalized_search};
+pub(crate) use search::{
+    MbidProblem, SearchQuery, index_text, musicbrainz_query, normalized_search,
+};
 
 pub(crate) fn normalized(value: &str) -> String {
     value

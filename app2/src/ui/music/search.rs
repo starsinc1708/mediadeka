@@ -314,11 +314,19 @@ impl SavedRow {
     }
 }
 
+fn musicbrainz_search_explanation(problem: crate::model::MbidProblem) -> &'static str {
+    match problem {
+        crate::model::MbidProblem::NeedsType => crate::tr!("search.mbid-type"),
+        crate::model::MbidProblem::Invalid => crate::tr!("search.mbid-invalid"),
+    }
+}
+
 fn public_text_query(kind: ObjectKind, text: &str) -> bool {
     matches!(
         kind,
         ObjectKind::Track | ObjectKind::Album | ObjectKind::Artist
-    ) && matches!(SearchInput::new(kind, text), Some(SearchInput::Text { .. }))
+    ) && crate::model::musicbrainz_query(kind, text).is_none()
+        && matches!(SearchInput::new(kind, text), Some(SearchInput::Text { .. }))
         && crate::music::independent::public_query(text.trim())
 }
 
@@ -534,6 +542,32 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.music.catalog_address = None;
+        if let Some(result) = crate::model::musicbrainz_query(kind, &query) {
+            let explanation = match result {
+                Ok(link) if self.independent_search_scope(cx) => {
+                    let route = Route::PublicMusic { link: link.clone() };
+                    if self.workspace.routes.current().same_destination(&route) {
+                        if self.music.request.is_none()
+                            && self
+                                .music
+                                .public_detail
+                                .as_ref()
+                                .is_some_and(Result::is_err)
+                        {
+                            self.load_public_detail(link, cx);
+                        }
+                    } else {
+                        self.navigate(route, window, cx);
+                    }
+                    return;
+                }
+                Ok(_) => crate::tr!("search.mbid-scope"),
+                Err(problem) => musicbrainz_search_explanation(problem),
+            };
+            self.player
+                .update(cx, |bar, cx| bar.show_notice(explanation.into(), cx));
+            return;
+        }
         if let Some(SearchInput::Url(url)) = SearchInput::new(kind, &query)
             && let Some(object) = ObjectRef::from_url(&url)
             && !crate::music::is_soundcloud_set(&object)
@@ -684,6 +718,10 @@ impl MainView {
             cx.notify();
             return;
         };
+        if crate::model::musicbrainz_query(kind, &query).is_some() {
+            cx.notify();
+            return;
+        }
         if !explicit_url && matches!(&input, SearchInput::Url(_)) {
             cx.notify();
             return;
