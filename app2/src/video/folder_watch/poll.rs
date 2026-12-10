@@ -6,7 +6,8 @@ use std::{
     time::SystemTime,
 };
 
-use super::scan::{check_cancelled, indirect, is_poster, is_video, visible_name};
+use super::scan::{check_cancelled, indirect, is_poster, visible_name};
+use crate::model::video_file::is_video_file;
 
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
@@ -39,7 +40,9 @@ impl Snapshot {
                     if !indirect(&fs::symlink_metadata(entry.path())?) {
                         directories.push(entry.path());
                     }
-                } else if kind.is_file() && (is_video(&entry.path()) || is_poster(&entry.path())) {
+                } else if kind.is_file()
+                    && (is_video_file(&entry.path()) || is_poster(&entry.path()))
+                {
                     let metadata = entry.metadata()?;
                     files.insert(
                         entry.path(),

@@ -81,6 +81,23 @@ fn series_with_episodes() -> (Series, Vec<EpisodeId>) {
 }
 
 #[test]
+fn jellyfin_locator_keeps_saved_format_and_requires_current_profile() {
+    let profile = "viewer";
+    let source = SourceId::for_jellyfin(profile);
+    let item = "A1234567-B123-C123-D123-E123456789AB";
+    let saved =
+        "jellyfin-item:f5b4e40801d2b5f076fe43a34fc23d80:A1234567-B123-C123-D123-E123456789AB";
+
+    assert_eq!(jellyfin_locator(&source, item), saved);
+    assert_eq!(jellyfin_locator_item(profile, saved), Some(item));
+    assert_eq!(jellyfin_locator_item("other-viewer", saved), None);
+    assert_eq!(
+        jellyfin_locator_item(profile, &jellyfin_locator(&source, "a/b")),
+        None
+    );
+}
+
+#[test]
 fn resume_keys_stay_byte_compatible_with_the_existing_player() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("movie.mkv");

@@ -7,6 +7,8 @@ use std::{
 };
 use url::Url;
 
+use crate::model::video_file::is_video_file;
+
 const BODY_LIMIT: u64 = 2 * 1024 * 1024;
 const MAX_ENTRIES: usize = 2048;
 
@@ -46,12 +48,7 @@ impl Server {
         .then_some(Self(url))
     }
 
-    pub(crate) fn read(
-        &self,
-        hash: Option<&str>,
-        cancel: &AtomicBool,
-        supports_file: impl Fn(&Path) -> bool,
-    ) -> Result<Catalog, String> {
+    pub(crate) fn read(&self, hash: Option<&str>, cancel: &AtomicBool) -> Result<Catalog, String> {
         check_cancelled(cancel)?;
         let action = match hash {
             Some(hash) if valid_hash(hash) => json!({"action":"get","hash":hash}),
@@ -119,7 +116,7 @@ impl Server {
                     result.partial = true;
                     continue;
                 };
-                if !supports_file(Path::new(name)) {
+                if !is_video_file(Path::new(name)) {
                     continue;
                 }
                 let Some(index) = item["id"]

@@ -6,6 +6,7 @@ use crate::{
         jellyfin_video::{self as api, Collection, Page},
     },
     storage::Account,
+    video::jellyfin_locator_item,
 };
 use std::sync::{
     Arc,
@@ -43,8 +44,7 @@ impl MainView {
         let Some(profile) = self.jellyfin_profile() else {
             return;
         };
-        let source = crate::video::SourceId::for_jellyfin(&profile);
-        let Some(item) = api::parse_locator(source.as_str(), locator).map(str::to_owned) else {
+        let Some(item) = jellyfin_locator_item(&profile, locator).map(str::to_owned) else {
             return;
         };
         let expected = profile.clone();

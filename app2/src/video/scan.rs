@@ -10,15 +10,11 @@ use std::{
 use image::ImageFormat;
 use sha2::{Digest, Sha256};
 
-use crate::{tr, trf};
+use crate::{model::video_file::is_video_file, tr, trf};
 
 use super::{
     EpisodeId, ResumeKey, SeasonId, SourceId, TitleId, TitleKind, VideoId, file_resume_key,
 };
-
-const VIDEO_EXTENSIONS: [&str; 10] = [
-    "mkv", "mp4", "m4v", "avi", "mov", "webm", "wmv", "ts", "m2ts", "flv",
-];
 
 const RELEASE_TAGS: [&str; 13] = [
     "2160p", "1080p", "720p", "480p", "4k", "bluray", "brrip", "webrip", "webdl", "web-dl", "x264",
@@ -230,7 +226,7 @@ pub(crate) fn scan_selection(
                     pending.push(PendingPath::Observed(entry.path()));
                 }
             }
-        } else if metadata.is_file() && is_video(&path) {
+        } else if metadata.is_file() && is_video_file(&path) {
             let canonical = path.canonicalize()?;
             if !canonical.starts_with(&root) {
                 continue;
@@ -297,16 +293,6 @@ pub(crate) fn is_poster(path: &Path) -> bool {
             POSTER_EXTENSIONS
                 .iter()
                 .any(|known| ext.eq_ignore_ascii_case(known))
-        })
-}
-
-pub(crate) fn is_video(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            VIDEO_EXTENSIONS
-                .iter()
-                .any(|known| extension.eq_ignore_ascii_case(known))
         })
 }
 

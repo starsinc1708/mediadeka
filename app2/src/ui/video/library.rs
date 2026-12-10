@@ -18,7 +18,10 @@ use crate::{
     state::ActiveSession,
     storage::{ContinueRow, Store, VideoDetail, VideoHistoryRow, VideoSourceRow, VideoTitleRow},
     tr, trf,
-    video::{Source, SourceId, SourceKind, TitleId, TitleKind, VideoSection, folder_watch},
+    video::{
+        Source, SourceId, SourceKind, TitleId, TitleKind, VideoSection, folder_watch,
+        has_jellyfin_locator_prefix,
+    },
 };
 
 #[cfg(test)]
@@ -459,7 +462,7 @@ impl MainView {
         if locator.is_empty() {
             return;
         }
-        if locator.starts_with("jellyfin-item:") {
+        if has_jellyfin_locator_prefix(locator) {
             self.open_saved_jellyfin(locator, window, cx);
             return;
         }
@@ -1728,16 +1731,12 @@ fn detail_target<'a>(
     provider: &str,
     profile: &str,
 ) -> Option<DetailTarget<'a>> {
-    use crate::providers::{ProviderId, jellyfin_video};
+    use crate::{providers::ProviderId, video::jellyfin_locator_item};
     let locator = locator.filter(|locator| !locator.trim().is_empty())?;
-    if locator.starts_with("jellyfin-item:") {
+    if has_jellyfin_locator_prefix(locator) {
         return (provider == ProviderId::Jellyfin.as_str()
             && !profile.is_empty()
-            && jellyfin_video::parse_locator(
-                crate::video::SourceId::for_jellyfin(profile).as_str(),
-                locator,
-            )
-            .is_some())
+            && jellyfin_locator_item(profile, locator).is_some())
         .then_some(DetailTarget {
             locator,
             source: ProviderId::Jellyfin.display_name(),

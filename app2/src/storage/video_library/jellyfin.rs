@@ -5,7 +5,7 @@ use crate::{
         jellyfin_video::{self as api, Entry, Kind},
     },
     storage::{Account, music::account_binding_is_current},
-    video::ProfileScope,
+    video::{ProfileScope, jellyfin_locator},
 };
 
 impl Store {
@@ -29,7 +29,7 @@ impl Store {
             &account.profile.name,
         )
         .map_err(|_| StoreError::InvalidData)?;
-        let locator = api::locator(source.id.as_str(), &info.id);
+        let locator = jellyfin_locator(&source.id, &info.id);
         let mut connection = self.connect()?;
         let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if !account_binding_is_current(&tx, account)? {

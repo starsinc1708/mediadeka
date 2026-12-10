@@ -348,12 +348,3 @@ pub(crate) fn direct_stream(
         key: key.finalize().into(),
     })
 }
-
-pub(crate) fn locator(source: &str, item: &str) -> String {
-    format!("jellyfin-item:{source}:{item}")
-}
-
-pub(crate) fn parse_locator<'a>(expected_source: &str, value: &'a str) -> Option<&'a str> {
-    let (source, item) = value.strip_prefix("jellyfin-item:")?.split_once(':')?;
-    (source == expected_source && valid_item_id(item)).then_some(item)
-}

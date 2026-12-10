@@ -7,7 +7,7 @@ mod progress;
 mod scan;
 mod schema;
 
-pub(crate) use scan::{cache_poster_bytes, is_video as is_video_file};
+pub(crate) use scan::cache_poster_bytes;
 pub use schema::MIGRATION;
 
 pub use identity::{
@@ -33,6 +33,10 @@ use std::path::Path;
 
 use serde::{Deserialize, Deserializer, Serialize, de};
 use sha2::{Digest, Sha256};
+
+use crate::model::reference::jellyfin_item_id;
+
+const JELLYFIN_LOCATOR_PREFIX: &str = "jellyfin-item:";
 
 macro_rules! video_id {
     ($name:ident, $label:literal) => {
@@ -77,6 +81,21 @@ impl SourceId {
     pub(crate) fn for_jellyfin(profile: &str) -> Self {
         Self::stable(&["jellyfin-account-v1", profile])
     }
+}
+
+pub(crate) fn jellyfin_locator(source: &SourceId, item: &str) -> String {
+    format!("{JELLYFIN_LOCATOR_PREFIX}{source}:{item}")
+}
+
+pub(crate) fn has_jellyfin_locator_prefix(value: &str) -> bool {
+    value.starts_with(JELLYFIN_LOCATOR_PREFIX)
+}
+
+pub(crate) fn jellyfin_locator_item<'a>(profile: &str, value: &'a str) -> Option<&'a str> {
+    let (source, item) = value
+        .strip_prefix(JELLYFIN_LOCATOR_PREFIX)?
+        .split_once(':')?;
+    (source == SourceId::for_jellyfin(profile).as_str() && jellyfin_item_id(item)).then_some(item)
 }
 
 pub fn valid_id(value: &str) -> bool {
