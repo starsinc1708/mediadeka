@@ -1,3 +1,5 @@
+#[path = "acquisition/archive.rs"]
+mod archive;
 #[path = "acquisition/catalogs.rs"]
 mod catalogs;
 #[path = "acquisition/network.rs"]
@@ -53,7 +55,10 @@ pub(in crate::ui) struct OriginalRequest {
 
 impl OriginalRequest {
     pub(in crate::ui) fn new(kind: ObjectKind, title: &str) -> Option<Self> {
-        if !matches!(kind, ObjectKind::Track | ObjectKind::Album) {
+        if !matches!(
+            kind,
+            ObjectKind::Track | ObjectKind::Album | ObjectKind::Artist
+        ) {
             return None;
         }
         Some(Self {
@@ -73,6 +78,9 @@ impl OriginalRequest {
         edition: Option<&str>,
         year: Option<u32>,
     ) -> Self {
+        if self.kind == ObjectKind::Artist {
+            return self;
+        }
         self.artist = artist.and_then(search_field);
         self.release = release.and_then(search_field);
         self.edition = edition.and_then(search_field);
@@ -95,7 +103,11 @@ impl OriginalRequest {
             self.release.clone()
         };
         TorrentSearchQuery {
-            artist: self.artist.clone(),
+            artist: if self.kind == ObjectKind::Artist {
+                Some(self.title.clone())
+            } else {
+                self.artist.clone()
+            },
             album,
             track: (self.kind == ObjectKind::Track).then(|| self.title.clone()),
             edition: self.edition.clone(),
@@ -105,6 +117,7 @@ impl OriginalRequest {
 
     pub(in crate::ui) fn label(&self) -> &'static str {
         match self.kind {
+            ObjectKind::Artist => crate::tr!("acq.find-artist"),
             ObjectKind::Album => crate::tr!("acq.find-album"),
             _ => crate::tr!("acq.find-track"),
         }
@@ -112,6 +125,7 @@ impl OriginalRequest {
 
     fn caption(&self) -> String {
         match self.kind {
+            ObjectKind::Artist => crate::trf!("acq.context-artist", title = &self.title),
             ObjectKind::Album => crate::trf!("acq.context-album", title = &self.title),
             _ => crate::trf!("acq.context-track", title = &self.title),
         }
@@ -130,6 +144,7 @@ pub(in crate::ui) struct AcquisitionUi {
     pin: Entity<TextInput>,
     locator: Entity<TextInput>,
     network: network::NetworkUi,
+    archive: archive::ArchiveUi,
     focus: FocusHandle,
     request: Option<OriginalRequest>,
     search: Option<search::SearchState>,
@@ -185,6 +200,7 @@ impl AcquisitionUi {
             pin,
             locator,
             network: network::NetworkUi::new(cx),
+            archive: archive::ArchiveUi::default(),
             focus: cx.focus_handle(),
             request: None,
             search: None,
@@ -295,6 +311,7 @@ impl MainView {
     ) {
         self.show_music_page(crate::ui::workspace::Page::Settings, window, cx);
         if self.workspace.on_settings() {
+            self.acquisition.archive.reset();
             self.acquisition.request = Some(request);
             self.acquisition.version_policy = VersionPolicy::Any;
             self.acquisition.jump = true;
@@ -312,6 +329,7 @@ impl MainView {
             self.acquisition.catalog_page = 0;
             self.acquisition.revoke_pending = None;
             self.acquisition.request = None;
+            self.acquisition.archive.reset();
             self.acquisition.network.cancel();
             self.acquisition
                 .network
@@ -498,10 +516,28 @@ mod tests {
     };
 
     #[test]
-    fn acquisition_context_is_display_only_and_never_targets_an_artist_or_playlist() {
+    fn artist_header_searches_by_name_without_constraining_releases_or_granting_a_download() {
+        let artist = OriginalRequest::new(ObjectKind::Artist, " Овсянкин ")
+            .unwrap()
+            .with_metadata(Some("Alias"), Some("Single"), Some("Live"), Some(1999));
+        let query = artist.query();
+        assert_eq!(query.artist.as_deref(), Some("Овсянкин"));
+        assert!(query.album.is_none() && query.track.is_none());
+        assert!(query.edition.is_none() && query.year.is_none());
+        assert!(SelectionScope::for_request(Some(&artist)) == SelectionScope::ReleaseFiles);
+        assert!(!may_accept(false, false, false, true));
+    }
+
+    #[test]
+    fn acquisition_context_does_not_target_collections_playlists_or_stations() {
         let title = "Live";
-        assert!(OriginalRequest::new(ObjectKind::Artist, title).is_none());
-        assert!(OriginalRequest::new(ObjectKind::Playlist, title).is_none());
+        for kind in [
+            ObjectKind::Collection,
+            ObjectKind::Playlist,
+            ObjectKind::Station,
+        ] {
+            assert!(OriginalRequest::new(kind, title).is_none());
+        }
         assert!(OriginalRequest::new(ObjectKind::Track, " ").is_none());
 
         let track = OriginalRequest::new(ObjectKind::Track, " Live ").unwrap();

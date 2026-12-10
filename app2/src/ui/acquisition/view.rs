@@ -19,7 +19,13 @@ use crate::{
     ui::{MainView, components::glass_control::Material, design_system::controls::ControlVariant},
 };
 
-fn action(glass: Material, id: String, label: &'static str, order: isize, active: bool) -> Button {
+pub(super) fn action(
+    glass: Material,
+    id: String,
+    label: &'static str,
+    order: isize,
+    active: bool,
+) -> Button {
     ControlVariant::SecondaryButton.text_button(
         Button::new(id, label)
             .variant(Variant::Default)
@@ -64,6 +70,7 @@ impl MainView {
                         cx,
                     ))
                     .child(self.acquisition_search_results(editable, cx))
+                    .child(self.acquisition_archive(interactive, cx))
             })
             .child(self.acquisition_network_catalogs(interactive, cx))
             .when_some(pane.notice.as_ref(), |section, (message, tone)| {

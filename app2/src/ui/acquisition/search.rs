@@ -130,6 +130,18 @@ impl MainView {
         if !hits.iter().any(|current| Arc::ptr_eq(current, &hit)) {
             return;
         }
+        self.open_authorized_search_hit(hit, cx);
+    }
+
+    pub(super) fn open_authorized_search_hit(
+        &mut self,
+        hit: Arc<TorrentSearchHit>,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = &mut self.acquisition;
+        if pane.task.is_some() {
+            return;
+        }
         let epoch = pane.search_epoch;
         pane.clear_preview();
         pane.notice = None;

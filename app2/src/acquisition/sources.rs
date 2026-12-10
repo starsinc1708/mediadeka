@@ -5,12 +5,16 @@ mod registry;
 mod resolve;
 mod search;
 
-pub(crate) use endpoints::{list_network_catalogs, remove_network_catalog, save_network_catalog};
+pub(crate) use endpoints::{
+    list_network_catalogs, list_torznab_indexes, remove_network_catalog, remove_torznab_index,
+    save_network_catalog, save_torznab_index,
+};
 #[cfg(test)]
 pub(crate) use network::TestNetworkClient;
 pub(crate) use network::{
-    NetworkCatalogEndpoint, NetworkSearchHit, NetworkSearchResults, approve_network_catalog_hit,
-    search_network_catalogs,
+    ArchiveTorrentHit, NetworkCatalogEndpoint, NetworkSearchFailure, NetworkSearchHit,
+    NetworkSearchResults, TorznabResults, approve_network_catalog_hit, search_archive_torrents,
+    search_network_catalogs, search_torznab_indexes,
 };
 pub(crate) use registry::{
     SavedCatalog, check_not_revoked, check_registered, check_registered_receipt, install_catalog,

@@ -239,22 +239,32 @@ impl MusicUi {
 }
 
 impl MainView {
-    pub(in crate::ui) fn album_original_request(&self) -> Option<OriginalRequest> {
+    pub(in crate::ui) fn catalog_header_original_request(&self) -> Option<OriginalRequest> {
         let detail = self.displayed_music_object()?;
         let target = detail.display_target();
-        if target.object.kind != ObjectKind::Album {
+        let kind = target.object.kind;
+        if !matches!(kind, ObjectKind::Artist | ObjectKind::Album) {
             return None;
         }
-        let request = OriginalRequest::new(ObjectKind::Album, &target.title)?;
-        let Some(page) = detail.data.as_ref().map(|data| data.page.as_ref()) else {
-            return Some(request);
-        };
-        Some(request.with_metadata(
-            page.artists.first().map(String::as_str),
-            None,
-            page.version.as_deref(),
-            page.year,
-        ))
+        let page = detail.data.as_ref().map(|data| data.page.as_ref());
+        let title = page
+            .map(|page| page.title.as_str())
+            .filter(|title| !title.trim().is_empty())
+            .or_else(|| {
+                detail
+                    .source_hints_visible()
+                    .then_some(target.title.as_str())
+            })?;
+        let request = OriginalRequest::new(kind, title)?;
+        Some(match page {
+            Some(page) if kind == ObjectKind::Album => request.with_metadata(
+                page.artists.first().map(String::as_str),
+                None,
+                page.version.as_deref(),
+                page.year,
+            ),
+            _ => request,
+        })
     }
 
     pub(in crate::ui) fn object_atmosphere(&self) -> Option<PageAtmosphere<'_>> {
@@ -983,6 +993,11 @@ impl MainView {
                                 recording.version.as_deref(),
                                 recording.year,
                             ))
+                        })
+                        .or_else(|| {
+                            (kind == ObjectKind::Artist && !detail.hidden)
+                                .then(|| self.catalog_header_original_request())
+                                .flatten()
                         })
                         .map(|request| self.acquisition_entrypoint(request, cx)),
                 )

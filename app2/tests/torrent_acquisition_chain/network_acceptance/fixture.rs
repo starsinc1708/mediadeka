@@ -27,6 +27,10 @@ pub(super) struct CatalogServer {
 
 pub(super) enum Response {
     Immediate(Vec<u8>),
+    Rss {
+        bytes: Vec<u8>,
+        request_target: Sender<String>,
+    },
     Gated {
         bytes: Vec<u8>,
         headers_sent: Sender<()>,
@@ -114,19 +118,36 @@ fn accept(listener: &TcpListener) -> TcpStream {
 }
 
 fn serve(socket: TcpStream, config: &Arc<ServerConfig>, response: Response) {
-    let (body, gate) = match response {
-        Response::Immediate(bytes) => (bytes, None),
+    let (body, mime, target_sender, gate) = match response {
+        Response::Immediate(bytes) => (bytes, "application/json", None, None),
+        Response::Rss {
+            bytes,
+            request_target,
+        } => (bytes, "application/rss+xml", Some(request_target), None),
         Response::Gated {
             bytes,
             headers_sent,
             release,
-        } => (bytes, Some((headers_sent, release))),
+        } => (
+            bytes,
+            "application/json",
+            None,
+            Some((headers_sent, release)),
+        ),
     };
     let stream = StreamOwned::new(ServerConnection::new(Arc::clone(config)).unwrap(), socket);
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
-    assert_eq!(line.trim_end(), "GET /catalog HTTP/1.1");
+    if let Some(sender) = target_sender {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        assert_eq!(fields.len(), 3);
+        assert_eq!(fields[0], "GET");
+        assert_eq!(fields[2], "HTTP/1.1");
+        sender.send(fields[1].to_owned()).unwrap();
+    } else {
+        assert_eq!(line.trim_end(), "GET /catalog HTTP/1.1");
+    }
     let mut hosts = 0;
     for _ in 0..24 {
         line.clear();
@@ -137,7 +158,7 @@ fn serve(socket: TcpStream, config: &Arc<ServerConfig>, response: Response) {
             let mut stream = reader.into_inner();
             write!(
                 stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
             )
             .unwrap();

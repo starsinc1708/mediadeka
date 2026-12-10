@@ -1,3 +1,6 @@
+#[path = "network_acceptance/artist_index.rs"]
+mod artist_index;
+
 #[path = "network_acceptance/fixture.rs"]
 mod fixture;
 

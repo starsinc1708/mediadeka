@@ -43,8 +43,10 @@ pub(crate) use search_download::{
     ReleaseAvailability, ReleasePicker, accept_search_hit, release_picker,
 };
 pub(crate) use sources::{
-    NetworkCatalogEndpoint, NetworkSearchHit, NetworkSearchResults, approve_network_catalog_hit,
-    list_network_catalogs, remove_network_catalog, save_network_catalog, search_network_catalogs,
+    ArchiveTorrentHit, NetworkCatalogEndpoint, NetworkSearchFailure, NetworkSearchHit,
+    NetworkSearchResults, TorznabResults, approve_network_catalog_hit, list_network_catalogs,
+    list_torznab_indexes, remove_network_catalog, remove_torznab_index, save_network_catalog,
+    save_torznab_index, search_archive_torrents, search_network_catalogs, search_torznab_indexes,
 };
 pub(crate) use sources::{
     RegisteredLocator, SavedCatalog, list_catalogs, resolve_catalog_source, revoke_catalog,

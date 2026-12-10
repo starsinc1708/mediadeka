@@ -28,6 +28,32 @@ pub(super) struct Client {
     fixture_url: Option<NetworkCatalogEndpoint>,
 }
 
+pub(super) enum ResponseKind {
+    Package,
+    Torznab,
+    Archive,
+}
+
+impl ResponseKind {
+    fn accept(&self) -> &'static str {
+        match self {
+            Self::Package | Self::Archive => "application/json",
+            Self::Torznab => "application/rss+xml, application/xml, text/xml",
+        }
+    }
+    fn max_bytes(&self) -> usize {
+        match self {
+            Self::Package => MAX_WIRE_BYTES,
+            Self::Torznab | Self::Archive => 512 * 1024,
+        }
+    }
+    fn accepts(&self, value: &str) -> bool {
+        self.accept()
+            .split(", ")
+            .any(|ty| value.eq_ignore_ascii_case(ty))
+    }
+}
+
 impl Client {
     pub(super) fn new() -> Self {
         Self {
@@ -46,15 +72,57 @@ impl Client {
         endpoint: &NetworkCatalogEndpoint,
         stop: &AtomicBool,
     ) -> Result<Vec<u8>, String> {
+        self.fetch_request(endpoint, endpoint.as_str(), ResponseKind::Package, stop)
+    }
+
+    pub(super) fn fetch_torznab(
+        &self,
+        endpoint: &NetworkCatalogEndpoint,
+        search: &str,
+        stop: &AtomicBool,
+    ) -> Result<Vec<u8>, String> {
+        let mut url = endpoint.0.clone();
+        url.query_pairs_mut().extend_pairs([
+            ("t", "music"),
+            ("cat", "3000"),
+            ("limit", "64"),
+            ("q", search),
+        ]);
+        self.fetch_request(endpoint, url.as_str(), ResponseKind::Torznab, stop)
+    }
+
+    pub(super) fn fetch_archive(
+        &self,
+        endpoint: &NetworkCatalogEndpoint,
+        url: &url::Url,
+        stop: &AtomicBool,
+    ) -> Result<Vec<u8>, String> {
+        if url.origin() != endpoint.0.origin() || endpoint.0.host_str() != Some("archive.org") {
+            return Err("Invalid Internet Archive request origin".into());
+        }
+        self.fetch_request(endpoint, url.as_str(), ResponseKind::Archive, stop)
+    }
+
+    fn fetch_request(
+        &self,
+        _endpoint: &NetworkCatalogEndpoint,
+        url: &str,
+        kind: ResponseKind,
+        stop: &AtomicBool,
+    ) -> Result<Vec<u8>, String> {
         check_cancelled(stop)?;
         #[cfg(test)]
-        if self.fixture_url.as_ref().is_some_and(|url| url != endpoint) {
+        if self
+            .fixture_url
+            .as_ref()
+            .is_some_and(|url| url != _endpoint)
+        {
             return Err("The test transport is scoped to one exact HTTPS URL".into());
         }
         let mut response = self
             .agent
-            .get(endpoint.as_str())
-            .header(header::ACCEPT, "application/json")
+            .get(url)
+            .header(header::ACCEPT, kind.accept())
             .header(header::ACCEPT_ENCODING, "identity")
             .call()
             .map_err(|error| {
@@ -76,9 +144,9 @@ impl Client {
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .and_then(|value| value.split(';').next())
-            .is_some_and(|value| value.trim().eq_ignore_ascii_case("application/json"))
+            .is_some_and(|value| kind.accepts(value.trim()))
         {
-            return Err("Network catalog must return application/json".into());
+            return Err("The network source returned an unsupported content type".into());
         }
         if headers.contains_key(header::CONTENT_ENCODING) {
             return Err("Unsupported network catalog response encoding".into());
@@ -88,7 +156,7 @@ impl Client {
                 .to_str()
                 .ok()
                 .and_then(|value| value.parse::<usize>().ok())
-                .is_some_and(|size| (1..=MAX_WIRE_BYTES).contains(&size))
+                .is_some_and(|size| (1..=kind.max_bytes()).contains(&size))
         {
             return Err("Network catalog body exceeds its size limit".into());
         }
@@ -103,7 +171,7 @@ impl Client {
             if n == 0 {
                 break;
             }
-            if bytes.len() + n > MAX_WIRE_BYTES {
+            if bytes.len() + n > kind.max_bytes() {
                 return Err("Network catalog body exceeds its size limit".into());
             }
             bytes.extend_from_slice(&buffer[..n]);

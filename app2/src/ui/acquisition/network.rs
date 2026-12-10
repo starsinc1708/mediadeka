@@ -11,7 +11,8 @@ use guise::{Size, TextInput};
 
 use crate::{
     acquisition::{
-        self, NetworkCatalogEndpoint, NetworkSearchHit, NetworkSearchResults, TorrentSearchHit,
+        self, NetworkCatalogEndpoint, NetworkSearchFailure, NetworkSearchHit, NetworkSearchResults,
+        TorrentSearchHit, TorznabResults,
     },
     runtime,
     ui::MainView,
@@ -21,7 +22,7 @@ use super::{Tone, profile};
 
 pub(super) enum NetworkState {
     Pending,
-    Ready(NetworkSearchResults),
+    Ready(NetworkSearchResults, TorznabResults),
     Cancelled,
     Failed(String),
 }
@@ -29,6 +30,8 @@ pub(super) enum NetworkState {
 pub(super) struct NetworkUi {
     pub(super) input: Entity<TextInput>,
     pub(super) peer: Entity<TextInput>,
+    pub(super) index_input: Entity<TextInput>,
+    pub(super) indexes: Option<Vec<NetworkCatalogEndpoint>>,
     pub(super) endpoints: Option<Vec<NetworkCatalogEndpoint>>,
     pub(super) state: Option<NetworkState>,
     pub(super) claim: Option<NetworkSearchHit>,
@@ -37,6 +40,7 @@ pub(super) struct NetworkUi {
     pub(super) configuring: bool,
     pub(super) status: Option<(String, Tone)>,
     pub(super) page: usize,
+    pub(super) index_page: usize,
     task: Option<Task<()>>,
     config: Option<Task<()>>,
     stop: Option<Arc<AtomicBool>>,
@@ -63,8 +67,19 @@ impl NetworkUi {
                 .size(Size::Sm)
                 .tab_order(829)
         });
+        let index_input = cx.new(|cx| {
+            TextInput::new(cx)
+                .id("acq-search-index-url")
+                .label(crate::tr!("acq.search-index-url"))
+                .accessible_name(crate::tr!("acq.search-index-url"))
+                .max_length(2048)
+                .size(Size::Sm)
+                .tab_order(840)
+        });
         Self {
             input,
+            index_input,
+            indexes: None,
             peer,
             endpoints: None,
             state: None,
@@ -74,6 +89,7 @@ impl NetworkUi {
             configuring: false,
             status: None,
             page: 0,
+            index_page: 0,
             task: None,
             config: None,
             stop: None,
@@ -88,6 +104,7 @@ impl NetworkUi {
         self.generation = self.generation.wrapping_add(1);
         self.task = None;
         self.page = 0;
+        self.index_page = 0;
         self.approving = false;
         self.claim = None;
         self.confirmed = false;
@@ -120,6 +137,15 @@ impl Drop for NetworkUi {
     }
 }
 
+fn connected_search_sources()
+-> Result<(Vec<NetworkCatalogEndpoint>, Vec<NetworkCatalogEndpoint>), String> {
+    let dir = profile()?;
+    Ok((
+        acquisition::list_network_catalogs(&dir)?,
+        acquisition::list_torznab_indexes(&dir)?,
+    ))
+}
+
 fn independently_confirmed_peer(value: &str) -> Option<SocketAddr> {
     let peer = value.trim().parse::<SocketAddr>().ok()?;
     (peer.ip().is_loopback() && peer.port() != 0).then_some(peer)
@@ -132,15 +158,14 @@ impl MainView {
             return;
         }
         network.config = Some(cx.spawn(async move |view, cx| {
-            let result = runtime::disk()
-                .spawn(|| acquisition::list_network_catalogs(&profile()?))
-                .await;
+            let result = runtime::disk().spawn(connected_search_sources).await;
             let _ = view.update(cx, |view, cx| {
                 let network = &mut view.acquisition.network;
                 network.config = None;
                 match result {
-                    Ok(endpoints) => {
+                    Ok((endpoints, indexes)) => {
                         network.endpoints = Some(endpoints);
+                        network.indexes = Some(indexes);
                         view.start_network_catalog_search(cx);
                     }
                     Err(error) => {
@@ -154,6 +179,7 @@ impl MainView {
 
     pub(super) fn configure_network_catalog(
         &mut self,
+        index: bool,
         remove: Option<NetworkCatalogEndpoint>,
         cx: &mut Context<Self>,
     ) {
@@ -161,7 +187,12 @@ impl MainView {
         if network.config.is_some() {
             return;
         }
-        let raw = network.input.read(cx).text();
+        let input = if index {
+            &network.index_input
+        } else {
+            &network.input
+        };
+        let raw = input.read(cx).text();
         if remove.is_none() && raw.trim().is_empty() {
             network.status = Some((crate::tr!("acq.network-url-empty").into(), Tone::Error));
             cx.notify();
@@ -174,13 +205,21 @@ impl MainView {
             let result = runtime::disk()
                 .spawn(move || {
                     let profile = profile()?;
-                    match remove {
-                        Some(endpoint) => acquisition::remove_network_catalog(&profile, &endpoint)?,
-                        None => {
+                    match (index, remove) {
+                        (true, Some(endpoint)) => {
+                            acquisition::remove_torznab_index(&profile, &endpoint)?
+                        }
+                        (false, Some(endpoint)) => {
+                            acquisition::remove_network_catalog(&profile, &endpoint)?
+                        }
+                        (true, None) => {
+                            acquisition::save_torznab_index(&profile, raw.trim())?;
+                        }
+                        (false, None) => {
                             acquisition::save_network_catalog(&profile, raw.trim())?;
                         }
                     }
-                    acquisition::list_network_catalogs(&profile)
+                    connected_search_sources()
                 })
                 .await;
             let _ = view.update(cx, |view, cx| {
@@ -188,9 +227,15 @@ impl MainView {
                 network.config = None;
                 network.configuring = false;
                 match result {
-                    Ok(endpoints) => {
+                    Ok((endpoints, indexes)) => {
                         network.endpoints = Some(endpoints);
-                        network.input.update(cx, |input, cx| input.set_text("", cx));
+                        network.indexes = Some(indexes);
+                        let input = if index {
+                            &network.index_input
+                        } else {
+                            &network.input
+                        };
+                        input.update(cx, |input, cx| input.set_text("", cx));
                         view.start_network_catalog_search(cx);
                     }
                     Err(error) => {
@@ -210,12 +255,13 @@ impl MainView {
             cx.notify();
             return;
         };
-        let Some(endpoints) = network.endpoints.clone() else {
+        let (Some(endpoints), Some(indexes)) = (network.endpoints.clone(), network.indexes.clone())
+        else {
             self.ensure_network_catalog_endpoints(cx);
             return;
         };
         network.peer.update(cx, |input, cx| input.set_text("", cx));
-        if endpoints.is_empty() || network.configuring {
+        if (endpoints.is_empty() && indexes.is_empty()) || network.configuring {
             network.cancel();
             network.state = None;
             cx.notify();
@@ -225,13 +271,38 @@ impl MainView {
         network.state = Some(NetworkState::Pending);
         network.task = Some(cx.spawn(async move |view, cx| {
             let result = runtime::network()
-                .spawn(move || acquisition::search_network_catalogs(&query, &endpoints, &stop))
+                .spawn(move || {
+                    let mut catalogs = if endpoints.is_empty() {
+                        NetworkSearchResults::default()
+                    } else {
+                        acquisition::search_network_catalogs(&query, &endpoints, &stop)?
+                    };
+                    let indexed = if indexes.is_empty() {
+                        TorznabResults::default()
+                    } else {
+                        match profile().and_then(|dir| {
+                            acquisition::search_torznab_indexes(&dir, &query, &indexes, &stop)
+                        }) {
+                            Ok(indexed) => indexed,
+                            Err(reason) => {
+                                catalogs.failures.extend(indexes.iter().map(|endpoint| {
+                                    NetworkSearchFailure {
+                                        endpoint: endpoint.as_str().to_owned(),
+                                        reason: reason.clone(),
+                                    }
+                                }));
+                                TorznabResults::default()
+                            }
+                        }
+                    };
+                    Ok::<_, String>((catalogs, indexed))
+                })
                 .await;
             let _ = view.update(cx, |view, cx| {
                 let network = &mut view.acquisition.network;
                 if network.finish(generation) {
                     network.state = Some(match result {
-                        Ok(results) => NetworkState::Ready(results),
+                        Ok((catalogs, indexes)) => NetworkState::Ready(catalogs, indexes),
                         Err(error) => NetworkState::Failed(error),
                     });
                     cx.notify();
@@ -261,7 +332,7 @@ impl MainView {
         if pane.task.is_some() || pane.network.approving || pane.network.generation != generation {
             return;
         }
-        let Some(NetworkState::Ready(results)) = pane.network.state.as_ref() else {
+        let Some(NetworkState::Ready(results, _)) = pane.network.state.as_ref() else {
             return;
         };
         let Some(hit) = results.hits.get(index).cloned() else {
@@ -300,9 +371,10 @@ impl MainView {
             cx.notify();
             return;
         };
-        let page = network.page;
+        let (page, index_page) = (network.page, network.index_page);
         let (generation, stop) = network.begin();
         network.page = page;
+        network.index_page = index_page;
         network.claim = Some(hit.clone());
         network.approving = true;
         let epoch = pane.search_epoch;
@@ -356,14 +428,46 @@ impl MainView {
         cx.notify();
     }
 
+    pub(super) fn choose_index_result(
+        &mut self,
+        generation: u64,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let network = &self.acquisition.network;
+        if network.generation != generation || network.configuring || network.approving {
+            return;
+        }
+        let Some(NetworkState::Ready(_, results)) = &network.state else {
+            return;
+        };
+        let Some(hit) = results.hits.get(index) else {
+            return;
+        };
+        self.open_authorized_search_hit(Arc::new(hit.authorized.clone()), cx);
+    }
+
     pub(super) fn change_network_results_page(&mut self, next: bool, cx: &mut Context<Self>) {
         let network = &mut self.acquisition.network;
-        if let Some(NetworkState::Ready(results)) = &network.state {
+        if let Some(NetworkState::Ready(results, _)) = &network.state {
             let last = results.hits.len().saturating_sub(1) / super::PAGE;
             network.page = if next {
                 (network.page + 1).min(last)
             } else {
                 network.page.saturating_sub(1)
+            };
+            cx.notify();
+        }
+    }
+
+    pub(super) fn change_index_results_page(&mut self, next: bool, cx: &mut Context<Self>) {
+        let network = &mut self.acquisition.network;
+        if let Some(NetworkState::Ready(_, results)) = &network.state {
+            let last = results.hits.len().saturating_sub(1) / super::PAGE;
+            network.index_page = if next {
+                (network.index_page + 1).min(last)
+            } else {
+                network.index_page.saturating_sub(1)
             };
             cx.notify();
         }

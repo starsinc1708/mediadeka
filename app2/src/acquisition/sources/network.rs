@@ -1,5 +1,9 @@
+mod archive_discovery;
+pub(crate) use archive_discovery::{ArchiveTorrentHit, search_archive_torrents};
 mod http;
 mod package;
+mod torznab;
+pub(crate) use torznab::{TorznabResults, search_torznab_indexes};
 pub(super) mod receipt;
 
 use std::{
@@ -237,20 +241,22 @@ fn check_cancelled(stop: &AtomicBool) -> Result<(), String> {
     Ok(())
 }
 
-struct RequestGuard;
+struct RequestGuard(&'static AtomicBool);
 
 impl RequestGuard {
     fn acquire() -> Result<Self, String> {
-        REQUEST_ACTIVE
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .map(|_| Self)
+        Self::for_slot(&REQUEST_ACTIVE)
+    }
+    fn for_slot(slot: &'static AtomicBool) -> Result<Self, String> {
+        slot.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| Self(slot))
             .map_err(|_| "A network catalog operation is already running".into())
     }
 }
 
 impl Drop for RequestGuard {
     fn drop(&mut self) {
-        REQUEST_ACTIVE.store(false, Ordering::Release);
+        self.0.store(false, Ordering::Release);
     }
 }
 
@@ -274,6 +280,16 @@ impl TestNetworkClient {
         stop: &AtomicBool,
     ) -> Result<NetworkSearchResults, String> {
         search_with(&self.0, query, endpoints, stop)
+    }
+
+    pub(crate) fn search_torznab(
+        &self,
+        profile_dir: &Path,
+        query: &TorrentSearchQuery,
+        endpoints: &[NetworkCatalogEndpoint],
+        stop: &AtomicBool,
+    ) -> Result<TorznabResults, String> {
+        torznab::search_with(&self.0, profile_dir, query, endpoints, stop)
     }
 
     pub(crate) fn approve(

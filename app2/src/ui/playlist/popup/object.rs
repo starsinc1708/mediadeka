@@ -64,7 +64,7 @@ pub(super) fn hero(view: &MainView, playable: bool) -> Vec<Item> {
             Command::ObjectAppend,
         )
     });
-    let original = view.album_original_request().map(|request| {
+    let original = view.catalog_header_original_request().map(|request| {
         Item::new(
             request.label(),
             IconName::Download,
