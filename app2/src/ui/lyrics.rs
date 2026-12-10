@@ -23,7 +23,7 @@ use gpui::{
 };
 
 use crate::{
-    music::lyrics::{self, Lyrics, LyricsVersions, Source},
+    music::lyrics::{self, Lyrics, LyricsVersions, Source, Timing},
     playback::{QueueEntry, SoundSource},
     runtime,
     storage::Store,
@@ -61,6 +61,7 @@ pub(super) struct LyricsView {
     selection: Option<Source>,
     text: Option<LyricsVersions>,
     display_plain: bool,
+    timing: Option<Timing>,
     load: Option<Job>,
     prefetch: Prefetch,
     failed: bool,
@@ -127,6 +128,7 @@ impl LyricsView {
                 selection: None,
                 text: None,
                 display_plain: false,
+                timing: None,
                 load: None,
                 prefetch: Prefetch::default(),
                 failed: false,
@@ -269,6 +271,7 @@ impl LyricsView {
         self.load = None;
         self.text = None;
         self.display_plain = false;
+        self.timing = None;
         self.genius = Genius::default();
         self.failed = false;
         self.clock = Clock::default();
@@ -409,6 +412,7 @@ impl LyricsView {
     }
 
     fn indices_changed(&mut self, cx: &mut Context<Self>) {
+        self.timing = self.current_text().map(Lyrics::timing);
         self.remap_annotations();
         self.update_highlight(cx);
         cx.notify();

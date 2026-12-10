@@ -9,12 +9,15 @@ use gpui::{
 use guise::IconName;
 
 use crate::{
-    music::lyrics::{Line, Source},
+    music::lyrics::{Line, Source, Timing},
     ui::{
         appearance::{lyrics_font, lyrics_typography},
         components::{
             Activate, button,
-            content_state::{empty_state, error_state, loading_state, refresh_indicator},
+            content_state::{
+                ContentActivity, ContentAvailability, ContentPresentation, NoticeTone,
+                empty_state, error_state, inline_notice, refresh_indicator,
+            },
             fluid_current_track_fill,
             overlay::{SelectChoice, SelectLabel},
             scroll_viewport::{Density, FluidScrollViewport},
@@ -66,6 +69,21 @@ impl Render for LyricsView {
             .when(self.fullscreen, |view| view.pt(px(12.)))
             .child(self.header(window, cx))
             .child(self.lyric_scroll(window, cx))
+            .when(!self.fullscreen && self.failed && self.current_text().is_some(), |view| {
+                view.child(
+                    div()
+                        .flex_none()
+                        .w_full()
+                        .max_w(px(LYRICS_CONTENT_WIDTH))
+                        .px(px(fluid::space::MD))
+                        .child(inline_notice(
+                            "lyrics-refresh-error",
+                            tr!("lyrics.refresh-failed"),
+                            NoticeTone::Warning,
+                            cx,
+                        )),
+                )
+            })
             .when(self.has_picker_footer(), |view| {
                 view.child(self.picker_footer(window, cx))
             })
@@ -187,6 +205,17 @@ impl LyricsView {
         !self.fullscreen && self.entry.is_some()
     }
 
+    fn resolved_text_caption(&self) -> Option<String> {
+        let lyrics = self.current_text()?;
+        let source = source_label(Some(lyrics.source));
+        match self.timing? {
+            Timing::Instrumental => Some(format!("{source} · {}", tr!("lyrics.instrumental"))),
+            Timing::Plain => Some(trf!("lyrics.plain-version", source)),
+            Timing::Lines => Some(format!("{source} · {}", tr!("lyrics.timing-lines"))),
+            Timing::Words => Some(format!("{source} · {}", tr!("lyrics.timing-words"))),
+        }
+    }
+
     fn picker_footer(&self, window: &Window, cx: &Context<Self>) -> Div {
         div()
             .w_full()
@@ -215,9 +244,14 @@ impl LyricsView {
                     .border_color(crate::ui::theme::surface_border())
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .id("lyrics-resolved-source")
+                            .accessibility_id("lyrics-resolved-source")
+                            .role(Role::Label)
+                            .min_w_0()
+                            .line_clamp(2)
+                            .text_size(px(fluid::text::CAPTION))
                             .text_color(secondary())
-                            .child(tr!("lyrics.source")),
+                            .child(self.resolved_text_caption().unwrap_or_else(|| tr!("lyrics.source").to_owned())),
                     )
                     .child(self.source_picker(window, cx)),
             )
@@ -414,7 +448,11 @@ impl LyricsView {
             return None;
         }
         if self.load.is_some() || self.genius.is_pending() {
-            return Some(loading_state(ID, tr!("lyrics.loading"), cx));
+            return ContentPresentation::resolve(
+                ContentAvailability::Missing,
+                ContentActivity::new(true, None),
+            )
+            .render_status(ID, tr!("lyrics.loading"), None, cx);
         }
         let unconfigured_lrc_red =
             self.selection == Some(Source::LrcRed) && !crate::music::lyrics::lrc_red_available();
@@ -514,10 +552,10 @@ impl LyricsView {
         cx: &Context<Self>,
     ) -> Div {
         let active = self.highlight.line == Some(index);
-        let romanization = line.romanization.as_deref();
+        let romanization = line.romanization.as_deref().filter(|value| !value.trim().is_empty());
         let label = romanization.map_or_else(
             || line.text.clone(),
-            |romanization| format!("{}\n{romanization}", line.text),
+            |romanization| format!("{}\n{}: {romanization}", line.text, tr!("lyrics.romanization")),
         );
         let reduced = self.reduced_motion(cx);
         let sweep = active.then(|| self.active_sweep(reduced)).flatten();
