@@ -1,4 +1,7 @@
+mod plan;
+
 use crate::{tr, trf};
+use plan::{RecordingMatches, distinct_recordings, insert_match, is_present};
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -72,9 +75,11 @@ pub(crate) fn choices(
             .into_iter()
             .filter_map(|(account, tracks)| {
                 let priority = tracks.values().any(|recording| recording.direct);
-                let mut candidates = distinct_recordings(account.provider, tracks)
-                    .into_iter()
-                    .filter(|(_, recording)| recording.direct == priority);
+                let mut candidates = distinct_recordings(tracks, |id| {
+                    playlist_edit::membership_id(account.provider, id)
+                })
+                .into_iter()
+                .filter(|(_, recording)| recording.direct == priority);
                 let (track, source) = candidates.next()?;
                 if candidates.next().is_some() {
                     unavailable.push(account.provider.display_name());
@@ -119,14 +124,6 @@ pub(crate) fn choices(
     })
 }
 
-#[derive(Default)]
-struct RecordingMatch {
-    direct: bool,
-    aliases: Vec<String>,
-}
-
-type RecordingMatches = BTreeMap<String, RecordingMatch>;
-
 fn recording_matches(
     store: &Store,
     recordings: &[QueueEntry],
@@ -158,7 +155,7 @@ fn recording_matches(
             .or_default()
             .push(source);
     }
-    for entry in recordings {
+    for (ordinal, entry) in recordings.iter().enumerate() {
         if cancelled.load(Ordering::Relaxed) {
             break;
         }
@@ -182,7 +179,7 @@ fn recording_matches(
                         || subject.identity.profile.as_deref() == Some(profile))
             }) {
                 let direct = subject.identity.profile.as_deref() == Some(profile);
-                let recording = insert_match(tracks, native, direct);
+                let recording = insert_match(tracks, native.id.clone(), ordinal, direct);
                 if provider == ProviderId::Spotify
                     && entry.playlist.provider() == Some(provider)
                     && entry.track.id != native.id
@@ -214,7 +211,7 @@ fn recording_matches(
             if candidates.len() == 1
                 && let Some(track) = candidates.into_iter().next()
             {
-                tracks.entry(track).or_default();
+                insert_match(tracks, track, ordinal, false);
             }
         }
     }
@@ -228,35 +225,6 @@ fn confirmation_key(identity: &LikeIdentity) -> (Option<ProviderId>, Option<Stri
         .filter(|provider| provider.is_profile_scoped())
         .and(identity.profile.clone());
     (identity.provider, profile, identity.id.clone())
-}
-
-fn insert_match<'a>(
-    tracks: &'a mut RecordingMatches,
-    recording: &ObjectRef,
-    direct: bool,
-) -> &'a mut RecordingMatch {
-    let matched = tracks.entry(recording.id.clone()).or_default();
-    matched.direct |= direct;
-    matched
-}
-
-fn distinct_recordings(
-    provider: ProviderId,
-    tracks: RecordingMatches,
-) -> Vec<(String, RecordingMatch)> {
-    let mut keys = BTreeSet::new();
-    let mut tracks: Vec<_> = tracks.into_iter().collect();
-    tracks.sort_by_key(|(_, source)| (!source.direct, source.aliases.is_empty()));
-    tracks.retain(|(track, source)| {
-        let all: Vec<_> = std::iter::once(track)
-            .chain(&source.aliases)
-            .map(|id| playlist_edit::membership_id(provider, id))
-            .collect();
-        let duplicate = all.iter().any(|id| keys.contains(id));
-        keys.extend(all);
-        !duplicate
-    });
-    tracks
 }
 
 pub(crate) struct AppendOutcome {
@@ -366,10 +334,9 @@ fn append_bound(
             |error| WriteError::Retryable(trf!("playlist.membership.check-failed", error = error)),
         )?;
         verify()?;
-        tracks.contains(&playlist_edit::membership_id(provider, track))
-            || aliases
-                .iter()
-                .any(|id| tracks.contains(&playlist_edit::membership_id(provider, id)))
+        is_present(&tracks, track, aliases, |id| {
+            playlist_edit::membership_id(provider, id)
+        })
     } else {
         false
     };
@@ -450,10 +417,11 @@ pub(crate) fn selection_choices(
             .into_iter()
             .map(|(account, tracks)| {
                 let provider = account.provider;
-                let tracks = distinct_recordings(provider, tracks)
-                    .into_iter()
-                    .map(|(track, recording)| (track, recording.aliases))
-                    .collect::<Vec<_>>();
+                let tracks =
+                    distinct_recordings(tracks, |id| playlist_edit::membership_id(provider, id))
+                        .into_iter()
+                        .map(|(track, recording)| (track, recording.aliases))
+                        .collect::<Vec<_>>();
                 let store = &store;
                 (
                     provider,
@@ -516,11 +484,9 @@ fn apply_batch(target: &BatchTarget) -> Result<(usize, Option<String>), String> 
             error.get_or_insert(failure);
             break;
         }
-        if present.contains(&playlist_edit::membership_id(active.provider, track))
-            || aliases
-                .iter()
-                .any(|id| present.contains(&playlist_edit::membership_id(active.provider, id)))
-        {
+        if is_present(&present, track, aliases, |id| {
+            playlist_edit::membership_id(active.provider, id)
+        }) {
             done += 1;
             continue;
         }

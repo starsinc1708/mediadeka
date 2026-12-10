@@ -148,8 +148,16 @@ impl Library {
     }
 
     fn selection_queue_entries(&self) -> Vec<QueueEntry> {
-        self.selection_tracks()
+        let mut ranks: Vec<_> = self
+            .selection
+            .keys
+            .iter()
+            .filter_map(|key| self.row_rank(key))
+            .collect();
+        ranks.sort_unstable();
+        ranks
             .into_iter()
+            .filter_map(|rank| self.selection_track_at(rank))
             .enumerate()
             .map(|(index, (playlist, track))| QueueEntry {
                 playlist,
@@ -185,20 +193,21 @@ impl Library {
     }
 
     pub(super) fn selection_tracks(&self) -> Vec<(PlaylistKey, PlaylistTrack)> {
-        let scopes = self.row_sources();
-        let downloaded = self.row_downloaded_filter();
         self.selection
             .keys
             .iter()
-            .filter_map(|key| {
-                let rank = self.row_rank(key)?;
-                let entry = self.row_at(rank)?.playback_entry(scopes, downloaded);
-                match &entry.action {
-                    EntryAction::Track(key, track) => Some((key.clone(), track.clone())),
-                    _ => None,
-                }
-            })
+            .filter_map(|key| self.selection_track_at(self.row_rank(key)?))
             .collect()
+    }
+
+    fn selection_track_at(&self, rank: usize) -> Option<(PlaylistKey, PlaylistTrack)> {
+        let entry = self
+            .row_at(rank)?
+            .playback_entry(self.row_sources(), self.row_downloaded_filter());
+        match &entry.action {
+            EntryAction::Track(key, track) => Some((key.clone(), track.clone())),
+            _ => None,
+        }
     }
 }
 
