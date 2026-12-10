@@ -77,6 +77,11 @@ impl ConnectionWorker {
                 if running.load(Ordering::Relaxed) {
                     break;
                 }
+                let Ok(generation) =
+                    view.update(cx, |view, _| view.state.connection_check_generation())
+                else {
+                    break;
+                };
                 let updates = match crate::runtime::database()
                     .spawn_with(crate::runtime::Priority::Background, Store::open_default)
                     .await
@@ -84,9 +89,11 @@ impl ConnectionWorker {
                     Ok(store) => maintenance.poll_async(&store, running.clone()).await,
                     Err(error) => Err(error),
                 };
-                if let Ok(updates) = updates
+                if let (Some(generation), Ok(updates)) = (generation, updates)
                     && view
-                        .update(cx, |view, cx| view.apply_connection_checks(updates, cx))
+                        .update(cx, |view, cx| {
+                            view.apply_connection_checks(generation, updates, cx)
+                        })
                         .is_err()
                 {
                     break;

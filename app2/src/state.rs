@@ -35,6 +35,19 @@ pub(crate) enum Intent {
     Refresh,
 }
 
+impl Intent {
+    fn changes_account(self) -> bool {
+        matches!(
+            self,
+            Self::SignIn(_)
+                | Self::Connect(_)
+                | Self::Disconnect(_)
+                | Self::SwitchAccount
+                | Self::Guest
+        )
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Request {
     intent: Intent,
@@ -125,6 +138,7 @@ pub(crate) enum Issue {
 
 #[derive(Default)]
 pub(crate) struct State {
+    account_generation: u64,
     screen: Screen,
     pending: Option<Request>,
     home_preview: Option<HomeView>,
@@ -167,16 +181,13 @@ impl State {
     }
 
     pub(crate) fn has_pending_account_change(&self) -> bool {
-        self.pending.as_ref().is_some_and(|request| {
-            matches!(
-                request.intent,
-                Intent::SignIn(_)
-                    | Intent::Connect(_)
-                    | Intent::Disconnect(_)
-                    | Intent::SwitchAccount
-                    | Intent::Guest
-            )
-        })
+        self.pending
+            .as_ref()
+            .is_some_and(|request| request.intent.changes_account())
+    }
+
+    pub(crate) fn connection_check_generation(&self) -> Option<u64> {
+        (!self.has_pending_account_change()).then_some(self.account_generation)
     }
 
     pub(crate) fn home_view(&self) -> Option<(&HomeView, bool)> {
@@ -255,6 +266,9 @@ impl State {
         selected_account: Option<(ProviderId, String)>,
     ) -> Request {
         self.cancel();
+        if intent.changes_account() {
+            self.account_generation = self.account_generation.wrapping_add(1);
+        }
         if matches!(
             intent,
             Intent::Refresh

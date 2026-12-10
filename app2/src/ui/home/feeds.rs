@@ -284,24 +284,15 @@ impl MainView {
 
     pub(in crate::ui) fn apply_connection_checks(
         &mut self,
+        generation: u64,
         checks: Vec<ConnectionCheck>,
         cx: &mut Context<Self>,
     ) {
-        if !checks.is_empty() {
-            self.refresh_sound_source_accounts(cx);
+        if self.state.connection_check_generation() != Some(generation) {
+            return;
         }
+        let mut refresh_accounts = false;
         for check in checks {
-            if check
-                .problem
-                .as_ref()
-                .is_some_and(|error| error.kind == ErrorKind::Revoked)
-            {
-                self.forget_account_playlists(
-                    check.account.provider,
-                    Some(&check.account.profile.id),
-                    cx,
-                );
-            }
             let Some((home, busy)) = self.state.home_view() else {
                 return;
             };
@@ -313,12 +304,20 @@ impl MainView {
             {
                 continue;
             }
+            refresh_accounts = true;
             let active = FeedSource::active(home);
             let source = FeedSource {
                 provider: check.account.provider,
                 profile: Some(check.account.profile.id.clone()),
             };
             if let Some(error) = check.problem {
+                if error.kind == ErrorKind::Revoked {
+                    self.forget_account_playlists(
+                        check.account.provider,
+                        Some(&check.account.profile.id),
+                        cx,
+                    );
+                }
                 if source == active {
                     if error.kind == ErrorKind::Revoked {
                         self.home.feeds.0.remove(&source);
@@ -361,6 +360,9 @@ impl MainView {
                     );
                 }
             }
+        }
+        if refresh_accounts {
+            self.refresh_sound_source_accounts(cx);
         }
     }
     pub(in crate::ui) fn invalidate_home_source(&mut self, provider: ProviderId) {

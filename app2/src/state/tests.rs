@@ -58,6 +58,38 @@ fn account_mutations_remain_pending_until_cancelled_or_finished() {
 }
 
 #[test]
+fn reconnecting_the_same_profile_invalidates_in_flight_connection_checks() {
+    let provider = ProviderId::Spotify;
+    let home = || {
+        Screen::Home(HomeView {
+            session: ActiveSession::Guest,
+            content: HomeContent::Loading,
+            accounts: vec![AccountSummary {
+                provider,
+                profile: Profile {
+                    id: "same-profile".into(),
+                    name: "Profile".into(),
+                },
+            }],
+            switch_issue: None,
+        })
+    };
+    let mut state = State::default();
+    let startup = state.begin(Intent::Startup);
+    assert!(state.finish(&startup, home()));
+    let initial_poll = state.connection_check_generation().unwrap();
+    let reconnect = state.begin(Intent::Connect(provider));
+    assert_eq!(state.connection_check_generation(), None);
+    assert!(state.finish(&reconnect, home()));
+    let fresh_poll = state.connection_check_generation().unwrap();
+    assert_ne!(initial_poll, fresh_poll);
+    let refresh = state.begin(Intent::Refresh);
+    assert_eq!(state.connection_check_generation(), Some(fresh_poll));
+    assert!(state.finish(&refresh, home()));
+    assert_eq!(state.connection_check_generation(), Some(fresh_poll));
+}
+
+#[test]
 fn shutdown_cancels_remote_login_without_accepting_its_late_reply() {
     let mut state = State::default();
     for intent in [
