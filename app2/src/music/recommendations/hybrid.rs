@@ -81,7 +81,11 @@ impl Context<'_> {
             genres: facts.map(|f| f.genres.clone()).unwrap_or_default(),
         };
         let evaluation = taste::evaluate(self.profile, &candidate, &candidate.recording);
-        let mut reasons: Vec<_> = evaluation.reasons.into_iter().map(Basis::Taste).collect();
+        let known_recording = observed.likes || observed.skip.is_some();
+        let mut reasons: Vec<_> = evaluation.reasons.into_iter()
+            .filter(|reason| !known_recording || *reason != taste::Reason::Discovery)
+            .map(Basis::Taste)
+            .collect();
         let confidence = self.profile.confidence.clamp(0.0, 1.0);
         let mut score = evaluation.score.clamp(-2.0, 2.0) * confidence;
         if observed.likes {
