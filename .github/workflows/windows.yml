@@ -224,7 +224,17 @@ jobs:
           if ($app.ExitCode -ne 0 -or !(Test-Path (Join-Path $smoke.FullName 'snapshot.json') -PathType Leaf)) {
             throw 'Packaged application could not open and export an isolated profile'
           }
+      - uses: actions/upload-artifact@v7
+        id: paired-artifact
+        with:
+          name: mediadeka-windows-x64-paired-validation
+          path: |
+            ${{ runner.temp }}/mediadeka-torrent-windows-paired/*-paired-validation.zip
+            ${{ runner.temp }}/mediadeka-torrent-windows-paired/SHA256SUMS-windows-x64-paired-validation.txt
+          if-no-files-found: error
+          retention-days: 7
       - name: Run paired Windows acceptance
+        id: paired-acceptance
         shell: pwsh
         run: |
           $installed = Join-Path $env:RUNNER_TEMP 'mediadeka-extracted-package'
@@ -253,8 +263,8 @@ jobs:
           Write-Host "Acceptance EXE SHA-256: $((Get-FileHash -LiteralPath $acceptance).Hash)"
           foreach ($suite in @('acquisition::windows_worker_files::tests',
                                'music::independent::', 'music::links::metadata::apple::tests',
-                               'ui::music::public_catalog::tests', 'ui::acquisition::view::quality_view::tests',
-                               'playback::worker::driver::resolve::local_original::tests')) {
+                               'ui::music::public_catalog::tests', '::quality_view::tests::',
+                               '::local_original::tests::')) {
             $result = & $acceptance $suite --test-threads=1
             $result | Write-Output
             if ($LASTEXITCODE -ne 0 -or -not ($result -match '[1-9][0-9]* passed; 0 failed')) {
@@ -271,14 +281,6 @@ jobs:
               throw "Paired acceptance failed: $case"
             }
           }
-      - uses: actions/upload-artifact@v7
-        with:
-          name: mediadeka-windows-x64-paired-validation
-          path: |
-            ${{ runner.temp }}/mediadeka-torrent-windows-paired/*-paired-validation.zip
-            ${{ runner.temp }}/mediadeka-torrent-windows-paired/SHA256SUMS-windows-x64-paired-validation.txt
-          if-no-files-found: error
-          retention-days: 7
       - uses: actions/cache/save@v4
         if: ${{ !cancelled() && steps.vcpkg-cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
@@ -286,6 +288,7 @@ jobs:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
       - name: Probe live guest iTunes search and details
+        if: ${{ !cancelled() && steps.paired-artifact.outcome == 'success' }}
         continue-on-error: true
         shell: pwsh
         run: |
@@ -297,7 +300,7 @@ jobs:
             throw 'The Windows runner could not complete the live iTunes probe'
           }
       - name: Capture the native guest and search regression scenario
-        if: github.event_name == 'workflow_dispatch' && inputs.paired
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.paired && steps.paired-artifact.outcome == 'success' }}
         continue-on-error: true
         timeout-minutes: 12
         shell: pwsh
@@ -310,7 +313,7 @@ jobs:
           cargo run --locked --release --config 'profile.release.package.mediadeka.opt-level=0' --target x86_64-pc-windows-msvc --example capture-window --features capture,windows-torrent-worker,embedded-dxbc -- --catalog-ux $output
           if ($LASTEXITCODE -ne 0) { throw 'Native guest and search capture failed' }
       - uses: actions/upload-artifact@v7
-        if: github.event_name == 'workflow_dispatch' && inputs.paired
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.paired && steps.paired-artifact.outcome == 'success' }}
         with:
           name: mediadeka-windows-catalog-ux
           path: ${{ runner.temp }}/mediadeka-windows-catalog-ux
