@@ -22,6 +22,13 @@ enum LoginRoute {
     Fallback(Startup),
 }
 
+impl LoginRoute {
+    fn active(store: &Store, mut session: Session, binding: Account) -> Self {
+        providers::bind_spotify_credentials(store, &binding, &mut session.credentials);
+        Self::Active(session, binding)
+    }
+}
+
 impl Request {
     #[cfg(test)]
     pub(crate) fn run(&self, store: &Store) -> Screen {
@@ -139,7 +146,7 @@ impl Request {
                         && binding.provider == session.provider
                         && binding.profile.id == session.profile.id =>
                 {
-                    LoginRoute::Active(session, binding)
+                    LoginRoute::active(store, session, binding)
                 }
                 route => LoginRoute::Fallback(route),
             });
@@ -150,7 +157,7 @@ impl Request {
             return Ok(LoginRoute::Cancelled);
         };
         crate::music::invalidate_account_cache(session.provider, &session.profile.id);
-        Ok(LoginRoute::Active(session, binding))
+        Ok(LoginRoute::active(store, session, binding))
     }
 
     async fn load_verified_home(
@@ -385,6 +392,76 @@ impl Request {
                 Screen::Cancelled(self.intent)
             }
             Err(issue) => self.failed(issue),
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use crate::providers::{Capabilities, Credentials, Profile, SpotifySessionCredentials};
+
+    use super::*;
+
+    #[test]
+    fn spotify_first_home_uses_the_committed_login_binding() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let provider = ProviderId::Spotify;
+        let profile = Profile {
+            id: "spotify-first-home".into(),
+            name: "Fixture profile".into(),
+        };
+        let session = |access_token: &str| Session {
+            provider,
+            profile: profile.clone(),
+            capabilities: Capabilities {
+                home: true,
+                profile_selection: false,
+                device_code: false,
+            },
+            credentials: Credentials::Spotify {
+                client_id: "fixture-client".into(),
+                access_token: access_token.into(),
+                refresh_token: "fixture-refresh".into(),
+                access_expires_at: None,
+                librespot: Some(SpotifySessionCredentials {
+                    username: profile.id.clone(),
+                    auth_data: vec![1],
+                    binding: None,
+                }),
+            },
+        };
+
+        let request = Request::new(Intent::SignIn(provider), None, None);
+        let first = request.save_login(&store, session("first")).unwrap();
+        let first_account = store.preferred_account(provider).unwrap().unwrap();
+
+        let request = Request::new(
+            Intent::Connect(provider),
+            Some((provider, profile.id.clone())),
+            None,
+        );
+        assert!(request.login_preparation_failure(&store).is_none());
+        let next = request.save_login(&store, session("next")).unwrap();
+        let next_account = store.preferred_account(provider).unwrap().unwrap();
+
+        assert!(
+            store
+                .disconnect_account(provider, &profile.id, || Some(()))
+                .unwrap()
+                .is_some()
+        );
+        assert!(!first_account.same_binding(&next_account));
+
+        for (route, account) in [(first, first_account), (next, next_account)] {
+            let LoginRoute::Active(session, receipt) = route else {
+                panic!("Spotify Home should use the logged-in account");
+            };
+            assert!(receipt.same_binding(&account));
+            assert!(matches!(
+                session.credentials,
+                Credentials::Spotify { librespot: Some(saved), .. } if saved.binding.is_some()
+            ));
         }
     }
 }

@@ -132,6 +132,7 @@ pub fn run_desktop() {
     let preferences = StartupPreferences::startup();
     let _soloist = crate::soloist::Lifetime;
     application().run(move |cx| {
+        #[cfg(not(any(windows, target_os = "linux")))]
         cx.on_app_quit(|_| {
             crate::runtime::disk().spawn(crate::providers::shutdown_spotify_catalog)
         })
@@ -162,6 +163,8 @@ pub fn run_desktop() {
             }
         }
     });
+    #[cfg(any(windows, target_os = "linux"))]
+    crate::providers::shutdown_spotify_catalog();
 }
 
 pub fn open_main_window(cx: &mut App) -> gpui::Result<WindowHandle<MainView>> {
