@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     music::library::Scope,
     playback::QueueEntry,
+    playlist::PlaylistKey,
     storage::{Store, StoreError},
 };
 
@@ -18,6 +19,8 @@ use super::{Mode, home_snapshot, hybrid::Basis, ranking::MIX_LENGTH, wave::Acces
 const VERSION: u8 = 1;
 const SLOT_BYTES: usize = 512 * 1024;
 const DAY: i64 = 86_400;
+const RECENT_WINDOW_DAYS: i64 = 30;
+const RECENT_CANDIDATES: usize = 96;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Space {
@@ -26,18 +29,38 @@ pub(crate) enum Space {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Category {
+    Daily,
+    RecentlyAdded,
+}
+
+impl Category {
+    pub(crate) const ALL: [Self; 2] = [Self::Daily, Self::RecentlyAdded];
+
+    pub(crate) fn index(self) -> usize {
+        match self {
+            Self::Daily => 0,
+            Self::RecentlyAdded => 1,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Key {
+    pub(crate) category: Category,
     pub(crate) space: Space,
     pub(crate) mode: Mode,
 }
 
 impl Key {
     fn slot(self) -> &'static str {
-        match (self.space, self.mode) {
-            (Space::All, Mode::Familiar) => "all-familiar",
-            (Space::All, Mode::Discoveries) => "all-discoveries",
-            (Space::Local, Mode::Familiar) => "local-familiar",
-            (Space::Local, Mode::Discoveries) => "local-discoveries",
+        match (self.category, self.space, self.mode) {
+            (Category::Daily, Space::All, Mode::Familiar) => "all-familiar",
+            (Category::Daily, Space::All, Mode::Discoveries) => "all-discoveries",
+            (Category::Daily, Space::Local, Mode::Familiar) => "local-familiar",
+            (Category::Daily, Space::Local, Mode::Discoveries) => "local-discoveries",
+            (Category::RecentlyAdded, Space::All, _) => "all-recently-added",
+            (Category::RecentlyAdded, Space::Local, _) => "local-recently-added",
         }
     }
 }
@@ -66,24 +89,34 @@ pub(crate) fn load(store: &Store, key: Key, day: i64, cancelled: &AtomicBool) ->
     let Some(mut mix) = read(&path, key).filter(|mix| mix.day <= day) else {
         return Ok(None);
     };
-    mix.tracks = available_tracks(store, mix.tracks, cancelled)?;
+    mix.tracks = available_tracks(store, key.category, day, mix.tracks, cancelled)?;
     Ok((!mix.tracks.is_empty()).then_some(mix))
 }
 
 pub(crate) fn available_tracks(
     store: &Store,
+    category: Category,
+    day: i64,
     tracks: Vec<DailyTrack>,
     cancelled: &AtomicBool,
 ) -> Result<Vec<DailyTrack>, StoreError> {
+    let dates = (category == Category::RecentlyAdded).then(|| recent_dates(day)).transpose()?;
     let mut available = Vec::with_capacity(tracks.len());
     for track in tracks {
         if cancelled.load(Ordering::Acquire) {
             return Ok(Vec::new());
         }
         let Some(path) = track.entry.library_file() else { continue };
-        if Path::new(path).is_file() && store.local_library_track(path)?.is_some() {
-            available.push(track);
+        if !Path::new(path).is_file() {
+            continue;
         }
+        let Some((_, current)) = store.local_library_track(path)? else { continue };
+        if let Some((oldest, newest)) = dates
+            && (!recent_date(current.added.as_deref(), oldest, newest) || current.added != track.entry.track.added)
+        {
+            continue;
+        }
+        available.push(track);
     }
     Ok(available)
 }
@@ -95,15 +128,21 @@ pub(crate) fn generate(
     requested_at: u64,
     cancelled: &AtomicBool,
 ) -> Result<Option<DailyMix>, StoreError> {
-    let (picks, _) = home_snapshot(
-        store,
-        Vec::new(),
-        key.mode,
-        Some(Scope::Local),
-        Access::Live,
-        cancelled,
-    )?;
-    if cancelled.load(Ordering::Acquire) || today() != day || picks.is_empty() {
+    let tracks = match key.category {
+        Category::Daily => {
+            let (picks, _) = home_snapshot(
+                store,
+                Vec::new(),
+                key.mode,
+                Some(Scope::Local),
+                Access::Live,
+                cancelled,
+            )?;
+            picks.into_iter().map(|pick| DailyTrack { entry: pick.entry, reasons: pick.reasons }).collect()
+        }
+        Category::RecentlyAdded => recently_added(store, day, cancelled)?,
+    };
+    if cancelled.load(Ordering::Acquire) || today() != day || tracks.is_empty() {
         return Ok(None);
     }
     let mix = DailyMix {
@@ -111,7 +150,7 @@ pub(crate) fn generate(
         slot: key.slot().to_owned(),
         day,
         generated_at: requested_at,
-        tracks: picks.into_iter().map(|pick| DailyTrack { entry: pick.entry, reasons: pick.reasons }).collect(),
+        tracks,
     };
     let directory = store.directory().join("daily-mixes");
     fs::create_dir_all(&directory)?;
@@ -136,6 +175,44 @@ pub(crate) fn generate(
     }
     temp.persist(&path).map_err(|error| error.error)?;
     Ok(Some(mix))
+}
+
+fn recent_dates(day: i64) -> Result<(chrono::NaiveDate, chrono::NaiveDate), StoreError> {
+    let date = |day: i64| {
+        chrono::DateTime::from_timestamp(day * DAY, 0)
+            .map(|date| date.date_naive())
+            .ok_or(StoreError::InvalidData)
+    };
+    Ok((date(day - RECENT_WINDOW_DAYS + 1)?, date(day)?))
+}
+
+fn recent_date(date: Option<&str>, oldest: chrono::NaiveDate, newest: chrono::NaiveDate) -> bool {
+    date.and_then(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok())
+        .is_some_and(|date| (oldest..=newest).contains(&date))
+}
+
+fn recently_added(store: &Store, day: i64, cancelled: &AtomicBool) -> Result<Vec<DailyTrack>, StoreError> {
+    let (oldest, newest) = recent_dates(day)?;
+    let mut tracks = Vec::new();
+    for (playlist, index, track) in store.recently_added_library_files(
+        &oldest.to_string(), &newest.to_string(), RECENT_CANDIDATES,
+    )? {
+        if cancelled.load(Ordering::Acquire) {
+            return Ok(Vec::new());
+        }
+        if !recent_date(track.added.as_deref(), oldest, newest) || !Path::new(&track.id).is_file() {
+            continue;
+        }
+        tracks.push(DailyTrack {
+            entry: QueueEntry { playlist: PlaylistKey::Local(playlist), playlist_revision: None,
+                index, track, recommendations: Vec::new() },
+            reasons: vec![Basis::LocalLibrary],
+        });
+        if tracks.len() == MIX_LENGTH {
+            break;
+        }
+    }
+    Ok(tracks)
 }
 
 fn read(path: &Path, key: Key) -> Option<DailyMix> {

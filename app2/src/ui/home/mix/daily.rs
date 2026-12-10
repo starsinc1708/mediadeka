@@ -8,7 +8,7 @@ use gpui::{Context, Pixels, Task, Window};
 use crate::{
     music::{
         likes::LikeIdentity,
-        recommendations::daily::{self, DailyMix, Key, Space},
+        recommendations::{Mode, daily::{self, Category, DailyMix, Key, Space}},
     },
     storage::Store,
 };
@@ -18,26 +18,50 @@ use super::super::{HomeMode, Page};
 
 #[derive(Default)]
 pub(super) struct DailyUi {
+    categories: [CategoryUi; 2],
+    play: Option<(Category, Job)>,
+    rollover: Option<Task<()>>,
+}
+
+#[derive(Default)]
+struct CategoryUi {
     visible: Option<(Key, DailyMix)>,
     deferred: Option<(Key, DailyMix)>,
     request: Option<(Key, i64, Job)>,
     attempted: Option<(Key, i64)>,
-    play: Option<Job>,
-    rollover: Option<Task<()>>,
     notice: Option<(Key, i64, &'static str)>,
 }
 
 impl DailyUi {
     pub(super) fn suspend(&mut self) {
-        self.request = None;
+        for state in &mut self.categories {
+            state.request = None;
+            state.attempted = None;
+        }
         self.play = None;
         self.rollover = None;
-        self.attempted = None;
     }
 }
 
+fn category_label(category: Category, kind: DailyLabel) -> &'static str {
+    match (category, kind) {
+        (Category::Daily, DailyLabel::Title) => "home.daily-mix-title",
+        (Category::Daily, DailyLabel::Empty) => "home.daily-mix-empty",
+        (Category::Daily, DailyLabel::Error) => "home.daily-mix-error",
+        (Category::RecentlyAdded, DailyLabel::Title) => "home.recent-mix-title",
+        (Category::RecentlyAdded, DailyLabel::Empty) => "home.recent-mix-empty",
+        (Category::RecentlyAdded, DailyLabel::Error) => "home.recent-mix-error",
+    }
+}
+
+enum DailyLabel {
+    Title,
+    Empty,
+    Error,
+}
+
 impl MainView {
-    fn daily_mix_key(&self) -> Option<Key> {
+    fn daily_mix_key(&self, category: Category) -> Option<Key> {
         if self.music_page() != Page::Home || !self.playlist.local.iter().any(|playlist| playlist.has_files) {
             return None;
         }
@@ -51,56 +75,64 @@ impl MainView {
         } else {
             return None;
         };
-        Some(Key { space, mode: self.home.mix.mode })
+        let mode = if category == Category::Daily { self.home.mix.mode } else { Mode::Familiar };
+        Some(Key { category, space, mode })
     }
 
-    pub(in crate::ui::home) fn home_daily_mix(&self, _: &Context<Self>) -> Option<&DailyMix> {
-        let key = self.daily_mix_key()?;
-        self.home.mix.daily.visible.as_ref()
+    pub(in crate::ui::home) fn home_personal_mix(&self, category: Category, _: &Context<Self>) -> Option<&DailyMix> {
+        let key = self.daily_mix_key(category)?;
+        self.home.mix.daily.categories[category.index()].visible.as_ref()
             .filter(|(visible, _)| *visible == key)
             .map(|(_, mix)| mix)
     }
 
-    pub(in crate::ui::home) fn home_daily_mix_stale(&self, cx: &Context<Self>) -> bool {
-        self.home_daily_mix(cx).is_some_and(|mix| mix.day != daily::today())
+    pub(in crate::ui::home) fn home_personal_mix_stale(&self, category: Category, cx: &Context<Self>) -> bool {
+        self.home_personal_mix(category, cx).is_some_and(|mix| mix.day != daily::today())
     }
 
-    pub(in crate::ui::home) fn home_daily_mix_loading(&self, _: &Context<Self>) -> bool {
-        self.daily_mix_key().is_some_and(|key| {
+    pub(in crate::ui::home) fn home_personal_mix_loading(&self, category: Category, _: &Context<Self>) -> bool {
+        self.daily_mix_key(category).is_some_and(|key| {
             let daily = &self.home.mix.daily;
-            daily.request.as_ref().is_some_and(|(pending, _, _)| *pending == key) || daily.play.is_some()
+            daily.categories[category.index()].request.as_ref().is_some_and(|(pending, _, _)| *pending == key)
+                || daily.play.as_ref().is_some_and(|(playing, _)| *playing == category)
         })
     }
 
-    pub(in crate::ui::home) fn home_daily_mix_notice(&self, _: &Context<Self>) -> Option<&'static str> {
-        let key = self.daily_mix_key()?;
-        let (notice_key, day, label) = self.home.mix.daily.notice?;
+    pub(in crate::ui::home) fn home_personal_mix_notice(&self, category: Category, _: &Context<Self>) -> Option<&'static str> {
+        let key = self.daily_mix_key(category)?;
+        let (notice_key, day, label) = self.home.mix.daily.categories[category.index()].notice?;
         (key == notice_key && day == daily::today()).then(|| crate::localization::text(label))
     }
 
     pub(in crate::ui) fn sync_home_daily_mix(&mut self, cx: &mut Context<Self>) {
-        self.request_home_daily_mix(false, cx);
-    }
-
-    pub(in crate::ui::home) fn refresh_home_daily_mix(&mut self, cx: &mut Context<Self>) {
-        self.request_home_daily_mix(true, cx);
-    }
-
-    pub(in crate::ui) fn publish_deferred_home_daily_mix(&mut self, cx: &mut Context<Self>) {
-        let Some(key) = self.daily_mix_key() else { return };
-        if self.home.mix.daily.deferred.as_ref().is_some_and(|(pending, _)| *pending == key) {
-            self.home.mix.daily.visible = self.home.mix.daily.deferred.take();
-            cx.notify();
+        if self.daily_mix_key(Category::Daily).is_none() {
+            self.home.mix.daily.suspend();
+            return;
+        }
+        for category in Category::ALL {
+            self.request_home_daily_mix(category, false, cx);
         }
     }
 
-    fn request_home_daily_mix(&mut self, force: bool, cx: &mut Context<Self>) {
-        let Some(key) = self.daily_mix_key() else {
-            self.home.mix.daily.suspend();
-            return;
-        };
+    pub(in crate::ui::home) fn refresh_home_personal_mix(&mut self, category: Category, cx: &mut Context<Self>) {
+        self.request_home_daily_mix(category, true, cx);
+    }
+
+    pub(in crate::ui) fn publish_deferred_home_daily_mix(&mut self, cx: &mut Context<Self>) {
+        for category in Category::ALL {
+            let Some(key) = self.daily_mix_key(category) else { continue };
+            let state = &mut self.home.mix.daily.categories[category.index()];
+            if state.deferred.as_ref().is_some_and(|(pending, _)| *pending == key) {
+                state.visible = state.deferred.take();
+                cx.notify();
+            }
+        }
+    }
+
+    fn request_home_daily_mix(&mut self, category: Category, force: bool, cx: &mut Context<Self>) {
+        let Some(key) = self.daily_mix_key(category) else { return };
         let day = daily::today();
-        let state = &mut self.home.mix.daily;
+        let state = &mut self.home.mix.daily.categories[category.index()];
         if !force && (state.attempted == Some((key, day))
             || state.request.as_ref().is_some_and(|(pending, at, _)| *pending == key && *at == day))
         {
@@ -112,9 +144,9 @@ impl MainView {
         if state.deferred.as_ref().is_some_and(|(pending, _)| *pending != key) {
             state.deferred = None;
         }
-        if state.rollover.is_none() {
+        if self.home.mix.daily.rollover.is_none() {
             let delay = 86_400 - chrono::Utc::now().timestamp().rem_euclid(86_400);
-            state.rollover = Some(cx.spawn(async move |view, cx| {
+            self.home.mix.daily.rollover = Some(cx.spawn(async move |view, cx| {
                 cx.background_executor().timer(Duration::from_secs(delay as u64)).await;
                 let _ = view.update(cx, |view, cx| {
                     view.home.mix.daily.rollover = None;
@@ -135,7 +167,7 @@ impl MainView {
                     Ok(Some(mix)) => {
                         let ready = mix.day == day;
                         let _ = view.update(cx, |view, cx| {
-                            if !running.load(Ordering::Acquire) && view.daily_mix_key() == Some(key) {
+                            if !running.load(Ordering::Acquire) && view.daily_mix_key(category) == Some(key) {
                                 view.accept_daily_mix(key, mix, cx);
                                 if ready {
                                     view.finish_daily_mix(key, day, None, cx);
@@ -153,11 +185,11 @@ impl MainView {
                 daily::generate(&Store::open_default()?, key, day, requested_at, &work)
             }).await;
             let _ = view.update(cx, |view, cx| {
-                if running.load(Ordering::Acquire) || view.daily_mix_key() != Some(key) {
+                if running.load(Ordering::Acquire) || view.daily_mix_key(category) != Some(key) {
                     return;
                 }
                 if daily::today() != day {
-                    view.home.mix.daily.request = None;
+                    view.home.mix.daily.categories[category.index()].request = None;
                     view.sync_home_daily_mix(cx);
                     return;
                 }
@@ -166,21 +198,29 @@ impl MainView {
                         view.accept_daily_mix(key, mix, cx);
                         None
                     }
-                    Ok(None) => Some("home.daily-mix-empty"),
+                    Ok(None) => {
+                        if category == Category::RecentlyAdded {
+                            let state = &mut view.home.mix.daily.categories[category.index()];
+                            state.visible = None;
+                            state.deferred = None;
+                        }
+                        Some(category_label(category, DailyLabel::Empty))
+                    }
                     Err(error) => {
-                        eprintln!("Не удалось обновить ежедневный микс Mediadeka: {error}");
-                        Some("home.daily-mix-error")
+                        eprintln!("Не удалось обновить локальную подборку Mediadeka: {error}");
+                        Some(category_label(category, DailyLabel::Error))
                     }
                 };
                 view.finish_daily_mix(key, day, notice, cx);
             });
         });
-        state.request = Some((key, day, Job { cancelled, _task: task }));
+        self.home.mix.daily.categories[category.index()].request =
+            Some((key, day, Job { cancelled, _task: task }));
         cx.notify();
     }
 
     fn accept_daily_mix(&mut self, key: Key, mix: DailyMix, cx: &mut Context<Self>) {
-        let state = &mut self.home.mix.daily;
+        let state = &mut self.home.mix.daily.categories[key.category.index()];
         let has_visible_mix = state.visible.as_ref().is_some_and(|(visible, _)| *visible == key);
         if has_visible_mix && self.scroll.offset().y < Pixels::ZERO {
             state.deferred = Some((key, mix));
@@ -192,16 +232,21 @@ impl MainView {
     }
 
     fn finish_daily_mix(&mut self, key: Key, day: i64, notice: Option<&'static str>, cx: &mut Context<Self>) {
-        let state = &mut self.home.mix.daily;
+        let state = &mut self.home.mix.daily.categories[key.category.index()];
         state.attempted = Some((key, day));
         state.request = None;
         state.notice = notice.map(|message| (key, day, message));
         cx.notify();
     }
 
-    pub(in crate::ui::home) fn play_home_daily_mix(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = self.daily_mix_key() else { return };
-        let Some(mix) = self.home_daily_mix(cx) else { return };
+    pub(in crate::ui::home) fn play_home_personal_mix(
+        &mut self,
+        category: Category,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(key) = self.daily_mix_key(category) else { return };
+        let Some(mix) = self.home_personal_mix(category, cx) else { return };
         let (day, generated_at) = (mix.day, mix.generated_at);
         let tracks = mix.tracks.clone();
         let route = self.workspace.routes.selection().0;
@@ -211,7 +256,7 @@ impl MainView {
         let task = cx.spawn_in(window, async move |view, cx| {
             let check = running.clone();
             let result = crate::runtime::disk().spawn(move || {
-                daily::available_tracks(&Store::open_default()?, tracks, &check)
+                daily::available_tracks(&Store::open_default()?, category, daily::today(), tracks, &check)
             }).await;
             let _ = view.update_in(cx, |view, window, cx| {
                 if running.load(Ordering::Acquire) {
@@ -219,9 +264,9 @@ impl MainView {
                 }
                 view.home.mix.daily.play = None;
                 if view.workspace.routes.selection().0 != route
-                    || view.daily_mix_key() != Some(key)
+                    || view.daily_mix_key(category) != Some(key)
                     || view.player.read(cx).snapshot().queue_revision != queue
-                    || view.home_daily_mix(cx).is_none_or(|mix| (mix.day, mix.generated_at) != (day, generated_at))
+                    || view.home_personal_mix(category, cx).is_none_or(|mix| (mix.day, mix.generated_at) != (day, generated_at))
                 {
                     cx.notify();
                     return;
@@ -230,15 +275,12 @@ impl MainView {
                     Ok(tracks) if !tracks.is_empty() => tracks,
                     other => {
                         let unavailable = other.is_ok();
+                        let state = &mut view.home.mix.daily.categories[category.index()];
                         if unavailable {
-                            view.home.mix.daily.visible = None;
+                            state.visible = None;
                         }
-                        let message = if unavailable {
-                            "home.daily-mix-empty"
-                        } else {
-                            "home.daily-mix-error"
-                        };
-                        view.home.mix.daily.notice = Some((key, daily::today(), message));
+                        let kind = if unavailable { DailyLabel::Empty } else { DailyLabel::Error };
+                        state.notice = Some((key, daily::today(), category_label(category, kind)));
                         cx.notify();
                         return;
                     }
@@ -261,13 +303,13 @@ impl MainView {
                 );
                 let revision = view.player.read(cx).queue_replacement_revision();
                 if revision != before {
-                    view.home.mix.save.name_candidate(revision, crate::tr!("home.daily-mix-title"));
+                    view.home.mix.save.name_candidate(revision, crate::localization::text(category_label(category, DailyLabel::Title)));
                 }
                 view.recommendation_player_changed(cx);
                 cx.notify();
             });
         });
-        self.home.mix.daily.play = Some(Job { cancelled, _task: task });
+        self.home.mix.daily.play = Some((category, Job { cancelled, _task: task }));
         cx.notify();
     }
 }

@@ -217,6 +217,34 @@ impl Store {
         Ok(tracks)
     }
 
+    pub(crate) fn recently_added_library_files(
+        &self,
+        oldest: &str,
+        newest: &str,
+        limit: usize,
+    ) -> Result<Vec<(i64, usize, PlaylistTrack)>> {
+        let connection = self.connect()?;
+        let mut statement = connection.prepare(
+            "SELECT track.path, track.title, track.artist, track.album, track.duration,
+                    track.added, track.playlist_id, track.ordinal
+             FROM local_playlist_track track
+             WHERE track.added BETWEEN ?1 AND ?2 AND NOT EXISTS (
+                 SELECT 1 FROM local_playlist_track prior
+                 WHERE prior.path = track.path
+                   AND (prior.added, prior.playlist_id, prior.ordinal) <
+                       (track.added, track.playlist_id, track.ordinal)
+             )
+             ORDER BY track.added DESC, track.playlist_id DESC, track.ordinal DESC
+             LIMIT ?3",
+        )?;
+        let mut rows = statement.query(params![oldest, newest, limit])?;
+        let mut tracks = Vec::new();
+        while let Some(row) = rows.next()? {
+            tracks.push((row.get(6)?, row.get(7)?, file_track(row)?));
+        }
+        Ok(tracks)
+    }
+
     pub(crate) fn local_library_tracks(&self) -> Result<Vec<(i64, PlaylistTrack)>> {
         let connection = self.connect()?;
         let mut statement = connection.prepare(&format!(
