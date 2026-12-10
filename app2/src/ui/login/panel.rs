@@ -295,7 +295,11 @@ impl MainView {
                 banner(false, glass, cx)
                     .child(status_message(
                         "login-choose-profile",
-                        crate::tr!("account.select-youtube-profile").into(),
+                        if choices.profiles().is_empty() {
+                            crate::tr!("account.no-youtube-profiles")
+                        } else {
+                            crate::tr!("account.select-youtube-profile")
+                        }.into(),
                         cx,
                     ))
                     .children(
@@ -319,7 +323,16 @@ impl MainView {
                                         this.choose_youtube(id.clone(), window, cx);
                                     }))
                             }),
-                    ),
+                    )
+                    .child(actions_row().child(
+                        ControlVariant::TextAction.text_button(
+                            Button::new("youtube-profile-cancel", crate::tr!("action.cancel"))
+                                .variant(Variant::Light)
+                                .tab_order(24 + choices.profiles().len() as isize),
+                            glass,
+                        )
+                        .on_click(cx.listener(|view, _, window, cx| view.escape(window, cx))),
+                    )),
             ),
             Phase::Finished => {
                 let (id, detail, warning, action) = match self.state.screen() {

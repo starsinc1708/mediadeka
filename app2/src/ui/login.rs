@@ -457,6 +457,7 @@ impl MainView {
                                     request: request.clone(),
                                     choices,
                                 };
+                                window.focus(&view.connection_focus, cx);
                                 cx.notify();
                             }
                             Outcome::Done(screen) => {
@@ -724,8 +725,11 @@ impl MainView {
                                 .variant(Variant::Light).tab_order(19),
                             self.glass_controls(cx),
                         )
-                        .disabled(!self.state.can_leave_login())
-                        .on_click(cx.listener(|view, _, window, cx| view.cancel(window, cx))),
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            if matches!(view.state.screen(), Screen::Pending(Intent::Guest)) {
+                                view.cancel(window, cx);
+                            }
+                        })),
                     ))
                 }),
             Screen::Cancelled(intent) => {

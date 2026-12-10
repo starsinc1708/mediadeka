@@ -449,7 +449,12 @@ impl MainView {
                             .color(palette.body().hsla()),
                     ),
             )
-            .on_activate(cx.listener(|this, _, _, cx| this.run(crate::state::Intent::Guest, cx)))
+            .on_activate(cx.listener(|this, _, window, cx| {
+                this.run(crate::state::Intent::Guest, cx);
+                if this.guest_status() {
+                    window.focus(&this.connection_focus, cx);
+                }
+            }))
     }
 }
 

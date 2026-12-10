@@ -91,6 +91,7 @@
   "settings.connections.saved-account": "Подключение сохранено",
   "settings.connections.saved-content": "Ранее загруженное содержимое остаётся доступным.",
   "settings.connections.retry-load": "Повторить загрузку",
+  "account.no-youtube-profiles": "Профили не найдены. Отмените выбор и проверьте данные для входа.",
   "account.login-options": "Варианты входа",
   "account.mismatched-integration": "Подключение относится к другому сервису.",
   "account.open-youtube": "Открыть YouTube Music",
