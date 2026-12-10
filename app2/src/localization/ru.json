@@ -1609,6 +1609,7 @@
   "settings.integration.sharing-permitted": "Разрешение на публикацию включено",
   "settings.integration.delivery-offline": "Сервис недоступен. Проверьте подключение к интернету.",
   "settings.integration.operation-failed": "Не удалось завершить действие. Если проблема сохраняется, повторите попытку.",
+  "settings.integration.preferences-failed": "Не удалось загрузить настройки интеграций.",
   "settings.integration.permissions-failed": "Не удалось применить настройки интеграций. Повторите сохранение вверху страницы.",
   "settings.integration.listenbrainz-privacy-title": "Приватность",
   "settings.integration.discord-share": "Показывать активность в Discord",

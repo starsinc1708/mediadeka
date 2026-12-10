@@ -1609,6 +1609,7 @@
   "settings.integration.sharing-permitted": "Sharing permission is on",
   "settings.integration.delivery-offline": "Service unreachable. Check your connection.",
   "settings.integration.operation-failed": "Could not finish the action. Try again if the problem persists.",
+  "settings.integration.preferences-failed": "Could not load integration settings.",
   "settings.integration.permissions-failed": "Could not apply integration settings. Use Retry at the top of the page.",
   "settings.integration.listenbrainz-privacy-title": "Privacy",
   "settings.integration.discord-share": "Share activity in Discord",

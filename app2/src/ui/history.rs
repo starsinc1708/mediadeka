@@ -957,11 +957,6 @@ impl MainView {
         cx.notify();
     }
 
-    #[cfg(test)]
-    pub(in crate::ui) fn history_space_focus(&self) -> Option<&FocusHandle> {
-        self.history.space_focus.as_ref()
-    }
-
     pub(in crate::ui) fn change_history_space(
         &mut self,
         space: Option<Scope>,

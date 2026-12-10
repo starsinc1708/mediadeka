@@ -155,12 +155,12 @@ impl MainView {
                 } else {
                     (crate::tr!("settings.disconnected"), Tone::Neutral)
                 };
-                group.child(presentation::state(
-                    "settings-genius-loading",
-                    message,
-                    tone,
-                    cx,
-                ))
+                let id = if busy {
+                    "settings-genius-loading"
+                } else {
+                    "settings-genius-status"
+                };
+                group.child(presentation::state(id, message, tone, cx))
             })
             .when_some(settings.connected, |group, connected| {
                 group.child(
