@@ -78,7 +78,9 @@ impl MainView {
                 .take(layout.quick_columns.saturating_sub(usize::from(wave.is_some())))
                 .peekable();
         let status = self.home.mix.status(cx);
+        let context = self.home_recommendation_context(visible, layout.short, cx);
         if recommendations.is_none()
+            && context.is_none()
             && wave.is_none()
             && candidates.peek().is_none()
             && status.is_none()
@@ -237,6 +239,7 @@ impl MainView {
                     .when(queue_count > 0 || open, |row| row.child(queue_control)),
             )
             .children(recommendations)
+            .children(context)
             .children(status);
         Some(group.child(layout.glass.paint(hero, Tone::Quiet)).when(has_collections, |group| {
             group

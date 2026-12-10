@@ -79,7 +79,6 @@ impl Drop for Job {
 
 impl MixUi {
     pub(super) fn clear(&mut self) {
-        self.reasons = None;
         if self.pending_radio_queue.take().is_some() {
             self.radio_notice = None;
         }
@@ -400,7 +399,7 @@ impl MainView {
         });
         let bar = self.player.read(cx);
         let revision = bar.queue_replacement_revision();
-        self.home.mix.reasons = (!mix.reasons.is_empty()).then(|| (bar.snapshot().queue_revision, mix.reasons));
+        self.home.mix.reasons = (!mix.reasons.is_empty()).then_some((revision, mix.reasons));
         self.home.mix.radio_notice = None;
         self.home
             .mix
