@@ -108,7 +108,7 @@ jobs:
           $vcpkg = Join-Path $env:RUNNER_TEMP 'mediadeka-vcpkg'
           git init $vcpkg
           if ($LASTEXITCODE -ne 0) { throw 'git init failed' }
-          git -C $vcpkg fetch --depth 1 https://github.com/microsoft/vcpkg.git $env:VCPKG_REVISION
+          git -C $vcpkg fetch https://github.com/microsoft/vcpkg.git $env:VCPKG_REVISION
           if ($LASTEXITCODE -ne 0) { throw 'Pinned dependency bootstrap fetch failed' }
           git -C $vcpkg checkout --detach FETCH_HEAD
           if ($LASTEXITCODE -ne 0 -or (git -C $vcpkg rev-parse HEAD) -ne $env:VCPKG_REVISION) {
