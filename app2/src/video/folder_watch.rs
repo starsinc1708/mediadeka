@@ -254,9 +254,12 @@ impl Folder {
             match watch.poll() {
                 Ok(WatchEvent::Quiet) => {}
                 Ok(WatchEvent::Changed(paths)) => {
-                    self.pending.extend(paths.into_iter().map(|(path, _)| path));
-                    self.due.get_or_insert(now + DEBOUNCE);
-                    if self.pending.len() > 4096 { full = true; }
+                    self.pending.extend(paths.into_iter().map(|(path, _)| path)
+                        .filter(|path| scan::accepts_change(&root, path)));
+                    if !self.pending.is_empty() {
+                        self.due.get_or_insert(now + DEBOUNCE);
+                        if self.pending.len() > 4096 { full = true; }
+                    }
                 }
                 Ok(WatchEvent::Overflow) => full = true,
                 Err(_) => { self.watch = None; full = true; }

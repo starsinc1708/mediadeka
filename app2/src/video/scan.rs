@@ -166,12 +166,7 @@ pub(crate) fn scan_selection(
     let coverage = changed.map(|paths| {
         let mut selected: Vec<PathBuf> = Vec::new();
         for path in paths {
-            if !path.starts_with(&root) || path.strip_prefix(&root).is_ok_and(|relative| {
-                relative.components().any(|part| {
-                    !matches!(part, std::path::Component::Normal(_))
-                        || part.as_os_str().to_string_lossy().starts_with('.')
-                })
-            }) {
+            if !accepts_change(&root, path) {
                 continue;
             }
             let scope = if is_poster(path) {
@@ -240,6 +235,15 @@ pub(crate) fn scan_selection(
 enum PendingPath {
     Changed(PathBuf),
     Observed(PathBuf),
+}
+
+pub(super) fn accepts_change(root: &Path, path: &Path) -> bool {
+    path.strip_prefix(root).is_ok_and(|relative| {
+        relative.components().all(|part| {
+            matches!(part, std::path::Component::Normal(_))
+                && !part.as_os_str().to_string_lossy().starts_with('.')
+        })
+    })
 }
 
 pub(crate) fn check_cancelled(cancelled: &AtomicBool) -> io::Result<()> {
