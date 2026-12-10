@@ -439,7 +439,6 @@ impl PlayerBar {
         )
     }
 
-    #[cfg(test)]
     pub(super) fn video_holds_audio(&self) -> bool {
         self.playback.video_holds_audio()
     }
