@@ -1,6 +1,12 @@
 use super::*;
-use std::fs;
+#[cfg(target_os = "linux")]
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Stdio,
+};
 
+#[cfg(target_os = "linux")]
 fn shell(script: &str) -> (tempfile::TempDir, Command) {
     let scratch = tempfile::tempdir().unwrap();
     let mut child = Command::new("/bin/sh");
@@ -41,6 +47,7 @@ fn bounded_progress_frame_rejects_malformed_and_oversized_output() {
     assert!(Response::new(1024).finish().is_err());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn worker_replies_only_after_exact_request_is_closed() {
     let (_scratch, mut child) = shell(
@@ -54,6 +61,7 @@ fn worker_replies_only_after_exact_request_is_closed() {
     assert_eq!(updates, [7]);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn revoked_lease_reaps_worker_without_publishing() {
     let (scratch, mut child) =
@@ -85,6 +93,7 @@ fn revoked_lease_reaps_worker_without_publishing() {
     assert!(!scratch.path().join("payload.part").exists());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_nonzero_process_exit_cannot_complete_even_with_done_frame() {
     let (_scratch, mut child) = shell("IFS= read -r line; printf 'P 10\\nD\\n'; exit 2");
@@ -98,6 +107,7 @@ fn a_nonzero_process_exit_cannot_complete_even_with_done_frame() {
     assert_eq!(updates, [10]);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn abrupt_owner_exit_releases_the_inherited_runner_only_after_child_death() {
     let dir = tempfile::tempdir().unwrap();
@@ -162,6 +172,7 @@ fn abrupt_owner_exit_releases_the_inherited_runner_only_after_child_death() {
     assert!(stopped, "helper still executing after owner loss");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "only run as the test-controlled parent process"]
 fn child_owner_fixture() {
