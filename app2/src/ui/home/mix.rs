@@ -313,7 +313,8 @@ impl MainView {
             return;
         };
         let active = FeedSource::active(home);
-        let sources = FeedSource::available(home);
+        let available = FeedSource::available(home);
+        let sources: Vec<_> = self.home_visible_sources(&available).into_iter().cloned().collect();
         let selected_space = self.home.space.clone();
         let scope = match &selected_space {
             super::HomeSpace::All => None,
@@ -369,11 +370,12 @@ impl MainView {
                         return;
                     }
                     view.home.mix.starting = None;
-                    let same_sources = view
-                        .state
-                        .home_view()
-                        .is_some_and(|(home, _)| FeedSource::available(home) == sources);
-                    if view.home.space != selected_space || !same_sources || view.player.read(cx).snapshot().queue_revision != before {
+                    let same_scope = view.home.space == selected_space
+                        && view.state.home_view().is_some_and(|(home, _)| {
+                            let available = FeedSource::available(home);
+                            view.home_visible_sources(&available).into_iter().eq(sources.iter())
+                        });
+                    if !same_scope || view.player.read(cx).snapshot().queue_revision != before {
                         view.home.mix.notice = Some(crate::tr!("home.mix-stale").into());
                     } else {
                         match result {
