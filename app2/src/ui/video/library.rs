@@ -1071,12 +1071,13 @@ impl MainView {
     fn video_detail_body(&self, detail: &VideoDetail, cx: &Context<Self>) -> Div {
         use crate::ui::components::content_state::empty_state;
         let (provider, profile) = self.video_scope();
+        let material = self.glass_controls(cx);
         let kind = if detail.kind == TitleKind::Movie {
             tr!("video.library.movie-kind")
         } else {
             tr!("video.library.series-kind")
         };
-        let empty = |id, label| empty_state(id, label, None, IconName::Video, cx);
+        let empty = |id: &'static str, label: &'static str| empty_state(id, label, None, IconName::Video, cx);
         let mut body = div()
             .flex()
             .flex_col()
@@ -1115,7 +1116,7 @@ impl MainView {
                         let name = target.filter(|target| target.local)
                             .and_then(|target| Path::new(target.locator).file_name()?.to_str())
                             .unwrap_or(&detail.name).to_owned();
-                        detail_video_row(index, name, target, progress_label(video.position_ms, video.duration_ms), cx)
+                        detail_video_row(index, name, target, progress_label(video.position_ms, video.duration_ms), material, cx)
                     }),
                 ))
             };
@@ -1135,6 +1136,7 @@ impl MainView {
                 .pt(px(space::SM))
                 .child(
                     div()
+                        .id(("video-detail-season-heading", season.number as usize))
                         .role(Role::Heading)
                         .aria_label(name.clone())
                         .text_size(px(text::SECTION_TITLE))
@@ -1153,7 +1155,7 @@ impl MainView {
                 } else {
                     trf!("video.library.episode-name", number = episode.number, name = episode.name)
                 };
-                season_block = season_block.child(detail_video_row(index, name, target, progress, cx));
+                season_block = season_block.child(detail_video_row(index, name, target, progress, material, cx));
                 index += 1;
             }
             body = body.child(season_block);
@@ -1429,7 +1431,8 @@ fn detail_target<'a>(locator: Option<&'a str>, provider: &str, profile: &str) ->
 }
 
 fn detail_video_row(
-    index: usize, label: String, target: Option<DetailTarget<'_>>, progress: String, cx: &Context<MainView>,
+    index: usize, label: String, target: Option<DetailTarget<'_>>, progress: String,
+    material: crate::ui::components::glass_control::Material, cx: &Context<MainView>,
 ) -> AnyElement {
     use crate::ui::design_system::controls::{ControlState, ControlVariant};
     let status = target.map_or(tr!("video.library.detail-no-source"), |target| target.source);
@@ -1438,7 +1441,7 @@ fn detail_video_row(
     let row = if let Some(target) = target {
         let locator = target.locator.to_owned();
         ControlVariant::SecondaryButton
-            .paint(button(id, label.clone(), 80 + index as isize), cx.glass_controls(cx), ControlState::default())
+            .paint(button(id, label.clone(), 80 + index as isize), material, ControlState::default())
             .aria_description(status.clone())
             .on_activate(cx.listener(move |view, _, window, cx| view.play_video_locator(&locator, window, cx)))
     } else {
