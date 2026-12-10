@@ -240,9 +240,10 @@ impl Driver {
                 }
                 Ok(outgoing.is_some())
             }
-            Some(Prepared::Crossfade { incoming, .. }) if matches!(incoming.stage, Stage::Mixing { .. }) => {
-                self.promote_crossfade()?;
-                Ok(true)
+            Some(Prepared::Crossfade { incoming, .. })
+                if matches!(incoming.stage, Stage::Mixing { .. }) =>
+            {
+                self.promote_crossfade()
             }
             _ => Ok(false),
         }
@@ -435,22 +436,25 @@ impl Driver {
         Ok(())
     }
 
-    fn promote_crossfade(&mut self) -> Result<(), String> {
+    fn promote_crossfade(&mut self) -> Result<bool, String> {
         let Some(handoff) = self.outgoing_handoff() else {
-            return Ok(());
+            return Ok(false);
         };
         let Some(Prepared::Crossfade { incoming, source }) = self.transition.prepared.take() else {
-            return Ok(());
+            return Ok(false);
         };
         if let Err(error) = incoming.mpv.set_blend_gain(1.) {
             if let Some(mpv) = &self.mpv {
                 let _ = mpv.set_blend_gain(1.);
             }
-            return Err(error);
+            self.transition.attempted = true;
+            self.frame.error = Some(error);
+            return Ok(false);
         }
         self.mpv = Some(incoming.mpv);
         self.promote(incoming.file, source, handoff);
-        self.file_event(Event::Restarted)
+        self.file_event(Event::Restarted)?;
+        Ok(true)
     }
 
     fn outgoing_handoff(&mut self) -> Option<TransitionHandoff> {
