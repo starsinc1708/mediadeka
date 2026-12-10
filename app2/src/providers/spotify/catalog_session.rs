@@ -26,7 +26,7 @@ const MAX_PREFETCH: usize = 1;
 pub(crate) struct Binding {
     directory: PathBuf,
     profile: String,
-    revision: String,
+    revision: [u8; 32],
     validate: Box<dyn Fn() -> Option<bool> + Send + Sync>,
 }
 
@@ -34,7 +34,7 @@ impl Binding {
     pub(crate) fn new(
         directory: PathBuf,
         profile: String,
-        revision: String,
+        revision: [u8; 32],
         validate: impl Fn() -> Option<bool> + Send + Sync + 'static,
     ) -> Self {
         Self {
@@ -283,10 +283,7 @@ pub(super) fn run<T>(
                     return Err(obsolete());
                 }
                 let slot = engine.slot(binding, client_id)?;
-                if let Err(e) = binding.current() {
-                    engine.retire(&slot);
-                    return Err(e);
-                }
+                check_slot_current(&engine, &slot, cancelled).await?;
                 Some(slot)
             } else {
                 None
@@ -312,11 +309,8 @@ pub(super) fn run<T>(
             };
             let result = super::librespot::interruptible_read(read, cancelled).await.and_then(|r| r);
             read_phase.finish(category(&result));
-            if let Some(slot) = &slot
-                && let Err(e) = slot.binding.current()
-            {
-                engine.retire(slot);
-                return Err(e);
+            if let Some(slot) = &slot {
+                check_slot_current(&engine, slot, cancelled).await?;
             }
             check_cancelled(cancelled).inspect_err(|_| {
                 if result.is_ok() {
@@ -332,6 +326,24 @@ pub(super) fn run<T>(
         trace.operation_result(0, category(&result));
     }
     result
+}
+
+async fn check_slot_current(
+    engine: &Engine,
+    slot: &Arc<flight::Slot>,
+    cancelled: &AtomicBool,
+) -> Result<(), ProviderError> {
+    let binding = slot.binding.clone();
+    let current = interruptible(
+        tokio::task::spawn_blocking(move || binding.current()),
+        Some(cancelled),
+    )
+    .await?
+    .map_err(|_| unavailable())?;
+    if current.is_err() {
+        engine.retire(slot);
+    }
+    current
 }
 
 fn category<T>(result: &Result<T, ProviderError>) -> Option<&'static str> {

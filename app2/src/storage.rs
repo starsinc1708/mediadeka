@@ -811,7 +811,7 @@ impl Store {
                 crate::providers::SpotifyCatalogBinding::new(
                     self.directory().to_path_buf(),
                     account.profile.id.clone(),
-                    account.credential_ref.clone(),
+                    account.catalog_access_digest(),
                     move || store.account_binding_is_current(&account).ok(),
                 ),
             ));
