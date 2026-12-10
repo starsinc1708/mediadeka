@@ -22,6 +22,7 @@ const DAY: i64 = 86_400;
 const RECENT_WINDOW_DAYS: i64 = 30;
 const RECENT_CANDIDATES: usize = 96;
 const REPEAT_CANDIDATES: usize = 96;
+const FORGOTTEN_CANDIDATES: usize = 96;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Space {
@@ -34,22 +35,26 @@ pub(crate) enum Category {
     Daily,
     RecentlyAdded,
     OnRepeat,
+    ForgottenFavorites,
 }
 
 impl Category {
-    pub(crate) const ALL: [Self; 3] = [Self::Daily, Self::RecentlyAdded, Self::OnRepeat];
+    pub(crate) const ALL: [Self; 4] = [
+        Self::Daily, Self::RecentlyAdded, Self::OnRepeat, Self::ForgottenFavorites,
+    ];
 
     pub(crate) fn index(self) -> usize {
         match self {
             Self::Daily => 0,
             Self::RecentlyAdded => 1,
             Self::OnRepeat => 2,
+            Self::ForgottenFavorites => 3,
         }
     }
 
     pub(crate) fn today(self) -> i64 {
         match self {
-            Self::OnRepeat => chrono::Local::now().date_naive()
+            Self::OnRepeat | Self::ForgottenFavorites => chrono::Local::now().date_naive()
                 .signed_duration_since(chrono::DateTime::UNIX_EPOCH.date_naive()).num_days(),
             Self::Daily | Self::RecentlyAdded => today(),
         }
@@ -82,6 +87,8 @@ impl Key {
             (Category::RecentlyAdded, Space::Local, _) => "local-recently-added",
             (Category::OnRepeat, Space::All, _) => "all-on-repeat",
             (Category::OnRepeat, Space::Local, _) => "local-on-repeat",
+            (Category::ForgottenFavorites, Space::All, _) => "all-forgotten-favorites",
+            (Category::ForgottenFavorites, Space::Local, _) => "local-forgotten-favorites",
         }
     }
 }
@@ -92,6 +99,8 @@ pub(crate) struct DailyTrack {
     pub(crate) reasons: Vec<Basis>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) repeat_plays: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) last_played: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -127,6 +136,9 @@ pub(crate) fn available_tracks(
     let repeat_candidates = (category == Category::OnRepeat)
         .then(|| repeat_candidates(store, day))
         .transpose()?;
+    let forgotten_candidates = (category == Category::ForgottenFavorites)
+        .then(|| forgotten_candidates(store, day))
+        .transpose()?;
     let mut available = Vec::with_capacity(tracks.len());
     for track in tracks {
         if cancelled.load(Ordering::Acquire) {
@@ -141,6 +153,17 @@ pub(crate) fn available_tracks(
             && !candidates.iter().any(|(_, _, fresh, plays)| {
                 fresh.id == track.entry.track.id
                     && track.repeat_plays.is_some_and(|cached| cached >= 2 && *plays >= cached)
+                    && fresh.duration == track.entry.track.duration
+            })
+        {
+            continue;
+        }
+        if let Some(candidates) = &forgotten_candidates
+            && !candidates.iter().any(|(_, _, fresh, date)| {
+                fresh.id == track.entry.track.id
+                    && track.last_played.as_deref()
+                        .and_then(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok())
+                        == Some(*date)
                     && fresh.duration == track.entry.track.duration
             })
         {
@@ -173,10 +196,11 @@ pub(crate) fn generate(
                 Access::Live,
                 cancelled,
             )?;
-            picks.into_iter().map(|pick| DailyTrack { entry: pick.entry, reasons: pick.reasons, repeat_plays: None }).collect()
+            picks.into_iter().map(|pick| DailyTrack { entry: pick.entry, reasons: pick.reasons, repeat_plays: None, last_played: None }).collect()
         }
         Category::RecentlyAdded => recently_added(store, day, cancelled)?,
         Category::OnRepeat => on_repeat(store, day, cancelled)?,
+        Category::ForgottenFavorites => forgotten_favorites(store, day, cancelled)?,
     };
     if cancelled.load(Ordering::Acquire) || key.category.today() != day || tracks.is_empty() {
         return Ok(None);
@@ -244,6 +268,7 @@ fn recently_added(store: &Store, day: i64, cancelled: &AtomicBool) -> Result<Vec
                 index, track, recommendations: Vec::new() },
             reasons: vec![Basis::LocalLibrary],
             repeat_plays: None,
+            last_played: None,
         });
         if tracks.len() == MIX_LENGTH {
             break;
@@ -276,6 +301,40 @@ fn on_repeat(store: &Store, day: i64, cancelled: &AtomicBool) -> Result<Vec<Dail
                 index, track, recommendations: Vec::new() },
             reasons: vec![Basis::LocalLibrary],
             repeat_plays: Some(plays),
+            last_played: None,
+        });
+        if tracks.len() == MIX_LENGTH {
+            break;
+        }
+    }
+    Ok(tracks)
+}
+
+fn forgotten_candidates(
+    store: &Store,
+    day: i64,
+) -> Result<Vec<(i64, usize, crate::playlist::PlaylistTrack, chrono::NaiveDate)>, StoreError> {
+    let date = chrono::DateTime::from_timestamp(day * DAY, 0)
+        .map(|date| date.date_naive())
+        .ok_or(StoreError::InvalidData)?;
+    store.forgotten_local_candidates(date, FORGOTTEN_CANDIDATES)
+}
+
+fn forgotten_favorites(store: &Store, day: i64, cancelled: &AtomicBool) -> Result<Vec<DailyTrack>, StoreError> {
+    let mut tracks = Vec::new();
+    for (playlist, index, track, date) in forgotten_candidates(store, day)? {
+        if cancelled.load(Ordering::Acquire) {
+            return Ok(Vec::new());
+        }
+        if !Path::new(&track.id).is_file() {
+            continue;
+        }
+        tracks.push(DailyTrack {
+            entry: QueueEntry { playlist: PlaylistKey::Local(playlist), playlist_revision: None,
+                index, track, recommendations: Vec::new() },
+            reasons: vec![Basis::Taste(super::taste::Reason::LikedRecording), Basis::LocalLibrary],
+            repeat_plays: None,
+            last_played: Some(date.to_string()),
         });
         if tracks.len() == MIX_LENGTH {
             break;

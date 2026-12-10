@@ -437,17 +437,7 @@ impl Store {
             FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
             ListeningTimeSum,
         )?;
-        connection.create_scalar_function(
-            "local_file_recording",
-            1,
-            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
-            |context| {
-                let locator: String = context.get(0)?;
-                let digest = local_file_digest(std::path::Path::new(&locator));
-                serde_json::to_string(&("local", "", digest, "", ""))
-                    .map_err(|error| rusqlite::Error::UserFunctionError(Box::new(error)))
-            },
-        )?;
+        register_local_recording_key(&connection)?;
         let mut statement = connection.prepare(
             "WITH per_play AS MATERIALIZED (
                  SELECT play.recording, day.play_id,
@@ -491,6 +481,105 @@ impl Store {
         }
         Ok(tracks)
     }
+}
+
+impl Store {
+    pub(crate) fn forgotten_local_candidates(
+        &self,
+        today: NaiveDate,
+        limit: usize,
+    ) -> Result<Vec<(i64, usize, PlaylistTrack, NaiveDate)>> {
+        let oldest = today.checked_sub_days(Days::new(365)).ok_or(StoreError::InvalidData)?;
+        let recent = today.checked_sub_days(Days::new(89)).ok_or(StoreError::InvalidData)?;
+        let recent_start = recent.and_hms_opt(0, 0, 0)
+            .and_then(|date| date.and_local_timezone(chrono::Local).earliest())
+            .ok_or(StoreError::InvalidData)?
+            .timestamp();
+        let connection = self.connect()?;
+        connection.create_aggregate_function(
+            "listening_time_sum",
+            1,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            ListeningTimeSum,
+        )?;
+        register_local_recording_key(&connection)?;
+        let mut statement = connection.prepare(
+            "WITH local_days AS MATERIALIZED (
+                 SELECT play.recording, day.play_id, day.day, day.listened_ms
+                 FROM listening_stats_day day JOIN listening_stats_play play USING (play_id)
+                 WHERE day.day BETWEEN ?1 AND ?2 AND play.transport_provider = ''
+                   AND play.metadata_provider = ''
+                   AND CASE WHEN json_valid(play.recording)
+                       THEN json_extract(play.recording, '$[0]') = 'local' ELSE 0 END
+             ), recent_starts AS MATERIALIZED (
+                 SELECT DISTINCT json_extract(track, '$.media.File') AS path
+                 FROM listening_history
+                 WHERE started >= ?4 AND json_type(track, '$.media.File') = 'text'
+             ), liked AS MATERIALIZED (
+                 SELECT track_id AS path FROM favorite_track WHERE kind = 'local'
+                 UNION
+                 SELECT json_extract(identity, '$.id') FROM liked_local_record
+                 WHERE json_type(identity, '$.provider') = 'null'
+                   AND json_type(identity, '$.profile') = 'null'
+             ), hidden AS MATERIALIZED (
+                 SELECT json_extract(identity, '$.id') AS path FROM recommendation_reaction
+                 WHERE reaction = 'hide' AND json_type(identity, '$.provider') = 'null'
+                   AND json_type(identity, '$.profile') = 'null'
+             ), files AS MATERIALIZED (
+                 SELECT track.path, track.title, track.artist, track.album, track.duration,
+                        track.added, track.playlist_id, track.ordinal,
+                        local_file_recording(track.path) AS recording
+                 FROM local_playlist_track track JOIN liked ON liked.path = track.path
+                 WHERE track.duration > 0
+                   AND NOT EXISTS (SELECT 1 FROM hidden WHERE hidden.path = track.path)
+                   AND NOT EXISTS (SELECT 1 FROM recent_starts WHERE recent_starts.path = track.path)
+                   AND NOT EXISTS (
+                     SELECT 1 FROM local_playlist_track prior
+                     WHERE prior.path = track.path AND
+                           (prior.added, prior.playlist_id, prior.ordinal) <
+                           (track.added, track.playlist_id, track.ordinal)
+                 )
+             ), sufficient AS (
+                 SELECT files.recording, local_days.play_id
+                 FROM files JOIN local_days USING (recording)
+                 WHERE local_days.day < ?3
+                 GROUP BY files.recording, local_days.play_id
+                 HAVING listening_time_sum(local_days.listened_ms) >= MAX(files.duration) * 500
+             ), last_seen AS (
+                 SELECT recording, MAX(day) AS last_day
+                 FROM local_days GROUP BY recording HAVING MAX(day) < ?3
+             )
+             SELECT path, title, artist, album, duration, added, playlist_id, ordinal, last_day
+             FROM files JOIN last_seen USING (recording)
+             WHERE EXISTS (SELECT 1 FROM sufficient WHERE sufficient.recording = files.recording)
+               AND EXISTS (SELECT 1 FROM local_days WHERE day >= ?3)
+             ORDER BY last_day DESC, path LIMIT ?5",
+        )?;
+        let mut rows = statement.query(params![oldest.num_days_from_ce(), today.num_days_from_ce(),
+            recent.num_days_from_ce(), recent_start, limit])?;
+        let mut tracks = Vec::new();
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            let last_seen = NaiveDate::from_num_days_from_ce_opt(row.get(8)?).ok_or(StoreError::InvalidData)?;
+            tracks.push((row.get(6)?, row.get(7)?, super::playlists::file_track_with_path(row, path)?, last_seen));
+        }
+        Ok(tracks)
+    }
+}
+
+fn register_local_recording_key(connection: &rusqlite::Connection) -> Result<()> {
+    connection.create_scalar_function(
+        "local_file_recording",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |context| {
+            let locator: String = context.get(0)?;
+            let digest = local_file_digest(std::path::Path::new(&locator));
+            serde_json::to_string(&("local", "", digest, "", ""))
+                .map_err(|error| rusqlite::Error::UserFunctionError(Box::new(error)))
+        },
+    )?;
+    Ok(())
 }
 
 fn local_file_digest(path: &std::path::Path) -> String {
