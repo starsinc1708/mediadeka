@@ -158,6 +158,7 @@ fn check_spotify_unlike(test: &str, retry_after: u64, retry_expected: bool) {
                             recording: Some(recording),
                             liked: false,
                             explicit_match: false,
+                            resume: None,
                         },
                         window,
                         cx,

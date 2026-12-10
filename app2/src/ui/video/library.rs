@@ -1546,8 +1546,9 @@ impl MainView {
     }
 }
 
-fn local_empty_state(offer_add_folder: bool) -> Div {
+fn local_empty_state(offer_add_folder: bool) -> Stateful<Div> {
     div()
+        .id("video-local-empty")
         .role(Role::Status)
         .flex()
         .flex_col()
@@ -1681,6 +1682,7 @@ fn detail_video_row(
                 .gap(px(space::XS))
                 .child(
                     div()
+                        .id("video-detail-row-title")
                         .when(kind == TitleKind::Series, |title| title.line_clamp(2).text_ellipsis())
                         .when(kind == TitleKind::Movie, |title| title.truncate())
                         .tooltip(guise::tooltip(label.clone()))
@@ -1697,6 +1699,7 @@ fn detail_video_row(
                 .when_some(folder, |column, path| {
                     column.child(
                         div()
+                            .id("video-detail-row-path")
                             .truncate()
                             .text_size(px(text::CAPTION))
                             .text_color(secondary())

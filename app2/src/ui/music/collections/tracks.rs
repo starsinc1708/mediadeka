@@ -458,10 +458,8 @@ impl MainView {
         window: &Window,
     ) -> Option<(gpui::Point<gpui::Pixels>, f32)> {
         let (row, _) = self.library_track_geometry_for_capture(0, window)?;
-        let duration = self
-            .tracks_table_geometry(self.adaptive_content(window).width)
-            .columns
-            .duration;
+        let width = self.adaptive_content(window).width;
+        let duration = self.tracks_table_geometry(width).columns.duration;
         Some((
             gpui::point(
                 row.right() - px(ROW_INSET + track_action_width(width) + duration + 3.),

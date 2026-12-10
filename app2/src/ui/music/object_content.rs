@@ -595,8 +595,10 @@ impl MainView {
         let provider = page.reference.provider;
         let controls = self.glass_controls(cx);
         let short_release = page.reference.kind == ObjectKind::Album
-            && detail_style::ReleasePresentation::for_page(Some(page))
-                != detail_style::ReleasePresentation::Album;
+            && matches!(
+                detail.confirmed_release_presentation(),
+                Some(detail_style::ReleasePresentation::Single | detail_style::ReleasePresentation::Ep)
+            );
         let discography = self.music.artist_discography.as_ref().filter(|artist| {
             short_release
                 && artist.profile == data.profile

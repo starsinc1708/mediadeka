@@ -438,6 +438,7 @@ impl PlayerBar {
                     .child(div().flex_none().text_color(secondary()).child(field))
                     .child(
                         div()
+                            .id(field)
                             .min_w_0()
                             .truncate()
                             .tooltip(guise::tooltip(value.clone()))

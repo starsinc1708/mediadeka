@@ -1,6 +1,6 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use gpui::{App, AppContext as _, Context, Window};
+use gpui::{App, Context, Window};
 use guise::IconName;
 
 use crate::{

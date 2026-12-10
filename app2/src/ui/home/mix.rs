@@ -319,7 +319,7 @@ impl MainView {
         };
         let activity = active_label.or(radio_notice).map(|label| {
             div().flex().flex_wrap().items_center().gap(px(8.))
-                .child(div().role(Role::Status).text_size(px(12.)).text_color(secondary())
+                .child(div().id("home-wave-activity-status").role(Role::Status).text_size(px(12.)).text_color(secondary())
                     .child(label.to_owned()))
                 .when(radio && !queue_open, |status| {
                     status.child(ControlVariant::TextAction.text_button(

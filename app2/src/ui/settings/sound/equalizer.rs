@@ -1049,6 +1049,7 @@ mod tests {
 
     fn editor_with(cx: &mut App, preamp: &str, rows: &[[&str; 3]]) -> EqEditor {
         EqEditor {
+            heading: cx.focus_handle(),
             name: cx.new(TextInput::new),
             preamp: cx.new(|cx| TextInput::new(cx).value(preamp)),
             bands: rows
@@ -1061,6 +1062,9 @@ mod tests {
             active: rows.len(),
             selected: None,
             drag: super::eq_plot::BandDrag::default(),
+            preview: Default::default(),
+            preview_dirty: true.into(),
+            preview_valid: false.into(),
             import: None,
         }
     }

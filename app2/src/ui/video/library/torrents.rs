@@ -74,9 +74,9 @@ impl MainView {
                 .child(tr!("video.library.back")).on_activate(cx.listener(move |view, _, _, cx|
                     view.read_torrent_page(parent.clone(), None, cx))));
         }
-        if shelf.pending.is_some() { block = block.child(div().role(Role::Status).child(tr!("video.library.loading"))); }
+        if shelf.pending.is_some() { block = block.child(div().id("video-torrserver-loading").role(Role::Status).child(tr!("video.library.loading"))); }
         if let Some(error) = &shelf.error {
-            block = block.child(div().role(Role::Status).text_color(rgb(tokens::ERROR)).child(error.clone()));
+            block = block.child(div().id("video-torrserver-error").role(Role::Status).text_color(rgb(tokens::ERROR)).child(error.clone()));
         }
         if let Some(data) = &shelf.data {
             if data.rows.is_empty() { block = block.child(tr!("video.library.empty")); }

@@ -636,16 +636,7 @@ impl MainView {
             .min(px(420.))
             .max(px(72.));
         let mut list = div()
-            .id("workspace-search-palette")
-            .accessibility_id("workspace-search-palette")
-            .role(Role::ListBox)
-            .aria_label(crate::tr!("search.categories"))
-            .aria_size_of_set(total)
-            .track_focus(&search.suggestions_focus)
-            .tab_stop(false)
-            .track_scroll(&palette.scroll)
             .max_h(max_height)
-            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap(px(1.));
@@ -657,7 +648,7 @@ impl MainView {
             if group != Some(item.group) {
                 group = Some(item.group);
                 headings += 1;
-                list = list.child(div().id(("search-palette-group", item.group)).role(Role::Heading).aria_label(item.group).flex_none()
+                list = list.child(div().id(("search-palette-group", headings)).role(Role::Heading).aria_label(item.group).flex_none()
                     .px(px(space::SM)).pt(px(space::XS)).pb(px(2.))
                     .text_size(px(text::CAPTION)).text_color(secondary()).child(item.group));
             }
@@ -724,7 +715,16 @@ impl MainView {
                 scroll.scroll_to_item(child);
                 window.request_animation_frame();
             }
-        });
+        })
+            .id("workspace-search-palette")
+            .accessibility_id("workspace-search-palette")
+            .role(Role::ListBox)
+            .aria_label(crate::tr!("search.categories"))
+            .aria_size_of_set(total)
+            .track_focus(&search.suggestions_focus)
+            .tab_stop(false)
+            .track_scroll(&palette.scroll)
+            .overflow_y_scroll();
         let (status, accessible_status) = live.unwrap_or_else(|| {
             let hint = crate::tr!("search.palette-hint").to_owned();
             (hint.clone(), hint)
@@ -733,7 +733,7 @@ impl MainView {
             .accessibility_id("workspace-search-palette-panel").role(Role::Group)
             .absolute().top(relative(1.)).left_0().right_0().mt(px(space::XS))
             .min_w(px(min_width)).p(px(space::XS)).occlude().border_1().rounded(px(radius::POPOVER))
-            .on_mouse_down_out(cx.listener(|view, event, _, cx| {
+            .on_mouse_down_out(cx.listener(|view, event: &gpui::MouseDownEvent, _, cx| {
                 if !view.workspace.search.editor_bounds.get().contains(&event.position) {
                     view.close_palette_without_focus(cx);
                 }

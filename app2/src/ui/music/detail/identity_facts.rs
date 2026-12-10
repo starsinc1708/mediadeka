@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use gpui::{Div, FontWeight, Role, div, prelude::*, px};
+use gpui::{Div, FontWeight, Role, Stateful, div, prelude::*, px};
 
 use crate::{
     music::{CATALOG_PAGE_EVIDENCE, ConfirmedLink, ScopedPage, links::public_link,
@@ -11,7 +11,7 @@ use crate::{
 
 use super::detail_style::Ink;
 
-pub(super) fn section(data: &ScopedPage, links: &[ConfirmedLink], ink: Ink) -> Option<Div> {
+pub(super) fn section(data: &ScopedPage, links: &[ConfirmedLink], ink: Ink) -> Option<Stateful<Div>> {
     let evidence = page_identity_evidence(data.page.as_ref(), data.profile.as_deref());
     let mut rows = evidence.iter().filter_map(|entry| {
         let label = match entry.scheme {
@@ -61,7 +61,7 @@ pub(super) fn section(data: &ScopedPage, links: &[ConfirmedLink], ink: Ink) -> O
         .children(linked))
 }
 
-fn confirmed_evidence(links: &[ConfirmedLink], ink: Ink) -> Option<Div> {
+fn confirmed_evidence(links: &[ConfirmedLink], ink: Ink) -> Option<Stateful<Div>> {
     let mut seen = BTreeSet::new();
     let mut rows = links.iter().filter_map(|link| {
         let reason = link.evidence.trim();

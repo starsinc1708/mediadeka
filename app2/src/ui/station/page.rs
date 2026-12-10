@@ -1,7 +1,7 @@
 #[cfg(feature = "capture")]
 use gpui::Window;
 use gpui::{AnyElement, Context, IntoElement, Role, div, prelude::*, px};
-use guise::{Button, Variant};
+use guise::Variant;
 
 use crate::{playback::Status, providers::ProviderId};
 
@@ -247,7 +247,7 @@ impl MainView {
                     .role(Role::Group)
                     .aria_label(crate::tr!("station.current-track"))
                     .flex().min_w_0().items_center().gap(px(space::SM))
-                    .child(fluid_cover(artwork, Some(Seed::track(&entry.track)), 40., radius::THUMB))
+                    .child(fluid_cover(artwork, Seed::track(&entry.track), 40., radius::THUMB))
                     .child(div().flex().flex_1().min_w_0().flex_col().gap(px(space::XS))
                         .child(div().text_size(px(text::CAPTION)).text_color(secondary())
                             .child(crate::tr!("station.current-track")))

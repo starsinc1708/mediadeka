@@ -21,7 +21,7 @@ impl Command {
             Self::Queue(..) | Self::LibraryQueue { .. } | Self::ObjectAppend => Group::Queue,
             Self::Back | Self::Navigate(_) | Self::ToggleMusicPlatformSearch => Group::Navigate,
             Self::LibraryPlaylists
-            | Self::AddToPlaylist(_)
+            | Self::AddToPlaylist { .. }
             | Self::SetLocalMembership { .. }
             | Self::LibraryLikeDestinations
             | Self::LikeChoice { .. }

@@ -875,7 +875,7 @@ impl MainView {
                             let candidate = candidate.clone();
                             row_style
                                 .cover_play_button(
-                                    format!("{}-play", scoped_candidate_id(candidate)),
+                                    format!("{}-play", scoped_candidate_id(&candidate)),
                                     crate::trf!("queue.play-title", title = page.title),
                                     FIRST_RESULT_TAB_INDEX + order as isize,
                                     SEARCH_COVER,

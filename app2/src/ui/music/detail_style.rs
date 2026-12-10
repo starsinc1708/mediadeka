@@ -291,8 +291,7 @@ pub(in crate::ui) fn catalog_artwork_frame(
                     .bg(linear_gradient(
                         160.,
                         linear_color_stop(accent.alpha(0.11 * light), 0.),
-                        linear_color_stop(accent.alpha(0.03 * light), 0.60),
-                        linear_color_stop(accent.alpha(0.), 1.),
+                        linear_color_stop(accent.alpha(0.), 0.83),
                     )),
             )
         })

@@ -358,7 +358,7 @@ impl MainView {
         cx.notify();
     }
 
-    fn watch_listening_window(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn watch_listening_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.listening.native_bounds = Some(cx.observe_window_bounds(window, |view, window, cx| {
             let Some(session) = view.listening.session.as_ref() else { return };
             if window.is_fullscreen() {

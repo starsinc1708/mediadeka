@@ -358,7 +358,17 @@ impl MenuLayout {
         label: &'static str,
         material: Material,
     ) -> Stateful<Div> {
-        let panel = div()
+        self.frame_from(div(), id, label, material)
+    }
+
+    fn frame_from(
+        self,
+        panel: Div,
+        id: &'static str,
+        label: &'static str,
+        material: Material,
+    ) -> Stateful<Div> {
+        let panel = panel
             .id(id)
             .accessibility_id(id)
             .role(Role::Menu)
@@ -1117,17 +1127,14 @@ impl Select {
                 let menu_motion = MenuMotion::from(motion).sampled(self.motion_sample);
                 #[cfg(not(feature = "capture"))]
                 let menu_motion = MenuMotion::from(motion);
-                let panel = layout
-                    .frame(label.menu, label.label, material)
-                    .track_focus(&self.menu)
-                    .when_some(self.sidebar_scroll.clone(), |panel, scroll| {
+                let panel = div().when_some(self.sidebar_scroll.clone(), |panel, scroll| {
                         let cursor = cursor.min(count - 1);
                         let child = cursor + choices[..=cursor]
                             .iter()
                             .filter(|choice| choice.separator_before)
                             .count();
                         let bounds = layout.geometry(anchor, align_end, (count, rules));
-                        panel.track_scroll(&scroll.handle).on_children_prepainted(
+                        panel.on_children_prepainted(
                             move |_, window, _| {
                                 let target = Some((child, bounds));
                                 if scroll.revealed.replace(target) != target {
@@ -1136,6 +1143,12 @@ impl Select {
                                 }
                             },
                         )
+                    });
+                let panel = layout
+                    .frame_from(panel, label.menu, label.label, material)
+                    .track_focus(&self.menu)
+                    .when_some(self.sidebar_scroll.as_ref(), |panel, scroll| {
+                        panel.track_scroll(&scroll.handle)
                     })
                     .on_action(cx.listener(move |view, _: &Escape, window, cx| {
                         state(view).close(window, cx);
