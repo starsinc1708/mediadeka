@@ -1,4 +1,4 @@
-use crate::{localization, tr};
+use crate::{localization, tr, trf};
 
 use gpui::{Context, Div, Entity, FocusHandle, Role, Window, div, prelude::*, px};
 use guise::{Button, Size, TextInput};
@@ -22,6 +22,7 @@ pub(super) enum Edit {
     Create,
     Update(i64),
     Delete(i64),
+    Freeze,
 }
 
 pub(super) struct Editor {
@@ -36,6 +37,7 @@ pub(super) struct Editor {
     pub(super) create_focus: FocusHandle,
     edit_focus: FocusHandle,
     delete_focus: FocusHandle,
+    freeze_focus: FocusHandle,
     cancel_focus: FocusHandle,
 }
 
@@ -67,6 +69,7 @@ impl Editor {
             create_focus: cx.focus_handle(),
             edit_focus: cx.focus_handle(),
             delete_focus: cx.focus_handle(),
+            freeze_focus: cx.focus_handle(),
             cancel_focus: cx.focus_handle(),
         }
     }
@@ -100,6 +103,7 @@ impl Editor {
             Edit::Create => &self.create_focus,
             Edit::Update(_) => &self.edit_focus,
             Edit::Delete(_) => &self.delete_focus,
+            Edit::Freeze => &self.freeze_focus,
         }
     }
 }
@@ -238,7 +242,12 @@ impl MainView {
         if self.smart_playlist_saving() {
             return;
         }
+        if edit == Edit::Freeze && self.smart_freeze_snapshot().is_none() {
+            return;
+        }
         let ui = &mut self.smart_playlists;
+        ui.freeze_read = None;
+        ui.freeze_draft = None;
         let editor = &mut ui.editor;
         editor.reset();
         editor.edit = Some(edit);
@@ -264,6 +273,9 @@ impl MainView {
                 field.set_text(editor.rules.artist.as_deref().unwrap_or_default(), cx);
             });
         }
+        if edit == Edit::Freeze {
+            self.prepare_smart_freeze(cx);
+        }
         cx.notify();
     }
 
@@ -273,6 +285,8 @@ impl MainView {
             window.focus(editor.return_focus(edit), cx);
         }
         editor.reset();
+        self.smart_playlists.freeze_read = None;
+        self.smart_playlists.freeze_draft = None;
         self.smart_playlists.issue = None;
         cx.notify();
     }
@@ -286,6 +300,10 @@ impl MainView {
             return;
         };
         let name = editor.name.read(cx).text();
+        if edit == Edit::Freeze {
+            self.write_smart_freeze(name, window, cx);
+            return;
+        }
         let mut rules = editor.rules.clone();
         let artist = editor.artist.read(cx).text();
         rules.artist = (!artist.trim().is_empty()).then_some(artist);
@@ -355,6 +373,20 @@ impl MainView {
                         view.start_smart_editor(Edit::Delete(id), window, cx);
                     })),
             )
+            .child(
+                ControlVariant::TextAction
+                    .text_button(
+                        Button::new("smart-playlist-freeze", tr!("smart-playlist.freeze"))
+                            .size(Size::Xs)
+                            .tab_order(32)
+                            .track_focus(&editor.freeze_focus)
+                            .disabled(disabled || self.smart_freeze_snapshot().is_none()),
+                        controls,
+                    )
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.start_smart_editor(Edit::Freeze, window, cx);
+                    })),
+            )
     }
 
     pub(super) fn smart_editor(
@@ -365,9 +397,20 @@ impl MainView {
         let editor = &self.smart_playlists.editor;
         let edit = editor.edit?;
         let busy = self.smart_playlist_saving();
+        let freezing = edit == Edit::Freeze;
+        let can_freeze = self
+            .smart_playlists
+            .freeze_draft
+            .as_ref()
+            .is_some_and(|draft| !draft.files.is_empty())
+            && !self.playlist.is_saving();
         let (title, action) = match edit {
             Edit::Create => (tr!("smart-playlist.new"), tr!("playlist.create-button")),
             Edit::Update(_) => (tr!("smart-playlist.rules"), tr!("smart-playlist.save")),
+            Edit::Freeze => (
+                tr!("smart-playlist.freeze-title"),
+                tr!("smart-playlist.freeze-save"),
+            ),
             Edit::Delete(_) => (
                 tr!("smart-playlist.delete-question"),
                 tr!("smart-playlist.delete"),
@@ -391,7 +434,40 @@ impl MainView {
                     cx.stop_propagation();
                 }))
                 .child(heading("smart-playlist-form-title", title).text_size(px(16.)))
-                .when(!matches!(edit, Edit::Delete(_)), |form| {
+                .when(freezing, |form| {
+                    let draft = self.smart_playlists.freeze_draft.as_ref();
+                    let number = |count: usize| localization::active().integer(count as u64);
+                    form.child(field(
+                        "smart-playlist-freeze-name-field",
+                        tr!("playlist.column.title"),
+                        editor.name.clone(),
+                    ))
+                    .child(super::status(
+                        "smart-playlist-freeze-help",
+                        tr!("smart-playlist.freeze-help"),
+                    ))
+                    .when(self.smart_playlists.freeze_read.is_some(), |form| {
+                        form.child(super::status(
+                            "smart-playlist-freeze-loading",
+                            tr!("smart-playlist.freeze-loading"),
+                        ))
+                    })
+                    .when_some(draft, |form, draft| {
+                        form.child(super::status(
+                            "smart-playlist-freeze-count",
+                            if draft.files.is_empty() {
+                                tr!("smart-playlist.freeze-empty").to_owned()
+                            } else {
+                                trf!(
+                                    "smart-playlist.freeze-count",
+                                    included = number(draft.files.len()),
+                                    omitted = number(draft.omitted),
+                                )
+                            },
+                        ))
+                    })
+                })
+                .when(matches!(edit, Edit::Create | Edit::Update(_)), |form| {
                     form.child(
                         div()
                             .flex()
@@ -432,7 +508,7 @@ impl MainView {
                                     )
                                     .size(Size::Sm)
                                     .tab_order(39)
-                                    .disabled(busy),
+                                    .disabled(busy || freezing && !can_freeze),
                                     self.glass_controls(cx),
                                 )
                                 .on_click(cx.listener(|view, _, window, cx| {

@@ -112,6 +112,18 @@ pub(super) fn library_has_local_file(connection: &Connection, path: &str) -> Res
         .query_row(params![path, identity], |row| row.get(0))?)
 }
 
+#[derive(Eq, PartialEq)]
+pub(crate) struct PlaylistOriginal {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    size: u64,
+}
+
+enum PlaylistImport<'a> {
+    General(&'a [PathBuf]),
+    Originals(&'a [PlaylistOriginal]),
+}
+
 enum ImportDestination<'a> {
     Create(&'a str),
     Append(i64),
@@ -384,12 +396,61 @@ impl Store {
     ) -> Result<i64> {
         self.write_local_playlist(
             ImportDestination::Create(playlist_name(name)?),
-            files,
+            PlaylistImport::General(files),
             cancelled,
             progress,
             |_, id| Ok(id),
         )?
         .ok_or(StoreError::InvalidData)
+    }
+
+    pub(crate) fn freeze_local_playlist(
+        &self,
+        name: &str,
+        files: &[PlaylistOriginal],
+        cancelled: &AtomicBool,
+    ) -> Result<i64> {
+        if files.is_empty() {
+            return Err(StoreError::PlaylistInput(
+                tr!("smart-playlist.freeze-empty").into(),
+            ));
+        }
+        self.write_local_playlist(
+            ImportDestination::Create(playlist_name(name)?),
+            PlaylistImport::Originals(files),
+            cancelled,
+            |_| {},
+            |_, id| Ok(id),
+        )?
+        .ok_or(StoreError::InvalidData)
+    }
+
+    pub(crate) fn playlist_original_checker(
+        &self,
+    ) -> impl Fn(&Path) -> Option<PlaylistOriginal> + use<> {
+        let cache = self.audio_directory();
+        let cache = cache.canonicalize().unwrap_or(cache);
+        move |path| {
+            if !path.is_absolute() || path.to_str().is_none() || !imports::is_audio_path(path) {
+                return None;
+            }
+            let resolved = path.canonicalize().ok()?;
+            if !imports::is_audio_path(&resolved) || resolved.starts_with(&cache) {
+                return None;
+            }
+            let metadata = resolved.metadata().ok()?;
+            if !metadata.is_file() || metadata.len() == 0 || std::fs::File::open(&resolved).is_err()
+            {
+                return None;
+            }
+            let display = imports::display_path(&resolved);
+            display.to_str()?;
+            Some(PlaylistOriginal {
+                path: display.into_owned(),
+                modified: metadata.modified().ok(),
+                size: metadata.len(),
+            })
+        }
     }
 
     pub(crate) fn append_local_playlist(
@@ -401,7 +462,7 @@ impl Store {
     ) -> Result<Option<LocalPlaylistSnapshot>> {
         self.write_local_playlist(
             ImportDestination::Append(id),
-            files,
+            PlaylistImport::General(files),
             cancelled,
             progress,
             |transaction, id| {
@@ -413,14 +474,25 @@ impl Store {
     fn write_local_playlist<T>(
         &self,
         destination: ImportDestination<'_>,
-        files: &[PathBuf],
+        input: PlaylistImport<'_>,
         cancelled: &AtomicBool,
         mut progress: impl FnMut(ImportProgress),
         read_result: impl FnOnce(&Connection, i64) -> Result<T>,
     ) -> Result<Option<T>> {
         imports::check_cancelled(cancelled)?;
         let mut connection = self.connect()?;
-        let staged = imports::stage_tracks(&mut connection, files, cancelled, &mut progress)?;
+        let staged = match input {
+            PlaylistImport::Originals(files) => imports::stage_original_tracks(
+                &mut connection,
+                files,
+                cancelled,
+                &mut progress,
+                self.playlist_original_checker(),
+            )?,
+            PlaylistImport::General(files) => {
+                imports::stage_tracks(&mut connection, files, cancelled, &mut progress)?
+            }
+        };
         if matches!(destination, ImportDestination::Append(_)) && staged.count != 0 {
             progress(ImportProgress::Appending {
                 count: staged.count,

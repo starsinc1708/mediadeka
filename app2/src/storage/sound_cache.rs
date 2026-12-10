@@ -46,7 +46,7 @@ pub(crate) struct CachedAudio {
 }
 
 impl Store {
-    fn audio_directory(&self) -> PathBuf {
+    pub(super) fn audio_directory(&self) -> PathBuf {
         self.database.with_file_name("sound-cache")
     }
 

@@ -475,6 +475,22 @@ impl Library {
 }
 
 impl MainView {
+    pub(in crate::ui) fn smart_freeze_snapshot(&self) -> Option<&Arc<LibraryGeneration>> {
+        self.smart_playlist()?;
+        let library = &self.music.collections;
+        let pages = library.library_pages.as_ref()?;
+        if self.music_request_pending()
+            || library.projection_loading()
+            || library.collection_error().is_some()
+        {
+            return None;
+        }
+        pages.current.as_ref().filter(|generation| {
+            generation.total > 0
+                && generation.compiled_smart().is_some_and(|compiled| compiled.is_fresh())
+        })
+    }
+
     pub(in crate::ui) fn library_action_token(&self) -> Option<Arc<()>> {
         self.music.collections.library_action_token()
     }

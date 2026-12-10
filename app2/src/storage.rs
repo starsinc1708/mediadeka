@@ -93,7 +93,7 @@ pub(crate) use pins::{NewPin, PinId, PinnedKind, PinnedObject};
 pub(crate) use playlists::membership::ManualPlaylistMembership;
 pub(crate) use playlists::{
     FavoriteScope, FolderChange, FolderScan, ImportProgress, LocalPlaylistSnapshot,
-    LocalPlaylistSummary, is_m3u_path, playlist_name,
+    LocalPlaylistSummary, PlaylistOriginal, is_m3u_path, playlist_name,
 };
 pub(crate) use recommendations::{HIDDEN_RECOMMENDATIONS_PAGE_SIZE, HiddenRecommendation};
 pub(crate) use smart_playlists::{

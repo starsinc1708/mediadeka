@@ -1,24 +1,28 @@
 use std::{
     collections::{BTreeMap, HashMap},
     ops::Range,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use crate::{
     music::{likes::LikeIdentity, normalized},
     playback::{can_resolve, is_opensubsonic_track},
-    playlist::Media,
+    playlist::{Media, PlaylistKey},
     providers::ProviderId,
     storage::{
-        SmartHistory, SmartLike, SmartPlaylistFacts, SmartPlaylistRules, SmartSource, Store,
-        StoreError, cache::TrackAvailability, library_projection::LibraryProjection,
+        PlaylistOriginal, SmartHistory, SmartLike, SmartPlaylistFacts, SmartPlaylistRules,
+        SmartSource, Store, StoreError, cache::TrackAvailability,
+        library_projection::LibraryProjection,
     },
 };
 
 use super::{
-    Entry, EntryAction, EntryKey, LibraryGeneration, LibraryIndex, LibraryRow, LibrarySort,
-    MatchLinks, RankedProjection, Scope,
+    Entry, EntryAction, EntryKey, LIBRARY_PAGE_SIZE, LibraryGeneration, LibraryIndex,
+    LibraryRow, LibrarySort, MatchLinks, RankedProjection, Scope,
 };
 
 pub(crate) struct SmartProjection {
@@ -157,6 +161,35 @@ impl LibraryGeneration {
 
     pub(crate) fn next_smart_refresh_at(&self) -> Option<i64> {
         self.compiled_smart()?.expires
+    }
+
+    pub(crate) fn freezable_smart_files(
+        &self,
+        store: &Store,
+        cancelled: &AtomicBool,
+    ) -> Result<Vec<PlaylistOriginal>, StoreError> {
+        if self.compiled_smart().is_none() {
+            return Err(StoreError::InvalidData);
+        }
+        let original = store.playlist_original_checker();
+        let mut files = Vec::new();
+        for start in (0..self.total).step_by(LIBRARY_PAGE_SIZE) {
+            if cancelled.load(Ordering::Acquire) {
+                return Err(StoreError::ImportCancelled);
+            }
+            let end = start.saturating_add(LIBRARY_PAGE_SIZE).min(self.total);
+            for (_, row) in self.ranked_rows(start..end)? {
+                let entry = row.playback_entry(&self.scopes, self.only_downloaded);
+                if entry.key.0 == Scope::Local
+                    && let EntryAction::Track(PlaylistKey::Local(_), track) = &entry.action
+                    && let Some(Media::File(path)) = &track.media
+                    && let Some(original) = original(path)
+                {
+                    files.push(original);
+                }
+            }
+        }
+        Ok(files)
     }
 
     pub(super) fn smart_offline_store(&self) -> Option<&Store> {
