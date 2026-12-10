@@ -18,6 +18,7 @@ pub(crate) struct Review<'a> {
     origin: ObjectRef,
     profile: Option<String>,
     pub(crate) state: IdentityState,
+    pub(crate) reason: ReviewReason,
     pub(crate) choices: Vec<Choice<'a>>,
 }
 
@@ -25,6 +26,33 @@ pub(crate) struct Choice<'a> {
     pub(crate) entity: &'a Entity,
     pub(crate) state: IdentityState,
     pub(crate) confidence: IdentityConfidence,
+    pub(crate) evidence: Evidence,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ReviewReason {
+    Incomplete,
+    NoResults,
+    Single,
+    AllRejected,
+    ConflictingEvidence,
+    MultipleCandidates,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Evidence {
+    ExactMbid,
+    IsrcWithMetadata,
+    BarcodeWithTracklist,
+    UserRejected,
+    ConflictingIdentifiers,
+    DifferentVersion,
+    IncompleteVersion,
+    DifferentDuration,
+    DifferentMetadata,
+    DifferentIdentity,
+    AmbiguousIdentity,
+    InsufficientEvidence,
 }
 
 pub(crate) struct Confirmation {
@@ -57,30 +85,43 @@ pub(crate) fn review<'a>(
     {
         return None;
     }
+    let expected = match kind {
+        IdentitySubjectKind::Artist => IdentityScheme::ArtistMbid,
+        IdentitySubjectKind::Album => IdentityScheme::ReleaseMbid,
+        IdentitySubjectKind::Track => IdentityScheme::RecordingMbid,
+    };
+    let mut seen = BTreeSet::new();
     let mut choices = Vec::new();
     for row in &candidates.rows {
-        if row.scheme == IdentityScheme::ReleaseGroupMbid || row.subject.kind != source.kind {
+        let canonical = normalize_identity_value(row.scheme, &row.mbid)?;
+        let observed = identifiers(&row.subject, expected);
+        if row.scheme != expected || row.subject.kind != source.kind
+            || canonical != row.mbid || observed.len() != 1 || !observed.contains(&canonical)
+            || !seen.insert(canonical)
+        {
             return None;
         }
-        let state = classify(source, row);
-        let confidence = if state != IdentityState::Confirmed {
-            IdentityConfidence::Candidate
-        } else if identifiers(source, row.scheme).contains(&row.mbid) {
-            IdentityConfidence::Decisive
-        } else {
-            IdentityConfidence::Strong
+        let (state, evidence) = classify(source, row);
+        let confidence = match (state, evidence) {
+            (IdentityState::Confirmed, Evidence::ExactMbid) => IdentityConfidence::Decisive,
+            (IdentityState::Confirmed, _) => IdentityConfidence::Strong,
+            _ => IdentityConfidence::Candidate,
         };
-        choices.push(Choice { entity: row, state, confidence });
+        choices.push(Choice { entity: row, state, confidence, evidence });
     }
-    let state = match choices.as_slice() {
-        _ if !candidates.complete => IdentityState::Ambiguous,
-        [] => IdentityState::Rejected,
-        [only] => only.state,
-        _ if choices.iter().all(|choice| choice.state == IdentityState::Rejected) => IdentityState::Rejected,
-        _ if choices.iter().all(|choice| matches!(choice.state, IdentityState::Conflict | IdentityState::Rejected)) => IdentityState::Conflict,
-        _ => IdentityState::Ambiguous,
+    let (state, reason) = match choices.as_slice() {
+        _ if !candidates.complete => (IdentityState::Ambiguous, ReviewReason::Incomplete),
+        [] => (IdentityState::Rejected, ReviewReason::NoResults),
+        [only] => (only.state, ReviewReason::Single),
+        _ if choices.iter().all(|choice| choice.state == IdentityState::Rejected) => {
+            (IdentityState::Rejected, ReviewReason::AllRejected)
+        }
+        _ if choices.iter().all(|choice| matches!(choice.state, IdentityState::Conflict | IdentityState::Rejected)) => {
+            (IdentityState::Conflict, ReviewReason::ConflictingEvidence)
+        }
+        _ => (IdentityState::Ambiguous, ReviewReason::MultipleCandidates),
     };
-    Some(Review { catalog: catalog.clone(), origin: origin.clone(), profile: profile.map(str::to_owned), state, choices })
+    Some(Review { catalog: catalog.clone(), origin: origin.clone(), profile: profile.map(str::to_owned), state, reason, choices })
 }
 
 fn identifiers(source: &IdentitySubject, scheme: IdentityScheme) -> BTreeSet<String> {
@@ -94,37 +135,37 @@ fn identifiers(source: &IdentitySubject, scheme: IdentityScheme) -> BTreeSet<Str
         }.and_then(|value| normalize_identity_value(scheme, value))).collect()
 }
 
-fn classify(source: &IdentitySubject, row: &Entity) -> IdentityState {
+fn classify(source: &IdentitySubject, row: &Entity) -> (IdentityState, Evidence) {
     use IdentityState::{Ambiguous, Candidate, Confirmed, Conflict, Rejected};
     let entity = &row.subject;
     let known_values = identifiers(source, row.scheme);
     if source.claims.iter().any(|claim| claim.scheme == row.scheme && claim.state == Rejected
         && normalize_identity_value(claim.scheme, &claim.value).as_ref() == Some(&row.mbid))
     {
-        return Rejected;
+        return (Rejected, Evidence::UserRejected);
     }
     if known_values.len() > 1 || source.claims.iter().any(|claim| claim.scheme.subject_kind() == source.kind
         && matches!(claim.state, Conflict | Ambiguous))
         || !known_values.is_empty() && !known_values.contains(&row.mbid)
     {
-        return Conflict;
+        return (Conflict, Evidence::ConflictingIdentifiers);
     }
     let relation = version_relation(source, entity);
     if relation == VersionRelation::Different {
-        return Conflict;
+        return (Conflict, Evidence::DifferentVersion);
     }
     if relation == VersionRelation::Partial {
-        return Rejected;
+        return (Rejected, Evidence::IncompleteVersion);
     }
     if relation == VersionRelation::Equal && source.kind != IdentitySubjectKind::Artist
         && source.recording_title() != entity.recording_title()
     {
-        return Conflict;
+        return (Conflict, Evidence::DifferentMetadata);
     }
     if source.kind == IdentitySubjectKind::Track && source.duration.zip(entity.duration)
         .is_some_and(|(a, b)| a > 0 && b > 0 && a.abs_diff(b) > 2)
     {
-        return Rejected;
+        return (Rejected, Evidence::DifferentDuration);
     }
     if source.kind == IdentitySubjectKind::Track && known_values.contains(&row.mbid)
         && !source.artists.is_empty() && !entity.artists.is_empty()
@@ -132,7 +173,7 @@ fn classify(source: &IdentitySubject, row: &Entity) -> IdentityState {
         && !source.title.trim().is_empty() && normalized(&source.title) != normalized(&entity.title)
         && !row.aliases.iter().any(|alias| normalized(&alias.value) == normalized(&source.title))
     {
-        return Conflict;
+        return (Conflict, Evidence::DifferentMetadata);
     }
     let decision = assess(source, entity);
     let primary = match source.kind {
@@ -140,21 +181,26 @@ fn classify(source: &IdentitySubject, row: &Entity) -> IdentityState {
         IdentitySubjectKind::Album => decision.release,
         IdentitySubjectKind::Artist => decision.artist,
     };
-    if decision.state == Conflict { return Conflict; }
-    if decision.state == Ambiguous { return Ambiguous; }
-    if primary == IdentityMatch::Different { return Rejected; }
-    if decision.link_created { return Confirmed; }
+    if decision.state == Conflict { return (Conflict, Evidence::DifferentIdentity); }
+    if decision.state == Ambiguous { return (Ambiguous, Evidence::AmbiguousIdentity); }
+    if primary == IdentityMatch::Different { return (Rejected, Evidence::DifferentIdentity); }
+    if decision.link_created {
+        let evidence = if known_values.contains(&row.mbid) { Evidence::ExactMbid }
+            else if source.kind == IdentitySubjectKind::Track { Evidence::IsrcWithMetadata }
+            else { Evidence::BarcodeWithTracklist };
+        return (Confirmed, evidence);
+    }
     if source.kind == IdentitySubjectKind::Track {
         if !source.artists.is_empty() && !entity.artists.is_empty() && source.artist_set() != entity.artist_set() {
-            return Rejected;
+            return (Rejected, Evidence::DifferentMetadata);
         }
         if !source.title.trim().is_empty() && normalized(&source.title) != normalized(&entity.title)
             && !row.aliases.iter().any(|alias| normalized(&alias.value) == normalized(&source.title))
         {
-            return Rejected;
+            return (Rejected, Evidence::DifferentMetadata);
         }
     }
-    Candidate
+    (Candidate, Evidence::InsufficientEvidence)
 }
 
 impl Review<'_> {
