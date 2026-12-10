@@ -40,7 +40,7 @@ use crate::{
 use super::super::prefetch::entry_target;
 use super::{
     Library,
-    cards::{Grid, collection_subtitle},
+    cards::{COLLECTION_PIN_TARGET, Grid, PIN_GROUP, collection_subtitle},
     motion::{Reflow, Surface},
 };
 use crate::ui::music::detail::hero_motion::{HeroMotion, cover_span, painted_fragment};
@@ -59,6 +59,7 @@ const COLLECTION_COMPACT_COVER: f32 = 28.;
 const COLLECTION_LIST_WIDTH: f32 = 940.;
 const COLLECTION_COMPACT_WIDTH: f32 = 850.;
 const COVER_RADIUS: f32 = 5.;
+const COLLECTION_TAIL: f32 = COLLECTION_PIN_TARGET + ROW_INSET;
 
 pub(super) struct LibraryList {
     state: ListState,
@@ -1305,10 +1306,25 @@ impl MainView {
                     cx,
                 ))
         });
+        let collection_pin = track.is_none().then(|| {
+            div()
+                .flex()
+                .flex_none()
+                .justify_end()
+                .w(px(COLLECTION_TAIL))
+                .pr(px(ROW_INSET))
+                .children(self.collection_pin_control(
+                    entry,
+                    format!("collection-row-pin-{index}"),
+                    order + 1,
+                    cx,
+                ))
+        });
         let row = div()
             .id(("library-track-surface", index))
             .relative()
             .when(playable, |row| row.group(track_row::HOVER_GROUP))
+            .when(track.is_none(), |row| row.group(PIN_GROUP))
             .flex()
             .items_center()
             .h(library.list.layout.height())
@@ -1319,6 +1335,7 @@ impl MainView {
             .border_color(gpui::Hsla::from(rgb(fluid::RULE)).alpha(0.18))
             .child(row_button)
             .children(likes)
+            .children(collection_pin)
             .when(tracks_table, |row| {
                 row.rounded(px(track_row::RADIUS))
                     .hover(move |row| row.bg(row_style.hover_fill()))
@@ -1506,7 +1523,7 @@ pub(super) fn columns(table: Table, tracks: bool) -> Div {
     let action_width = if tracks {
         super::tracks::track_action_width(table.width)
     } else {
-        0.
+        COLLECTION_TAIL
     };
     let caption = fluid::text::CAPTION;
     div()
