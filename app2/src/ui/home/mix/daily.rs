@@ -15,7 +15,7 @@ use super::super::{HomeMode, Page};
 
 #[derive(Default)]
 pub(super) struct DailyUi {
-    categories: [CategoryUi; 5],
+    categories: [CategoryUi; 6],
     play: Option<(Category, Job)>,
     rollover: Option<Task<()>>,
 }
@@ -57,6 +57,9 @@ fn category_label(category: Category, kind: DailyLabel) -> &'static str {
         (Category::FavoriteArtists, DailyLabel::Title) => "home.artists-mix-title",
         (Category::FavoriteArtists, DailyLabel::Empty) => "home.artists-mix-empty",
         (Category::FavoriteArtists, DailyLabel::Error) => "home.artists-mix-error",
+        (Category::WeeklyDiscoveries, DailyLabel::Title) => "home.weekly-mix-title",
+        (Category::WeeklyDiscoveries, DailyLabel::Empty) => "home.weekly-mix-empty",
+        (Category::WeeklyDiscoveries, DailyLabel::Error) => "home.weekly-mix-error",
     }
 }
 
@@ -68,7 +71,10 @@ enum DailyLabel {
 
 impl MainView {
     fn daily_mix_key(&self, category: Category) -> Option<Key> {
-        if self.music_page() != Page::Home || !self.playlist.local.iter().any(|playlist| playlist.has_files) {
+        if !self.home_personalization_enabled()
+            || self.music_page() != Page::Home
+            || !self.playlist.local.iter().any(|playlist| playlist.has_files)
+        {
             return None;
         }
         if !self.state.home_view().is_some_and(|(home, _)| self.home_mode(home) == HomeMode::ForYou) {
