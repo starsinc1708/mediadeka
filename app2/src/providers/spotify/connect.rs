@@ -1,3 +1,7 @@
+mod selection;
+
+pub(crate) use selection::{active_target, confirms_transfer, confirms_volume, unique_target};
+
 use std::sync::atomic::AtomicBool;
 
 use serde::Deserialize;

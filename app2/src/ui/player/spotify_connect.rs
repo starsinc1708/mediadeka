@@ -9,7 +9,7 @@ use gpui::{Context, Div, FontWeight, Role, Stateful, Task, div, prelude::*, px};
 
 use crate::{
     music::spotify_access::AccessError,
-    providers::spotify_connect::Device,
+    providers::spotify_connect::{Device, active_target, unique_target},
     runtime,
     storage::Store,
     ui::components::{
@@ -61,7 +61,7 @@ impl Panel {
     }
 
     fn volume_device(&self) -> Option<&Device> {
-        self.devices().iter().find(|device| device.can_set_volume())
+        active_target(self.devices()).filter(|device| device.can_set_volume())
     }
 }
 
@@ -231,7 +231,11 @@ impl PlayerBar {
             .children(panel.devices().iter().enumerate().map(|(index, device)| {
                 let target = device
                     .id()
-                    .filter(|_| device.can_transfer() && !device.is_active)
+                    .filter(|&id| {
+                        device.can_transfer()
+                            && !device.is_active
+                            && unique_target(panel.devices(), id).is_some()
+                    })
                     .map(str::to_owned);
                 let enabled = !busy && target.is_some();
                 let state = if device.is_active {
