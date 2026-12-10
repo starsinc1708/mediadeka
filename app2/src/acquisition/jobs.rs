@@ -18,6 +18,13 @@ const MAX_FILES: usize = 4096;
 const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_RESERVED_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 pub(crate) const PCM_RESERVATION: u64 = 384 * 1024 * 1024;
+#[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+pub(super) const BUNDLED_MAX_TORRENT_BYTES: u64 = MAX_FILE_BYTES;
+#[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+const BUNDLED_WORKER_RESERVATION: u64 = BUNDLED_MAX_TORRENT_BYTES + 16 * 1024 * 1024;
+#[cfg(not(all(target_os = "linux", feature = "bundled-torrent-worker")))]
+const BUNDLED_WORKER_RESERVATION: u64 = 0;
+const STORAGE_RESERVATION: u64 = PCM_RESERVATION + BUNDLED_WORKER_RESERVATION;
 const PCM_SCRATCH: &str = "validation.pcm";
 const MAX_SELECTION: usize = 256;
 const MAX_QUALITY_BYTES: usize = 4096;
@@ -75,6 +82,13 @@ pub(crate) struct JobLease {
     generation: i64,
     expected: u64,
     _runner: File,
+}
+
+#[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+impl JobLease {
+    pub(crate) fn worker_lock(&self) -> &File {
+        &self._runner
+    }
 }
 
 #[derive(Clone)]

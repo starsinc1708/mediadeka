@@ -65,6 +65,7 @@ fn matching_legacy_receipt_upgrades_atomically_without_new_job_ids() {
         metainfo: fs::read(source.path().join("tones.torrent")).unwrap(),
         source_id: "tones".into(),
         registered: false,
+        backend: super::TransferBackend::LegacyLoopback,
     };
     let store = JobStore::open(profile.path()).unwrap();
     let infohash = decode_hash("d72db533f818e9c6a6e689f69430d453344342d0").unwrap();
@@ -127,6 +128,7 @@ fn revoked_saved_catalog_blocks_replay_before_indexing_and_keeps_imported_origin
         metainfo: fs::read(source.path().join("tones.torrent")).unwrap(),
         source_id: "tones".into(),
         registered: true,
+        backend: super::TransferBackend::LegacyLoopback,
     })
     .unwrap();
     let first = include_bytes!("one.flac");

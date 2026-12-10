@@ -253,7 +253,7 @@ fn scratch_reservation_counts_towards_quota_without_allocating_file_sizes() {
     let dir = tempfile::tempdir().unwrap();
     let jobs = JobStore::open(dir.path()).unwrap();
     let max = super::MAX_FILE_BYTES;
-    let budget = super::MAX_RESERVED_BYTES - super::PCM_RESERVATION;
+    let budget = super::MAX_RESERVED_BYTES - super::STORAGE_RESERVATION;
     let mut batch = (0..budget / (2 * max))
         .map(|i| (i as u32, max))
         .collect::<Vec<_>>();
@@ -327,4 +327,59 @@ fn revoked_before_commit_preserves_existing_asset_and_discards_new_publication()
         Some(dest.clone())
     );
     assert_eq!(fs::read(dest).unwrap(), bytes);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn runner_keeps_native_scratch_private_and_recovers_known_files_only() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = JobStore::open(profile.path()).unwrap();
+    let [id] = store.enqueue([2; 20], [3; 32], &[(0, 40)]).unwrap()[..] else {
+        panic!("one private fixture job");
+    };
+    let lease = store.claim(id).unwrap();
+    let work = store.stage.join("native-transfer");
+    fs::create_dir(&work).unwrap();
+    fs::write(work.join("payload.part"), b"owned").unwrap();
+    fs::write(work.join("stage-31"), b"in progress").unwrap();
+    let parts = format!(".{}.parts", "1a".repeat(20));
+    fs::write(work.join(parts), b"engine index").unwrap();
+    let user = store.stage.join("unrelated-user-file");
+    fs::write(&user, b"outside scratch").unwrap();
+    assert!(JobStore::open(profile.path()).is_ok());
+    assert!(work.is_dir());
+    drop(lease);
+    let reopened = JobStore::open(profile.path()).unwrap();
+    assert!(!work.exists());
+    assert_eq!(fs::read(&user).unwrap(), b"outside scratch");
+    assert_eq!(reopened.get(id).unwrap().state, JobState::Queued);
+
+    fs::create_dir(&work).unwrap();
+    fs::write(
+        work.join("payload.part"),
+        b"leave it untouched on unexpected path",
+    )
+    .unwrap();
+    fs::write(work.join("not-owned"), b"user owned").unwrap();
+    assert!(JobStore::open(profile.path()).is_err());
+    assert_eq!(fs::read(work.join("not-owned")).unwrap(), b"user owned");
+    assert!(work.join("payload.part").is_file());
+}
+
+#[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+#[test]
+fn bundled_restart_does_not_claim_resumable_progress() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = JobStore::open(profile.path()).unwrap();
+    let id = store.enqueue([8; 20], [9; 32], &[(0, 40)]).unwrap()[0];
+    let mut lease = store.claim(id).unwrap();
+    lease.data.write_all(b"old staging bytes").unwrap();
+    store.progress(&lease, 17).unwrap();
+    let path = store.prepare_worker_scratch(&lease).unwrap();
+    assert_eq!(store.get(id).unwrap().received_bytes, 0);
+    assert_eq!(lease.data.metadata().unwrap().len(), 0);
+    assert_eq!(fs::read_dir(&path).unwrap().count(), 0);
+    fs::write(path.join("payload.part"), b"helper output").unwrap();
+    store.clean_worker_scratch(&lease).unwrap();
+    assert!(!path.exists());
 }

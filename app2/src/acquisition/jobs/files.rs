@@ -116,6 +116,70 @@ pub(super) fn remove_if_present(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+const NATIVE_WORKER_SCRATCH: &str = "native-transfer";
+
+#[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+pub(super) fn create_worker_scratch(stage: &Path) -> Result<PathBuf, String> {
+    use std::os::unix::fs::DirBuilderExt;
+
+    let path = stage.join(NATIVE_WORKER_SCRATCH);
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&path)
+        .map_err(error)?;
+    Ok(path)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn clean_worker_scratch(stage: &Path) -> Result<(), String> {
+    let path = stage.join(NATIVE_WORKER_SCRATCH);
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_dir() && !redirected(&meta) => (),
+        Ok(_) => return Err("Unsafe bundled torrent worker scratch directory".into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(cause) => return Err(error(cause)),
+    }
+    let mut owned = Vec::new();
+    for entry in fs::read_dir(&path).map_err(error)? {
+        let entry = entry.map_err(error)?;
+        let name = entry.file_name();
+        let name = name
+            .to_str()
+            .ok_or("Unexpected bundled torrent scratch filename")?;
+        if !worker_scratch_name(name) {
+            return Err("Unexpected bundled torrent scratch filename".into());
+        }
+        let leaf = entry.path();
+        if regular_if_present(&leaf)? {
+            owned.push(leaf);
+        }
+    }
+    for leaf in owned {
+        remove_if_present(&leaf)?;
+    }
+    fs::remove_dir(path).map_err(error)
+}
+
+#[cfg(target_os = "linux")]
+fn worker_scratch_name(name: &str) -> bool {
+    name == "payload.part"
+        || name.strip_prefix("stage-").is_some_and(|index| {
+            index
+                .parse::<u8>()
+                .is_ok_and(|value| value.to_string() == index)
+        })
+        || name
+            .strip_prefix('.')
+            .and_then(|stem| stem.strip_suffix(".parts"))
+            .is_some_and(|hash| {
+                hash.len() == 40
+                    && hash
+                        .bytes()
+                        .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            })
+}
+
 pub(super) fn destination(
     library: &Path,
     digest: &[u8; 32],

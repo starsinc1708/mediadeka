@@ -49,6 +49,24 @@ impl JobStore {
         })
     }
 
+    #[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+    pub(crate) fn prepare_worker_scratch(
+        &self,
+        lease: &JobLease,
+    ) -> Result<std::path::PathBuf, String> {
+        self.check_running(lease)?;
+        self.progress(lease, 0)?;
+        lease.data.set_len(0).map_err(error)?;
+        files::create_worker_scratch(&self.stage)
+    }
+
+    #[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+    pub(crate) fn clean_worker_scratch(&self, lease: &JobLease) -> Result<(), String> {
+        self.check_owner(lease)?;
+        files::check_dirs(&self.root, &self.stage, &self.library)?;
+        files::clean_worker_scratch(&self.stage)
+    }
+
     pub(crate) fn check_running(&self, lease: &JobLease) -> Result<(), String> {
         self.check_owner(lease)?;
         let running:bool=self.connect()?.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=?1 AND generation=?2 AND state='downloading')",params![lease.id,lease.generation],|row|row.get(0)).map_err(error)?;
@@ -113,6 +131,8 @@ impl JobStore {
             .map_err(error)?;
         files::remove_if_present(&self.stage.join("publishing.tmp"))?;
         files::remove_if_present(&self.stage.join(super::PCM_SCRATCH))?;
+        #[cfg(target_os = "linux")]
+        files::clean_worker_scratch(&self.stage)?;
         let entries = {
             let mut rows=tx.prepare("SELECT id,state,expected,digest,extension,discard_part,pending_quality FROM jobs WHERE state IN ('downloading','verifying') OR discard_part=1").map_err(error)?;
             rows.query_map([], |r| {

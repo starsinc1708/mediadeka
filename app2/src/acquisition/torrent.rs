@@ -231,6 +231,14 @@ impl TorrentManifest {
         })
     }
 
+    #[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+    pub(crate) fn check_bundled_storage_budget(&self) -> Result<(), String> {
+        if self.total > super::jobs::BUNDLED_MAX_TORRENT_BYTES {
+            return Err("The torrent exceeds the bundled worker's closed storage budget".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn files(&self) -> &[TorrentFile] {
         &self.files
     }

@@ -124,7 +124,8 @@ impl JobStore {
 
     pub(super) fn budget(tx: &Transaction<'_>) -> Result<(), String> {
         let (count,bytes):(i64,i64)=tx.query_row("SELECT count(*), coalesce((SELECT sum(size) FROM assets),0) + coalesce(sum(CASE WHEN state IN ('cancelled','published','imported') THEN expected*discard_part WHEN state='failed' AND digest IS NOT NULL THEN expected*discard_part ELSE 2*expected END),0) FROM jobs",[],|r|Ok((r.get(0)?,r.get(1)?))).map_err(error)?;
-        if count > MAX_FILES as i64 || bytes > (MAX_RESERVED_BYTES - super::PCM_RESERVATION) as i64
+        if count > MAX_FILES as i64
+            || bytes > (MAX_RESERVED_BYTES - super::STORAGE_RESERVATION) as i64
         {
             return Err("Acquisition storage or queue quota reached".into());
         }
@@ -215,7 +216,7 @@ fn legacy_receipt_matches(approved: &[u8; 32], packet: &[u8]) -> bool {
     let Some(source_id) = source.strip_prefix(&[0]) else {
         return false;
     };
-    if source_id.is_empty() || source_id.contains(&0) {
+    if !super::super::valid_receipt_source_id(source_id) {
         return false;
     }
     let mut hash = Sha256::new();

@@ -95,6 +95,7 @@ fn crash_after_catalog_commit_replays_without_duplication_or_user_data_loss() {
         metainfo: fs::read(sources.path().join("tones.torrent")).unwrap(),
         source_id: "tones".into(),
         registered: false,
+        backend: super::TransferBackend::LegacyLoopback,
     })
     .unwrap();
     let jobs = JobStore::open(&dir).unwrap();

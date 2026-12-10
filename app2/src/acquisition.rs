@@ -4,6 +4,8 @@ pub(crate) mod quality;
 mod search_download;
 mod sources;
 mod torrent;
+#[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+mod transport_worker;
 
 use std::{
     cell::Cell,
@@ -104,11 +106,29 @@ pub(crate) enum Action {
     Cancel,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum TransferBackend {
+    #[default]
+    LegacyLoopback,
+    BundledLoopback,
+}
+
+impl TransferBackend {
+    fn for_new_admission(registered: bool) -> Self {
+        if cfg!(all(target_os = "linux", feature = "bundled-torrent-worker")) && registered {
+            Self::BundledLoopback
+        } else {
+            Self::LegacyLoopback
+        }
+    }
+}
+
 struct Admission {
     manifest: Vec<u8>,
     metainfo: Vec<u8>,
     source_id: String,
     registered: bool,
+    backend: TransferBackend,
 }
 
 struct ProfileWork {
@@ -256,12 +276,23 @@ pub(crate) fn accept(
             Ok((index, evidence.bytes))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let backend = TransferBackend::for_new_admission(registered);
+    #[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+    if backend == TransferBackend::BundledLoopback {
+        torrent.check_bundled_storage_budget()?;
+        if !matches!(approved.peer().ip(), std::net::IpAddr::V4(ip) if ip.is_loopback()) {
+            return Err(
+                "The bundled torrent worker requires an approved IPv4 loopback peer".into(),
+            );
+        }
+    }
     let infohash = decode_hash::<20>(approved.info_hash())?;
     let packet = encode_admission(&Admission {
         manifest,
         metainfo,
         source_id: source_id.to_owned(),
         registered,
+        backend,
     })?;
     let seal = digest(&packet);
     let presentation = selection
@@ -536,23 +567,66 @@ fn transfer(
         }
         Ok(())
     };
-    torrent.download_file_checked(
-        &approved,
-        index,
-        &mut staged,
-        stopped,
-        check_lease,
-        |received| {
-            if received == job.expected_bytes
-                || received.saturating_sub(durable_progress) >= 1024 * 1024
-            {
-                durable_progress = received;
-                if store.progress(lease, received).is_err() {
-                    stopped.store(true, Ordering::Release);
-                }
+    let on_progress = |received: u64| {
+        if received == job.expected_bytes
+            || received.saturating_sub(durable_progress) >= 1024 * 1024
+        {
+            durable_progress = received;
+            if store.progress(lease, received).is_err() {
+                stopped.store(true, Ordering::Release);
             }
-        },
-    )?;
+        }
+    };
+    match packet.backend {
+        TransferBackend::LegacyLoopback => {
+            torrent.download_file_checked(
+                &approved,
+                index,
+                &mut staged,
+                stopped,
+                check_lease,
+                on_progress,
+            )?;
+        }
+        TransferBackend::BundledLoopback => {
+            #[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+            {
+                use transport_worker::{WorkerTransfer, download_selected};
+
+                store.check_running(lease)?;
+                check_registration()?;
+                if stopped.load(Ordering::Acquire) {
+                    return Err(torrent::CANCELLED.into());
+                }
+                torrent.check_bundled_storage_budget()?;
+                let scratch_dir = store.prepare_worker_scratch(lease)?;
+                let result = download_selected(
+                    WorkerTransfer {
+                        torrent: &torrent,
+                        source: &approved,
+                        raw_metainfo: &packet.metainfo,
+                        file_index: index,
+                        staged: &mut staged,
+                        stopped,
+                        scratch_dir: &scratch_dir,
+                        runner: lease.worker_lock(),
+                    },
+                    check_lease,
+                    on_progress,
+                );
+                let cleanup = store.clean_worker_scratch(lease);
+                result?;
+                cleanup?;
+            }
+            #[cfg(not(all(target_os = "linux", feature = "bundled-torrent-worker")))]
+            return Err("This job requires the bundled torrent worker build".into());
+        }
+    }
+    store.check_running(lease)?;
+    check_registration()?;
+    if stopped.load(Ordering::Acquire) {
+        return Err(torrent::CANCELLED.into());
+    }
     staged.sync_all().map_err(err)?;
     drop(staged);
     store.verifying(lease)?;
@@ -645,19 +719,35 @@ fn load_admission(store: &JobStore, job: &Job) -> Result<Admission, String> {
     if bytes.len() > ADMISSION_LIMIT || digest(&bytes) != job.approval_sha256 {
         return Err("The reviewed catalog receipt was changed".into());
     }
-    let (manifest, rest) = decode_part(&bytes)?;
-    let (metainfo, source_id) = decode_part(rest)?;
-    let (registered, source_id) = match source_id.strip_prefix(&[0]) {
-        Some(id) => (true, id),
-        None => (false, source_id),
+    decode_admission(&bytes)
+}
+
+fn decode_admission(bytes: &[u8]) -> Result<Admission, String> {
+    let (manifest, rest) = decode_part(bytes)?;
+    let (metainfo, selector) = decode_part(rest)?;
+    let (registered, backend, source_id) = match selector {
+        [0, 1, source_id @ ..] => (true, TransferBackend::BundledLoopback, source_id),
+        [0, source_id @ ..] => (true, TransferBackend::LegacyLoopback, source_id),
+        source_id => (false, TransferBackend::LegacyLoopback, source_id),
     };
+    if !valid_receipt_source_id(source_id) {
+        return Err("Invalid acquisition source selector".into());
+    }
     let source_id = std::str::from_utf8(source_id).map_err(err)?.to_owned();
     Ok(Admission {
         manifest: manifest.to_vec(),
         metainfo: metainfo.to_vec(),
         source_id,
         registered,
+        backend,
     })
+}
+
+fn valid_receipt_source_id(value: &[u8]) -> bool {
+    (1..=96).contains(&value.len())
+        && value
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 fn encode_admission(admission: &Admission) -> Result<Vec<u8>, String> {
@@ -666,8 +756,16 @@ fn encode_admission(admission: &Admission) -> Result<Vec<u8>, String> {
         buffer.extend_from_slice(&u32::try_from(value.len()).map_err(err)?.to_be_bytes());
         buffer.extend_from_slice(value);
     }
-    if admission.registered {
-        buffer.push(0);
+    if !valid_receipt_source_id(admission.source_id.as_bytes()) {
+        return Err("Invalid acquisition source selector".into());
+    }
+    match (admission.registered, admission.backend) {
+        (true, TransferBackend::BundledLoopback) => buffer.extend_from_slice(&[0, 1]),
+        (true, TransferBackend::LegacyLoopback) => buffer.push(0),
+        (false, TransferBackend::LegacyLoopback) => (),
+        (false, TransferBackend::BundledLoopback) => {
+            return Err("The bundled torrent worker requires an approved saved catalog".into());
+        }
     }
     buffer.extend_from_slice(admission.source_id.as_bytes());
     if buffer.len() > ADMISSION_LIMIT {
@@ -722,3 +820,47 @@ mod registered_catalog;
 #[cfg(test)]
 #[path = "../tests/torrent_acquisition_chain/search_multicatalog.rs"]
 mod search_multicatalog;
+
+#[cfg(test)]
+mod transport_receipt_tests {
+    use super::*;
+
+    #[test]
+    fn exact_receipt_bytes_preserve_legacy_jobs_and_pin_worker_for_new_ones() {
+        let mut receipt = Admission {
+            manifest: b"manifest".to_vec(),
+            metainfo: b"torrent".to_vec(),
+            source_id: "approved-source".into(),
+            registered: false,
+            backend: TransferBackend::LegacyLoopback,
+        };
+        let old = encode_admission(&receipt).unwrap();
+        assert_eq!(old, b"\0\0\0\x08manifest\0\0\0\x07torrentapproved-source");
+        let restored = decode_admission(&old).unwrap();
+        assert!(!restored.registered);
+        assert_eq!(restored.backend, TransferBackend::LegacyLoopback);
+
+        receipt.registered = true;
+        let old_registered = encode_admission(&receipt).unwrap();
+        assert_eq!(
+            old_registered,
+            b"\0\0\0\x08manifest\0\0\0\x07torrent\0approved-source"
+        );
+        let restored = decode_admission(&old_registered).unwrap();
+        assert!(restored.registered);
+        assert_eq!(restored.backend, TransferBackend::LegacyLoopback);
+
+        receipt.backend = TransferBackend::BundledLoopback;
+        let bundled = encode_admission(&receipt).unwrap();
+        assert_eq!(
+            bundled,
+            b"\0\0\0\x08manifest\0\0\0\x07torrent\0\x01approved-source"
+        );
+        let restored = decode_admission(&bundled).unwrap();
+        assert!(restored.registered);
+        assert_eq!(restored.backend, TransferBackend::BundledLoopback);
+        receipt.registered = false;
+        assert!(encode_admission(&receipt).is_err());
+        assert!(decode_admission(b"\0\0\0\0\0\0\0\0\0\x02approved-source").is_err());
+    }
+}
