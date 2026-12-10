@@ -28,6 +28,7 @@ use super::{
         music::time_label,
         slider::{Slider, slider},
     },
+    design_system::controls::{ControlState, control_availability},
     fluid_glass::tokens::{self, radius, size as control_size, space, text},
     player::PlayerBar,
     theme::{primary, secondary},
@@ -678,8 +679,6 @@ impl Render for VideoWindow {
             details = details.child(row);
         }
         if ready && !self.status.chapters.is_empty() {
-            use super::design_system::controls::{ControlState, control_availability};
-
             let mut row = detail_row(tr!("video.chapters"));
             for (index, chapter) in self.status.chapters.iter().enumerate() {
                 let id = ("video-chapter", index);
@@ -780,6 +779,7 @@ impl Render for VideoWindow {
                             "video-close-without-saving",
                             tr!("video.close-without-saving"),
                             4,
+                            true,
                         )
                         .on_activate(
                             cx.listener(|view, _, window, _| view.close_without_saving(window)),
@@ -795,8 +795,7 @@ impl Render for VideoWindow {
                     .gap(px(space::SM))
                     .p(px(space::SM))
                     .child(
-                        video_button("video-play", play, 0)
-                            .when(!ready, |control| control.tab_stop(false).opacity(0.5))
+                        video_button("video-play", play, 0, ready)
                             .when(ready, |control| {
                                 control.on_activate(cx.listener(|view, _, _, cx| {
                                     view.send(Command::TogglePause, cx);
@@ -830,7 +829,7 @@ impl Render for VideoWindow {
                             .child(time_label(duration)),
                     )
                     .child(
-                        video_button("video-fullscreen", fullscreen, 2)
+                        video_button("video-fullscreen", fullscreen, 2, true)
                             .on_activate(|_event, window, _| window.toggle_fullscreen()),
                     )
                     .child(
@@ -842,8 +841,8 @@ impl Render for VideoWindow {
                                 tr!("video.close")
                             },
                             3,
+                            !self.closing,
                         )
-                        .when(self.closing, |control| control.tab_stop(false).opacity(0.5))
                         .when(!self.closing, |control| {
                             control.on_activate(cx.listener(|view, _, window, cx| {
                                 if view.begin_close(window, cx) {
@@ -959,15 +958,22 @@ fn ambient_tint(bgra: &[u8]) -> Option<u32> {
     Some(((red / count) as u32) << 16 | ((green / count) as u32) << 8 | ((blue / count) as u32))
 }
 
-fn video_button(id: &'static str, label: &'static str, order: isize) -> gpui::Stateful<gpui::Div> {
-    button(id, label, order)
+fn video_button(
+    id: &'static str,
+    label: &'static str,
+    order: isize,
+    enabled: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let control = button(id, label, order)
         .flex_none()
         .h(px(control_size::SM))
         .px(px(space::SM))
         .rounded(px(radius::CONTROL))
         .text_size(px(text::BODY))
-        .hover(|style| style.bg(rgb(tokens::HOVER)))
-        .child(label)
+        .when(enabled, |button| button.hover(|style| style.bg(rgb(tokens::HOVER))))
+        .when(!enabled, |button| button.opacity(0.5))
+        .child(label);
+    control_availability(control, ControlState { disabled: !enabled, ..ControlState::default() })
 }
 
 #[cfg(test)]
