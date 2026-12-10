@@ -13,7 +13,7 @@ enum Group {
 impl Command {
     fn group(&self) -> Group {
         match self {
-            Self::Queue(QueueAction::Play, _)
+            Self::Queue(QueueAction::Play | QueueAction::Shuffle, _)
             | Self::TrackRadio
             | Self::LibraryRadioMenu
             | Self::LibraryRadio(_)
@@ -30,7 +30,7 @@ impl Command {
             | Self::Unavailable
             | Self::AddFiles(_)
             | Self::Import(_)
-            | Self::Edit(Edit::Rename(_)) => Group::Collection,
+            | Self::Edit(Edit::Create | Edit::Rename(_)) => Group::Collection,
             Self::Details(_)
             | Self::OpenSource(_)
             | Self::Density(_)
