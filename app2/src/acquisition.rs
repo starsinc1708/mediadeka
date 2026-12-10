@@ -211,8 +211,30 @@ pub(crate) fn accept(
         .collect::<Vec<_>>();
     let store = JobStore::open(profile_dir)?;
     let result = store.enqueue_approved(infohash, seal, &selection, &packet, &presentation)?;
+    requeue_missing_imports(profile_dir, &store, &result)?;
     kick(profile_dir)?;
     Ok(result)
+}
+
+fn requeue_missing_imports(profile_dir: &Path, jobs: &JobStore, ids: &[i64]) -> Result<(), String> {
+    let mut database = None;
+    for &id in ids {
+        let job = jobs.get(id)?;
+        if job.state != JobState::Imported {
+            continue;
+        }
+        let Some((path, digest)) = job.published else {
+            continue;
+        };
+        let db = match &database {
+            Some(db) => db,
+            None => database.insert(Store::open(profile_dir).map_err(err)?),
+        };
+        if db.acquired_playlist_track(&path).map_err(err)?.is_none() {
+            jobs.requeue_import(id, &digest)?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn snapshot(profile_dir: &Path) -> Result<Vec<JobView>, String> {
