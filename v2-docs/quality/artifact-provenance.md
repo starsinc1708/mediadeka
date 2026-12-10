@@ -4,6 +4,9 @@ status: implemented
 type: policy
 sources:
   - scripts/Get-BinaryProvenance.ps1
+  - scripts/Build-Desktop-Release.sh
+  - scripts/Check-Desktop-Release.sh
+  - scripts/Linux-Torrent-Worker-Release.sh
   - AGENTS.md
   - v2-docs/LEAD-PROTOCOL.md
   - v2-docs/WORK-STATUS.md
@@ -147,3 +150,43 @@ SHA, время записи и статус CI также продублиро�
 - Не считать `SKIP`, `BLOCKED` и `NOT VERIFIED` подтверждением.
 - Не переносить бинарь из другого worktree в приёмку без пересборки.
 - Секреты и пользовательские данные в provenance JSON не попадают.
+
+
+## Комплектный Torrent Worker: Debian 13 amd64
+
+Штатная упаковка Ubuntu и macOS остаётся прежней и не включает worker.
+`bash scripts/Build-Desktop-Release.sh <runtime> <output> --with-torrent-worker`
+явно выбирает Debian 13 (trixie) amd64, выпускает
+`Mediadeka-<version>-preview-linux-x64-debian13.deb` с отдельной контрольной
+суммой. Сборочная машина использует установленные из подписанного Debian APT
+[пакеты libtorrent](https://packages.debian.org/trixie/libtorrent-rasterbar-dev)
+версий строго `libtorrent-rasterbar-dev=2.0.11-1` и
+`libtorrent-rasterbar2.0t64=2.0.11-1`, а также CMake, C++20 и `libssl-dev`.
+Пакет требует тот же точный runtime libtorrent и системный ABI OpenSSL 3;
+ревизия OpenSSL сборки отражается в JSON, обновление OpenSSL через Debian
+не запрещено. Не поставляются копии libtorrent и OpenSSL, не используются
+`RPATH`, `RUNPATH` или каталоги рабочего стола для разрешения этих библиотек.
+
+`build-info.json` фиксирует Git SHA, хеш приложения, хеш worker, Rust target,
+версию движка и версии системных пакетов сборки. Ожидаемый хеш worker также
+вшит в Rust-исполняемый файл. Это связывание бинарей, не подпись архива и не
+изоляция от субъекта с правом записи в установленный пакет или системный
+loader. Использовать доверенный способ получения всего архива.
+
+- `bash scripts/Check-Desktop-Release.sh <deb> --verify-worker-only` проверяет
+  структуру архива, владельца/режимы в архиве, хеши, вшитый pin, ELF amd64,
+  интерпретатор и точный Debian runtime в чистом окружении. Запускает только
+  worker с пустым вводом, он должен отказаться до старта сетевой сессии.
+  Это проверка распакованного архива, а не установка или GUI-приёмка.
+- `bash scripts/Check-Desktop-Release.sh <deb> --verify-installed-worker`
+  дополнительно требует уже выполненной доверенной установки через APT/dpkg
+  и проверяет версию, фактические хеши/байты, владельца и режимы установки,
+  системные библиотеки и отказ на пустом запросе. Проверка ничего не
+  устанавливает. Для полной приёмки нужны GUI, сквозной импорт и офлайн-плеер.
+- На macOS сохраняется явный запрет opt-in. Linux launcher использует
+  защищённый запуск через `/proc/self/fd` и `PR_SET_PDEATHSIG`, которые
+  нельзя перенести как есть. Минимальный следующий gate: на macOS 15 arm64
+  собрать worker из закреплённого upstream, зафиксировать разрешённые
+  зависимости, проверить загрузку и EOF без сети; до подписанного native
+  handoff, остановки worker при аварии и проверки на чистой системе сборку
+  worker не вкладывать в GUI-пакет.

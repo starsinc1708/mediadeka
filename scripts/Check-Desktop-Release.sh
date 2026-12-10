@@ -2,13 +2,14 @@
 set -euo pipefail
 
 mode="${2:-}"
-if [[ "$mode" == --silent-video-only && -z "${3+x}" ]]; then
-    set -- "$1"
-fi
-if [[ $# -lt 1 || $# -gt 2 || ( $# == 2 && "$2" != --live-soloist ) ]]; then
-    echo "Usage: bash scripts/Check-Desktop-Release.sh <package> [--live-soloist | --silent-video-only]" >&2
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+    echo "Usage: bash scripts/Check-Desktop-Release.sh <package> [--live-soloist | --silent-video-only | --verify-worker-only | --verify-installed-worker]" >&2
     exit 2
 fi
+case "$mode" in
+    ""|--live-soloist|--silent-video-only|--verify-worker-only|--verify-installed-worker) ;;
+    *) echo "Unsupported package check mode: $mode" >&2; exit 2 ;;
+esac
 package="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
 repository="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 work="$(mktemp -d)"
@@ -66,10 +67,12 @@ if (build["target"], build["git_commit"], build["working_tree_dirty"]) != (targe
     raise SystemExit("Package source revision, target or build state does not match the test checkout.")
 if build["executable_sha256"] != digest(binary) or build["libmpv"]["sha256"] != digest(library):
     raise SystemExit("A packaged binary does not match its build metadata.")
-worker = Path(binary).parent / "mediadeka-torrent-worker"
+worker = Path(binary).resolve().parent / "mediadeka-torrent-worker"
 native = build.get("torrent_worker")
 enabled = "bundled-torrent-worker" in build.get("features", [])
-if enabled != bool(native) or enabled != (worker.is_file() and not worker.is_symlink()):
+if enabled and target != "x86_64-unknown-linux-gnu":
+    raise SystemExit("Native torrent worker releases are not supported on this platform.")
+if enabled != bool(native) or enabled != worker.exists() or worker.is_symlink() or (enabled and not worker.is_file()):
     raise SystemExit("Packaged torrent worker does not match the enabled features.")
 if enabled and native["sha256"] != digest(worker):
     raise SystemExit("The packaged torrent worker does not match the release metadata.")
@@ -169,14 +172,34 @@ start_macos_audio() {
 
 case "$(uname -s):$(uname -m)" in
     Linux:x86_64)
+        if [[ "$mode" == --verify-worker-only || "$mode" == --verify-installed-worker ]]; then
+            source "$repository/scripts/Linux-Torrent-Worker-Release.sh"
+            torrent_check_archive_paths "$package"
+        fi
         dpkg-deb --extract "$package" "$work/extracted"
         binary="$work/extracted/usr/bin/mediadeka"
         library="$work/extracted/usr/lib/mediadeka/libmpv.so.2"
         [[ "$(file -Lb "$binary")" == *'ELF 64-bit'*'x86-64'* ]]
+        info="$work/extracted/usr/share/doc/mediadeka/build-info.json"
+        verify_build_info "$binary" "$library" "$info" x86_64-unknown-linux-gnu
+        package_binary="$(readlink -f "$binary")"
+        if [[ -f "$(dirname "$package_binary")/mediadeka-torrent-worker" ]]; then
+            source "$repository/scripts/Linux-Torrent-Worker-Release.sh"
+            mkdir "$work/worker-runtime"
+            torrent_verify_archive "$package" "$package_binary" "$info" "$work/worker-runtime"
+            echo "Paired Debian worker archive verified against the installed system ABI; extracted only."
+            if [[ "$mode" == --verify-installed-worker ]]; then
+                torrent_verify_installed "$package" "$package_binary" "$info" "$work/worker-runtime"
+                echo "The dpkg-installed Mediadeka and worker match the verified archive."
+                exit 0
+            fi
+            if [[ "$mode" == --verify-worker-only ]]; then exit 0; fi
+        elif [[ "$mode" == --verify-worker-only || "$mode" == --verify-installed-worker ]]; then
+            echo "The supplied archive does not contain a paired torrent worker." >&2
+            exit 1
+        fi
         ldd "$binary" "$library" | tee "$work/ldd.log"
         if grep -Fq 'not found' "$work/ldd.log"; then exit 1; fi
-        verify_build_info "$binary" "$library" \
-            "$work/extracted/usr/share/doc/mediadeka/build-info.json" x86_64-unknown-linux-gnu
         if [[ "$mode" != --silent-video-only ]]; then
             run_linux_gui "$binary"
             start_linux_audio
@@ -186,6 +209,10 @@ case "$(uname -s):$(uname -m)" in
         cp "$library" "$test_directory/"
         ;;
     Darwin:arm64)
+        if [[ "$mode" == --verify-worker-only || "$mode" == --verify-installed-worker ]]; then
+            echo "macOS torrent worker packages are not enabled." >&2
+            exit 1
+        fi
         ditto -x -k "$package" "$work/extracted"
         app="$work/extracted/Mediadeka.app"
         binary="$app/Contents/MacOS/mediadeka"
