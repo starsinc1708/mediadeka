@@ -199,7 +199,9 @@ fn windows_worker_exits_with_owner_and_releases_the_exclusive_runner() {
     assert!(
         observed
             .recv_timeout(Duration::from_secs(12))
-            .unwrap()
+            .unwrap_or_else(|error| {
+                panic!("native peer not observed: {error}; {:?}", snapshot(&path))
+            })
             .starts_with(b"-LT")
     );
     command(&path, id, Action::Pause).unwrap();

@@ -45,8 +45,14 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
     let output = args
         .next()
         .map(PathBuf::from)
-        .filter(|_| args.next().is_none())
-        .ok_or_else(|| io::Error::other("--catalog-ux <каталог кадров>"))?;
+        .ok_or_else(|| io::Error::other("--catalog-ux <каталог кадров> [--compact]"))?;
+    let scenes = match args.next() {
+        None => &SCENES[..],
+        Some(flag) if flag == "--compact" && args.next().is_none() => &SCENES[1..2],
+        Some(_) => {
+            return Err(io::Error::other("--catalog-ux <каталог кадров> [--compact]").into());
+        }
+    };
     fs::create_dir_all(&output)?;
     let profile = tempfile::tempdir()?;
     // This process has no signed-in account and its unavailable network is deterministic.
@@ -60,7 +66,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
             .unwrap_or_else(|error| fail(error));
         cx.spawn(async move |cx| {
             let _profile = profile;
-            for scene in SCENES {
+            for &scene in scenes {
                 capture(scene, &output.join(scene.name), cx)
                     .await
                     .unwrap_or_else(|error| fail(error));
