@@ -82,6 +82,7 @@ resvg = { version = "0.46", default-features = false }
 [features]
 capture = ["gpui_platform/test-support"]
 embedded-dxbc = []
+bundled-torrent-worker = []
 
 [[example]]
 name = "capture-window"
