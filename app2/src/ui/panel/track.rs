@@ -89,6 +89,8 @@ impl MainView {
             || cx.reduce_motion()
             || self.fluid_high_contrast(cx)
             || self.capture_time.is_some()
+            || window.viewport_size().height < px(500.)
+            || !super::inline(window)
         {
             return;
         }
@@ -139,9 +141,14 @@ impl MainView {
         if !self.panel.open || self.panel.tab != crate::storage::PanelTab::Track {
             return;
         }
-        let subject = self.inspector_subject(cx).map(|subject| (subject.key.clone(), subject.track.id.clone()));
-        if self.panel.track_scroll_subject != subject {
-            self.panel.track_scroll_subject = subject;
+        let subject = self.inspector_subject(cx);
+        let same = match (&self.panel.track_scroll_subject, &subject) {
+            (Some((key, id)), Some(subject)) => key == subject.key && id == &subject.track.id,
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.panel.track_scroll_subject = subject.map(|subject| (subject.key.clone(), subject.track.id.clone()));
             self.panel.track_scroll.set_offset(point(px(0.), px(0.)));
         }
     }

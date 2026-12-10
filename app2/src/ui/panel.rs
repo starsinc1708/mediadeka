@@ -41,8 +41,8 @@ const WIDTH: f32 = 320.;
 /// From this window width the panel takes its own column beside the page.
 /// In narrower Fluid Glass windows the panel shares the workspace surface.
 const INLINE_MIN_WIDTH: f32 = 1440.;
-const DOCK_MIN_CONTENT_WIDTH: f32 = 216.;
-const DOCK_CONTENT_REVEAL_WIDTH: f32 = 44.;
+const DOCK_CONTENT_REVEAL_START: f32 = 0.30;
+const DOCK_CONTENT_REVEAL_RANGE: f32 = 0.55;
 const TAB_GROUP: isize = 590;
 const ACTION_GLYPH_SIZE: f32 = 18.;
 const TABS: [PanelTab; 3] = [PanelTab::Queue, PanelTab::Track, PanelTab::Lyrics];
@@ -112,6 +112,7 @@ impl MainView {
         self.prepare_inspector_scroll(cx);
         let open = self.panel.open && inline(window);
         let animate = !self.reduced_motion
+            && !cx.reduce_motion()
             && !self.fluid_high_contrast(cx)
             && inline(window)
             && (sample.is_some()
@@ -119,7 +120,11 @@ impl MainView {
                     && window.is_visible()
                     && window.is_window_active()));
         let now = sample.unwrap_or_else(|| self.panel.dock_clock.elapsed());
-        if self.panel.dock.frame(open, now, animate) && sample.is_none() {
+        let changing_dock = self.panel.dock.frame(open, now, animate);
+        if changing_dock || self.reduced_motion || cx.reduce_motion() || self.fluid_high_contrast(cx) {
+            self.panel.inspector = track::InspectorTransition::default();
+        }
+        if changing_dock && sample.is_none() {
             window.request_animation_frame();
         }
     }
@@ -616,7 +621,11 @@ impl MainView {
 
     pub(super) fn right_panel(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let inline = inline(window);
-        let dock_width = self.docked_panel_width(window);
+        let dock = self.docked_panel_surface(window);
+        let dock_width = dock.width;
+        if !inline {
+            self.reset_unavailable_panel_resize(window, cx);
+        }
         let dock_wrapper = || {
             div()
                 .relative()
@@ -631,9 +640,6 @@ impl MainView {
         let page_panel = self.panel_replaces_page(window);
         let on_playlist = self.music_page() == Page::Playlist;
         let animate = !self.reduced_motion && !cx.reduce_motion() && !self.fluid_high_contrast(cx);
-        if !inline {
-            self.reset_unavailable_panel_resize(window, cx);
-        }
         let body = match self.panel.tab {
             PanelTab::Queue => self.queue_section(window, cx),
             PanelTab::Track => self.track_section(window, cx),
@@ -686,14 +692,16 @@ impl MainView {
                     .occlude()
                     .shadow_lg()
             })
-            .child(self.panel_header(page_panel.then_some(body_label), cx))
+            .child(self.panel_header(
+                page_panel.then_some(body_label), window.viewport_size().height < px(440.), cx,
+            ))
             .child(body)
-            .when(inline, |panel| {
+            .when(inline && dock.strength >= 1., |panel| {
                 panel.relative().child(self.resize_handle(window, cx))
             });
         if inline {
             let content_alpha =
-                out_quad((dock_width - DOCK_MIN_CONTENT_WIDTH) / DOCK_CONTENT_REVEAL_WIDTH);
+                out_quad((dock.strength - DOCK_CONTENT_REVEAL_START) / DOCK_CONTENT_REVEAL_RANGE);
             return Some(
                 dock_wrapper()
                     .child(
@@ -701,7 +709,6 @@ impl MainView {
                             .absolute()
                             .top_0()
                             .right_0()
-                            .w(px(dock_width.max(DOCK_MIN_CONTENT_WIDTH)))
                             .opacity(content_alpha),
                     )
                     .into_any_element(),
@@ -721,7 +728,7 @@ impl MainView {
         Some(panel)
     }
 
-    fn panel_header(&self, title: Option<&'static str>, cx: &Context<Self>) -> Div {
+    fn panel_header(&self, title: Option<&'static str>, compact: bool, cx: &Context<Self>) -> Div {
         let divider = if self.fluid_high_contrast(cx) {
             gpui::Hsla::from(rgb(tokens::contrast::RULE))
         } else {
@@ -783,7 +790,7 @@ impl MainView {
             .flex_none()
             .flex()
             .items_center()
-            .h(px(size::LG + space::XS))
+            .h(px(if compact { size::SM + space::XS } else { size::LG + space::XS }))
             .px(px(space::SM))
             .gap(px(space::XS))
             .border_b_1()

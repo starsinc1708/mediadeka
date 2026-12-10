@@ -1,5 +1,7 @@
 //! The dock's splitter shares its live width with layout and optical geometry.
 
+use std::cell::Cell;
+
 use gpui::{
     AccessibleAction, Context, DispatchPhase, Div, FocusHandle, Hsla, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Orientation, Pixels, Role, Stateful, Window,
@@ -24,6 +26,7 @@ pub(super) struct Resize {
     width_dip: Option<u16>,
     drag: Option<Drag>,
     focus: FocusHandle,
+    release_pending: Cell<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -39,6 +42,7 @@ impl Resize {
             width_dip: None,
             drag: None,
             focus: cx.focus_handle().tab_index(TAB_ORDER).tab_stop(true),
+            release_pending: Cell::new(false),
         }
     }
 
@@ -66,19 +70,27 @@ impl Resize {
 
 impl MainView {
     pub(super) fn reset_unavailable_panel_resize(&self, window: &Window, cx: &Context<Self>) {
-        if self.panel.resize.drag.is_none() && !self.panel.resize.focus.is_focused(window) {
+        let splitter_focused = self.panel.resize.focus.is_focused(window);
+        if (self.panel.resize.drag.is_none() && !splitter_focused)
+            || self.panel.resize.release_pending.replace(true)
+        {
             return;
         }
         let handle = cx.weak_entity();
         window.on_next_frame(move |window, cx| {
-            if !inline(window) {
-                let _ = handle.update(cx, |view, cx| {
-                    view.finish_panel_drag(cx);
-                    if view.panel.open && view.panel.resize.focus.is_focused(window) {
-                        window.focus(&view.panel.focus, cx);
-                    }
-                });
-            }
+            let _ = handle.update(cx, |view, cx| {
+                view.panel.resize.release_pending.set(false);
+                if inline(window) {
+                    return;
+                }
+                view.finish_panel_drag(cx);
+                let unused_focus = window.focused(cx).is_none() || view.panel.resize.focus.is_focused(window);
+                if splitter_focused && unused_focus && view.panel.open && !view.panel.compact_suspended
+                    && let Some(index) = super::TABS.iter().position(|tab| *tab == view.panel.tab)
+                {
+                    window.focus(&view.panel.tab_focus[index], cx);
+                }
+            });
         });
     }
 
