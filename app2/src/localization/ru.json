@@ -1360,6 +1360,7 @@
   "settings.audio-response-disabled": "Реакция на музыку выключена",
   "settings.audio-trace-session": "Индикация плеера в этом сеансе",
   "settings.audio-trace-envelope": "Громкость",
+  "settings.audio-trace-needs-space": "Индикация не помещается при этом размере окна. Увеличьте окно.",
   "settings.audio-trace-spectrum": "Спектр",
   "settings.audio-response-mode": "Режим реакции на музыку",
   "settings.audio-source-auto": "Автоматически",

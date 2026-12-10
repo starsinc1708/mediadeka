@@ -374,6 +374,10 @@ fn can_present(window: &Window) -> bool {
     window.is_window_active() && window.is_visible()
 }
 
+pub(super) fn player_trace_fits(window: &Window) -> bool {
+    waveform::fits(window.viewport_size())
+}
+
 impl Render for Backdrop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(previous) = self.frame_clock.replace(std::time::Instant::now()) {
@@ -425,7 +429,7 @@ impl Render for Backdrop {
             sample => self.clock.phase(sample.map(|sample| sample.wall), active),
         };
         let settings = super::appearance::visual(cx);
-        let trace_visible = waveform::fits(window.viewport_size()) && self.audio.mode != TraceMode::Off;
+        let trace_visible = player_trace_fits(window) && self.audio.mode != TraceMode::Off;
         let spectral_features = Modulation::uses_spectrum(settings.audio, settings.effects);
         let lighting = settings.audio.sensitivity() > 0
             && settings.audio.allows(crate::visual::AudioChannel::Lighting);

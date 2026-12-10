@@ -1360,6 +1360,7 @@
   "settings.audio-response-disabled": "Music response is off",
   "settings.audio-trace-session": "Player visualization for this session",
   "settings.audio-trace-envelope": "Amplitude",
+  "settings.audio-trace-needs-space": "The player visualization is hidden at this window size. Enlarge the window to make room.",
   "settings.audio-trace-spectrum": "Spectrum",
   "settings.audio-response-mode": "Music response mode",
   "settings.audio-source-auto": "Automatic",

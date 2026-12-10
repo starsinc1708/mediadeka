@@ -12,7 +12,7 @@ use crate::{
             glass_control::{Material, Tone},
             slider::{Slider, slider_in_window},
         },
-        fluid_glass::{AudioAvailability, Backdrop, TraceMode},
+        fluid_glass::{AudioAvailability, Backdrop, TraceMode, player_trace_fits},
     },
     visual::{AudioChannel, AudioProfile, VisualSettings},
 };
@@ -345,16 +345,20 @@ impl MainView {
         &self,
         glass: Material,
         interactive: bool,
+        trace_fits: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let title = crate::tr!("settings.audio-trace-session");
         let backdrop = self.fluid_backdrop.as_ref();
         let current = backdrop.map(|backdrop| backdrop.read(cx).trace_mode());
         let enabled = interactive && backdrop.is_some();
+        let size_hint = (!trace_fits && enabled && current != Some(TraceMode::Off))
+            .then(|| crate::tr!("settings.audio-trace-needs-space"));
         let mut choices = div()
             .id("appearance-audio-trace-modes")
             .role(Role::RadioGroup)
             .aria_label(title)
+            .when_some(size_hint, |group, hint| group.aria_description(hint))
             .flex()
             .flex_wrap()
             .gap(px(5.));
@@ -390,12 +394,16 @@ impl MainView {
             .gap(px(4.))
             .child(div().text_size(px(12.)).text_color(theme(cx).dimmed()).child(title))
             .child(choices)
+            .when_some(size_hint, |group, hint| {
+                group.child(div().text_size(px(12.)).text_color(theme(cx).dimmed()).child(hint))
+            })
     }
 
     fn render_audio_controls(
         &self,
         glass: Material,
         interactive: bool,
+        trace_fits: bool,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let settings = self.appearance.visual.audio;
@@ -521,7 +529,7 @@ impl MainView {
                     .child(Percentage::Sensitivity.row(self.appearance.visual, active, cx)),
             )
             .child(controls)
-            .child(self.audio_trace_modes(glass, active, cx));
+            .child(self.audio_trace_modes(glass, active, trace_fits, cx));
         #[cfg(feature = "capture")]
         let section = section.relative().child(
             gpui::canvas(
@@ -543,12 +551,12 @@ struct AudioControls {
 }
 
 impl RenderOnce for AudioControls {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         // Lay out the settings section after the containing shell's render
         // returns. The debug Windows executable has a 1 MiB main stack.
         self.owner
             .update(cx, |view, cx| {
-                view.render_audio_controls(self.glass, self.interactive, cx)
+                view.render_audio_controls(self.glass, self.interactive, player_trace_fits(window), cx)
                     .into_any_element()
             })
             .unwrap_or_else(|_| gpui::Empty.into_any_element())
