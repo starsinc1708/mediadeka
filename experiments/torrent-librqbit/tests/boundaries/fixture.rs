@@ -4,19 +4,19 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
 pub(super) const AUDIO: &[u8] =
     include_bytes!("../../../../app2/tests/torrent_acquisition_chain/one.flac");
 pub(super) const SOURCE: &str = "fixture-tone";
-const PIECE_SIZE: usize = 16_384;
+const INFO_HASH: &str = "806160edd75030e53878e9f88e2a27d60faf0948";
+const PIECE_HASH: &[u8; 20] =
+    b"\x89\x26\x25\x16\xd0\x5d\x4f\x42\xdf\x07\xe8\x07\x54\x1a\x58\x91\x25\x55\x81\x28";
 
 pub(super) struct Fixture {
     pub peer: TcpListener,
     pub alternative: TcpListener,
     pub metainfo: Vec<u8>,
-    pub info_hash: [u8; 20],
     pub magnet: String,
 }
 
@@ -24,13 +24,12 @@ impl Fixture {
     pub fn new() -> Self {
         let peer = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let alternative = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let (metainfo, info_hash) = metainfo(None);
-        let magnet = format!("magnet:?xt=urn:btih:{}", hex(&info_hash));
+        let metainfo = metainfo(None);
+        let magnet = format!("magnet:?xt=urn:btih:{INFO_HASH}");
         Self {
             peer,
             alternative,
             metainfo,
-            info_hash,
             magnet,
         }
     }
@@ -47,7 +46,7 @@ impl Fixture {
                 "source_id": SOURCE,
                 "title": "Fixture one",
                 "artist": "Generated tones",
-                "info_hash": hex(&self.info_hash),
+                "info_hash": INFO_HASH,
                 "metainfo_sha256": format!("{:x}", Sha256::digest(bytes)),
                 "metainfo_file": "tone.torrent",
                 "magnet": magnet,
@@ -89,28 +88,16 @@ pub(super) fn listener_is_quiet(listener: &TcpListener) {
     assert_eq!(error.kind(), ErrorKind::WouldBlock);
 }
 
-pub(super) fn metainfo(announce: Option<&str>) -> (Vec<u8>, [u8; 20]) {
-    let mut info = format!(
-        "d6:lengthi{}e4:name9:tone.flac12:piece lengthi{PIECE_SIZE}e6:pieces{}:",
-        AUDIO.len(),
-        AUDIO.len().div_ceil(PIECE_SIZE) * 20
-    )
-    .into_bytes();
-    for piece in AUDIO.chunks(PIECE_SIZE) {
-        info.extend(Sha1::digest(piece));
-    }
-    info.extend_from_slice(b"7:privatei1ee");
-    let identity = Sha1::digest(&info).into();
+pub(super) fn metainfo(announce: Option<&str>) -> Vec<u8> {
+    assert_eq!(AUDIO.len(), 14_675);
     let mut envelope = vec![b'd'];
     if let Some(url) = announce {
         envelope.extend_from_slice(format!("8:announce{}:{url}", url.len()).as_bytes());
     }
-    envelope.extend_from_slice(b"4:info");
-    envelope.extend(info);
-    envelope.push(b'e');
-    (envelope, identity)
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    envelope.extend_from_slice(
+        b"4:infod6:lengthi14675e4:name9:tone.flac12:piece lengthi16384e6:pieces20:",
+    );
+    envelope.extend_from_slice(PIECE_HASH);
+    envelope.extend_from_slice(b"7:privatei1eee");
+    envelope
 }

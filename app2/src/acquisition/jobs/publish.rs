@@ -62,11 +62,22 @@ impl JobStore {
         Ok(files::regular_if_present(&path)?.then_some(path))
     }
 
+    #[cfg(test)]
     pub(crate) fn reuse_published(
         &self,
         lease: &JobLease,
         digest: &[u8; 32],
         path: &Path,
+    ) -> Result<(), String> {
+        self.reuse_published_checked(lease, digest, path, || Ok(()))
+    }
+
+    pub(crate) fn reuse_published_checked(
+        &self,
+        lease: &JobLease,
+        digest: &[u8; 32],
+        path: &Path,
+        check_authorized: impl Fn() -> Result<(), String>,
     ) -> Result<(), String> {
         self.check_owner(lease)?;
         if self.already_published(digest)?.as_deref() != Some(path)
@@ -78,9 +89,16 @@ impl JobStore {
             .extension()
             .and_then(|v| v.to_str())
             .ok_or("Missing published file extension")?;
-        changed(self.connect()?.execute("UPDATE jobs SET state='published',received=expected,digest=?1,extension=?2,discard_part=1,pending_quality=NULL WHERE id=?3 AND generation=?4 AND state IN ('downloading','verifying')",params![digest,ext,lease.id,lease.generation]).map_err(error)?)
+        let mut db = self.connect()?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(error)?;
+        changed(tx.execute("UPDATE jobs SET state='published',received=expected,digest=?1,extension=?2,discard_part=1,pending_quality=NULL WHERE id=?3 AND generation=?4 AND state IN ('downloading','verifying')",params![digest,ext,lease.id,lease.generation]).map_err(error)?)?;
+        check_authorized()?;
+        tx.commit().map_err(error)
     }
 
+    #[cfg(test)]
     pub(crate) fn publish_verified(
         &self,
         lease: &JobLease,
@@ -88,13 +106,24 @@ impl JobStore {
         extension: &str,
         quality: &[u8],
     ) -> Result<PathBuf, String> {
+        self.publish_verified_checked(lease, digest, extension, quality, || Ok(()))
+    }
+
+    pub(crate) fn publish_verified_checked(
+        &self,
+        lease: &JobLease,
+        digest: &[u8; 32],
+        extension: &str,
+        quality: &[u8],
+        check_authorized: impl Fn() -> Result<(), String>,
+    ) -> Result<PathBuf, String> {
         self.check_owner(lease)?;
         if quality.is_empty() || quality.len() > MAX_QUALITY_BYTES {
             return Err("Invalid acquisition quality evidence".into());
         }
         let dest = files::destination(&self.library, digest, extension)?;
         if let Some(old) = self.already_published(digest)? {
-            self.reuse_published(lease, digest, &old)?;
+            self.reuse_published_checked(lease, digest, &old, check_authorized)?;
             return Ok(old);
         }
         let mut db = self.connect()?;
@@ -116,13 +145,17 @@ impl JobStore {
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(error)?;
             changed(tx.execute("UPDATE jobs SET state='published',received=expected,discard_part=1,pending_quality=NULL WHERE id=?1 AND generation=?2 AND state='verifying' AND digest=?3 AND extension=?4",params![lease.id,lease.generation,digest,extension]).map_err(error)?)?;
-            match fs::hard_link(&temp, &dest) {
-                Ok(()) => (),
+            check_authorized()?;
+            let created = match fs::hard_link(&temp, &dest) {
+                Ok(()) => true,
                 Err(e)
                     if e.kind() == std::io::ErrorKind::AlreadyExists
-                        && matches_file(&dest, digest, lease.expected)? => {}
+                        && matches_file(&dest, digest, lease.expected)? =>
+                {
+                    false
+                }
                 Err(e) => return Err(error(e)),
-            }
+            };
             tx.execute(
                 "INSERT OR IGNORE INTO assets(digest,extension,size,quality) VALUES (?1,?2,?3,?4)",
                 params![digest, extension, lease.expected as i64, quality],
@@ -130,6 +163,13 @@ impl JobStore {
             .map_err(error)?;
             files::remove_if_present(&temp)?;
             files::sync_dir(&self.library)?;
+            if let Err(denial) = check_authorized() {
+                if created {
+                    files::remove_if_present(&dest)?;
+                    files::sync_dir(&self.library)?;
+                }
+                return Err(denial);
+            }
             tx.commit().map_err(error)?;
             Ok(dest)
         })();

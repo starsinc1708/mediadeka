@@ -116,3 +116,42 @@ BEP 3 остаётся локальной регрессионной фикст�
 Проектирование ограничивает [BEP 9](https://www.bittorrent.org/beps/bep_0009.html)
 в части magnet-метаданных: infohash подтверждает словарь info, но не права,
 точный endpoint, происхождение аудио или параметры внешнего участия.
+
+### Изолированный пилот librqbit V2
+
+Пакет `experiments/torrent-librqbit` не входит в workspace приложения. Он
+использует `librqbit-core` из ревизии
+[`f23bacdd`](https://github.com/ikatson/rqbit/tree/f23bacdddcc5318caa813418b8eb1b1d7307faaa),
+то есть тот же v1-парсер, который вызывает `Session`. Пилот работает только с
+локально переданными байтами: подтверждённый SHA-256 каталога, действующее
+согласие, подтверждённые права, точное совпадение IP и порта, SHA-256
+метаданных и v1 infohash, обычные файлы и явный выбор индексов. Принимается
+только private v1 с внешним словарём, содержащим единственный ключ `info`.
+Совмещённые торрент-форматы, magnet без метаданных и расширения внешнего
+словаря (включая trackers/web seeds) не принимаются.
+
+Пилот передаёт только проверенные длины и индексы: это не допуск на загрузку
+и не замена полной проверки переносимых имён `TorrentManifest::admit`.
+Он не материализует файлы, не настраивает сессию и не открывает сетевых
+соединений. Очередь, проверка байтов аудио, импорт и существующий транспорт
+не изменены.
+
+Рабочую сессию не включаем: публичный
+[коннектор](https://github.com/ikatson/rqbit/blob/f23bacdddcc5318caa813418b8eb1b1d7307faaa/crates/librqbit/src/stream_connect.rs)
+не предоставляет обязательного фильтра `SocketAddr` перед подключением;
+[allowlist](https://github.com/ikatson/rqbit/blob/f23bacdddcc5318caa813418b8eb1b1d7307faaa/crates/librqbit/src/torrent_state/live/mod.rs#L645)
+принимает только IP, без порта. Private metainfo отключает обмен PEX в
+состоянии торрента, но
+[расширенное рукопожатие](https://github.com/ikatson/rqbit/blob/f23bacdddcc5318caa813418b8eb1b1d7307faaa/crates/librqbit/src/peer_connection.rs#L304)
+всё равно объявляет расширение. При выключенных трекерах конструктор
+[инициализирует их UDP-клиент](https://github.com/ikatson/rqbit/blob/f23bacdddcc5318caa813418b8eb1b1d7307faaa/crates/librqbit/src/session.rs#L767),
+который привязывается к
+[wildcard-адресу](https://github.com/ikatson/rqbit/blob/f23bacdddcc5318caa813418b8eb1b1d7307faaa/crates/tracker_comms/src/tracker_comms_udp.rs#L268).
+Последнее не означает, что при выключенных трекерах отправляются запросы.
+Эти свойства нельзя принимать за гарантию режима «единственный TCP peer,
+без discovery и upload». Для активации нужен поддерживаемый upstream
+контракт или доказанная сетевая изоляция на всех целевых ОС, полная проверка
+переносимых путей и контроль прекращения сети по отзыву/истечению допуска.
+Публичный рой, живой транспорт и магнитное разрешение не проверены.
+
+Проверка из корня: `cargo test --locked --manifest-path experiments/torrent-librqbit/Cargo.toml`.

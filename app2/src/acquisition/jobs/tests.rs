@@ -265,3 +265,66 @@ fn scratch_reservation_counts_towards_quota_without_allocating_file_sizes() {
     jobs.cancel(ids[0]).unwrap();
     assert!(jobs.enqueue([2; 20], [3; 32], &[(0, max)]).is_ok());
 }
+
+#[test]
+fn revoked_before_commit_preserves_existing_asset_and_discards_new_publication() {
+    use std::cell::Cell;
+
+    let profile = tempfile::tempdir().unwrap();
+    let store = JobStore::open(profile.path()).unwrap();
+    let bytes = b"owned verification bytes";
+    let size = bytes.len() as u64;
+    let digest: [u8; 32] = Sha256::digest(bytes).into();
+    let first = store.enqueue([1; 20], [3; 32], &[(0, size)]).unwrap()[0];
+    let mut lease = store.claim(first).unwrap();
+    lease.data.write_all(bytes).unwrap();
+    store.verifying(&lease).unwrap();
+
+    let mut checks = 0;
+    for deny_after_link in [false, true] {
+        let steps = Cell::new(0);
+        let stage = store.stage.join("publishing.tmp");
+        let dest = super::files::destination(store.library_root(), &digest, "flac").unwrap();
+        let result = store.publish_verified_checked(&lease, &digest, "flac", b"fixture", || {
+            let at = steps.get();
+            if at == 0 {
+                assert_eq!(fs::read(&stage).unwrap(), bytes);
+                assert!(!dest.exists());
+            } else {
+                assert_eq!(fs::read(&dest).unwrap(), bytes);
+                assert!(!stage.exists());
+            }
+            steps.set(at + 1);
+            if at == 0 && deny_after_link {
+                Ok(())
+            } else {
+                Err("withdrawn at the boundary".into())
+            }
+        });
+        checks += steps.get();
+        assert_eq!(result.unwrap_err(), "withdrawn at the boundary");
+        assert!(!stage.exists() && !dest.exists());
+        assert_eq!(store.get(first).unwrap().state, JobState::Verifying);
+        assert!(store.already_published(&digest).unwrap().is_none());
+    }
+    assert_eq!(checks, 3);
+
+    let dest = store
+        .publish_verified(&lease, &digest, "flac", b"fixture")
+        .unwrap();
+    drop(lease);
+    store.mark_imported(first).unwrap();
+    let second = store.enqueue([2; 20], [4; 32], &[(0, size)]).unwrap()[0];
+    let other = store.claim(second).unwrap();
+    let result = store.reuse_published_checked(&other, &digest, &dest, || {
+        Err("withdrawn for this job only".into())
+    });
+    assert_eq!(result.unwrap_err(), "withdrawn for this job only");
+    assert_eq!(store.get(second).unwrap().state, JobState::Downloading);
+    assert_eq!(store.get(first).unwrap().state, JobState::Imported);
+    assert_eq!(
+        store.already_published(&digest).unwrap(),
+        Some(dest.clone())
+    );
+    assert_eq!(fs::read(dest).unwrap(), bytes);
+}

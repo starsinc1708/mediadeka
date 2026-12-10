@@ -25,6 +25,7 @@ use crate::ui::{
     components::overlay::{self, MenuLayout, TriggerBounds},
     design_system::controls::{ControlState, ControlVariant},
     likes::TrackLikeChoice,
+    settings::OriginalRequest,
     theme::{playlist, primary, secondary},
 };
 
@@ -125,6 +126,7 @@ enum Command {
         url: String,
     },
     ToggleMusicPlatformSearch,
+    FindOriginal(OriginalRequest),
     ObjectAppend,
     ObjectRadio,
     PinObject(crate::ui::workspace::pins::PinRequest),
@@ -135,6 +137,18 @@ enum Command {
     ExportLocalPlaylist(i64),
     Import(ImportPaths),
     Edit(Edit),
+}
+
+fn original_track_item(track: &PlaylistTrack) -> Option<Item> {
+    if matches!(&track.media, Some(Media::File(_))) {
+        return None;
+    }
+    let request = OriginalRequest::new(crate::music::ObjectKind::Track, &track.title)?;
+    Some(Item::new(
+        request.label(),
+        IconName::Download,
+        Command::FindOriginal(request),
+    ))
 }
 
 struct Item {
@@ -977,6 +991,7 @@ impl MainView {
                         }
                     }
                     items.extend(destination);
+                    items.extend(original_track_item(&entry.track));
                     if self.is_tracks_table() {
                         items.push(Item::new(
                             tr!("playlist.membership.title"),
@@ -1010,7 +1025,10 @@ impl MainView {
                                 Command::OpenSource(url),
                             )
                         });
-                    items.chain(context).chain(source)
+                    items
+                        .chain(context)
+                        .chain(source)
+                        .chain(original_track_item(&entry.track))
                 })
                 .collect(),
             (MenuKind::Import, _) => [
@@ -1041,6 +1059,7 @@ impl MainView {
                     items.extend(track_links(&entry.playlist, &entry.track).map(|link| {
                         Item::new(link.label, link.glyph, Command::Navigate(link.destination))
                     }));
+                    items.extend(original_track_item(&entry.track));
                 }
                 items
             }
@@ -1134,6 +1153,7 @@ impl MainView {
                     items.extend(track_links(&open.target.key, track).map(|link| {
                         Item::new(link.label, link.glyph, Command::Navigate(link.destination))
                     }));
+                    items.extend(original_track_item(track));
                     if let Some(index) = row
                         && matches!(open.target.key, PlaylistKey::Local(_))
                         && matches!(track.media, Some(Media::File(_)))
@@ -1402,6 +1422,7 @@ impl MainView {
             Command::CopyLink(link) => cx.write_to_clipboard(ClipboardItem::new_string(link)),
             Command::CopyMusicLink { platform, url } => self.copy_music_link(platform, url, cx),
             Command::ToggleMusicPlatformSearch => self.toggle_music_platform_search(cx),
+            Command::FindOriginal(request) => self.open_original_acquisition(request, window, cx),
             Command::ObjectAppend => self.enqueue_open_object(cx),
             Command::ObjectRadio => self.start_open_object_radio(window, cx),
             Command::PinObject(pin) => self.toggle_pin(pin, cx),

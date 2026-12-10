@@ -1,6 +1,6 @@
 use guise::IconName;
 
-use crate::{music::ObjectKind, tr};
+use crate::{music::ObjectKind, tr, ui::settings::OriginalRequest};
 
 use super::{Command, Item, MainView};
 
@@ -64,6 +64,17 @@ pub(super) fn hero(view: &MainView, playable: bool) -> Vec<Item> {
             Command::ObjectAppend,
         )
     });
+    let original = view
+        .object_action_target()
+        .filter(|target| target.object.kind == ObjectKind::Album)
+        .and_then(|target| OriginalRequest::new(target.object.kind, &target.title))
+        .map(|request| {
+            Item::new(
+                request.label(),
+                IconName::Download,
+                Command::FindOriginal(request),
+            )
+        });
     let pin = view
         .object_action_target()
         .and_then(|target| crate::ui::workspace::pins::pin_of_object(&target))
@@ -105,6 +116,7 @@ pub(super) fn hero(view: &MainView, playable: bool) -> Vec<Item> {
     let mut items = Vec::new();
     append_group(&mut items, radio.into_iter());
     append_group(&mut items, queue.into_iter());
+    append_group(&mut items, original.into_iter());
     append_group(&mut items, pin.into_iter());
     append_group(&mut items, links);
     items

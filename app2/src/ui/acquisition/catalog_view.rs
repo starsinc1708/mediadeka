@@ -1,0 +1,200 @@
+use gpui::{Context, Div, FontWeight, Role, canvas, div, prelude::*, px};
+use guise::Button;
+
+use crate::ui::{MainView, components::scrollbar::set_handle_offset, fluid_glass::tokens::text};
+
+use super::super::OriginalRequest;
+use super::{PAGE, action, presentation};
+
+impl MainView {
+    pub(in crate::ui) fn acquisition_entrypoint(
+        &self,
+        request: OriginalRequest,
+        cx: &Context<Self>,
+    ) -> Button {
+        action(
+            self.glass_controls(cx),
+            "acq-track-entrypoint".into(),
+            request.label(),
+            40,
+            true,
+        )
+        .on_click(cx.listener(move |view, _, window, cx| {
+            view.open_original_acquisition(request.clone(), window, cx);
+        }))
+    }
+
+    pub(super) fn acquisition_heading(&self, cx: &Context<Self>) -> impl IntoElement {
+        let title = crate::tr!("acq.title");
+        let focus = self.acquisition.focus.clone();
+        let scroll = self.scroll.clone();
+        let jump = self.acquisition.jump.then(|| cx.weak_entity());
+        div()
+            .id("acq-heading")
+            .accessibility_id("acq-heading")
+            .role(Role::Heading)
+            .aria_label(title)
+            .relative()
+            .track_focus(&focus)
+            .text_size(px(text::SECTION_TITLE))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(title)
+            .when_some(jump, |heading, view| {
+                heading.child(
+                    canvas(
+                        move |bounds, window, cx| {
+                            let desired = bounds.top() - scroll.bounds().top() - scroll.offset().y;
+                            window.defer(cx, move |window, cx| {
+                                let _ = view.update(cx, |view, cx| {
+                                    if view.workspace.on_settings() && view.acquisition.jump {
+                                        view.acquisition.jump = false;
+                                        view.stop_workspace_scrolling();
+                                        set_handle_offset(&view.scroll, desired);
+                                        window.focus(&view.acquisition.focus, cx);
+                                        cx.notify();
+                                    }
+                                });
+                            });
+                        },
+                        |_, (), _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0(),
+                )
+            })
+    }
+
+    pub(super) fn acquisition_catalogs(&self, editable: bool, cx: &Context<Self>) -> Div {
+        let pane = &self.acquisition;
+        let glass = self.glass_controls(cx);
+        presentation::stack()
+            .child(presentation::intro(
+                crate::tr!("acq.catalogs"),
+                crate::tr!("acq.catalogs-description"),
+                cx,
+            ))
+            .when(pane.catalogs.is_empty(), |list| {
+                list.child(presentation::note(
+                    if pane.catalogs_loaded {
+                        crate::tr!("acq.no-catalogs")
+                    } else {
+                        crate::tr!("settings.storage.pending")
+                    },
+                    cx,
+                ))
+            })
+            .children(
+                pane.catalogs
+                    .iter()
+                    .skip(pane.catalog_page * PAGE)
+                    .take(PAGE)
+                    .enumerate()
+                    .map(|(index, catalog)| {
+                        let pin = catalog.pin.clone();
+                        let revoke_pin = pin.clone();
+                        let confirming = pane.revoke_pending.as_deref() == Some(pin.as_str());
+                        let active = pane.preview_pin.as_deref() == Some(pin.as_str());
+                        presentation::actions()
+                            .child(presentation::note(
+                                crate::trf!(
+                                    "acq.catalog-label",
+                                    label = &catalog.label,
+                                    pin = pin.chars().take(12).collect::<String>()
+                                ),
+                                cx,
+                            ))
+                            .child(
+                                action(
+                                    glass,
+                                    format!("acq-catalog-open-{index}"),
+                                    crate::tr!("acq.catalog-open"),
+                                    713,
+                                    editable && !active,
+                                )
+                                .on_click(cx.listener(
+                                    move |view, _, _, cx| {
+                                        view.use_acquisition_catalog(pin.clone(), false, cx);
+                                    },
+                                )),
+                            )
+                            .child(
+                                action(
+                                    glass,
+                                    format!("acq-catalog-revoke-{index}"),
+                                    if confirming {
+                                        crate::tr!("acq.catalog-revoke-confirm")
+                                    } else {
+                                        crate::tr!("acq.catalog-revoke")
+                                    },
+                                    714,
+                                    editable,
+                                )
+                                .on_click(cx.listener(
+                                    move |view, _, _, cx| {
+                                        if confirming {
+                                            view.use_acquisition_catalog(
+                                                revoke_pin.clone(),
+                                                true,
+                                                cx,
+                                            );
+                                        } else {
+                                            view.acquisition.revoke_pending =
+                                                Some(revoke_pin.clone());
+                                            cx.notify();
+                                        }
+                                    },
+                                )),
+                            )
+                            .when(confirming, |row| {
+                                row.child(
+                                    action(
+                                        glass,
+                                        format!("acq-catalog-revoke-cancel-{index}"),
+                                        crate::tr!("acq.stop-revoke"),
+                                        715,
+                                        editable,
+                                    )
+                                    .on_click(cx.listener(
+                                        |view, _, _, cx| {
+                                            view.acquisition.revoke_pending = None;
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                                .child(presentation::note(
+                                    crate::tr!("acq.catalog-revoke-effect"),
+                                    cx,
+                                ))
+                            })
+                    }),
+            )
+            .when(pane.catalogs.len() > PAGE, |list| {
+                list.child(presentation::actions().children([false, true].map(|next| {
+                    let page = pane.catalog_page;
+                    let pages = pane.catalogs.len().div_ceil(PAGE);
+                    let active = if next { page + 1 < pages } else { page > 0 };
+                    action(
+                        glass,
+                        format!("acq-catalog-page-{next}"),
+                        if next {
+                            crate::tr!("acq.next")
+                        } else {
+                            crate::tr!("acq.prev")
+                        },
+                        715,
+                        editable && active,
+                    )
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.acquisition.revoke_pending = None;
+                        view.acquisition.catalog_page = if next {
+                            (page + 1).min(pages - 1)
+                        } else {
+                            page.saturating_sub(1)
+                        };
+                        cx.notify();
+                    }))
+                })))
+            })
+    }
+}

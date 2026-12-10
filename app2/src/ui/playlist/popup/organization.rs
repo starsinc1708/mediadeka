@@ -29,6 +29,7 @@ impl Command {
             | Self::ChangeVisibility(_)
             | Self::Unavailable
             | Self::AddFiles(_)
+            | Self::FindOriginal(_)
             | Self::Import(_)
             | Self::Edit(Edit::Create | Edit::Rename(_)) => Group::Collection,
             Self::Details(_)

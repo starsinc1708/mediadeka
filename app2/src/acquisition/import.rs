@@ -12,6 +12,7 @@ use crate::{
     storage::{Store, StoreError},
 };
 
+#[cfg(test)]
 pub(crate) fn import_published(
     store: &Store,
     library_root: &Path,
@@ -20,13 +21,34 @@ pub(crate) fn import_published(
     fallback_title: Option<&str>,
     cancelled: &AtomicBool,
 ) -> Result<(i64, PlaylistTrack), StoreError> {
+    import_published_checked(
+        store,
+        library_root,
+        path,
+        expected_sha256,
+        fallback_title,
+        cancelled,
+        || Ok(()),
+    )
+}
+
+pub(crate) fn import_published_checked(
+    store: &Store,
+    library_root: &Path,
+    path: &Path,
+    expected_sha256: &[u8; 32],
+    fallback_title: Option<&str>,
+    cancelled: &AtomicBool,
+    check_authorized: impl Fn() -> Result<(), StoreError>,
+) -> Result<(i64, PlaylistTrack), StoreError> {
     let root = store.acquired_library_root()?;
     if root != library_root {
         return Err(StoreError::LocalChangeRejected);
     }
     let (file, before) = verified_file(&root, path, expected_sha256, cancelled)?;
     store.index_acquired_file(path, &file, fallback_title, cancelled, || {
-        check_current(&root, path, &file, &before)
+        check_current(&root, path, &file, &before)?;
+        check_authorized()
     })
 }
 
@@ -223,5 +245,59 @@ fn same_original(original: &Metadata, current: &Metadata) -> bool {
             .ok()
             .zip(current.created().ok())
             .is_some_and(|(a, b)| a == b)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    #[test]
+    fn withdrawn_authority_rolls_back_library_index_at_final_validation() {
+        let profile = tempfile::tempdir().unwrap();
+        let store = Store::open(profile.path()).unwrap();
+        let root = store.acquired_library_root().unwrap();
+        fs::create_dir_all(&root).unwrap();
+        let bytes = include_bytes!("../../tests/torrent_acquisition_chain/one.flac");
+        let digest = Sha256::digest(bytes);
+        let path = root.join(format!("{digest:x}.flac"));
+        fs::write(&path, bytes).unwrap();
+        let digest = digest.into();
+        let cancelled = AtomicBool::new(false);
+        let checks = Cell::new(0);
+        let run = import_published_checked(
+            &store,
+            &root,
+            &path,
+            &digest,
+            Some("Read-only verification fixture"),
+            &cancelled,
+            || {
+                let at = checks.get() + 1;
+                checks.set(at);
+                if at >= 3 {
+                    Err(StoreError::LocalChangeRejected)
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert!(matches!(run, Err(StoreError::LocalChangeRejected)));
+        assert_eq!(checks.get(), 3);
+        assert!(store.local_playlists().unwrap().is_empty());
+        assert!(store.acquired_playlist_track(&path).unwrap().is_none());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+
+        let (id, track) =
+            import_published(&store, &root, &path, &digest, None, &cancelled).unwrap();
+        assert!(matches!(
+            import_published_checked(&store, &root, &path, &digest, None, &cancelled, || Err(
+                StoreError::LocalChangeRejected
+            )),
+            Err(StoreError::LocalChangeRejected)
+        ));
+        assert_eq!(store.local_library_tracks().unwrap(), vec![(id, track)]);
     }
 }

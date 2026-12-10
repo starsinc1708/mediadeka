@@ -36,7 +36,7 @@ use super::{
     components::{Activate, button, glass_control::Tone, scrollbar::set_handle_offset},
     fluid_glass::tokens::{self, radius, size, space, text},
 };
-pub(super) use acquisition::AcquisitionUi;
+pub(super) use acquisition::{AcquisitionUi, OriginalRequest};
 pub(super) use antislop::AntislopSettings;
 #[cfg(feature = "capture")]
 pub(super) use appearance::menus::Samples as EditorialMenuSamples;

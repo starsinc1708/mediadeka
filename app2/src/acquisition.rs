@@ -467,11 +467,8 @@ fn transfer(
     let catalog = SourceCatalog::parse(&packet.manifest)?;
     let approved = catalog.approve(catalog.digest(), &packet.source_id, true, false)?;
     let check_registration = || {
-        if packet.registered {
-            sources::check_registered(directory, catalog.digest())
-        } else {
-            sources::check_not_revoked(directory, catalog.digest())
-        }
+        approved.check_current()?;
+        check_receipt_catalog(directory, &catalog, &packet)
     };
     check_registration()?;
     if decode_hash::<20>(approved.info_hash())? != job.info_hash {
@@ -494,7 +491,7 @@ fn transfer(
     if let Some(path) = store.already_published(&expected_hash)? {
         approved.check_current()?;
         check_registration()?;
-        return store.reuse_published(lease, &expected_hash, &path);
+        return store.reuse_published_checked(lease, &expected_hash, &path, check_registration);
     }
     let mut durable_progress = 0;
     let mut staged = lease.data.try_clone().map_err(err)?;
@@ -556,7 +553,13 @@ fn transfer(
         suspected_lossy_source: checked.suspected_lossy_source,
     };
     let quality = serde_json::to_vec(&quality).map_err(err)?;
-    store.publish_verified(lease, &hash, checked.extension, &quality)?;
+    store.publish_verified_checked(
+        lease,
+        &hash,
+        checked.extension,
+        &quality,
+        check_registration,
+    )?;
     Ok(())
 }
 
@@ -567,11 +570,7 @@ fn finish_import(directory: &Path, store: &JobStore, job: &Job) -> Result<(), St
     let approved: ApprovedSource =
         catalog.approve(catalog.digest(), &packet.source_id, true, false)?;
     approved.check_current()?;
-    if packet.registered {
-        sources::check_registered(directory, catalog.digest())?;
-    } else {
-        sources::check_not_revoked(directory, catalog.digest())?;
-    }
+    check_receipt_catalog(directory, &catalog, &packet)?;
     let evidence = approved
         .file(job.file_index as usize)
         .ok_or("Selected file has no reviewed hash")?;
@@ -583,16 +582,34 @@ fn finish_import(directory: &Path, store: &JobStore, job: &Job) -> Result<(), St
     }
     let fallback_title = evidence.title.as_deref();
     let database = Store::open(directory).map_err(err)?;
-    import::import_published(
+    import::import_published_checked(
         &database,
         store.library_root(),
         path,
         expected,
         fallback_title,
         &AtomicBool::new(false),
+        || {
+            approved
+                .check_current()
+                .and_then(|_| check_receipt_catalog(directory, &catalog, &packet))
+                .map_err(|_| crate::storage::StoreError::LocalChangeRejected)
+        },
     )
     .map_err(err)?;
     store.mark_imported(job.id)
+}
+
+fn check_receipt_catalog(
+    directory: &Path,
+    catalog: &SourceCatalog,
+    packet: &Admission,
+) -> Result<(), String> {
+    if packet.registered {
+        sources::check_registered(directory, catalog.digest())
+    } else {
+        sources::check_not_revoked(directory, catalog.digest())
+    }
 }
 
 fn load_admission(store: &JobStore, job: &Job) -> Result<Admission, String> {

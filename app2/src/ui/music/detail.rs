@@ -955,6 +955,12 @@ impl MainView {
                         .and_then(|_| self.object_radio_entry(0))
                         .map(|entry| div().flex().child(self.track_lyrics_action(entry, cx))),
                 )
+                .children(
+                    (kind == ObjectKind::Track && page.is_some())
+                        .then(|| crate::ui::settings::OriginalRequest::new(kind, title))
+                        .flatten()
+                        .map(|request| self.acquisition_entrypoint(request, cx)),
+                )
                 .when_some(
                     listeners.filter(|_| stage && kind == ObjectKind::Artist),
                     |body, listeners| {

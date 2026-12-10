@@ -102,8 +102,8 @@ fn matching_infohash_does_not_replace_whole_metainfo_pinning() {
         "http://{}/announce",
         stand.alternative.local_addr().unwrap()
     );
-    let (envelope_with_tracker, same_identity) = metainfo(Some(&announce));
-    assert_eq!(same_identity, stand.info_hash);
+    let envelope_with_tracker = metainfo(Some(&announce));
+    assert!(envelope_with_tracker.ends_with(&stand.metainfo[1..]));
     let (manifest, pin) = receipt(&stand.manifest(&stand.metainfo, Some(&stand.magnet)));
     let error = review(
         &manifest,
@@ -116,7 +116,7 @@ fn matching_infohash_does_not_replace_whole_metainfo_pinning() {
     )
     .unwrap_err();
     assert!(
-        error.contains("metainfo does not match the grant"),
+        error.contains("metainfo bytes do not match the approved source"),
         "{error}"
     );
     let (manifest, pin) = receipt(&stand.manifest(&envelope_with_tracker, Some(&stand.magnet)));

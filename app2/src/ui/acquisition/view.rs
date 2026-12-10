@@ -1,12 +1,17 @@
+#[path = "catalog_view.rs"]
+mod catalog_view;
+#[path = "quality_view.rs"]
+mod quality_view;
+
 use gpui::{Context, Div, div, prelude::*};
 use guise::{Button, Chip, Size, Variant};
 
 use super::{
-    PAGE,
+    PAGE, may_accept,
     presentation::{self, Tone},
 };
 use crate::{
-    acquisition::{Action, JobState, Preview, QualityView},
+    acquisition::{Action, JobState, Preview},
     ui::{MainView, components::glass_control::Material, design_system::controls::ControlVariant},
 };
 
@@ -34,50 +39,67 @@ fn state(state: JobState) -> &'static str {
     }
 }
 
-fn version(label: Option<&str>) -> &'static str {
-    match label {
-        Some("explicit") => "Explicit",
-        Some("clean") => "Clean",
-        _ => crate::tr!("acq.unknown"),
-    }
-}
-
-fn quality_line(audio: &QualityView) -> String {
-    let locale = crate::localization::active();
-    let mut fields = vec![
-        audio.codec.to_ascii_uppercase(),
-        crate::trf!(
-            "acq.hertz",
-            value = locale.integer(u64::from(audio.sample_rate_hz))
-        ),
-    ];
-    if let Some(depth) = audio.bit_depth {
-        fields.push(crate::trf!("acq.bits", value = depth));
-    }
-    if let Some(bitrate) = audio.bitrate_bps {
-        fields.push(crate::trf!(
-            "units.kilobits-per-second",
-            value = locale.integer((u64::from(bitrate) + 500) / 1000)
-        ));
-    }
-    fields.push(crate::ui::components::music::time_label(
-        audio.duration_ms as f64 / 1000.,
-    ));
-    fields.push(version(audio.version.as_deref()).into());
-    fields.join(" · ")
-}
-
 impl MainView {
     pub(in crate::ui) fn acquisition_section(&self, interactive: bool, cx: &Context<Self>) -> Div {
         let pane = &self.acquisition;
         let glass = self.glass_controls(cx);
         let editable = interactive && pane.task.is_none();
         presentation::stack()
-            .child(presentation::intro(
-                crate::tr!("acq.title"),
-                crate::tr!("acq.description"),
-                cx,
-            ))
+            .child(self.acquisition_heading(cx))
+            .child(presentation::note(crate::tr!("acq.description"), cx))
+            .when_some(pane.request.as_ref(), |section, request| {
+                section.child(presentation::state(
+                    "acq-request-context",
+                    request.caption(),
+                    Tone::Neutral,
+                    cx,
+                ))
+            })
+            .when_some(pane.notice.as_ref(), |section, (message, tone)| {
+                section.child(presentation::state(
+                    "acq-notice",
+                    message.clone(),
+                    *tone,
+                    cx,
+                ))
+            })
+            .child(self.acquisition_catalogs(editable, cx))
+            .child(
+                presentation::stack()
+                    .child(presentation::note(crate::tr!("acq.locator-hint"), cx))
+                    .child(div().min_w_0().child(pane.locator.clone()))
+                    .child(
+                        presentation::actions()
+                            .child(
+                                action(
+                                    glass,
+                                    "acq-find-magnet".into(),
+                                    crate::tr!("acq.find-magnet"),
+                                    709,
+                                    editable,
+                                )
+                                .on_click(cx.listener(
+                                    |view, _, _, cx| {
+                                        view.intake_registered_source(false, cx);
+                                    },
+                                )),
+                            )
+                            .child(
+                                action(
+                                    glass,
+                                    "acq-choose-torrent".into(),
+                                    crate::tr!("acq.choose-torrent"),
+                                    710,
+                                    editable,
+                                )
+                                .on_click(cx.listener(
+                                    |view, _, _, cx| {
+                                        view.intake_registered_source(true, cx);
+                                    },
+                                )),
+                            ),
+                    ),
+            )
             .child(
                 presentation::actions()
                     .child(
@@ -138,7 +160,11 @@ impl MainView {
                                 matches!(job.state, JobState::Paused | JobState::Failed),
                                 Some(Action::Resume),
                                 "resume",
-                                crate::tr!("acq.resume"),
+                                if job.state == JobState::Failed {
+                                    crate::tr!("acq.retry")
+                                } else {
+                                    crate::tr!("acq.resume")
+                                },
                             ),
                             (
                                 matches!(
@@ -189,7 +215,10 @@ impl MainView {
                             .child(presentation::note(detail, cx))
                             .when_some(job.quality.as_ref(), |group, audio| {
                                 group
-                                    .child(presentation::note(quality_line(audio), cx))
+                                    .child(presentation::note(
+                                        quality_view::quality_line(audio),
+                                        cx,
+                                    ))
                                     .when(audio.suspected_lossy_source, |group| {
                                         group.child(presentation::note(crate::tr!("acq.lossy"), cx))
                                     })
@@ -214,14 +243,6 @@ impl MainView {
                     cx,
                 ))
             })
-            .when_some(pane.notice.as_ref(), |section, (message, tone)| {
-                section.child(presentation::state(
-                    "acq-notice",
-                    message.clone(),
-                    *tone,
-                    cx,
-                ))
-            })
     }
 
     fn acquisition_selection(&self, preview: &Preview, editable: bool, cx: &Context<Self>) -> Div {
@@ -232,7 +253,20 @@ impl MainView {
                 crate::trf!("acq.digest", hash = &preview.catalog_digest),
                 cx,
             ))
-            .child(div().min_w_0().child(pane.pin.clone()));
+            .when(pane.preview_pin.is_none(), |section| {
+                section
+                    .child(div().min_w_0().child(pane.pin.clone()))
+                    .child(
+                        action(
+                            glass,
+                            "acq-save-catalog".into(),
+                            crate::tr!("acq.catalog-save"),
+                            716,
+                            editable,
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| view.store_acquisition_catalog(cx))),
+                    )
+            });
         let mut sources = presentation::actions();
         for (index, source) in preview.sources.iter().enumerate() {
             let chip = Chip::new(format!("acq-source-{index}"), source.label.clone())
@@ -252,11 +286,35 @@ impl MainView {
         };
         let selected = &pane.selected;
         let editable = editable && source.allows_participation;
+        let options = quality_view::catalog_options(source, pane.version_policy);
+        let visible: Vec<_> = options
+            .iter()
+            .filter_map(|choice| {
+                source
+                    .files
+                    .iter()
+                    .find(|file| file.index == choice.0)
+                    .map(|file| (file, choice.1))
+            })
+            .collect();
+        let whole_release = quality_view::whole_release(source, pane.version_policy);
+        let release_matches = whole_release.is_some();
+        let selected_fallback = options
+            .iter()
+            .any(|(index, fallback)| *fallback && selected.contains(index));
         section
             .child(presentation::note(
                 crate::trf!("acq.rights", authority = &source.authority),
                 cx,
             ))
+            .child(self.acquisition_version_policy(editable, cx))
+            .child(presentation::note(crate::tr!("acq.format-not-checked"), cx))
+            .when(visible.is_empty(), |section| {
+                section.child(presentation::note(crate::tr!("acq.no-version-match"), cx))
+            })
+            .when(selected_fallback, |section| {
+                section.child(presentation::note(crate::tr!("acq.version-fallback"), cx))
+            })
             .child(
                 presentation::actions()
                     .child(
@@ -265,17 +323,16 @@ impl MainView {
                             "acq-all".into(),
                             crate::tr!("acq.all"),
                             719,
-                            editable && !source.files.is_empty(),
+                            editable && release_matches,
                         )
-                        .on_click(cx.listener(|view, _, _, cx| {
+                        .on_click(cx.listener(move |view, _, _, cx| {
                             let pane = &mut view.acquisition;
-                            if let Some(source) = pane
-                                .preview
-                                .as_ref()
-                                .and_then(|preview| preview.sources.get(pane.source))
-                            {
-                                pane.selected =
-                                    source.files.iter().map(|file| file.index).collect();
+                            if let Some(indices) = &whole_release {
+                                let next = indices.iter().copied().collect();
+                                if pane.selected != next {
+                                    pane.selected = next;
+                                    pane.consent = false;
+                                }
                             }
                             cx.notify();
                         })),
@@ -290,49 +347,69 @@ impl MainView {
                         )
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.acquisition.selected.clear();
+                            view.acquisition.consent = false;
                             cx.notify();
                         })),
                     ),
             )
             .children(
-                source
-                    .files
-                    .iter()
+                visible
+                    .into_iter()
                     .skip(pane.file_page * PAGE)
                     .take(PAGE)
                     .enumerate()
-                    .map(|(row, file)| {
+                    .map(|(row, (file, fallback))| {
                         let index = file.index;
                         let label = crate::trf!(
                             "acq.file",
-                            name = format!("{} · {}", file.name, version(file.version.as_deref())),
+                            name = format!(
+                                "{} · {}",
+                                file.name,
+                                crate::trf!(
+                                    "acq.catalog-version",
+                                    version = quality_view::version(file.version.as_deref())
+                                )
+                            ),
                             bytes = crate::localization::active().integer(file.bytes)
                         );
+                        let label = if fallback {
+                            crate::trf!("acq.fallback-option", option = label)
+                        } else {
+                            label
+                        };
                         Chip::new(format!("acq-file-{index}"), label)
                             .checked(selected.contains(&index))
                             .size(Size::Sm)
                             .tab_order(721 + row as isize)
                             .when(editable, |chip| {
                                 chip.on_change(cx.listener(move |view, _, _, cx| {
-                                    let selected = &mut view.acquisition.selected;
-                                    if !selected.remove(&index) {
-                                        selected.insert(index);
+                                    let pane = &mut view.acquisition;
+                                    if !pane.selected.remove(&index) {
+                                        pane.selected.insert(index);
                                     }
+                                    pane.consent = false;
                                     cx.notify();
                                 }))
                             })
                     }),
             )
-            .when(source.files.len() > PAGE, |section| {
+            .when(options.len() > PAGE, |section| {
                 section.child(self.acquisition_pager(
                     true,
                     pane.file_page,
-                    source.files.len(),
+                    options.len(),
                     editable,
                     cx,
                 ))
             })
-            .child(presentation::note(crate::tr!("acq.consent-note"), cx))
+            .child(presentation::note(
+                if pane.preview_pin.is_some() {
+                    crate::tr!("acq.consent-saved")
+                } else {
+                    crate::tr!("acq.consent-note")
+                },
+                cx,
+            ))
             .child(
                 presentation::actions()
                     .child(
@@ -353,7 +430,12 @@ impl MainView {
                             "acq-accept".into(),
                             crate::tr!("acq.start"),
                             734,
-                            editable && pane.consent && !selected.is_empty(),
+                            may_accept(
+                                !editable,
+                                pane.consent,
+                                selected.is_empty(),
+                                source.allows_participation,
+                            ),
                         )
                         .on_click(cx.listener(|view, _, _, cx| view.accept_acquisition(cx))),
                     ),
