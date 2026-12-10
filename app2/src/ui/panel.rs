@@ -14,8 +14,8 @@ pub(super) use queue::queue_row;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, Div, FocusHandle, IntoElement, ListAlignment,
-    ListState, Role, ScrollHandle, Stateful, Task, Window, div, prelude::*, px, rgb,
+    Animation, AnimationExt, AnyElement, Context, Div, FocusHandle, IntoElement, KeyDownEvent,
+    ListAlignment, ListState, Role, ScrollHandle, Stateful, Task, Window, div, prelude::*, px, rgb,
 };
 use guise::{Icon, IconName};
 
@@ -23,9 +23,9 @@ use crate::{
     storage::{LocalChange, PanelChange, PanelTab, Store},
     ui::{
         MainView,
-        components::{Activate, button},
+        components::{Activate, button, paint_section_tab},
         design_system::{
-            controls::{ControlState, ControlVariant},
+            controls::{ControlDensity, ControlState, ControlVariant},
             materials::Material,
             motion::{MOTION, out_quad},
         },
@@ -45,6 +45,15 @@ const DOCK_MIN_CONTENT_WIDTH: f32 = 216.;
 const DOCK_CONTENT_REVEAL_WIDTH: f32 = 44.;
 const TAB_GROUP: isize = 590;
 const ACTION_GLYPH_SIZE: f32 = 18.;
+const TABS: [PanelTab; 3] = [PanelTab::Queue, PanelTab::Track, PanelTab::Lyrics];
+
+fn tab_label(tab: PanelTab) -> &'static str {
+    match tab {
+        PanelTab::Queue => crate::tr!("panel.queue"),
+        PanelTab::Track => crate::tr!("panel.track"),
+        PanelTab::Lyrics => crate::tr!("panel.lyrics"),
+    }
+}
 
 pub(super) fn inline(window: &Window) -> bool {
     f32::from(window.viewport_size().width) >= INLINE_MIN_WIDTH
@@ -151,6 +160,7 @@ pub(super) struct RightPanel {
     #[cfg(feature = "capture")]
     dock_sample: Option<Duration>,
     focus: FocusHandle,
+    tab_focus: [FocusHandle; 3],
     return_focus: Option<FocusHandle>,
     load: Option<Task<()>>,
     save: Option<Task<()>>,
@@ -178,6 +188,7 @@ impl RightPanel {
             #[cfg(feature = "capture")]
             dock_sample: None,
             focus: cx.focus_handle(),
+            tab_focus: std::array::from_fn(|_| cx.focus_handle()),
             return_focus: None,
             load: None,
             save: None,
@@ -412,7 +423,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if move_focus {
+        if move_focus && !self.panel_contains_focus(window, cx) {
             self.panel.return_focus = window.focused(cx);
         }
         self.set_panel_tab(tab, cx);
@@ -625,11 +636,12 @@ impl MainView {
             PanelTab::Track => self.track_section(window, cx),
             PanelTab::Lyrics => self.lyrics.clone().into_any_element(),
         };
-        let (body_id, body_label) = match self.panel.tab {
-            PanelTab::Queue => ("right-panel-queue", crate::tr!("panel.queue")),
-            PanelTab::Track => ("right-panel-track", crate::tr!("panel.track")),
-            PanelTab::Lyrics => ("right-panel-lyrics", crate::tr!("panel.lyrics")),
+        let body_id = match self.panel.tab {
+            PanelTab::Queue => "right-panel-queue",
+            PanelTab::Track => "right-panel-track",
+            PanelTab::Lyrics => "right-panel-lyrics",
         };
+        let body_label = tab_label(self.panel.tab);
         let body = div()
             .id(body_id)
             .accessibility_id(body_id)
@@ -637,6 +649,8 @@ impl MainView {
             .aria_label(body_label)
             .flex_1()
             .min_h_0()
+            .min_w_0()
+            .overflow_hidden()
             .flex()
             .flex_col()
             .child(body);
@@ -710,30 +724,91 @@ impl MainView {
         } else {
             gpui::Hsla::from(rgb(tokens::RULE)).alpha(0.55)
         };
+        let glass = self.glass_controls(cx);
+        let tabs = div()
+            .id("right-panel-tabs")
+            .accessibility_id("right-panel-tabs")
+            .role(Role::TabList)
+            .aria_label(crate::tr!("panel.modes"))
+            .min_w_0()
+            .flex()
+            .flex_1()
+            .gap(px(space::XS))
+            .children(TABS.into_iter().enumerate().map(|(index, tab)| {
+                let id = match tab {
+                    PanelTab::Queue => "right-panel-tab-queue",
+                    PanelTab::Track => "right-panel-tab-track",
+                    PanelTab::Lyrics => "right-panel-tab-lyrics",
+                };
+                let selected = self.panel.tab == tab;
+                let label = tab_label(tab);
+                let focus = self.panel.tab_focus[index].clone();
+                let control = button(id, label, TAB_GROUP + 1 + index as isize)
+                    .role(Role::Tab)
+                    .aria_selected(selected)
+                    .aria_keyshortcuts("ArrowLeft ArrowRight Home End")
+                    .track_focus(&focus)
+                    .tab_stop(selected)
+                    .min_w_0()
+                    .flex_1()
+                    .justify_center()
+                    .relative();
+                let control = ControlVariant::Tab.with_density(control, ControlDensity::Compact);
+                paint_section_tab(control, glass, selected)
+                    .text_size(px(tokens::text::CAPTION))
+                    .child(div().min_w_0().truncate().child(label))
+                    .on_activate(cx.listener(move |view, _, window, cx| {
+                        view.activate_panel_tab(index, window, cx);
+                    }))
+                    .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.modifiers.modified() {
+                            return;
+                        }
+                        let target = match event.keystroke.key.as_str() {
+                            "left" => (index + TABS.len() - 1) % TABS.len(),
+                            "right" => (index + 1) % TABS.len(),
+                            "home" => 0,
+                            "end" => TABS.len() - 1,
+                            _ => return,
+                        };
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        view.activate_panel_tab(target, window, cx);
+                    }))
+            }));
         div()
             .flex_none()
             .flex()
             .items_center()
             .h(px(size::LG + space::XS))
-            .px(px(space::MD))
-            .justify_end()
+            .px(px(space::SM))
+            .gap(px(space::XS))
             .border_b_1()
             .border_color(divider)
             .when_some(title, |header, title| {
-                header.justify_between().gap(px(space::SM)).child(
+                header.child(
                     div()
                         .id("right-panel-title")
                         .accessibility_id("right-panel-title")
                         .role(Role::Heading)
                         .aria_label(title)
                         .min_w_0()
+                        .max_w(px(112.))
                         .truncate()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_size(px(tokens::text::CARD_TITLE))
                         .child(title),
                 )
             })
+            .child(tabs)
             .child(self.panel_close(cx))
+    }
+
+    fn activate_panel_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_panel_tab(TABS[index], cx);
+        window.focus(&self.panel.tab_focus[index], cx);
+        self.sync_panel_buttons(cx);
+        cx.notify();
     }
 
     fn panel_close(&self, cx: &Context<Self>) -> AnyElement {
