@@ -331,7 +331,14 @@ pub(crate) fn command(profile_dir: &Path, id: i64, action: Action) -> Result<(),
     let store = JobStore::open(&directory)?;
     match action {
         Action::Pause => store.pause(id)?,
-        Action::Resume => store.retry(id)?,
+        Action::Resume => {
+            let job = store.get(id)?;
+            let receipt = load_admission(&store, &job)?;
+            let catalog = SourceCatalog::parse(&receipt.manifest)?;
+            catalog.approve(catalog.digest(), &receipt.source_id, true, false)?;
+            check_receipt_catalog(&directory, &catalog, &receipt)?;
+            store.retry(id)?;
+        }
         Action::Cancel => store.cancel(id)?,
     }
     if matches!(action, Action::Pause | Action::Cancel)
