@@ -24,7 +24,7 @@ enum LoginRoute {
 
 impl LoginRoute {
     fn active(store: &Store, mut session: Session, binding: Account) -> Self {
-        providers::bind_spotify_credentials(store, &binding, &mut session.credentials);
+        store.bind_spotify_credentials(&binding, &mut session.credentials);
         Self::Active(session, binding)
     }
 }

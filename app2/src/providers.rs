@@ -79,7 +79,7 @@ pub struct SpotifySessionCredentials {
     pub username: String,
     pub auth_data: Vec<u8>,
     #[serde(skip)]
-    pub(crate) binding: Option<std::sync::Arc<spotify::catalog_session::Binding>>,
+    pub(crate) binding: Option<std::sync::Arc<SpotifyCatalogBinding>>,
 }
 
 impl PartialEq for SpotifySessionCredentials {
@@ -91,8 +91,8 @@ impl PartialEq for SpotifySessionCredentials {
 impl Eq for SpotifySessionCredentials {}
 
 pub(crate) use spotify::catalog_session::{
-    bind_credentials as bind_spotify_credentials,
-    refresh_bindings as refresh_spotify_catalog_bindings, shutdown as shutdown_spotify_catalog,
+    Binding as SpotifyCatalogBinding, refresh_bindings as refresh_spotify_catalog_bindings,
+    shutdown as shutdown_spotify_catalog,
 };
 
 #[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]

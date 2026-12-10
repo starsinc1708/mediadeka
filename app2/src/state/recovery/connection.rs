@@ -293,7 +293,7 @@ fn finish_connection(
             save_connection(store, account, credentials, session)?;
             check_restore_cancelled(cancelled)?;
             let mut session = session.clone();
-            crate::providers::bind_spotify_credentials(store, account, &mut session.credentials);
+            store.bind_spotify_credentials(account, &mut session.credentials);
             Ok((session, account.clone()))
         }
         VerifiedConnection::Failed { error, changed } => {

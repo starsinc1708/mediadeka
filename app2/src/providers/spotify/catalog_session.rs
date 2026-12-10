@@ -2,11 +2,7 @@ mod flight;
 
 use super::librespot::{ApSession, connect_ap, interruptible};
 use crate::{
-    providers::{
-        Credentials, ErrorKind, ProviderError, SpotifySessionCredentials,
-        transport::check_cancelled,
-    },
-    storage::{Account, Store},
+    providers::{ErrorKind, ProviderError, SpotifySessionCredentials, transport::check_cancelled},
     telemetry::{
         self,
         diagnostics::{self, SpotifyPhase, SpotifyPhases},
@@ -14,6 +10,7 @@ use crate::{
 };
 use std::{
     future::Future,
+    path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, PoisonError, atomic::AtomicBool},
     time::Duration,
 };
@@ -27,39 +24,43 @@ const MAX_READS: usize = 4;
 const MAX_PREFETCH: usize = 1;
 
 pub(crate) struct Binding {
-    store: Store,
-    account: Account,
+    directory: PathBuf,
+    profile: String,
+    revision: String,
+    validate: Box<dyn Fn() -> Option<bool> + Send + Sync>,
 }
 
 impl Binding {
+    pub(crate) fn new(
+        directory: PathBuf,
+        profile: String,
+        revision: String,
+        validate: impl Fn() -> Option<bool> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            directory,
+            profile,
+            revision,
+            validate: Box::new(validate),
+        }
+    }
+
     fn current(&self) -> Result<(), ProviderError> {
-        match self.store.account_binding_is_current(&self.account) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(obsolete()),
-            Err(_) => Err(unavailable()),
+        match (self.validate)() {
+            Some(true) => Ok(()),
+            Some(false) => Err(obsolete()),
+            None => Err(unavailable()),
         }
     }
 
     fn matches(&self, other: &Self) -> bool {
-        self.store.directory() == other.store.directory()
-            && self.account.same_binding(&other.account)
+        self.directory == other.directory
+            && self.profile == other.profile
+            && self.revision == other.revision
     }
 }
 
-pub(crate) fn bind_credentials(store: &Store, account: &Account, credentials: &mut Credentials) {
-    if let Credentials::Spotify {
-        librespot: Some(saved),
-        ..
-    } = credentials
-    {
-        saved.binding = Some(Arc::new(Binding {
-            store: store.clone(),
-            account: account.clone(),
-        }));
-    }
-}
-
-pub(crate) fn refresh_bindings(store: &Store) {
+pub(crate) fn refresh_bindings(directory: &Path) {
     let engine = REGISTRY
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -71,7 +72,7 @@ pub(crate) fn refresh_bindings(store: &Store) {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .filter(|e| e.binding.store.directory() == store.directory())
+            .filter(|entry| entry.binding.directory.as_path() == directory)
             .cloned()
             .collect::<Vec<_>>();
         for entry in entries {
@@ -278,7 +279,7 @@ pub(super) fn run<T>(
             queue.finish(category(&permits));
             let _permits = permits?;
             let slot = if let Some(binding) = &saved.binding {
-                if binding.account.profile.id != saved.username {
+                if binding.profile != saved.username {
                     return Err(obsolete());
                 }
                 let slot = engine.slot(binding, client_id)?;
