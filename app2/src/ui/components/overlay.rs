@@ -420,8 +420,8 @@ impl MenuLayout {
     }
 
     fn capped_height(self) -> Pixels {
-        let available = self.viewport.height - px(2. * WINDOW_INSET);
-        self.max_height.map_or(available, |cap| cap.min(available))
+        let available = (self.viewport.height - px(2. * WINDOW_INSET)).max(Pixels::ZERO);
+        self.max_height.map_or(available, |cap| cap.clamp(Pixels::ZERO, available))
     }
 
     pub(in crate::ui) fn beside(
@@ -988,18 +988,6 @@ impl Select {
             .or_else(|| choices.iter().position(|choice| choice.enabled))
             .unwrap_or(0);
         let count = choices.len();
-        let labels = choices
-            .iter()
-            .map(|choice| choice.label.to_string())
-            .collect::<Vec<_>>();
-        let enabled = choices
-            .iter()
-            .map(|choice| choice.enabled)
-            .collect::<Vec<_>>();
-        let rules = choices
-            .iter()
-            .filter(|choice| choice.separator_before)
-            .count();
         let display = label.display.unwrap_or_else(|| label.value.clone());
         let name = format!("{} · {}", label.label, label.value);
         let geometry = crate::ui::fluid_glass::Geometry::for_window(window);
@@ -1073,6 +1061,18 @@ impl Select {
         self.bounds
             .capture(trigger)
             .when_some(self.cursor.filter(|_| opened), |select, cursor| {
+                let labels = choices
+                    .iter()
+                    .map(|choice| choice.label.to_string())
+                    .collect::<Vec<_>>();
+                let enabled = choices
+                    .iter()
+                    .map(|choice| choice.enabled)
+                    .collect::<Vec<_>>();
+                let rules = choices
+                    .iter()
+                    .filter(|choice| choice.separator_before)
+                    .count();
                 let choose = Rc::new(choose);
                 let key_choose = choose.clone();
                 let layout = MenuLayout::new(window, self.menu_width);
@@ -1191,11 +1191,8 @@ impl Select {
                         let leading = show_icons.then(|| select_choice_icon(leading));
                         let pointed =
                             cursor.min(count - 1) == index && self.menu.is_focused(window);
-                        let mut elements = Vec::with_capacity(1 + usize::from(separator_before));
-                        if separator_before {
-                            elements.push(layout.rule(rule).into_any_element());
-                        }
-                        if enabled {
+                        let separator = separator_before.then(|| layout.rule(rule).into_any_element());
+                        let item = if enabled {
                             let row = active_descendant(
                                 button(id, label.clone(), self.order + 1 + index as isize)
                                     .tab_stop(false)
@@ -1207,15 +1204,13 @@ impl Select {
                             );
                             let row = menu_item(row, layout, material, pointed);
                             let choose = choose.clone();
-                            elements.push(
-                                menu_value(row.children(leading), label, checked)
+                            menu_value(row.children(leading), label, checked)
                                     .on_activate(cx.listener(move |view, _, window, cx| {
                                         state(view).close(window, cx);
                                         choose(view, index, window, cx);
                                         cx.notify();
                                     }))
-                                    .into_any_element(),
-                            );
+                                    .into_any_element()
                         } else {
                             // Keep the row and its explanation in the tree
                             // with a disabled state and no activation action.
@@ -1234,9 +1229,9 @@ impl Select {
                                     window.prevent_default();
                                 });
                             let row = menu_item_disabled(row, layout, material);
-                            elements.push(menu_value(row.children(leading), label, checked).into_any_element());
-                        }
-                        elements
+                            menu_value(row.children(leading), label, checked).into_any_element()
+                        };
+                        [separator, Some(item)].into_iter().flatten()
                     }));
                 select.child(layout.place(
                     anchor,
