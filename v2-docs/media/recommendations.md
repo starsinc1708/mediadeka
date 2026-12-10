@@ -5,6 +5,7 @@ type: architecture
 sources:
   - app2/src/music/recommendations.rs
   - app2/src/music/recommendations/antislop.rs
+  - app2/src/music/recommendations/wave/tests.rs
   - app2/src/music/recommendations/hybrid.rs
   - app2/src/music/recommendations/tests/hybrid_baseline.rs
   - app2/src/music/recommendations/signals.rs
@@ -479,3 +480,11 @@ ListenBrainz, акустический индекс и chronological holdout с 
 разрешение по её ID. Оно применяется при следующем формировании подборки
 или автоматической партии и переживает перезапуск. [Хранение профиля](../persistence/database.md) ·
 [Настройки](../gui/interaction.md).
+
+Проверки TIM-115 разделяют два входа. Синтетическая станция проходит ту же
+подготовку кандидатов, что и радио: подтверждённая отметка исключается
+из первоначальной партии и повторного ранжирования, неизвестная остаётся,
+а сохранённое восстановление действует на следующую партию. Отдельная
+фикстура сохранённого плейлиста проверяет новые рекомендации и ручное
+добавление исключённой записи в очередь. Фикстуры не проверяют сетевую
+станцию, реальный звук или качество ранжирования на пользовательской истории.

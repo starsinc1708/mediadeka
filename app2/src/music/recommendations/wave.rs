@@ -25,6 +25,8 @@ use super::{
 };
 
 pub(crate) mod balance;
+#[cfg(test)]
+mod tests;
 pub(crate) use super::ranking::DiscoveryBalance;
 
 const REFILL_REMAINING: usize = 4;
