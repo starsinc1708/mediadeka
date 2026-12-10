@@ -91,6 +91,13 @@ flowchart TD
     deviceSync[research.device-sync]
     deviceSyncResolution[research.device-sync-resolution]
     advancedTechnologyHandoff[research.advanced-technology-handoff]
+    localFirstResearch[research.local-first-library]
+    localFirstPersonal[research.local-first-personal-media]
+    localFirstIdentity[research.local-first-identity]
+    localFirstAcquisition[research.local-first-acquisition]
+    localFirstProviders[research.local-first-providers]
+    localFirstRecommendations[research.local-first-recommendations]
+    localFirstUnified[research.local-first-unified]
 
     overview --> boundaries
     overview --> model
@@ -443,6 +450,29 @@ flowchart TD
     advancedTechnologyHandoff --> musicscopeComposition
     advancedTechnologyHandoff --> providerExtensions
     advancedTechnologyHandoff --> deviceSync
+    localFirstResearch --> identity
+    localFirstResearch --> database
+    localFirstResearch --> provider
+    localFirstResearch --> musicScopeScope
+    localFirstResearch --> recommendations
+    localFirstPersonal --> database
+    localFirstPersonal --> openSubsonic
+    localFirstIdentity --> identity
+    localFirstIdentity --> musicbrainz
+    localFirstAcquisition --> recordingRecognition
+    localFirstAcquisition --> licenseAudit
+    localFirstProviders --> provider
+    localFirstProviders --> providerExtensions
+    localFirstRecommendations --> recommendations
+    localFirstRecommendations --> listenBrainz
+    localFirstUnified --> musicScopeScope
+    localFirstUnified --> musicscopeComposition
+    localFirstResearch -. отчёт .-> localFirstPersonal
+    localFirstResearch -. отчёт .-> localFirstIdentity
+    localFirstResearch -. отчёт .-> localFirstAcquisition
+    localFirstResearch -. отчёт .-> localFirstProviders
+    localFirstResearch -. отчёт .-> localFirstRecommendations
+    localFirstResearch -. отчёт .-> localFirstUnified
 ```
 
 Пунктирные обратные связи вычисляются из `depends_on` спецификаций; `used_by` в

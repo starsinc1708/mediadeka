@@ -24,6 +24,8 @@
 
 ## Исследования
 
+- [Local-first Intelligent Music Library](research/local-first-library.md) — сводное исследование и шесть направлений (TIM-182–191).
+
 - [Поиск](research/search-technologies.md) — локальный полнотекст, FTS5, ранжирование, кириллица и нечёткий поиск (TIM-45).
 - [Аудиодвижок и DSP](research/audio-dsp.md) — границы реального времени, libmpv-фильтры и визуализация (TIM-46).
 - [Видеокаталоги](research/video-catalogs.md) — локальная видеотека, метаданные и внешние каталоги (TIM-47).
