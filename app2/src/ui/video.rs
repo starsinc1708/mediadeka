@@ -7,10 +7,10 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext, Bounds, Context, Div, Entity, FocusHandle, Hsla, PathPromptOptions,
-    PromptLevel, Role, ScrollHandle, Subscription, Task, TitlebarOptions, WeakEntity, Window,
-    WindowBounds, WindowHandle, WindowOptions, div, linear_color_stop, linear_gradient, prelude::*,
-    px, rgb, size,
+    App, AppContext, Bounds, Context, Div, Entity, FocusHandle, Hsla, KeyDownEvent,
+    PathPromptOptions, PromptLevel, Role, ScrollHandle, Subscription, Task, TitlebarOptions,
+    WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div, linear_color_stop,
+    linear_gradient, prelude::*, px, rgb, size,
 };
 use guise::{VideoFrame, VideoView};
 
@@ -21,7 +21,7 @@ use crate::playback::video::{
 };
 
 use super::{
-    Escape, MainView, ShiftTab, Tab,
+    MainView, ShiftTab, Tab,
     components::{
         Activate, button,
         focus_reveal::RevealFocusedItem,
@@ -754,7 +754,14 @@ impl Render for VideoWindow {
             .bg(background)
             .on_action(cx.listener(|_, _: &Tab, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &ShiftTab, window, cx| window.focus_prev(cx)))
-            .on_action(cx.listener(|view, _: &Escape, window, cx| {
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key != "escape" || event.keystroke.modifiers.modified() {
+                    return;
+                }
+                cx.stop_propagation();
+                if event.is_held {
+                    return;
+                }
                 if window.is_fullscreen() {
                     window.toggle_fullscreen();
                 } else if view.begin_close(window, cx) {
