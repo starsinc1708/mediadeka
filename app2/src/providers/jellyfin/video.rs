@@ -69,6 +69,8 @@ pub(crate) fn page(
     if let Some(parent) = parent {
         if !valid_item_id(parent) { return Err(invalid_response(PROVIDER)); }
         params.push(("ParentId", parent.as_str()));
+    } else {
+        params.push(("CollapseBoxSetItems", "false"));
     }
     let client = Client::scoped(credentials, profile, cancelled)?;
     let data = client.request_with_fields("Items", &params, "Overview")?;
