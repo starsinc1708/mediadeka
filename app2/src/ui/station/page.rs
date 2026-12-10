@@ -3,7 +3,7 @@ use gpui::Window;
 use gpui::{AnyElement, Context, IntoElement, Role, div, prelude::*, px};
 use guise::{Button, Variant};
 
-use crate::{playback::Status, playlist::PlaylistKey, providers::ProviderId};
+use crate::{playback::Status, providers::ProviderId};
 
 #[cfg(feature = "capture")]
 use super::my_wave_target;
@@ -11,7 +11,9 @@ use super::{MY_WAVE, MusicTarget, Route};
 use crate::ui::{
     MainView,
     assets::provider_mark,
-    components::{Activate, content_state::error_state, music::fluid_cover},
+    components::{
+        Activate, content_state::{NoticeTone, inline_notice}, music::fluid_cover,
+    },
     design_system::{
         controls::ControlVariant,
         icons::{self, Glyph, GlyphState},
@@ -20,9 +22,9 @@ use crate::ui::{
         artwork::Seed,
         tokens::{radius, size, space, text},
     },
-    music::{heading, status},
+    music::heading,
     theme::secondary,
-    workspace::pins::pin_of_object,
+    workspace::{Page, pins::pin_of_object},
 };
 
 impl MainView {
@@ -56,11 +58,11 @@ impl MainView {
         };
         let key = self.station_key(target);
         let title = station_title(target);
-        let active = self
-            .station
-            .active
-            .as_ref()
-            .filter(|active| active.key == key);
+        let player = self.player.read(cx);
+        let entry = player.current();
+        let active = self.station.active.as_ref().filter(|active| {
+            active.key == key && entry.is_some_and(|entry| active.owns(entry))
+        });
         let loading = self
             .station
             .starting
@@ -77,15 +79,13 @@ impl MainView {
             .map(|(_, error)| error);
         let provider = target.object.provider;
         let controls = self.glass_controls(cx);
-        let needs_sign_in = failure.is_some_and(|failure| failure.needs_sign_in)
-            || matches!(
-                key,
-                PlaylistKey::Station {
-                    provider: ProviderId::YandexMusic,
-                    profile: None,
-                    ..
-                }
-            );
+        let supported = provider.capabilities().station;
+        let needs_sign_in = supported && (failure.is_some_and(|failure| failure.needs_sign_in)
+            || self.station_needs_account(&key));
+        let dislike_available = supported && !needs_sign_in && !loading
+            && self.station_dislike_available(&key, cx);
+        let show_refill = active.is_some() && self.station.refill.is_some();
+        let back_to_home = !self.workspace.routes.can_step(false);
         let button_label = if playing {
             crate::tr!("action.pause")
         } else if paused {
@@ -99,9 +99,21 @@ impl MainView {
         let mut pin_target = target.clone();
         pin_target.title = title.clone();
         let pin = pin_of_object(&pin_target);
-        let message = failure
-            .map(|error| error.message.as_str())
-            .or_else(|| needs_sign_in.then_some(crate::tr!("station.sign-in-required")));
+        let issue = if !supported {
+            Some((crate::tr!("station.unsupported"), NoticeTone::Neutral))
+        } else if let Some(failure) = failure {
+            Some((failure.message.as_str(), NoticeTone::Warning))
+        } else if needs_sign_in {
+            Some((crate::tr!("station.sign-in-required"), NoticeTone::Neutral))
+        } else {
+            None
+        };
+        let current = entry.filter(|_| active.is_some());
+        let provider_line = if provider == ProviderId::SoundCloud {
+            crate::tr!("station.provider-selection")
+        } else {
+            crate::tr!("station.provider-station")
+        };
         div()
             .id("station-page")
             .accessibility_id("station-page")
@@ -110,7 +122,15 @@ impl MainView {
             .pt(px(space::MD))
             .flex()
             .flex_col()
-            .gap(px(space::LG))
+            .gap(px(space::MD))
+            .when(back_to_home, |page| {
+                page.child(icons::text_action(
+                    "station-back-home", crate::tr!("station.back-home"), None, false,
+                    text::BODY, 30, true, cx,
+                ).self_start().on_activate(cx.listener(|view, _, window, cx| {
+                    view.show_music_page(Page::Home, window, cx);
+                })))
+            })
             .child(
                 div()
                     .flex()
@@ -119,12 +139,13 @@ impl MainView {
                     .child(fluid_cover(
                         target.artwork.as_deref(),
                         Some(Seed::object(&target.object)),
-                        88.,
+                        72.,
                         radius::CONTROL,
                     ))
                     .child(
                         div()
                             .min_w_0()
+                            .flex_1()
                             .flex()
                             .flex_col()
                             .gap(px(5.))
@@ -136,12 +157,15 @@ impl MainView {
                                     .text_size(px(text::METADATA))
                                     .text_color(secondary())
                                     .child(provider_mark(target.object.provider, 18.))
-                                    .child(target.object.provider.display_name()),
+                                    .child(div().min_w_0().truncate().child(format!(
+                                        "{} · {provider_line}", provider.display_name()
+                                    ))),
                             )
                             .child(
                                 heading("station-title", title)
-                                    .text_size(px(text::PAGE_TITLE))
-                                    .line_clamp(2),
+                                    .text_size(px(text::PAGE_TITLE_COMPACT))
+                                    .line_clamp(2)
+                                    .text_ellipsis(),
                             ),
                     ),
             )
@@ -151,7 +175,7 @@ impl MainView {
                     .flex_wrap()
                     .items_center()
                     .gap(px(space::SM))
-                    .children((!needs_sign_in || loading || playing || paused).then(|| {
+                    .children((supported && (!needs_sign_in || loading || playing || paused)).then(|| {
                         let activate = cx.listener(move |view, _: &(), _, cx| {
                             if playing || paused {
                                 view.player.update(cx, |bar, cx| {
@@ -206,30 +230,38 @@ impl MainView {
                         )
                         .into_any_element()
                     }))
-                    .when(
-                        active.is_some_and(|active| active.radio.is_some()),
-                        |toolbar| {
-                            toolbar.child(
-                                Button::new(
-                                    "station-dislike",
-                                    crate::tr!("station.less-like-this"),
-                                )
-                                .variant(Variant::Subtle)
-                                .tab_order(34)
-                                .on_click(
-                                    cx.listener(|view, _, _, cx| view.dislike_station_track(cx)),
-                                ),
-                            )
-                        },
-                    ),
+                    .when(dislike_available, |toolbar| {
+                        toolbar.child(icons::text_action(
+                            "station-dislike", crate::tr!("station.less-like-this"), None, false,
+                            text::BODY, 34, true, cx,
+                        ).on_activate(cx.listener(move |view, _, _, cx| {
+                            view.dislike_station_track(&key, cx);
+                        })))
+                    }),
             )
-            .children(message.map(|message| {
-                if failure.is_some() {
-                    error_state("station-status", message.to_owned(), None, cx)
-                } else {
-                    status("station-status", message.to_owned())
-                }
+            .children(current.map(|entry| {
+                let artwork = entry.track.artwork.as_deref();
+                let detail = entry.track.artist.as_str();
+                div()
+                    .id("station-current-track")
+                    .role(Role::Group)
+                    .aria_label(crate::tr!("station.current-track"))
+                    .flex().min_w_0().items_center().gap(px(space::SM))
+                    .child(fluid_cover(artwork, Some(Seed::track(&entry.track)), 40., radius::THUMB))
+                    .child(div().flex().flex_1().min_w_0().flex_col().gap(px(space::XS))
+                        .child(div().text_size(px(text::CAPTION)).text_color(secondary())
+                            .child(crate::tr!("station.current-track")))
+                        .child(div().min_w_0().truncate().text_size(px(text::TRACK_TITLE))
+                            .child(entry.track.localized_title().to_owned()))
+                        .when(!detail.trim().is_empty(), |line| {
+                            line.child(div().min_w_0().truncate().text_size(px(text::CAPTION))
+                                .text_color(secondary()).child(detail.to_owned()))
+                        }))
             }))
+            .children(issue.map(|(message, tone)| inline_notice("station-status", message.to_owned(), tone, cx)))
+            .when(show_refill && issue.is_none(), |page| {
+                page.child(inline_notice("station-refilling", crate::tr!("station.refilling"), NoticeTone::Neutral, cx))
+            })
             .into_any_element()
     }
 }
