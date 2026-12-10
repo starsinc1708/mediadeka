@@ -63,6 +63,7 @@ pub(crate) struct VideoPlaybackRow {
     pub locator: String,
     pub position_ms: u64,
     pub duration_ms: u64,
+    pub completed: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -547,7 +548,8 @@ fn movie_videos(
     profile_id: &str,
 ) -> Result<Vec<VideoPlaybackRow>> {
     let mut statement = connection.prepare(
-        "SELECT i.id, i.locator, COALESCE(p.position_ms, 0), COALESCE(p.duration_ms, 0)
+        "SELECT i.id, i.locator, COALESCE(p.position_ms, 0), COALESCE(p.duration_ms, 0),
+                COALESCE(p.completed, 0)
          FROM video_item i
          LEFT JOIN video_playback_state p
             ON p.video_id = i.id AND p.provider = ?2 AND p.profile_id = ?3
@@ -561,16 +563,18 @@ fn movie_videos(
                 row.get::<_, String>(1)?,
                 row.get::<_, i64>(2)?,
                 row.get::<_, i64>(3)?,
+                row.get::<_, bool>(4)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     rows.into_iter()
-        .map(|(video, locator, position_ms, duration_ms)| {
+        .map(|(video, locator, position_ms, duration_ms, completed)| {
             Ok(VideoPlaybackRow {
                 video: VideoId::parse(video).map_err(|_| StoreError::InvalidData)?,
                 locator,
                 position_ms: u64::try_from(position_ms).map_err(|_| StoreError::InvalidData)?,
                 duration_ms: u64::try_from(duration_ms).map_err(|_| StoreError::InvalidData)?,
+                completed,
             })
         })
         .collect()
@@ -1059,6 +1063,42 @@ mod tests {
             .clone()
             .unwrap();
         assert!(Path::new(&poster).is_file());
+    }
+
+    #[test]
+    fn movie_detail_keeps_watched_state_scoped_to_the_file_and_viewer() {
+        let profile = tempfile::tempdir().unwrap();
+        let library = tempfile::tempdir().unwrap();
+        fs::write(library.path().join("Дюна (2021).mkv"), b"copy1").unwrap();
+        fs::write(library.path().join("Дюна (2021).mp4"), b"copy2").unwrap();
+        let (store, _) = index_folder(profile.path(), library.path());
+        let title = &store.video_titles(TitleKind::Movie).unwrap()[0].id;
+        let variants = |provider, viewer| {
+            store
+                .video_detail(title, provider, viewer)
+                .unwrap()
+                .unwrap()
+                .videos
+        };
+        let files = variants("", "");
+        assert_eq!(files.len(), 2);
+        let conn = store.connect().unwrap();
+        for (index, position, completed) in [(0, 60_000, true), (1, 25_000, false)] {
+            conn.execute(
+                "INSERT INTO video_playback_state
+                 (video_id, provider, profile_id, title_id, position_ms, duration_ms, completed, updated_at_ms)
+                 VALUES (?1, 'jellyfin', 'viewer', ?2, ?3, 60000, ?4, 10)",
+                params![files[index].video.as_str(), title.as_str(), position, completed],
+            ).unwrap();
+        }
+        let viewer = variants("jellyfin", "viewer");
+        assert_eq!((viewer[0].position_ms, viewer[0].completed), (60_000, true));
+        assert_eq!(
+            (viewer[1].position_ms, viewer[1].completed),
+            (25_000, false)
+        );
+        assert_eq!(variants("", ""), files);
+        assert_eq!(variants("jellyfin", "other"), files);
     }
 
     #[test]

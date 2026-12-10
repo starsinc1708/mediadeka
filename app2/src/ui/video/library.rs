@@ -1348,7 +1348,11 @@ impl MainView {
                                     None,
                                     target,
                                     source_path,
-                                    progress_label(video.position_ms, video.duration_ms),
+                                    progress_label(
+                                        video.position_ms,
+                                        video.duration_ms,
+                                        video.completed,
+                                    ),
                                 )
                             },
                         ),
@@ -1392,11 +1396,8 @@ impl MainView {
                 );
             for episode in &season.episodes {
                 let target = detail_target(episode.locator.as_deref(), &provider, &profile);
-                let progress = if episode.completed {
-                    tr!("video.library.watched").to_owned()
-                } else {
-                    progress_label(episode.position_ms, episode.duration_ms)
-                };
+                let progress =
+                    progress_label(episode.position_ms, episode.duration_ms, episode.completed);
                 let number = trf!(
                     "video.library.episode-label",
                     season = season.number,
@@ -1899,7 +1900,10 @@ fn playback_row_label(title: &str, episode: &str, progress: &str) -> String {
     }
 }
 
-fn progress_label(position_ms: u64, duration_ms: u64) -> String {
+fn progress_label(position_ms: u64, duration_ms: u64, completed: bool) -> String {
+    if completed {
+        return tr!("video.library.watched").to_owned();
+    }
     if duration_ms == 0 {
         return if position_ms == 0 {
             String::new()
@@ -1988,8 +1992,10 @@ mod tests {
 
     #[test]
     fn labels_clamp_and_format_positions() {
-        assert_eq!(progress_label(0, 0), "");
-        assert_eq!(progress_label(65_000, 3_725_000), "1:05 / 62:05");
+        assert_eq!(progress_label(0, 0, false), "");
+        assert_eq!(progress_label(65_000, 3_725_000, false), "1:05 / 62:05");
+        assert_eq!(progress_label(0, 0, true), tr!("video.library.watched"));
+        assert_eq!(progress_label(30_000, 30_000, false), "0:30 / 0:30");
         assert!(remaining_label(60_000, 3_600_000).contains("59"));
     }
 
