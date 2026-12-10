@@ -636,6 +636,8 @@
   "home.wave": "Shared Wave",
   "home.wave-local": "Local Wave",
   "home.wave-local-balance": "Local Wave discovery preference",
+  "home.wave-local-balance-write-error": "Couldn't save the balance.",
+  "home.wave-local-balance-retry": "Retry save",
   "home.wave-local-no-new": "There are no new tracks for Local Wave yet.",
   "home.wave-local-replenish-failed": "Couldn't load more tracks for Local Wave.",
   "home.wave-no-new": "There are no new Shared Wave recommendations yet.",

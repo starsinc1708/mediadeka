@@ -24,6 +24,7 @@ use super::{
     ranking::RankPolicy,
 };
 
+pub(crate) mod balance;
 pub(crate) use super::ranking::DiscoveryBalance;
 
 const REFILL_REMAINING: usize = 4;

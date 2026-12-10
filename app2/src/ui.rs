@@ -802,6 +802,7 @@ impl MainView {
             })
             .detach();
         }
+        view.load_local_wave_balance(cx);
         view.load_track_display(cx);
         view
     }

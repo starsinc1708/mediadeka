@@ -636,6 +636,8 @@
   "home.wave": "Общая волна",
   "home.wave-local": "Локальная волна",
   "home.wave-local-balance": "Открытия в локальной волне",
+  "home.wave-local-balance-write-error": "Не удалось сохранить баланс.",
+  "home.wave-local-balance-retry": "Повторить сохранение",
   "home.wave-local-no-new": "Для локальной волны пока нет новых треков.",
   "home.wave-local-replenish-failed": "Не удалось пополнить локальную волну.",
   "home.wave-no-new": "Для общей волны пока нет новых рекомендаций.",

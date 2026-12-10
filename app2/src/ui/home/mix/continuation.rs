@@ -59,23 +59,9 @@ impl MainView {
         }
         self.home.mix.mode = mode;
         let mix = &mut self.home.mix;
-        mix.wave.update_preferences(mode, mix.local_wave_balance);
+        mix.wave.update_preferences(mode, mix.local_wave_balance.value);
         self.sync_home_daily_mix(cx);
         cx.notify();
-    }
-
-    pub(super) fn set_local_wave_balance(&mut self, value: f64, cx: &mut Context<Self>) {
-        let mix = &mut self.home.mix;
-        if mix.starting.is_some() || !value.is_finite() {
-            return;
-        }
-        let level = value.round().clamp(0., f64::from(wave::DiscoveryBalance::MAX)) as u8;
-        let balance = wave::DiscoveryBalance::new(level);
-        if mix.local_wave_balance != balance {
-            mix.local_wave_balance = balance;
-            mix.wave.update_preferences(mix.mode, balance);
-            cx.notify();
-        }
     }
 
     pub(in crate::ui) fn recommendation_manages_queue(&self, queue: u64) -> bool {
@@ -205,7 +191,7 @@ impl MainView {
                 match batch {
                     Ok((mut batch, draft)) => {
                         let changed = batch.update_preferences(
-                            view.home.mix.mode, view.home.mix.local_wave_balance,
+                            view.home.mix.mode, view.home.mix.local_wave_balance.value,
                         );
                         let picks = if player.snapshot().queue_revision == previous && !changed {
                             draft

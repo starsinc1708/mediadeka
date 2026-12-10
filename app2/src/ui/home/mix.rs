@@ -29,6 +29,7 @@ use crate::{
 
 use super::{FeedSource, MainView};
 
+mod balance;
 mod continuation;
 mod daily;
 pub(super) mod feedback;
@@ -40,7 +41,7 @@ const MIX_EMPTY: &str = "home.mix-empty";
 #[derive(Default)]
 pub(super) struct MixUi {
     mode: Mode,
-    local_wave_balance: wave::DiscoveryBalance,
+    local_wave_balance: balance::BalanceUi,
     local_wave_balance_drag: SliderDrag,
     reasons: Option<(u64, Vec<(LikeIdentity, Vec<Basis>)>)>,
     starting: Option<(Start, Job)>,
@@ -57,7 +58,7 @@ pub(super) struct MixUi {
 
 impl MixUi {
     pub(super) fn is_saving(&self) -> bool {
-        self.feedback.is_saving() || self.save.saving()
+        self.feedback.is_saving() || self.save.saving() || self.local_wave_balance.saving()
     }
 }
 
@@ -205,6 +206,7 @@ impl MainView {
                     .is_empty()
             }));
         let wave = local || provider_wave;
+        let local_wave_ready = self.home.mix.local_wave_balance.ready;
         let running = self.recommendation_wave_running();
         let radio = self.home.space.is_all() && self.contextual_radio_running();
         let radio_notice = self.home.mix.radio_notice.as_deref().filter(|_| self.home.space.is_all());
@@ -265,7 +267,7 @@ impl MainView {
             .is_some_and(|(start, _)| *start == Start::Wave);
         let wave_balance = (self.local_wave_running()
             || local && !provider_wave && (!running || starting_wave))
-            .then(|| self.home_local_wave_balance(mode_editable, cx));
+            .then(|| self.home_local_wave_balance(mode_editable && local_wave_ready, cx));
         let actions = div()
             .flex()
             .flex_wrap()
@@ -284,7 +286,7 @@ impl MainView {
                 row.child(ControlVariant::SecondaryButton.text_button(
                     Button::new("home-general-wave", wave_label).size(Size::Xs)
                         .variant(if running { Variant::Default } else { Variant::Light })
-                        .tab_order(37).disabled(!running && busy), glass,
+                        .tab_order(37).disabled(!running && (busy || !provider_wave && !local_wave_ready)), glass,
                 ).on_click(cx.listener(|view, _, window, cx| {
                     if view.recommendation_wave_running() {
                         view.stop_recommendation_wave(cx);
@@ -333,7 +335,8 @@ impl MainView {
     }
 
     fn home_local_wave_balance(&self, enabled: bool, cx: &Context<Self>) -> Div {
-        let level = self.home.mix.local_wave_balance.level();
+        let state = &self.home.mix.local_wave_balance;
+        let level = state.value.level();
         let title = crate::tr!("home.wave-local-balance");
         div().w(px(250.)).max_w_full().min_w_0().flex().flex_col().gap(px(2.))
             .child(
@@ -355,6 +358,20 @@ impl MainView {
                 self.home.mix.local_wave_balance_drag.clone(),
                 cx,
             ))
+            .when(state.failed, |balance| {
+                let notice = crate::tr!("home.wave-local-balance-write-error");
+                balance.child(
+                    div().flex().flex_wrap().items_center().gap(px(4.))
+                        .child(div().id("home-wave-local-balance-error")
+                            .accessibility_id("home-wave-local-balance-error")
+                            .role(Role::Status).aria_label(notice)
+                            .text_size(px(12.)).text_color(secondary()).child(notice))
+                        .child(ControlVariant::TextAction.text_button(
+                            Button::new("home-wave-local-balance-retry", crate::tr!("home.wave-local-balance-retry"))
+                                .size(Size::Xs).tab_order(39), self.glass_controls(cx),
+                        ).on_click(cx.listener(|view, _, _, cx| view.retry_local_wave_balance(cx)))),
+                )
+            })
     }
 
     fn start_home_mix(&mut self, kind: Start, window: &Window, cx: &mut Context<Self>) {
@@ -395,6 +412,9 @@ impl MainView {
         let local_wave = kind == Start::Wave
             && local
             && (self.home.space.is_local() || (selections.is_empty() && stations.is_empty()));
+        if local_wave && !self.home.mix.local_wave_balance.ready {
+            return;
+        }
         if selections.is_empty() && stations.is_empty()
             && !(local_wave || kind == Start::Mix && local)
         { return; }
@@ -405,7 +425,7 @@ impl MainView {
         let before = self.player.read(cx).snapshot().queue_revision;
         let access = self.home.mix.access();
         let mode = self.home.mix.mode;
-        let local_wave_balance = self.home.mix.local_wave_balance;
+        let local_wave_balance = self.home.mix.local_wave_balance.value;
         self.home.mix.pending_radio_queue = None;
         self.home.mix.wave.cancel_refill();
         self.home.mix.notice = None;
