@@ -403,6 +403,8 @@ jobs:
         shell: pwsh
         run: |
           $acceptance = Join-Path $env:RUNNER_TEMP 'mediadeka-windows-app-fixture/acceptance.exe'
+          $env:MEDIADEKA_NATIVE_CARD_MATRIX = 'compact'
+          'Native cards: compact 100%, 150% and contrast/reduced-motion only. Wide, restart and hardware checks are outside this run.' >> $env:GITHUB_STEP_SUMMARY
           $output = Join-Path $env:RUNNER_TEMP 'mediadeka-windows-catalog-ux'
           $env:MEDIADEKA_UNIFIED_ARTIST_EVIDENCE = Join-Path $output 'artist'
           $env:MEDIADEKA_UNIFIED_RELEASE_EVIDENCE = Join-Path $output 'album'
