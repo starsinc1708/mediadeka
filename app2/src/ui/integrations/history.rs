@@ -116,6 +116,10 @@ impl Integrations {
         self.history.task.is_some()
     }
 
+    pub(in crate::ui) fn history_reading(&self) -> bool {
+        self.history_busy() && self.history.read_revision.is_some()
+    }
+
     pub(in crate::ui) fn history_read_note(&self) -> Option<String> {
         self.history.note.as_ref()
             .filter(|notice| notice.is_read_failure())

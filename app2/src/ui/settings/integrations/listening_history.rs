@@ -17,6 +17,7 @@ impl MainView {
         let integrations = self.integrations.read(cx);
         let consent = integrations.preferences().consent(Service::ListenBrainz);
         let busy = integrations.history_busy();
+        let reading = integrations.history_reading();
         let permitted = interactive && !busy;
         let glass = self.glass_controls(cx);
         let snapshot = if consent.remote_reads { integrations.history_snapshot() } else { None };
@@ -53,6 +54,18 @@ impl MainView {
             ).on_click(cx.listener(|view, _, _, cx| {
                 view.integrations.update(cx, |state, cx| state.read_history(true, cx))
             }))))
+            .when(reading && consent.remote_reads, |group| {
+                group.child(presentation::state(
+                    "settings-listenbrainz-history-busy",
+                    if history.is_some() {
+                        crate::tr!("settings.integration.history-read-refreshing")
+                    } else {
+                        crate::tr!("settings.integration.history-read-loading")
+                    },
+                    StateTone::Neutral,
+                    cx,
+                ))
+            })
             .when_some(read_note, |group, message| group.child(presentation::state(
                 "settings-listenbrainz-read-note",
                 message,
@@ -128,7 +141,7 @@ impl MainView {
             ))
             .child(read)
             .child(publication)
-            .when(busy, |group| group.child(presentation::state(
+            .when(busy && !reading, |group| group.child(presentation::state(
                 "settings-listenbrainz-history-busy",
                 crate::tr!("settings.integration.history-busy"),
                 StateTone::Caution,
