@@ -1682,6 +1682,7 @@
   "settings.sample.queue": "Queue",
   "settings.sample.track": "Sample track",
   "settings.sample.track-row": "Track row",
+  "settings.save.deferred": "Settings are queued to be saved",
   "settings.save.failed": "Couldn't save settings",
   "settings.save.saved": "Saved",
   "settings.save.saving": "Saving…",

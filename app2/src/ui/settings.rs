@@ -64,16 +64,19 @@ type SectionOffset = Rc<Cell<Option<Pixels>>>;
 enum SaveStatus {
     Idle,
     Saving,
+    Deferred,
     Failed,
     Saved,
 }
 
 impl SaveStatus {
-    fn resolve(saving: bool, failed: bool, saved: bool) -> Self {
+    fn resolve(saving: bool, failed: bool, deferred: bool, saved: bool) -> Self {
         if saving {
             Self::Saving
         } else if failed {
             Self::Failed
+        } else if deferred {
+            Self::Deferred
         } else if saved {
             Self::Saved
         } else {
@@ -275,9 +278,10 @@ impl MainView {
                 || self.language_settings.has_failed()
                 || integrations.save_failed());
         let saved = self.settings_saved || integrations.saved();
-        let state = SaveStatus::resolve(saving, failed, saved);
+        let state = SaveStatus::resolve(saving, failed, self.appearance_writes.has_deferred(), saved);
         let (id, label, tone) = match state {
             SaveStatus::Saving => ("settings-save-saving", crate::tr!("settings.save.saving"), presentation::Tone::Caution),
+            SaveStatus::Deferred => ("settings-save-deferred", crate::tr!("settings.save.deferred"), presentation::Tone::Caution),
             SaveStatus::Failed => ("settings-save-failed", crate::tr!("settings.save.failed"), presentation::Tone::Error),
             SaveStatus::Saved => ("settings-save-saved", crate::tr!("settings.save.saved"), presentation::Tone::Good),
             SaveStatus::Idle => return None,
@@ -290,7 +294,7 @@ impl MainView {
             .items_center()
             .gap(px(space::XS))
             .child(presentation::state(id, label, tone, cx));
-        if failed {
+        if matches!(state, SaveStatus::Failed | SaveStatus::Deferred) {
             let glass = self.glass_controls(cx);
             row = row.child(
                 glass
@@ -312,7 +316,7 @@ impl MainView {
     }
 
     fn retry_settings_save(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.appearance_writes.has_failed() {
+        if self.appearance_writes.has_failed() || self.appearance_writes.has_deferred() {
             self.retry_appearance_save(cx);
         }
         if self.panel.has_failed() {
@@ -500,9 +504,9 @@ mod tests {
 
     #[test]
     fn save_status_prefers_active_writes_and_failures() {
-        assert_eq!(SaveStatus::resolve(false, false, false), SaveStatus::Idle);
-        assert_eq!(SaveStatus::resolve(false, false, true), SaveStatus::Saved);
-        assert_eq!(SaveStatus::resolve(false, true, true), SaveStatus::Failed);
-        assert_eq!(SaveStatus::resolve(true, true, true), SaveStatus::Saving);
+        assert_eq!(SaveStatus::resolve(false, false, false, false), SaveStatus::Idle);
+        assert_eq!(SaveStatus::resolve(false, false, false, true), SaveStatus::Saved);
+        assert_eq!(SaveStatus::resolve(false, true, false, true), SaveStatus::Failed);
+        assert_eq!(SaveStatus::resolve(true, true, false, true), SaveStatus::Saving);
     }
 }

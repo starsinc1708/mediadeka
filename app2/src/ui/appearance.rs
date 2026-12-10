@@ -6,7 +6,7 @@ use gpui::{App, Context, Global, Task};
 
 use crate::{
     appearance::{Appearance, GlassPalette, LyricsFont, LyricsTypography, TrackColumn},
-    storage::{LocalChange, Store},
+    storage::{LocalChange, LocalChangeReceipt, LocalChangeState, Store, StoreError},
     visual::VisualSettings,
 };
 
@@ -15,6 +15,7 @@ pub(super) struct Writes {
     pending: VecDeque<LocalChange>,
     writer: Option<Task<()>>,
     failed: Option<LocalChange>,
+    deferred: VecDeque<(LocalChange, LocalChangeReceipt)>,
     pub(super) changed_density: bool,
     pub(super) changed_columns: bool,
     pub(super) lyrics_error: Option<String>,
@@ -27,6 +28,10 @@ impl Writes {
 
     pub(super) fn has_failed(&self) -> bool {
         self.failed.is_some()
+    }
+
+    pub(super) fn has_deferred(&self) -> bool {
+        !self.deferred.is_empty()
     }
 
     fn enqueue(&mut self, change: LocalChange) {
@@ -86,28 +91,37 @@ impl super::MainView {
         if writes.writer.is_some() {
             return;
         }
-        self.start_appearance_writer(cx);
+        self.start_appearance_writer(VecDeque::new(), cx);
     }
 
-    fn start_appearance_writer(&mut self, cx: &mut Context<Self>) {
+    fn start_appearance_writer(
+        &mut self,
+        mut resume: VecDeque<(LocalChange, LocalChangeReceipt)>,
+        cx: &mut Context<Self>,
+    ) {
         let writes = &mut self.appearance_writes;
-        if writes.writer.is_some() || writes.pending.is_empty() {
+        if writes.writer.is_some() || (resume.is_empty() && writes.pending.is_empty()) {
             return;
         }
         writes.writer = Some(cx.spawn(async move |view, cx| {
             loop {
-                let Ok(Some(change)) =
-                    view.update(cx, |view, _| view.appearance_writes.pending.pop_front())
-                else {
-                    break;
+                let (change, receipt) = if let Some((change, receipt)) = resume.pop_front() {
+                    (change, Some(receipt))
+                } else {
+                    let Ok(Some(change)) =
+                        view.update(cx, |view, _| view.appearance_writes.pending.pop_front())
+                    else {
+                        break;
+                    };
+                    (change, None)
                 };
                 let lyrics = matches!(change, LocalChange::LyricsTypography(_));
                 let retry = change.clone();
                 let result = crate::runtime::database()
-                    .spawn(move || Store::open_default()?.write_local_change(change))
+                    .spawn(move || write_appearance_change(change, receipt))
                     .await;
                 match result {
-                    Ok(_) => {
+                    Ok(LocalChangeState::Applied) => {
                         let _ = view.update(cx, |view, cx| {
                             view.appearance_writes.clear_failed(&retry);
                             if matches!(retry, LocalChange::LyricsTypography(_)) {
@@ -117,6 +131,11 @@ impl super::MainView {
                             }
                             view.settings_saved = true;
                             cx.notify();
+                        });
+                    }
+                    Ok(LocalChangeState::Pending(receipt)) => {
+                        let _ = view.update(cx, |view, _| {
+                            view.appearance_writes.deferred.push_back((retry, receipt));
                         });
                     }
                     Err(error) => {
@@ -142,6 +161,7 @@ impl super::MainView {
             let _ = view.update(cx, |view, cx| {
                 view.appearance_writes.writer = None;
                 view.finish_shutdown(cx);
+                cx.notify();
             });
         }));
     }
@@ -151,9 +171,29 @@ impl super::MainView {
         if writes.writer.is_some() {
             return;
         }
+        let resume = std::mem::take(&mut writes.deferred);
         writes.requeue_failed();
-        self.start_appearance_writer(cx);
+        self.start_appearance_writer(resume, cx);
         cx.notify();
+    }
+}
+
+fn write_appearance_change(
+    change: LocalChange,
+    receipt: Option<LocalChangeReceipt>,
+) -> Result<LocalChangeState, StoreError> {
+    let store = match Store::open_default() {
+        Ok(store) => store,
+        Err(error) => {
+            return match receipt {
+                Some(receipt) => Ok(LocalChangeState::Pending(receipt)),
+                None => Err(error),
+            };
+        }
+    };
+    match receipt {
+        Some(receipt) => store.resume_local_change(receipt),
+        None => store.write_local_change(change),
     }
 }
 

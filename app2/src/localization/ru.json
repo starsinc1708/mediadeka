@@ -1682,6 +1682,7 @@
   "settings.sample.queue": "Очередь",
   "settings.sample.track": "Пример композиции",
   "settings.sample.track-row": "Строка трека",
+  "settings.save.deferred": "Настройки ожидают сохранения",
   "settings.save.failed": "Не удалось сохранить настройки",
   "settings.save.saved": "Сохранено",
   "settings.save.saving": "Сохраняется…",
