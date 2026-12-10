@@ -177,6 +177,20 @@ impl OriginalSlotState {
 
 type OriginalSlot = Arc<OriginalSlotState>;
 
+fn render_cached_variant_on_compute(
+    slot: OriginalSlot,
+    edge: ArtworkEdge,
+    treatment: decode::Treatment,
+) -> Option<ArtworkImage> {
+    crate::runtime::wait(
+        crate::runtime::compute().spawn_with(crate::runtime::Priority::Interactive, move || {
+            let original = slot.ready()?;
+            let decoded = decode::decode(&original.image)?;
+            Some(ArtworkImage::new(edge.render(decoded, treatment), original))
+        }),
+    )
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::ui) enum ArtworkClearStatus {
     #[default]
@@ -601,13 +615,8 @@ impl Asset for Artwork {
                             }
                         }
                     }
-                    let original = slot.ready()?;
                     let result = first_variant.or_else(|| {
-                        let decoded = decode_on_compute(original.image.clone())?;
-                        Some(ArtworkImage::new(
-                            render_on_compute(decoded, request.edge, request.treatment),
-                            original,
-                        ))
+                        render_cached_variant_on_compute(slot, request.edge, request.treatment)
                     });
                     if cancelled.load(Ordering::Acquire) {
                         None
