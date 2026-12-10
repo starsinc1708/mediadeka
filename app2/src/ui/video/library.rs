@@ -74,6 +74,10 @@ fn source_reachable(source: &VideoSourceRow) -> bool {
     }
 }
 
+fn remote_shelf_is_empty(rows: usize, loading: bool, failed: bool, incomplete: bool) -> bool {
+    rows == 0 && !loading && !failed && !incomplete
+}
+
 struct VideoLibraryData {
     sources: Vec<VideoSourceRow>,
     movies: Vec<VideoTitleRow>,
@@ -1945,6 +1949,15 @@ mod tests {
 
     fn id(value: &str) -> TitleId {
         TitleId::stable(&[value])
+    }
+
+    #[test]
+    fn only_a_complete_idle_remote_shelf_can_report_empty() {
+        assert!(remote_shelf_is_empty(0, false, false, false));
+        assert!(!remote_shelf_is_empty(0, true, false, false));
+        assert!(!remote_shelf_is_empty(0, false, true, false));
+        assert!(!remote_shelf_is_empty(0, false, false, true));
+        assert!(!remote_shelf_is_empty(1, false, true, false));
     }
 
     #[test]
