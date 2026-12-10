@@ -120,16 +120,24 @@ fn network_selection_reuses_separate_approval_picker_download_and_import() {
         .unwrap();
     assert_eq!(server.requests(), 2);
     server.finish();
-    assert_eq!(saved.pin, hit.catalog_pin);
+    assert_ne!(saved.pin, hit.catalog_pin);
+    assert!(
+        list_catalogs(path)
+            .unwrap()
+            .iter()
+            .all(|catalog| catalog.pin != hit.catalog_pin)
+    );
     let results = search_authorized_torrents(path, &stand.query).unwrap();
     let [selected] = results.as_slice() else {
         panic!("one newly approved track should match");
     };
     assert_eq!(selected.catalog_pin, saved.pin);
+    assert_eq!(selected.source_id, hit.source_id);
     let picker = release_picker(path, selected).unwrap();
     assert_eq!(picker.preview.sources[0].files.len(), 1);
     assert_eq!(picker.preview.sources[0].files[0].index, 1);
     assert!(accept_search_hit(path, selected, &[1], false).is_err());
+    assert!(accept_search_hit(path, selected, &[0], true).is_err());
     assert!(!path.join("torrent-acquisition/journal.sqlite3").exists());
     stand.assert_idle();
 
