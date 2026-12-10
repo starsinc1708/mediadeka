@@ -156,6 +156,53 @@ fn a_directory_symlink_cycle_is_scanned_once() {
 
 #[cfg(unix)]
 #[test]
+fn connected_folder_reconciles_file_aliases_without_changing_manual_playlists() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let profile = temp.path().join("profile");
+    let folder = temp.path().join("music");
+    fs::create_dir(&folder).unwrap();
+    let file = folder.join("Original.wav");
+    let alias = folder.join("Alias.wav");
+    write_album_track(&file);
+    symlink(&file, &alias).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let store = Store::open(&profile).unwrap();
+    let (id, _) = store
+        .connect_local_folder(&folder, &cancelled, |_| {})
+        .unwrap();
+    let snapshot = store.local_playlist(id).unwrap().unwrap().tracks;
+    assert_eq!(snapshot.len(), 1);
+    let manual = store
+        .create_local_playlist("Manual", &[file, alias.clone()])
+        .unwrap();
+    store.connect().unwrap().execute(
+        "INSERT INTO local_playlist_track (playlist_id, ordinal, path, title, artist, album, duration, added)
+         SELECT playlist_id, ordinal + 1, path, title, artist, album, duration, added
+         FROM local_playlist_track WHERE playlist_id = ?1", [id],
+    ).unwrap();
+    drop(store);
+
+    let store = Store::open(&profile).unwrap();
+    assert!(matches!(
+        store.rescan_local_folder(id, &folder, &cancelled).unwrap(),
+        FolderScan::Changed
+    ));
+    fs::remove_file(alias).unwrap();
+    assert!(matches!(
+        store.rescan_local_folder(id, &folder, &cancelled).unwrap(),
+        FolderScan::Unchanged
+    ));
+    assert_eq!(store.local_playlist(id).unwrap().unwrap().tracks, snapshot);
+    assert_eq!(
+        store.local_playlist(manual).unwrap().unwrap().tracks.len(),
+        2
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn incremental_removals_resolve_a_symlinked_ancestor() {
     use std::os::unix::fs::symlink;
 

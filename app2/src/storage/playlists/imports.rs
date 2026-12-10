@@ -275,8 +275,9 @@ impl Scan<'_> {
             .is_some_and(|root| path.starts_with(root))
     }
 
-    fn read_folder(&mut self, root: &Path, allow_empty: bool) -> Result<()> {
+    fn read_folder(&mut self, root: &Path, connected: bool) -> Result<()> {
         let mut files = Vec::new();
+        let mut aliases = HashMap::<PathBuf, PathBuf>::new();
         let mut directories = vec![(root.to_path_buf(), 0usize)];
         let mut visited = HashSet::new();
         while let Some((directory, depth)) = directories.pop() {
@@ -323,14 +324,38 @@ impl Scan<'_> {
                 if is_dir {
                     directories.push((path, depth + 1));
                 } else if is_file && is_audio_path(&path) {
-                    files.push(path);
-                    if files.len().is_multiple_of(BATCH_SIZE) {
-                        (self.progress)(ImportProgress::Discovering { found: files.len() });
+                    if connected && kind.is_symlink() {
+                        let Ok(target) = fs::canonicalize(&path) else {
+                            continue;
+                        };
+                        match aliases.entry(target) {
+                            Entry::Occupied(mut entry) => {
+                                if &path < entry.get() {
+                                    entry.insert(path);
+                                }
+                                continue;
+                            }
+                            Entry::Vacant(entry) => {
+                                entry.insert(path);
+                            }
+                        }
+                    } else {
+                        files.push(path);
+                    }
+                    let found = files.len() + aliases.len();
+                    if found.is_multiple_of(BATCH_SIZE) {
+                        (self.progress)(ImportProgress::Discovering { found });
                     }
                 }
             }
         }
-        if files.is_empty() && !allow_empty {
+        if !aliases.is_empty() {
+            for path in &files {
+                aliases.remove(path);
+            }
+            files.extend(aliases.into_values());
+        }
+        if files.is_empty() && !connected {
             return Err(input_error(
                 root,
                 tr!("playlist-backend.import.folder-empty"),
