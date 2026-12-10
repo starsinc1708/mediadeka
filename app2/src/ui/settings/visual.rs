@@ -523,13 +523,14 @@ impl MainView {
                             .min_w_0()
                             .text_size(px(12.))
                             .line_height(px(16.))
-                            .when_some(self.appearance_notice.as_ref(), |status, notice| {
+                            .when(self.visual_preset_copied, |status| {
+                                let notice = crate::tr!("settings.preset-copied");
                                 status.child(
                                     div()
                                         .id("appearance-notice")
                                         .accessibility_id("appearance-notice")
                                         .role(Role::Status)
-                                        .aria_label(notice.clone())
+                                        .aria_label(notice)
                                         .text_color(if !glass.contrast() {
                                             gpui::Hsla::from(gpui::rgb(
                                                 crate::ui::fluid_glass::tokens::SUCCESS,
@@ -537,7 +538,7 @@ impl MainView {
                                         } else {
                                             palette.dimmed().hsla()
                                         })
-                                        .child(notice.clone()),
+                                        .child(notice),
                                 )
                             }),
                     ),
@@ -555,7 +556,7 @@ impl MainView {
             return;
         }
         self.appearance.visual = visual;
-        self.appearance_notice = None;
+        self.visual_preset_copied = false;
         crate::ui::appearance::set_visual(cx, visual);
         if let Some(backdrop) = &self.fluid_backdrop {
             backdrop.update(cx, |backdrop, cx| backdrop.set_visual(visual, window, cx));
@@ -586,7 +587,7 @@ impl MainView {
             "audio_response": visual.audio,
         });
         let text = serde_json::to_string_pretty(&preset).unwrap_or_default();
-        self.appearance_notice = Some(crate::tr!("settings.preset-copied").to_owned());
+        self.visual_preset_copied = true;
         cx.notify();
         #[cfg(feature = "capture")]
         if self.capture_time.is_some() {

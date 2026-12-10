@@ -422,7 +422,7 @@ pub struct MainView {
     appearance_writes: appearance::Writes,
     settings_saved: bool,
     language_settings: settings::LanguageSettings,
-    appearance_notice: Option<String>,
+    visual_preset_copied: bool,
     gallery_open: bool,
     appearance_quality_select: components::overlay::Select,
     #[cfg(feature = "capture")]
@@ -700,7 +700,7 @@ impl MainView {
             appearance_writes: appearance::Writes::default(),
             settings_saved: false,
             language_settings: settings::LanguageSettings::default(),
-            appearance_notice: None,
+            visual_preset_copied: false,
             gallery_open: false,
             appearance_quality_select: components::overlay::Select::new(830, cx),
             #[cfg(feature = "capture")]

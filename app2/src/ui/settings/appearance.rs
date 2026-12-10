@@ -269,6 +269,7 @@ impl MainView {
             return;
         }
         self.appearance.palette = palette;
+        self.visual_preset_copied = false;
         crate::ui::appearance::set_palette(cx, palette);
         if let Some(backdrop) = &self.fluid_backdrop {
             let artwork = self.player.read(cx).current_artwork().map(str::to_owned);
