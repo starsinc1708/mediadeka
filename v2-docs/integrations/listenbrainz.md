@@ -23,6 +23,7 @@ sources:
   - app2/src/providers/transport.rs
   - app2/src/providers/transport/budget.rs
   - app2/src/ui/settings/integrations.rs
+  - app2/src/ui/settings/integrations/listening_history.rs
   - app2/src/ui/integrations.rs
   - app2/src/model/page.rs
   - app2/Cargo.toml
@@ -93,7 +94,7 @@ used_by: []
 | Возможность | ListenBrainz | Mediadeka |
 |---|---|---|
 | Submit listens, now playing | Да, токен | Отправляет `single` и `playing_now` |
-| История, статистика, CF, радио | Да, публично | Читает и кэширует |
+| История, статистика, CF, радио | Да, публично | Клиент читает; пользовательский снимок истории требует схему 72. Статистика, CF и радио не означают готовый путь UI |
 | Плейлисты | JSPF из recording MBID | Читает как источник, не как аудио |
 | Аудиопоток | Нет | Только выбранный провайдер или локальный файл |
 | `origin_url` | Ссылка на страницу сервиса | Не разворачивать в аудиоресурс |
@@ -146,7 +147,7 @@ Mediadeka на живом сервисе не воспроизводилась �
 | Endpoint | Контракт | Auth | Ограничения | Пример / fixture | Fallback |
 |---|---|---|---|---|---|
 | `GET /1/validate-token` | `{valid, user_name?}` | T | `200` и при неверном токене, смотреть `valid`; `400` без токена | `{"valid":true,"user_name":"listener"}`; `scrobble::tests` | Считать токен отклонённым, не сохранять |
-| `POST /1/submit-listens` | `{listen_type, payload[]}` | T | `single`, `import`, `playing_now`; ≤1000 listens; ≤10 240 B/listen; ≤10 240 000 B/запрос | `{"listen_type":"single","payload":[..]}`; `listenbrainz_validates_and_sends_only_credited_listens_with_a_timestamp` | Без autoretry; durable outbox (proposed) |
+| `POST /1/submit-listens` | `{listen_type, payload[]}` | T | `single`, `import`, `playing_now`; ≤1000 listens; ≤10 240 B/listen; ≤10 240 000 B/запрос | `{"listen_type":"single","payload":[..]}`; `listenbrainz_validates_and_sends_only_credited_listens_with_a_timestamp` | Без autoretry; durable outbox подготовлен, активация зависит от схемы 72 |
 | `POST /1/latest-import` | `{ts}` | T | Только маркер импорта | `{"ts":0}` | Не считать источником истории |
 | `GET /1/latest-import` | `{musicbrainz_id, latest_import}` | — | Только маркер импорта | `?user_name=rob` | Игнорировать |
 | `GET /1/user/{u}/listens` | `{payload:{count, listens[]}}` | — | ≤1000; `min_ts` XOR `max_ts`; порядок desc | `?count=1` | Кэш; инкремент по `max_ts` |
@@ -226,16 +227,16 @@ feedback. Токен даёт доступ только к данным свое
 (`app2/src/model/page.rs`) подтверждают, что часть метаданных в модели уже
 есть; recording MBID в `PlaylistTrack` отсутствует.
 
-## Текущая реализация
+## Карта реализации и условий доступности
 
 | Факт | Путь и символ |
 |---|---|
 | База и имя клиента | `integrations/listenbrainz.rs`: `API`, `USER_AGENT`; `CLIENT = "Mediadeka"` в payload |
 | Проверка токена | `connect_at`: trim, ASCII-graphic, `Client::validate_token`, `GET /1/validate-token`, `Authorization: Token ..`, `Validation { valid, user_name }` |
 | Now playing | `ListenBrainzAccount::now_playing` → `Client::submit(Report::NowPlaying, ..)`; ровно один listen, без `listened_at` |
-| Завершённое прослушивание | `ListenBrainzAccount::scrobble` → `Client::submit(Report::Scrobble, ..)` → `submit("single", ..)` |
+| Завершённое прослушивание | Без схемы 72: `ListenBrainzAccount::scrobble` → `Client::submit`. При доступной схеме 72: `submission::durable::Worker` → `Client::submit_frozen` |
 | Отправка | `Client::submit`: `POST /1/submit-listens`, ровно один listen для `single`/`playing_now`, `Idempotency::NonIdempotent`, `User-Agent`, `Authorization` |
-| Импорт | `Client::import`: батчи `MAX_IMPORT_BATCH = 1000`, `listen_type = import`, каждый listen с `listened_at`; без токена `NotConnected` |
+| Импорт | `Client::import` — низкоуровневый клиент батчей до 1000; при схеме 72 панель через outbox публикует отдельные строки из `history_export` с типом import |
 | latest-import | `Client::latest_import` (public GET), `Client::set_latest_import` (token POST) |
 | Чтение истории | `Client::lookup`: `GET /1/user/{u}/listens`, `count`, `min_ts`; MBID из `track_metadata.additional_info`; listen без `listened_at` отбрасывается |
 | Playing now / count | `Client::playing_now → Option<PlayingNow>`, `Client::listen_count`; публичные запросы без `Authorization` |
@@ -246,8 +247,8 @@ feedback. Токен даёт доступ только к данным свое
 | Ошибки | `Client::status_error`: 401/403 → `Revoked`, 400 → `Rejected`, 429 → `RateLimited`, прочие non-2xx → `Status(u16)`; отсутствие токена → `NotConnected` |
 | Согласие | `submission::Row` хранит `Consent`; `allows(NowPlaying/Scrobble)` гейтит отправку; scrobble не зависит от now playing |
 | Порог прослушивания | `Play::earned`: ≥30 с и (≥240 с или половина) |
-| Очередь | `submission::Row`, `QUEUE_CAPACITY = 16`, поток `mediadeka-listenbrainz`; очередь in-memory |
-| Настройка | `Preferences.listenbrainz: Consent`, legacy `listenbrainz_enabled` → только `scrobble`; UI: два переключателя (scrobble/now playing) |
+| Очередь | Без схемы 72: in-memory на 16 событий. При доступной схеме 72: `storage::listening_integrations::outbox`, `submission::durable`, отдельный видимый счётчик |
+| Настройка | `Preferences.listenbrainz: Consent`, legacy ListenBrainz → только scrobble; `ui/settings/integrations.rs` управляет подключением и отправкой, `ui/settings/integrations/listening_history.rs` — отдельной историей при доступной схеме |
 | Хранение | `listening_connection(service, credential_ref)`, JSON аккаунта в vault; `security.credentials` |
 | UI | `settings-listenbrainz-token`, `settings-listenbrainz-enabled`, `settings-listenbrainz-now-playing`, ссылка на `https://listenbrainz.org/settings/`, `connect_listenbrainz` |
 | Бюджет | `budget.rs`: `Service::ListenBrainz` — 1/0/1/1 |
@@ -256,19 +257,19 @@ feedback. Токен даёт доступ только к данным свое
 Продуктовая рамка уже зафиксирована: токен, отсутствие каталога,
 скроббл/now playing, credentials в Windows Credential Manager
 (`v2-docs/SPEC.md` §5.7; `docs/AUDIT-2026-12-01.md`, матрица площадок).
-Фактическая область: отправка и чтения/импорт/статистика/CF/радио/feedback
-реализованы локально с loopback-фикстурами. Живой профиль и привязка чтений к
-UI остаются непроверенными/proposed.
+Наличие HTTP-фикстур и прежние публичные чтения от 2026-12-06 не являются
+приёмкой панели истории, durable-очереди или живой отправки TIM-71.
+Регистрация схемы 72, запуск и проверка нового маршрута отложены.
 
 ## Расхождения и решения
 
 | № | Расхождение | Влияние | Решение |
 |---|---|---|---|
 | G1 | Нет `User-Agent` с контактом | Риск блокировки всего трафика LB | Исправлено: заголовок на каждом LB-запросе, тест на фикстуре |
-| G2 | Очередь отправки in-memory, 16 слотов, без повтора | Прослушивания теряются offline и при переполнении | Модель durable outbox и проект SQL готовы; миграция 71 и исполнитель `proposed` |
-| G3 | Нет `import` и `latest-import` | Нельзя перенести локальную историю | `Client::import` и `latest-import` реализованы локально; явная команда UI не подключена |
-| G4 | Нет чтения истории/статистики/CF/радио | Нет рекомендаций и статистики LB | Read-клиент реализован; кэш и подключение к UI `proposed` |
-| G5 | Нет раскрытия публичности и согласия | Пользователь публикует историю, не зная этого | `Consent` применяется в `Row`, есть отдельные переключатели; полный текст раскрытия/`disclosure` UI — follow-up |
+| G2 | Очередь только в памяти | Потеря неотправленных записей в старом маршруте | SQLite-worker подготовлен; без схемы 72 остаётся старый маршрут |
+| G3 | Нет import и latest-import | Нельзя перенести локальную историю | Клиент поддерживает оба; команда публикации использует outbox при наличии схемы 72 |
+| G4 | Нет чтения истории, статистики, CF или радио | Нет удалённых персональных данных | Клиент реализован; снимок истории и его UI зависят от схемы 72, статистика/CF/радио остаются отдельной задачей |
+| G5 | Нет раскрытия публичности | История публична | Пояснение есть в панели; дополнительные действия зависят от условий из раздела «Состояние TIM-71» |
 | G6 | Нет MBID/`music_service`/версий | Хуже сопоставление, возможны дубли | Передавать доступные MBID и провайдера |
 | G7 | Нет `return_msid`, нет удаления | Нельзя удалить конкретный listen из приложения | Хранить msid или искать по `listened_at` |
 | G8 | `429` не использует `X-RateLimit-Reset-In` | Неточная пауза, плохой UX | `Client` читает `X-RateLimit-Reset-In`/`Retry-After`; outbox использует `retry_at` |
@@ -432,7 +433,11 @@ Cold start:
 Записи (`validate-token`, `submit-listens`, feedback, playlists, export) не
 проверялись: нет разрешённого профиля.
 
-## Проверки
+## Существующие фикстуры HTTP-клиента
+
+Ниже перечень сценариев, а не новый прогон на текущем SHA. Сценарий
+панели (200 с пустым массивом, 204, ошибка с сохранённым снимком, успешный
+повтор) остаётся частью отложенной приёмки TIM-71.
 
 Существующие:
 
@@ -484,8 +489,8 @@ export, удаление listen и живой профиль.
 
 ## NOT VERIFIED
 
-- Наличие и формат `Retry-After` при `429`; используются ли `X-RateLimit-*`
-  самим Mediadeka.
+- Реальные заголовки паузы при `429` и их применение SQLite-worker в
+  приёмочном сценарии; парсинг заголовков в клиенте уже присутствует.
 - Успешный ответ `GET /1/explore/lb-radio` и грамматика `prompt`: без токена
   получен только `401`.
 - Требует ли `POST /1/player/` авторизации на практике.

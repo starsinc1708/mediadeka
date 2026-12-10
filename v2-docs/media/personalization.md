@@ -11,6 +11,11 @@ sources:
   - app2/src/integrations/scrobble/listenbrainz.rs
   - app2/src/integrations/scrobble/audioscrobbler.rs
   - app2/src/integrations/submission.rs
+  - app2/src/integrations/submission/durable.rs
+  - app2/src/integrations/listenbrainz_outbox.sql
+  - app2/src/storage/listening_integrations/outbox.rs
+  - app2/src/storage/listening_integrations/remote_history.rs
+  - app2/src/ui/integrations/history.rs
   - app2/src/storage/listening_integrations.rs
   - app2/src/storage/history.rs
   - app2/src/storage/listening_stats.rs
@@ -21,6 +26,7 @@ sources:
   - app2/src/providers/transport.rs
   - app2/src/providers/transport/budget.rs
   - app2/src/ui/settings/integrations.rs
+  - app2/src/ui/settings/integrations/listening_history.rs
 depends_on:
   - integrations.listenbrainz
   - media.recommendations
@@ -91,12 +97,12 @@ used_by: []
 | Согласие на диске | `app2/src/integrations.rs`: `Preferences.lastfm`/`listenbrainz: Consent`; legacy ListenBrainz → только `scrobble`, legacy Last.fm → `scrobble` и `now_playing` |
 | Единый контракт | `app2/src/integrations/personalization.rs`: `Listen`, `Feedback`, `Range`, `RemoteListen`, `StatsSnapshot`, `Capabilities`, `Error`, `Personalization` |
 | Чтения и импорт | `app2/src/integrations/listenbrainz.rs`: `Client::{lookup, stats, cf_recommendations, radio_by_artist, radio_by_tag, feedback, import, latest_import}` |
-| Модель очереди | `app2/src/integrations/personalization.rs`: `Outbox`, `OutboxEntry`, `backoff`; проект SQL `OUTBOX_MIGRATION` проверен на in-memory SQLite |
+| Модель очереди | `app2/src/integrations/personalization.rs`: `Outbox`, `OutboxEntry`, `backoff`; существует in-memory fixture для проекта SQL `OUTBOX_MIGRATION` |
 | Миграция 71 | Не добавлена в `app2/src/storage.rs`; DDL зафиксирован в [реестре](../persistence/database.md#резервирование-миграций) |
 
 Чтения ListenBrainz, обратная связь и модель очереди реализованы локально с
-loopback-фикстурами. Durable-хранилище очереди, миграция 71, исполнитель очереди,
-UI согласия и подключение чтений к MusicScope на исходной базе оставались `proposed`.
+loopback-фикстурами. Хранилище очереди, исполнитель и история в настройках
+не были частью этих фикстур; актуальный резерв схемы — 72.
 Ниже — обновлённый путь очереди TIM-71; интеграция с MusicScope остаётся отдельной задачей.
 
 ## Контракт
@@ -489,9 +495,9 @@ Cold start не должен показывать пустой экран как
 - Явный импорт локальной истории в сервис, если появится, остаётся отдельной
   командой и только ставит строки в очередь.
 
-## Проверки
+## Существующие сценарии и отложенная приёмка
 
-Реализованы локально:
+Сценарии доменной модели и HTTP-фикстур; не новые прогоны TIM-71:
 
 - `Outbox::enqueue` создаёт одну строку; повторный `dedupe_key` не создаёт
   вторую, а отсутствие `Consent.scrobble` даёт `ConsentRequired`.
@@ -517,7 +523,7 @@ Cold start не должен показывать пустой экран как
   `Authorization`.
 - `import` режет 1001 listen на батчи 1000 + 1 с сохранённым `listened_at`;
   без токена — `NotConnected`, отмена — до первого батча.
-- `lookup`, `stats`, CF, `lb-radio` и feedback проверены loopback-фикстурами;
+- Для `lookup`, `stats`, CF, `lb-radio` и feedback есть loopback-фикстуры;
   `204 → None`, `200` пустая страница — валидные данные, MBID и `listened_at`
   не синтезируются.
 - `playing_now` возвращает `PlayingNow` без `listened_at`; `submit` принимает
@@ -532,9 +538,11 @@ Cold start не должен показывать пустой экран как
 - Запрос без `User-Agent` невозможно построить: заголовок задаёт каждый метод
   клиента; тест проверяет его на проводе.
 
-Остаются `proposed`: перезапуск профиля с durable-таблицей, фоновый исполнитель
-очереди, кэш TTL, negative cache, experimental-gate в UI, подключение чтений к
-MusicScope и живой профиль ListenBrainz.
+SQLite-worker и снимок истории реализованы условно, но профильная миграция
+72 и проверка перезапуска, отзыва, доставки и снимка остаются отложенными.
+Кэш TTL, negative cache и experimental-gate для новых потребителей, а также
+подключение чтений к MusicScope остаются отдельной работой. Живой профиль
+ListenBrainz не проверен.
 
 ## NOT VERIFIED
 
@@ -547,8 +555,8 @@ MusicScope и живой профиль ListenBrainz.
 - Требует ли `POST /1/player/` авторизации на практике (не используется).
 - Поведение ListenBrainz при нескольких pending-запросах одного клиента при
   1 rps.
-- Влияние отзыва согласия на уже поставленные, но не отправленные строки в
-  текущей сборке: очередь ещё не реализована.
+- Профильная проверка очистки поставленных, но не отправленных строк при
+  отзыве разрешения на схеме 72; до активации действует прежняя очередь.
 
 ## Риски
 
