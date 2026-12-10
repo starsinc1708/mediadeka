@@ -5,6 +5,8 @@ mod commands;
 use commands::{Choice, Row, Run};
 
 use std::{
+    cell::Cell,
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -81,6 +83,7 @@ struct Palette {
     rows: Vec<Arc<Entry>>,
     highlighted: Option<usize>,
     selected: Option<Choice>,
+    revealed_child: Rc<Cell<Option<usize>>>,
     scroll: ScrollHandle,
     pending: bool,
     error: Option<String>,
@@ -97,6 +100,7 @@ impl Default for Palette {
             rows: Vec::new(),
             highlighted: None,
             selected: None,
+            revealed_child: Rc::new(Cell::new(None)),
             scroll: ScrollHandle::new(),
             pending: false,
             error: None,
@@ -117,6 +121,7 @@ impl Palette {
         self.rows.clear();
         self.highlighted = None;
         self.selected = None;
+        self.revealed_child.set(None);
         self.pending = false;
         self.error = None;
         self._task = None;
@@ -634,16 +639,20 @@ impl MainView {
             .flex_col()
             .gap(px(1.));
         let mut group = None;
+        let mut headings = 0;
+        let mut selected_child = None;
         let mut live = None;
         for (index, item) in rows.into_iter().enumerate() {
             if group != Some(item.group) {
                 group = Some(item.group);
+                headings += 1;
                 list = list.child(div().id(("search-palette-group", item.group)).role(Role::Heading).aria_label(item.group).flex_none()
                     .px(px(space::SM)).pt(px(space::XS)).pb(px(2.))
                     .text_size(px(text::CAPTION)).text_color(secondary()).child(item.group));
             }
             let selected = palette.selected.as_ref() == Some(&item.key);
             if selected {
+                selected_child = Some(index + headings);
                 live = Some(crate::trf!("search.palette-selected", title = item.title.as_str(), index = index + 1, total));
             }
             let subtitle = item.key.shortcut().map_or_else(|| item.detail.clone(), str::to_owned);
@@ -685,6 +694,16 @@ impl MainView {
                 .aria_label(message.clone()).flex_none().px(px(space::SM)).text_size(px(text::CAPTION))
                 .text_color(secondary()).child(message));
         }
+        let revealed_child = Rc::clone(&palette.revealed_child);
+        let scroll = palette.scroll.clone();
+        let list = list.on_children_prepainted(move |_, window, _| {
+            if revealed_child.replace(selected_child) != selected_child
+                && let Some(child) = selected_child
+            {
+                scroll.scroll_to_item(child);
+                window.request_animation_frame();
+            }
+        });
         let status = live.unwrap_or_else(|| crate::tr!("search.palette-hint").to_owned());
         let panel = div().id("workspace-search-palette-panel")
             .accessibility_id("workspace-search-palette-panel").role(Role::Group)
@@ -761,7 +780,9 @@ impl MainView {
                     };
                     palette.selected = Some(selected);
                     let headings = 1 + rows[..=next].windows(2).filter(|pair| pair[0].group != pair[1].group).count();
-                    palette.scroll.scroll_to_item(next + headings);
+                    let child = next + headings;
+                    palette.revealed_child.set(Some(child));
+                    palette.scroll.scroll_to_item(child);
                 }
                 "enter" if current.is_some() => {
                     self.activate_palette_choice(&rows[current.unwrap()].key, window, cx);
