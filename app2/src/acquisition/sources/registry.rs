@@ -8,8 +8,10 @@ use std::{
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 
 use super::{
-    ApprovedSource, SourceCatalog, endpoints::check_network_endpoint_in_registry,
-    network::NetworkCatalogEndpoint, valid_sha256,
+    ApprovedSource, SourceCatalog,
+    endpoints::check_network_endpoint_in_registry,
+    network::receipt::{self, NetworkReceipt},
+    valid_sha256,
 };
 use crate::acquisition::torrent::TorrentManifest;
 
@@ -35,7 +37,7 @@ struct Package {
 }
 
 impl Package {
-    fn read(path: &Path, pin: &str) -> Result<(SavedCatalog, Self), String> {
+    fn read(path: &Path, pin: &str) -> Result<(SavedCatalog, SourceCatalog, Self), String> {
         let manifest = SourceCatalog::read_local_bytes(path)?;
         let catalog = SourceCatalog::parse(&manifest)?;
         if catalog.digest() != pin {
@@ -69,6 +71,7 @@ impl Package {
                 pin: pin.to_owned(),
                 label: catalog.catalog_id().to_owned(),
             },
+            catalog,
             Self {
                 manifest,
                 metainfo,
@@ -90,30 +93,38 @@ pub(super) fn install_network_catalog(
     profile_dir: &Path,
     manifest_path: &Path,
     trusted_sha256: &str,
-    endpoint: &NetworkCatalogEndpoint,
+    receipt: &NetworkReceipt,
 ) -> Result<SavedCatalog, String> {
-    install_package(profile_dir, manifest_path, trusted_sha256, Some(endpoint))
+    install_package(profile_dir, manifest_path, trusted_sha256, Some(receipt))
 }
 
 fn install_package(
     profile_dir: &Path,
     manifest_path: &Path,
     trusted_sha256: &str,
-    endpoint: Option<&NetworkCatalogEndpoint>,
+    network_receipt: Option<&NetworkReceipt>,
 ) -> Result<SavedCatalog, String> {
     let pin = canonical_pin(trusted_sha256.trim())?;
     check_not_revoked(profile_dir, &pin)?;
-    let (review, package) = Package::read(manifest_path, &pin)?;
+    let (review, catalog, package) = Package::read(manifest_path, &pin)?;
     let mut db = connect(profile_dir, true)?.ok_or("Cannot create the source catalog registry")?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(error)?;
-    if let Some(endpoint) = endpoint {
-        check_network_endpoint_in_registry(&tx, endpoint)?;
+    if let Some(receipt) = network_receipt {
+        check_network_endpoint_in_registry(&tx, &receipt.endpoint()?)?;
     }
     match state(&tx, &pin)? {
         Some(true) => return Err("This catalog was revoked; review a new catalog revision".into()),
-        Some(false) => return Ok(review),
+        Some(false) => {
+            if let Some(receipt) = network_receipt {
+                receipt::save(&tx, &catalog, receipt)?;
+                tx.commit().map_err(error)?;
+            } else {
+                receipt::check(&tx, &catalog)?;
+            }
+            return Ok(review);
+        }
         None => (),
     }
     let (records, active, total): (i64, i64, i64) = tx
@@ -148,6 +159,9 @@ fn install_package(
         )
         .map_err(error)?;
     }
+    if let Some(receipt) = network_receipt {
+        receipt::save(&tx, &catalog, receipt)?;
+    }
     tx.commit().map_err(error)?;
     Ok(review)
 }
@@ -176,7 +190,8 @@ pub(crate) fn load_catalog(
 ) -> Result<(SourceCatalog, Vec<u8>), String> {
     let pin = canonical_pin(pin)?;
     let db = connect(profile_dir, false)?.ok_or("No saved source catalog registry")?;
-    let bytes: Vec<u8> = db
+    let read = db.unchecked_transaction().map_err(error)?;
+    let bytes: Vec<u8> = read
         .query_row(
             "SELECT manifest FROM catalogs WHERE pin = ?1 AND revoked = 0
              AND length(manifest) BETWEEN 1 AND ?2",
@@ -190,6 +205,8 @@ pub(crate) fn load_catalog(
     if catalog.digest() != pin {
         return Err("The saved source catalog no longer matches its pinned digest".into());
     }
+    receipt::check(&read, &catalog)?;
+    read.commit().map_err(error)?;
     Ok((catalog, bytes))
 }
 
@@ -211,6 +228,7 @@ pub(super) fn visit_searchable_catalogs(
         if catalog.digest() != pin {
             return Err("The saved source catalog no longer matches its pinned digest".into());
         }
+        receipt::check(&db, &catalog)?;
         visit(&catalog);
     }
     Ok(())
@@ -254,6 +272,19 @@ pub(crate) fn check_registered(profile_dir: &Path, pin: &str) -> Result<(), Stri
     }
 }
 
+pub(crate) fn check_registered_receipt(
+    profile_dir: &Path,
+    catalog: &SourceCatalog,
+) -> Result<(), String> {
+    let db = connect(profile_dir, false)?.ok_or("No saved source catalog registry")?;
+    let read = db.unchecked_transaction().map_err(error)?;
+    if state(&read, catalog.digest())? != Some(false) {
+        return Err("This catalog is not saved or has been revoked".into());
+    }
+    receipt::check(&read, catalog)?;
+    read.commit().map_err(error)
+}
+
 pub(crate) fn check_not_revoked(profile_dir: &Path, pin: &str) -> Result<(), String> {
     let pin = canonical_pin(pin)?;
     if let Some(db) = connect(profile_dir, false)?
@@ -273,6 +304,7 @@ pub(crate) fn revoke_catalog(profile_dir: &Path, pin: &str) -> Result<(), String
     if state(&tx, &pin)?.is_none() {
         return Err("This catalog is not saved".into());
     }
+    receipt::remove(&tx, &pin)?;
     tx.execute("DELETE FROM metainfo WHERE pin = ?1", [&pin])
         .map_err(error)?;
     tx.execute(

@@ -718,7 +718,7 @@ fn check_receipt_catalog(
     packet: &Admission,
 ) -> Result<(), String> {
     if packet.registered {
-        sources::check_registered(directory, catalog.digest())
+        sources::check_registered_receipt(directory, catalog)
     } else {
         sources::check_not_revoked(directory, catalog.digest())
     }

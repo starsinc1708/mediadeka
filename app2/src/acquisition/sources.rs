@@ -13,8 +13,8 @@ pub(crate) use network::{
     search_network_catalogs,
 };
 pub(crate) use registry::{
-    SavedCatalog, check_not_revoked, check_registered, install_catalog, list_catalogs,
-    load_catalog, read_registered_metainfo, revoke_catalog,
+    SavedCatalog, check_not_revoked, check_registered, check_registered_receipt, install_catalog,
+    list_catalogs, load_catalog, read_registered_metainfo, revoke_catalog,
 };
 pub(crate) use resolve::{RegisteredLocator, resolve_catalog_source};
 pub(crate) use search::{TorrentSearchHit, TorrentSearchQuery, search_authorized_torrents};

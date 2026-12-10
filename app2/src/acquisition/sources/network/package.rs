@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use super::{
     super::{MAX_CATALOG_BYTES, MAX_METAINFO_BYTES, SourceCatalog},
     NetworkSearchHit,
+    receipt::NetworkReceipt,
 };
 
 const MAX_ENTRIES: usize = 128;
@@ -28,6 +29,7 @@ struct Envelope {
 pub(super) struct StagedPackage {
     pub(super) dir: tempfile::TempDir,
     pub(super) pin: String,
+    pub(super) receipt: NetworkReceipt,
 }
 
 pub(super) struct NetworkPackage {
@@ -137,7 +139,8 @@ impl NetworkPackage {
             .map_err(|_| "Cannot stage the reviewed catalog metainfo")?;
         fs::write(dir.path().join(MANIFEST_FILENAME), manifest)
             .map_err(|_| "Cannot stage the reviewed source manifest")?;
-        Ok(StagedPackage { dir, pin })
+        let receipt = NetworkReceipt::from_review(hit, selected, peer, &pin);
+        Ok(StagedPackage { dir, pin, receipt })
     }
 }
 

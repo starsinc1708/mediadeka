@@ -1,5 +1,6 @@
 mod http;
 mod package;
+pub(super) mod receipt;
 
 use std::{
     collections::HashSet,
@@ -225,7 +226,7 @@ fn approve_with(
         profile_dir,
         &staged.dir.path().join(package::MANIFEST_FILENAME),
         &staged.pin,
-        endpoint,
+        &staged.receipt,
     )
 }
 
