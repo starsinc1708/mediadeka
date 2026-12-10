@@ -53,16 +53,16 @@ const IMAGE_LOAD_PREFER_SYSTEM32: u64 = 1 << 60;
 const IMAGE_LOAD_POLICY: u64 =
     IMAGE_LOAD_NO_REMOTE | IMAGE_LOAD_NO_LOW_LABEL | IMAGE_LOAD_PREFER_SYSTEM32;
 
-pub(super) struct WindowsTransfer<'a> {
-    pub(super) executable: &'a Path,
-    pub(super) sha256: [u8; 32],
-    pub(super) scratch: &'a Path,
-    pub(super) runner: &'a File,
-    pub(super) frame: &'a [u8],
-    pub(super) file_bytes: u64,
+pub(in crate::acquisition::transport_worker) struct WindowsTransfer<'a> {
+    pub(in crate::acquisition::transport_worker) executable: &'a Path,
+    pub(in crate::acquisition::transport_worker) sha256: [u8; 32],
+    pub(in crate::acquisition::transport_worker) scratch: &'a Path,
+    pub(in crate::acquisition::transport_worker) runner: &'a File,
+    pub(in crate::acquisition::transport_worker) frame: &'a [u8],
+    pub(in crate::acquisition::transport_worker) file_bytes: u64,
 }
 
-pub(super) fn download_windows(
+pub(in crate::acquisition::transport_worker) fn download_windows(
     transfer: WindowsTransfer<'_>,
     check: &mut impl FnMut() -> Result<(), String>,
     progress: &mut impl FnMut(u64),
