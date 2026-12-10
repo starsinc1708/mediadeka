@@ -320,14 +320,24 @@ impl MainView {
         self.play_object(None, PlaybackAction::Append, cx);
     }
 
-    pub(in crate::ui) fn object_radio_available(&self) -> bool {
-        self.music
-            .object
-            .as_ref()
-            .and_then(|detail| detail.data.as_ref())
-            .is_some_and(|data| {
-                data.page.reference.kind == ObjectKind::Artist && self.can_start_artist_radio(data)
-            })
+    pub(in crate::ui) fn object_radio_label(&self) -> Option<&'static str> {
+        let detail = self.displayed_music_object()?;
+        let data = detail.data.as_ref()?;
+        if detail.hidden {
+            return None;
+        }
+        match data.page.reference.kind {
+            ObjectKind::Artist if self.can_start_artist_radio(data) => {
+                Some(crate::tr!("catalog.artist-radio"))
+            }
+            kind if self.can_start_collection_radio(data) => match kind {
+                ObjectKind::Album => Some(crate::tr!("catalog.album-radio")),
+                ObjectKind::Playlist => Some(crate::tr!("catalog.playlist-radio")),
+                ObjectKind::Collection => Some(crate::tr!("catalog.collection-radio")),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     pub(in crate::ui) fn start_open_object_radio(
@@ -335,14 +345,16 @@ impl MainView {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        if self.object_radio_available()
+        if self.object_radio_label().is_some()
             && let Some(data) = self
-                .music
-                .object
-                .as_ref()
+                .displayed_music_object()
                 .and_then(|detail| detail.data.clone())
         {
-            self.start_artist_radio(data, window, cx);
+            if data.page.reference.kind == ObjectKind::Artist {
+                self.start_artist_radio(data, window, cx);
+            } else {
+                self.start_collection_radio(data, window, cx);
+            }
         }
     }
 }

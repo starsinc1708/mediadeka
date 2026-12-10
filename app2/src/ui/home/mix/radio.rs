@@ -35,6 +35,16 @@ impl MainView {
         data.page.reference.kind == ObjectKind::Artist && self.has_radio_connections()
     }
 
+    pub(in crate::ui) fn can_start_collection_radio(&self, data: &ScopedPage) -> bool {
+        radio::has_collection_radio(data)
+            && self.state.home_view().is_some_and(|(home, _)| {
+                home.accounts.iter().any(|account| {
+                    account.provider == data.page.reference.provider
+                        && data.profile.as_deref() == Some(account.profile.id.as_str())
+                })
+            })
+    }
+
     pub(in crate::ui) fn has_radio_connections(&self) -> bool {
         self.state.home_view().is_some_and(|(home, _)| {
             home.accounts
@@ -62,6 +72,17 @@ impl MainView {
     ) {
         if self.can_start_artist_radio(&data) {
             self.start_contextual_radio(Seed::Artist(data), None, window, cx);
+        }
+    }
+
+    pub(in crate::ui) fn start_collection_radio(
+        &mut self,
+        data: ScopedPage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.can_start_collection_radio(&data) {
+            self.start_contextual_radio(Seed::Collection(data), None, window, cx);
         }
     }
 

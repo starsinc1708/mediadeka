@@ -53,13 +53,10 @@ pub(super) fn hero(view: &MainView, playable: bool) -> Vec<Item> {
     let at_object = view.displayed_music_target().is_some_and(|target| {
         view.workspace.routes.current().music_target() == Some(target)
     });
-    let radio = (view.object_radio_available() && (!catalog_header || at_object)).then(|| {
-        Item::new(
-            if catalog_header { tr!("catalog.artist-radio") } else { tr!("playlist.artist-radio") },
-            IconName::Radio,
-            Command::ObjectRadio,
-        )
-    });
+    let radio = view
+        .object_radio_label()
+        .filter(|_| !catalog_header || at_object)
+        .map(|label| Item::new(label, IconName::Radio, Command::ObjectRadio));
     let queue = playable.then(|| {
         Item::new(tr!("playlist.queue-end"), IconName::ListEnd, Command::ObjectAppend)
     });
