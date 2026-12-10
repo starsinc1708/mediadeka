@@ -450,6 +450,8 @@
   "home.more-like-this": "More like this",
   "home.my-wave": "My Wave",
   "home.my-wave-start": "Start My Wave in Mediadeka",
+  "home.shelf-pagination": "Shelf pages",
+  "home.shelf-page-status": "Page {page} of {count}",
   "home.next-entries": "Next items",
   "home.open-album": "Album",
   "home.open-in-app": "Open in Mediadeka · {provider}",

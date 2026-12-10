@@ -3,7 +3,8 @@ mod combined;
 use std::collections::HashSet;
 
 use gpui::{
-    AnyElement, Context, Div, FontWeight, IntoElement, Role, Stateful, div, prelude::*, px, rgb,
+    AnyElement, Context, Div, FontWeight, IntoElement, KeyDownEvent, Role, Stateful,
+    accesskit::Live, div, prelude::*, px, rgb,
 };
 use guise::{Icon, IconName};
 
@@ -384,7 +385,7 @@ impl MainView {
                 HomeSectionStyle::Cards => (layout.columns, layout.card_width, ItemStyle::Card),
                 HomeSectionStyle::Artists => (layout.columns, layout.card_width, ItemStyle::Artist),
                 HomeSectionStyle::Releases => {
-                    let columns = if layout.columns >= 7 { 4 } else { 3 };
+                    let columns = (if layout.columns >= 7 { 4 } else { 3 }).min(layout.columns);
                     (
                         columns,
                         tile_width(layout, columns, 278.),
@@ -392,7 +393,7 @@ impl MainView {
                     )
                 }
                 HomeSectionStyle::Collections => {
-                    let columns = if layout.compact { 4 } else { 5 };
+                    let columns = (if layout.compact { 4 } else { 5 }).min(layout.columns);
                     (
                         columns,
                         tile_width(layout, columns, 157.),
@@ -405,8 +406,8 @@ impl MainView {
             } else if layout.compact && !shelf.tabs.is_empty() {
                 let columns = (((layout.content_width + CARD_GAP)
                     / (COMPACT_TABBED_CARD_WIDTH + CARD_GAP))
-                    .ceil() as usize)
-                    .max(1);
+                    .floor() as usize)
+                    .clamp(1, layout.columns);
                 (
                     columns,
                     tile_width(layout, columns, COMPACT_TABBED_CARD_WIDTH),
@@ -428,6 +429,7 @@ impl MainView {
             .min(count.saturating_sub(1));
         ShelfPage {
             glass: layout.glass,
+            compact_header: layout.short || layout.content_width < 500.,
             width: columns as f32 * card_width + columns.saturating_sub(1) as f32 * CARD_GAP,
             position,
             count,
@@ -546,6 +548,7 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Div {
         let id = shelf.index;
+        let key = (source.key(), id);
         div()
             .h(px(SHELF_TITLE_HEIGHT))
             .flex_none()
@@ -577,16 +580,52 @@ impl MainView {
                             .accessibility_id(source.id("home-section", id))
                             .role(Role::Heading)
                             .aria_label(shelf.title.to_owned())
+                            .when(page.compact_header, |title| {
+                                title.text_size(px(crate::ui::fluid_glass::tokens::text::CARD_TITLE))
+                                    .line_height(px(20.))
+                            })
                             .tooltip(guise::tooltip(shelf.title.to_owned())),
                     ),
             )
             .when(page.count > 1, |header| {
+                let position = page.position + 1;
+                let count = page.count;
+                let label = crate::trf!("home.shelf-page-status", page = position, count = count);
                 header.child(
                     div()
+                        .id(source.id("shelf-pagination", id))
+                        .role(Role::Group)
+                        .aria_label(crate::tr!("home.shelf-pagination"))
                         .flex()
+                        .flex_none()
                         .items_center()
-                        .gap(px(4.))
+                        .gap(px(crate::ui::fluid_glass::tokens::space::XS))
+                        .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
+                            let modifiers = event.keystroke.modifiers;
+                            if modifiers.control || modifiers.alt || modifiers.platform || modifiers.shift {
+                                return;
+                            }
+                            let next = match event.keystroke.key.as_str() {
+                                "left" => false,
+                                "right" => true,
+                                _ => return,
+                            };
+                            view.turn_shelf(&key, (page.size, page.count), next, false, cx);
+                            cx.stop_propagation();
+                        }))
                         .child(self.shelf_arrow(source, id, page, false, cx))
+                        .child(
+                            div()
+                                .id(source.id("shelf-page-status", id))
+                                .role(Role::Status)
+                                .aria_label(label.clone())
+                                .a11y_synthetic_children(|tree| tree.parent_node().set_live(Live::Polite))
+                                .text_size(px(crate::ui::fluid_glass::tokens::text::CAPTION))
+                                .text_color(secondary())
+                                .flex_none()
+                                .tooltip(guise::tooltip(label))
+                                .child(format!("{position}/{count}")),
+                        )
                         .child(self.shelf_arrow(source, id, page, true, cx)),
                 )
             })
@@ -894,6 +933,7 @@ impl<'a> Shelf<'a> {
 #[derive(Clone, Copy)]
 struct ShelfPage {
     glass: super::Material,
+    compact_header: bool,
     width: f32,
     position: usize,
     count: usize,

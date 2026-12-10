@@ -450,6 +450,8 @@
   "home.more-like-this": "Больше такого",
   "home.my-wave": "Моя волна",
   "home.my-wave-start": "Запустить Мою волну в Mediadeka",
+  "home.shelf-pagination": "Страницы полки",
+  "home.shelf-page-status": "Страница {page} из {count}",
   "home.next-entries": "Следующие записи",
   "home.open-album": "Альбом",
   "home.open-in-app": "Открыть в Mediadeka · {provider}",
