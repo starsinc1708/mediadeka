@@ -39,16 +39,23 @@ impl Notice {
 }
 
 enum ReadOutcome {
-    Snapshot(Option<Vec<RemoteListen>>),
+    Snapshot(Vec<RemoteListen>),
+    CacheMiss,
     Unavailable,
     Superseded,
 }
 
+struct RemoteSnapshot {
+    revision: String,
+    rows: Vec<RemoteListen>,
+    stale: bool,
+}
+
 #[derive(Default)]
 pub(super) struct History {
-    pub(super) remote: Option<Vec<RemoteListen>>,
+    remote: Option<RemoteSnapshot>,
+    read_revision: Option<String>,
     note: Option<Notice>,
-    remote_stale: bool,
     confirm_clear: bool,
     task: Option<Task<()>>,
     cancelled: Option<Arc<AtomicBool>>,
@@ -59,13 +66,28 @@ impl History {
         if let Some(flag) = self.cancelled.take() { flag.store(true, Ordering::Release); }
         self.task = None;
         self.confirm_clear = false;
+        if self.read_revision.take().is_some() {
+            self.note = None;
+        }
+    }
+
+    pub(super) fn clear_remote(&mut self) {
+        self.remote = None;
     }
 
     pub(super) fn clear(&mut self) {
         self.cancel();
-        self.remote = None;
-        self.remote_stale = false;
+        self.clear_remote();
         self.note = None;
+    }
+
+    fn note_read_failure(&mut self, notice: Notice) {
+        if let Some(snapshot) = self.remote.as_mut()
+            && self.read_revision.as_deref() == Some(snapshot.revision.as_str())
+        {
+            snapshot.stale = true;
+        }
+        self.note = Some(notice);
     }
 
     fn begin(&mut self) -> Arc<AtomicBool> {
@@ -94,15 +116,29 @@ impl Integrations {
         self.history.note.as_ref().map(Notice::message)
     }
 
-    pub(in crate::ui) fn history_snapshot_stale(&self) -> bool {
-        self.history.remote_stale
+    fn history_revision(&self) -> Option<String> {
+        self.rows[Service::ListenBrainz as usize]
+            .read_context()
+            .map(|(revision, _)| revision)
     }
 
-    pub(in crate::ui) fn remote_listens(&self) -> Option<&[RemoteListen]> {
-        self.history.remote.as_deref()
+    pub(in crate::ui) fn history_snapshot(&self) -> Option<(&[RemoteListen], bool)> {
+        let snapshot = self.history.remote.as_ref()?;
+        (self.history_revision().as_deref() == Some(snapshot.revision.as_str()))
+            .then_some((snapshot.rows.as_slice(), snapshot.stale))
     }
 
     pub(super) fn restore_remote_history(&mut self, cx: &mut Context<Self>) {
+        let revision = self.history_revision();
+        if self.history.read_revision.as_deref().is_some_and(|old| Some(old) != revision.as_deref()) {
+            self.history.cancel();
+        }
+        if let Some(snapshot) = &self.history.remote {
+            if revision.as_deref() == Some(snapshot.revision.as_str()) {
+                return;
+            }
+            self.history.clear_remote();
+        }
         self.read_history(false, cx);
     }
 
@@ -111,6 +147,8 @@ impl Integrations {
         if !self.preferences.consent(Service::ListenBrainz).remote_reads || !row.supports_history() || self.history_busy() { return; }
         let Some((revision, name)) = row.read_context() else { return; };
         let flag = self.history.begin();
+        self.history.read_revision = Some(revision.clone());
+        let requested_revision = revision.clone();
         self.history.task = Some(cx.spawn(async move |this, cx| {
             let result = if refresh {
                 let cancel = flag.clone();
@@ -122,16 +160,16 @@ impl Integrations {
                         return Ok(ReadOutcome::Superseded);
                     }
                     match Client::at(API, None).lookup(&name, None, 100, Some(&cancel)).map_err(|_| ())? {
-                        Some(rows) => Ok(ReadOutcome::Snapshot(Some(rows))),
+                        Some(rows) => Ok(ReadOutcome::Snapshot(rows)),
                         None => Ok(ReadOutcome::Unavailable),
                     }
                 }).await;
                 match outcome {
-                    Ok(ReadOutcome::Snapshot(Some(rows))) if !flag.load(Ordering::Acquire) => {
+                    Ok(ReadOutcome::Snapshot(rows)) if !flag.load(Ordering::Acquire) => {
                         crate::runtime::database().spawn(move || {
                             let saved = Store::open_default()?.cache_listenbrainz_history(&revision, &rows)?;
                             Ok::<_, crate::storage::StoreError>(if saved {
-                                ReadOutcome::Snapshot(Some(rows))
+                                ReadOutcome::Snapshot(rows)
                             } else {
                                 ReadOutcome::Superseded
                             })
@@ -141,26 +179,29 @@ impl Integrations {
                 }
             } else {
                 crate::runtime::database().spawn(move || Store::open_default()?.cached_listenbrainz_history(&revision))
-                    .await.map(ReadOutcome::Snapshot).map_err(|_| ())
+                    .await.map(|rows| rows.map_or(ReadOutcome::CacheMiss, ReadOutcome::Snapshot))
+                    .map_err(|_| ())
             };
             let _ = this.update(cx, |this, cx| {
                 if flag.load(Ordering::Acquire) { return; }
                 this.history.task = None;
                 this.history.cancelled = None;
+                if this.history_revision().as_deref() != Some(requested_revision.as_str()) {
+                    this.history.read_revision = None;
+                    cx.notify();
+                    return;
+                }
                 match result {
                     Ok(ReadOutcome::Snapshot(rows)) => {
-                        this.history.remote = rows;
-                        this.history.remote_stale = false;
+                        this.history.remote = Some(RemoteSnapshot {
+                            revision: requested_revision,
+                            rows,
+                            stale: false,
+                        });
                     }
-                    Ok(ReadOutcome::Unavailable) => {
-                        this.history.remote_stale = this.history.remote.is_some();
-                        this.history.note = Some(Notice::Unavailable);
-                    }
-                    Ok(ReadOutcome::Superseded) => {}
-                    Err(()) if refresh => {
-                        this.history.remote_stale = this.history.remote.is_some();
-                        this.history.note = Some(Notice::ReadFailed);
-                    }
+                    Ok(ReadOutcome::Unavailable) => this.history.note_read_failure(Notice::Unavailable),
+                    Ok(ReadOutcome::Superseded | ReadOutcome::CacheMiss) => {}
+                    Err(()) if refresh => this.history.note_read_failure(Notice::ReadFailed),
                     Err(()) => this.history.note = Some(Notice::CachedReadFailed),
                 }
                 cx.notify();

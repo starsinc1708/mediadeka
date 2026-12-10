@@ -19,14 +19,15 @@ impl MainView {
         let busy = integrations.history_busy();
         let permitted = interactive && !busy;
         let glass = self.glass_controls(cx);
-        let history = if consent.remote_reads { integrations.remote_listens() } else { None };
+        let snapshot = if consent.remote_reads { integrations.history_snapshot() } else { None };
+        let history = snapshot.map(|(rows, _)| rows);
         let empty = match (consent.remote_reads, history) {
             (false, _) => Some(crate::tr!("settings.integration.history-read-off")),
             (true, Some([])) => Some(crate::tr!("settings.integration.history-empty")),
             (true, None) if !busy => Some(crate::tr!("settings.integration.history-not-loaded")),
             _ => None,
         };
-        let stale = history.is_some() && integrations.history_snapshot_stale();
+        let stale = snapshot.is_some_and(|(_, stale)| stale);
         let read = presentation::stack()
             .child(self.integration_switch(
                 ("settings-listenbrainz-read-consent", crate::tr!("settings.integration.listenbrainz-read-consent"), 765),

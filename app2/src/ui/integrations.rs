@@ -216,7 +216,7 @@ impl Integrations {
             row.set_consent(next);
             row.set_enabled(false);
             self.history.cancel();
-            if !next.remote_reads { self.history.remote = None; }
+            if !next.remote_reads { self.history.clear_remote(); }
         }
         self.pending_preferences = Some(preferences.clone());
         self.saved = false;
