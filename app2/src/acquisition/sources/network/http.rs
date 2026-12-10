@@ -9,6 +9,7 @@ use ureq::{
     Agent,
     config::Config,
     http::{Uri, header},
+    tls::TlsConfig,
     unversioned::{
         resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver},
         transport::{DefaultConnector, NextTimeout},
@@ -26,7 +27,11 @@ pub(super) struct Client {
 impl Client {
     pub(super) fn new() -> Self {
         Self {
-            agent: Agent::with_parts(config(), DefaultConnector::default(), PublicResolver),
+            agent: Agent::with_parts(
+                config(TlsConfig::default()),
+                DefaultConnector::default(),
+                PublicResolver,
+            ),
             #[cfg(test)]
             fixture_url: None,
         }
@@ -72,7 +77,7 @@ impl Client {
             return Err("Network catalog must return application/json".into());
         }
         if headers.contains_key(header::CONTENT_ENCODING) {
-            return Err("Compressed network catalog responses are not supported".into());
+            return Err("Unsupported network catalog response encoding".into());
         }
         if let Some(size) = headers.get(header::CONTENT_LENGTH)
             && !size
@@ -109,7 +114,7 @@ impl Client {
         address: std::net::SocketAddr,
         root_der: &[u8],
     ) -> Result<Self, String> {
-        use ureq::tls::{Certificate, RootCerts, TlsConfig};
+        use ureq::tls::{Certificate, RootCerts};
         if !address.ip().is_loopback() || address.port() == 0 {
             return Err("Test catalog server must be local".into());
         }
@@ -122,13 +127,11 @@ impl Client {
             .ok_or("Fixture URL has no authority")?
             .clone();
         let root = Certificate::from_der(root_der).to_owned();
-        let config = config_builder()
-            .tls_config(
-                TlsConfig::builder()
-                    .root_certs(RootCerts::new_with_certs(&[root]))
-                    .build(),
-            )
-            .build();
+        let config = config(
+            TlsConfig::builder()
+                .root_certs(RootCerts::new_with_certs(&[root]))
+                .build(),
+        );
         Ok(Self {
             agent: Agent::with_parts(
                 config,
@@ -140,12 +143,9 @@ impl Client {
     }
 }
 
-fn config() -> Config {
-    config_builder().build()
-}
-
-fn config_builder() -> ureq::config::ConfigBuilder<ureq::config::AgentScope> {
+fn config(tls_config: TlsConfig) -> Config {
     Agent::config_builder()
+        .tls_config(tls_config)
         .https_only(true)
         .proxy(None)
         .max_redirects(0)
@@ -159,6 +159,7 @@ fn config_builder() -> ureq::config::ConfigBuilder<ureq::config::AgentScope> {
         .timeout_connect(Some(Duration::from_secs(2)))
         .timeout_per_read(Some(Duration::from_secs(2)))
         .timeout_recv_body(Some(Duration::from_secs(3)))
+        .build()
 }
 
 #[derive(Debug)]
