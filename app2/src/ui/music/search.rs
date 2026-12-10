@@ -10,6 +10,7 @@ use gpui::{
 use guise::{Button, IconName, Variant};
 
 use crate::{
+    model::reference::{yandex_track_id, yandex_valid_track_id},
     music::{
         ObjectKind, ObjectRef, PublicInput, ScopedPage, SearchInput,
         library::{Entry, EntryAction, EntryKey, Scope, SearchSources, search_saved_in},
@@ -174,9 +175,19 @@ fn same_result(a: &ScopedPage, b: &ScopedPage) -> bool {
 
 impl SavedRow {
     fn matches(&self, candidate: &ScopedPage) -> bool {
-        self.object.as_ref() == Some(&candidate.page.reference)
-            && matches!(&self.entry.key.0, Scope::Provider { profile, .. }
-                if Some(profile.as_str()) == candidate.profile.as_deref())
+        let reference = &candidate.page.reference;
+        let same_scope = matches!(&self.entry.key.0, Scope::Provider { provider, profile }
+            if *provider == reference.provider && Some(profile.as_str()) == candidate.profile.as_deref());
+        same_scope && self.object.as_ref().is_some_and(|object| {
+            object == reference
+                || (object.provider == ProviderId::YandexMusic
+                    && reference.provider == ProviderId::YandexMusic
+                    && object.kind == ObjectKind::Track
+                    && reference.kind == ObjectKind::Track
+                    && yandex_valid_track_id(&object.id)
+                    && yandex_valid_track_id(&reference.id)
+                    && yandex_track_id(&object.id) == yandex_track_id(&reference.id))
+        })
     }
 }
 
