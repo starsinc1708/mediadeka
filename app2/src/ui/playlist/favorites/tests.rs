@@ -82,6 +82,7 @@ fn retry_restores_all_saved_favorites_before_enabling_changes() {
     });
     window
         .update(&mut context, |view, window, cx| {
+            view.load_like_defaults(cx);
             view.open_local_playlist_for_capture(id, window, cx);
         })
         .unwrap();
@@ -227,6 +228,7 @@ fn original_online_track_uses_saved_mediadeka_mark_after_reopen() {
     });
     window
         .update(&mut context, |view, _, cx| {
+            view.load_like_defaults(cx);
             view.ensure_playlist_favorites(&key, cx);
         })
         .unwrap();
@@ -254,4 +256,31 @@ fn original_online_track_uses_saved_mediadeka_mark_after_reopen() {
         .unwrap();
     context.run_until_parked();
     assert!(reopened.local_like(&subject.identity).unwrap());
+
+    reopened.set_like_defaults(&[Some(provider)]).unwrap();
+    window
+        .update(&mut context, |view, window, cx| {
+            view.load_like_defaults(cx);
+            view.open_like_destinations(subject.clone(), true, window, cx);
+        })
+        .unwrap();
+    context.run_until_parked();
+    window
+        .update(&mut context, |view, window, cx| {
+            assert!(view.close_like_menu(window, cx));
+            assert_eq!(
+                view.track_like_action(&key, &track, &[]),
+                Some(LikeAction::Choose)
+            );
+            view.open_like_destinations(subject.clone(), true, window, cx);
+        })
+        .unwrap();
+    context.run_until_parked();
+    window
+        .update(&mut context, |view, window, cx| {
+            assert!(view.close_like_menu(window, cx));
+        })
+        .unwrap();
+    assert!(reopened.local_like(&subject.identity).unwrap());
+    assert_eq!(reopened.like_defaults().unwrap(), vec![Some(provider)]);
 }

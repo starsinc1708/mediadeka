@@ -11,13 +11,14 @@ use crate::{
 };
 
 use super::{
-    LikeUi, Provider,
+    Provider,
     view::{destination_icon, display_name, notice, slug},
 };
 
 impl MainView {
     pub(in crate::ui) fn load_like_defaults(&mut self, cx: &mut Context<Self>) {
-        self.likes.default_local();
+        self.likes.defaults.clear();
+        self.likes.settings_error = None;
         let task = cx.spawn(async move |view, cx| {
             let result = crate::runtime::database()
                 .spawn(move || Store::open_default().and_then(|store| store.like_defaults()))
@@ -147,13 +148,5 @@ impl MainView {
         });
         self.likes.settings_task = Some(task);
         cx.notify();
-    }
-}
-
-impl LikeUi {
-    fn default_local(&mut self) {
-        if self.defaults.is_empty() {
-            self.defaults.push(None);
-        }
     }
 }
