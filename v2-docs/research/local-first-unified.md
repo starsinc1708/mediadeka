@@ -3,7 +3,7 @@ id: research.local-first-unified
 status: proposed
 type: research
 sources:
-  - app2/src/music/library/index/recordings.rs
+  - app2/src/music/library/index.rs
   - app2/src/storage/likes.rs
   - app2/src/storage/backup.rs
 depends_on:

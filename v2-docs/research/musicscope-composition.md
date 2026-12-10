@@ -4,7 +4,6 @@ status: proposed
 type: research
 sources:
   - app2/src/music/library/index.rs
-  - app2/src/music/library/index/recordings.rs
   - app2/src/music/matching.rs
   - app2/src/storage/library_projection.rs
   - app2/src/storage/space_view.rs
@@ -51,7 +50,7 @@ related:
 | Пустой `sources` означает `All`; SQL-проекция не фильтрует источники | `app2/src/music/library/index.rs`, `app2/src/storage/library_projection.rs` |
 | `LibraryRow` содержит нескольких `Member`; один трек может иметь значки нескольких площадок | `app2/src/music/library/index.rs` |
 | `MatchLinks::groups` объединяет подтверждённые пары и одинаковый native object | `app2/src/music/matching.rs` |
-| `merge_saved_recordings` дополнительно объединяет только сохранённые (liked) треки по названию, альбому, исполнителям и длительности ±2 с | `app2/src/music/library/index/recordings.rs` |
+| `merge_saved_recordings` объединял сохранённые треки по метаданным на исходной ревизии исследования; TIM-190 исключил его из проекции | `app2/src/music/library/index.rs` |
 | `SpaceKind::{All, Local, Profile}`; `Custom` явно не вводится | `app2/src/storage/space_view.rs`, `v2-docs/media/musicscope.md` |
 | UI выбора источника одиночный: `sources.first()` | `app2/src/ui/music/collections/filters.rs` |
 | `ProviderId::is_profile_scoped` запрещает смешивать Jellyfin/OpenSubsonic между профилями | `app2/src/model/provider.rs` |
@@ -199,7 +198,7 @@ CREATE TABLE scope_set_member (
 | --- | --- |
 | Один и тот же `ObjectRef` в нескольких наборах/профилях | одна строка, несколько `Member` |
 | Подтверждённая связь `MatchLinks` | одна строка |
-| Сохранённый трек с совпадением title/album/artists/duration ±2 с | существующее правило `merge_saved_recordings`, не расширять |
+| Сохранённый трек с совпадением title/album/artists/duration ±2 с | без установленной связи оставлять отдельные строки ([уточнение TIM-190](../domain/canonical-identity.md)) |
 | Совпали только название или длительность | две строки; кандидат на ручное объединение |
 | Разные версии (live/remaster/clean/remix) | две строки всегда |
 | Jellyfin/OpenSubsonic из разных профилей | две строки; `is_profile_scoped` запрещает слияние |

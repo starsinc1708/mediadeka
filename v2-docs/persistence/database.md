@@ -21,7 +21,7 @@ sources:
   - app2/src/storage/listening_stats.rs
   - app2/src/storage/listening_integrations.rs
   - app2/src/integrations.rs
-  - app2/src/music/library/index/recordings.rs
+  - app2/src/music/library/index.rs
   - app2/src/storage/lyrics.rs
   - app2/src/storage/music.rs
   - app2/src/storage/mini_player_geometry.rs
