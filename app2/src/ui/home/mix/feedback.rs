@@ -66,9 +66,8 @@ fn explanation(reasons: &[Basis]) -> Option<String> {
         Basis::ListenBrainz => (6, crate::tr!("home.why-listenbrainz").to_owned()),
         Basis::AcousticSimilarity => (6, crate::tr!("home.why-acoustic").to_owned()),
         Basis::NotInRecentHistory => (7, crate::tr!("home.why-unheard").to_owned()),
-        Basis::NativePlaylist => (8, crate::tr!("home.why-native").to_owned()),
         Basis::LocalLibrary => (8, crate::tr!("home.why-library").to_owned()),
-        Basis::Taste(_) => return None,
+        Basis::NativePlaylist | Basis::Taste(_) => return None,
     })).min_by_key(|(priority, _)| *priority).map(|(_, text)| text)
 }
 
