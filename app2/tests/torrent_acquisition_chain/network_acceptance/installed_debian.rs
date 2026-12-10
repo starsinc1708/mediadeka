@@ -131,7 +131,7 @@ fn dpkg_installed_desktop_resumes_approved_album_through_its_packaged_worker() {
         assert_eq!(bytes, expected);
         println!(
             "Installed desktop imported approved FLAC: {}",
-            digest(&bytes)
+            crate::acquisition::hex(&digest(&bytes))
         );
         items.push(item);
     }
