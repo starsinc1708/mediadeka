@@ -1230,7 +1230,7 @@ impl MainView {
             sources.iter().enumerate().map(|(index, source)| {
                 let source = source.clone();
                 div()
-                    .id(("video-folder", index))
+                    .id(format!("video-folder-{}", source.id.as_str()))
                     .w_full()
                     .flex()
                     .items_center()
@@ -1270,10 +1270,11 @@ impl MainView {
                     )
                     .child(
                         button(
-                            ("video-reindex", index),
-                            tr!("video.library.reindex"),
+                            format!("video-reindex-{}", source.id.as_str()),
+                            format!("{} · {}", tr!("video.library.reindex"), source.name),
                             70 + index as isize,
                         )
+                        .aria_description(source.location.clone())
                         .h(px(tokens::size::XS))
                         .px(px(space::SM))
                         .rounded(px(radius::CONTROL))
