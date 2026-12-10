@@ -941,19 +941,12 @@ impl StatisticsInk {
             } else {
                 trf!("history.stats.week-range", first = start, last = end)
             };
-            let measured = report.coverage_start.is_some_and(|first| first <= span.end);
-            let value = if measured {
-                trf!(
-                    "history.stats.totals",
-                    time = format_duration(span.listened_ms),
-                    count = play_count(span.plays)
-                )
-            } else {
-                tr!("history.stats.unmeasured").to_owned()
+            let coverage =
+                MeasurementCoverage::in_span(span.start, span.end, report.coverage_start);
+            let value = match coverage {
+                MeasurementCoverage::Unmeasured => tr!("history.stats.unmeasured").to_owned(),
+                _ => stats_totals(span.listened_ms, span.plays),
             };
-            let partial = report
-                .coverage_start
-                .is_some_and(|first| first > span.start && first <= span.end);
             div()
                 .id(id)
                 .role(Role::Group)
@@ -975,7 +968,7 @@ impl StatisticsInk {
                         .child(dates),
                 )
                 .child(div().text_size(px(tokens::text::BODY)).child(value))
-                .when(partial, |row| {
+                .when(matches!(coverage, MeasurementCoverage::Partial(_)), |row| {
                     row.child(
                         div()
                             .text_size(px(tokens::text::CAPTION))
@@ -1043,7 +1036,7 @@ impl StatisticsInk {
                         last = day_month(end.day(), end.month())
                     )
                 };
-                let time = week_time(week.listened_ms, end, report.coverage_start);
+                let time = week_time(week.listened_ms, week.start, end, report.coverage_start);
                 let id = format!("history-stats-week-{}", week.start);
                 let fraction = if max == 0 {
                     0.
@@ -1273,11 +1266,31 @@ fn heading(id: &'static str, text: &'static str) -> impl IntoElement {
         .child(text)
 }
 
-fn week_time(ms: u64, end: NaiveDate, coverage_start: Option<NaiveDate>) -> String {
-    if coverage_start.is_none_or(|start| end < start) {
-        tr!("history.stats.unmeasured").to_owned()
-    } else {
-        format_duration(ms)
+enum MeasurementCoverage {
+    Unmeasured,
+    Partial(NaiveDate),
+    Covered,
+}
+
+impl MeasurementCoverage {
+    fn in_span(start: NaiveDate, end: NaiveDate, first: Option<NaiveDate>) -> Self {
+        match first {
+            Some(first) if first <= start => Self::Covered,
+            Some(first) if first <= end => Self::Partial(first),
+            _ => Self::Unmeasured,
+        }
+    }
+}
+
+fn week_time(ms: u64, start: NaiveDate, end: NaiveDate, first: Option<NaiveDate>) -> String {
+    match MeasurementCoverage::in_span(start, end, first) {
+        MeasurementCoverage::Unmeasured => tr!("history.stats.unmeasured").to_owned(),
+        MeasurementCoverage::Partial(first) => trf!(
+            "history.stats.week-partial",
+            time = format_duration(ms),
+            date = readable_date(&first.to_string())
+        ),
+        MeasurementCoverage::Covered => format_duration(ms),
     }
 }
 
@@ -1311,16 +1324,30 @@ mod tests {
     use chrono::Days;
 
     #[test]
-    fn recorded_zero_and_unmeasured_weeks_have_distinct_labels() {
+    fn weekly_labels_distinguish_covered_zero_partial_measurement_and_missing_data() {
         let monday = NaiveDate::from_ymd_opt(2026, 11, 23).unwrap();
         let sunday = monday + Days::new(6);
-        assert_eq!(week_time(0, sunday, None), "Нет замеров");
+        assert_eq!(week_time(0, monday, sunday, None), "Нет замеров");
         assert_eq!(
-            week_time(0, sunday, Some(sunday + Days::new(1))),
+            week_time(0, monday, sunday, Some(sunday + Days::new(1))),
             "Нет замеров"
         );
-        assert_eq!(week_time(0, sunday, Some(monday)), "0 с");
-        assert_eq!(week_time(375, sunday, Some(sunday)), "< 1 с");
-        assert_eq!(week_time(7_500_000, sunday, Some(sunday)), "2 ч 5 мин");
+        assert_eq!(week_time(0, monday, sunday, Some(monday)), "0 с");
+        assert_eq!(
+            week_time(375, monday, sunday, Some(sunday)),
+            format!("< 1 с · замеры с {}", readable_date(&sunday.to_string()))
+        );
+        assert_eq!(
+            week_time(7_500_000, sunday, sunday, Some(sunday)),
+            "2 ч 5 мин"
+        );
+        localization::activate(localization::Locale::English);
+        assert_eq!(
+            week_time(375, monday, sunday, Some(sunday)),
+            format!(
+                "< 1 s · measured since {}",
+                readable_date(&sunday.to_string())
+            )
+        );
     }
 }

@@ -676,6 +676,7 @@
   "history.stats.under-one-second": "< 1 с",
   "history.stats.unmeasured": "Нет замеров",
   "history.stats.week-description": "{dates} {year}, {time}",
+  "history.stats.week-partial": "{time} · замеры с {date}",
   "history.stats.week-range": "{first} – {last}",
   "history.tabs": "Разделы истории",
   "history.title": "История",

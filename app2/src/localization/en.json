@@ -676,6 +676,7 @@
   "history.stats.under-one-second": "< 1 s",
   "history.stats.unmeasured": "No measurements",
   "history.stats.week-description": "{dates}, {year}, {time}",
+  "history.stats.week-partial": "{time} · measured since {date}",
   "history.stats.week-range": "{first} – {last}",
   "history.tabs": "History sections",
   "history.title": "History",
